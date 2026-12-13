@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:worksheet:0",
+  "title": "knowr worksheet",
+  "description": "What digest hands an agent: the inputs to interpret and the context to interpret them against.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "worksheet", "space", "instructions", "today", "inputs", "pages", "claims", "truncated"],
+  "properties": {
+    "schema": {"const": "knowr.worksheet/0"},
+    "worksheet": {"type": "string", "pattern": "^w[0-9a-hjkmnp-tv-z]{8}$"},
+    "space": {"type": "string", "description": "The space's name and description."},
+    "instructions": {"type": "string", "description": "The version of the interpretation guide."},
+    "today": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "The day the inputs were received."},
+    "inputs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ref", "raw", "origin", "note", "text"],
+        "properties": {
+          "ref": {"type": "string", "pattern": "^i[1-9][0-9]*$"},
+          "raw": {"type": "string"},
+          "origin": {"type": "string"},
+          "note": {"type": ["string", "null"]},
+          "text": {"type": "string", "description": "The input, each line as N: text."}
+        }
+      }
+    },
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "kind", "title", "sections"],
+        "properties": {
+          "path": {"type": "string"},
+          "kind": {"type": "string"},
+          "title": {"type": "string"},
+          "sections": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "page", "section", "text", "strength", "from", "until", "recorded"],
+        "properties": {
+          "id": {"type": "string"},
+          "page": {"type": "string"},
+          "section": {"type": ["string", "null"]},
+          "text": {"type": "string"},
+          "strength": {"enum": ["reviewed", "agent", "imported"]},
+          "from": {"type": ["string", "null"]},
+          "until": {"type": ["string", "null"]},
+          "recorded": {"type": "string"}
+        }
+      }
+    },
+    "truncated": {"type": "boolean"}
+  }
+}

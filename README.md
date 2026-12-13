@@ -24,7 +24,7 @@ docker build -t knowr:0 .
 **2. Start knowr.** Your knowledge lives in `~/knowr`, as Markdown in git. Nothing listens outside the container. Set `TZ` to your time zone; without it, dates are in UTC.
 
 ```bash
-docker run -d --name knowr -e TZ=America/New_York -v ~/knowr:/data knowr:0
+docker run -d --name knowr -e TZ=America/New_York --add-host=host.docker.internal:host-gateway -v ~/knowr:/data knowr:0
 ```
 
 **3. Connect Claude Code.** `--scope user` makes knowr available in every project. Any MCP client that starts stdio servers connects the same way.
@@ -251,23 +251,51 @@ An agent that knows nothing about a space can call `ask` with no query to get it
 
 ## Commands
 
-Run these with the host script `./scripts/knowr`, or inside the container with `docker exec -it knowr knowr`. MCP clients get `ask` and `tell` as tools, and `digest` with M2.
+Run these with the host script `./scripts/knowr`, or inside the container with `docker exec -it knowr knowr`. MCP clients get `ask`, `tell`, and `digest` as tools.
 
 | Command | Does | From |
 |---|---|---|
-| `knowr ask [QUERY] [--map] [--page P] [--budget N]` | Search, fetch a page or raw input, or show the topic map | M1 |
+| `knowr ask [QUERY] [--map] [--page P] [--budget N] [--as-of DATE]` | Search, fetch a page or raw input, or show the topic map; with `--as-of`, the claims as they stood on a date | M1, M2 |
 | `knowr tell [FILE\|-] [--note TEXT]` | Push an input and print its receipt | M1 |
 | `knowr token create\|list\|revoke\|generate` | Manage network tokens | M1 |
 | `knowr mcp` | MCP over stdio, for local clients | M1 |
 | `knowr hook claude-code` | Print context for a Claude Code hook: the topic map at session start, and the notes that match each prompt | M1 |
 | `knowr space list` | List spaces and their descriptions | M1 |
 | `knowr index --rebuild` | Rebuild the index from git | M1 |
-| `knowr schema NAME` | Print a JSON Schema: `envelope`, `operations`, `receipt`, or `vacuum` | M1 |
+| `knowr schema NAME` | Print a JSON Schema (`envelope`, `operations`, `receipt`, `vacuum`, or `worksheet`), or `instructions`, the interpretation guide | M1 |
 | `knowr digest [--proposal ID]` | Print a worksheet, or submit operations with `--worksheet ID --ops FILE` | M2 |
-| `knowr review` | Accept or reject pending and held proposals | M2 |
+| `knowr digest --model NAME [--proposal ID \| --all]` | Digest pending proposals with a model backend from `models.yaml` | M2 |
+| `knowr model list` | List the model backends in `models.yaml` | M2 |
+| `knowr review [--as NAME]` | Accept, reject, or send back pending and held proposals, in an interactive terminal | M2 |
 | `knowr lint` | Check for stale claims, missing sources, duplicates, and broken links | M3 |
 
 Commands that work on a space take `--space S`; the default is `me`. The full list is in [spec/12-interfaces.md](spec/12-interfaces.md).
+
+## Digesting with a local model
+
+Any agent can digest: Claude Code through the MCP `digest` tool, a person with `knowr digest --worksheet`, or a model backend that knowr calls for you. Backends are named in `models.yaml` in the data folder (`~/knowr/models.yaml` with the quickstart's mounts). For Ollama on the Mac:
+
+```yaml
+version: 0
+models:
+  gemma:
+    adapter: openai
+    url: http://host.docker.internal:11434/v1
+    model: gemma4:26b
+    settings:
+      temperature: 0
+      reasoning_effort: none
+      keep_alive: 0
+```
+
+Then:
+
+```bash
+./scripts/knowr digest --model gemma --all
+./scripts/knowr review
+```
+
+The container reaches the Mac at `host.docker.internal`, which the run command's `--add-host` sets up under any Docker. Any OpenAI-compatible server works the same way (LM Studio, llama.cpp, vLLM, or a hosted API, whose key goes in an environment variable named by `api_key_env`), and so does any program that reads the prompt on standard input (`adapter: command`). Everything a backend digests stays on the Mac only if the backend does. [spec/04-store.md](spec/04-store.md#model-backends) has the details.
 
 ## Pulling in memories: the vacuum
 
@@ -332,7 +360,7 @@ Other folders, such as a notes directory, go in a `vacuum.yaml` sources file, pa
 Local clients need no secrets. For anything that can't run `docker exec`, publish the port on loopback and give each client its own token:
 
 ```bash
-docker run -d --name knowr -e TZ=America/New_York -p 127.0.0.1:8765:8765 -v ~/knowr:/data knowr:0
+docker run -d --name knowr -e TZ=America/New_York --add-host=host.docker.internal:host-gateway -p 127.0.0.1:8765:8765 -v ~/knowr:/data knowr:0
 docker exec -it knowr knowr token create claude-desktop --space me --scope write
 ```
 
@@ -404,9 +432,9 @@ docker rm -f -v knowr
 |---|---|---|
 | M0 | The design: spec, eval set, and schemas | Done |
 | M1 | Store, `tell`, `ask` and the topic map, the socket, CLI, HTTP with tokens, MCP over stdio, the vacuum, and the image | Done |
-| M2 | `digest`: worksheets, operations, validation, review, and `as_of` | Planned |
+| M2 | `digest`: worksheets, operations, validation, review, `as_of`, and model backends | Planned |
 | M3 | Policy and lint | Planned |
-| M4 | Model backends, so `digest` can run unattended | Planned |
+| M4 | Unattended digests, and Claude and agy as backends knowr calls itself | Planned |
 | M5 | Teams: group spaces, sharing, separate reviewers, and MCP over HTTP | Planned |
 
 ## Repository

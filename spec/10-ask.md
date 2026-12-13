@@ -6,7 +6,7 @@
 - `page`: a page path to fetch whole, instead of a query. A raw input's path works too, and returns the input with its origin.
 - `map`: return matching pages and sections instead of passages (below).
 - `budget`: in tokens (characters divided by 4), from 1 to 100,000; defaults to `default_budget`. It covers everything below the answer's first line.
-- `as_of`: a date, to see what knowr knew then. This works from the index's history.
+- `as_of`: a date, to see what knowr knew then. This works from the index's history: the claims that were current at the end of that day (UTC), grouped by page and section, each tagged with what has become of it since (`superseded by kxxxxxx on DATE`, `retracted on DATE`, `removed on DATE`, or `reworded on DATE`). The full-text index holds only the present, so claims are ranked by how many of the query's words they contain; with no query, every claim then is listed, by page. `as_of` doesn't combine with `page` or `map`, and unreviewed inputs aren't shown.
 
 **How it answers:**
 1. BM25 over claims, uncited text, page titles and headings, and page keywords. Frontmatter keywords count double. A match on a page's title or keywords, or on a heading, counts for everything under it, so asking about a page's subject brings in that page.

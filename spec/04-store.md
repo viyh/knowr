@@ -56,6 +56,36 @@ channels:
 - `tell.vacuum_action` decides what happens to vacuumed input once it's digested: `review` holds it for a person, and `policy` lets the space's rules decide ([09-policy-review.md](09-policy-review.md)).
 - `channels` sets the trust each channel's inputs get ([06-inputs.md](06-inputs.md)).
 
+## Model backends
+
+`/data/models.yaml`, next to `tokens.yaml`, names the model backends that `knowr digest --model NAME` can use (M2). knowr knows no model ecosystem: a backend is an OpenAI-compatible chat API or a program.
+
+```yaml
+version: 0
+models:
+  gemma:
+    adapter: openai
+    url: http://host.docker.internal:11434/v1
+    model: gemma4:26b
+    api_key_env: null        # the name of an environment variable that holds the key; never the key
+    max_tokens: 8192         # the output cap for each answer
+    timeout: 600             # seconds to wait for each answer
+    settings:                # fields added to each request
+      temperature: 0
+      reasoning_effort: none
+      keep_alive: 0
+  my-model:
+    adapter: command
+    command: [/usr/local/bin/my-model]
+```
+
+- **`openai`:** posts to `<url>/chat/completions` with the model, the messages, `max_tokens`, JSON mode (`response_format: json_object`), and `settings`, which can't replace the model, the messages, or `stream`. An answer cut off at the cap is sent back as a problem.
+- **`command`:** runs the program in the container with `{"messages": [...], "max_tokens": N}` on standard input, and takes its standard output as the answer. A program that exits with an error or runs past `timeout` fails the digest.
+- **The prompt** is the same for every backend: the interpretation guide, then the operations schema, then the worksheet as JSON.
+- **Tries:** knowr submits each answer and sends problems back until one passes or `max_submissions` is used up. An answer that isn't a JSON object, or stops at the cap, is sent back without a submission, up to 3 times. A proposal whose answers keep failing stays pending.
+- **One at a time:** the CLI uses one backend per run and digests proposals one after another.
+- `knowr model list` shows each backend, and whether its key's environment variable is set, never its value.
+
 ## Formats
 
 - knowr's own files (config, policy, secret rules, vacuum sources, and eval cases) and page frontmatter use YAML.

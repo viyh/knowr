@@ -2,6 +2,7 @@
 
 import math
 from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 from pathlib import PurePosixPath
 
 from knowr.index import Index, Snapshot
@@ -47,12 +48,30 @@ class Answer:
 
 
 def answer(
-    index: Index, query: str | None = None, *, page: str | None = None, map: bool = False, budget: int | None = None, min_terms: int = 1
+    index: Index,
+    query: str | None = None,
+    *,
+    page: str | None = None,
+    map: bool = False,
+    budget: int | None = None,
+    min_terms: int = 1,
+    as_of: str | None = None,
 ) -> Answer:
-    """ask, with a count of what it found. With min_terms, a query matches only items that contain that many of its words."""
+    """ask, with a count of what it found. With min_terms, a query matches only items that contain that many of its
+    words. With as_of, a date, it answers from the claims as they stood then."""
     query = " ".join((query or "").split())
     if page is not None and (query or map):
         raise AskError("ask takes a page or a query, not both")
+    day = None
+    if as_of is not None:
+        if page is not None or map:
+            raise AskError("as_of works with a query, or alone for every claim then; not with page or map")
+        try:
+            day = date.fromisoformat(as_of) if len(as_of) == 10 else None
+        except ValueError:
+            day = None
+        if day is None:
+            raise AskError(f"as_of must be a date such as 2026-12-01, not {as_of!r}")
     if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or not 1 <= budget <= MAX_BUDGET):
         raise AskError(f"budget must be a whole number from 1 to {MAX_BUDGET}")
     if isinstance(min_terms, bool) or not isinstance(min_terms, int) or not 1 <= min_terms <= MAX_MIN_TERMS:
@@ -61,7 +80,10 @@ def answer(
     with index.reading() as snapshot:
         budget = budget or snapshot.config["ask"]["default_budget"]
         map_on = snapshot.config["map"]["enabled"]
-        if page is not None:
+        if day is not None:
+            header = f'ask "{query}" --as-of {day}' if query else f"ask --as-of {day}"
+            body, found = _as_of(snapshot, query, day, budget)
+        elif page is not None:
             header, body = f"ask --page {page}", _whole_page(snapshot, page, budget)
         elif not query:
             header, body = "ask", _contents(snapshot, budget) if map_on else MAP_OFF
@@ -76,6 +98,71 @@ def answer(
             found = len(match.items)
     return Answer(f"{header} (budget {budget}, used {tokens(body)})\n\n{body}", found)
 
+
+
+def _as_of(snapshot: Snapshot, query: str, day: date, budget: int) -> tuple[str, int]:
+    """Claims as they stood at the end of a day (UTC), from the index's history, with what has become of each
+    since. The full-text index holds only the present, so claims are ranked by how many of the query's words
+    they contain."""
+    con = snapshot.con
+    end = datetime.combine(day + timedelta(days=1), time())
+    rows = con.execute(
+        """
+        SELECT v.claim_id, v.page, v.section, v.text, v.strength, v.valid_from, v.valid_until, v.recorded_from,
+               now.status, now.superseded_by, now.recorded_from, now.text
+        FROM fact_claim_version v
+        LEFT JOIN fact_claim_version now ON now.claim_id = v.claim_id AND now.recorded_to IS NULL
+        WHERE v.status = 'current' AND v.recorded_from < ? AND (v.recorded_to IS NULL OR v.recorded_to >= ?)
+        ORDER BY v.page, v.section, v.recorded_from, v.claim_id
+        """,
+        [end, end],
+    ).fetchall()
+    if query:
+        stems = {term for _, term in con.execute("SELECT raw_term, term FROM fts_main_doc.analyze_text(?)", [query]).fetchall()}
+        matched = _words(con, [row[3] for row in rows], stems)
+        scored = [(len(words), row) for words, row in zip(matched, rows, strict=True) if words]
+        scored.sort(key=lambda entry: -entry[0])
+        rows = [row for _, row in scored]
+    if not rows:
+        return ("No claims matched then." if query else "No claims then."), 0
+    titles = dict(con.execute("SELECT path, title FROM page").fetchall())
+
+    def render(count: int) -> str:
+        shown = rows[:count]
+        blocks = []
+        for page in dict.fromkeys(row[1] for row in shown):
+            lines = [f"## {page}: {titles[page]}" if page in titles else f"## {page}"]
+            current = None
+            for row in sorted((row for row in shown if row[1] == page), key=lambda row: (row[2], row[7], row[0])):
+                if row[2] and tuple(row[2]) != current:
+                    lines.append(f"### {' > '.join(row[2])}")
+                current = tuple(row[2])
+                lines.append(f"- {_clip(row[3])} {_then_tag(row)}")
+            blocks.append("\n".join(lines))
+        if count < len(rows):
+            blocks.append(f"More: {_count(len(rows) - count, 'claim')}")
+        return "\n\n".join(blocks)
+
+    return _fit(render, len(rows), budget), len(rows)
+
+
+def _then_tag(row: tuple) -> str:
+    claim_id, _, _, text, strength, valid_from, valid_until, recorded, status, by, changed, now_text = row
+    parts = [claim_id, strength]
+    if valid_from:
+        parts.append(f"from {valid_from}")
+    if valid_until:
+        parts.append(f"until {valid_until}")
+    if not valid_from:
+        parts.append(f"recorded {recorded:%Y-%m-%d}")
+    tag = ", ".join(parts)
+    if status == "superseded":
+        tag += f"; superseded by {by} on {changed:%Y-%m-%d}"
+    elif status in ("retracted", "removed"):
+        tag += f"; {status} on {changed:%Y-%m-%d}"
+    elif now_text != text:
+        tag += f"; reworded on {changed:%Y-%m-%d}"
+    return f"[{tag}]"
 
 def summary(index: Index) -> str | None:
     """One line about the space for the MCP server instructions: its description and largest folders."""

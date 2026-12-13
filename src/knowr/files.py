@@ -301,3 +301,8 @@ def _line(lines: Mapping[KeyPath, int], path: KeyPath) -> int | None:
         if not path:
             return None
         path = path[:-1]
+
+
+def instructions() -> str:
+    """The interpretation guide that agents get with every worksheet."""
+    return files("knowr").joinpath("schemas", "instructions.md").read_text()

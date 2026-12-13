@@ -4,7 +4,7 @@
 
 `/run/knowr/knowr.sock` carries every request, administration included. The CLI, stdio MCP (`knowr mcp`), and the vacuum use it. It needs no token, because access to it is local administration ([03-security.md](03-security.md)). The socket has mode 0600, in a folder with mode 0700. knowr replaces a stale socket when it starts, but refuses to start if another knowr is still serving on it.
 
-Only the socket serves administration, under `/v0/admin/`: listing spaces (`GET spaces`), rebuilding a space's index (`POST s/{space}/rebuild`), and tokens (`GET tokens`, `POST tokens`, `DELETE tokens/{name}`). The port has none of these routes.
+Only the socket serves administration, under `/v0/admin/`: listing spaces (`GET spaces`), rebuilding a space's index (`POST s/{space}/rebuild`), tokens (`GET tokens`, `POST tokens`, `DELETE tokens/{name}`), and review: open proposals by when their input arrived (`GET s/{space}/proposals`), one proposal's inputs, digest message, and page diff (`GET s/{space}/proposals/{id}`), and `POST s/{space}/proposals/{id}/accept`, `reject`, or `redo`, with `by` (the reviewer), `reason` (for reject), and `head` (the commit the reviewer saw; a proposal that has changed since is refused). `redo` drops a held proposal's page commit, so it's pending again. The port has none of these routes.
 
 ## HTTP
 
@@ -14,9 +14,9 @@ Port 8765 in the container, published only on request and only on loopback ([02-
 - `POST /v0/s/{space}/tell`: `input`, and optionally `note`, `media_type`, `channel`, and `client`; returns a receipt ([07-tell-digest.md](07-tell-digest.md)). On the socket, `channel` is `cli` (the default), `mcp`, or `vacuum`. On the port, it's `http` (the default) or `vacuum`, `client` defaults to the `User-Agent`, and the envelope records the token's name.
 - `POST /v0/s/{space}/batch`: for the vacuum. `inputs`, a list of up to 500 objects with `input` and optionally `media_type`, `note`, and `origin`, and optionally `client`. The channel is `vacuum`. Each input is checked on its own: a refused one is reported with its reason and problems, and the rest are stored, in proposals split at `worksheet_budget`. The service fills in each origin's `previous`. Returns the proposals and one result per input (`stored` or `duplicate` with a receipt, or `rejected`).
 - `GET /v0/s/{space}/origins/{tool}`: the latest input from each origin path a tool has sent, the one no later input names as `previous`: path, SHA-256, input, status, time received, the origin's source and project, and whether it's a deletion record. The vacuum uses it to skip unchanged files and record deleted ones.
-- `POST /v0/s/{space}/digest` (M2)
+- `POST /v0/s/{space}/digest`: with no `operations`, optionally `proposal`; returns a worksheet for that pending proposal or the oldest, or `{"status": "idle"}` when none is pending. With an operations document ([08-operations.md](08-operations.md)), and optionally `agent`, it submits them and returns `status` (`invalid` with `problems` and `tries_left`, or `held` with the new commit, the policy decision, and the claims added, superseded, and retracted). Both need a `write` token on the port, where the token's name is recorded as the agent, before any `agent` given. A held proposal gets 409; an unknown worksheet, 404.
 - `GET /v0/instructions`: the MCP server instructions, with a summary line for each space the caller can read.
-- `GET /v0/schema/{envelope|operations|receipt|vacuum}`; `worksheet` and `instructions` come with `digest`.
+- `GET /v0/schema/{envelope|operations|receipt|vacuum|worksheet}`, and `GET /v0/schema/instructions` for the interpretation guide: `{"instructions": "interpret/0.2", "text": ...}`.
 - `GET /v0/health`: returns only status and version.
 
 Request bodies are JSON objects sent as `application/json`, at most 8 MiB; unknown fields are refused. Errors are `{"error": ...}` with the HTTP status: 400 for a bad request, 401 without a valid token, 403 for a refused Host or Origin or a `read` token that tries to write, 404 for a space the token can't use (the same answer as for one that doesn't exist), 413, 415, and 422 for a refused input, which also gives the reason and each problem's rule and line.
@@ -29,13 +29,13 @@ MCP runs over stdio in the MVP. `knowr mcp` starts the MCP adapter, `knowr-mcp`:
 
 - `ask(space, query, page, map, budget, as_of)`: with no query, it returns a map of the space ([10-ask.md](10-ask.md)).
 - `tell(space, input, note)`: returns a receipt ([07-tell-digest.md](07-tell-digest.md)).
-- `digest(space, proposal, worksheet, operations)`: with no `worksheet`, it returns a worksheet; with `worksheet` and `operations`, it submits them. Its description carries the interpretation guide ([08-operations.md](08-operations.md)).
+- `digest(space, proposal, worksheet, summary, operations, skipped)`: with no `worksheet`, it returns a worksheet; with `worksheet` and the rest of an operations document, it submits them, recording the MCP client as the agent. Its description carries the interpretation guide ([08-operations.md](08-operations.md)), and its input schema inlines the operations schema's definitions, so a client can check each operation. The adapter fetches both from the service when it starts.
 
 The server instructions, loaded at session start:
 
 > knowr is the knowledge base for this space. Call ask before working on a topic, with synonyms and related terms in the query; call it with no query to see what the space covers. When you learn something durable (a fact, decision, preference, procedure, or change in status), call tell with the text. To turn pending inputs into claims, call digest, fill in the worksheet it returns, and call digest again with the operations. People approve risky changes; agents can't.
 
-Until `digest` exists (M2), the instructions end after "call tell with the text". With `map.summary` on, knowr adds one line per space after these instructions ([10-ask.md](10-ask.md)). The adapter fetches them from the service when it starts, so they always match the service.
+With `map.summary` on, knowr adds one line per space after these instructions ([10-ask.md](10-ask.md)). The adapter fetches them from the service when it starts, so they always match the service.
 
 ## CLI
 
@@ -46,14 +46,14 @@ The CLI runs inside the container. On the host, the repo's `scripts/knowr` calls
 - `knowr ask [QUERY] [--space S] [--page P] [--map] [--budget N] [--as-of DATE]`
 - `knowr tell [FILE|-] [--space S] [--note TEXT]`: prints a receipt.
 - `knowr digest [--space S] [--proposal ID]`: prints a worksheet. `knowr digest --worksheet ID --ops FILE` submits operations.
-- `knowr review [--space S]`
+- `knowr review [--space S] [--as NAME]`: needs an interactive terminal. For each open proposal it shows the inputs (with redactions), the digest message, and the page diff, then asks: accept, reject (with a reason), digest again (held) or print the worksheet (pending), skip, or quit. The reviewer is `--as`, else `KNOWR_REVIEWER`, which `scripts/knowr` sets from git's `user.name`, else `owner`.
 - `knowr vacuum <preset> | --sources FILE [--space S] [--dry-run | --watch [--interval T] [--settle T]]`: runs in the vacuum's container, reading sources mounted under `/sources` ([11-vacuum.md](11-vacuum.md)). `--sources - --mounts` reads a sources file on standard input and prints what to mount, for `knowr-vacuum`.
 - `knowr hook claude-code [--space S] [--budget N] [--start-budget N] [--min-terms N]`: reads a Claude Code hook's event on standard input and prints context for it, or nothing ([Hooks](#hooks)).
 - `knowr token create|list|revoke|generate`: all but `generate` go through the service.
 - `knowr space list` (`create` in M5)
 - `knowr lint [--space S] [--worksheet]`
 - `knowr index --rebuild [--space S]`: every space, unless one is named.
-- `knowr schema NAME`
+- `knowr schema NAME`: a JSON Schema, or `instructions` for the interpretation guide.
 - `knowr sql`: opens the index read-only. Deferred past M1 (decided 2026-12-12): DuckDB lets only one process open the index, so it will run through the service.
 
 ## Hooks

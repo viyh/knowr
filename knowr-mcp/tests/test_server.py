@@ -64,13 +64,20 @@ def test_tools_and_instructions(socket_path):
     assert instructions.startswith("knowr is the knowledge base for this space. Call ask before working on a topic")
     assert "\nme: Personal knowledge: facts, decisions, preferences, procedures, and status." in instructions
     by_name = {tool.name: tool for tool in tools}
-    assert set(by_name) == {"ask", "tell"}
-    assert set(by_name["ask"].input_schema["properties"]) == {"query", "page", "map", "budget", "space"}
+    assert set(by_name) == {"ask", "tell", "digest"}
+    assert "call digest, fill in the worksheet" in instructions
+    assert set(by_name["ask"].input_schema["properties"]) == {"query", "page", "map", "budget", "as_of", "space"}
     assert by_name["ask"].input_schema.get("required", []) == []
     assert set(by_name["tell"].input_schema["properties"]) == {"input", "note", "space"}
     assert by_name["tell"].input_schema["required"] == ["input"]
     assert by_name["ask"].annotations.read_only_hint is True
     assert by_name["tell"].annotations.read_only_hint is False
+    digest = by_name["digest"]
+    assert digest.description.startswith("Turn pending inputs into claims") and "You're turning an input into changes" in digest.description
+    assert set(digest.input_schema["properties"]) == {"worksheet", "summary", "operations", "skipped", "proposal", "space"}
+    assert "$ref" not in json.dumps(digest.input_schema)
+    kinds = [item["properties"]["op"]["enum"][0] for item in digest.input_schema["properties"]["operations"]["items"]["anyOf"]]
+    assert kinds == ["create_page", "add_claim", "add_source", "supersede_claim", "retract_claim", "flag_conflict"]
 
 
 def test_tell_then_ask_and_the_map(socket_path):
@@ -127,3 +134,37 @@ def test_without_a_service_it_stops_with_a_message(monkeypatch, tmp_path, capsys
     monkeypatch.setattr(cli, "WAIT", 0.3)
     assert cli.main([]) == 1
     assert capsys.readouterr().err == f"knowr-mcp: can't reach the knowr service at {path}; is it running?\n"
+
+
+def test_digest_hands_out_a_worksheet_and_takes_operations(socket_path):
+    told = "The closet box runs Debian 13.\n"
+
+    async def first(client):
+        receipt = await client.call_tool("tell", {"input": told})
+        return receipt, await client.call_tool("digest", {"proposal": json.loads(text(receipt))["proposal"]})
+
+    receipt, handed = session(socket_path, first)
+    proposal = json.loads(text(receipt))["proposal"]
+    sheet = json.loads(text(handed))
+    assert sheet["schema"] == "knowr.worksheet/0" and sheet["inputs"][0]["text"] == "1: The closet box runs Debian 13.\n"
+    create = {"op": "create_page", "page": "pages/closet.md", "kind": "knowledge", "title": "Closet box", "sections": ["System"], "keywords": None}
+    claim = {"op": "add_claim", "page": "pages/closet.md", "section": "System", "text": "The closet box runs Debian 14.",
+             "sources": [{"input": "i1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None}  # fmt: skip
+
+    async def answer(client):
+        wrong = await client.call_tool("digest", {"worksheet": sheet["worksheet"], "summary": "Closet box OS", "operations": [create, claim]})
+        fixed = {**claim, "text": "The closet box runs Debian 13."}
+        right = await client.call_tool("digest", {"worksheet": sheet["worksheet"], "summary": "Closet box OS", "operations": [create, fixed]})
+        misuse = await client.call_tool("digest", {"operations": []})
+        return wrong, right, misuse
+
+    wrong, right, misuse = session(socket_path, answer)
+    problems = json.loads(text(wrong))
+    assert problems["status"] == "invalid" and "not in the cited lines: 14." in problems["problems"][0]["message"]
+    result = json.loads(text(right))
+    assert (result["status"], result["proposal"]) == ("held", proposal)
+    assert misuse.is_error and "give the worksheet" in text(misuse)
+    repo = socket_path.parent.parent / "data" / "spaces" / "me"
+    trailers = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%(trailers:key=Knowr-Agent,valueonly)", f"knowr/p/{proposal}"],
+                              capture_output=True, text=True, check=True).stdout  # fmt: skip
+    assert trailers.strip()

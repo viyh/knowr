@@ -81,16 +81,27 @@ def mounts(args):
     return [args[i + 1] for i, arg in enumerate(args) if arg == "--mount"]
 
 
-def test_knowr_runs_the_cli_in_the_container(docker):
+def test_knowr_runs_the_cli_in_the_container(docker, monkeypatch):
+    monkeypatch.setenv("KNOWR_REVIEWER", "Pat Example")
     result = run("knowr", "ask", "ssh key exchange", stdin=subprocess.DEVNULL)
     assert result.returncode == 0, result.stderr
-    assert docker() == [["exec", "-i", "knowr", "knowr", "ask", "ssh key exchange"]]
+    assert docker() == [["exec", "-i", "--env", "KNOWR_REVIEWER=Pat Example", "knowr", "knowr", "ask", "ssh key exchange"]]
 
 
-def test_knowr_container_name_can_change(docker, monkeypatch):
+def test_knowr_container_name_can_change_and_the_reviewer_comes_from_git(docker, monkeypatch, tmp_path):
     monkeypatch.setenv("KNOWR_CONTAINER", "knowr-test")
-    run("knowr", "--version", stdin=subprocess.DEVNULL)
-    assert docker() == [["exec", "-i", "knowr-test", "knowr", "--version"]]
+    monkeypatch.delenv("KNOWR_REVIEWER", raising=False)
+    config = tmp_path / "gitconfig"
+    config.write_text("[user]\n\tname = Sam Example\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    run("knowr", "--version", stdin=subprocess.DEVNULL, cwd=tmp_path)
+    config.write_text("")
+    run("knowr", "--version", stdin=subprocess.DEVNULL, cwd=tmp_path)
+    assert docker() == [
+        ["exec", "-i", "--env", "KNOWR_REVIEWER=Sam Example", "knowr-test", "knowr", "--version"],
+        ["exec", "-i", "--env", "KNOWR_REVIEWER=", "knowr-test", "knowr", "--version"],
+    ]
 
 
 def test_vacuum_mounts_only_the_allowlist_read_only(claude):

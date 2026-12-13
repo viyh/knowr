@@ -1,0 +1,264 @@
+"""Model backends: knowr digest --model against a fake OpenAI-compatible server and a fake command."""
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from knowr.models import Reply, _parse, prompt
+
+STORAGE = "The NAS keeps everything on a ZFS pool called tank.\nIt scrubs every Sunday at 04:00.\n"
+
+
+class FakeServer:
+    """An OpenAI-compatible chat API that answers from a queue and records each request."""
+
+    def __init__(self):
+        self.answers: list = []
+        self.requests: list[dict] = []
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fake.requests.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
+                answer = fake.answers.pop(0)
+                if isinstance(answer, int):
+                    self.send_response(answer)
+                    self.end_headers()
+                    self.wfile.write(b'{"error": "overloaded"}')
+                    return
+                content, finish = answer if isinstance(answer, tuple) else (answer, "stop")
+                data = json.dumps({"choices": [{"message": {"content": content}, "finish_reason": finish}], "usage": {"completion_tokens": 9}})
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(data.encode())
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+
+
+@pytest.fixture(scope="module")
+def fake():
+    server = FakeServer()
+    yield server
+    server.close()
+
+
+@pytest.fixture
+def models(served, fake, tmp_path):
+    """Writes models.yaml with a fake openai backend and fake commands."""
+    script = tmp_path / "answer.sh"
+    script.write_text('#!/bin/sh\ncat > "$(dirname "$0")/stdin.json"\ncat "$(dirname "$0")/answer.json"\n')
+    script.chmod(0o755)
+    failing = tmp_path / "fail.sh"
+    failing.write_text("#!/bin/sh\necho 'model crashed' >&2\nexit 3\n")
+    failing.chmod(0o755)
+    hanging = tmp_path / "hang.sh"
+    hanging.write_text("#!/bin/sh\nexec sleep 30\n")
+    hanging.chmod(0o755)
+    (served.root / "data" / "models.yaml").write_text(f"""\
+version: 0
+models:
+  fake:
+    adapter: openai
+    url: {fake.url}
+    model: fake-1
+    api_key_env: FAKE_MODEL_KEY
+    max_tokens: 1000
+    settings:
+      temperature: 0
+      reasoning_effort: none
+      keep_alive: 0
+  script:
+    adapter: command
+    command: [{script}]
+  failing:
+    adapter: command
+    command: [{failing}]
+  hanging:
+    adapter: command
+    command: [{hanging}]
+    timeout: 1
+  down:
+    adapter: openai
+    url: http://127.0.0.1:9/v1
+    model: nothing
+""")
+    fake.answers.clear()
+    fake.requests.clear()
+    yield tmp_path
+    for item in served.local("GET", "/v0/admin/s/me/proposals").body["proposals"]:
+        served.local("POST", f"/v0/admin/s/me/proposals/{item['proposal']}/reject", {"reason": "test cleanup"})
+
+
+def tell(served, text):
+    answer = served.local("POST", "/v0/s/me/tell", {"input": text})
+    assert answer.status == 200, answer.body
+    return answer.body["proposal"]
+
+
+def ops(page, lead="The NAS", time="04:00", worksheet=None):
+    document = {
+        "summary": "Storage pool",
+        "operations": [
+            {"op": "create_page", "page": page, "kind": "knowledge", "title": "Storage", "sections": ["Pools"], "keywords": None},
+            {"op": "add_claim", "page": page, "section": "Pools", "text": f"{lead} scrubs the tank pool every Sunday at {time}.",
+             "sources": [{"input": "i1", "from": 1, "to": 2}], "valid_from": None, "valid_until": None},
+        ],
+        "skipped": [],
+    }  # fmt: skip
+    if worksheet:
+        document["worksheet"] = worksheet
+    return json.dumps(document)
+
+
+def digest(served, *args):
+    return served.cli("digest", "--model", *args)
+
+
+def test_a_good_answer_is_submitted_with_the_model_as_agent(served, fake, models):
+    proposal = tell(served, STORAGE + "Model case 1.\n")
+    fake.answers.append(ops("pages/model-one.md"))
+    served.env["FAKE_MODEL_KEY"] = "test-key-value"
+    try:
+        result = digest(served, "fake")
+    finally:
+        del served.env["FAKE_MODEL_KEY"]
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith(f"{proposal}: held by fake in 1 try, 2 operations, ")
+    assert "policy would merge" in result.stdout
+    [request] = fake.requests
+    assert request["path"] == "/v1/chat/completions" and request["auth"] == "Bearer test-key-value"
+    body = request["body"]
+    assert (body["model"], body["max_tokens"], body["response_format"]) == ("fake-1", 1000, {"type": "json_object"})
+    assert (body["temperature"], body["reasoning_effort"], body["keep_alive"]) == (0, "none", 0)
+    system, user = body["messages"]
+    assert system["content"].startswith("You're turning an input into changes") and '"knowr.operations/0"' in system["content"]
+    assert user["content"].startswith("The worksheet:\n\n") and "1: The NAS keeps everything" in user["content"]
+    shown = served.local("GET", f"/v0/admin/s/me/proposals/{proposal}").body
+    assert "Knowr-Agent: fake (fake-1)" in shown["message"]
+
+
+def test_bad_answers_are_sent_back_until_one_passes(served, fake, models):
+    proposal = tell(served, STORAGE + "Model case 2.\n")
+    fake.answers += ["not json at all", (ops("pages/model-two.md")[:40], "length"), ops("pages/model-two.md", time="03:00"), "```json\n" + ops("pages/model-two.md") + "\n```"]
+    served.env["FAKE_MODEL_KEY"] = "x"
+    try:
+        result = digest(served, "fake", "--proposal", proposal)
+    finally:
+        del served.env["FAKE_MODEL_KEY"]
+    assert result.returncode == 0, result.stderr
+    assert f"{proposal}: held by fake in 2 tries" in result.stdout
+    messages = fake.requests[-1]["body"]["messages"]
+    feedback = [message["content"] for message in messages if message["role"] == "user"][1:]
+    assert feedback[0].startswith("That answer wasn't JSON (")
+    assert feedback[1].startswith("That answer stopped at the output limit (1000 tokens)")
+    assert feedback[2].startswith("knowr checked that answer and found these problems:") and "03:00" in feedback[2]
+
+
+def test_answers_that_keep_failing_leave_the_proposal_pending(served, fake, models):
+    proposal = tell(served, STORAGE + "Model case 3.\n")
+    fake.answers += [ops("pages/model-three.md", time="03:00")] * 3
+    served.env["FAKE_MODEL_KEY"] = "x"
+    try:
+        result = digest(served, "fake")
+    finally:
+        del served.env["FAKE_MODEL_KEY"]
+    assert result.returncode == 1
+    assert result.stdout.startswith(f"{proposal}: still pending after 3 tries by fake") and "03:00" in result.stdout
+    assert [item["status"] for item in served.local("GET", "/v0/admin/s/me/proposals").body["proposals"]] == ["pending"]
+    fake.answers += ["nope", "nope", "nope"]
+    served.env["FAKE_MODEL_KEY"] = "x"
+    try:
+        result = digest(served, "fake")
+    finally:
+        del served.env["FAKE_MODEL_KEY"]
+    assert "still pending after 0 tries" in result.stdout and "wasn't JSON" in result.stdout
+
+
+def test_a_command_backend_gets_the_messages_on_standard_input(served, models):
+    proposal = tell(served, STORAGE + "Model case 4.\n")
+    (models / "answer.json").write_text(ops("pages/model-four.md"))
+    result = digest(served, "script")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith(f"{proposal}: held by script in 1 try")
+    sent = json.loads((models / "stdin.json").read_text())
+    assert sent["max_tokens"] == 8192 and [message["role"] for message in sent["messages"]] == ["system", "user"]
+    shown = served.local("GET", f"/v0/admin/s/me/proposals/{proposal}").body
+    assert "Knowr-Agent: script\n" in shown["message"]
+
+
+def test_backends_that_fail_say_why_and_leave_the_proposal_pending(served, fake, models):
+    first = tell(served, STORAGE + "Model case 5.\n")
+    second = tell(served, STORAGE + "Model case 6.\n")
+    for name, message in (
+        ("failing", "the command exited with 3: model crashed"),
+        ("hanging", "no answer within 1 seconds"),
+        ("down", "can't reach http://127.0.0.1:9/v1: [Errno 111] Connection refused"),
+        ("fake", "the environment variable FAKE_MODEL_KEY isn't set"),
+    ):
+        result = digest(served, name, "--all")
+        assert result.returncode == 1, name
+        assert sorted(result.stdout.splitlines()) == sorted([f"{first}: still pending: {name}: {message}", f"{second}: still pending: {name}: {message}"])
+    fake.answers.append(503)
+    served.env["FAKE_MODEL_KEY"] = "x"
+    try:
+        result = digest(served, "fake", "--proposal", first)
+    finally:
+        del served.env["FAKE_MODEL_KEY"]
+    assert result.stdout == f'{first}: still pending: fake: {fake.url} answered 503: {{"error": "overloaded"}}\n'
+    assert [item["status"] for item in served.local("GET", "/v0/admin/s/me/proposals").body["proposals"]] == ["pending", "pending"]
+
+
+def test_digest_with_a_model_checks_its_arguments(served, models):
+    for args, error in (
+        (["nothing"], "models.yaml has no model named 'nothing'; it has down, failing, fake, hanging, script"),
+        (["fake", "--all", "--proposal", "p00000000"], "give --proposal or --all, not both"),
+        (["fake", "--worksheet", "w1"], "leave out --worksheet and --ops"),
+    ):
+        result = digest(served, *args)
+        assert result.returncode == 1 and error in result.stderr, (args, result.stderr)
+    assert "--all needs --model" in served.cli("digest", "--all").stderr
+    assert digest(served, "fake").stdout == "Nothing is pending in space me.\n"
+
+
+def test_model_list_never_shows_a_key(served, models):
+    served.env["FAKE_MODEL_KEY"] = "secret-looking-value"
+    try:
+        result = served.cli("model", "list")
+    finally:
+        del served.env["FAKE_MODEL_KEY"]
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0].split() == ["NAME", "ADAPTER", "MODEL", "WHERE", "KEY"]
+    assert "FAKE_MODEL_KEY (set)" in result.stdout and "secret-looking-value" not in result.stdout
+    assert any(line.startswith("script") and "answer.sh" in line for line in lines)
+
+
+def test_a_bad_models_file_is_reported(served, models):
+    path = served.root / "data" / "models.yaml"
+    path.write_text("version: 0\nmodels:\n  bad:\n    adapter: openai\n    url: http://user:pass@example.com/v1\n    model: x\n")
+    result = served.cli("model", "list")
+    assert result.returncode == 1 and "models.yaml" in result.stderr
+    path.unlink()
+    assert "there's no models.yaml" in served.cli("model", "list").stderr
+
+
+def test_parsing_answers():
+    entry = {"max_tokens": 100}
+    assert _parse(Reply('{"a": 1}', False, None), entry) == ({"a": 1}, "")
+    assert _parse(Reply('```json\n{"a": 1}\n```', False, None), entry) == ({"a": 1}, "")
+    assert _parse(Reply("[1]", False, None), entry)[1] == "That answer was JSON but not an object."
+    assert _parse(Reply('{"a": 1}', True, None), entry)[1].startswith("That answer stopped at the output limit (100 tokens)")
+    messages = prompt("Guide.\n", {"type": "object"}, {"worksheet": "w1"})
+    assert messages[0]["content"].startswith("Guide.\n\nAnswer with one JSON object") and messages[0]["content"].endswith('{"type":"object"}')

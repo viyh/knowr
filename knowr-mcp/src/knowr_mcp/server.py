@@ -1,7 +1,8 @@
-"""The MCP server: ask and tell over stdio, each one call to knowr's API on the local socket."""
+"""The MCP server: ask, tell, and digest over stdio, each one call to knowr's API on the local socket."""
 
 import json
 import time
+from dataclasses import dataclass
 from typing import Annotated, Any
 
 import anyio
@@ -20,7 +21,7 @@ ASK = (
     "grouped by page, each with its source and dates, within a token budget; put synonyms and related terms in the "
     "query. With no query, returns the space's topic map: its folders, pages, sections, keywords, and unreviewed "
     "inputs. With map and a query, returns only the map entries that match. With page, returns that page or raw "
-    "input whole."
+    "input whole. With as_of, a date, returns the claims as they stood then, and what became of each since."
 )
 TELL = (
     "Push text into the knowledge base: a fact, decision, preference, procedure, or change in status worth keeping. "
@@ -28,12 +29,31 @@ TELL = (
     "holds a secret. Telling the same text again returns the earlier receipt."
 )
 
+DIGEST = (
+    "Turn pending inputs into claims on pages. Call it with no worksheet to get a worksheet for the oldest pending "
+    "proposal, or for the one named. Interpret the worksheet's inputs as the guide below says, then call digest again "
+    "with the worksheet's ID, a summary, the operations, and what you skipped. knowr checks them: it returns problems "
+    "to fix and resubmit, or commits them to the proposal for a person to review.\n\nThe guide:\n\n"
+)
+
 Space = Annotated[str, Field(description="the space to use")]
 
 
-def build(client: Client, instructions: str) -> MCPServer:
+@dataclass(frozen=True)
+class Setup:
+    """What the adapter fetches from the service when it starts."""
+
+    instructions: str
+    guide: str
+    operations: dict
+
+
+def build(client: Client, setup: Setup) -> MCPServer:
     """An MCP server whose tools call the API through the client."""
-    server = MCPServer("knowr", instructions=instructions, version=__version__, log_level="WARNING")
+    server = MCPServer("knowr", instructions=setup.instructions, version=__version__, log_level="WARNING")
+    defs = setup.operations.get("$defs", {})
+    operation_items = _inline(setup.operations["properties"]["operations"]["items"], defs)
+    skipped_items = _inline(setup.operations["properties"]["skipped"]["items"], defs)
 
     @server.tool(description=ASK, annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False), structured_output=False)
     async def ask(
@@ -41,9 +61,10 @@ def build(client: Client, instructions: str) -> MCPServer:
         page: Annotated[str | None, Field(description="a page or raw input to return whole, such as pages/ssh.md")] = None,
         map: Annotated[bool, Field(description="with a query, return only the topic map entries that match")] = False,
         budget: Annotated[int | None, Field(description="the most tokens to return", ge=1, le=100_000)] = None,
+        as_of: Annotated[str | None, Field(description="a date such as 2026-12-01: answer from the claims as they stood then")] = None,
         space: Space = DEFAULT_SPACE,
     ) -> str:
-        body = {"query": query, "page": page, "map": map or None, "budget": budget}
+        body = {"query": query, "page": page, "map": map or None, "budget": budget, "as_of": as_of}
         result = await _call(client, ("s", space, "ask"), {key: value for key, value in body.items() if value is not None})
         return result["text"]
 
@@ -66,15 +87,56 @@ def build(client: Client, instructions: str) -> MCPServer:
             body["client"] = name
         return json.dumps(await _call(client, ("s", space, "tell"), body), indent=2)
 
+    @server.tool(
+        description=DIGEST + setup.guide,
+        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False),
+        structured_output=False,
+    )
+    async def digest(
+        ctx: Context,
+        worksheet: Annotated[str | None, Field(description="the worksheet the operations answer; leave it out to get a worksheet")] = None,
+        summary: Annotated[str | None, Field(description="one line, used as the commit subject")] = None,
+        operations: Annotated[
+            list[dict[str, Any]] | None,
+            Field(description="the changes to make, in order; an empty list if there are none", json_schema_extra={"items": operation_items}),
+        ] = None,
+        skipped: Annotated[
+            list[dict[str, Any]] | None,
+            Field(description="the parts of the inputs deliberately not stored", json_schema_extra={"items": skipped_items}),
+        ] = None,
+        proposal: Annotated[str | None, Field(description="without a worksheet: the pending proposal to digest (default: the oldest)")] = None,
+        space: Space = DEFAULT_SPACE,
+    ) -> str:
+        if worksheet is None:
+            if operations is not None or summary is not None or skipped is not None:
+                raise ToolError("give the worksheet these operations answer; call digest without operations to get one")
+            body: dict[str, Any] = {"proposal": proposal} if proposal else {}
+        else:
+            if proposal is not None:
+                raise ToolError("proposal is for getting a worksheet; the worksheet already names its proposal")
+            body = {
+                "schema": "knowr.operations/0",
+                "worksheet": worksheet,
+                "summary": summary,
+                "operations": operations if operations is not None else [],
+                "skipped": skipped if skipped is not None else [],
+            }
+            name = client_name(ctx)
+            if name:
+                body["agent"] = name
+        return json.dumps(await _call(client, ("s", space, "digest"), body), indent=2, ensure_ascii=False)
+
     return server
 
 
-def connect(client: Client, wait: float) -> str:
-    """Fetches the server instructions, waiting up to `wait` seconds for the service to start."""
+def connect(client: Client, wait: float) -> Setup:
+    """Fetches the server instructions, the interpretation guide, and the operations schema, waiting up to `wait`
+    seconds for the service to start."""
     deadline = time.monotonic() + wait
     while True:
         try:
-            return client.get("instructions")["instructions"]
+            instructions = client.get("instructions")["instructions"]
+            return Setup(instructions, client.get("schema", "instructions")["text"], client.get("schema", "operations"))
         except Unreachable:
             if time.monotonic() >= deadline:
                 raise
@@ -88,6 +150,18 @@ def client_name(ctx: Context) -> str | None:
     except AttributeError:
         return None
     return " ".join(part for part in (info.name, info.version) if part)[:200] or None
+
+
+def _inline(schema: Any, defs: dict) -> Any:
+    """The schema with each local $ref replaced by its definition, so it stands alone in a tool's input schema."""
+    if isinstance(schema, dict):
+        ref = schema.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/$defs/"):
+            return _inline(defs[ref.removeprefix("#/$defs/")], defs)
+        return {key: _inline(value, defs) for key, value in schema.items()}
+    if isinstance(schema, list):
+        return [_inline(item, defs) for item in schema]
+    return schema
 
 
 async def _call(client: Client, parts: tuple[str, ...], body: dict) -> Any:

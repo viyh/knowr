@@ -21,9 +21,9 @@ def main(argv: list[str] | None = None) -> int:
 
     client = Client()
     try:
-        instructions = connect(client, WAIT)
+        setup = connect(client, WAIT)
     except (Unreachable, ServiceError) as error:
         print(f"knowr-mcp: {error}", file=sys.stderr)
         return 1
-    build(client, instructions).run("stdio")
+    build(client, setup).run("stdio")
     return 0

@@ -1,0 +1,185 @@
+"""Model backends for knowr digest --model: each one turns the prompt into an answer across a process boundary,
+an OpenAI-compatible chat API or a program, so knowr knows no model ecosystem.
+
+The digest loop uses only knowr's HTTP API: it gets a worksheet, sends the prompt, submits the answer, and on
+problems sends them back and tries again, as many times as the service allows.
+"""
+
+import json
+import os
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from knowr import files
+
+FILE = "models.yaml"
+SAFETY_CALLS = 10
+LOCAL_TRIES = 3
+ERROR_LIMIT = 300
+
+
+class ModelError(Exception):
+    """A backend that can't be used or didn't answer."""
+
+
+@dataclass(frozen=True)
+class Reply:
+    text: str
+    stopped: bool
+    tokens: int | None
+
+
+def load(data: Path) -> dict[str, dict]:
+    """The backends named in models.yaml, by name."""
+    path = data / FILE
+    if not path.exists():
+        raise ModelError(f"there's no {FILE} in the data folder; add one to name model backends (see the README)")
+    return load_file(path)
+
+
+def load_file(path: Path) -> dict[str, dict]:
+    """The backends named in a models file, by name, with defaults filled in."""
+    entries = files.load_yaml(path, "models", path.name)["models"]
+    for entry in entries.values():
+        entry.setdefault("max_tokens", 8192)
+        entry.setdefault("timeout", 600)
+        if entry["adapter"] == "openai":
+            entry.setdefault("api_key_env", None)
+            entry.setdefault("settings", {})
+    return entries
+
+
+def prompt(guide: str, schema: dict, worksheet: dict) -> list[dict]:
+    """The same prompt for every model: the guide, then the operations schema, then the worksheet."""
+    system = (
+        guide.rstrip("\n")
+        + "\n\nAnswer with one JSON object: an operations document that follows this JSON Schema. Copy the worksheet's ID into "
+        "it. Write nothing outside the JSON object.\n\n"
+        + json.dumps(schema, separators=(",", ":"))
+    )
+    return [{"role": "system", "content": system}, {"role": "user", "content": "The worksheet:\n\n" + json.dumps(worksheet, indent=1, ensure_ascii=False)}]
+
+
+def backend(name: str, entry: dict) -> Callable[[list[dict]], Reply]:
+    if entry["adapter"] == "openai":
+        return lambda messages: _openai(name, entry, messages)
+    return lambda messages: _command(name, entry, messages)
+
+
+def _openai(name: str, entry: dict, messages: list[dict]) -> Reply:
+    headers = {"Content-Type": "application/json"}
+    if entry["api_key_env"]:
+        key = os.environ.get(entry["api_key_env"])
+        if not key:
+            raise ModelError(f"{name}: the environment variable {entry['api_key_env']} isn't set")
+        headers["Authorization"] = f"Bearer {key}"
+    body = {"model": entry["model"], "max_tokens": entry["max_tokens"], "response_format": {"type": "json_object"}, **entry["settings"]}
+    body["messages"] = messages
+    request = urllib.request.Request(entry["url"].rstrip("/") + "/chat/completions", data=json.dumps(body).encode(), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=entry["timeout"]) as response:
+            answer = json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        detail = " ".join(error.read().decode("utf-8", "replace").split())[:ERROR_LIMIT]
+        raise ModelError(f"{name}: {entry['url']} answered {error.code}: {detail}") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        reason = getattr(error, "reason", error)
+        raise ModelError(f"{name}: can't reach {entry['url']}: {reason}") from None
+    except ValueError:
+        raise ModelError(f"{name}: {entry['url']} didn't answer with JSON") from None
+    try:
+        choice = answer["choices"][0]
+        text = choice["message"]["content"] or ""
+    except (KeyError, IndexError, TypeError):
+        raise ModelError(f"{name}: {entry['url']} answered without a message") from None
+    usage = answer.get("usage") or {}
+    return Reply(text, choice.get("finish_reason") == "length", usage.get("completion_tokens"))
+
+
+def _command(name: str, entry: dict, messages: list[dict]) -> Reply:
+    payload = json.dumps({"messages": messages, "max_tokens": entry["max_tokens"]})
+    try:
+        result = subprocess.run(entry["command"], input=payload, capture_output=True, text=True, timeout=entry["timeout"])
+    except FileNotFoundError:
+        raise ModelError(f"{name}: can't run {entry['command'][0]}: not found") from None
+    except PermissionError:
+        raise ModelError(f"{name}: can't run {entry['command'][0]}: not executable") from None
+    except subprocess.TimeoutExpired:
+        raise ModelError(f"{name}: no answer within {entry['timeout']} seconds") from None
+    if result.returncode != 0:
+        last = (result.stderr.strip().splitlines() or [""])[-1][:ERROR_LIMIT]
+        raise ModelError(f"{name}: the command exited with {result.returncode}" + (f": {last}" if last else ""))
+    return Reply(result.stdout, False, None)
+
+
+@dataclass
+class Outcome:
+    proposal: str
+    status: str
+    tries: int
+    operations: int
+    seconds: float
+    detail: str
+
+
+def digest(client, space: str, name: str, entry: dict, proposal: str, guide: str, schema: dict) -> Outcome:
+    """Digests a pending proposal with a backend. A backend whose answers keep failing leaves the proposal pending."""
+    sheet = client.post("s", space, "digest", body={"proposal": proposal})
+    complete = backend(name, entry)
+    messages = prompt(guide, schema, sheet)
+    agent = name if entry["adapter"] == "command" else f"{name} ({entry['model']})"
+    started = time.monotonic()
+    tries = unusable = calls = 0
+    last = "no answer"
+    while calls < SAFETY_CALLS:
+        calls += 1
+        reply = complete(messages)
+        submission, problem = _parse(reply, entry)
+        if submission is None:
+            unusable += 1
+            last = problem
+            if unusable >= LOCAL_TRIES:
+                break
+            messages += [{"role": "assistant", "content": reply.text}, {"role": "user", "content": f"{problem} Answer again with only the JSON object."}]
+            continue
+        submission["schema"] = "knowr.operations/0"
+        submission["worksheet"] = sheet["worksheet"]
+        tries += 1
+        result = client.post("s", space, "digest", body={**submission, "agent": agent})
+        if result["status"] != "invalid":
+            seconds = time.monotonic() - started
+            return Outcome(proposal, result["status"], tries, len(submission.get("operations") or []), seconds, result["policy"])
+        last = "; ".join(_problem_line(item) for item in result["problems"][:3])
+        if result["tries_left"] <= 0:
+            break
+        feedback = "knowr checked that answer and found these problems:\n" + json.dumps(result["problems"], indent=1, ensure_ascii=False)
+        feedback += "\nFix them and answer with the whole operations document again."
+        messages += [{"role": "assistant", "content": reply.text}, {"role": "user", "content": feedback}]
+    return Outcome(proposal, "pending", tries, 0, time.monotonic() - started, last)
+
+
+def _parse(reply: Reply, entry: dict) -> tuple[dict | None, str]:
+    if reply.stopped:
+        return None, f"That answer stopped at the output limit ({entry['max_tokens']} tokens) before it was complete. Keep it shorter."
+    text = reply.text.strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1] if "\n" in text else ""
+        text = text.rsplit("```", 1)[0]
+    try:
+        value: Any = json.loads(text)
+    except json.JSONDecodeError as error:
+        return None, f"That answer wasn't JSON ({error.msg} at line {error.lineno})."
+    if not isinstance(value, dict):
+        return None, "That answer was JSON but not an object."
+    return value, ""
+
+
+def _problem_line(problem: dict) -> str:
+    where = f"operation {problem['index']}" if problem.get("index") is not None else "submission"
+    return f"{where}, {problem['field'] or 'whole'}: {problem['message']}"

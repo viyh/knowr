@@ -1,11 +1,13 @@
 #!/bin/sh
 # Runs the knowr CLI inside the knowr container.
-# KNOWR_CONTAINER names the container (default: knowr).
+# KNOWR_CONTAINER names the container (default: knowr). KNOWR_REVIEWER names
+# the reviewer that knowr review records (default: git's user.name).
 set -eu
 
 container=${KNOWR_CONTAINER:-knowr}
+reviewer=${KNOWR_REVIEWER:-$(git config --get user.name 2>/dev/null || true)}
 
 if [ -t 0 ] && [ -t 1 ]; then
-    exec docker exec -it "$container" knowr "$@"
+    exec docker exec -it --env KNOWR_REVIEWER="$reviewer" "$container" knowr "$@"
 fi
-exec docker exec -i "$container" knowr "$@"
+exec docker exec -i --env KNOWR_REVIEWER="$reviewer" "$container" knowr "$@"

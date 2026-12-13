@@ -12,7 +12,7 @@ from knowr.client import Client, ServiceError, Unreachable, from_env
 
 DEFAULT_SPACE = "me"
 SCOPES = ("read", "write")
-SCHEMAS = ("envelope", "operations", "receipt", "vacuum")
+SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "worksheet", "instructions")
 PRESETS = ("claude-code",)
 
 
@@ -32,6 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--page", help="a page or raw input to fetch whole, such as pages/ssh.md")
     ask.add_argument("--map", action="store_true", help="show only the topic map's entries that match")
     ask.add_argument("--budget", type=int, help="the most tokens to return")
+    ask.add_argument("--as-of", metavar="DATE", help="answer from the claims as they stood at the end of this day (UTC)")
 
     tell = commands.add_parser("tell", help="push text into a space and print a receipt")
     tell.add_argument("file", nargs="?", help="a file to read, or - for standard input")
@@ -79,8 +80,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     hook.add_argument("--min-terms", type=int, default=2, help="how many of a prompt's words a note must contain to be added (default: 2)")
 
+    digest = commands.add_parser("digest", help="print a worksheet for a pending proposal, or submit operations for one")
+    digest.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    digest.add_argument("--proposal", help="the pending proposal to digest (default: the oldest)")
+    digest.add_argument("--worksheet", help="submit operations for this worksheet")
+    digest.add_argument("--ops", metavar="FILE", help="the operations to submit, as JSON, or - for standard input")
+    digest.add_argument("--model", metavar="NAME", help="digest with a model backend named in models.yaml")
+    digest.add_argument("--all", action="store_true", help="with --model, digest every pending proposal, one at a time")
+
+    model = commands.add_parser("model", help="list the model backends in models.yaml")
+    model_actions = model.add_subparsers(dest="action", metavar="ACTION", required=True)
+    model_actions.add_parser("list", help="list model backends, never a key's value")
+
+    review = commands.add_parser("review", help="accept or reject pending and held proposals, in an interactive terminal")
+    review.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    review.add_argument("--as", dest="reviewer", help="the name to record as the reviewer (default: $KNOWR_REVIEWER, or owner)")
+
     schema = commands.add_parser("schema", help="print one of knowr's JSON Schemas")
-    schema.add_argument("name", choices=SCHEMAS)
+    schema.add_argument("name", choices=SCHEMAS, help="a JSON Schema, or instructions for the interpretation guide")
     return parser
 
 
@@ -128,6 +145,8 @@ def cmd_ask(args: argparse.Namespace) -> int:
         body["map"] = True
     if args.budget is not None:
         body["budget"] = args.budget
+    if args.as_of is not None:
+        body["as_of"] = args.as_of
     print(Client().post("s", args.space, "ask", body=body)["text"])
     return 0
 
@@ -262,8 +281,205 @@ def cmd_hook(args: argparse.Namespace) -> int:
 def cmd_schema(args: argparse.Namespace) -> int:
     from knowr.files import schema
 
+    if args.name == "instructions":
+        from knowr.files import instructions
+
+        print(instructions(), end="")
+        return 0
     print(json.dumps(schema(args.name), indent=2))
     return 0
+
+
+def cmd_digest(args: argparse.Namespace) -> int:
+    client = Client()
+    if args.model is not None:
+        if args.worksheet is not None or args.ops is not None:
+            raise UsageError("--model fills in worksheets itself; leave out --worksheet and --ops")
+        if args.all and args.proposal:
+            raise UsageError("give --proposal or --all, not both")
+        return _digest_with_model(args, client)
+    if args.all:
+        raise UsageError("--all needs --model")
+    if args.worksheet is None:
+        if args.ops is not None:
+            raise UsageError("--ops needs --worksheet, the worksheet the operations answer")
+        body = {"proposal": args.proposal} if args.proposal else {}
+        print(json.dumps(client.post("s", args.space, "digest", body=body), indent=2, ensure_ascii=False))
+        return 0
+    if args.ops is None:
+        raise UsageError("give the operations with --ops FILE, or --ops - to read standard input")
+    if args.proposal is not None:
+        raise UsageError("--proposal is for getting a worksheet; the worksheet already names its proposal")
+    try:
+        data = sys.stdin.read() if args.ops == "-" else Path(args.ops).read_text()
+        submission = json.loads(data)
+    except OSError as error:
+        raise UsageError(f"can't read {args.ops}: {error.strerror}") from None
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise UsageError(f"the operations aren't JSON: {error}") from None
+    if not isinstance(submission, dict):
+        raise UsageError("the operations must be a JSON object, as `knowr schema operations` describes")
+    if submission.get("worksheet") not in (None, args.worksheet):
+        raise UsageError(f"the operations answer worksheet {submission['worksheet']}, not {args.worksheet}")
+    submission["worksheet"] = args.worksheet
+    result = client.post("s", args.space, "digest", body=submission)
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 1 if result.get("status") == "invalid" else 0
+
+
+def cmd_model(args: argparse.Namespace) -> int:
+    entries = _models()
+    if not entries:
+        print("No models in models.yaml.")
+        return 0
+    rows = [("NAME", "ADAPTER", "MODEL", "WHERE", "KEY")]
+    for name, entry in sorted(entries.items()):
+        if entry["adapter"] == "openai":
+            key = entry["api_key_env"]
+            shown = f"{key} ({'set' if os.environ.get(key) else 'not set'})" if key else "none"
+            rows.append((name, "openai", entry["model"], entry["url"], shown))
+        else:
+            rows.append((name, "command", "-", " ".join(entry["command"]), "-"))
+    widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
+    for row in rows:
+        print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
+    return 0
+
+
+def _models() -> dict:
+    from knowr.files import FileError
+    from knowr.instance import Instance
+    from knowr.models import ModelError, load
+
+    try:
+        return load(Instance.from_env().root)
+    except (ModelError, FileError) as error:
+        raise UsageError(str(error)) from None
+
+def _digest_with_model(args: argparse.Namespace, client: Client) -> int:
+    from knowr.models import ModelError, digest
+
+    entries = _models()
+    entry = entries.get(args.model)
+    if entry is None:
+        names = ", ".join(sorted(entries)) or "none"
+        raise UsageError(f"models.yaml has no model named {args.model!r}; it has {names}")
+    pending = [item["proposal"] for item in client.get("admin", "s", args.space, "proposals")["proposals"] if item["status"] == "pending"]
+    if args.proposal:
+        chosen = [args.proposal]
+    elif args.all:
+        chosen = pending
+    else:
+        chosen = pending[:1]
+    if not chosen:
+        print(f"Nothing is pending in space {args.space}.")
+        return 0
+    guide = client.get("schema", "instructions")["text"]
+    schema = client.get("schema", "operations")
+    failed = 0
+    for proposal in chosen:
+        try:
+            outcome = digest(client, args.space, args.model, entry, proposal, guide, schema)
+        except ModelError as error:
+            print(f"{proposal}: still pending: {error}", flush=True)
+            failed += 1
+            if not args.all:
+                break
+            continue
+        tries = f"{outcome.tries} {'try' if outcome.tries == 1 else 'tries'}"
+        if outcome.status == "pending":
+            failed += 1
+            print(f"{proposal}: still pending after {tries} by {args.model}, {outcome.seconds:.1f}s: {outcome.detail}", flush=True)
+        else:
+            count = f"{outcome.operations} {'operation' if outcome.operations == 1 else 'operations'}"
+            print(f"{proposal}: {outcome.status} by {args.model} in {tries}, {count}, {outcome.seconds:.1f}s: {outcome.detail}", flush=True)
+    return 1 if failed else 0
+
+def cmd_review(args: argparse.Namespace) -> int:
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise UsageError("review needs an interactive terminal: run it with docker exec -it, or the scripts/knowr host script")
+    reviewer = args.reviewer or os.environ.get("KNOWR_REVIEWER") or "owner"
+    client = Client()
+    items = client.get("admin", "s", args.space, "proposals")["proposals"]
+    if not items:
+        print(f"Nothing to review in space {args.space}.")
+        return 0
+    counts = {"accepted": 0, "rejected": 0, "sent back": 0, "skipped": 0}
+    for number, item in enumerate(items, start=1):
+        shown = client.get("admin", "s", args.space, "proposals", item["proposal"])
+        print(_render(shown, number, len(items)))
+        outcome = _decide(client, args.space, shown, reviewer)
+        if outcome == "quit":
+            break
+        counts[outcome] += 1
+    print(", ".join(f"{count} {name}" for name, count in counts.items()) + ".")
+    return 0
+
+
+def _decide(client: Client, space: str, shown: dict, reviewer: str) -> str:
+    proposal, held = shown["proposal"], shown["status"] == "held"
+    path = ("admin", "s", space, "proposals", proposal)
+    choices = ["[a]ccept", "[r]eject"] + (["[d]igest again"] if held else ["[w]orksheet"]) + ["[s]kip", "[q]uit"]
+    while True:
+        try:
+            answer = input(", ".join(choices) + "? ").strip().lower()
+        except EOFError:
+            print()
+            return "quit"
+        try:
+            if answer == "a":
+                merged = client.post(*path, "accept", body={"by": reviewer, "head": shown["head"]})
+                print(f"Accepted {proposal}: main is now {merged['commit'][:12]}.")
+                return "accepted"
+            if answer == "r":
+                reason = input("Reason: ").strip()
+                if not reason:
+                    print("A rejection needs a reason.")
+                    continue
+                client.post(*path, "reject", body={"by": reviewer, "reason": reason, "head": shown["head"]})
+                print(f"Rejected {proposal}.")
+                return "rejected"
+            if answer == "d" and held:
+                client.post(*path, "redo", body={"head": shown["head"]})
+                print(f"Sent {proposal} back to be digested again.")
+                return "sent back"
+            if answer == "w" and not held:
+                print(json.dumps(client.post("s", space, "digest", body={"proposal": proposal}), indent=2, ensure_ascii=False))
+                continue
+            if answer == "s":
+                return "skipped"
+            if answer == "q":
+                return "quit"
+        except ServiceError as error:
+            print(f"knowr: {error}")
+            continue
+        print("Type one of the letters in brackets.")
+
+
+def _render(shown: dict, number: int, total: int) -> str:
+    lines = [f"=== {shown['proposal']} ({shown['status']}), {number} of {total}"]
+    if shown["behind"]:
+        lines.append(f"Main has {shown['behind']} newer commits; accepting replays this proposal onto them.")
+    for entry in shown["inputs"]:
+        how = entry["channel"] + (f" ({entry['client']})" if entry["client"] else "")
+        origin = entry["origin"]
+        if origin:
+            how += f", from {origin['tool']} {origin['path']}"
+        lines.append(f"--- {entry['path']} via {how}, {entry['trust']}" + (", with secret lines redacted" if entry["redacted"] else ""))
+        if entry["note"]:
+            lines.append(f"Note: {entry['note']}")
+        text = entry["text"].split("\n")
+        if text and text[-1] == "":
+            text.pop()
+        width = len(str(len(text)))
+        lines += [f"{index:>{width}}: {line}" for index, line in enumerate(text, start=1)]
+    if shown["message"]:
+        lines += ["--- Digest", shown["message"]]
+    else:
+        lines.append("--- Not digested yet: accepting stores the input without changing any page.")
+    if shown["diff"]:
+        lines += ["--- Changes", shown["diff"].rstrip("\n")]
+    return "\n".join(lines)
 
 
 COMMANDS = {
@@ -275,4 +491,7 @@ COMMANDS = {
     "vacuum": cmd_vacuum,
     "hook": cmd_hook,
     "schema": cmd_schema,
+    "digest": cmd_digest,
+    "review": cmd_review,
+    "model": cmd_model,
 }

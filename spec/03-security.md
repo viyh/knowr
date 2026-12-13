@@ -43,6 +43,13 @@ Local clients need none of this.
 - Anything beyond loopback goes through a TLS 1.3 proxy using hybrid post-quantum key exchange (X25519MLKEM768).
 - knowr checks `Host` and `Origin` on every request and rejects browser origins and unexpected hosts. That blocks DNS rebinding before the token check runs. `Host` must be `localhost`, `127.0.0.1`, or `[::1]`, with any port, or a name listed in `KNOWR_ALLOWED_HOSTS` (comma-separated, for a proxy that keeps its own host name). Any request with an `Origin` header is refused.
 
+## Model backends
+
+- A backend in `models.yaml` gets each worksheet it digests: the inputs and the claims chosen as context. A URL beyond the Mac sends them off the machine, so local models are the default, and the README's example uses one.
+- API keys come only from environment variables that `api_key_env` names. `models.yaml` holds no secrets, and `knowr model list` never shows a key.
+- URLs with credentials in them are refused.
+- Backends run only when someone runs `knowr digest --model`, never inside the service.
+
 ## Storage
 
 Encryption at rest is the storage layer's job: FileVault, LUKS, or an encrypted cloud volume. knowr doesn't encrypt inside the app (decided 2026-12-12). Doing so would make the store unreadable as Markdown, add key management, and complicate deciding what a group can read.

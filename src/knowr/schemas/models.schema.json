@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:models:0",
+  "title": "knowr model backends",
+  "description": "models.yaml in the data folder: the model backends that knowr digest --model can use, by name.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {"type": "integer", "const": 0},
+    "models": {
+      "type": "object",
+      "default": {},
+      "propertyNames": {"pattern": "^[a-z0-9][a-z0-9._-]{0,39}$"},
+      "additionalProperties": {"anyOf": [{"$ref": "#/$defs/openai"}, {"$ref": "#/$defs/command"}]}
+    }
+  },
+  "$defs": {
+    "openai": {
+      "type": "object",
+      "title": "an OpenAI-compatible chat API",
+      "additionalProperties": false,
+      "required": ["adapter", "url", "model"],
+      "properties": {
+        "adapter": {"const": "openai"},
+        "description": {"type": "string", "maxLength": 200},
+        "url": {"type": "string", "title": "the API's base URL, such as http://host.docker.internal:11434/v1", "pattern": "^https?://[^/@\\s]+(/[^\\s]*)?$"},
+        "model": {"type": "string", "minLength": 1, "maxLength": 200},
+        "api_key_env": {"type": ["string", "null"], "title": "the name of an environment variable that holds the API key", "pattern": "^[A-Z_][A-Z0-9_]{0,63}$", "default": null},
+        "max_tokens": {"type": "integer", "minimum": 256, "maximum": 131072, "default": 8192},
+        "timeout": {"type": "integer", "title": "seconds to wait for each answer", "minimum": 1, "maximum": 3600, "default": 600},
+        "settings": {
+          "type": "object",
+          "title": "fields added to each request, such as temperature",
+          "default": {},
+          "propertyNames": {"not": {"enum": ["model", "messages", "stream"]}},
+          "additionalProperties": {"anyOf": [{"type": "boolean"}, {"type": "integer"}, {"type": "number"}, {"type": "null"}, {"type": "string"}]}
+        }
+      }
+    },
+    "command": {
+      "type": "object",
+      "title": "a program that reads the messages as JSON on standard input and prints the answer",
+      "additionalProperties": false,
+      "required": ["adapter", "command"],
+      "properties": {
+        "adapter": {"const": "command"},
+        "description": {"type": "string", "maxLength": 200},
+        "command": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "max_tokens": {"type": "integer", "minimum": 256, "maximum": 131072, "default": 8192},
+        "timeout": {"type": "integer", "minimum": 1, "maximum": 3600, "default": 600}
+      }
+    }
+  }
+}

@@ -1,0 +1,31 @@
+#!/bin/sh
+# Answers the prompts that scripts/eval --prepare RUN wrote, with claude -p on
+# this machine: no tools, no MCP servers, no user settings or hooks, and the
+# eval's prompt as the system prompt. Uses your Claude plan's quota.
+# Example: scripts/eval-claude RUN [MODEL]
+set -eu
+
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+run=${1:?usage: scripts/eval-claude RUN [MODEL]}
+model=${2:-sonnet}
+folder="$repo/tmp/eval/$run"
+[ -d "$folder" ] || { echo "eval-claude: no prepared run at $folder" >&2; exit 1; }
+empty=$(mktemp -d)
+trap 'rmdir "$empty"' EXIT
+
+for prompt in "$folder"/*/prompt-*.json; do
+    [ -e "$prompt" ] || continue
+    sheet=$(basename "$prompt" .json)
+    sheet=${sheet#prompt-}
+    case_dir=$(dirname "$prompt")
+    answer="$case_dir/answer-$sheet.txt"
+    [ -e "$answer" ] && continue
+    system=$(jq -r '.[0].content' "$prompt")
+    start=$(date +%s)
+    jq -r '.[1].content' "$prompt" | (cd "$empty" && claude -p --model "$model" --system-prompt "$system" \
+        --tools "" --strict-mcp-config --setting-sources project --no-session-persistence \
+        --output-format json) > "$case_dir/claude-$sheet.json"
+    jq -r '.result' "$case_dir/claude-$sheet.json" > "$answer"
+    echo $(( $(date +%s) - start )) > "$case_dir/seconds.txt"
+    echo "$(basename "$case_dir"): answered"
+done

@@ -28,11 +28,12 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from knowr import __version__, files, intake
+from knowr import __version__, digest, files, intake, review
 from knowr.ask import Answer, AskError, answer, summary
 from knowr.index import Index, IndexBuildError
 from knowr.instance import DEFAULT_SPACE, Instance, Space, SpaceError
 from knowr.tokens import BOOTSTRAP, TOKEN, Token, TokenError, TokenStore
+from knowr.worksheets import INSTRUCTIONS as INTERPRET, WorksheetError, Worksheets
 
 log = logging.getLogger("knowr.service")
 
@@ -40,7 +41,7 @@ SOCKET = "/run/knowr/knowr.sock"
 PORT = 8765
 MAX_BODY = 8 * 1024 * 1024
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
-SCHEMAS = ("envelope", "operations", "receipt", "vacuum")
+SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "worksheet", "instructions")
 LOCAL_CHANNELS = ("cli", "mcp", "vacuum")
 NETWORK_CHANNELS = ("http", "vacuum")
 MAX_BATCH = 500
@@ -57,7 +58,9 @@ ORIGIN_FIELDS = {
 INSTRUCTIONS = (
     "knowr is the knowledge base for this space. Call ask before working on a topic, with synonyms and related "
     "terms in the query; call it with no query to see what the space covers. When you learn something durable "
-    "(a fact, decision, preference, procedure, or change in status), call tell with the text."
+    "(a fact, decision, preference, procedure, or change in status), call tell with the text. To turn pending inputs "
+    "into claims, call digest, fill in the worksheet it returns, and call digest again with the operations. People "
+    "approve risky changes; agents can't."
 )
 
 
@@ -98,6 +101,7 @@ class Service:
         self.tokens = tokens
         self._indexes: dict[str, Index] = {}
         self._lock = threading.Lock()
+        self.worksheets = Worksheets()
 
     def space(self, name: str, caller: Caller, *, write: bool = False) -> Space:
         """The named space, if the caller may use it; a space a token can't read looks like one that doesn't exist."""
@@ -114,8 +118,10 @@ class Service:
                 index = self._indexes[space.name] = Index(space)
             return index
 
-    def ask(self, space: Space, query: str | None, page: str | None, map: bool, budget: int | None, min_terms: int = 1) -> Answer:
-        return answer(self.index(space), query, page=page, map=map, budget=budget, min_terms=min_terms)
+    def ask(
+        self, space: Space, query: str | None, page: str | None, map: bool, budget: int | None, min_terms: int = 1, as_of: str | None = None
+    ) -> Answer:
+        return answer(self.index(space), query, page=page, map=map, budget=budget, min_terms=min_terms, as_of=as_of)
 
     def origins(self, space: Space, tool: str) -> dict[str, dict]:
         """The latest input from each origin path of a tool, by origin path: the one no later input names as previous."""
@@ -154,6 +160,18 @@ class Service:
         ]
         budget = space.config["tell"]["worksheet_budget"]
         return intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, token=token)
+
+    def worksheet(self, space: Space, proposal: str | None) -> dict:
+        sheet = digest.worksheet(self.index(space), self.worksheets, proposal)
+        if sheet is None:
+            return {"schema": "knowr.digest/0", "status": "idle", "pending": 0}
+        return sheet.document
+
+    def submit(self, space: Space, submission: dict, agent: str | None) -> dict:
+        worksheet_id = submission.get("worksheet")
+        if not isinstance(worksheet_id, str):
+            raise ApiError(400, "worksheet is required, as the worksheet's ID")
+        return digest.submit(space, self.index(space), self.worksheets, worksheet_id, submission, agent)
 
     def refresh(self, space: Space) -> None:
         try:
@@ -209,6 +227,8 @@ async def schema(request: Request) -> JSONResponse:
     name = request.path_params["name"]
     if name not in SCHEMAS:
         raise ApiError(404, f"there's no schema named {name!r}; there are {', '.join(SCHEMAS)}")
+    if name == "instructions":
+        return JSONResponse({"instructions": INTERPRET, "text": files.instructions()})
     return JSONResponse(files.schema(name))
 
 
@@ -219,10 +239,11 @@ async def instructions(request: Request) -> JSONResponse:
 
 async def ask_endpoint(request: Request) -> JSONResponse:
     service, caller = _context(request)
-    body = _fields(await _body(request), {"query": (str,), "page": (str,), "map": (bool,), "budget": (int,), "min_terms": (int,)})
+    fields = {"query": (str,), "page": (str,), "map": (bool,), "budget": (int,), "min_terms": (int,), "as_of": (str,)}
+    body = _fields(await _body(request), fields)
     space = service.space(request.path_params["space"], caller)
     found = await run_in_threadpool(
-        service.ask, space, body.get("query"), body.get("page"), bool(body.get("map")), body.get("budget"), body.get("min_terms", 1)
+        service.ask, space, body.get("query"), body.get("page"), bool(body.get("map")), body.get("budget"), body.get("min_terms", 1), body.get("as_of")
     )
     return JSONResponse({"text": found.text, "found": found.found})
 
@@ -281,6 +302,25 @@ async def batch_endpoint(request: Request) -> JSONResponse:
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 
 
+async def digest_endpoint(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    body = await _body(request)
+    if not isinstance(body, dict):
+        raise ApiError(400, "the body must be a JSON object")
+    agent = body.pop("agent", None)
+    if agent is not None and not isinstance(agent, str):
+        raise ApiError(400, "agent must be a string")
+    if not caller.local:
+        agent = " ".join(part for part in (caller.token.name if caller.token else None, agent) if part) or None
+    if "operations" not in body:
+        body = _fields(body, {"proposal": (str,)})
+        space = service.space(request.path_params["space"], caller, write=True)
+        return JSONResponse(await run_in_threadpool(service.worksheet, space, body.get("proposal")))
+    space = service.space(request.path_params["space"], caller, write=True)
+    result = await run_in_threadpool(service.submit, space, body, agent)
+    return JSONResponse(result, background=BackgroundTask(service.refresh, space))
+
+
 async def origins_endpoint(request: Request) -> JSONResponse:
     service, caller = _context(request)
     space = service.space(request.path_params["space"], caller)
@@ -299,6 +339,39 @@ async def rebuild(request: Request) -> JSONResponse:
     space = service.space(request.path_params["space"], caller)
     await run_in_threadpool(service.index(space).rebuild)
     return JSONResponse({"space": space.name, "rebuilt": True})
+
+
+async def list_proposals(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    space = service.space(request.path_params["space"], caller)
+    return JSONResponse({"space": space.name, "proposals": await run_in_threadpool(review.summary, space.repo)})
+
+
+async def show_proposal(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    space = service.space(request.path_params["space"], caller)
+    return JSONResponse(await run_in_threadpool(review.detail, space.repo, request.path_params["proposal"]))
+
+
+async def decide_proposal(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    action = request.path_params["action"]
+    body = _fields(await _body(request), {"by": (str,), "reason": (str,), "head": (str,)})
+    space = service.space(request.path_params["space"], caller, write=True)
+    proposal, head = request.path_params["proposal"], body.get("head")
+    by = body.get("by") or "owner"
+    if action == "accept":
+        merged = await run_in_threadpool(review.accept, space, proposal, by, head)
+        result = {"proposal": proposal, "status": "merged", "commit": merged.commit, "pages": merged.pages}
+    elif action == "reject":
+        commit = await run_in_threadpool(review.reject, space, proposal, by, body.get("reason") or "", head)
+        result = {"proposal": proposal, "status": "rejected", "commit": commit}
+    elif action == "redo":
+        await run_in_threadpool(review.redo, space, proposal, head)
+        result = {"proposal": proposal, "status": "pending"}
+    else:
+        raise ApiError(404, "the actions are accept, reject, and redo")
+    return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 
 
 async def list_tokens(request: Request) -> JSONResponse:
@@ -400,6 +473,15 @@ async def _rejected(request: Request, error: Exception) -> JSONResponse:
     return _error(422, str(error), reason=error.reason, problems=problems)
 
 
+async def _status_error(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, (digest.DigestError, review.ReviewError))
+    return _error(error.status, error.message)
+
+
+async def _conflict(request: Request, error: Exception) -> JSONResponse:
+    return _error(409, str(error))
+
+
 async def _bad_request(request: Request, error: Exception) -> JSONResponse:
     return _error(400, str(error))
 
@@ -421,6 +503,9 @@ EXCEPTION_HANDLERS = {
     AskError: _bad_request,
     TokenError: _bad_request,
     SpaceError: _not_found,
+    digest.DigestError: _status_error,
+    review.ReviewError: _status_error,
+    WorksheetError: _conflict,
     Exception: _server_error,
 }
 
@@ -523,11 +608,15 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
         Route("/v0/s/{space}/tell", tell_endpoint, methods=["POST"]),
         Route("/v0/s/{space}/batch", batch_endpoint, methods=["POST"]),
         Route("/v0/s/{space}/origins/{tool}", origins_endpoint),
+        Route("/v0/s/{space}/digest", digest_endpoint, methods=["POST"]),
     ]
     if local:
         routes += [
             Route("/v0/admin/spaces", list_spaces),
             Route("/v0/admin/s/{space}/rebuild", rebuild, methods=["POST"]),
+            Route("/v0/admin/s/{space}/proposals", list_proposals),
+            Route("/v0/admin/s/{space}/proposals/{proposal}", show_proposal),
+            Route("/v0/admin/s/{space}/proposals/{proposal}/{action}", decide_proposal, methods=["POST"]),
             Route("/v0/admin/tokens", list_tokens),
             Route("/v0/admin/tokens", create_token, methods=["POST"]),
             Route("/v0/admin/tokens/{name}", revoke_token, methods=["DELETE"]),
