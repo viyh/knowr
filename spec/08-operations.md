@@ -80,7 +80,7 @@ Checks run in this order, and a submission must pass all of them:
 
 Errors come back as a list of `{index, field, message}` so the agent can fix them and resubmit.
 
-**Redaction:** if the agent skips lines as `secret`, knowr replaces those lines in the stored raw input with `[redacted: secret]` before anything leaves the pending branch. The original hash stays in the envelope as `redacted_from`, and the proposal is held for review. Pending branches are never pushed, so rewriting them is safe.
+**Redaction:** if the agent skips lines as `secret`, knowr replaces those lines in the stored raw input with `[redacted: secret]` before anything leaves the pending branch. The original hash stays in the envelope as `redacted_from`, and the proposal is held for review. If the file name's slug came from a redacted line, the file is renamed too. Pending branches are never pushed, so rewriting them is safe.
 
 ## Applying operations
 
@@ -95,7 +95,7 @@ Errors come back as a list of `{index, field, message}` so the agent can fix the
 ## Proposals, branches, and commits
 
 - **Branch:** each proposal is `knowr/p/<id>`, where the ID is `p` plus 8 Crockford base32 characters.
-- **Commits:** the first commit adds the raw input and its envelope. The second, once operations pass validation, changes pages. That commit's message is the summary, followed by trailers:
+- **Commits:** the first commit adds the raw input and its envelope. Its message is `knowr: add input` with `Knowr-Proposal` and `Knowr-Input` trailers, and its date is the input's `received_at`. The second, once operations pass validation, changes pages. That commit's message is the summary, followed by trailers:
 
 ```
 Knowr-Input: sha256:3f9a2c1d...

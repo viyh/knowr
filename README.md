@@ -417,9 +417,12 @@ Everything builds and runs in Docker, with nothing installed on the host. `scrip
 
 ```bash
 scripts/dev uv run --all-packages pytest
+scripts/dev --offline uv run --all-packages pytest
 scripts/dev uv lock
 docker build -t knowr:0 .
 ```
+
+`--offline` runs with no network, the way the secret-scanning tests are meant to run.
 
 - **Two packages, one lockfile.** `knowr` is the service and CLI. `knowr-mcp` is the MCP adapter: it talks to knowr only through the HTTP API, so it can move to its own repo. Tests fail if either imports the other.
 - **Pinned.** Python packages are locked in `uv.lock` with hashes, and both base images are pinned by digest.

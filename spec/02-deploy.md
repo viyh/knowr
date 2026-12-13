@@ -18,7 +18,7 @@ docker run -d --name knowr -v ~/knowr:/data knowr:0
   ```
 
 - Bind-mounting a visible folder, as above, keeps the spaces as readable Markdown in git that outlives the container. A named volume (`-v knowr:/data`) works too.
-- The DuckDB index lives in `/var/cache/knowr` inside the container. It needs no volume: knowr rebuilds it from git on start when it's missing or stale. Large instances can mount a volume there to skip rebuilds.
+- The DuckDB index lives in `/var/cache/knowr` inside the container. It needs no volume: knowr rebuilds it from git on start when it's missing or stale. Large instances can mount a volume there to skip rebuilds. Kingfisher's compiled rules are cached there too; without that cache, the first scan after a start spends about 3 seconds compiling them.
 - The local socket is `/run/knowr/knowr.sock`. The image declares `/run/knowr` as a volume so the vacuum container can reach the socket. The folder belongs to knowr's non-root user with mode 0700, so only containers running as that user can connect.
 
 ## First start

@@ -30,17 +30,19 @@ Envelope (`<name>.json`):
 
 ## Intake
 
-1. **Size:** at most 1 MB of text per input in the MVP.
+1. **Size:** at most 1 MB (1,000,000 bytes of UTF-8) per input in the MVP, and 2,000 characters for its note.
 2. **Secrets:** scanned before anything is written (below). If the scanner finds something, knowr stores nothing and returns an error naming the rule and the line, never the value.
 3. **Idempotency:** an input whose SHA-256 matches an existing raw input in the space (merged, pending, or held) isn't stored again; `tell` returns the earlier receipt.
 4. **Storing:** the input and its envelope are committed to a new proposal branch, and the input is indexed ([07-tell-digest.md](07-tell-digest.md)).
 
+Logs and commit messages name an input by its hash and proposal, never by its path or content, since the path's slug comes from the input's first line.
+
 ## Secret scanning
 
-- Every input, and the text of every submitted operation, goes through one function: text in, findings out (rule ID and line). Findings never include the matched value, in responses or in logs.
-- **Scanner:** Kingfisher's Python SDK (`kingfisher-secret-scanner`, Apache-2.0), running in knowr's process. It's pinned with knowr's other dependencies in uv's lockfile and uses its bundled rules (about 600) at their default confidence. knowr turns off its inline-ignore comments, since agents control the text being scanned.
+- Every input, its note, and the text of every submitted operation go through one function: text in, findings out (rule ID and line). Findings never include the matched value, in responses or in logs.
+- **Scanner:** Kingfisher's Python SDK (`kingfisher-secret-scanner`, Apache-2.0), running in knowr's process. It's pinned with knowr's other dependencies in uv's lockfile and uses its bundled rules (about 600) at their default confidence. knowr turns off its inline-ignore comments (`kingfisher:ignore`), since agents control the text being scanned.
 - **Offline:** Kingfisher can also test a found secret against the provider's API. knowr never calls that, so no text leaves the container. The M1 tests run the secret eval cases with networking off (`--network none`).
-- **Extra rules:** knowr adds one rule of its own, for its `knowr_` tokens ([03-security.md](03-security.md)). A space's optional `.knowr/secrets.yaml` adds more:
+- **Extra rules:** knowr adds one rule of its own, `knowr.token`, for its `knowr_` tokens ([03-security.md](03-security.md)). A space's optional `.knowr/secrets.yaml` adds more:
 
   ```yaml
   rules:

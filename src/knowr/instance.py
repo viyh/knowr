@@ -94,13 +94,14 @@ class SpaceError(Exception):
 
 @dataclass(frozen=True)
 class Instance:
-    """The data folder: /data in the container."""
+    """The data folder (/data in the container), and the cache that can be rebuilt from it."""
 
     root: Path
+    cache: Path = Path("/var/cache/knowr")
 
     @classmethod
     def from_env(cls) -> "Instance":
-        return cls(Path(os.environ.get("KNOWR_DATA", "/data")))
+        return cls(Path(os.environ.get("KNOWR_DATA", "/data")), Path(os.environ.get("KNOWR_CACHE", "/var/cache/knowr")))
 
     @property
     def spaces_dir(self) -> Path:
@@ -139,7 +140,7 @@ class Instance:
         root = self.spaces_dir / name
         if not root.is_dir() or root.is_symlink():
             raise SpaceError(f"there's no space named {name!r}")
-        return Space(name, root)
+        return Space(name, root, self.cache)
 
     def tokens(self) -> dict:
         return files.load_yaml(self.tokens_file, "tokens")
@@ -151,6 +152,7 @@ class Space:
 
     name: str
     root: Path
+    cache: Path | None = None
 
     @cached_property
     def repo(self) -> Repo:
@@ -163,6 +165,14 @@ class Space:
     @cached_property
     def policy(self) -> dict:
         return files.load_yaml(self.root / ".knowr" / "policy.yaml", "policy", f"{self.name}/.knowr/policy.yaml")
+
+    @cached_property
+    def secret_rules(self) -> dict:
+        """The space's optional extra secret rules and allowed values."""
+        path = self.root / ".knowr" / "secrets.yaml"
+        if not path.exists():
+            return {"rules": [], "allow": []}
+        return files.load_yaml(path, "secrets", f"{self.name}/.knowr/secrets.yaml")
 
     def page_paths(self) -> list[str]:
         """Every Markdown file outside raw/ and .knowr/, relative to the space's root. Links aren't followed."""

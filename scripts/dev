@@ -1,11 +1,18 @@
 #!/bin/sh
 # Runs a command in the development image (the uv Python image plus git),
-# with this repo mounted at /src.
+# with this repo mounted at /src. --offline runs it with no network, using
+# packages already installed.
 # Example: scripts/dev uv run --all-packages pytest
 set -eu
 
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 image=knowr-dev
+
+offline=
+if [ "${1-}" = "--offline" ]; then
+    offline="--network none --env UV_OFFLINE=1"
+    shift
+fi
 
 docker build --quiet --target dev --tag "$image" "$repo" >/dev/null
 
@@ -14,7 +21,7 @@ if [ -t 0 ] && [ -t 1 ]; then
     tty=-t
 fi
 
-exec docker run --rm -i $tty \
+exec docker run --rm -i $tty $offline \
     --mount "type=bind,src=$repo,dst=/src" \
     --mount type=volume,src=knowr-dev-uv,dst=/root/.cache/uv \
     --mount type=volume,src=knowr-dev-venv,dst=/venv \

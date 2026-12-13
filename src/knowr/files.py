@@ -138,7 +138,7 @@ def _check(data: Any, schema_name: str, name: str, lines: dict, convert: bool = 
     root = schema(schema_name)
     if convert:
         data = _convert(data, root, root)
-    validator = jsonschema.Draft202012Validator(root)
+    validator = jsonschema.Draft202012Validator(root, format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER)
     error = jsonschema.exceptions.best_match(validator.iter_errors(data))
     if error is not None:
         path = tuple(error.absolute_path)
@@ -270,6 +270,8 @@ def _describe(error: jsonschema.ValidationError, path: KeyPath) -> tuple[str, Ke
             return f"at most {error.validator_value} items allowed, got {len(value)}", path
         case "maxLength":
             return f"at most {error.validator_value} characters allowed, got {len(value)}", path
+        case "format":
+            return f"{shown} isn't a valid {error.validator_value}", path
         case "minimum" | "maximum":
             word = "at least" if error.validator == "minimum" else "at most"
             return f"expected {word} {error.validator_value}, got {shown}", path

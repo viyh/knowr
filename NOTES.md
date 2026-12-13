@@ -436,7 +436,7 @@ Run in Docker under Colima on an Apple Silicon Mac (linux/arm64), on `ghcr.io/as
 - A finding has `rule_id` (GitHub tokens: `betterleaks.github-pat`, as the eval expects), `location` (`line` starts at 1, plus offsets and columns), `confidence`, `entropy`, and `secret`, the raw value unless the scanner is built with `redact=True`.
 - Extra rules come as YAML files: `Rules(paths, builtins=True, confidence="medium", cache_dir=...)`. Compiling with one extra rule took 2.8 s, then the compiled catalog is cached on disk. A plain `Scanner()` takes 0.2 s to build.
 - 607 rules loaded, 540 visible. 1 MB of text scans in 5 ms. The package is 34 MB.
-- `DetectionPolicy` has `inline_ignores=True` by default. None of six ignore comments tried (`kingfisher:ignore`, `gitleaks:allow`, `noqa`, `nosec`, `kingfisher:allow`, and an HTML comment) suppressed a finding, but knowr sets `inline_ignores=False` anyway, since agents control the text.
+- `DetectionPolicy` has `inline_ignores=True` by default, and with it `kingfisher:ignore` in a comment (`#`, `//`, `<!-- -->`, or bare) hides a finding on that line. `gitleaks:allow`, `noqa`, `nosec`, and `kingfisher:allow` don't. knowr sets `inline_ignores=False`, since agents control the text, and a test checks that the comment can't hide a token. (Corrected in step 3: the first spike used a `Scanner` without a policy, where ignores are off, and wrongly found that none worked.)
 
 **DuckDB 2.0.1:**
 - The full-text extension isn't in the wheel; `INSTALL fts` downloads it, so the image installs it at build time.
