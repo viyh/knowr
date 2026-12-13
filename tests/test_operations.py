@@ -297,8 +297,8 @@ def test_lines_skipped_as_secret_cant_be_cited_or_repeated(setup):
     )))  # fmt: skip
     repeats = "repeats a value from a line you skipped as secret; never store a secret value, only where it's kept"
     assert found == [
-        (0, "sources[0]", "cites i1#L2, which you skipped as secret; cite other lines"),
-        (2, "sources[0]", "cites i1#L2, which you skipped as secret; cite other lines"),
+        (0, "sources[0]", "cites i1#L2, which you skipped as secret; cite other lines, or drop this operation if no other line supports it"),
+        (2, "sources[0]", "cites i1#L2, which you skipped as secret; cite other lines, or drop this operation if no other line supports it"),
         (None, "summary", repeats),
         (0, "text", repeats),
         (3, "text", repeats),
@@ -311,7 +311,7 @@ def test_lines_skipped_as_secret_cant_be_cited_or_repeated(setup):
 def test_an_input_skipped_whole_as_secret_cant_be_cited(setup):
     whole = {"input": "i1", "from": None, "to": None, "reason": "secret", "note": None}
     found = messages(check(setup, submission(add_claim("The host key was rotated.", [source(1)]), skipped=[whole], summary="Nothing to keep")))
-    assert found == [(0, "sources[0]", "cites i1#L1, which you skipped as secret; cite other lines")]
+    assert found == [(0, "sources[0]", "cites i1#L1, which you skipped as secret; cite other lines, or drop this operation if no other line supports it")]
 
 
 def test_a_value_also_on_a_kept_line_can_be_repeated(fixture_space):

@@ -73,7 +73,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         problems = validate(sheet, submission, base, config, scanner.scan)
         if problems:
             left = tries - sheet.submissions
-            log.info("digest: worksheet %s for proposal %s failed %d checks, %d tries left", sheet.id, sheet.proposal, len(problems), left)
+            log.info("digest: worksheet %s for proposal %s failed %d check(s), %d tries left", sheet.id, sheet.proposal, len(problems), left)
             return {
                 "schema": "knowr.digest/0",
                 "status": "invalid",

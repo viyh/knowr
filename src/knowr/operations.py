@@ -404,7 +404,7 @@ def _secret_lines(submission: dict, worksheet: Worksheet) -> list[Problem]:
         for number, source in enumerate(operation.get("sources") or []):
             lines = sorted(hidden.get(source["input"], set()) & set(range(source["from"], source["to"] + 1)))
             if lines:
-                problems.append(Problem(index, f"sources[{number}]", f"cites {source['input']}#L{lines[0]}, which you skipped as secret; cite other lines"))
+                problems.append(Problem(index, f"sources[{number}]", f"cites {source['input']}#L{lines[0]}, which you skipped as secret; cite other lines, or drop this operation if no other line supports it"))
     kept = "\n".join(
         line for ref in worksheet.inputs for number, line in enumerate(input_lines(worksheet, ref), 1) if number not in hidden.get(ref, set())
     )
