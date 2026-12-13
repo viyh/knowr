@@ -1,0 +1,521 @@
+"""ask: passages, the topic map, and whole pages from the index, within a token budget."""
+
+import math
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+from knowr.index import Index, Snapshot
+
+MAX_BUDGET = 100_000
+MAX_ITEMS = 2000
+LINE_LIMIT = 300
+MORE_LIMIT = 10
+SUMMARY_LIMIT = 400
+KEYWORD_WEIGHT = 2.0
+INPUTS = "unreviewed inputs"
+MAP_OFF = "The topic map is off for this space. Ask with a query, or fetch a page."
+
+
+class AskError(Exception):
+    """A request ask can't answer, such as an unknown page."""
+
+
+def tokens(text: str) -> int:
+    """Estimated tokens: characters divided by 4."""
+    return math.ceil(len(text) / 4)
+
+
+def ask(index: Index, query: str | None = None, *, page: str | None = None, map: bool = False, budget: int | None = None) -> str:
+    """Answers from the index: passages for a query, the map with no query or with map, or a whole page."""
+    query = " ".join((query or "").split())
+    if page is not None and (query or map):
+        raise AskError("ask takes a page or a query, not both")
+    if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or not 1 <= budget <= MAX_BUDGET):
+        raise AskError(f"budget must be a whole number from 1 to {MAX_BUDGET}")
+    with index.reading() as snapshot:
+        budget = budget or snapshot.config["ask"]["default_budget"]
+        map_on = snapshot.config["map"]["enabled"]
+        if page is not None:
+            header, body = f"ask --page {page}", _whole_page(snapshot, page, budget)
+        elif not query:
+            header, body = "ask", _contents(snapshot, budget) if map_on else MAP_OFF
+        elif map:
+            header, body = f'ask --map "{query}"', _map(snapshot, query, budget) if map_on else MAP_OFF
+        else:
+            header, body = f'ask "{query}"', _passages(snapshot, query, budget)
+    return f"{header} (budget {budget}, used {tokens(body)})\n\n{body}"
+
+
+def summary(index: Index) -> str | None:
+    """One line about the space for the MCP server instructions: its description and largest folders."""
+    with index.reading() as snapshot:
+        settings = snapshot.config["map"]
+        if not (settings["enabled"] and settings["summary"]):
+            return None
+        folders: dict[str, int] = {}
+        for (path,) in snapshot.con.execute("SELECT path FROM page").fetchall():
+            folders[_folder(path)] = folders.get(_folder(path), 0) + 1
+        description = _clip(" ".join(snapshot.config["description"].split()))
+        line = f"{snapshot.space}: {description}" if description else f"{snapshot.space}:"
+        listed = []
+        for folder, count in sorted(folders.items(), key=lambda item: (-item[1], item[0])):
+            candidate = listed + [f"{folder} ({_count(count, 'page')})"]
+            if len(f"{line} Largest folders: {', '.join(candidate)}.") > SUMMARY_LIMIT:
+                break
+            listed = candidate
+        return f"{line} Largest folders: {', '.join(listed)}." if listed else line
+
+
+@dataclass
+class Item:
+    """Something ask can show: a claim, a section's uncited text, or a line of a pending input."""
+
+    kind: str
+    page: str | None
+    section: int | None
+    claim_id: str | None
+    raw_path: str | None
+    line: int
+    text: str
+    score: float
+
+
+@dataclass
+class Match:
+    """Everything a query matched, scored, with pages ranked by their best item."""
+
+    items: list[Item]
+    pages: dict[str, float]
+    page_words: dict[str, set[str]]
+    section_words: dict[tuple[str, int], set[str]]
+    section_scores: dict[tuple[str, int], float]
+    terms: list[tuple[str, str]]
+
+
+def _match(snapshot: Snapshot, query: str) -> Match:
+    con = snapshot.con
+    terms = list(dict.fromkeys(con.execute("SELECT raw_term, term FROM fts_main_doc.analyze_text(?)", [query]).fetchall()))
+    hits = con.execute(
+        """
+        SELECT id, kind, page, section, raw_path, line_from, text, score FROM (
+            SELECT *, fts_main_doc.match_bm25(id, ?) AS score FROM doc
+        ) WHERE score IS NOT NULL
+        """,
+        [query],
+    ).fetchall()
+    page_hits = [hit for hit in hits if hit[1] != "input"]
+    pages = sorted({hit[2] for hit in page_hits})
+    paths = _section_paths(con, pages)
+    found = _words(con, [hit[6] for hit in page_hits], {term for _, term in terms})
+    own: dict[int, float] = {}
+    page_scores: dict[str, float] = {}
+    heading_scores: dict[tuple[str, int], float] = {}
+    page_words: dict[str, set[str]] = {page: set() for page in pages}
+    section_words: dict[tuple[str, int], set[str]] = {}
+    for (doc_id, kind, page, section, _, _, _, score), words in zip(page_hits, found, strict=True):
+        if kind == "title":
+            page_scores[page] = page_scores.get(page, 0.0) + score
+        elif kind == "keywords":
+            page_scores[page] = page_scores.get(page, 0.0) + KEYWORD_WEIGHT * score
+        elif kind == "heading":
+            heading_scores[(page, section)] = score
+        else:
+            own[doc_id] = score
+        if kind in ("title", "keywords") or not paths.get((page, section)):
+            page_words[page] |= words
+        else:
+            section_words.setdefault((page, section), set()).update(words)
+    context = _context(paths, page_scores, heading_scores)
+    items: list[Item] = []
+    if pages:
+        rows = con.execute(
+            "SELECT id, kind, page, section, claim_id, line_from, text FROM doc WHERE kind IN ('claim', 'prose') AND list_contains(?, page)",
+            [pages],
+        ).fetchall()
+        for doc_id, kind, page, section, claim_id, line, text in rows:
+            score = round(own.get(doc_id, 0.0) + context.get((page, section), page_scores.get(page, 0.0)), 6)
+            if score > 0:
+                items.append(Item(kind, page, section, claim_id, None, line, text, score))
+    best: dict[tuple[str, int], float] = {}
+    for item in items:
+        key = (item.page, item.section)
+        best[key] = max(best.get(key, 0.0), item.score)
+    page_rank = {page: round(page_scores.get(page, 0.0), 6) for page in pages}
+    for key, score in list(best.items()) + [(key, round(value, 6)) for key, value in context.items()]:
+        page_rank[key[0]] = max(page_rank.get(key[0], 0.0), score)
+    section_scores = {key: max(best.get(key, 0.0), round(context.get(key, 0.0), 6)) for key in section_words}
+    inputs = []
+    if snapshot.config["ask"]["include_pending"]:
+        inputs = [Item("input", None, None, None, raw_path, line, text, round(score, 6))
+                  for _, kind, _, _, raw_path, line, text, score in hits if kind == "input"]  # fmt: skip
+    items.sort(key=lambda item: (-item.score, item.page or "", item.section or 0, item.line))
+    inputs.sort(key=lambda item: (-item.score, item.raw_path or "", item.line))
+    return Match(_merge(items, inputs), page_rank, page_words, section_words, section_scores, terms)
+
+
+def _merge(items: list[Item], inputs: list[Item]) -> list[Item]:
+    """Page items and input lines in one ranking, page items first on equal scores."""
+    merged = [(item.score, 0, index, item) for index, item in enumerate(items)]
+    merged += [(item.score, 1, index, item) for index, item in enumerate(inputs)]
+    merged.sort(key=lambda entry: (-entry[0], entry[1], entry[2]))
+    return [entry[3] for entry in merged]
+
+
+def _section_paths(con, pages: list[str]) -> dict[tuple[str, int], tuple[str, ...]]:
+    if not pages:
+        return {}
+    rows = con.execute("SELECT page, ordinal, path FROM section WHERE list_contains(?, page) ORDER BY page, ordinal", [pages])
+    return {(page, ordinal): tuple(path) for page, ordinal, path in rows.fetchall()}
+
+
+def _context(paths, page_scores, heading_scores) -> dict[tuple[str, int], float]:
+    """Each section's share of its page's title and keyword scores and of its own and enclosing headings."""
+    context: dict[tuple[str, int], float] = {}
+    last: dict[tuple[str, tuple[str, ...]], int] = {}
+    for (page, ordinal), path in paths.items():
+        last[(page, path)] = ordinal
+        score = page_scores.get(page, 0.0)
+        for depth in range(1, len(path) + 1):
+            enclosing = last.get((page, path[:depth]))
+            if enclosing is not None:
+                score += heading_scores.get((page, enclosing), 0.0)
+        context[(page, ordinal)] = score
+    return context
+
+
+def _words(con, texts: list[str], stems: set[str]) -> list[set[str]]:
+    """The query stems each text contains."""
+    if not texts:
+        return []
+    rows = con.execute(
+        """
+        SELECT i, list(stem(word, 'porter')) FROM (
+            SELECT i, unnest(fts_main_doc.tokenize(t)) AS word
+            FROM (SELECT unnest(?::VARCHAR[]) AS t, generate_subscripts(?::VARCHAR[], 1) AS i)
+        ) WHERE word <> '' GROUP BY i
+        """,
+        [texts, texts],
+    ).fetchall()
+    found = {i: set(words) & stems for i, words in rows}
+    return [found.get(i, set()) for i in range(1, len(texts) + 1)]
+
+
+def _passages(snapshot: Snapshot, query: str, budget: int) -> str:
+    match = _match(snapshot, query)
+    candidates = match.items[:MAX_ITEMS]
+    if not candidates:
+        return "No matches."
+    view = _PassageView(snapshot, match, candidates)
+    return _fit(lambda count: view.render(count), len(candidates), budget)
+
+
+class _PassageView:
+    """Renders the best-scoring items, grouped by page, with a More line for the rest."""
+
+    def __init__(self, snapshot: Snapshot, match: Match, candidates: list[Item]):
+        self.match = match
+        self.candidates = candidates
+        con = snapshot.con
+        claim_ids = sorted({item.claim_id for item in candidates if item.claim_id})
+        self.claims = {
+            row[0]: row[1:]
+            for row in con.execute(
+                """
+                SELECT claim_id, strength, valid_from, valid_until, recorded_from FROM fact_claim_version
+                WHERE status = 'current' AND recorded_to IS NULL AND list_contains(?, claim_id)
+                """,
+                [claim_ids],
+            ).fetchall()
+        }
+        pages = sorted({item.page for item in candidates if item.page})
+        self.pages = {
+            row[0]: row[1:] for row in con.execute("SELECT path, title, kind FROM page WHERE list_contains(?, path)", [pages]).fetchall()
+        }
+        self.paths = _section_paths(con, pages)
+        raw_paths = sorted({item.raw_path for item in candidates if item.raw_path})
+        self.inputs = {
+            row[0]: _input_label(*row[1:])
+            for row in con.execute(
+                "SELECT path, channel, origin_tool, origin_source, status, received_at FROM raw_input WHERE list_contains(?, path)",
+                [raw_paths],
+            ).fetchall()
+        }
+        stems = {term for _, term in match.terms}
+        prose = [item for item in candidates if item.kind == "prose"]
+        lines = [line for item in prose for line in item.text.split("\n")]
+        found = iter(_words(con, lines, stems))
+        self.prose_lines: dict[int, list[str]] = {}
+        for item in prose:
+            text_lines = item.text.split("\n")
+            matched = [line for line in text_lines if next(found)]
+            self.prose_lines[id(item)] = [_clip(line.strip()) for line in (matched or text_lines[:1])]
+
+    def render(self, count: int) -> str:
+        shown, rest = self.candidates[:count], self.match.items[count:]
+        blocks = []
+        page_order = list(dict.fromkeys(item.page for item in shown if item.page))
+        for page in page_order:
+            title, kind = self.pages.get(page, (page, "knowledge"))
+            lines = [f"## {page}: {title} ({kind})"]
+            current = None
+            for item in sorted((item for item in shown if item.page == page), key=lambda item: (item.section or 0, item.line)):
+                path = self.paths.get((page, item.section), ())
+                if path and item.section != current:
+                    lines.append(f"### {' > '.join(path)}")
+                current = item.section
+                if item.kind == "claim":
+                    lines.append(f"- {item.text} {self._tag(item.claim_id)}")
+                else:
+                    lines.extend(self.prose_lines[id(item)])
+            blocks.append("\n".join(lines))
+        inputs = [item for item in shown if item.kind == "input"]
+        if inputs:
+            lines = ["## Unreviewed inputs"]
+            for raw_path in dict.fromkeys(item.raw_path for item in inputs):
+                numbers = sorted({item.line: item.text for item in inputs if item.raw_path == raw_path}.items())
+                spans = []
+                for run in _runs(numbers):
+                    span = f"line {run[0][0]}" if len(run) == 1 else f"lines {run[0][0]}-{run[-1][0]}"
+                    text = " / ".join(_clip(line.strip()) for _, line in run)
+                    spans.append(f'{span}: "{text}"')
+                lines.append(f"- {raw_path} ({self.inputs.get(raw_path, 'unknown')}), {'; '.join(spans)}")
+            blocks.append("\n".join(lines))
+        more = self._more(rest, {item.page or INPUTS for item in shown})
+        if more:
+            blocks.append(more)
+        return "\n\n".join(blocks)
+
+    def _tag(self, claim_id: str | None) -> str:
+        found = self.claims.get(claim_id)
+        if found is None:
+            return f"[{claim_id}]"
+        strength, valid_from, valid_until, recorded = found
+        parts = [claim_id, strength]
+        if valid_from:
+            parts.append(f"from {valid_from}")
+        if valid_until:
+            parts.append(f"until {valid_until}")
+        if not valid_from:
+            parts.append(f"recorded {recorded:%Y-%m-%d}")
+        return f"[{', '.join(parts)}]"
+
+    def _more(self, rest: list[Item], shown: set[str]) -> str:
+        if not rest:
+            return ""
+        counts: dict[str, int] = {}
+        for item in rest:
+            key = item.page or INPUTS
+            counts[key] = counts.get(key, 0) + 1
+        entries = [
+            f"{key} ({_count(count, 'more match', 'more matches') if key in shown else _count(count, 'match', 'matches')})"
+            for key, count in counts.items()
+        ]
+        return _more_line(entries)
+
+
+def _map(snapshot: Snapshot, query: str, budget: int) -> str:
+    match = _match(snapshot, query)
+    words = {term: word for word, term in reversed(match.terms)}
+    order = [word for word, _ in match.terms]
+    ranked = sorted(match.pages, key=lambda page: (-match.pages[page], page))
+    inputs = len({item.raw_path for item in match.items if item.kind == "input"})
+    if not ranked and not inputs:
+        return "No matches."
+    con = snapshot.con
+    details = _page_details(con, ranked)
+    entries = []
+    for page in ranked:
+        lines = [_page_line(details[page]) + _matched(match.page_words.get(page, set()), words, order)]
+        if details[page]["keywords"]:
+            lines.append(f"  keywords: {', '.join(details[page]['keywords'])}")
+        sections = [key for key in match.section_scores if key[0] == page and key in match.section_words]
+        for key in sorted(sections, key=lambda key: (-match.section_scores[key], key[1])):
+            path, claims, _ = details[page]["sections"][key[1]]
+            lines.append(f"  - {' > '.join(path)} ({_count(claims, 'claim')})" + _matched(match.section_words[key], words, order))
+        entries.append("\n".join(lines))
+    tail = f"Unreviewed inputs: {_count(inputs, 'match', 'matches')}" if inputs else ""
+
+    def render(count: int) -> str:
+        blocks = ["\n".join(entries[:count])] if count else []
+        if count < len(entries):
+            blocks.append(_more_line(ranked[count:]))
+        if tail:
+            blocks.append(tail)
+        return "\n\n".join(blocks)
+
+    return _fit(render, len(entries), budget)
+
+
+def _matched(found: set[str], words: dict[str, str], order: list[str]) -> str:
+    shown = [word for word in order if any(words.get(term) == word for term in found)]
+    return f", matched: {', '.join(dict.fromkeys(shown))}" if shown else ""
+
+
+def _contents(snapshot: Snapshot, budget: int) -> str:
+    """The table of contents, dropping sections, then pages, until it fits."""
+    con = snapshot.con
+    paths = [row[0] for row in con.execute("SELECT path FROM page ORDER BY path").fetchall()]
+    details = _page_details(con, paths)
+    claims = sum(detail["claims"] for detail in details.values())
+    (unreviewed,) = con.execute("SELECT count(*) FROM raw_input WHERE status IN ('pending', 'held')").fetchone()
+    description = snapshot.config["description"].strip()
+    head = [f"{snapshot.space}: {description}" if description else f"{snapshot.space}:"]
+    counts = f"{_count(len(paths), 'page')}, {_count(claims, 'claim')}"
+    head.append(counts + (f", {_count(unreviewed, 'unreviewed input')}" if unreviewed else ""))
+    intro = "\n".join(head)
+    folders: dict[str, list[str]] = {}
+    for path in paths:
+        folders.setdefault(_folder(path), []).append(path)
+    folder_lines = {folder: _folder_line(folder, [details[path] for path in pages]) for folder, pages in folders.items()}
+
+    def detailed(with_sections: bool) -> str:
+        blocks = [intro]
+        for folder, pages in folders.items():
+            lines = [folder_lines[folder]]
+            for path in pages:
+                detail = details[path]
+                lines.append(_page_line(detail))
+                if detail["keywords"]:
+                    lines.append(f"  keywords: {', '.join(detail['keywords'])}")
+                if with_sections:
+                    for path_parts, section_claims, keywords in detail["sections"].values():
+                        if path_parts:
+                            extra = f", keywords: {', '.join(keywords)}" if keywords else ""
+                            lines.append(f"  - {' > '.join(path_parts)} ({_count(section_claims, 'claim')}){extra}")
+            blocks.append("\n".join(lines))
+        return "\n\n".join(blocks)
+
+    for with_sections in (True, False):
+        text = detailed(with_sections)
+        if tokens(text) <= budget:
+            return text
+    names = list(folder_lines)
+
+    def summarized(count: int) -> str:
+        blocks = [intro]
+        if count:
+            blocks.append("\n".join(folder_lines[name] for name in names[:count]))
+        if count < len(names):
+            blocks.append(f"More: {_count(len(names) - count, 'folder')}")
+        return "\n\n".join(blocks)
+
+    return _fit(summarized, len(names), budget)
+
+
+def _page_details(con, paths: list[str]) -> dict[str, dict]:
+    if not paths:
+        return {}
+    details: dict[str, dict] = {}
+    rows = con.execute(
+        "SELECT path, title, kind, claims, changed, keywords FROM page WHERE list_contains(?, path) ORDER BY path", [paths]
+    ).fetchall()
+    for path, title, kind, claims, changed, frontmatter in rows:
+        details[path] = {"path": path, "title": title, "kind": kind, "claims": claims, "changed": changed,
+                         "keywords": list(frontmatter), "sections": {}}  # fmt: skip
+    sections = con.execute(
+        """
+        SELECT s.page, s.ordinal, s.path, s.claims, EXISTS (SELECT 1 FROM doc d WHERE d.page = s.page AND d.section = s.ordinal AND d.kind = 'prose')
+        FROM section s WHERE list_contains(?, s.page) ORDER BY s.page, s.ordinal
+        """,
+        [paths],
+    ).fetchall()
+    computed: dict[tuple[str, int | None], list[str]] = {}
+    for page, section, term in con.execute(
+        "SELECT page, section, term FROM keyword WHERE source = 'computed' AND list_contains(?, page) ORDER BY page, section, rank",
+        [paths],
+    ).fetchall():
+        computed.setdefault((page, section), []).append(term)
+    for page, ordinal, path, claims, has_text in sections:
+        if claims or has_text:
+            details[page]["sections"][ordinal] = (tuple(path), claims, computed.get((page, ordinal), []))
+    for path, detail in details.items():
+        detail["keywords"] += computed.get((path, None), [])
+    return details
+
+
+def _page_line(detail: dict) -> str:
+    changed = f", changed {detail['changed']:%Y-%m-%d}" if detail["changed"] else ""
+    return f"{detail['path']}: {detail['title']} ({detail['kind']}, {_count(detail['claims'], 'claim')}{changed})"
+
+
+def _folder_line(folder: str, details: list[dict]) -> str:
+    claims = sum(detail["claims"] for detail in details)
+    dates = [detail["changed"] for detail in details if detail["changed"]]
+    changed = f", changed {max(dates):%Y-%m-%d}" if dates else ""
+    return f"{folder} ({_count(len(details), 'page')}, {_count(claims, 'claim')}{changed})"
+
+
+def _whole_page(snapshot: Snapshot, path: str, budget: int) -> str:
+    con = snapshot.con
+    row = con.execute("SELECT text FROM page WHERE path = ?", [path]).fetchone()
+    if row is not None:
+        head = _page_line(_page_details(con, [path])[path])
+        text = row[0]
+    else:
+        found = con.execute(
+            "SELECT blob, channel, origin_tool, origin_source, status, received_at FROM raw_input WHERE path = ?", [path]
+        ).fetchone()
+        if found is None:
+            raise AskError(f"space {snapshot.space} has no page or input {path}")
+        head = f"{path} ({_input_label(*found[1:])})"
+        text = snapshot.repo.read_blobs([found[0]])[found[0]].decode("utf-8", "replace")
+    lines = text.rstrip("\n").split("\n")
+
+    def render(count: int) -> str:
+        blocks = [head, "\n".join(lines[:count]).rstrip()] if count else [head]
+        if count < len(lines):
+            blocks.append(f"More: lines {count + 1}-{len(lines)} not shown; ask with a larger budget.")
+        return "\n\n".join(blocks)
+
+    return _fit(render, len(lines), budget)
+
+
+def _fit(render, total: int, budget: int) -> str:
+    """The longest render(count) within the budget, searching count from 0 to total."""
+    if tokens(render(total)) <= budget:
+        return render(total)
+    low, high = 0, total
+    while low < high:
+        middle = (low + high + 1) // 2
+        if tokens(render(middle)) <= budget:
+            low = middle
+        else:
+            high = middle - 1
+    return render(low)
+
+
+def _more_line(entries: list[str]) -> str:
+    shown = entries[:MORE_LIMIT]
+    extra = len(entries) - len(shown)
+    return "More: " + ", ".join(shown) + (f", and {extra} more" if extra else "")
+
+
+def _runs(numbered: list[tuple[int, str]]) -> list[list[tuple[int, str]]]:
+    runs: list[list[tuple[int, str]]] = []
+    for number, text in numbered:
+        if runs and runs[-1][-1][0] == number - 1:
+            runs[-1].append((number, text))
+        else:
+            runs.append([(number, text)])
+    return runs
+
+
+def _input_label(channel, tool, source, status, received_at) -> str:
+    origin = f"{tool} {source}" if tool and source else (tool or channel or "unknown")
+    parts = [origin, status]
+    if received_at:
+        parts.append(f"received {received_at[:10]}")
+    return ", ".join(parts)
+
+
+def _folder(path: str) -> str:
+    parent = PurePosixPath(path).parent.as_posix()
+    return "./" if parent == "." else parent + "/"
+
+
+def _count(number: int, singular: str, plural: str | None = None) -> str:
+    return f"{number} {singular if number == 1 else plural or singular + 's'}"
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= LINE_LIMIT else text[: LINE_LIMIT - 3] + "..."

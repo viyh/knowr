@@ -4,7 +4,7 @@ import fcntl
 import os
 import secrets
 import subprocess
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -75,6 +75,46 @@ class Repo:
 
     def show(self, ref: str, path: str) -> bytes:
         return self.run_bytes("show", f"{ref}:{path}")
+
+    def read_blobs(self, names: Iterable[str]) -> dict[str, bytes]:
+        """Reads many objects in one git process, keyed by the names asked for (IDs or rev:path)."""
+        wanted = list(dict.fromkeys(names))
+        if not wanted:
+            return {}
+        if any("\n" in name for name in wanted):
+            raise GitError("git cat-file: an object name contains a newline")
+        out = self.run_bytes("cat-file", "--batch", input=("\n".join(wanted) + "\n").encode())
+        blobs: dict[str, bytes] = {}
+        position = 0
+        for name in wanted:
+            header_end = out.index(b"\n", position)
+            parts = out[position:header_end].split()
+            if len(parts) != 3:
+                raise GitError(f"git cat-file: no object {name}")
+            start, size = header_end + 1, int(parts[2])
+            blobs[name] = out[start : start + size]
+            position = start + size + 1
+        return blobs
+
+    def tree(self, commit: str, paths: Iterable[str] = ()) -> dict[str, tuple[str, str]]:
+        """The files in a commit, or only the given paths: path to (mode, blob ID)."""
+        entries = {}
+        listed = self.run_bytes("--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", commit, "--", *paths)
+        for entry in listed.split(b"\0"):
+            if entry:
+                meta, path = entry.split(b"\t", 1)
+                mode, kind, blob = meta.decode().split()
+                if kind == "blob":
+                    entries[path.decode("utf-8", "replace")] = (mode, blob)
+        return entries
+
+    def is_ancestor(self, older: str, newer: str) -> bool:
+        result = subprocess.run(
+            ["git", *OPTIONS, "-C", str(self.root), "merge-base", "--is-ancestor", older, newer],
+            capture_output=True,
+            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **ENV},
+        )
+        return result.returncode == 0
 
     def commit_files(self, branch: str, base: str, files: Mapping[str, bytes], message: str, date: str) -> str:
         """Commits files on top of base as a new branch, without touching the working tree or index."""

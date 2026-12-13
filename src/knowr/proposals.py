@@ -59,13 +59,14 @@ def stored_inputs(repo: Repo) -> list[StoredInput]:
         if not path.endswith(".json")
     ]
     for proposal in open_proposals(repo):
-        added = repo.run("diff", "--name-only", "--diff-filter=A", f"{MAIN}...{proposal.head}", "--", "raw/")
-        found += [
-            StoredInput(path, proposal.id, PENDING_PREFIX + proposal.id)
-            for path in added.splitlines()
-            if not path.endswith(".json")
-        ]
+        found += [StoredInput(path, proposal.id, PENDING_PREFIX + proposal.id) for path in added_inputs(repo, proposal.head)]
     return found
+
+
+def added_inputs(repo: Repo, head: str) -> list[str]:
+    """The raw inputs a proposal's branch adds, compared with where it left main (envelopes aside)."""
+    added = repo.run("diff", "--name-only", "--diff-filter=A", f"{MAIN}...{head}", "--", "raw/")
+    return [path for path in added.splitlines() if not path.endswith(".json")]
 
 
 def merged_from(repo: Repo, path: str) -> str | None:

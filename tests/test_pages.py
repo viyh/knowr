@@ -171,3 +171,18 @@ def test_crlf_and_trailing_spaces():
     page = parse_page("## Keys  \r\n\r\n- A.[^k2b4c6d]  \r\n\r\n[^k2b4c6d]: raw/a.md#L1\r\n", "p.md")
     assert page.findings == []
     assert [(claim.text, claim.section) for claim in page.claims] == [("A.", ("Keys",))]
+
+
+def test_uncited_text_lines_leave_out_structure():
+    text = (
+        "---\ntitle: T\n---\n# T\n\nIntro line.\n\n## Steps\n\n- A claim.[^k111111]\n- An uncited item.\n"
+        "```bash\n# not a heading\n```\n\n[^k111111]: raw/x.md#L1\n"
+    )
+    page = parse_page(text, "pages/t.md")
+    assert [page.lines[number - 1] for number in page.text_lines] == [
+        "Intro line.",
+        "- An uncited item.",
+        "```bash",
+        "# not a heading",
+        "```",
+    ]

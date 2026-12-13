@@ -22,15 +22,17 @@ All checks are deterministic. Each finding has a code, a page or claim, and a me
 
 ## Index (DuckDB, rebuildable)
 
-Built by replaying git history on main and reading open proposal branches:
+Built by replaying main's first-parent history (a merge counts at the merge commit) and reading open proposal branches:
 
-- `raw_input`: path, SHA-256, received at, channel, trust, origin fields, proposal, status.
-- `page`: path, kind, title, owner, stale_after, keywords, last commit.
+- `raw_input`: path, blob, SHA-256, received at, channel, trust, origin fields, proposal, status.
+- `page`: path, kind, title, owner, stale_after, keywords, number of claims, text, and the commit and date of its last change.
+- `section`: page, position, heading path, lines, and number of claims.
 - `keyword`: page, section, term, weight, and whether it came from frontmatter or was computed. Computed keywords are stored as the most common original word for each stem. Empty when the map is off.
-- `fact_claim_version`: claim ID, page, section, text, valid from/until, recorded from/to, status, superseded by, reason, strength, commit.
-- `claim_source`: claim ID, raw path, line from/to.
+- `fact_claim_version`: claim ID, page, section, text, valid from/until, recorded from/to, status, superseded by, reason, strength, commit. Each change on main closes the claim's open row and opens a new one. Status is `current`, or, once the claim leaves main, `superseded`, `retracted` (a `Knowr-Retract` trailer), or `removed` (deleted by an edit).
+- `claim_source`: claim ID, raw path, line from/to, for current claims.
+- `doc`: what's searched, one row per claim, section of uncited text, page title, heading, page's frontmatter keywords, and line of a pending input.
 - `proposal`: ID, worksheet, branch, status, policy action and reason, created and decided timestamps, operation counts.
 - `event`: timestamp, type, details. Covers intake, validation failures, merges, holds, review decisions, `ask` calls with their size in tokens, and refused requests (token name only, never its value).
 
-The full-text index covers claims, uncited text (by section), page titles and headings, page keywords, and pending inputs. It's created with `incremental = 1` (which needs a `NOT NULL` id column), so writes show up in searches at once. Each space has its own database file in `/var/cache/knowr`, outside `/data`; knowr rebuilds it from git when it's missing ([02-deploy.md](02-deploy.md)).
+The full-text index covers the `doc` table. knowr rebuilds it in the same transaction as each update, so writes show up in searches at once and an update that fails leaves the index as it was. Each space has its own database file in `/var/cache/knowr`, outside `/data` ([02-deploy.md](02-deploy.md)). knowr brings it up to date before each read: it replays only the new commits when main has moved forward, and rebuilds it from git when it's missing, damaged, from another version of knowr, or when main's history was rewritten.
 

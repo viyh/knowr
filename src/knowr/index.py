@@ -1,0 +1,611 @@
+"""The index: one DuckDB file per space, built from git and brought up to date before each read."""
+
+import json
+import logging
+import math
+import os
+import threading
+from collections import Counter
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+
+import duckdb
+
+from knowr import files, proposals
+from knowr.git import Repo
+from knowr.instance import Space, is_page_path
+from knowr.pages import Page, parse_page
+
+log = logging.getLogger(__name__)
+
+SCHEMA_VERSION = "1"
+FILE_MODES = ("100644", "100755")
+TRUST_STRENGTH = {"owner": "reviewed", "agent": "agent", "imported": "imported"}
+FTS = (
+    "PRAGMA create_fts_index('doc', 'id', 'text', stemmer = 'porter', stopwords = 'english', "
+    "ignore = '[^a-z0-9]+', strip_accents = 1, lower = 1, overwrite = 1)"
+)
+TABLES = """
+CREATE TABLE meta (key VARCHAR, value VARCHAR);
+CREATE TABLE page (path VARCHAR, kind VARCHAR, title VARCHAR, owner VARCHAR, stale_after VARCHAR,
+    keywords VARCHAR[], claims INTEGER, text VARCHAR, commit VARCHAR, changed TIMESTAMP);
+CREATE TABLE section (page VARCHAR, ordinal INTEGER, path VARCHAR[], heading_line INTEGER,
+    start_line INTEGER, end_line INTEGER, claims INTEGER);
+CREATE TABLE keyword (page VARCHAR, section INTEGER, term VARCHAR, weight DOUBLE, source VARCHAR, rank INTEGER);
+CREATE TABLE fact_claim_version (claim_id VARCHAR, page VARCHAR, section VARCHAR[], text VARCHAR,
+    valid_from VARCHAR, valid_until VARCHAR, recorded_from TIMESTAMP, recorded_to TIMESTAMP, status VARCHAR,
+    superseded_by VARCHAR, reason VARCHAR, strength VARCHAR, commit VARCHAR);
+CREATE TABLE claim_source (claim_id VARCHAR, raw_path VARCHAR, line_from INTEGER, line_to INTEGER);
+CREATE TABLE raw_input (path VARCHAR, blob VARCHAR, sha256 VARCHAR, received_at VARCHAR, channel VARCHAR,
+    trust VARCHAR, origin_tool VARCHAR, origin_source VARCHAR, proposal VARCHAR, status VARCHAR);
+CREATE TABLE proposal (id VARCHAR, head VARCHAR, status VARCHAR, updated TIMESTAMP);
+CREATE TABLE doc (id BIGINT NOT NULL, kind VARCHAR, page VARCHAR, section INTEGER, claim_id VARCHAR,
+    raw_path VARCHAR, line_from INTEGER, line_to INTEGER, text VARCHAR);
+CREATE SEQUENCE doc_id;
+"""
+
+
+class IndexBuildError(Exception):
+    """The index can't be built from the space."""
+
+
+@dataclass(frozen=True)
+class ClaimState:
+    """What a page says about a claim; a change to any of it is a new version."""
+
+    section: tuple[str, ...]
+    text: str
+    valid_from: str | None
+    valid_until: str | None
+    supersedes: tuple[str, ...]
+    reason: str | None
+    sources: tuple[tuple[str, int, int], ...]
+
+
+@dataclass
+class Version:
+    claim_id: str
+    page: str
+    section: tuple[str, ...]
+    text: str
+    valid_from: str | None
+    valid_until: str | None
+    recorded_from: datetime
+    status: str
+    strength: str
+    commit: str
+    state: ClaimState | None = None
+    recorded_to: datetime | None = None
+    superseded_by: str | None = None
+    reason: str | None = None
+
+    def row(self) -> tuple:
+        return (
+            self.claim_id, self.page, list(self.section), self.text, self.valid_from, self.valid_until,
+            self.recorded_from, self.recorded_to, self.status, self.superseded_by, self.reason, self.strength, self.commit,
+        )  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Commit:
+    id: str
+    parent: str
+    time: datetime
+    decision: str
+    trust: str
+    retracts: dict[str, str]
+    changes: tuple[tuple[str, str | None], ...]
+
+
+@dataclass
+class History:
+    """Main's claims as of one commit, replayed forward one commit at a time."""
+
+    pages: dict[str, dict[str, ClaimState]] = field(default_factory=dict)
+    open: dict[str, Version] = field(default_factory=dict)
+    closed: list[Version] = field(default_factory=list)
+    changed: dict[str, tuple[str, datetime]] = field(default_factory=dict)
+
+    def __post_init__(self):
+        self.where: dict[str, set[str]] = {}
+        for page, claims in self.pages.items():
+            for claim_id in claims:
+                self.where.setdefault(claim_id, set()).add(page)
+
+    def apply(self, commit: Commit, parsed: dict[str, dict[str, ClaimState]]) -> None:
+        affected: set[str] = set()
+        for path, blob in commit.changes:
+            old = self.pages.pop(path, {})
+            new = parsed[blob] if blob else {}
+            if new:
+                self.pages[path] = new
+            for claim_id in old:
+                self.where[claim_id].discard(path)
+            for claim_id in new:
+                self.where.setdefault(claim_id, set()).add(path)
+            affected |= old.keys() | new.keys()
+            if blob:
+                self.changed[path] = (commit.id, commit.time)
+            else:
+                self.changed.pop(path, None)
+        present = sorted(claim_id for claim_id in affected if self.where.get(claim_id))
+        for claim_id in present:
+            page = min(self.where[claim_id])
+            state = self.pages[page][claim_id]
+            current = self.open.get(claim_id)
+            if current is not None and current.status == "current":
+                if (current.page, current.state) == (page, state):
+                    continue
+                strength = current.strength
+            else:
+                strength = commit_strength(commit)
+            if current is not None:
+                current.recorded_to = commit.time
+                self.closed.append(current)
+            self.open[claim_id] = _version(claim_id, page, state, commit, "current", strength)
+        for claim_id in sorted(affected.difference(present)):
+            current = self.open.get(claim_id)
+            if current is None or current.status != "current":
+                continue
+            current.recorded_to = commit.time
+            self.closed.append(current)
+            status, by, reason = self._ending(claim_id, commit)
+            ended = _version(claim_id, current.page, current.state, commit, status, current.strength)
+            ended.superseded_by, ended.reason = by, reason
+            self.open[claim_id] = ended
+
+    def _ending(self, claim_id: str, commit: Commit) -> tuple[str, str | None, str | None]:
+        """Why a claim left main: retracted, superseded by a current claim, or removed by an edit."""
+        if claim_id in commit.retracts:
+            return "retracted", None, commit.retracts[claim_id]
+        for other in sorted(self.open):
+            version = self.open[other]
+            if version.status == "current" and version.state and claim_id in version.state.supersedes:
+                return "superseded", other, version.state.reason
+        return "removed", None, None
+
+
+def commit_strength(commit: Commit) -> str:
+    """The strength a new claim gets from the commit that added it. Commits without a decision are people's own edits."""
+    if not commit.decision or commit.decision.startswith("accepted by "):
+        return "reviewed"
+    if commit.decision == "auto":
+        return TRUST_STRENGTH.get(commit.trust, "imported")
+    return "imported"
+
+
+def _version(claim_id: str, page: str, state: ClaimState, commit: Commit, status: str, strength: str) -> Version:
+    return Version(
+        claim_id, page, state.section, state.text, state.valid_from, state.valid_until,
+        commit.time, status, strength, commit.id, state,
+    )  # fmt: skip
+
+
+def claim_states(page: Page) -> dict[str, ClaimState]:
+    """Each claim on a page, by ID; a repeated ID keeps its first line."""
+    states: dict[str, ClaimState] = {}
+    for claim in page.claims:
+        if claim.id in states:
+            continue
+        note = claim.footnote
+        states[claim.id] = ClaimState(
+            claim.section,
+            claim.text,
+            note.valid_from if note else None,
+            note.valid_until if note else None,
+            note.supersedes if note else (),
+            note.reason if note else None,
+            tuple((source.path, source.start, source.end) for source in note.sources) if note else (),
+        )
+    return states
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """The index as of one refresh, for reading under the index's lock."""
+
+    con: duckdb.DuckDBPyConnection
+    space: str
+    config: dict
+    repo: Repo
+
+
+class Index:
+    """A space's index in the cache folder. Each read first brings it up to date with git."""
+
+    def __init__(self, space: Space):
+        if space.cache is None:
+            raise IndexBuildError("the space has no cache folder for its index")
+        self.space = space
+        self.repo: Repo = space.repo
+        self.path = space.cache / "index" / f"{space.name}.duckdb"
+        self._lock = threading.Lock()
+        self._con: duckdb.DuckDBPyConnection | None = None
+        self._config: dict = {}
+
+    @contextmanager
+    def reading(self) -> Iterator[Snapshot]:
+        with self._lock:
+            self._refresh()
+            assert self._con is not None
+            yield Snapshot(self._con, self.space.name, self._config, self.repo)
+
+    def refresh(self) -> None:
+        with self._lock:
+            self._refresh()
+
+    def rebuild(self) -> None:
+        """Deletes the index file and builds it again from git."""
+        with self._lock:
+            self._close()
+            _remove(self.path)
+            self._refresh()
+
+    def close(self) -> None:
+        with self._lock:
+            self._close()
+
+    def _close(self) -> None:
+        if self._con is not None:
+            self._con.close()
+            self._con = None
+
+    def _open(self) -> duckdb.DuckDBPyConnection:
+        if self._con is not None:
+            return self._con
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        existed = self.path.exists()
+        con = None
+        try:
+            con = _connect(self.path)
+            version = con.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
+            if version != (SCHEMA_VERSION,):
+                raise duckdb.Error("schema version changed")
+        except duckdb.Error as error:
+            if existed:
+                log.warning("index for space %s can't be used (%s); rebuilding it", self.space.name, error)
+            if con is not None:
+                con.close()
+            _remove(self.path)
+            con = _connect(self.path)
+            con.begin()
+            con.execute(TABLES)
+            con.execute("INSERT INTO meta VALUES ('schema', ?)", [SCHEMA_VERSION])
+            con.execute(FTS)
+            con.commit()
+        self._con = con
+        return con
+
+    def _refresh(self) -> None:
+        con = self._open()
+        main = self.repo.resolve(proposals.MAIN)
+        if main is None:
+            raise IndexBuildError(f"space {self.space.name} has no main branch")
+        open_proposals = proposals.open_proposals(self.repo)
+        proposals_key = ",".join(f"{item.id}:{item.head}:{item.status}" for item in sorted(open_proposals, key=lambda p: p.id))
+        meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
+        if meta.get("main") == main and meta.get("proposals") == proposals_key:
+            self._config = json.loads(meta["config"])
+            return
+        con.begin()
+        try:
+            if meta.get("main") != main:
+                self._config = self._update_main(con, meta.get("main"), main)
+            else:
+                self._config = json.loads(meta["config"])
+            if meta.get("proposals") != proposals_key:
+                self._update_proposals(con, open_proposals)
+            con.execute(FTS)
+            self._update_keywords(con)
+            con.execute("DELETE FROM meta WHERE key IN ('main', 'proposals', 'config')")
+            con.executemany(
+                "INSERT INTO meta VALUES (?, ?)",
+                [("main", main), ("proposals", proposals_key), ("config", json.dumps(self._config, sort_keys=True))],
+            )
+            con.commit()
+        except BaseException:
+            con.rollback()
+            raise
+
+    def _update_main(self, con: duckdb.DuckDBPyConnection, old: str | None, new: str) -> dict:
+        tree = self.repo.tree(new)
+        config = self._read_config(new, tree)
+        history = None
+        if old and self.repo.is_ancestor(old, new):
+            commits = self._log([f"{old}..{new}"])
+            if commits and commits[0].parent == old:
+                history = self._history_at(con, old)
+        if history is None:
+            history, commits = History(), self._log([new])
+            con.execute("DELETE FROM fact_claim_version")
+        self._replay(history, commits, config["default_kind"])
+        con.execute("DELETE FROM fact_claim_version WHERE recorded_to IS NULL")
+        rows = [version.row() for version in history.closed] + [history.open[key].row() for key in sorted(history.open)]
+        if rows:
+            con.executemany("INSERT INTO fact_claim_version VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        con.execute("DELETE FROM claim_source")
+        sources = [
+            (claim_id, path, start, end)
+            for claim_id, version in sorted(history.open.items())
+            if version.status == "current" and version.state
+            for path, start, end in version.state.sources
+        ]
+        if sources:
+            con.executemany("INSERT INTO claim_source VALUES (?, ?, ?, ?)", sources)
+        self._update_pages(con, tree, config, history.changed)
+        self._update_merged_inputs(con, tree)
+        return config
+
+    def _read_config(self, commit: str, tree: dict[str, tuple[str, str]]) -> dict:
+        name = f"{self.space.name}/.knowr/config.yaml"
+        entry = tree.get(".knowr/config.yaml")
+        if entry is None:
+            raise IndexBuildError(f"{name} is missing on main")
+        text = self.repo.read_blobs([entry[1]])[entry[1]].decode("utf-8", "replace")
+        return files.parse_yaml(text, "config", name)
+
+    def _history_at(self, con: duckdb.DuckDBPyConnection, commit: str) -> History | None:
+        """Main's claims at an indexed commit, from its pages and the open versions; None if they disagree."""
+        pages = {path: claim_states(page) for path, page in self._read_pages(self.repo.tree(commit), "knowledge").items()}
+        pages = {path: claims for path, claims in pages.items() if claims}
+        history = History(pages=pages)
+        columns = "claim_id, page, section, text, valid_from, valid_until, recorded_from, status, strength, commit, superseded_by, reason"
+        for row in con.execute(f"SELECT {columns} FROM fact_claim_version WHERE recorded_to IS NULL").fetchall():
+            claim_id, page, section, text, valid_from, valid_until, recorded, status, strength, made, by, reason = row
+            version = Version(claim_id, page, tuple(section), text, valid_from, valid_until, recorded, status, strength, made)
+            version.superseded_by, version.reason = by, reason
+            if status == "current":
+                version.state = pages.get(page, {}).get(claim_id)
+                if version.state is None:
+                    return None
+            history.open[claim_id] = version
+        current = {claim_id for claim_id, version in history.open.items() if version.status == "current"}
+        if current != {claim_id for claim_id, places in history.where.items() if places}:
+            return None
+        for path, made, changed in con.execute("SELECT path, commit, changed FROM page").fetchall():
+            history.changed[path] = (made, changed)
+        return history
+
+    def _replay(self, history: History, commits: list[Commit], default_kind: str) -> None:
+        blobs = {blob: path for commit in commits for path, blob in commit.changes if blob}
+        parsed: dict[str, dict[str, ClaimState]] = {}
+        for blob, data in self.repo.read_blobs(blobs).items():
+            parsed[blob] = claim_states(parse_page(data.decode("utf-8", "replace"), blobs[blob], default_kind))
+        for commit in commits:
+            history.apply(commit, parsed)
+
+    def _log(self, revs: list[str]) -> list[Commit]:
+        fields = [
+            "%H", "%P", "%ct",
+            "%(trailers:key=Knowr-Decision,valueonly,separator=%x1d)",
+            "%(trailers:key=Knowr-Trust,valueonly,separator=%x1d)",
+            "%(trailers:key=Knowr-Retract,valueonly,separator=%x1d)",
+        ]  # fmt: skip
+        out = self.repo.run_bytes(
+            "log", "--first-parent", "--reverse", "--root", "--diff-merges=first-parent", "--no-renames",
+            "-z", "--raw", "--no-abbrev", "--format=%x1e" + "%x1f".join(fields) + "%x1f", *revs, "--",
+        ).decode("utf-8", "replace")  # fmt: skip
+        commits = []
+        for chunk in out.split("\x1e")[1:]:
+            head, _, rest = chunk.partition("\x1f\0")
+            commit_id, parents, seconds, decision, trust, retract = head.split("\x1f")[:6]
+            tokens = rest.lstrip("\n").split("\0")
+            changes = []
+            position = 0
+            while position < len(tokens) - 1:
+                meta = tokens[position]
+                if not meta.startswith(":"):
+                    position += 1
+                    continue
+                path = tokens[position + 1]
+                position += 2
+                _, new_mode, _, new_blob, status = meta[1:].split()
+                if is_page_path(path):
+                    keep = status != "D" and new_mode in FILE_MODES
+                    changes.append((path, new_blob if keep else None))
+            retracts = {}
+            for value in retract.split("\x1d"):
+                claim_id, _, reason = value.partition(":")
+                if claim_id.strip():
+                    retracts[claim_id.strip()] = reason.strip()
+            commits.append(
+                Commit(
+                    commit_id,
+                    parents.split(" ")[0],
+                    datetime.fromtimestamp(int(seconds), UTC).replace(tzinfo=None),
+                    decision.split("\x1d")[0].strip(),
+                    trust.split("\x1d")[0].strip(),
+                    retracts,
+                    tuple(changes),
+                )
+            )
+        return commits
+
+    def _read_pages(self, tree: dict[str, tuple[str, str]], default_kind: str) -> dict[str, Page]:
+        wanted = {path: blob for path, (mode, blob) in tree.items() if mode in FILE_MODES and is_page_path(path)}
+        data = self.repo.read_blobs(wanted.values())
+        return {path: parse_page(data[blob].decode("utf-8", "replace"), path, default_kind) for path, blob in sorted(wanted.items())}
+
+    def _update_pages(self, con, tree, config, changed: dict[str, tuple[str, datetime]]) -> None:
+        pages = self._read_pages(tree, config["default_kind"])
+        for table in ("page", "section"):
+            con.execute(f"DELETE FROM {table}")
+        con.execute("DELETE FROM doc WHERE kind <> 'input'")
+        page_rows, section_rows, docs = [], [], []
+        for path, page in pages.items():
+            made, when = changed.get(path, (None, None))
+            claim_ids = {claim.id for claim in page.claims}
+            page_rows.append((path, page.kind, page.title, page.owner, page.stale_after, list(page.keywords),
+                              len(claim_ids), "\n".join(page.lines), made, when))  # fmt: skip
+            docs.append(("title", path, None, None, None, None, None, page.title))
+            if page.keywords:
+                docs.append(("keywords", path, None, None, None, None, None, ", ".join(page.keywords)))
+            for ordinal, section in enumerate(page.sections):
+                inside = [claim for claim in page.claims if section.start <= claim.line <= section.end]
+                section_rows.append((path, ordinal, list(section.path), section.heading_line, section.start,
+                                     section.end, len({claim.id for claim in inside})))  # fmt: skip
+                if section.heading_line is not None and section.path and section.path[-1]:
+                    line = section.heading_line
+                    docs.append(("heading", path, ordinal, None, None, line, line, section.path[-1]))
+                text_lines = [number for number in page.text_lines if section.start <= number <= section.end]
+                if text_lines:
+                    text = "\n".join(page.lines[number - 1] for number in text_lines)
+                    docs.append(("prose", path, ordinal, None, None, text_lines[0], text_lines[-1], text))
+                for claim in inside:
+                    docs.append(("claim", path, ordinal, claim.id, None, claim.line, claim.line, claim.text))
+        _insert(con, "page", page_rows)
+        _insert(con, "section", section_rows)
+        _insert_docs(con, docs)
+
+    def _update_merged_inputs(self, con, tree: dict[str, tuple[str, str]]) -> None:
+        con.execute("DELETE FROM raw_input WHERE status = 'merged'")
+        inputs = {
+            path: blob
+            for path, (mode, blob) in tree.items()
+            if path.startswith("raw/") and not path.endswith(".json") and mode in FILE_MODES
+        }
+        envelopes = {path: tree.get(_envelope_path(path), ("", None))[1] for path in inputs}
+        data = self.repo.read_blobs(blob for blob in envelopes.values() if blob)
+        rows = [_input_row(path, blob, data.get(envelopes[path] or ""), None, "merged") for path, blob in sorted(inputs.items())]
+        _insert(con, "raw_input", rows)
+
+    def _update_proposals(self, con, open_proposals: list[proposals.Proposal]) -> None:
+        """Re-reads proposals whose head moved (status comes from the tip, so it moves too) and drops closed ones."""
+        indexed = dict(con.execute("SELECT id, head FROM proposal").fetchall())
+        wanted = {item.id: item.head for item in open_proposals}
+        for proposal_id, head in indexed.items():
+            if wanted.get(proposal_id) != head:
+                paths = [row[0] for row in con.execute("SELECT path FROM raw_input WHERE proposal = ?", [proposal_id]).fetchall()]
+                con.execute("DELETE FROM raw_input WHERE proposal = ?", [proposal_id])
+                if paths:
+                    con.execute("DELETE FROM doc WHERE kind = 'input' AND list_contains(?, raw_path)", [paths])
+                con.execute("DELETE FROM proposal WHERE id = ?", [proposal_id])
+        for item in open_proposals:
+            if indexed.get(item.id) == item.head:
+                continue
+            updated = datetime.fromtimestamp(item.updated, UTC).replace(tzinfo=None)
+            con.execute("INSERT INTO proposal VALUES (?, ?, ?, ?)", [item.id, item.head, item.status, updated])
+            paths = proposals.added_inputs(self.repo, item.head)
+            if not paths:
+                continue
+            listed = self.repo.tree(item.head, [*paths, *map(_envelope_path, paths)])
+            blobs = {path: blob for path, (_, blob) in listed.items()}
+            data = self.repo.read_blobs(blobs.values())
+            rows, docs = [], []
+            for path in sorted(paths):
+                envelope = data.get(blobs.get(_envelope_path(path), ""))
+                rows.append(_input_row(path, blobs[path], envelope, item.id, item.status))
+                text = data[blobs[path]].decode("utf-8", "replace")
+                for number, line in enumerate(text.split("\n"), start=1):
+                    line = line.removesuffix("\r")
+                    if line.strip():
+                        docs.append(("input", None, None, None, path, number, number, line))
+            _insert(con, "raw_input", rows)
+            _insert_docs(con, docs)
+
+    def _update_keywords(self, con) -> None:
+        con.execute("DELETE FROM keyword")
+        settings = self._config["map"]
+        if not settings["enabled"]:
+            return
+        rows = [
+            (path, None, keyword, None, "frontmatter", rank)
+            for path, keywords in con.execute("SELECT path, keywords FROM page ORDER BY path").fetchall()
+            for rank, keyword in enumerate(keywords, start=1)
+        ]
+        if settings["keywords"] > 0:
+            rows += computed_keywords(con, settings["keywords"])
+        _insert(con, "keyword", rows)
+
+
+def computed_keywords(con, limit: int) -> list[tuple]:
+    """The words most particular to each page and section (TF-IDF), skipping the words of its own title or heading."""
+    words = con.execute(
+        """
+        SELECT page, section, kind, word, stem(word, 'porter') FROM (
+            SELECT page, section, kind, unnest(fts_main_doc.tokenize(text)) AS word
+            FROM doc WHERE kind IN ('title', 'keywords', 'heading', 'prose', 'claim')
+        )
+        WHERE word <> '' AND word NOT IN (SELECT sw FROM fts_main_doc.stopwords)
+        """
+    ).fetchall()
+    units: dict[tuple, Counter] = {}
+    shown: dict[tuple, dict[str, Counter]] = {}
+    skipped: dict[tuple, set[str]] = {}
+    for page, section, kind, word, term in words:
+        if kind in ("title", "keywords"):
+            skipped.setdefault((page, None), set()).add(term)
+            continue
+        if kind == "heading":
+            skipped.setdefault((page, section), set()).add(term)
+        if len(word) < 2 or word.isdigit():
+            continue
+        for unit in ((page, None), (page, section)):
+            units.setdefault(unit, Counter())[term] += 1
+            shown.setdefault(unit, {}).setdefault(term, Counter())[word] += 1
+    rows = []
+    for level in ("page", "section"):
+        level_units = {unit: counts for unit, counts in units.items() if (unit[1] is None) == (level == "page")}
+        frequency = Counter(term for counts in level_units.values() for term in counts)
+        total = len(level_units)
+        for unit in sorted(level_units, key=lambda unit: (unit[0], -1 if unit[1] is None else unit[1])):
+            scored = []
+            for term, count in level_units[unit].items():
+                if term in skipped.get(unit, ()):
+                    continue
+                word = min(shown[unit][term].items(), key=lambda item: (-item[1], item[0]))[0]
+                scored.append((round(count * math.log(1 + total / frequency[term]), 6), word))
+            scored.sort(key=lambda item: (-item[0], item[1]))
+            for rank, (weight, word) in enumerate(scored[:limit], start=1):
+                rows.append((unit[0], unit[1], word, weight, "computed", rank))
+    return rows
+
+
+def _connect(path: Path) -> duckdb.DuckDBPyConnection:
+    config: dict = {"autoinstall_known_extensions": False, "autoload_known_extensions": False}
+    if extensions := os.environ.get("KNOWR_DUCKDB_EXTENSIONS"):
+        config["extension_directory"] = extensions
+    con = duckdb.connect(str(path), config=config)
+    con.execute("LOAD fts")
+    if con.execute("SELECT current_setting('enable_external_access')").fetchone()[0]:
+        con.execute("SET enable_external_access = false")
+        con.execute("SET lock_configuration = true")
+    return con
+
+
+def _remove(path: Path) -> None:
+    for candidate in (path, path.with_name(path.name + ".wal")):
+        candidate.unlink(missing_ok=True)
+
+
+def _insert(con, table: str, rows: list[tuple]) -> None:
+    if rows:
+        marks = ", ".join("?" * len(rows[0]))
+        con.executemany(f"INSERT INTO {table} VALUES ({marks})", rows)
+
+
+def _insert_docs(con, docs: Iterable[tuple]) -> None:
+    rows = list(docs)
+    if rows:
+        con.executemany("INSERT INTO doc VALUES (nextval('doc_id'), ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+
+
+def _envelope_path(path: str) -> str:
+    return str(PurePosixPath(path).with_suffix(".json"))
+
+
+def _input_row(path: str, blob: str, envelope: bytes | None, proposal: str | None, status: str) -> tuple:
+    fields: dict = {}
+    if envelope:
+        try:
+            fields = json.loads(envelope)
+        except ValueError:
+            fields = {}
+    origin = fields.get("origin") if isinstance(fields.get("origin"), dict) else {}
+    return (
+        path, blob, fields.get("sha256"), fields.get("received_at"), fields.get("channel"), fields.get("trust"),
+        origin.get("tool"), origin.get("source"), proposal, status,
+    )  # fmt: skip

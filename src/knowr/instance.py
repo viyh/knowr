@@ -15,6 +15,13 @@ SPACE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 DEFAULT_SPACE = "me"
 SKIPPED_DIRS = {".git", ".knowr", "raw"}
 
+
+def is_page_path(path: str) -> bool:
+    """Whether a path relative to the space's root is a page: Markdown outside raw/ and .knowr/."""
+    parts = path.split("/")
+    return path.endswith(".md") and parts[0] not in SKIPPED_DIRS and ".git" not in parts
+
+
 DEFAULT_CONFIG = """\
 # How knowr treats this space. Missing keys take their defaults.
 version: 0
@@ -182,8 +189,9 @@ class Space:
             dirs[:] = sorted(name for name in dirs if not (name == ".git" or (here == self.root and name in SKIPPED_DIRS)))
             for name in names:
                 path = here / name
-                if name.endswith(".md") and not path.is_symlink() and path.is_file():
-                    found.append(path.relative_to(self.root).as_posix())
+                relative = path.relative_to(self.root).as_posix()
+                if is_page_path(relative) and not path.is_symlink() and path.is_file():
+                    found.append(relative)
         return sorted(found)
 
     def read_page(self, path: str) -> Page:

@@ -234,7 +234,7 @@ ask "build box key exchange" (budget 2000, used 310)
 - The build box uses mlkem768x25519-sha256 for key exchange. [kq7m2xa, agent, from 2026-12-12]
 
 ## Unreviewed inputs
-- raw/2026/12/2026-12-10-memory-ssh-key-pq-5b0e7f21.md (claude-code memory, pending), lines 3-4: "..."
+- raw/2026/12/2026-12-10-memory-ssh-key-pq-5b0e7f21.md (claude-code auto-memory, pending, received 2026-12-10), lines 3-4: "... / ..."
 
 More: pages/hosts.md (2 matches)
 ```
@@ -247,7 +247,7 @@ Run these with the host script `./scripts/knowr`, or inside the container with `
 
 | Command | Does | From |
 |---|---|---|
-| `knowr ask [QUERY] [--map] [--page P] [--budget N]` | Search, fetch a page, or show the topic map | M1 |
+| `knowr ask [QUERY] [--map] [--page P] [--budget N]` | Search, fetch a page or raw input, or show the topic map | M1 |
 | `knowr tell [FILE\|-] [--note TEXT]` | Push an input and print its receipt | M1 |
 | `knowr token create\|list\|revoke\|generate` | Manage network tokens | M1 |
 | `knowr mcp` | MCP over stdio, for local clients | M1 |
@@ -413,7 +413,7 @@ Your spaces stay in `~/knowr`, as a git repo, until you delete the folder. Nothi
 
 ## Development
 
-Everything builds and runs in Docker, with nothing installed on the host. `scripts/dev` runs a command in a development image (the uv Python image plus git), with the repo mounted:
+Everything builds and runs in Docker, with nothing installed on the host. `scripts/dev` runs a command in a development image (the uv Python image plus git and DuckDB's full-text search extension), with the repo mounted:
 
 ```bash
 scripts/dev uv run --all-packages pytest

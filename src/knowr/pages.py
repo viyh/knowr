@@ -82,6 +82,7 @@ class Page:
     sections: list[Section] = field(default_factory=list)
     claims: list[Claim] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
+    text_lines: list[int] = field(default_factory=list)
 
     def section(self, path: tuple[str, ...]) -> list[Section]:
         """Returns the sections with this heading path; more than one means it's ambiguous."""
@@ -101,16 +102,19 @@ def parse_page(text: str, path: str, default_kind: str = "knowledge") -> Page:
     claims: list[Claim] = []
     definitions: dict[str, tuple[int, str]] = {}
     fence: str | None = None
+    text_lines: list[int] = []
 
     def close_section(end: int) -> None:
         sections.append(Section(tuple(text for _, text in stack), section_heading, section_start, end))
 
     for number, line in enumerate(lines[body_start - 1 :], start=body_start):
         if fence is not None:
+            text_lines.append(number)
             if line.lstrip(" ").startswith(fence) and set(line.strip()) == {fence[0]}:
                 fence = None
             continue
         if opened := FENCE.match(line):
+            text_lines.append(number)
             fence = opened.group(1)
             continue
         if heading := HEADING.match(line):
@@ -140,6 +144,8 @@ def parse_page(text: str, path: str, default_kind: str = "knowledge") -> Page:
             continue
         for stray in REFERENCE.findall(line):
             findings.append(Finding("claim-syntax", path, number, f"footnote reference {stray} isn't at the end of a single-line list item"))
+        if line.strip():
+            text_lines.append(number)
     close_section(len(lines))
 
     resolved: list[Claim] = []
@@ -173,6 +179,7 @@ def parse_page(text: str, path: str, default_kind: str = "knowledge") -> Page:
         sections=[section for section in sections if section.path or section.end >= section.start],
         claims=resolved,
         findings=findings,
+        text_lines=text_lines,
     )
 
 

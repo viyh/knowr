@@ -34,7 +34,7 @@ rules:
   - any `skipped` entry with reason `secret`;
   - input from the vacuum, while `vacuum_action` is `review`.
 - **No operations:** a submission with no operations touches no pages, so it merges (recording the raw input on main) unless one of the always-held conditions applies.
-- **Strength:** a claim merged after a person approves it is `reviewed`. A claim merged automatically takes its input's trust (`agent` or `imported`). Direct edits don't change strength.
+- **Strength:** a claim merged after a person approves it is `reviewed`. A claim merged automatically takes its input's trust (`agent` or `imported`; `owner` gives `reviewed`). A claim a person adds by editing main directly is `reviewed`. Later changes to a claim, such as an edit or a new source, keep its strength.
 
 ## Review
 

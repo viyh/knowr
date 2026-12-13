@@ -3,14 +3,7 @@
 
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:python3.14-trixie-slim@sha256:7e6ab7c586d3c3f04c87402afbd6ff91173fc7b127f4ee76e89c57e95a7cfca6
 
-FROM ${UV_IMAGE} AS dev
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends git \
-    && rm -rf /var/lib/apt/lists/*
-
-
-FROM ${UV_IMAGE} AS build
+FROM ${UV_IMAGE} AS deps
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -25,14 +18,27 @@ COPY knowr-mcp/pyproject.toml knowr-mcp/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --all-packages --no-install-workspace
 
+# DuckDB's full-text search extension, installed now so nothing downloads at run time.
+RUN /opt/knowr/bin/python -c "import duckdb; duckdb.connect(config={'extension_directory': '/opt/knowr/share/duckdb'}).install_extension('fts')"
+
+
+FROM ${UV_IMAGE} AS dev
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=deps /opt/knowr/share/duckdb /opt/duckdb
+ENV KNOWR_DUCKDB_EXTENSIONS=/opt/duckdb
+
+
+FROM deps AS build
+
 COPY README.md ./
 COPY src src
 COPY knowr-mcp/src knowr-mcp/src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --all-packages --no-editable
-
-# DuckDB's full-text search extension, installed now so nothing downloads at run time.
-RUN /opt/knowr/bin/python -c "import duckdb; duckdb.connect(config={'extension_directory': '/opt/knowr/share/duckdb'}).install_extension('fts')"
 
 
 FROM python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
