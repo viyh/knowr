@@ -13,6 +13,8 @@ MORE_LIMIT = 10
 SUMMARY_LIMIT = 400
 KEYWORD_WEIGHT = 2.0
 INPUTS = "unreviewed inputs"
+# Inputs a newer input from the same origin replaces; ask shows only the newest.
+REPLACED = "SELECT origin_previous FROM raw_input WHERE origin_previous IS NOT NULL"
 MAP_OFF = "The topic map is off for this space. Ask with a query, or fetch a page."
 
 
@@ -96,10 +98,10 @@ def _match(snapshot: Snapshot, query: str) -> Match:
     con = snapshot.con
     terms = list(dict.fromkeys(con.execute("SELECT raw_term, term FROM fts_main_doc.analyze_text(?)", [query]).fetchall()))
     hits = con.execute(
-        """
+        f"""
         SELECT id, kind, page, section, raw_path, line_from, text, score FROM (
             SELECT *, fts_main_doc.match_bm25(id, ?) AS score FROM doc
-        ) WHERE score IS NOT NULL
+        ) WHERE score IS NOT NULL AND (kind <> 'input' OR raw_path NOT IN ({REPLACED}))
         """,
         [query],
     ).fetchall()
@@ -357,7 +359,7 @@ def _contents(snapshot: Snapshot, budget: int) -> str:
     paths = [row[0] for row in con.execute("SELECT path FROM page ORDER BY path").fetchall()]
     details = _page_details(con, paths)
     claims = sum(detail["claims"] for detail in details.values())
-    (unreviewed,) = con.execute("SELECT count(*) FROM raw_input WHERE status IN ('pending', 'held')").fetchone()
+    (unreviewed,) = con.execute(f"SELECT count(*) FROM raw_input WHERE status IN ('pending', 'held') AND path NOT IN ({REPLACED})").fetchone()
     description = snapshot.config["description"].strip()
     head = [f"{snapshot.space}: {description}" if description else f"{snapshot.space}:"]
     counts = f"{_count(len(paths), 'page')}, {_count(claims, 'claim')}"

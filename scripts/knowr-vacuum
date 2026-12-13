@@ -94,19 +94,43 @@ display() {
     esac
 }
 
+# Whether path $1, relative to a source, is one of the folders in $2 (joined
+# by the unit separator) or inside one.
+unmounted() {
+    [ -n "$2" ] || return 1
+    set -f
+    saved_ifs=$IFS
+    IFS=$us
+    found_folder=1
+    for excluded_folder in $2; do
+        case "$1/" in
+            "$excluded_folder"/*) found_folder=0; break ;;
+        esac
+    done
+    IFS=$saved_ifs
+    set +f
+    return $found_folder
+}
+
 # Adds mounts for Claude Code's allowlist in folder $1 at $2: CLAUDE.md,
-# rules/, and each project's memory folder, never through a link.
+# rules/, and each project's memory folder, never through a link, less the
+# folders in $3.
 mount_claude_code() {
     src=$1
     dst=$2
+    excluded=${3-}
     found=0
-    if [ -L "$src/CLAUDE.md" ]; then
+    if unmounted CLAUDE.md "$excluded"; then
+        :
+    elif [ -L "$src/CLAUDE.md" ]; then
         skip "$src/CLAUDE.md" "symbolic link"
     elif [ -f "$src/CLAUDE.md" ]; then
         mount_args="${mount_args}type=bind,src=$src/CLAUDE.md,dst=$dst/CLAUDE.md,readonly$nl"
         found=$((found + 1))
     fi
-    if [ -L "$src/rules" ]; then
+    if unmounted rules "$excluded"; then
+        :
+    elif [ -L "$src/rules" ]; then
         skip "$src/rules" "symbolic link"
     elif [ -d "$src/rules" ]; then
         mount_args="${mount_args}type=bind,src=$src/rules,dst=$dst/rules,readonly$nl"
@@ -118,6 +142,7 @@ mount_claude_code() {
         for project in "$src"/projects/*; do
             memory=$project/memory
             [ -d "$memory" ] || continue
+            ! unmounted "projects/${project##*/}/memory" "$excluded" || continue
             if [ -L "$project" ] || [ -L "$memory" ]; then
                 skip "$memory" "symbolic link"
                 continue
@@ -183,6 +208,7 @@ home=$(real_folder "${HOME:?}") || die "$HOME isn't a folder"
 nl='
 '
 tab=$(printf '\t')
+us=$(printf '\037')
 mount_args=
 command_args=
 
@@ -203,7 +229,7 @@ else
     listed=$(docker run --rm -i --network none --read-only --cap-drop ALL \
         --security-opt no-new-privileges "$image" knowr vacuum --sources - --mounts <"$sources") ||
         die "can't use $sources"
-    while IFS=$tab read -r name kind path; do
+    while IFS=$tab read -r name kind path excluded_folders; do
         [ -n "$name" ] || continue
         case $path in
             "~/"*) path=$HOME/${path#"~/"} ;;
@@ -211,7 +237,7 @@ else
         real=$(real_folder "$path") || die "source $name: $path isn't a folder"
         mountable "$real" || exit 1
         if [ "$kind" = claude-code ]; then
-            mount_claude_code "$real" "/sources/$name"
+            mount_claude_code "$real" "/sources/$name" "$excluded_folders"
         else
             mount_args="${mount_args}type=bind,src=$real,dst=/sources/$name,readonly$nl"
         fi

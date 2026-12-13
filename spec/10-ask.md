@@ -10,8 +10,8 @@
 
 **How it answers:**
 1. BM25 over claims, uncited text, page titles and headings, and page keywords. Frontmatter keywords count double. A match on a page's title or keywords, or on a heading, counts for everything under it, so asking about a page's subject brings in that page.
-2. Results are grouped by page in score order, and in page order within a page. Each claim shows its ID, strength, and dates: `from` and `until` when the footnote gives them, otherwise the date it was recorded. Recorded and received dates are in UTC.
-3. If `include_pending` is on, matching lines from pending and held inputs follow in their own section, labeled as unreviewed, with their origin and the date they were received.
+2. Results are grouped by page in score order, and in page order within a page. Each claim shows its ID, strength, and dates: `from` and `until` when the footnote gives them, otherwise the date it was recorded. Recorded dates are in UTC; received dates are in the service's time zone (`TZ`, UTC if unset).
+3. If `include_pending` is on, matching lines from pending and held inputs follow in their own section, labeled as unreviewed, with their origin and the date they were received. An input that a newer one from the same origin replaces (the newer one's `previous` names it) is left out, so a file that changed shows only its latest version; `--page` still fetches the older one by its path.
 4. Results stop at the budget, followed by a "More" line listing what matched but didn't fit: each page with its number of matches ("2 more matches" for a page that's partly shown), and unreviewed inputs.
 
 No model is involved; the calling agent reasons over the briefing.

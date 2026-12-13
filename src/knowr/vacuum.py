@@ -66,6 +66,8 @@ class Candidate:
     batch: str
     origin_source: str
     project: str | None = None
+    skip: str | None = None
+    """Why the vacuum reports this entry instead of reading it."""
 
     @property
     def path(self) -> Path:
@@ -122,7 +124,7 @@ def candidates(source: Source) -> list[Candidate]:
 
 
 def _claude_code(source: Source) -> list[Candidate]:
-    """CLAUDE.md, rules/**/*.md, and projects/*/memory/*.md but MEMORY.md, never through a link."""
+    """CLAUDE.md, rules/**/*.md, and projects/*/memory/*.md but MEMORY.md, never through a link, less what the source excludes."""
     root = source.root
     found = []
     if _is_file(root / "CLAUDE.md"):
@@ -134,19 +136,39 @@ def _claude_code(source: Source) -> list[Candidate]:
             if not project.is_dir(follow_symlinks=False) or not _is_dir(folder):
                 continue
             for entry in sorted(os.scandir(folder), key=lambda entry: entry.name):
-                if entry.name.endswith(".md") and entry.name != "MEMORY.md" and entry.is_file(follow_symlinks=False):
-                    relative = f"projects/{project.name}/memory/{entry.name}"
-                    found.append(Candidate(source, relative, f"project {project.name}", "auto-memory", project.name))
-    return found
+                relative = f"projects/{project.name}/memory/{entry.name}"
+                batch = f"project {project.name}"
+                if entry.is_symlink():
+                    found.append(Candidate(source, relative, batch, "auto-memory", project.name, "symbolic link"))
+                elif entry.is_dir(follow_symlinks=False):
+                    found.append(Candidate(source, relative, batch, "auto-memory", project.name, f"a folder; only files directly in {folder.name}/ are read"))
+                elif entry.name.endswith(".md") and entry.name != "MEMORY.md" and entry.is_file(follow_symlinks=False):
+                    found.append(Candidate(source, relative, batch, "auto-memory", project.name))
+    return [candidate for candidate in found if not _excluded(source, candidate.relative)]
 
 
 def _matching(source: Source) -> list[Candidate]:
     found = []
     for relative in _walk(source.root, ""):
-        path = PurePosixPath(relative)
-        if any(path.full_match(glob) for glob in source.include) and not any(path.full_match(glob) for glob in source.exclude):
+        if any(PurePosixPath(relative).full_match(glob) for glob in source.include) and not _excluded(source, relative):
             found.append(Candidate(source, relative, source.name, source.name))
     return found
+
+
+def _excluded(source: Source, relative: str) -> bool:
+    return any(PurePosixPath(relative).full_match(glob) for glob in source.exclude)
+
+
+def unmounted(source: Source) -> list[str]:
+    """Folders a preset source excludes whole, written as a literal path and /**, which knowr-vacuum doesn't mount."""
+    if not source.preset:
+        return []
+    folders = []
+    for glob in source.exclude:
+        folder = glob.removesuffix("/**")
+        if folder != glob and folder and not set(folder) & set("*?[]\\") and all(character.isprintable() for character in folder):
+            folders.append(folder.strip("/"))
+    return folders
 
 
 def _walk(root: Path, folder: str) -> list[str]:
@@ -180,6 +202,8 @@ def _is_dir(path: Path) -> bool:
 
 def read(candidate: Candidate) -> Found | Skipped | None:
     """Reads a file read-only without following a link; None if it's gone."""
+    if candidate.skip:
+        return Skipped(candidate, candidate.skip)
     try:
         descriptor = os.open(candidate.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
@@ -264,6 +288,8 @@ def _sources(data: dict, root: Path) -> SourcesFile:
         preset = entry.get("preset")
         if preset is None and not entry.get("include"):
             raise VacuumError(f"source {name!r} needs include, or a preset")
+        if preset is not None and "include" in entry:
+            raise VacuumError(f"source {name!r} has a preset, which decides what to read; use exclude to leave files out")
         source_path = entry.get("path") or DEFAULT_PATHS.get(preset or "")
         if not source_path:
             raise VacuumError(f"source {name!r} needs a path")
@@ -277,8 +303,10 @@ def _sources(data: dict, root: Path) -> SourcesFile:
 
 
 def mounts(sources: SourcesFile) -> str:
-    """One line per source for knowr-vacuum: name, preset (or -), and host path, separated by tabs."""
-    return "".join(f"{source.name}\t{source.preset or '-'}\t{source.display}\n" for source in sources.sources)
+    """One line per source for knowr-vacuum: name, preset (or -), host path, and the folders not to mount (joined by the unit separator, 0x1F), separated by tabs."""
+    return "".join(
+        f"{source.name}\t{source.preset or '-'}\t{source.display}\t{chr(0x1F).join(unmounted(source))}\n" for source in sources.sources
+    )
 
 
 def duration(text: str) -> float:

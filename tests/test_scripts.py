@@ -257,6 +257,19 @@ def test_vacuum_mounts_what_a_sources_file_lists(claude, docker, tmp_path, monke
     assert started[started.index("--network") + 1] == "none"
 
 
+def test_vacuum_never_mounts_an_excluded_folder(claude, docker, tmp_path, monkeypatch):
+    excluded = "\x1f".join(["projects/beta", "rules", "projects/alph"])
+    sources, listing = sources_setup(tmp_path, claude, f"claude\tclaude-code\t~/.claude\t{excluded}\nnotes\t-\t~/notes\t\n")
+    monkeypatch.setenv("FAKE_MOUNTS", str(listing))
+    result = run("knowr-vacuum", "--sources", str(sources), "--dry-run")
+    assert result.returncode == 0, result.stderr
+    home = tmp_path.resolve()
+    sources_mounted = sorted(
+        dict(field.partition("=")[::2] for field in spec.split(","))["src"] for spec in mounts(docker()[-1]) if spec.startswith("type=bind")
+    )
+    assert sources_mounted == [f"{home}/.claude/CLAUDE.md", f"{home}/.claude/projects/alpha/memory", f"{home}/notes", f"{home}/vacuum.yaml"]
+
+
 @pytest.mark.parametrize(
     "listing, status, error",
     [

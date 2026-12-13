@@ -3,6 +3,7 @@
 import itertools
 import json
 import os
+import re
 import socket
 import stat
 import subprocess
@@ -408,6 +409,26 @@ def test_a_batch_stores_inputs_and_links_each_change_to_the_previous_input(serve
     (latest,) = [row for row in served.local("GET", "/v0/s/me/origins/claude-code").body["origins"] if row["path"] == path]
     assert latest["input"] == second.body["results"][0]["receipt"]["input"]
     assert served.local("GET", "/v0/s/me/origins/nothing").body == {"tool": "nothing", "origins": []}
+
+
+def unreviewed(served) -> int:
+    found = re.search(r"(\d+) unreviewed inputs?\b", served.cli("ask").stdout)
+    return int(found.group(1)) if found else 0
+
+
+def test_ask_shows_only_the_newest_version_of_a_file(served):
+    path = "~/.claude/projects/gateway/memory/ports.md"
+    before = unreviewed(served)
+    first = served.local("POST", "/v0/s/me/batch", {"inputs": [{"input": "The gateway listens on port 8443.\n", "origin": memory_origin(path)}]})
+    old = first.body["results"][0]["receipt"]["input"]
+    served.local("POST", "/v0/s/me/batch", {"inputs": [{"input": "The gateway moved to port 9443.\n", "origin": memory_origin(path)}]})
+    answer = served.cli("ask", "gateway", "port").stdout
+    assert "port 9443" in answer and "port 8443" not in answer
+    assert unreviewed(served) == before + 1
+    assert "port 8443" in served.cli("ask", "--page", old).stdout
+    told = served.cli("tell", "-", input="The gateway's port 8443 is closed now.\n")
+    assert told.returncode == 0, told.stderr
+    assert "port 8443 is closed" in served.cli("ask", "gateway", "port").stdout
 
 
 def test_a_batch_reports_each_rejection_and_stores_the_rest(served, fake):

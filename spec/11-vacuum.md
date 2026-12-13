@@ -13,6 +13,7 @@ The vacuum pulls existing memories and docs into a space. It's optional: pushing
 - **Narrow mounts:** the script mounts only what the vacuum may read, each one read-only, at the same relative path under `/sources/<name>`. For `claude-code` that means `~/.claude/CLAUDE.md`, `~/.claude/rules`, and each `~/.claude/projects/*/memory` folder. Transcripts, settings, credentials, skills, and plugins are never mounted, so the container can't see them. The allowlist inside the vacuum checks again.
 - The script mounts only paths that exist, and always with `--mount`, never `-v`. Given a missing path, `-v` creates a folder there on the host; `--mount` refuses.
 - A folder or `CLAUDE.md` reached through a symbolic link is skipped and reported, so a link can't widen what's mounted. So is a path that `--mount` can't express (one with a comma, quote, or newline).
+- Inside a memory folder, a subfolder or a symbolic link is reported as skipped, not read: Claude Code keeps its memories directly in that folder.
 - Inside the container, the vacuum lists folders and opens files without following links, read-only, and reads only what the allowlist names.
 - The vacuum runs as the same user as the service, which is the only user that can reach its socket. That user must be able to read the mounted files: on Linux, a file only its owner can read isn't readable from the container.
 - Of knowr's own volumes, it mounts only the folder that holds the socket, read-only; the script finds it with `docker inspect`. The image's other volumes (`/data` and the cache) get empty, read-only tmpfs mounts, so the vacuum can't see knowr's data and Docker creates no volumes for it.
@@ -48,7 +49,8 @@ sources:
 
 - `path` is on the host, absolute or starting with `~/`. The script mounts each source read-only at `/sources/<name>`: only the folders its preset allows, or the whole `path` for a source without a preset. It also mounts the file itself, read-only.
 - The script can't parse YAML, so it asks the image which folders to mount (`knowr vacuum --sources - --mounts`, in a container with no network). That also checks the file before anything is mounted. `knowr schema vacuum` prints its schema.
-- `preset` fills in `include`, `exclude`, and origin details for a known tool. Without a preset, `include` is required.
+- `preset` decides what to read and fills in origin details for a known tool. A preset source takes `exclude` to leave files out, but not `include`. Without a preset, `include` is required.
+- **Excluded folders aren't mounted:** for a preset source, an exclude written as a folder's literal path followed by `/**`, such as `projects/-Users-me-Code-health/**`, keeps that folder out of the container. Other patterns leave out matching files when the vacuum reads them. A source without a preset mounts its whole `path`, and its excludes apply when reading.
 - `include` and `exclude` are globs relative to `path`, where `**` matches any number of folders.
 - A source without a preset gets origin `tool: files` and `source: <name>`. Files ending in `.txt` are sent as plain text.
 - `kind` is a hint for the worksheet, kept in the origin. The agent decides.

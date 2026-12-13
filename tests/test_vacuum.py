@@ -158,8 +158,10 @@ def test_a_run_sends_the_allowlist_in_batches_and_reads_nothing_else(service, tr
     batches = {line.split(":")[0]: line for line in lines if line.startswith("Sent ")}
     assert set(batches) == {"Sent user files", f"Sent project {ALPHA}", "Sent project beta"}
     assert "3 inputs in proposal" in batches["Sent user files"] and "1 input in proposal" in batches["Sent project beta"]
-    assert lines[-1].startswith("Rejected ~/.claude/projects/beta/memory/leak.md: the input looks like it contains a secret (")
-    assert "betterleaks.github-pat" in lines[-1] and "line 2" in lines[-1]
+    (rejected,) = [line for line in lines if line.startswith("Rejected ")]
+    assert rejected.startswith("Rejected ~/.claude/projects/beta/memory/leak.md: the input looks like it contains a secret (")
+    assert "betterleaks.github-pat" in rejected and "line 2" in rejected
+    assert lines[-1] == f"Skipped ~/.claude/projects/{ALPHA}/memory/link.md: symbolic link"
     assert len(proposals) == 3
     groups = sorted(sorted(by_path(envelopes)) for envelopes in proposals.values())
     assert groups == sorted([
@@ -465,7 +467,34 @@ def test_a_sources_file_lists_its_sources_and_mounts(tmp_path):
     claude, notes = loaded.sources
     assert (claude.root, claude.display, claude.tool) == (tmp_path / "claude", "~/.claude", "claude-code")
     assert (notes.display, notes.tool, notes.include, notes.exclude, notes.kind) == ("~/notes", "files", ("**/*.md",), ("drafts/**",), "knowledge")
-    assert vacuum.mounts(loaded) == "claude\tclaude-code\t~/.claude\nnotes\t-\t~/notes\n"
+    assert vacuum.mounts(loaded) == "claude\tclaude-code\t~/.claude\t\nnotes\t-\t~/notes\t\n"
+
+
+def test_a_preset_source_leaves_out_what_it_excludes(tree, tmp_path):
+    excludes = ["projects/beta/**", f"projects/{ALPHA}/memory/backup.md", "rules/**/*.md", "projects/x*/**", "CLAUDE.md"]
+    loaded = vacuum.parse_sources(f"version: 0\nsources:\n  - name: claude\n    preset: claude-code\n    exclude: {json.dumps(excludes)}\n", tmp_path)
+    assert vacuum.mounts(loaded) == "claude\tclaude-code\t~/.claude\tprojects/beta\n"
+    source = vacuum.Source("claude", tree.root, "~/.claude", "claude-code", (), tuple(excludes))
+    assert [candidate.relative for candidate in vacuum.candidates(source)] == [f"projects/{ALPHA}/memory/hosts.md", f"projects/{ALPHA}/memory/link.md"]
+    whole = vacuum.Source("claude", tree.root, "~/.claude", "claude-code", (), ("projects/**", "rules/**"))
+    assert vacuum.unmounted(whole) == ["projects", "rules"]
+    assert [candidate.relative for candidate in vacuum.candidates(whole)] == ["CLAUDE.md"]
+    assert vacuum.unmounted(vacuum.Source("notes", tmp_path, "~/notes", None, ("*.md",), ("drafts/**",))) == []
+
+
+def test_a_memory_folders_subfolders_and_links_are_reported(service, tmp_path, capsys):
+    memory = tmp_path / "claude" / "projects" / "p" / "memory"
+    _write(memory / "a.md", "The NAS scrubs monthly.\n")
+    _write(memory / "finance" / "b.md", "Not read.\n")
+    _write(memory / "notes.txt", "Not a memory.\n")
+    (memory / "link.md").symlink_to(memory / "a.md")
+    source = vacuum.Source("claude-code", tmp_path / "claude", "~/.claude", "claude-code")
+    assert vacuum.run(Client(), "me", [source], sys.stdout, dry_run=True) == 0
+    out = capsys.readouterr().out
+    assert "~/.claude/projects/p/memory/a.md (new" in out
+    assert "Skipped ~/.claude/projects/p/memory/finance: a folder; only files directly in memory/ are read" in out
+    assert "Skipped ~/.claude/projects/p/memory/link.md: symbolic link" in out
+    assert "notes.txt" not in out and "b.md" not in out
 
 
 def test_a_source_without_a_preset_matches_its_globs(service, tmp_path, capsys):
@@ -502,6 +531,7 @@ def test_a_source_without_a_preset_matches_its_globs(service, tmp_path, capsys):
         ("version: 0\nsources:\n  - {name: a, preset: other}\n", "preset"),
         ("version: 0\nsources:\n  - {name: A, preset: claude-code}\n", "name"),
         ("version: 0\nsources:\n  - {name: a, preset: claude-code, extra: 1}\n", "extra"),
+        ("version: 0\nsources:\n  - {name: a, preset: claude-code, include: ['*.md']}\n", "source 'a' has a preset, which decides what to read; use exclude"),
         ("version: 0\nsources:\n  - {name: a, preset: claude-code}\nwatch: {interval: soon}\n", "interval"),
     ],
 )
@@ -520,7 +550,7 @@ def test_the_cli_reads_a_sources_file(service, tree, tmp_path, monkeypatch, caps
     path.write_text("version: 0\nsources:\n  - name: claude-code\n    preset: claude-code\n    path: /home/pat/.claude\n")
     monkeypatch.setattr(sys, "stdin", io.StringIO(path.read_text()))
     assert main(["vacuum", "--sources", "-", "--mounts"]) == 0
-    assert capsys.readouterr().out == "claude-code\tclaude-code\t/home/pat/.claude\n"
+    assert capsys.readouterr().out == "claude-code\tclaude-code\t/home/pat/.claude\t\n"
     assert main(["vacuum", "--sources", str(path), "--root", str(tree.mounts), "--dry-run"]) == 0
     assert "/home/pat/.claude/CLAUDE.md (new, 29 bytes)" in capsys.readouterr().out
 
