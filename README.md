@@ -59,18 +59,40 @@ That's all a single-user setup needs. For clients that can't run `docker exec`, 
 ### The pieces
 
 ```mermaid
+---
+config:
+  theme: base
+  fontFamily: -apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif
+  flowchart:
+    nodeSpacing: 28
+    rankSpacing: 48
+    padding: 12
+  themeCSS: >-
+    .labelBkg { background: #5f6b80 !important; padding: 3px 9px; border-radius: 6px; }
+    .edgeLabel, .edgeLabel p, .edgeLabel span { background: transparent !important; }
+    .labelBkg:has(.edgeLabel:empty) { display: none !important; }
+  themeVariables:
+    fontSize: 15px
+    primaryColor: "#3b4a73"
+    primaryTextColor: "#f8fafc"
+    primaryBorderColor: "#3b4a73"
+    lineColor: "#8b95a8"
+    clusterBkg: "#8b95a814"
+    clusterBorder: "#8b95a866"
+    titleColor: "#7b8598"
+---
 flowchart LR
   subgraph clients["Clients"]
-    agent["Claude Code or<br/>any MCP client"]
-    cli["knowr CLI"]
-    vac["Vacuum container<br/>read-only mounts"]
-    net["Remote clients<br/>and scripts"]
+    agent("Claude Code or<br/>any MCP client")
+    cli("knowr CLI")
+    vac("Vacuum container<br/>read-only mounts")
+    net("Remote clients<br/>and scripts")
   end
   subgraph box["knowr container"]
-    sock["Unix socket<br/>no token"]
-    port["Port 8765<br/>token required"]
-    api["One HTTP API:<br/>ask, tell, digest"]
-    intake["Intake:<br/>size, secrets, duplicates"]
+    sock("Unix socket<br/>no token")
+    port("Port 8765<br/>token required")
+    api("One HTTP API:<br/>ask, tell, digest")
+    intake("Intake:<br/>size, secrets, duplicates")
     index[("DuckDB index<br/>rebuilt from git")]
   end
   data[("/data: spaces as<br/>Markdown in git")]
@@ -85,6 +107,12 @@ flowchart LR
   intake --> data
   data --> index
   index --> api
+
+  classDef client fill:#4a5568,stroke:#4a5568,color:#f8fafc
+  classDef store fill:#0e7c86,stroke:#0e7c86,color:#f8fafc
+  class agent,cli,vac,net client
+  class index,data store
+
 ```
 
 - **One container, one process, one data folder.** No database server, no queue, and no microservices.
@@ -95,21 +123,43 @@ flowchart LR
 ### What happens to an input
 
 ```mermaid
+---
+config:
+  theme: base
+  fontFamily: -apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif
+  sequence:
+    mirrorActors: false
+  themeCSS: >-
+    rect.actor, rect.note { rx: 6px; ry: 6px; }
+  themeVariables:
+    fontSize: 15px
+    actorBkg: "#3b4a73"
+    actorBorder: "#3b4a73"
+    actorTextColor: "#f8fafc"
+    actorLineColor: "#8b95a8"
+    signalColor: "#8b95a8"
+    signalTextColor: "#6b7488"
+    noteBkgColor: "#5f6b80"
+    noteBorderColor: "#5f6b80"
+    noteTextColor: "#f8fafc"
+    sequenceNumberColor: "#f8fafc"
+---
 sequenceDiagram
   autonumber
-  actor A as Agent or person
+  participant A as Agent or person
   participant K as knowr
   participant G as Space (git)
   A->>K: tell(text)
-  K->>K: size limit, secret scan, duplicate check
+  Note right of K: size limit, secret scan,<br/>duplicate check
   K->>G: raw file and envelope, on a new proposal branch
   K-->>A: receipt, status pending
   Note over K,G: Searchable at once, labeled unreviewed
   A->>K: digest() (M2)
   K-->>A: worksheet: the input, related pages and claims
   A->>K: digest(worksheet, operations)
-  K->>K: validate, then apply policy
+  Note right of K: validate, then apply policy
   K->>G: one commit: merged, or held for review
+
 ```
 
 1. **Push.** `tell` rejects anything that looks like a secret ([Kingfisher](https://github.com/mongodb/kingfisher)'s rules, run offline), then stores the input byte for byte under `raw/`, with a JSON envelope saying where it came from. The receipt comes back at once.
@@ -118,6 +168,21 @@ sequenceDiagram
 4. **Policy and review.** Each space's policy decides what merges on its own and what waits for a person:
 
 ```mermaid
+---
+config:
+  theme: base
+  fontFamily: -apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif
+  themeCSS: >-
+    .labelBkg { background: #5f6b80 !important; padding: 3px 9px; border-radius: 6px; }
+    .edgeLabel, .edgeLabel p, .edgeLabel span { background: transparent !important; }
+  themeVariables:
+    fontSize: 15px
+    primaryColor: "#3b4a73"
+    primaryTextColor: "#f8fafc"
+    primaryBorderColor: "#3b4a73"
+    lineColor: "#8b95a8"
+    transitionLabelColor: "#f8fafc"
+---
 stateDiagram-v2
   direction LR
   [*] --> pending: tell or vacuum
@@ -126,6 +191,7 @@ stateDiagram-v2
   held --> merged: a person accepts
   held --> rejected: a person rejects
   pending --> rejected: a person rejects
+
 ```
 
 Changes that contradict a reviewed claim or flag a conflict are always held, and so is vacuumed input by default. Review happens only in the CLI, in an interactive terminal, so an agent can't approve its own changes by accident.
@@ -198,22 +264,48 @@ Every command takes `--space S`; the default is `me`. The full list is in [spec/
 The vacuum copies existing memories and docs into a space. It runs in its own short-lived container, which sees only what it's allowed to read:
 
 ```mermaid
+---
+config:
+  theme: base
+  fontFamily: -apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif
+  flowchart:
+    nodeSpacing: 28
+    rankSpacing: 48
+    padding: 12
+  themeCSS: >-
+    .labelBkg { background: #5f6b80 !important; padding: 3px 9px; border-radius: 6px; }
+    .edgeLabel, .edgeLabel p, .edgeLabel span { background: transparent !important; }
+    .labelBkg:has(.edgeLabel:empty) { display: none !important; }
+  themeVariables:
+    fontSize: 15px
+    primaryColor: "#3b4a73"
+    primaryTextColor: "#f8fafc"
+    primaryBorderColor: "#3b4a73"
+    lineColor: "#8b95a8"
+    clusterBkg: "#8b95a814"
+    clusterBorder: "#8b95a866"
+    titleColor: "#7b8598"
+---
 flowchart LR
   subgraph home["~/.claude on your machine"]
-    claudemd["CLAUDE.md"]
-    rules["rules/"]
-    mem["projects/*/memory/"]
+    claudemd("CLAUDE.md")
+    rules("rules/")
+    mem("projects/*/memory/")
     subgraph never["Never mounted"]
-      other["settings, credentials,<br/>transcripts, skills, plugins"]
+      other("settings, credentials,<br/>transcripts, skills, plugins")
     end
   end
-  subgraph vac["Vacuum container"]
-    src["/sources/claude-code<br/>read-only"]
+  subgraph vac["Vacuum container, no network"]
+    src("/sources/claude-code<br/>read-only")
   end
   claudemd -->|"read-only mount"| src
   rules -->|"read-only mount"| src
   mem -->|"read-only mount"| src
-  src -->|"tell, over the socket"| knowr["knowr"]
+  src -->|"tell, over the socket"| knowr("knowr")
+
+  classDef muted fill:#8b95a833,stroke:#8b95a866,color:#7b8598,stroke-dasharray:4 3
+  class other muted
+
 ```
 
 - **Narrow mounts.** `knowr-vacuum` mounts only the files and folders on the allowlist, each read-only. Everything else in `~/.claude` doesn't exist inside the container. The container also has no network.
@@ -233,11 +325,37 @@ docker exec -it knowr knowr token create claude-desktop --space me --scope write
 ```
 
 ```mermaid
+---
+config:
+  theme: base
+  fontFamily: -apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif
+  flowchart:
+    nodeSpacing: 28
+    rankSpacing: 48
+    padding: 12
+  themeCSS: >-
+    .labelBkg { background: #5f6b80 !important; padding: 3px 9px; border-radius: 6px; }
+    .edgeLabel, .edgeLabel p, .edgeLabel span { background: transparent !important; }
+    .labelBkg:has(.edgeLabel:empty) { display: none !important; }
+  themeVariables:
+    fontSize: 15px
+    primaryColor: "#3b4a73"
+    primaryTextColor: "#f8fafc"
+    primaryBorderColor: "#3b4a73"
+    lineColor: "#8b95a8"
+    clusterBkg: "#8b95a814"
+    clusterBorder: "#8b95a866"
+    titleColor: "#7b8598"
+---
 flowchart LR
-  admin["Anything that can<br/>run docker exec"] -->|"Unix socket, no token"| api["knowr API"]
-  local["Clients on<br/>this machine"] -->|"127.0.0.1:8765, token"| api
-  remote["Other machines"] -->|"TLS 1.3"| proxy["TLS proxy"]
+  admin("Anything that can<br/>run docker exec") -->|"Unix socket, no token"| api("knowr API")
+  local("Clients on<br/>this machine") -->|"127.0.0.1:8765, token"| api
+  remote("Other machines") -->|"TLS 1.3"| proxy("TLS proxy")
   proxy -->|"token"| api
+
+  classDef client fill:#4a5568,stroke:#4a5568,color:#f8fafc
+  class admin,local,remote client
+
 ```
 
 - **Tokens** start with `knowr_`, are shown once, and are stored only as hashes. `read` tokens can `ask`; `write` tokens can also `tell` and `digest`. List and revoke them with `knowr token list` and `knowr token revoke NAME`.
