@@ -285,6 +285,49 @@ def test_secrets_in_any_text_field_are_refused_by_rule_not_value(setup):
     assert not any("hunter2" in message for _, _, message in found)
 
 
+def test_lines_skipped_as_secret_cant_be_cited_or_repeated(setup):
+    found = messages(check(setup, submission(
+        add_claim(KEX_TEXT, [source(2)]),
+        add_claim("The NAS runs `zpool scrub tank` every Sunday at 04:00.", [source(3)]),
+        add_claim("The host key was rotated.", [source(1, 3)]),
+        add_claim("KEX is mlkem768x25519-sha256 now.", [source(1)]),
+        create_page(keywords=["kex"]),
+        skipped=[skip(2, 2, "secret", note="The mlkem768x25519-sha256 line."), skip()],
+        summary="Build box KEX changed",
+    )))  # fmt: skip
+    repeats = "repeats a value from a line you skipped as secret; never store a secret value, only where it's kept"
+    assert found == [
+        (0, "sources[0]", "cites i1#L2, which you skipped as secret; cite other lines"),
+        (2, "sources[0]", "cites i1#L2, which you skipped as secret; cite other lines"),
+        (None, "summary", repeats),
+        (0, "text", repeats),
+        (3, "text", repeats),
+        (4, "keywords[0]", repeats),
+        (None, "skipped[0].note", repeats),
+    ]
+    assert not any("mlkem768" in message or "KEX" in message for _, _, message in found)
+
+
+def test_an_input_skipped_whole_as_secret_cant_be_cited(setup):
+    whole = {"input": "i1", "from": None, "to": None, "reason": "secret", "note": None}
+    found = messages(check(setup, submission(add_claim("The host key was rotated.", [source(1)]), skipped=[whole], summary="Nothing to keep")))
+    assert found == [(0, "sources[0]", "cites i1#L1, which you skipped as secret; cite other lines")]
+
+
+def test_a_value_also_on_a_kept_line_can_be_repeated(fixture_space):
+    space = fixture_space("basic")
+    intake.tell(space, "The NAS is at 10.0.0.5.\nThe admin password for 10.0.0.5 is hunter2.\n", channel="mcp", now=NOW)
+    with Index(space).reading() as snapshot:
+        sheet = build(snapshot, "w00000000")
+    base = Base.load(space.repo, sheet.base, space.config)
+    payload = submission(add_claim("The NAS is at 10.0.0.5.", [source(1)]), skipped=[skip(2, 2, "secret")], summary="The NAS address")
+    assert validate(sheet, payload, base, space.config, lambda text: []) == []
+    payload["summary"] = "Not hunter2"
+    assert messages(validate(sheet, payload, base, space.config, lambda text: [])) == [
+        (None, "summary", "repeats a value from a line you skipped as secret; never store a secret value, only where it's kept")
+    ]
+
+
 def test_the_real_scanner_finds_a_token_in_a_claim(setup, fake):
     space = setup[0]
     scanner = secrets.scanner(space.cache, space.secret_rules["rules"], space.secret_rules["allow"])

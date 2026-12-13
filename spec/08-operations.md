@@ -71,7 +71,7 @@ Checks run in this order, and a submission must pass all of them:
    - Source inputs exist in the worksheet, and their line ranges are within the input.
    - Dates are valid `YYYY-MM-DD`.
 4. **Grounding:** every token in a claim's text that can be checked must appear in the cited lines, ignoring case and surrounding punctuation. It must appear as a whole token, not inside a longer one (`mlkem768` isn't in `mlkem768x25519`). A token can be checked if it contains a digit, has `.`, `-`, `_`, `/`, `:`, or `@` inside it, is in backticks, or is at least two characters and all capitals. The worksheet's `today` date and the day before always count as present, since inputs say "today" and "yesterday". This catches invented names, numbers, versions, and paths; it doesn't catch wrong wording.
-5. **Secrets:** the summary, claim text, titles, keywords, reasons, and notes are scanned like inputs ([06-inputs.md](06-inputs.md)). Errors name the rule, never the value, and grounding doesn't list the tokens of a field that has a secret.
+5. **Secrets:** the summary, claim text, titles, keywords, reasons, and notes are scanned like inputs ([06-inputs.md](06-inputs.md)). Lines skipped as `secret` are redacted, so no source may cite them, and no field may repeat a checkable token (as in grounding) that appears only on those lines. Errors name the rule, never the value, and grounding doesn't list the tokens of a field that has a secret.
 6. **Consistency:**
    - A claim isn't both superseded and retracted.
    - `supersede_claim` and `retract_claim` have a reason.

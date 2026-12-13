@@ -151,7 +151,7 @@ def validate(
     operations = submission["operations"]
     problems += _limits(submission, config["tell"]["max_operations"])
     problems += _references(submission, worksheet.inputs, base)
-    secret = _secrets(submission, scan)
+    secret = _secrets(submission, scan) + _secret_lines(submission, worksheet)
     flagged = {(problem.index, problem.field) for problem in secret}
     problems += [problem for problem in _grounding(operations, worksheet) if (problem.index, problem.field) not in flagged]
     problems += secret
@@ -363,7 +363,8 @@ def _appears(token: str, cited: str) -> bool:
     return re.search(rf"(?<![0-9a-z]){re.escape(token.lower())}(?![0-9a-z])", cited.lower()) is not None
 
 
-def _secrets(submission: dict, scan: Callable[[str], list[SecretFinding]]) -> list[Problem]:
+def _fields(submission: dict) -> list[tuple[int | None, str, str]]:
+    """Every free-text field of a submission, as (operation index, field name, value)."""
     fields: list[tuple[int | None, str, str]] = [(None, "summary", submission["summary"])]
     for index, operation in enumerate(submission["operations"]):
         for name in ("text", "title", "reason", "note"):
@@ -376,11 +377,47 @@ def _secrets(submission: dict, scan: Callable[[str], list[SecretFinding]]) -> li
     for number, entry in enumerate(submission["skipped"]):
         if entry["note"]:
             fields.append((None, f"skipped[{number}].note", entry["note"]))
+    return fields
+
+
+def _secrets(submission: dict, scan: Callable[[str], list[SecretFinding]]) -> list[Problem]:
     problems = []
-    for index, name, value in fields:
+    for index, name, value in _fields(submission):
         rules = sorted({finding.rule for finding in scan(value)})
         if rules:
             problems.append(Problem(index, name, f"looks like it holds a secret ({', '.join(rules)}); never store a secret value, only where it's kept"))
+    return problems
+
+
+def _secret_lines(submission: dict, worksheet: Worksheet) -> list[Problem]:
+    """Lines skipped as secret are redacted, so nothing may cite them or repeat a checkable token found only there."""
+    hidden: dict[str, set[int]] = {}
+    for entry in submission["skipped"]:
+        if entry["reason"] == "secret" and entry["input"] in worksheet.inputs:
+            count = worksheet.inputs[entry["input"]][1]
+            start, end = (1, count) if entry["from"] is None else (max(entry["from"], 1), min(entry["to"], count))
+            hidden.setdefault(entry["input"], set()).update(range(start, end + 1))
+    if not hidden:
+        return []
+    problems = []
+    for index, operation in enumerate(submission["operations"]):
+        for number, source in enumerate(operation.get("sources") or []):
+            lines = sorted(hidden.get(source["input"], set()) & set(range(source["from"], source["to"] + 1)))
+            if lines:
+                problems.append(Problem(index, f"sources[{number}]", f"cites {source['input']}#L{lines[0]}, which you skipped as secret; cite other lines"))
+    kept = "\n".join(
+        line for ref in worksheet.inputs for number, line in enumerate(input_lines(worksheet, ref), 1) if number not in hidden.get(ref, set())
+    )
+    tokens = {
+        token
+        for ref, numbers in hidden.items()
+        for number in numbers
+        for token in checkable_tokens(input_lines(worksheet, ref)[number - 1])
+        if not _appears(token, kept)
+    }
+    for index, name, value in _fields(submission):
+        if any(_appears(token, value) for token in tokens):
+            problems.append(Problem(index, name, "repeats a value from a line you skipped as secret; never store a secret value, only where it's kept"))
     return problems
 
 
