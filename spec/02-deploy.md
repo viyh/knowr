@@ -59,7 +59,7 @@ Group spaces and sharing arrive in M5.
 
 1. Optional: copy the spaces out. If `/data` is a bind mount, they're already a folder. Otherwise use `docker cp knowr:/data/spaces ./knowr-spaces`.
 2. Remove knowr from each client, for example `claude mcp remove knowr`.
-3. `docker rm -f knowr`, then remove the folder or volume.
+3. `docker rm -f -v knowr`, then remove the folder or volume. `-v` removes the container's own volumes (the socket folder and the index cache), never a bind-mounted folder or a named volume.
 
 Sources stay untouched throughout: memory files, docs, and CLAUDE.md. knowr never mounts them writable and never writes outside `/data`. Anything that exists only in knowr, such as inputs pushed by agents, goes with `/data` unless it's copied out first.
 

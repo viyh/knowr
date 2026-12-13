@@ -383,17 +383,17 @@ The same image runs under Docker Compose or Kubernetes: `/data` on a persistent 
 
 ```bash
 claude mcp remove --scope user knowr
-docker rm -f knowr
+docker rm -f -v knowr
 ```
 
-Your spaces stay in `~/knowr`, as a git repo, until you delete the folder. Nothing outside it was ever changed.
+`-v` removes only the container's own volumes (its socket folder and index cache), not `~/knowr`. Your spaces stay there, as a git repo, until you delete the folder. Nothing outside it was ever changed.
 
 ## Roadmap
 
 | Milestone | Adds | Status |
 |---|---|---|
 | M0 | The design: spec, eval set, and schemas | Done |
-| M1 | Store, `tell`, `ask` and the topic map, the socket, CLI, HTTP with tokens, MCP over stdio, the vacuum, and the image | In progress |
+| M1 | Store, `tell`, `ask` and the topic map, the socket, CLI, HTTP with tokens, MCP over stdio, the vacuum, and the image | Done |
 | M2 | `digest`: worksheets, operations, validation, review, and `as_of` | Planned |
 | M3 | Policy and lint | Planned |
 | M4 | Model backends, so `digest` can run unattended | Planned |
