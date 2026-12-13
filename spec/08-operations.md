@@ -85,9 +85,9 @@ Errors come back as a list of `{index, field, message}` so the agent can fix the
 ## Applying operations
 
 - `create_page` writes frontmatter with `kind` and `title`, an H1 title, and an H2 for each section.
-- `add_claim` appends `- <text>[^<new id>]` after the last list item in the section, or right after the heading if the section has no list items. A missing section path is created at the end of the page (`A > B` creates `## A` and `### B` as needed).
+- `add_claim` appends `- <text>[^<new id>]` after the last list item in the section, or right after the heading, with a blank line on each side, if the section has no list items. A missing section is created at the end of its parent, after the parent's subsections, or at the end of the page, before the footnotes (`A > B` creates `## A` and `### B` as needed; the spaces around `>` are optional).
 - Footnote definitions go in one block at the end of the page, ordered by first reference.
-- `add_source` appends `, <source>` to the claim's sources in its footnote.
+- `add_source` appends `, <source>` to the claim's sources in its footnote, leaving out a source it already cites.
 - `supersede_claim` replaces the claim's line in place and writes a new footnote with `supersedes`. The old footnote is removed.
 - `retract_claim` removes the claim's line and footnote.
 - No other line in the page changes. A proposal's changes are applied in the order given, and the result is the same every time.

@@ -83,6 +83,7 @@ class Page:
     claims: list[Claim] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     text_lines: list[int] = field(default_factory=list)
+    footnote_lines: dict[str, int] = field(default_factory=dict)
 
     def section(self, path: tuple[str, ...]) -> list[Section]:
         """Returns the sections with this heading path; more than one means it's ambiguous."""
@@ -180,6 +181,7 @@ def parse_page(text: str, path: str, default_kind: str = "knowledge") -> Page:
         claims=resolved,
         findings=findings,
         text_lines=text_lines,
+        footnote_lines={claim_id: line for claim_id, (line, _) in definitions.items()},
     )
 
 
