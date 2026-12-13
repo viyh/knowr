@@ -318,6 +318,65 @@ def test_an_empty_space(space):
     assert summary(index) == "me: Personal knowledge: facts, decisions, preferences, procedures, and status."
 
 
+def memory_origin(path: str, previous: str | None = None) -> dict:
+    return {"tool": "claude-code", "source": "auto-memory", "path": path, "previous": previous}
+
+
+HOSTS = "---\nname: hosts\ndescription: Build hosts\n---\n\nThe build box is an arm64 machine.\n"
+HOSTS_PATH = "~/.claude/projects/p/memory/hosts.md"
+LONG = "# Notes\n\n" + "A long line about the NAS pool and its scrubs. " * 5 + "\n"
+FOLDED = "---\nname: folded\ndescription: >-\n  Spread over\n  two lines\n---\n\nThe body comes first here.\n"
+
+
+def test_the_map_lists_unreviewed_inputs_newest_first(space):
+    index = Index(space)
+    wifi = intake.tell(space, "The guest Wi-Fi network is called Larkspur.\n", channel="cli", now=NOW)["input"]
+    hosts = intake.tell(space, HOSTS, channel="vacuum", origin=memory_origin(HOSTS_PATH), now=NOW.replace(hour=10))["input"]
+    notes = intake.tell(space, LONG, channel="mcp", now=NOW.replace(hour=11))["input"]
+    listed = body(ask(index)).split("\n\n")
+    assert listed[0].endswith("0 pages, 0 claims, 3 unreviewed inputs")
+    notes_line = f'- {notes} (mcp, pending, received 2026-12-12): "# Notes"'
+    hosts_line = f'- {hosts} (claude-code auto-memory, pending, received 2026-12-12): "Build hosts"'
+    wifi_line = f'- {wifi} (cli, pending, received 2026-12-12): "The guest Wi-Fi network is called Larkspur."'
+    assert listed[1] == "\n".join(["## Unreviewed inputs", notes_line, hosts_line, wifi_line])
+    full = tokens(body(ask(index)))
+    fewer = body(ask(index, budget=full - 1)).split("\n\n")[1].split("\n")
+    assert fewer == ["## Unreviewed inputs", notes_line, hosts_line, "More: 1 more unreviewed input, from cli (1)"]
+    head = tokens(listed[0])
+    assert body(ask(index, budget=head)) == listed[0]
+
+
+def test_the_map_counts_inputs_it_cant_list_by_source(space):
+    index = Index(space)
+    for number in range(10):
+        origin = memory_origin(f"~/notes/f{number}/n.md")
+        intake.tell(space, f"Note number {number} about folder {number}.\n", channel="vacuum", origin=origin, now=NOW)
+    intake.tell(space, "One more note from the shell.\n", channel="cli", now=NOW)
+    intake.tell(space, "Another note from the shell.\n", channel="cli", now=NOW)
+    head = body(ask(index)).split("\n\n")[0]
+    expected = (
+        f"{head}\n\n## Unreviewed inputs\nMore: 12 more unreviewed inputs, from cli (2), ~/notes/f0 (1), ~/notes/f1 (1), ~/notes/f2 (1), "
+        "~/notes/f3 (1), ~/notes/f4 (1), ~/notes/f5 (1), ~/notes/f6 (1), and 3 other sources"
+    )
+    assert body(ask(index, budget=tokens(expected))) == expected
+
+
+def test_the_map_lists_only_the_latest_version_and_clips_long_lines(space):
+    index = Index(space)
+    first = intake.tell(space, HOSTS, channel="vacuum", origin=memory_origin(HOSTS_PATH), now=NOW)["input"]
+    renamed = HOSTS.replace("Build hosts", "Build hosts and their sizes")
+    second = intake.tell(space, renamed, channel="vacuum", origin=memory_origin(HOSTS_PATH, first), now=NOW)["input"]
+    folded = intake.tell(space, FOLDED, channel="cli", now=NOW)["input"]
+    plain = intake.tell(space, "A long line about the NAS pool and its scrubs. " * 5, channel="cli", now=NOW)["input"]
+    listed = body(ask(index))
+    assert f'- {folded} (cli, pending, received 2026-12-12): "The body comes first here."' in listed
+    assert first not in listed
+    assert f'- {second} (claude-code auto-memory, pending, received 2026-12-12): "Build hosts and their sizes"' in listed
+    (line,) = [line for line in listed.split("\n") if line.startswith(f"- {plain} ")]
+    quoted = line.split(": ", 1)[1]
+    assert len(quoted) == 122 and quoted.endswith('..."')
+
+
 def test_a_keyword_match_counts_double(space):
     index = Index(space)
     pages = {

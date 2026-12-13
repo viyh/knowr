@@ -10,6 +10,9 @@ MAX_BUDGET = 100_000
 MAX_ITEMS = 2000
 MAX_MIN_TERMS = 10
 LINE_LIMIT = 300
+INPUT_LINE_LIMIT = 120
+INPUT_HEAD_LINES = 40
+MORE_SOURCES = 8
 MORE_LIMIT = 10
 SUMMARY_LIMIT = 400
 KEYWORD_WEIGHT = 2.0
@@ -394,6 +397,73 @@ def _matched(found: set[str], words: dict[str, str], order: list[str]) -> str:
 
 
 def _contents(snapshot: Snapshot, budget: int) -> str:
+    """The table of contents, then as many unreviewed inputs as the rest of the budget holds."""
+    text = _page_contents(snapshot, budget)
+    inputs = _unreviewed(snapshot.con)
+    if not inputs:
+        return text
+
+    def with_inputs(count: int) -> str:
+        return f"{text}\n\n{_inputs_block(inputs, count)}"
+
+    if tokens(with_inputs(0)) > budget:
+        return text
+    return _fit(with_inputs, len(inputs), budget)
+
+
+def _unreviewed(con) -> list[tuple]:
+    """Unreviewed inputs that nothing replaces, newest first: path, label, and a summary line."""
+    rows = con.execute(
+        f"""
+        SELECT path, channel, origin_tool, origin_source, origin_path, status, received_at FROM raw_input
+        WHERE status IN ('pending', 'held') AND path NOT IN ({REPLACED})
+        ORDER BY CAST(received_at AS TIMESTAMPTZ) DESC NULLS LAST, path DESC
+        """
+    ).fetchall()
+    lines: dict[str, list[str]] = {}
+    query = f"SELECT raw_path, text FROM doc WHERE kind = 'input' AND line_from <= {INPUT_HEAD_LINES} AND list_contains(?, raw_path)"
+    for raw_path, text in con.execute(query + " ORDER BY raw_path, line_from", [[row[0] for row in rows]]).fetchall():
+        lines.setdefault(raw_path, []).append(text)
+    return [
+        (path, _input_label(channel, tool, source, status, received), origin_path or tool or channel or "unknown", _first_line(lines.get(path, [])))
+        for path, channel, tool, source, origin_path, status, received in rows
+    ]
+
+
+def _first_line(lines: list[str]) -> str:
+    """A frontmatter description if there is one, or else the first line of text."""
+    if lines and lines[0].strip() == "---":
+        end = next((index for index, line in enumerate(lines[1:], start=1) if line.strip() == "---"), None)
+        if end is not None:
+            for line in lines[1:end]:
+                key, _, value = line.strip().partition(":")
+                if key == "description" and value.strip() and value.strip()[0] not in "|>":
+                    return value.strip().strip("\"'")
+            lines = lines[end + 1 :]
+    return lines[0].strip() if lines else ""
+
+
+def _inputs_block(inputs: list[tuple], count: int) -> str:
+    """The first count inputs, one line each, and the rest counted by the folder or channel they came from."""
+    lines = ["## Unreviewed inputs"]
+    for path, label, _, first in inputs[:count]:
+        if len(first) > INPUT_LINE_LIMIT:
+            first = first[: INPUT_LINE_LIMIT - 3] + "..."
+        lines.append(f'- {path} ({label}): "{first}"' if first else f"- {path} ({label})")
+    rest = inputs[count:]
+    if rest:
+        sources: dict[str, int] = {}
+        for _, _, origin, _ in rest:
+            source = str(PurePosixPath(origin).parent) if "/" in origin else origin
+            sources[source] = sources.get(source, 0) + 1
+        ranked = sorted(sources.items(), key=lambda item: (-item[1], item[0]))
+        named = ", ".join(f"{source} ({number})" for source, number in ranked[:MORE_SOURCES])
+        others = f", and {_count(len(ranked) - MORE_SOURCES, 'other source')}" if len(ranked) > MORE_SOURCES else ""
+        lines.append(f"More: {_count(len(rest), 'more unreviewed input')}, from {named}{others}")
+    return "\n".join(lines)
+
+
+def _page_contents(snapshot: Snapshot, budget: int) -> str:
     """The table of contents, dropping sections, then pages, until it fits."""
     con = snapshot.con
     paths = [row[0] for row in con.execute("SELECT path FROM page ORDER BY path").fetchall()]

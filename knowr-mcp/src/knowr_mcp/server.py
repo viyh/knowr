@@ -18,8 +18,9 @@ DEFAULT_SPACE = "me"
 ASK = (
     "Search the knowledge base. With a query, returns the best-matching claims, page text, and unreviewed inputs, "
     "grouped by page, each with its source and dates, within a token budget; put synonyms and related terms in the "
-    "query. With no query, returns the space's topic map: its folders, pages, sections, and keywords. With map and "
-    "a query, returns only the map entries that match. With page, returns that page or raw input whole."
+    "query. With no query, returns the space's topic map: its folders, pages, sections, keywords, and unreviewed "
+    "inputs. With map and a query, returns only the map entries that match. With page, returns that page or raw "
+    "input whole."
 )
 TELL = (
     "Push text into the knowledge base: a fact, decision, preference, procedure, or change in status worth keeping. "

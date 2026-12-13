@@ -247,7 +247,7 @@ ask "build box key exchange" (budget 2000, used 310)
 More: pages/hosts.md (2 matches)
 ```
 
-An agent that knows nothing about a space can call `ask` with no query to get its **topic map**: its folders, pages, and sections, with claim counts, dates, and keywords. Keywords come from each page's frontmatter and from the words most particular to it, so a broad query such as "key algorithms cryptography signatures" lands on the right pages. The map is on by default; set `map.enabled: false` in a space's `.knowr/config.yaml` to turn it off.
+An agent that knows nothing about a space can call `ask` with no query to get its **topic map**: its folders, pages, and sections, with claim counts, dates, and keywords, then its unreviewed inputs, newest first, one line each. Keywords come from each page's frontmatter and from the words most particular to it, so a broad query such as "key algorithms cryptography signatures" lands on the right pages. The map is on by default; set `map.enabled: false` in a space's `.knowr/config.yaml` to turn it off.
 
 ## Commands
 
