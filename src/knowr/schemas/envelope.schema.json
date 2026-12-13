@@ -9,6 +9,7 @@
   "properties": {
     "schema": {"const": "knowr.envelope/0"},
     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "redacted_from": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the input as it arrived, before lines skipped as secret were redacted."},
     "media_type": {"enum": ["text/markdown", "text/plain"]},
     "received_at": {"$ref": "#/$defs/timestamp"},
     "channel": {"enum": ["mcp", "http", "cli", "vacuum"]},

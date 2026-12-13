@@ -106,13 +106,15 @@ Knowr-Worksheet: w3k9d2m7q
 Knowr-Base: 9f1c2ab
 Knowr-Channel: mcp (claude-code 2.1.345)
 Knowr-Trust: agent
+Knowr-Agent: gemma4:26b
 Knowr-Instructions: interpret/0.2
 Knowr-Ops: supersede_claim=1
 Knowr-Policy: held (supersedes a reviewed claim)
 Knowr-Retract: kxxxxxx: <reason>
 ```
 
-  `Knowr-Retract` appears once per retracted claim.
+  `Knowr-Agent` names the agent or model that digested the input, when knowr knows it. `Knowr-Retract` appears once per retracted claim. Above the trailers, the message lists each `flag_conflict` and each skipped range, for the reviewer.
+- **Rebuilding:** if main moved since the proposal was made, the input commit is rebuilt on the worksheet's base, keeping its message and dates, so the page commit sits on the commit its operations were checked against.
 - **Merging:** the branch is rebased onto main and fast-forwarded, then deleted. If the rebase conflicts, or validation fails again after the rebase, the proposal is held.
 - **Decisions:** during the merge rebase, knowr adds `Knowr-Decision: auto` or `Knowr-Decision: accepted by <name>` to the page commit. A rejection adds an empty commit with `Knowr-Decision: rejected by <name>: <reason>` to the rejected branch. Claim strength and review history are rebuilt from these trailers. `<name>` is the reviewer's git `user.name`.
 - **Authorship:** knowr commits as `knowr <knowr@localhost>`. The trailers say who sent the input and through which channel.

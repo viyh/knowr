@@ -1,0 +1,286 @@
+"""Digesting a proposal: worksheet out, operations in, a page commit on the proposal's branch."""
+
+import json
+from datetime import datetime
+
+import pytest
+
+from knowr import digest, intake, proposals
+from knowr.digest import DigestError
+from knowr.index import Index
+from knowr.policy import ClaimInfo, Decision, decide
+from knowr.worksheets import Worksheets, envelope_path
+
+NOW = datetime.fromisoformat("2026-12-12T09:30:00-08:00")
+INPUT = "Rotated the build box host key today.\nKEX is now mlkem768x25519-sha256.\nOld password was hunter2.\n"
+
+
+@pytest.fixture
+def setup(fixture_space):
+    space = fixture_space("basic")
+    receipt = intake.tell(space, INPUT, channel="mcp", client="tester", now=NOW)
+    index = Index(space)
+    yield space, index, Worksheets(), receipt["proposal"]
+    index.close()
+
+
+def supersede():
+    return {
+        "op": "supersede_claim",
+        "claim": "kp2r8tc",
+        "text": "The build box uses mlkem768x25519-sha256 for key exchange.",
+        "sources": [{"input": "i1", "from": 1, "to": 2}],
+        "reason": "The input says the key exchange changed.",
+        "valid_from": "2026-12-12",
+    }
+
+
+def submission(sheet, *operations, skipped=()):
+    return {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Build box key exchange changed", "operations": list(operations), "skipped": list(skipped)}
+
+
+def trailers(repo, commit):
+    return dict(line.split(": ", 1) for line in repo.run("log", "-1", "--format=%(trailers:only,unfold)", commit).splitlines() if line)
+
+
+def test_a_valid_submission_adds_a_page_commit_and_holds_the_proposal(setup):
+    space, index, sheets, proposal = setup
+    sheet = digest.worksheet(index, sheets)
+    assert sheet.proposal == proposal
+    result = digest.submit(space, index, sheets, sheet.id, submission(sheet, supersede()), agent="gemma4:26b")
+    assert result["status"] == "held"
+    assert result["superseded"] == {"kp2r8tc": result["added"][0]}
+    repo = space.repo
+    head = repo.resolve(proposals.PENDING_PREFIX + proposal)
+    assert head == result["commit"]
+    assert repo.run("rev-parse", f"{head}^").strip() == sheet.head
+    found = trailers(repo, head)
+    assert found["Knowr-Worksheet"] == sheet.id
+    assert found["Knowr-Base"] == sheet.base
+    assert found["Knowr-Channel"] == "mcp (tester)"
+    assert found["Knowr-Trust"] == "agent"
+    assert found["Knowr-Agent"] == "gemma4:26b"
+    assert found["Knowr-Instructions"] == "interpret/0.2"
+    assert found["Knowr-Ops"] == "supersede_claim=1"
+    assert found["Knowr-Policy"] == "held (policy merges only additions to pages/ssh.md (knowledge))"
+    assert "Knowr-Proposal" not in found
+    page = repo.show(head, "pages/ssh.md").decode()
+    assert "mlkem768x25519-sha256 for key exchange." in page and "kp2r8tc" in page
+    assert [item.status for item in proposals.open_proposals(repo) if item.id == proposal] == ["held"]
+    assert repo.show(proposals.MAIN, "pages/ssh.md") == (space.root / "pages/ssh.md").read_bytes()
+    assert digest.worksheet(index, sheets) is None
+
+
+def test_problems_come_back_and_count_against_the_tries(setup):
+    space, index, sheets, proposal = setup
+    sheet = digest.worksheet(index, sheets)
+    bad = {**supersede(), "claim": "kzzzzzz"}
+    for left in (2, 1, 0):
+        result = digest.submit(space, index, sheets, sheet.id, submission(sheet, bad))
+        assert result["status"] == "invalid" and result["tries_left"] == left
+        assert result["problems"] == [{"index": 0, "field": "claim", "message": "there's no current claim kzzzzzz"}]
+    with pytest.raises(DigestError) as caught:
+        digest.submit(space, index, sheets, sheet.id, submission(sheet, supersede()))
+    assert caught.value.status == 409 and "tries" in caught.value.message
+    assert space.repo.resolve(proposals.PENDING_PREFIX + proposal) == sheet.head
+
+
+def test_an_unknown_or_stale_worksheet_is_refused(setup):
+    space, index, sheets, proposal = setup
+    with pytest.raises(DigestError) as caught:
+        digest.submit(space, index, sheets, "wnope0000", {})
+    assert caught.value.status == 404
+    sheet = digest.worksheet(index, sheets)
+    again = digest.worksheet(index, sheets, proposal)
+    digest.submit(space, index, sheets, again.id, submission(again, supersede()))
+    with pytest.raises(DigestError) as caught:
+        digest.submit(space, index, sheets, sheet.id, submission(sheet, supersede()))
+    assert caught.value.status == 409 and "changed or closed" in caught.value.message
+
+
+def test_a_proposal_behind_main_is_rebuilt_on_the_worksheet_base(setup):
+    space, index, sheets, proposal = setup
+    repo = space.repo
+    old_head = repo.resolve(proposals.PENDING_PREFIX + proposal)
+    (space.root / "notes.txt").write_text("unrelated\n")
+    repo.run("add", "notes.txt")
+    repo.run("commit", "--quiet", "-m", "a direct edit")
+    sheet = digest.worksheet(index, sheets)
+    assert sheet.base == repo.resolve(proposals.MAIN) and sheet.head == old_head
+    result = digest.submit(space, index, sheets, sheet.id, submission(sheet, supersede()))
+    input_commit = repo.run("rev-parse", f"{result['commit']}^").strip()
+    assert input_commit != old_head
+    assert repo.run("rev-parse", f"{input_commit}^").strip() == sheet.base
+    assert repo.run("log", "-1", "--format=%B%aI", input_commit) == repo.run("log", "-1", "--format=%B%aI", old_head)
+
+
+def test_lines_skipped_as_secret_are_redacted_and_the_input_is_still_a_duplicate(setup):
+    space, index, sheets, proposal = setup
+    sheet = digest.worksheet(index, sheets)
+    path = sheet.inputs["i1"][0]
+    original = json.loads(space.repo.show(sheet.head, envelope_path(path)))
+    skip = {"input": "i1", "from": 3, "to": 3, "reason": "secret", "note": None}
+    result = digest.submit(space, index, sheets, sheet.id, submission(sheet, supersede(), skipped=[skip]))
+    head = result["commit"]
+    text = space.repo.show(head, path).decode()
+    assert text == INPUT.replace("Old password was hunter2.", "[redacted: secret]")
+    envelope = json.loads(space.repo.show(head, envelope_path(path)))
+    assert envelope["redacted_from"] == original["sha256"] and envelope["sha256"] != original["sha256"]
+    assert "redacts a secret" in trailers(space.repo, head)["Knowr-Policy"]
+    assert "hunter2" not in space.repo.run("log", "-p", "--all", f"{sheet.base}..{head}")
+    receipt = intake.tell(space, INPUT, channel="mcp", now=NOW)
+    assert receipt["proposal"] == proposal and receipt["input"] == path
+
+
+def test_redacting_the_line_a_name_came_from_renames_the_input(fixture_space):
+    space = fixture_space("basic")
+    receipt = intake.tell(space, "Password hunter2 for the NAS.\nThe NAS runs ZFS.\n", channel="mcp", now=NOW)
+    index, sheets = Index(space), Worksheets()
+    try:
+        sheet = digest.worksheet(index, sheets)
+        old = sheet.inputs["i1"][0]
+        assert "hunter2" in old
+        skip = {"input": "i1", "from": 1, "to": 1, "reason": "secret", "note": None}
+        payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Nothing durable", "operations": [], "skipped": [skip]}
+        result = digest.submit(space, index, sheets, sheet.id, payload)
+        files = space.repo.run("ls-tree", "-r", "--name-only", result["commit"], "--", "raw/").split()
+        assert old not in files and not any("hunter2" in name for name in files)
+        assert any(name.endswith(".md") and "redacted-secret" in name for name in files)
+        assert result["status"] == "held"
+    finally:
+        index.close()
+    assert receipt["proposal"] == result["proposal"]
+
+
+def test_conflicts_and_skipped_lines_are_described_for_the_reviewer(setup):
+    space, index, sheets, proposal = setup
+    sheet = digest.worksheet(index, sheets)
+    conflict = {"op": "flag_conflict", "claims": ["kp2r8tc"], "text": None, "sources": [{"input": "i1", "from": 2, "to": 2}], "note": "Says the KEX changed,\nbut not when."}
+    skip = {"input": "i1", "from": 1, "to": 1, "reason": "not_durable", "note": "a one-off"}
+    result = digest.submit(space, index, sheets, sheet.id, submission(sheet, conflict, skipped=[skip]))
+    message = space.repo.run("log", "-1", "--format=%B", result["commit"])
+    path = sheet.inputs["i1"][0]
+    assert message.startswith("Build box key exchange changed\n\nConflict with kp2r8tc: Says the KEX changed, but not when.\n")
+    assert f"Skipped {path}#L1-1 as not_durable: a one-off\n" in message
+    assert trailers(space.repo, result["commit"])["Knowr-Policy"] == "held (flags a conflict for a person to decide)"
+    assert result["added"] == []
+
+
+CLAIMS = {"kreview": ClaimInfo("reviewed", None, "2026-11-02"), "kagent1": ClaimInfo("agent", "2026-11-01", "2026-11-05")}
+POLICY = {"version": 0, "defaults": {"action": "review"}, "rules": [
+    {"kind": "status", "action": "auto"},
+    {"kind": "knowledge", "action": "auto-if-additive"},
+    {"path": "pages/locked/**", "action": "review"},
+]}  # fmt: skip
+
+
+def policy_reasons(operations, pages, trust="agent", vacuum=False, skipped=()):
+    decision = decide(POLICY, operations, pages, CLAIMS, trust, vacuum, "review", list(skipped))
+    return decision.merge, decision.reasons
+
+
+def test_policy_rules_per_page_and_across_pages():
+    add = [{"op": "add_claim"}]
+    assert policy_reasons(add, {"pages/now.md": "status"}) == (True, ("pages/now.md (status) is auto",))
+    assert policy_reasons(add, {"pages/a.md": "knowledge"}) == (True, ("pages/a.md (knowledge) is auto-if-additive",))
+    change = [{"op": "supersede_claim", "claim": "kagent1", "valid_from": "2026-12-01"}]
+    assert policy_reasons(change, {"pages/a.md": "knowledge"}) == (False, ("policy merges only additions to pages/a.md (knowledge)",))
+    assert policy_reasons(change, {"pages/now.md": "status"})[0] is True
+    assert policy_reasons(add, {"pages/locked/x.md": "status"}) == (False, ("policy reviews pages/locked/x.md (status)",))
+    assert policy_reasons(add, {"pages/a.md": "policy"}) == (False, ("policy reviews pages/a.md (policy)",))
+    assert policy_reasons(add, {"pages/now.md": "status", "pages/a.md": "process"}) == (False, ("policy reviews pages/a.md (process)",))
+    assert policy_reasons([], {}) == (True, ("changes no pages",))
+
+
+def test_policy_always_holds_some_changes():
+    pages = {"pages/now.md": "status"}
+    assert policy_reasons([{"op": "flag_conflict"}], pages) == (False, ("flags a conflict for a person to decide",))
+    retract = [{"op": "retract_claim", "claim": "kreview"}]
+    assert policy_reasons(retract, pages) == (False, ("retracts kreview (reviewed) with agent input",))
+    assert policy_reasons(retract, pages, trust="reviewed")[0] is True
+    weaker = [{"op": "supersede_claim", "claim": "kagent1", "valid_from": "2026-11-02"}]
+    assert policy_reasons(weaker, pages, trust="imported") == (False, ("supersedes kagent1 (agent) with imported input",))
+    late = [{"op": "supersede_claim", "claim": "kagent1", "valid_from": "2026-10-01"}]
+    assert policy_reasons(late, pages) == (False, ("an older fact arriving late: kagent1 holds from 2026-11-01, the new claim from 2026-10-01",))
+    assert policy_reasons([], pages, skipped=[{"reason": "secret"}]) == (False, ("redacts a secret",))
+    assert policy_reasons([], pages, vacuum=True) == (False, ("vacuum input waits for review",))
+
+
+def test_the_strictest_page_wins_wherever_it_sorts():
+    add = [{"op": "add_claim"}]
+    assert policy_reasons(add, {"pages/a.md": "status", "pages/z.md": "process"}) == (False, ("policy reviews pages/z.md (process)",))
+    assert policy_reasons(add, {"pages/a.md": "status", "pages/z.md": "knowledge"}) == (True, ("pages/z.md (knowledge) is auto-if-additive",))
+
+
+def test_the_trailer_says_merged_only_when_merging_is_automatic():
+
+    assert Decision(True, ("pages/a.md (status) is auto",)).trailer(True) == "merged (pages/a.md (status) is auto)"
+    assert Decision(True, ("pages/a.md (status) is auto",)).trailer(False) == "held (policy would merge: pages/a.md (status) is auto; automatic merging is off)"
+    assert Decision(False, ("redacts a secret", "flags a conflict for a person to decide")).trailer(True) == "held (redacts a secret; flags a conflict for a person to decide)"
+
+
+def test_what_policy_would_merge_is_still_held_for_review_in_m2(setup):
+    space, index, sheets, proposal = setup
+    sheet = digest.worksheet(index, sheets)
+    source = {"input": "i1", "from": 2, "to": 2}
+    result = digest.submit(space, index, sheets, sheet.id, submission(sheet, {"op": "add_source", "claim": "k3m8q2d", "sources": [source]}))
+    expected = "held (policy would merge: pages/ssh.md (knowledge) is auto-if-additive; automatic merging is off)"
+    assert result["status"] == "held" and result["policy"] == expected
+    assert trailers(space.repo, result["commit"])["Knowr-Policy"] == expected
+
+
+def test_a_retraction_is_recorded_in_a_trailer(setup):
+    space, index, sheets, proposal = setup
+    sheet = digest.worksheet(index, sheets)
+    retract = {"op": "retract_claim", "claim": "k5h2w8e", "sources": [{"input": "i1", "from": 1, "to": 1}], "reason": "The host key was rotated."}
+    result = digest.submit(space, index, sheets, sheet.id, submission(sheet, retract))
+    assert result["status"] == "held", result["problems"]
+    assert result["retracted"] == ["k5h2w8e"]
+    assert trailers(space.repo, result["commit"])["Knowr-Retract"] == "k5h2w8e: The host key was rotated."
+
+
+def test_a_worksheet_only_answers_for_its_own_space(setup, fixture_space):
+    space, index, sheets, proposal = setup
+    sheet = digest.worksheet(index, sheets)
+    other = fixture_space("empty")
+    other_index = Index(other)
+    try:
+        with pytest.raises(DigestError) as caught:
+            digest.submit(other, other_index, sheets, sheet.id, submission(sheet, supersede()))
+    finally:
+        other_index.close()
+    assert caught.value.status == 404
+
+
+def test_new_claim_ids_avoid_ids_waiting_on_other_proposals(setup, monkeypatch):
+    space, index, sheets, first = setup
+    sheet = digest.worksheet(index, sheets, first)
+    waiting = digest.submit(space, index, sheets, sheet.id, submission(sheet, supersede()))["added"][0]
+    second = intake.tell(space, "forge runs ZFS.\n", channel="mcp", now=NOW)["proposal"]
+    seen = []
+    real = digest.edits.new_claim_id
+
+    def spy(taken):
+        seen.append(set(taken))
+        return real(taken)
+
+    monkeypatch.setattr(digest.edits, "new_claim_id", spy)
+    sheet = digest.worksheet(index, sheets, second)
+    claim = {"op": "add_claim", "page": "pages/hosts.md", "section": "forge", "text": "forge runs ZFS.", "sources": [{"input": "i1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None}
+    result = digest.submit(space, index, sheets, sheet.id, submission(sheet, claim))
+    assert result["status"] == "held"
+    assert waiting in seen[-1]
+
+
+def test_vacuumed_input_is_digested_with_imported_trust(fixture_space):
+    space = fixture_space("basic")
+    proposal = intake.tell(space, INPUT, channel="vacuum", now=NOW)["proposal"]
+    index, sheets = Index(space), Worksheets()
+    try:
+        sheet = digest.worksheet(index, sheets, proposal)
+        result = digest.submit(space, index, sheets, sheet.id, submission(sheet, supersede()))
+    finally:
+        index.close()
+    found = trailers(space.repo, result["commit"])
+    assert found["Knowr-Trust"] == "imported" and found["Knowr-Channel"] == "vacuum"
+    assert "supersedes kp2r8tc (agent) with imported input" in found["Knowr-Policy"]

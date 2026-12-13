@@ -4,6 +4,8 @@
 
 In M2, knowr computes the decision and records it in the commit (`Knowr-Policy`), and every proposal is held for review. Automatic merging comes with M3.
 
+The trailer is `held (<reasons>)` when policy holds a proposal, and `held (policy would merge: <reason>; automatic merging is off)` when only the lack of automatic merging does. Reasons name the page, its kind, and the rule's action, or the always-held condition, such as `supersedes kp2r8tc (reviewed) with agent input`.
+
 `.knowr/policy.yaml`:
 
 ```yaml

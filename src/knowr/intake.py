@@ -80,7 +80,7 @@ def tell(
         base = repo.resolve(proposals.MAIN)
         if base is None:
             raise RuntimeError(f"space {space.name} has no main branch")
-        path = _input_path(text, digest, received, origin, EXTENSIONS[media_type], {item.path for item in stored})
+        path = input_path(text, digest, received, origin, EXTENSIONS[media_type], {item.path for item in stored})
         envelope = _envelope(space, digest, media_type, received, channel, client, token, note, origin)
         proposal = proposals.new_id(repo)
         message = f"knowr: add input\n\nKnowr-Proposal: {proposal}\nKnowr-Input: sha256:{digest}\n"
@@ -157,7 +157,7 @@ def tell_batch(
                 results[position] = {"status": "duplicate", "receipt": _receipt(repo, earlier)}
                 continue
             item = items[position]
-            path = _input_path(item.text, digest, received, item.origin, EXTENSIONS[item.media_type], taken)
+            path = input_path(item.text, digest, received, item.origin, EXTENSIONS[item.media_type], taken)
             taken.add(path)
             writing.append((position, path, data, digest, envelope))
         base = repo.resolve(proposals.MAIN) if writing else None
@@ -298,7 +298,7 @@ def _find(repo, stored: list[proposals.StoredInput], digest: str) -> proposals.S
         hex_part = PurePosixPath(item.path).stem.rsplit("-", 1)[-1]
         if len(hex_part) >= 8 and digest.startswith(hex_part):
             envelope = json.loads(repo.show(item.ref, _envelope_path(item.path)))
-            if envelope.get("sha256") == digest:
+            if digest in (envelope.get("sha256"), envelope.get("redacted_from")):
                 return item
     return None
 
@@ -314,7 +314,7 @@ def _receipt(repo, item: proposals.StoredInput) -> dict:
     return {"schema": "knowr.receipt/0", "input": item.path, "proposal": proposal, "status": status, "pending": pending}
 
 
-def _input_path(text: str, digest: str, received: datetime, origin: Mapping | None, extension: str, taken: set[str]) -> str:
+def input_path(text: str, digest: str, received: datetime, origin: Mapping | None, extension: str, taken: set[str]) -> str:
     if origin is not None:
         source = PurePosixPath(str(origin.get("path", ""))).stem
     else:

@@ -1,0 +1,249 @@
+"""Digesting a proposal: hand out a worksheet, check the operations that come back, and commit them to the
+proposal's branch with the policy's decision.
+
+The input commit is rebuilt on the worksheet's base, with lines skipped as secret redacted, and the page
+changes go in a second commit on top. Pending branches are never pushed, so rewriting them is safe.
+"""
+
+import hashlib
+import json
+import logging
+from collections.abc import Mapping
+from datetime import datetime
+from pathlib import PurePosixPath
+from typing import Any
+
+from knowr import edits, intake, policy, proposals, secrets
+from knowr.git import GitError, Repo
+from knowr.index import Index
+from knowr.instance import Space, is_page_path
+from knowr.operations import Applied, Base, Problem, apply_operations, validate
+from knowr.pages import parse_page
+from knowr.policy import RANK, ClaimInfo, Decision
+from knowr.worksheets import INSTRUCTIONS, Worksheet, Worksheets, build, envelope_path
+
+log = logging.getLogger("knowr.digest")
+
+REDACTED = "[redacted: secret]"
+AUTOMATIC = False
+
+
+class DigestError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def worksheet(index: Index, worksheets: Worksheets, proposal: str | None = None) -> Worksheet | None:
+    """A new worksheet for a pending proposal, or for the oldest one; None when nothing is pending."""
+    with index.reading() as snapshot:
+        sheet = build(snapshot, worksheets.new_id(), proposal)
+    if sheet is not None:
+        worksheets.add(sheet)
+    return sheet
+
+
+def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str, submission: Any, agent: str | None = None) -> dict:
+    """Checks a submission and, if it passes, commits it; returns the problems or what was committed."""
+    sheet = worksheets.get(worksheet_id)
+    if sheet is None or sheet.space != space.name:
+        raise DigestError(404, f"there's no worksheet {worksheet_id} in space {space.name}; ask for a new one")
+    repo = space.repo
+    with repo.write_lock():
+        if repo.resolve(proposals.PENDING_PREFIX + sheet.proposal) != sheet.head:
+            raise DigestError(409, f"proposal {sheet.proposal} changed or closed since worksheet {sheet.id}; ask for a new worksheet")
+        with index.reading() as snapshot:
+            config = snapshot.config
+            claims = {
+                row[0]: ClaimInfo(row[1], row[2], row[3].isoformat())
+                for row in snapshot.con.execute(
+                    "SELECT claim_id, strength, valid_from, CAST(recorded_from AS DATE) FROM fact_claim_version "
+                    "WHERE status = 'current' AND recorded_to IS NULL"
+                ).fetchall()
+            }
+            taken = {row[0] for row in snapshot.con.execute("SELECT DISTINCT claim_id FROM fact_claim_version").fetchall()}
+        tries = config["tell"]["max_submissions"]
+        if sheet.submissions >= tries:
+            raise DigestError(409, f"worksheet {sheet.id} has had its {tries} tries; proposal {sheet.proposal} waits for review")
+        sheet.submissions += 1
+        base = Base.load(repo, sheet.base, config)
+        extra = space.secret_rules
+        scanner = secrets.scanner(space.cache, extra["rules"], extra["allow"])
+        problems = validate(sheet, submission, base, config, scanner.scan)
+        if problems:
+            left = tries - sheet.submissions
+            log.info("digest: worksheet %s for proposal %s failed %d checks, %d tries left", sheet.id, sheet.proposal, len(problems), left)
+            return {
+                "schema": "knowr.digest/0",
+                "status": "invalid",
+                "worksheet": sheet.id,
+                "proposal": sheet.proposal,
+                "problems": [problem.as_dict() for problem in problems],
+                "tries_left": left,
+            }
+        taken |= set(base.claims) | _claims_on_open_branches(repo, sheet.proposal)
+        input_commit, refs, envelopes = _input_commit(repo, sheet, submission["skipped"])
+        applied = apply_operations(base, submission["operations"], refs, lambda: edits.new_claim_id(taken))
+        decision = _decide(space.policy, submission, applied, base, claims, envelopes, config)
+        message = _message(sheet, submission, applied, decision, envelopes, refs, agent)
+        files = {path: text.encode("utf-8") for path, text in applied.texts.items()}
+        commit = repo.make_commit(input_commit, files, message, datetime.now().astimezone().replace(microsecond=0).isoformat())
+        repo.update_ref(proposals.PENDING_PREFIX + sheet.proposal, commit, sheet.head)
+        pending = sum(1 for item in proposals.open_proposals(repo) if item.status == "pending")
+    status = "merged" if decision.merge and AUTOMATIC else "held"
+    log.info("digest: proposal %s %s by worksheet %s (%s)", sheet.proposal, status, sheet.id, _ops(submission["operations"]))
+    return {
+        "schema": "knowr.digest/0",
+        "status": status,
+        "worksheet": sheet.id,
+        "proposal": sheet.proposal,
+        "commit": commit,
+        "policy": decision.trailer(AUTOMATIC),
+        "added": applied.added,
+        "superseded": applied.superseded,
+        "retracted": sorted(applied.retracted),
+        "pending": pending,
+    }
+
+
+def _claims_on_open_branches(repo: Repo, skip: str) -> set[str]:
+    """Claim IDs on the pages that open proposals change, so a new ID never clashes with one waiting for review."""
+    found: set[str] = set()
+    for item in proposals.open_proposals(repo):
+        if item.id == skip:
+            continue
+        changed = repo.run("diff", "--name-only", "--no-renames", f"{proposals.MAIN}...{item.head}").splitlines()
+        for path in changed:
+            if is_page_path(path):
+                try:
+                    text = repo.show(item.head, path).decode("utf-8", "replace")
+                except GitError:
+                    continue
+                found |= {claim.id for claim in parse_page(text, path).claims}
+    return found
+
+
+def _input_commit(repo: Repo, sheet: Worksheet, skipped: list[dict]) -> tuple[str, dict[str, tuple[str, int]], list[dict]]:
+    """The proposal's input commit on the worksheet's base, with secret lines redacted; returns it, the
+    worksheet refs mapped to the inputs' paths (a redacted name can change), and the inputs' envelopes."""
+    head = sheet.head
+    parent = repo.run("rev-parse", f"{head}^").strip()
+    message, author_date, committer_date = repo.run("log", "-1", "--format=%B%x00%aI%x00%cI", head).rsplit("\0", 2)
+    paths = [path for path in repo.run("diff", "--name-only", "--no-renames", parent, head).splitlines() if path]
+    data: dict[str, bytes | None] = {path: repo.show(head, path) for path in paths}
+    lines: dict[str, set[int]] = {}
+    for entry in skipped:
+        if entry["reason"] != "secret":
+            continue
+        count = sheet.inputs[entry["input"]][1]
+        start, end = (entry["from"], entry["to"]) if entry["from"] is not None else (1, count)
+        lines.setdefault(entry["input"], set()).update(range(start, end + 1))
+    refs = dict(sheet.inputs)
+    if lines:
+        taken = {item.path for item in proposals.stored_inputs(repo)}
+        for ref, numbers in sorted(lines.items()):
+            path, count = refs[ref]
+            original = data[path]
+            assert original is not None
+            text = _redact(original.decode("utf-8"), numbers)
+            envelope = json.loads(data[envelope_path(path)] or b"{}")
+            raw = text.encode("utf-8")
+            digest = hashlib.sha256(raw).hexdigest()
+            envelope["redacted_from"] = envelope.get("redacted_from") or envelope["sha256"]
+            envelope["sha256"] = digest
+            new_path = path
+            first = next((number for number, line in enumerate(original.decode("utf-8").split("\n"), start=1) if line.strip()), None)
+            if envelope.get("origin") is None and first in numbers:
+                received = datetime.fromisoformat(envelope["received_at"])
+                new_path = intake.input_path(text, digest, received, None, PurePosixPath(path).suffix.lstrip("."), taken)
+                taken.add(new_path)
+                data[path] = None
+                data[envelope_path(path)] = None
+            data[new_path] = raw
+            data[envelope_path(new_path)] = (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()
+            refs[ref] = (new_path, count)
+            log.info("digest: redacted %d lines of an input in proposal %s", len(numbers), sheet.proposal)
+    envelopes = [json.loads(data[envelope_path(refs[ref][0])] or b"{}") for ref in sorted(refs, key=lambda ref: int(ref[1:]))]
+    if parent == sheet.base and not lines:
+        return head, refs, envelopes
+    return repo.make_commit(sheet.base, data, message, author_date.strip(), committer_date.strip()), refs, envelopes
+
+
+def _redact(text: str, numbers: set[int]) -> str:
+    parts = text.split("\n")
+    for number in numbers:
+        if 1 <= number <= len(parts):
+            parts[number - 1] = REDACTED + ("\r" if parts[number - 1].endswith("\r") else "")
+    return "\n".join(parts)
+
+
+def _decide(
+    policy_doc: Mapping, submission: dict, applied: Applied, base: Base, claims: dict[str, ClaimInfo], envelopes: list[dict], config: dict
+) -> Decision:
+    created = {operation["page"]: operation["kind"] for operation in submission["operations"] if operation["op"] == "create_page"}
+    kinds = {path: created.get(path) or base.pages[path].kind for path in applied.texts}
+    trust = min((envelope.get("trust", "imported") for envelope in envelopes), key=lambda value: RANK.get(value, 0))
+    from_vacuum = any(envelope.get("channel") == "vacuum" for envelope in envelopes)
+    return policy.decide(
+        policy_doc, submission["operations"], kinds, claims, trust, from_vacuum, config["tell"]["vacuum_action"], submission["skipped"]
+    )
+
+
+def _message(
+    sheet: Worksheet, submission: dict, applied: Applied, decision: Decision, envelopes: list[dict], refs: dict[str, tuple[str, int]], agent: str | None
+) -> str:
+    """The page commit's message: the summary, conflicts and skipped lines for the reviewer, then trailers."""
+    body = []
+    for operation in submission["operations"]:
+        if operation["op"] == "flag_conflict":
+            named = ", ".join(operation["claims"]) or "no existing claim"
+            body.append(f"Conflict with {named}: {_one_line(operation['note'])}")
+            if operation["text"]:
+                body.append(f"  Proposed: {_one_line(operation['text'])} ({_cite(operation['sources'], refs)})")
+    for entry in submission["skipped"]:
+        path = refs[entry["input"]][0]
+        where = path if entry["from"] is None else f"{path}#L{entry['from']}-{entry['to']}"
+        body.append(f"Skipped {where} as {entry['reason']}" + (f": {_one_line(entry['note'])}" if entry["note"] else ""))
+    first = envelopes[0] if envelopes else {}
+    channel = first.get("channel", "unknown") + (f" ({first['client']})" if first.get("client") else "")
+    trust = min((envelope.get("trust", "imported") for envelope in envelopes), key=lambda value: RANK.get(value, 0)) if envelopes else "imported"
+    trailers = [f"Knowr-Input: sha256:{envelope['sha256']}" for envelope in envelopes]
+    trailers += [
+        f"Knowr-Worksheet: {sheet.id}",
+        f"Knowr-Base: {sheet.base}",
+        f"Knowr-Channel: {channel}",
+        f"Knowr-Trust: {trust}",
+    ]
+    if agent:
+        trailers.append(f"Knowr-Agent: {_one_line(agent)}")
+    trailers += [
+        f"Knowr-Instructions: {INSTRUCTIONS}",
+        f"Knowr-Ops: {_ops(submission['operations'])}",
+        f"Knowr-Policy: {decision.trailer(AUTOMATIC)}",
+    ]
+    trailers += [f"Knowr-Retract: {claim_id}: {_one_line(reason)}" for claim_id, reason in applied.retracted.items()]
+    parts = [submission["summary"].strip()]
+    if body:
+        parts.append("\n".join(body))
+    parts.append("\n".join(trailers))
+    return "\n\n".join(parts) + "\n"
+
+
+def _ops(operations: list[dict]) -> str:
+    counts: dict[str, int] = {}
+    for operation in operations:
+        counts[operation["op"]] = counts.get(operation["op"], 0) + 1
+    return ", ".join(f"{op}={count}" for op, count in counts.items()) or "none"
+
+
+def _cite(sources: list[dict], refs: dict[str, tuple[str, int]]) -> str:
+    return ", ".join(f"{refs[source['input']][0]}#L{source['from']}-{source['to']}" for source in sources)
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def problems_text(problems: list[Problem]) -> str:
+    return "\n".join(f"operation {p.index}, {p.field}: {p.message}" if p.index is not None else f"{p.field}: {p.message}" for p in problems)

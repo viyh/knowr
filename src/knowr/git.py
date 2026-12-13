@@ -118,20 +118,32 @@ class Repo:
 
     def commit_files(self, branch: str, base: str, files: Mapping[str, bytes], message: str, date: str) -> str:
         """Commits files on top of base as a new branch, without touching the working tree or index."""
+        commit = self.make_commit(base, files, message, date)
+        self.update_ref(f"refs/heads/{branch}", commit, "")
+        return commit
+
+    def make_commit(self, parent: str, files: Mapping[str, bytes | None], message: str, date: str, committer_date: str | None = None) -> str:
+        """Makes a commit of parent's tree with files added, replaced, or removed (None), without touching the
+        working tree or index."""
         index = self.root / ".git" / f"knowr-index-{secrets.token_hex(8)}"
         env = {"GIT_INDEX_FILE": str(index)}
         try:
-            self.run("read-tree", base, env=env)
+            self.run("read-tree", parent, env=env)
             for path, data in files.items():
+                if data is None:
+                    self.run("update-index", "--force-remove", "--", path, env=env)
+                    continue
                 blob = self.run_bytes("hash-object", "-w", "--no-filters", "--stdin", input=data).decode().strip()
                 self.run("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=env)
             tree = self.run("write-tree", env=env).strip()
         finally:
             index.unlink(missing_ok=True)
-        dates = {"GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
-        commit = self.run("commit-tree", tree, "-p", base, input=message, env=dates).strip()
-        self.run("update-ref", f"refs/heads/{branch}", commit, "")
-        return commit
+        dates = {"GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": committer_date or date}
+        return self.run("commit-tree", tree, "-p", parent, input=message, env=dates).strip()
+
+    def update_ref(self, ref: str, new: str, old: str) -> None:
+        """Points ref at new only if it's still at old; an empty old means the ref mustn't exist yet."""
+        self.run("update-ref", ref, new, old)
 
     @contextmanager
     def write_lock(self) -> Iterator[None]:
