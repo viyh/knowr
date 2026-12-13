@@ -378,3 +378,78 @@ def test_a_broken_tokens_file_stops_the_start(serve):
 def test_the_service_creates_a_private_socket_folder(serve):
     service = serve().start()
     assert stat.S_IMODE(os.stat(service.socket.parent).st_mode) == 0o700
+
+
+# Batches and origins, for the vacuum
+
+
+def memory_origin(path: str, **fields) -> dict:
+    return {"tool": "claude-code", "source": "auto-memory", "path": path, **fields}
+
+
+def test_a_batch_stores_inputs_and_links_each_change_to_the_previous_input(served):
+    path = "~/.claude/projects/api/memory/hosts.md"
+    first = served.local("POST", "/v0/s/me/batch", {"inputs": [{"input": "The API box runs Debian 13.\n", "origin": memory_origin(path, project="api")}], "client": "test"})
+    assert first.status == 200, first.body
+    assert first.body["schema"] == "knowr.batch/0"
+    (result,) = first.body["results"]
+    assert result["status"] == "stored" and result["receipt"]["proposal"] == first.body["proposals"][0]
+    envelope = json.loads(_envelope(served, result["receipt"]["input"]))
+    assert envelope["origin"] == memory_origin(path, project="api", previous=None)
+    assert (envelope["channel"], envelope["trust"], envelope["client"]) == ("vacuum", "imported", "test")
+    origins = served.local("GET", "/v0/s/me/origins/claude-code").body["origins"]
+    (listed,) = [row for row in origins if row["path"] == path]
+    assert listed["input"] == result["receipt"]["input"] and listed["status"] == "pending"
+    assert listed["sha256"] == envelope["sha256"]
+
+    second = served.local("POST", "/v0/s/me/batch", {"inputs": [{"input": "The API box runs Debian 14.\n", "origin": memory_origin(path)}]})
+    changed = json.loads(_envelope(served, second.body["results"][0]["receipt"]["input"]))
+    assert changed["origin"]["previous"] == result["receipt"]["input"]
+    (latest,) = [row for row in served.local("GET", "/v0/s/me/origins/claude-code").body["origins"] if row["path"] == path]
+    assert latest["input"] == second.body["results"][0]["receipt"]["input"]
+    assert served.local("GET", "/v0/s/me/origins/nothing").body == {"tool": "nothing", "origins": []}
+
+
+def test_a_batch_reports_each_rejection_and_stores_the_rest(served, fake):
+    token = fake("knowr.token")
+    inputs = [{"input": f"key: {token}\n"}, {"input": "A harmless batch memory.\n"}]
+    answer = served.local("POST", "/v0/s/me/batch", {"inputs": inputs})
+    assert answer.status == 200
+    rejected, stored = answer.body["results"]
+    assert (rejected["status"], rejected["reason"], rejected["problems"]) == ("rejected", "secret", [{"rule": "knowr.token", "line": 1, "field": "input"}])
+    assert stored["status"] == "stored"
+    assert token not in json.dumps(answer.body) and token not in served.logged()
+
+
+@pytest.mark.parametrize(
+    "body, error",
+    [
+        ({}, "inputs must be a list of at least one input"),
+        ({"inputs": []}, "inputs must be a list of at least one input"),
+        ({"inputs": "x"}, "inputs must be a list"),
+        ({"inputs": ["x"]}, "input 1: must be a JSON object"),
+        ({"inputs": [{"text": "x"}]}, "input 1: unknown field 'text'"),
+        ({"inputs": [{"input": "x"}, {"note": "y"}]}, "input 2: input is required"),
+        ({"inputs": [{"input": "x", "origin": "~/.claude"}]}, "input 1: origin must be a JSON object"),
+        ({"inputs": [{"input": "x", "origin": {"tool": "t", "source": "s"}}]}, "input 1: origin: path is required"),
+        ({"inputs": [{"input": "x", "origin": {"tool": "t", "source": "s", "path": "p", "previous": "raw/x"}}]}, "input 1: origin: unknown field 'previous'"),
+        ({"inputs": [{"input": "x", "origin": {"tool": "t", "source": "s", "path": "p", "project": 3}}]}, "input 1: origin: project must be a string"),
+        ({"inputs": [{"input": "x"}], "channel": "cli"}, "unknown field 'channel'"),
+        ({"inputs": [{"input": "x"}] * 501}, "a batch holds at most 500 inputs"),
+    ],
+)
+def test_batch_requests_are_checked(served, body, error):
+    answer = served.local("POST", "/v0/s/me/batch", body)
+    assert (answer.status, answer.body) == (400, {"error": error})
+
+
+def test_batches_over_the_port_need_a_write_token(served):
+    reader, writer = make_token(served, None, "read"), make_token(served, "vacuum-box", "write")
+    body = {"inputs": [{"input": "Sent from another machine's vacuum.\n", "origin": memory_origin("~/.claude/CLAUDE.md", kind=None)}]}
+    assert served.http("POST", "/v0/s/me/batch", body).status == 401
+    assert served.http("POST", "/v0/s/me/batch", body, token=reader).status == 403
+    assert served.http("GET", "/v0/s/me/origins/claude-code", token=reader).status == 200
+    answer = served.http("POST", "/v0/s/me/batch", body, token=writer, headers={"User-Agent": "knowr vacuum 0"})
+    assert answer.status == 200, answer.body
+    envelope = json.loads(_envelope(served, answer.body["results"][0]["receipt"]["input"]))
+    assert (envelope["token"], envelope["client"], envelope["channel"]) == ("vacuum-box", "knowr vacuum 0", "vacuum")

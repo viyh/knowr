@@ -12,15 +12,20 @@ The vacuum pulls existing memories and docs into a space. It's optional: pushing
 
 - **Narrow mounts:** the script mounts only what the vacuum may read, each one read-only, at the same relative path under `/sources/<name>`. For `claude-code` that means `~/.claude/CLAUDE.md`, `~/.claude/rules`, and each `~/.claude/projects/*/memory` folder. Transcripts, settings, credentials, skills, and plugins are never mounted, so the container can't see them. The allowlist inside the vacuum checks again.
 - The script mounts only paths that exist, and always with `--mount`, never `-v`. Given a missing path, `-v` creates a folder there on the host; `--mount` refuses.
-- A folder reached through a symbolic link is skipped and reported, so a link can't widen what's mounted. So is a path that `--mount` can't express (one with a comma, quote, or newline).
-- The vacuum runs as the same user as the service, which is the only user that can reach its socket.
+- A folder or `CLAUDE.md` reached through a symbolic link is skipped and reported, so a link can't widen what's mounted. So is a path that `--mount` can't express (one with a comma, quote, or newline).
+- Inside the container, the vacuum lists folders and opens files without following links, read-only, and reads only what the allowlist names.
+- The vacuum runs as the same user as the service, which is the only user that can reach its socket. That user must be able to read the mounted files: on Linux, a file only its owner can read isn't readable from the container.
+- Of knowr's own volumes, it mounts only the folder that holds the socket, read-only; the script finds it with `docker inspect`. The image's other volumes (`/data` and the cache) get empty, read-only tmpfs mounts, so the vacuum can't see knowr's data and Docker creates no volumes for it.
 - Locally, its container has no network, a read-only root filesystem, and no Linux capabilities. It reaches knowr only through the socket.
 - The script prints the `docker run` command it runs; `--print` prints it without running it.
 - It's a client like any other. It pushes through the local socket, or through the HTTP API with a `write` token for a remote instance. Its channel is `vacuum`, so its inputs get trust `imported`.
+- **Remote:** `knowr-vacuum claude-code --remote https://knowr.example --token-file FILE` gives the container network instead of the knowr container's volumes, and mounts the token file read-only at `/run/secrets/knowr-token`. It needs HTTPS with TLS 1.3. Inside the container, `KNOWR_URL` and `KNOWR_TOKEN_FILE` select this mode.
 - The service container never mounts sources.
-- **Changes:** re-running sends only new or changed files, compared by SHA-256. A changed file becomes a new raw input whose origin's `previous` points to the earlier one, and claims that cite the earlier version are included in its worksheet.
-- **Deletions:** a file sent before and now missing is reported in the run's summary and becomes a lint finding (`origin-deleted`). Its claims stay as they are.
-- **Batches:** one proposal per project for presets that have projects, otherwise one per source. Each is split if it would exceed `worksheet_budget`.
+- **Changes:** re-running sends only new or changed files, compared by SHA-256 with the latest input from the same origin path, which the service lists. A changed file becomes a new raw input whose origin's `previous` points to the earlier one (the service fills it in), and claims that cite the earlier version are included in its worksheet.
+- A file that was refused, for example because it holds a secret, is sent again on each run until it changes, since knowr keeps no record of refusals. Each run's summary names it with the rule and line.
+- **Deletions:** a file sent before and now missing is reported in each run's summary, and in M3 becomes a lint finding (`origin-deleted`). Its claims stay as they are.
+- **Batches:** one proposal per project for presets that have projects, plus one for user-level files, otherwise one per source. Each is split where it would exceed `worksheet_budget` (estimated at 4 characters per token); a file larger than the budget gets a proposal of its own.
+- `--dry-run` lists what would be sent, batch by batch, and sends nothing.
 - **No pages are created at vacuum time.** The inputs are searchable through `ask` as unreviewed inputs right away. Turning them into claims is a normal `digest`, reviewed per batch while `vacuum_action` is `review` ([09-policy-review.md](09-policy-review.md)).
 
 ## Sources file
@@ -41,9 +46,12 @@ sources:
     kind: knowledge
 ```
 
-- `path` is on the host. The script mounts each source read-only at `/sources/<name>`: only the folders its preset allows, or the whole `path` for a source without a preset. It then passes the file to the container.
+- `path` is on the host, absolute or starting with `~/`. The script mounts each source read-only at `/sources/<name>`: only the folders its preset allows, or the whole `path` for a source without a preset. It also mounts the file itself, read-only.
+- The script can't parse YAML, so it asks the image which folders to mount (`knowr vacuum --sources - --mounts`, in a container with no network). That also checks the file before anything is mounted. `knowr schema vacuum` prints its schema.
 - `preset` fills in `include`, `exclude`, and origin details for a known tool. Without a preset, `include` is required.
-- `kind` is a hint for the worksheet. The agent decides.
+- `include` and `exclude` are globs relative to `path`, where `**` matches any number of folders.
+- A source without a preset gets origin `tool: files` and `source: <name>`. Files ending in `.txt` are sent as plain text.
+- `kind` is a hint for the worksheet, kept in the origin. The agent decides.
 - `knowr-vacuum <preset>` with no sources file uses the preset's default path (`~/.claude` for `claude-code`), or the folder given with `--path`.
 
 ## Watching
@@ -57,13 +65,15 @@ knowr-vacuum claude-code --watch
 - The script starts a detached container named `knowr-vacuum` that restarts with Docker, replacing one that's already running.
 - Mounts are fixed when the container starts, so a project created later is picked up the next time the script runs.
 - A file mounted on its own (`CLAUDE.md`) disappears inside the container when it's replaced by rename, which is how many editors and agents save. When that happens the watcher exits, and Docker restarts it with the new file mounted. Folder mounts see such changes directly.
-- Every `interval` (default 60 seconds) it checks modification times, then SHA-256 for files that look changed.
-- A changed file is sent only once it has stayed unchanged for `settle` (default 5 minutes), so a memory edited several times in one session arrives once.
+- If `CLAUDE.md` is deleted, the watcher stops the same way, and Docker can't start it again without the file. Run `knowr-vacuum` again.
+- Every `interval` (default 60 seconds) it checks modification times, then SHA-256 for files that look changed. A file modified in the 2 seconds before it was read is hashed again on the next check, since a quick edit can keep its size and timestamp.
+- A changed file is sent only once it has stayed unchanged for `settle` (default 5 minutes), so a memory edited several times in one session arrives once. A file seen for the first time counts from its modification time.
+- When knowr is unreachable or answers with a server error, the watcher logs it and tries again on the next check. A refusal, such as a token that can only read, stops it.
 - Each cycle's changes go out as one proposal per batch, as in a normal run.
 - It polls rather than waiting for file events, which works the same on every platform and through Docker's file sharing.
 - A memory file is the record of what an agent chose to remember, so watching the files captures exactly that, for every tool that keeps memories as files, with nothing installed on the host.
 
-In a sources file, `watch: {interval: 60s, settle: 5m}` sets both. Agent hooks (Claude Code and agy both have them) can be added later for faster pickup; they need configuration on the host, so they're not the default.
+`--interval` and `--settle` set both, as do `watch: {interval: 60s, settle: 5m}` in a sources file. Agent hooks (Claude Code and agy both have them) can be added later for faster pickup; they need configuration on the host, so they're not the default.
 
 ## Preset: claude-code (M1)
 

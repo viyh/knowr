@@ -1,18 +1,21 @@
-"""A small client for the service's local socket, using only the standard library."""
+"""Small clients for the service's API, using only the standard library: over the local socket, or over HTTP with a token."""
 
 import http.client
 import json
 import os
 import socket
+import ssl
+from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 SOCKET = "/run/knowr/knowr.sock"
 TIMEOUT = 600
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
 
 
 class Unreachable(Exception):
-    """The service can't be reached on the socket."""
+    """The service can't be reached."""
 
 
 class ServiceError(Exception):
@@ -46,6 +49,7 @@ class Client:
     def __init__(self, path: str | None = None, timeout: float = TIMEOUT):
         self.path = path or os.environ.get("KNOWR_SOCKET", SOCKET)
         self.timeout = timeout
+        self.where = self.path
 
     def get(self, *parts: str) -> Any:
         return self.request("GET", parts)
@@ -57,18 +61,22 @@ class Client:
         return self.request("DELETE", parts)
 
     def request(self, method: str, parts: tuple[str, ...], body: dict | None = None) -> Any:
-        url = "/v0/" + "/".join(quote(part, safe="") for part in parts)
+        url = self._prefix() + "/v0/" + "/".join(quote(part, safe="") for part in parts)
         payload = None if body is None else json.dumps(body).encode()
-        headers = {"Content-Type": "application/json"} if payload is not None else {}
-        connection = _UnixConnection(self.path, self.timeout)
+        headers = self._headers()
+        if payload is not None:
+            headers["Content-Type"] = "application/json"
+        connection = self._connection()
         try:
             connection.request(method, url, body=payload, headers=headers)
             response = connection.getresponse()
             data = response.read()
-        except (FileNotFoundError, ConnectionRefusedError):
-            raise Unreachable(f"can't reach the knowr service at {self.path}; is it running?") from None
         except PermissionError:
-            raise Unreachable(f"no permission to use {self.path}; run as the knowr user") from None
+            raise Unreachable(f"no permission to use {self.where}; run as the knowr user") from None
+        except ssl.SSLError as error:
+            raise Unreachable(f"can't make a TLS connection to {self.where}: {error.reason}") from None
+        except (OSError, http.client.HTTPException):
+            raise Unreachable(f"can't reach the knowr service at {self.where}; is it running?") from None
         finally:
             connection.close()
         try:
@@ -79,3 +87,62 @@ class Client:
             message = parsed.get("error") if isinstance(parsed, dict) else None
             raise ServiceError(response.status, message or f"the service answered {response.status}", parsed if isinstance(parsed, dict) else None)
         return parsed
+
+    def _connection(self) -> http.client.HTTPConnection:
+        return _UnixConnection(self.path, self.timeout)
+
+    def _headers(self) -> dict[str, str]:
+        return {}
+
+    def _prefix(self) -> str:
+        return ""
+
+
+class RemoteClient(Client):
+    """Sends JSON requests over HTTP with a token: HTTPS with TLS 1.3, or plain HTTP only to loopback."""
+
+    def __init__(self, url: str, token: str, timeout: float = TIMEOUT):
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError(f"{url!r} isn't an http or https URL")
+        if parts.scheme == "http" and parts.hostname not in LOOPBACK:
+            raise ValueError("use https for a knowr service beyond loopback")
+        if parts.query or parts.fragment or parts.username or parts.password:
+            raise ValueError("the URL can't have a query, fragment, or user name")
+        self.scheme = parts.scheme
+        self.host = parts.hostname
+        self.port = parts.port
+        self.base = parts.path.rstrip("/")
+        self.token = token
+        self.timeout = timeout
+        self.where = url
+
+    def _connection(self) -> http.client.HTTPConnection:
+        if self.scheme == "http":
+            return http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+        context = ssl.create_default_context()
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
+        return http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout, context=context)
+
+    def _headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token}"}
+
+    def _prefix(self) -> str:
+        return self.base
+
+
+def from_env() -> Client:
+    """A remote client when KNOWR_URL is set, with the token in KNOWR_TOKEN_FILE; otherwise the socket client."""
+    url = os.environ.get("KNOWR_URL")
+    if not url:
+        return Client()
+    token_file = os.environ.get("KNOWR_TOKEN_FILE")
+    if not token_file:
+        raise ValueError("KNOWR_URL needs KNOWR_TOKEN_FILE, a file that holds a token")
+    try:
+        token = Path(token_file).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        raise ValueError("can't read KNOWR_TOKEN_FILE") from None
+    if not token.startswith("knowr_") or any(character.isspace() for character in token):
+        raise ValueError("KNOWR_TOKEN_FILE doesn't hold a knowr token")
+    return RemoteClient(url, token)

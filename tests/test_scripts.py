@@ -1,5 +1,6 @@
 """The host scripts, run with sh against a fake docker and a fake ~/.claude."""
 
+import json
 import os
 import shlex
 import subprocess
@@ -11,14 +12,20 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 DECOYS = ["settings.json", ".credentials.json", "skills", "plugins", ".jsonl", "outside"]
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def docker(tmp_path, monkeypatch):
-    """A fake docker on PATH that records each call's arguments."""
+    """A fake docker on PATH that records each call's arguments, with knowr's socket on a named volume."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "docker.log"
     fake = bin_dir / "docker"
-    fake.write_text(f"#!/bin/sh\nprintf '%s\\037' \"$@\" >> '{log}'\nprintf '\\n' >> '{log}'\n")
+    fake.write_text(
+        "#!/bin/sh\n"
+        f"printf '%s\\037' \"$@\" >> '{log}'\n"
+        f"printf '\\n' >> '{log}'\n"
+        'if [ "$1" = inspect ]; then printf "%b\\n" "${FAKE_INSPECT-volume\\0037knowr-run\\0037/var/lib/docker/volumes/knowr-run/_data}"; exit "${FAKE_INSPECT_STATUS:-0}"; fi\n'
+        'for arg do [ "$arg" != --mounts ] || { [ -z "${FAKE_MOUNTS:-}" ] || cat "$FAKE_MOUNTS"; exit "${FAKE_STATUS:-0}"; }; done\n'
+    )
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
 
@@ -31,9 +38,10 @@ def docker(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def claude(tmp_path):
-    """A fake ~/.claude: memories to read, and decoys that must never be mounted."""
-    root = tmp_path / "claude"
+def claude(tmp_path, monkeypatch):
+    """A fake ~/.claude in a fake home folder: memories to read, and decoys that must never be mounted."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    root = tmp_path / ".claude"
     files = {
         "CLAUDE.md": "# Preferences\n",
         "rules/style.md": "Use Oxford commas.\n",
@@ -101,10 +109,10 @@ def test_vacuum_mounts_only_the_allowlist_read_only(claude):
     found = {}
     for spec in mounts(args):
         fields = dict(field.partition("=")[::2] for field in spec.split(","))
-        assert fields["type"] == "bind"
         assert "readonly" in spec.split(",")
-        found[fields["src"]] = fields["dst"]
-    assert found == expected
+        found[fields.get("src", fields["type"])] = fields["dst"]
+    assert found == expected | {"knowr-run": "/run/knowr", "tmpfs": "/var/cache/knowr"}
+    assert mounts(args).count("type=tmpfs,dst=/data,readonly") == 1
 
 
 def test_vacuum_never_mentions_a_decoy(claude):
@@ -124,7 +132,8 @@ def test_vacuum_is_isolated(claude):
     args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(claude), "--print").stdout)
     assert args[args.index("--network") + 1] == "none"
     assert args[args.index("--cap-drop") + 1] == "ALL"
-    assert args[args.index("--volumes-from") + 1] == "knowr:ro"
+    assert "--volumes-from" not in args
+    assert "type=volume,src=knowr-run,dst=/run/knowr,readonly" in mounts(args)
     assert "--read-only" in args
     assert args[-4:] == ["knowr:0", "knowr", "vacuum", "claude-code"]
 
@@ -133,7 +142,7 @@ def test_vacuum_mounts_only_what_exists(tmp_path):
     root = tmp_path / "claude"
     (root / "projects" / "alpha" / "memory").mkdir(parents=True)
     args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(root), "--print").stdout)
-    assert [spec.split(",")[1] for spec in mounts(args)] == [f"src={root.resolve()}/projects/alpha/memory"]
+    assert [spec.split(",")[1] for spec in mounts(args) if spec.startswith("type=bind")] == [f"src={root.resolve()}/projects/alpha/memory"]
 
 
 def test_vacuum_with_nothing_to_read(tmp_path):
@@ -145,7 +154,8 @@ def test_vacuum_with_nothing_to_read(tmp_path):
 def test_vacuum_watch_replaces_a_running_watcher(claude, docker):
     result = run("knowr-vacuum", "claude-code", "--path", str(claude), "--watch")
     assert result.returncode == 0, result.stderr
-    removal, started = docker()
+    inspect, removal, started = docker()
+    assert (inspect[0], inspect[-1]) == ("inspect", "knowr")
     assert removal == ["rm", "-f", "knowr-vacuum"]
     assert started[:6] == ["run", "-d", "--name", "knowr-vacuum", "--restart", "unless-stopped"]
     assert "--rm" not in started
@@ -155,13 +165,13 @@ def test_vacuum_watch_replaces_a_running_watcher(claude, docker):
 
 def test_vacuum_dry_run(claude, docker):
     assert run("knowr-vacuum", "claude-code", "--path", str(claude), "--dry-run").returncode == 0
-    (started,) = docker()
+    _, started = docker()
     assert started[-2:] == ["claude-code", "--dry-run"]
 
 
 @pytest.mark.parametrize(
     "args",
-    [[], ["--print"], ["claude-code", "--sources", "vacuum.yaml"], ["claude-code", "--path"]],
+    [[], ["--print"], ["claude-code", "claude-code"], ["claude-code", "--path"], ["--sources"], ["claude-code", "--interval"], ["other"]],
 )
 def test_vacuum_usage_errors(args):
     result = run("knowr-vacuum", *args)
@@ -173,3 +183,145 @@ def test_vacuum_rejects_dry_run_with_watch(claude):
     result = run("knowr-vacuum", "claude-code", "--path", str(claude), "--dry-run", "--watch")
     assert result.returncode == 1
     assert "can't be combined" in result.stderr
+
+
+def test_vacuum_names_a_folder_outside_home_by_its_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    root = tmp_path / "elsewhere"
+    (root / "rules").mkdir(parents=True)
+    args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(root), "--print").stdout)
+    assert args[-6:] == ["knowr:0", "knowr", "vacuum", "claude-code", "--host-path", str(root.resolve())]
+    monkeypatch.setenv("HOME", str(tmp_path))
+    args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(root), "--print").stdout)
+    assert args[-2:] == ["--host-path", "~/elsewhere"]
+
+
+def test_vacuum_skips_a_linked_claude_md(claude, tmp_path):
+    (claude / "CLAUDE.md").unlink()
+    (claude / "CLAUDE.md").symlink_to(tmp_path / "outside" / "memory" / "private.md")
+    result = run("knowr-vacuum", "claude-code", "--print")
+    assert result.returncode == 0, result.stderr
+    assert "CLAUDE.md (symbolic link)" in result.stderr
+    assert not any("CLAUDE.md" in spec for spec in mounts(parse_command(result.stdout)))
+
+
+def test_vacuum_passes_its_options_on(claude, docker):
+    result = run("knowr-vacuum", "claude-code", "--space", "work", "--watch", "--interval", "30s", "--settle", "2m")
+    assert result.returncode == 0, result.stderr
+    started = docker()[-1]
+    assert started[started.index("knowr:0") :] == ["knowr:0", "knowr", "vacuum", "claude-code", "--space", "work", "--watch", "--interval", "30s", "--settle", "2m"]
+
+
+def sources_setup(tmp_path, claude, text="claude\tclaude-code\t~/.claude\nnotes\t-\t~/notes\n"):
+    (tmp_path / "notes").mkdir()
+    listing = tmp_path / "listing"
+    listing.write_text(text)
+    sources = tmp_path / "vacuum.yaml"
+    sources.write_text("version: 0\n")
+    return sources, listing
+
+
+def test_vacuum_mounts_what_a_sources_file_lists(claude, docker, tmp_path, monkeypatch):
+    sources, listing = sources_setup(tmp_path, claude)
+    monkeypatch.setenv("FAKE_MOUNTS", str(listing))
+    result = run("knowr-vacuum", "--sources", str(sources), "--dry-run")
+    assert result.returncode == 0, result.stderr
+    query, _, started = docker()
+    assert query == ["run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "knowr:0", "knowr", "vacuum", "--sources", "-", "--mounts"]
+    home = tmp_path.resolve()
+    found = {}
+    for spec in mounts(started):
+        fields = dict(field.partition("=")[::2] for field in spec.split(","))
+        assert "readonly" in spec.split(",")
+        if fields["type"] == "bind":
+            found[fields["src"]] = fields["dst"]
+    assert found == {
+        f"{home}/.claude/CLAUDE.md": "/sources/claude/CLAUDE.md",
+        f"{home}/.claude/rules": "/sources/claude/rules",
+        f"{home}/.claude/projects/alpha/memory": "/sources/claude/projects/alpha/memory",
+        f"{home}/.claude/projects/beta/memory": "/sources/claude/projects/beta/memory",
+        f"{home}/notes": "/sources/notes",
+        f"{home}/vacuum.yaml": "/etc/knowr/vacuum.yaml",
+    }
+    assert started[started.index("knowr:0") :] == ["knowr:0", "knowr", "vacuum", "--sources", "/etc/knowr/vacuum.yaml", "--dry-run"]
+    assert started[started.index("--network") + 1] == "none"
+
+
+@pytest.mark.parametrize(
+    "listing, status, error",
+    [
+        ("notes\t-\t~/missing\n", 0, "source notes: "),
+        ("", 1, "can't use "),
+    ],
+)
+def test_vacuum_refuses_a_sources_file_it_cant_use(claude, docker, tmp_path, monkeypatch, listing, status, error):
+    sources, listed = sources_setup(tmp_path, claude, listing)
+    monkeypatch.setenv("FAKE_MOUNTS", str(listed))
+    monkeypatch.setenv("FAKE_STATUS", str(status))
+    result = run("knowr-vacuum", "--sources", str(sources))
+    assert result.returncode == 1
+    assert error in result.stderr
+    assert len(docker()) == 1
+
+
+def test_vacuum_pushes_to_a_remote_service_with_a_token_file(claude, tmp_path):
+    token = tmp_path / "token"
+    token.write_text("not read by the script\n")
+    args = parse_command(run("knowr-vacuum", "claude-code", "--remote", "https://knowr.example", "--token-file", str(token), "--print").stdout)
+    assert "--network" not in args and "--volumes-from" not in args
+    assert not any("/run/knowr" in spec for spec in mounts(args))
+    assert {"type=tmpfs,dst=/data,readonly", "type=tmpfs,dst=/var/cache/knowr,readonly"} <= set(mounts(args))
+    assert args[args.index("-e") : args.index("-e") + 4] == ["-e", "KNOWR_URL=https://knowr.example", "-e", "KNOWR_TOKEN_FILE=/run/secrets/knowr-token"]
+    assert f"type=bind,src={token.resolve()},dst=/run/secrets/knowr-token,readonly" in mounts(args)
+    assert "not read by the script" not in " ".join(args)
+
+
+@pytest.mark.parametrize(
+    "args, error",
+    [
+        (["claude-code", "--sources", "vacuum.yaml"], "give claude-code or --sources, not both"),
+        (["--sources", "vacuum.yaml", "--path", "."], "--path goes with claude-code"),
+        (["claude-code", "--interval", "30s"], "--interval and --settle go with --watch"),
+        (["claude-code", "--watch", "--interval", "soon"], "--interval needs a time such as 60s"),
+        (["claude-code", "--watch", "--interval", "0s"], "--interval must be more than 0"),
+        (["claude-code", "--remote", "https://knowr.example"], "--remote needs --token-file"),
+        (["claude-code", "--token-file", "token"], "--token-file goes with --remote"),
+        (["claude-code", "--remote", "http://knowr.example", "--token-file", "token"], "--remote needs an https:// URL"),
+        (["--sources", "missing.yaml"], "missing.yaml isn't a file"),
+    ],
+)
+def test_vacuum_option_mistakes(claude, args, error):
+    result = run("knowr-vacuum", *args)
+    assert result.returncode == 1
+    assert error in result.stderr
+
+
+def test_vacuum_mounts_a_bind_mounted_socket_folder_read_only(claude, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_INSPECT", f"bind\\0037\\0037{tmp_path}/run")
+    args = parse_command(run("knowr-vacuum", "claude-code", "--print").stdout)
+    assert f"type=bind,src={tmp_path}/run,dst=/run/knowr,readonly" in mounts(args)
+
+
+@pytest.mark.parametrize(
+    "inspect, status, error",
+    [
+        ("", "0", "the container knowr has no volume at /run/knowr"),
+        ("", "1", "can't find the container knowr; is knowr running?"),
+    ],
+)
+def test_vacuum_needs_the_socket_folder(claude, monkeypatch, inspect, status, error):
+    monkeypatch.setenv("FAKE_INSPECT", inspect)
+    monkeypatch.setenv("FAKE_INSPECT_STATUS", status)
+    result = run("knowr-vacuum", "claude-code")
+    assert result.returncode == 1
+    assert error in result.stderr
+
+
+def test_vacuum_covers_every_volume_the_image_declares(claude):
+    dockerfile = (SCRIPTS.parent / "Dockerfile").read_text()
+    (line,) = [line for line in dockerfile.splitlines() if line.startswith("VOLUME ")]
+    declared = set(json.loads(line.removeprefix("VOLUME ")))
+    args = parse_command(run("knowr-vacuum", "claude-code", "--print").stdout)
+    covered = {dict(field.partition("=")[::2] for field in spec.split(","))["dst"] for spec in mounts(args) if not spec.startswith("type=bind")}
+    assert covered == declared

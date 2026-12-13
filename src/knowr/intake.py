@@ -8,15 +8,16 @@ since a path's slug comes from the input's first line.
 import hashlib
 import json
 import logging
+import math
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePosixPath
 
 from knowr import proposals, secrets
-from knowr.files import check
+from knowr.files import FileError, check
 from knowr.instance import Space
 
 log = logging.getLogger("knowr.intake")
@@ -61,18 +62,7 @@ def tell(
     """Stores an input on a new proposal branch and returns a receipt; returns the earlier receipt for a duplicate."""
     if channel not in CHANNELS:
         raise ValueError(f"unknown channel {channel!r}")
-    if media_type not in EXTENSIONS:
-        raise InputRejected("media-type", f"the media type must be one of {', '.join(EXTENSIONS)}")
-    data = _encode(text, "input")
-    if not text.strip():
-        raise InputRejected("empty", "the input is empty")
-    if len(data) > MAX_INPUT_BYTES:
-        raise InputRejected("too-large", f"the input is {len(data):,} bytes; the limit is {MAX_INPUT_BYTES:,}")
-    if note is not None:
-        _encode(note, "note")
-        if len(note) > MAX_NOTE:
-            raise InputRejected("too-large", f"the note is {len(note):,} characters; the limit is {MAX_NOTE:,}")
-
+    data = _check(text, media_type, note)
     _scan(space, text, note)
 
     digest = hashlib.sha256(data).hexdigest()
@@ -91,7 +81,159 @@ def tell(
         if base is None:
             raise RuntimeError(f"space {space.name} has no main branch")
         path = _input_path(text, digest, received, origin, EXTENSIONS[media_type], {item.path for item in stored})
-        envelope = check(
+        envelope = _envelope(space, digest, media_type, received, channel, client, token, note, origin)
+        proposal = proposals.new_id(repo)
+        message = f"knowr: add input\n\nKnowr-Proposal: {proposal}\nKnowr-Input: sha256:{digest}\n"
+        files = {path: data, _envelope_path(path): (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()}
+        repo.commit_files(proposals.PENDING_PREFIX.removeprefix("refs/heads/") + proposal, base, files, message, received.isoformat())
+        pending = sum(1 for item in proposals.open_proposals(repo) if item.status == "pending")
+    log.info("tell: stored input sha256:%s in space %s as proposal %s", digest[:12], space.name, proposal)
+    return {"schema": "knowr.receipt/0", "input": path, "proposal": proposal, "status": "pending", "pending": pending}
+
+
+@dataclass(frozen=True)
+class Item:
+    """One input of a batch."""
+
+    text: str
+    media_type: str = "text/markdown"
+    note: str | None = None
+    origin: Mapping | None = None
+
+
+def tell_batch(
+    space: Space,
+    items: Sequence[Item],
+    *,
+    channel: str,
+    budget: int,
+    client: str | None = None,
+    token: str | None = None,
+    now: datetime | None = None,
+) -> dict:
+    """Stores several inputs as proposals of at most `budget` tokens each, checking each input on its own.
+
+    Checks run in order: size, duplicates, then secrets, so an input stored before isn't scanned again.
+    A rejected input is reported and the others are stored. Returns one result per item, in order.
+    """
+    if channel not in CHANNELS:
+        raise ValueError(f"unknown channel {channel!r}")
+    received = (now or datetime.now().astimezone()).replace(microsecond=0)
+    if received.tzinfo is None:
+        raise ValueError("now must include a time zone")
+    results: list[dict | None] = [None] * len(items)
+    repeats: dict[int, int] = {}
+    first: dict[str, int] = {}
+    fresh: list[tuple[int, bytes, str, dict]] = []
+    repo = space.repo
+    stored = proposals.stored_inputs(repo)
+    for position, item in enumerate(items):
+        try:
+            data = _check(item.text, item.media_type, item.note)
+            digest = hashlib.sha256(data).hexdigest()
+            if digest in first:
+                repeats[position] = first[digest]
+                continue
+            first[digest] = position
+            earlier = _find(repo, stored, digest)
+            if earlier is not None:
+                results[position] = {"status": "duplicate", "receipt": _receipt(repo, earlier)}
+                continue
+            envelope = _envelope(space, digest, item.media_type, received, channel, client, token, item.note, item.origin)
+            _scan(space, item.text, item.note)
+        except InputRejected as error:
+            results[position] = _rejection(error)
+            continue
+        fresh.append((position, data, digest, envelope))
+
+    created = []
+    with repo.write_lock():
+        stored = proposals.stored_inputs(repo)
+        taken = {item.path for item in stored}
+        writing = []
+        for position, data, digest, envelope in fresh:
+            earlier = _find(repo, stored, digest)
+            if earlier is not None:
+                results[position] = {"status": "duplicate", "receipt": _receipt(repo, earlier)}
+                continue
+            item = items[position]
+            path = _input_path(item.text, digest, received, item.origin, EXTENSIONS[item.media_type], taken)
+            taken.add(path)
+            writing.append((position, path, data, digest, envelope))
+        base = repo.resolve(proposals.MAIN) if writing else None
+        if writing and base is None:
+            raise RuntimeError(f"space {space.name} has no main branch")
+        for group in _groups(writing, budget):
+            proposal = proposals.new_id(repo)
+            files = {}
+            trailers = ""
+            for position, path, data, digest, envelope in group:
+                files[path] = data
+                files[_envelope_path(path)] = (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()
+                trailers += f"Knowr-Input: sha256:{digest}\n"
+                results[position] = {"status": "stored", "receipt": {"schema": "knowr.receipt/0", "input": path, "proposal": proposal, "status": "pending"}}
+            message = f"knowr: add {_count(len(group))}\n\nKnowr-Proposal: {proposal}\n{trailers}"
+            repo.commit_files(proposals.PENDING_PREFIX.removeprefix("refs/heads/") + proposal, base, files, message, received.isoformat())
+            created.append(proposal)
+        pending = sum(1 for item in proposals.open_proposals(repo) if item.status == "pending")
+    for position, original in repeats.items():
+        result = results[original]
+        results[position] = {"status": "duplicate", "receipt": result["receipt"]} if result and "receipt" in result else result
+    for result in results:
+        if result and "receipt" in result:
+            result["receipt"]["pending"] = pending
+    counts = {status: sum(1 for result in results if result and result["status"] == status) for status in ("stored", "duplicate", "rejected")}
+    log.info(
+        "tell_batch: space %s, %d stored in proposals %s, %d duplicates, %d rejected",
+        space.name, counts["stored"], ", ".join(created) or "none", counts["duplicate"], counts["rejected"],
+    )  # fmt: skip
+    return {"schema": "knowr.batch/0", "proposals": created, "results": results, "pending": pending}
+
+
+def _groups(writing: list[tuple], budget: int) -> list[list[tuple]]:
+    """Splits inputs, in order, into groups of at most `budget` tokens; an input larger than that goes alone."""
+    groups: list[list[tuple]] = []
+    size = 0
+    for entry in writing:
+        tokens = math.ceil(len(entry[2]) / 4)
+        if groups and size + tokens <= budget:
+            groups[-1].append(entry)
+            size += tokens
+        else:
+            groups.append([entry])
+            size = tokens
+    return groups
+
+
+def _count(number: int) -> str:
+    return f"{number} input" if number == 1 else f"{number} inputs"
+
+
+def _rejection(error: InputRejected) -> dict:
+    problems = [{"rule": problem.rule, "line": problem.line, "field": problem.field} for problem in error.problems]
+    return {"status": "rejected", "reason": error.reason, "error": str(error), "problems": problems}
+
+
+def _check(text: str, media_type: str, note: str | None) -> bytes:
+    """Checks an input's media type, text, size, and note; returns its UTF-8 bytes."""
+    if media_type not in EXTENSIONS:
+        raise InputRejected("media-type", f"the media type must be one of {', '.join(EXTENSIONS)}")
+    data = _encode(text, "input")
+    if not text.strip():
+        raise InputRejected("empty", "the input is empty")
+    if len(data) > MAX_INPUT_BYTES:
+        raise InputRejected("too-large", f"the input is {len(data):,} bytes; the limit is {MAX_INPUT_BYTES:,}")
+    if note is not None:
+        _encode(note, "note")
+        if len(note) > MAX_NOTE:
+            raise InputRejected("too-large", f"the note is {len(note):,} characters; the limit is {MAX_NOTE:,}")
+    return data
+
+
+def _envelope(space: Space, digest: str, media_type: str, received: datetime, channel: str, client, token, note, origin) -> dict:
+    """The envelope stored beside an input; an origin that doesn't fit the schema rejects the input."""
+    try:
+        return check(
             {
                 "schema": "knowr.envelope/0",
                 "sha256": digest,
@@ -107,13 +249,10 @@ def tell(
             "envelope",
             "envelope",
         )
-        proposal = proposals.new_id(repo)
-        message = f"knowr: add input\n\nKnowr-Proposal: {proposal}\nKnowr-Input: sha256:{digest}\n"
-        files = {path: data, _envelope_path(path): (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()}
-        repo.commit_files(proposals.PENDING_PREFIX.removeprefix("refs/heads/") + proposal, base, files, message, received.isoformat())
-        pending = sum(1 for item in proposals.open_proposals(repo) if item.status == "pending")
-    log.info("tell: stored input sha256:%s in space %s as proposal %s", digest[:12], space.name, proposal)
-    return {"schema": "knowr.receipt/0", "input": path, "proposal": proposal, "status": "pending", "pending": pending}
+    except FileError as error:
+        if origin is None:
+            raise
+        raise InputRejected("origin", f"the origin doesn't fit the envelope schema ({error.message})") from None
 
 
 def slug(source: str) -> str:

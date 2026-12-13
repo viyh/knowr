@@ -253,7 +253,7 @@ Run these with the host script `./scripts/knowr`, or inside the container with `
 | `knowr mcp` | MCP over stdio, for local clients | M1 |
 | `knowr space list` | List spaces and their descriptions | M1 |
 | `knowr index --rebuild` | Rebuild the index from git | M1 |
-| `knowr schema NAME` | Print a JSON Schema: `envelope`, `operations`, or `receipt` | M1 |
+| `knowr schema NAME` | Print a JSON Schema: `envelope`, `operations`, `receipt`, or `vacuum` | M1 |
 | `knowr digest [--proposal ID]` | Print a worksheet, or submit operations with `--worksheet ID --ops FILE` | M2 |
 | `knowr review` | Accept or reject pending and held proposals | M2 |
 | `knowr lint` | Check for stale claims, missing sources, duplicates, and broken links | M3 |
@@ -302,7 +302,7 @@ flowchart LR
   claudemd -->|"read-only mount"| src
   rules -->|"read-only mount"| src
   mem -->|"read-only mount"| src
-  src -->|"tell, over the socket"| knowr("knowr")
+  src -->|"batches, over the socket"| knowr("knowr")
 
   classDef muted fill:#8b95a833,stroke:#8b95a866,color:#7b8598,stroke-dasharray:4 3
   class other muted
@@ -312,9 +312,10 @@ flowchart LR
 - **Narrow mounts.** `knowr-vacuum` mounts only the files and folders on the allowlist, each read-only. Everything else in `~/.claude` doesn't exist inside the container. The container also has no network.
 - **Nothing changes at the source.** Inputs are copies; removing knowr leaves your memories as they were.
 - **Only changes are sent.** Re-running sends new and changed files, compared by SHA-256. With `--watch`, it checks every minute and sends a file once it has been unchanged for five minutes, so a memory edited several times in one session arrives once.
+- **Secrets stay out.** A file that holds a secret is refused and named in the summary with the rule and line; the rest of its batch is stored.
 - **Held for review.** Vacuumed inputs are searchable at once, but claims made from them wait for a person while `vacuum_action` is `review`.
 
-Other folders, such as a notes directory, go in a `vacuum.yaml` sources file ([spec/11-vacuum.md](spec/11-vacuum.md)). Presets for agy and Codex come later.
+Other folders, such as a notes directory, go in a `vacuum.yaml` sources file, passed with `--sources`. To push to knowr on another machine, add `--remote https://... --token-file FILE` with a `write` token. Details are in [spec/11-vacuum.md](spec/11-vacuum.md). Presets for agy and Codex come later.
 
 ## Network access and tokens
 

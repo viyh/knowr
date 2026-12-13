@@ -1,4 +1,4 @@
-"""The knowr command line. Everything but serve, mcp, schema, and token generate goes through the service's socket."""
+"""The knowr command line. Everything but serve, mcp, schema, and token generate goes through the service's socket; the vacuum can also use HTTP with a token."""
 
 import argparse
 import json
@@ -11,7 +11,8 @@ from knowr.client import Client, ServiceError, Unreachable
 
 DEFAULT_SPACE = "me"
 SCOPES = ("read", "write")
-SCHEMAS = ("envelope", "operations", "receipt")
+SCHEMAS = ("envelope", "operations", "receipt", "vacuum")
+PRESETS = ("claude-code",)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -54,6 +55,19 @@ def build_parser() -> argparse.ArgumentParser:
     index = commands.add_parser("index", help="rebuild the index from git")
     index.add_argument("--rebuild", action="store_true", required=True, help="delete the index and build it again")
     index.add_argument("--space", help="only this space (default: every space)")
+
+    vacuum = commands.add_parser("vacuum", help="push new and changed memory files from mounted sources")
+    vacuum.add_argument("preset", nargs="?", choices=PRESETS, help="a known tool's files, mounted at ROOT/<preset>")
+    vacuum.add_argument("--sources", metavar="FILE", help="a sources file (vacuum.yaml), or - to read one from standard input")
+    vacuum.add_argument("--space", help=f"the space to push to (default: the sources file's, or {DEFAULT_SPACE})")
+    vacuum.add_argument("--host-path", help="with a preset, its folder on the host as origins show it (default: ~/.claude)")
+    vacuum.add_argument("--root", default="/sources", help="where sources are mounted (default: /sources)")
+    modes = vacuum.add_mutually_exclusive_group()
+    modes.add_argument("--dry-run", action="store_true", help="list what would be sent, and send nothing")
+    modes.add_argument("--watch", action="store_true", help="keep checking, and send each change once it settles")
+    modes.add_argument("--mounts", action="store_true", help="print what a sources file needs mounted, for knowr-vacuum")
+    vacuum.add_argument("--interval", help="with --watch, how often to check, such as 60s (default: 60s)")
+    vacuum.add_argument("--settle", help="with --watch, how long a file stays unchanged before it's sent (default: 5m)")
 
     schema = commands.add_parser("schema", help="print one of knowr's JSON Schemas")
     schema.add_argument("name", choices=SCHEMAS)
@@ -175,6 +189,52 @@ def cmd_index(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_vacuum(args: argparse.Namespace) -> int:
+    from knowr import vacuum
+    from knowr.client import from_env
+    from knowr.files import FileError
+
+    root = Path(args.root)
+    try:
+        if (args.preset is None) == (args.sources is None):
+            raise UsageError("give a preset or --sources")
+        if args.sources is not None:
+            if args.host_path is not None:
+                raise UsageError("--host-path goes with a preset; a sources file gives each source's path")
+            if args.sources == "-":
+                loaded = vacuum.parse_sources(sys.stdin.read(), root)
+            else:
+                loaded = vacuum.load_sources(Path(args.sources), root)
+            if args.mounts:
+                print(vacuum.mounts(loaded), end="")
+                return 0
+            sources, space, interval, settle = loaded.sources, args.space or loaded.space, loaded.interval, loaded.settle
+        else:
+            if args.mounts:
+                raise UsageError("--mounts goes with --sources")
+            sources = [vacuum.preset_source(args.preset, root / args.preset, args.host_path)]
+            space, interval, settle = args.space or DEFAULT_SPACE, None, None
+        if not args.watch and (args.interval is not None or args.settle is not None):
+            raise UsageError("--interval and --settle go with --watch")
+        interval = vacuum.duration(args.interval) if args.interval is not None else interval
+        settle = vacuum.duration(args.settle) if args.settle is not None else settle
+        interval = vacuum.DEFAULT_INTERVAL if interval is None else interval
+        settle = vacuum.DEFAULT_SETTLE if settle is None else settle
+        if interval <= 0:
+            raise UsageError("the interval must be more than 0")
+        missing = [str(source.root) for source in sources if not source.root.is_dir()]
+        if missing:
+            raise UsageError(f"nothing is mounted at {', '.join(missing)}")
+        client = from_env()
+    except OSError as error:
+        raise UsageError(f"can't read {error.filename}: {error.strerror}") from None
+    except (vacuum.VacuumError, FileError, ValueError) as error:
+        raise UsageError(str(error)) from None
+    if args.watch:
+        return vacuum.watch(client, space, sources, sys.stdout, interval=interval, settle=settle)
+    return vacuum.run(client, space, sources, sys.stdout, dry_run=args.dry_run)
+
+
 def cmd_schema(args: argparse.Namespace) -> int:
     from knowr.files import schema
 
@@ -182,4 +242,4 @@ def cmd_schema(args: argparse.Namespace) -> int:
     return 0
 
 
-COMMANDS = {"ask": cmd_ask, "tell": cmd_tell, "token": cmd_token, "space": cmd_space, "index": cmd_index, "schema": cmd_schema}
+COMMANDS = {"ask": cmd_ask, "tell": cmd_tell, "token": cmd_token, "space": cmd_space, "index": cmd_index, "vacuum": cmd_vacuum, "schema": cmd_schema}

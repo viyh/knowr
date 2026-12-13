@@ -40,9 +40,19 @@ SOCKET = "/run/knowr/knowr.sock"
 PORT = 8765
 MAX_BODY = 8 * 1024 * 1024
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
-SCHEMAS = ("envelope", "operations", "receipt")
+SCHEMAS = ("envelope", "operations", "receipt", "vacuum")
 LOCAL_CHANNELS = ("cli", "mcp", "vacuum")
 NETWORK_CHANNELS = ("http", "vacuum")
+MAX_BATCH = 500
+ORIGIN_FIELDS = {
+    "tool": (str,),
+    "source": (str,),
+    "path": (str,),
+    "project": (str,),
+    "memory": (dict,),
+    "modified_at": (str,),
+    "kind": (str,),
+}
 INSTRUCTIONS = (
     "knowr is the knowledge base for this space. Call ask before working on a topic, with synonyms and related "
     "terms in the query; call it with no query to see what the space covers. When you learn something durable "
@@ -105,6 +115,35 @@ class Service:
 
     def ask(self, space: Space, query: str | None, page: str | None, map: bool, budget: int | None) -> str:
         return ask(self.index(space), query, page=page, map=map, budget=budget)
+
+    def origins(self, space: Space, tool: str) -> dict[str, dict]:
+        """The latest input from each origin path of a tool, by origin path."""
+        with self.index(space).reading() as snapshot:
+            rows = snapshot.con.execute(
+                """
+                SELECT origin_path, sha256, path, status, received_at FROM raw_input
+                WHERE origin_tool = ? AND origin_path IS NOT NULL
+                QUALIFY row_number() OVER (PARTITION BY origin_path ORDER BY CAST(received_at AS TIMESTAMPTZ) DESC, path DESC) = 1
+                ORDER BY origin_path
+                """,
+                [tool],
+            ).fetchall()
+        return {row[0]: {"path": row[0], "sha256": row[1], "input": row[2], "status": row[3], "received_at": row[4]} for row in rows}
+
+    def batch(self, space: Space, items: list[intake.Item], client: str | None, token: str | None) -> dict:
+        """Stores a batch from the vacuum, pointing each changed file's origin at its previous input."""
+        latest: dict[tuple[str, str], str] = {}
+        for tool in sorted({item.origin["tool"] for item in items if item.origin}):
+            for path, row in self.origins(space, tool).items():
+                latest[(tool, path)] = row["input"]
+        items = [
+            intake.Item(item.text, item.media_type, item.note, {**item.origin, "previous": latest.get((item.origin["tool"], item.origin["path"]))})
+            if item.origin
+            else item
+            for item in items
+        ]
+        budget = space.config["tell"]["worksheet_budget"]
+        return intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, token=token)
 
     def refresh(self, space: Space) -> None:
         try:
@@ -202,6 +241,42 @@ async def tell_endpoint(request: Request) -> JSONResponse:
     return JSONResponse(receipt, background=BackgroundTask(service.refresh, space))
 
 
+async def batch_endpoint(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    body = _fields(await _body(request), {"inputs": (list,), "client": (str,)})
+    inputs = body.get("inputs")
+    if not inputs:
+        raise ApiError(400, "inputs must be a list of at least one input")
+    if len(inputs) > MAX_BATCH:
+        raise ApiError(400, f"a batch holds at most {MAX_BATCH} inputs")
+    items = []
+    for number, entry in enumerate(inputs, start=1):
+        where = f"input {number}: "
+        entry = _fields(entry, {"input": (str,), "media_type": (str,), "note": (str,), "origin": (dict,)}, where)
+        if entry.get("input") is None:
+            raise ApiError(400, f"{where}input is required")
+        origin = entry.get("origin")
+        if origin is not None:
+            _fields(origin, ORIGIN_FIELDS, f"{where}origin: ")
+            for key in ("tool", "source", "path"):
+                if not origin.get(key):
+                    raise ApiError(400, f"{where}origin: {key} is required")
+        items.append(intake.Item(entry["input"], entry.get("media_type") or "text/markdown", entry.get("note"), origin))
+    client = body.get("client") or (None if caller.local else request.headers.get("user-agent"))
+    space = service.space(request.path_params["space"], caller, write=True)
+    token = caller.token.name if caller.token else None
+    result = await run_in_threadpool(service.batch, space, items, client, token)
+    return JSONResponse(result, background=BackgroundTask(service.refresh, space))
+
+
+async def origins_endpoint(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    space = service.space(request.path_params["space"], caller)
+    tool = request.path_params["tool"]
+    origins = await run_in_threadpool(service.origins, space, tool)
+    return JSONResponse({"tool": tool, "origins": list(origins.values())})
+
+
 async def list_spaces(request: Request) -> JSONResponse:
     service, _ = _context(request)
     return JSONResponse({"spaces": await run_in_threadpool(service.spaces)})
@@ -271,21 +346,21 @@ def _no_constant(name: str) -> None:
     raise ValueError(name)
 
 
-def _fields(body: Any, allowed: dict[str, tuple[type, ...]]) -> dict:
+def _fields(body: Any, allowed: dict[str, tuple[type, ...]], where: str = "") -> dict:
     """Checks a JSON object's fields: none unknown, each null or of its type (a boolean isn't a number)."""
     if not isinstance(body, dict):
-        raise ApiError(400, "the request body must be a JSON object")
+        raise ApiError(400, f"{where}must be a JSON object" if where else "the request body must be a JSON object")
     for key, value in body.items():
         if key not in allowed:
-            raise ApiError(400, f"unknown field {key!r}")
+            raise ApiError(400, f"{where}unknown field {key!r}")
         types = allowed[key]
         if value is not None and (not isinstance(value, types) or (isinstance(value, bool) and bool not in types)):
-            raise ApiError(400, f"{key} must be {_type_name(types[0])}")
+            raise ApiError(400, f"{where}{key} must be {_type_name(types[0])}")
     return body
 
 
 def _type_name(kind: type) -> str:
-    return {str: "a string", bool: "true or false", int: "a whole number", list: "a list"}[kind]
+    return {str: "a string", bool: "true or false", int: "a whole number", list: "a list", dict: "a JSON object"}[kind]
 
 
 # Errors
@@ -434,6 +509,8 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
         Route("/v0/instructions", instructions),
         Route("/v0/s/{space}/ask", ask_endpoint, methods=["POST"]),
         Route("/v0/s/{space}/tell", tell_endpoint, methods=["POST"]),
+        Route("/v0/s/{space}/batch", batch_endpoint, methods=["POST"]),
+        Route("/v0/s/{space}/origins/{tool}", origins_endpoint),
     ]
     if local:
         routes += [

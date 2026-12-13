@@ -1,16 +1,24 @@
 #!/bin/sh
 # Starts the knowr vacuum in a container that sees only the files it may
-# read, each mounted read-only, and that has no network.
+# read, each mounted read-only. Locally it has no network and reaches knowr
+# through the socket; with --remote it reaches knowr over HTTPS with a token.
 set -eu
 
 usage() {
     cat >&2 <<'EOF'
-Usage: knowr-vacuum claude-code [--path DIR] [--dry-run | --watch] [--print]
+Usage: knowr-vacuum claude-code [--path DIR] [options]
+       knowr-vacuum --sources FILE [options]
 
-  --path DIR   the Claude Code folder (default: ~/.claude)
-  --dry-run    list what would be read, and store nothing
-  --watch      keep running in a detached container that restarts with Docker
-  --print      print the docker command without running it
+  --path DIR          the Claude Code folder (default: ~/.claude)
+  --sources FILE      a sources file (vacuum.yaml) that lists several sources
+  --space NAME        the space to push to (default: the sources file's, or me)
+  --dry-run           list what would be sent, and send nothing
+  --watch             keep running in a detached container that restarts with Docker
+  --interval TIME     with --watch, how often to check, such as 60s or 5m
+  --settle TIME       with --watch, how long a file stays unchanged before it's sent
+  --remote URL        push to a knowr service over HTTPS, not the local container
+  --token-file FILE   with --remote, a file that holds a write token
+  --print             print the docker command without running it
 
 KNOWR_CONTAINER names the knowr container (default: knowr), and
 KNOWR_IMAGE the image (default: knowr:0).
@@ -64,16 +72,90 @@ show() {
     printf '%s\n' "$line"
 }
 
+# A duration such as 90, 90s, 5m, or 1h, more than zero.
+duration() {
+    printf '%s' "$2" | grep -Eq '^[0-9]+(\.[0-9]+)?[smh]?$' || die "$1 needs a time such as 60s, 5m, or 1h"
+    printf '%s' "$2" | grep -Eq '^0+(\.0+)?[smh]?$' && [ "$1" = --interval ] && die "--interval must be more than 0"
+    return 0
+}
+
+# A folder's real path; fails if it isn't a folder.
+real_folder() {
+    [ -d "$1" ] || return 1
+    (CDPATH='' cd -- "$1" && pwd -P)
+}
+
+# A host path as origins show it: under the home folder, it starts with ~/.
+display() {
+    case $1 in
+        "$home") printf '~' ;;
+        "$home"/*) printf '~/%s' "${1#"$home"/}" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# Adds mounts for Claude Code's allowlist in folder $1 at $2: CLAUDE.md,
+# rules/, and each project's memory folder, never through a link.
+mount_claude_code() {
+    src=$1
+    dst=$2
+    found=0
+    if [ -L "$src/CLAUDE.md" ]; then
+        skip "$src/CLAUDE.md" "symbolic link"
+    elif [ -f "$src/CLAUDE.md" ]; then
+        mount_args="${mount_args}type=bind,src=$src/CLAUDE.md,dst=$dst/CLAUDE.md,readonly$nl"
+        found=$((found + 1))
+    fi
+    if [ -L "$src/rules" ]; then
+        skip "$src/rules" "symbolic link"
+    elif [ -d "$src/rules" ]; then
+        mount_args="${mount_args}type=bind,src=$src/rules,dst=$dst/rules,readonly$nl"
+        found=$((found + 1))
+    fi
+    if [ -L "$src/projects" ]; then
+        skip "$src/projects" "symbolic link"
+    elif [ -d "$src/projects" ]; then
+        for project in "$src"/projects/*; do
+            memory=$project/memory
+            [ -d "$memory" ] || continue
+            if [ -L "$project" ] || [ -L "$memory" ]; then
+                skip "$memory" "symbolic link"
+                continue
+            fi
+            mountable "$memory" || continue
+            mount_args="${mount_args}type=bind,src=$memory,dst=$dst/projects/${project##*/}/memory,readonly$nl"
+            found=$((found + 1))
+        done
+    fi
+    [ "$found" -gt 0 ] || die "found nothing to read in $src"
+}
+
 preset=
 root=
+sources=
+space=
 mode=
+interval=
+settle=
+remote=
+token_file=
 print_only=
 while [ $# -gt 0 ]; do
     case $1 in
-        claude-code) preset=$1 ;;
-        --path)
+        claude-code)
+            [ -z "$preset" ] || usage
+            preset=$1 ;;
+        --path | --sources | --space | --interval | --settle | --remote | --token-file)
             [ $# -ge 2 ] || usage
-            root=$2
+            case $1 in
+                --path) root=$2 ;;
+                --sources) sources=$2 ;;
+                --space) space=$2 ;;
+                --interval) duration "$1" "$2"; interval=$2 ;;
+                --settle) duration "$1" "$2"; settle=$2 ;;
+                --remote) remote=$2 ;;
+                --token-file) token_file=$2 ;;
+            esac
             shift ;;
         --dry-run | --watch)
             [ -z "$mode" ] || [ "$mode" = "$1" ] || die "--dry-run and --watch can't be combined"
@@ -84,15 +166,61 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-[ -n "$preset" ] || usage
+[ -n "$preset" ] || [ -n "$sources" ] || usage
+[ -z "$preset" ] || [ -z "$sources" ] || die "give claude-code or --sources, not both"
+[ -z "$root" ] || [ -n "$preset" ] || die "--path goes with claude-code; a sources file gives each source's path"
+[ -z "$interval$settle" ] || [ "$mode" = --watch ] || die "--interval and --settle go with --watch"
+[ -z "$remote" ] || [ -n "$token_file" ] || die "--remote needs --token-file"
+[ -z "$token_file" ] || [ -n "$remote" ] || die "--token-file goes with --remote"
+case $remote in
+    '' | https://*) ;;
+    *) die "--remote needs an https:// URL" ;;
+esac
 
 container=${KNOWR_CONTAINER:-knowr}
 image=${KNOWR_IMAGE:-knowr:0}
-root=${root:-${HOME:?}/.claude}
-[ -d "$root" ] || die "$root isn't a folder"
-root=$(CDPATH='' cd -- "$root" && pwd -P)
-mountable "$root" || exit 1
-dst=/sources/$preset
+home=$(real_folder "${HOME:?}") || die "$HOME isn't a folder"
+nl='
+'
+tab=$(printf '\t')
+mount_args=
+command_args=
+
+if [ -n "$preset" ]; then
+    root=${root:-$HOME/.claude}
+    real=$(real_folder "$root") || die "$root isn't a folder"
+    mountable "$real" || exit 1
+    mount_claude_code "$real" "/sources/$preset"
+    command_args="$preset"
+    shown=$(display "$real")
+    [ "$shown" = "~/.claude" ] || command_args="$command_args$nl--host-path$nl$shown"
+else
+    [ -f "$sources" ] || die "$sources isn't a file"
+    folder=$(real_folder "$(dirname -- "$sources")") || die "$sources isn't a file"
+    sources=$folder/$(basename -- "$sources")
+    mountable "$sources" || exit 1
+    # The image reads the sources file, since YAML is beyond sh.
+    listed=$(docker run --rm -i --network none --read-only --cap-drop ALL \
+        --security-opt no-new-privileges "$image" knowr vacuum --sources - --mounts <"$sources") ||
+        die "can't use $sources"
+    while IFS=$tab read -r name kind path; do
+        [ -n "$name" ] || continue
+        case $path in
+            "~/"*) path=$HOME/${path#"~/"} ;;
+        esac
+        real=$(real_folder "$path") || die "source $name: $path isn't a folder"
+        mountable "$real" || exit 1
+        if [ "$kind" = claude-code ]; then
+            mount_claude_code "$real" "/sources/$name"
+        else
+            mount_args="${mount_args}type=bind,src=$real,dst=/sources/$name,readonly$nl"
+        fi
+    done <<EOF
+$listed
+EOF
+    mount_args="${mount_args}type=bind,src=$sources,dst=/etc/knowr/vacuum.yaml,readonly$nl"
+    command_args="--sources$nl/etc/knowr/vacuum.yaml"
+fi
 
 set -- docker run
 if [ "$mode" = --watch ]; then
@@ -100,49 +228,53 @@ if [ "$mode" = --watch ]; then
 else
     set -- "$@" --rm
 fi
-set -- "$@" --network none --read-only --cap-drop ALL \
-    --security-opt no-new-privileges --volumes-from "$container:ro"
-
-mounts=0
-
-# CLAUDE.md, mounted as a single file.
-if [ -f "$root/CLAUDE.md" ]; then
-    set -- "$@" --mount "type=bind,src=$root/CLAUDE.md,dst=$dst/CLAUDE.md,readonly"
-    mounts=$((mounts + 1))
+set -- "$@" --read-only --cap-drop ALL --security-opt no-new-privileges
+if [ -n "$remote" ]; then
+    folder=$(real_folder "$(dirname -- "$token_file")") || die "$token_file isn't a file"
+    real=$folder/$(basename -- "$token_file")
+    [ -f "$real" ] || die "$token_file isn't a file"
+    mountable "$real" || exit 1
+    set -- "$@" -e "KNOWR_URL=$remote" -e KNOWR_TOKEN_FILE=/run/secrets/knowr-token \
+        --mount "type=bind,src=$real,dst=/run/secrets/knowr-token,readonly"
+else
+    # Only the folder that holds knowr's socket, read-only.
+    socket_mount=$(docker inspect --format \
+        '{{range .Mounts}}{{if eq .Destination "/run/knowr"}}{{.Type}}{{"\x1f"}}{{.Name}}{{"\x1f"}}{{.Source}}{{end}}{{end}}' \
+        "$container" 2>/dev/null) || die "can't find the container $container; is knowr running?"
+    IFS=$(printf '\037') read -r kind name source <<EOF || true
+$socket_mount
+EOF
+    case $kind in
+        volume) set -- "$@" --mount "type=volume,src=$name,dst=/run/knowr,readonly" ;;
+        bind)
+            mountable "$source" || exit 1
+            set -- "$@" --mount "type=bind,src=$source,dst=/run/knowr,readonly" ;;
+        *) die "the container $container has no volume at /run/knowr" ;;
+    esac
+    set -- "$@" --network none
 fi
+# The image's other volumes, empty and read-only, so Docker creates none for them.
+for path in /data /var/cache/knowr; do
+    set -- "$@" --mount "type=tmpfs,dst=$path,readonly"
+done
 
-# rules/, unless it's a link to somewhere else.
-if [ -L "$root/rules" ]; then
-    skip "$root/rules" "symbolic link"
-elif [ -d "$root/rules" ]; then
-    set -- "$@" --mount "type=bind,src=$root/rules,dst=$dst/rules,readonly"
-    mounts=$((mounts + 1))
-fi
-
-# Each project's memory folder, unless a link leads out of the tree.
-if [ -L "$root/projects" ]; then
-    skip "$root/projects" "symbolic link"
-elif [ -d "$root/projects" ]; then
-    for project in "$root"/projects/*; do
-        memory=$project/memory
-        [ -d "$memory" ] || continue
-        if [ -L "$project" ] || [ -L "$memory" ]; then
-            skip "$memory" "symbolic link"
-            continue
-        fi
-        mountable "$memory" || continue
-        name=${project##*/}
-        set -- "$@" --mount "type=bind,src=$memory,dst=$dst/projects/$name/memory,readonly"
-        mounts=$((mounts + 1))
-    done
-fi
-
-[ "$mounts" -gt 0 ] || die "found nothing to read in $root"
-
-set -- "$@" "$image" knowr vacuum "$preset"
-if [ -n "$mode" ]; then
-    set -- "$@" "$mode"
-fi
+# Each mount is a line of $mount_args, each argument a line of $command_args.
+old_ifs=$IFS
+IFS=$nl
+set -f
+for arg in $mount_args; do
+    set -- "$@" --mount "$arg"
+done
+set -- "$@" "$image" knowr vacuum
+for arg in $command_args; do
+    set -- "$@" "$arg"
+done
+set +f
+IFS=$old_ifs
+[ -z "$space" ] || set -- "$@" --space "$space"
+[ -z "$mode" ] || set -- "$@" "$mode"
+[ -z "$interval" ] || set -- "$@" --interval "$interval"
+[ -z "$settle" ] || set -- "$@" --settle "$settle"
 
 if [ -n "$print_only" ]; then
     show "$@"

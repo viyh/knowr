@@ -5,11 +5,12 @@ import json
 import logging
 import threading
 from datetime import datetime, timedelta, timezone
+from pathlib import PurePosixPath
 
 import pytest
 
 from knowr.files import FileError
-from knowr.intake import MAX_INPUT_BYTES, InputRejected, Problem, slug, tell
+from knowr.intake import MAX_INPUT_BYTES, InputRejected, Item, Problem, slug, tell, tell_batch
 from knowr.secrets import RulesError
 
 PACIFIC = timezone(timedelta(hours=-8))
@@ -250,3 +251,76 @@ def test_an_allowed_value_must_match_the_whole_finding(space):
 def test_an_input_at_the_size_limit_is_stored(space):
     receipt = tell(space, "word " * (MAX_INPUT_BYTES // 5), channel="mcp", now=NOW)
     assert receipt["status"] == "pending"
+
+
+# Batches
+
+
+def origin(path: str, **fields) -> dict:
+    return {"tool": "claude-code", "source": "auto-memory", "path": path, "previous": None, **fields}
+
+
+def test_a_batch_stores_its_inputs_in_one_proposal(space):
+    items = [Item(f"Memory {n}: the backup runs at {n} am.\n", origin=origin(f"~/.claude/projects/a/memory/m{n}.md")) for n in range(3)]
+    result = tell_batch(space, items, channel="vacuum", budget=6000, client="knowr vacuum", now=NOW)
+    (proposal,) = result["proposals"]
+    assert [item["status"] for item in result["results"]] == ["stored"] * 3
+    assert {item["receipt"]["proposal"] for item in result["results"]} == {proposal}
+    assert result["pending"] == 1 and all(item["receipt"]["pending"] == 1 for item in result["results"])
+    branch = f"knowr/p/{proposal}"
+    message = space.repo.run("log", "-1", "--format=%B", branch)
+    assert message.startswith("knowr: add 3 inputs\n\nKnowr-Proposal: " + proposal)
+    assert message.count("Knowr-Input: sha256:") == 3
+    for item, stored in zip(items, result["results"]):
+        path = stored["receipt"]["input"]
+        assert space.repo.show(branch, path) == item.text.encode()
+        envelope = json.loads(space.repo.show(branch, path.removesuffix(".md") + ".json"))
+        assert envelope["channel"] == "vacuum" and envelope["trust"] == "imported"
+        assert envelope["origin"] == item.origin
+        assert path.endswith(f"-{PurePosixPath(item.origin['path']).stem}-{hashlib.sha256(item.text.encode()).hexdigest()[:8]}.md")
+
+
+def test_a_batch_splits_at_the_budget_and_keeps_its_order(space):
+    texts = [f"{n} " + "word " * 40 + "\n" for n in range(5)]
+    result = tell_batch(space, [Item(text) for text in texts], channel="vacuum", budget=110, now=NOW)
+    proposals = [item["receipt"]["proposal"] for item in result["results"]]
+    assert proposals == [proposals[0], proposals[0], proposals[2], proposals[2], proposals[4]]
+    assert result["proposals"] == [proposals[0], proposals[2], proposals[4]]
+    large = tell_batch(space, [Item("big " * 200 + "\n"), Item("small one\n")], channel="vacuum", budget=110, now=NOW)
+    assert len(large["proposals"]) == 2
+
+
+def test_a_rejected_input_leaves_the_rest_of_the_batch(space, fake):
+    token = fake("betterleaks.github-pat")
+    items = [Item("A plain memory.\n"), Item(f"line one\nkey {token}\n"), Item(""), Item("Another memory.\n", origin={"tool": "claude-code"})]
+    result = tell_batch(space, items, channel="vacuum", budget=6000, now=NOW)
+    statuses = [item["status"] for item in result["results"]]
+    assert statuses == ["stored", "rejected", "rejected", "rejected"]
+    secret, empty, bad_origin = result["results"][1:]
+    assert secret["reason"] == "secret" and secret["problems"] == [{"rule": "betterleaks.github-pat", "line": 2, "field": "input"}]
+    assert token not in json.dumps(result)
+    assert empty["reason"] == "empty"
+    assert bad_origin["reason"] == "origin" and "envelope schema" in bad_origin["error"]
+    assert len(result["proposals"]) == 1
+    assert token.encode() not in space.repo.run("log", "--all", "-p").encode()
+
+
+def test_duplicates_in_a_batch_and_from_before_are_stored_once(space):
+    earlier = tell(space, "Already told.\n", channel="cli", now=NOW)
+    items = [Item("New text.\n"), Item("Already told.\n"), Item("New text.\n")]
+    result = tell_batch(space, items, channel="vacuum", budget=6000, now=NOW)
+    first, before, again = result["results"]
+    assert first["status"] == "stored"
+    assert before == {"status": "duplicate", "receipt": earlier | {"pending": 2}}
+    assert again == {"status": "duplicate", "receipt": first["receipt"]}
+    nothing = tell_batch(space, [Item("New text.\n")], channel="vacuum", budget=6000, now=NOW)
+    assert nothing["proposals"] == [] and nothing["results"][0]["status"] == "duplicate"
+    assert len(branches(space)) == 3
+
+
+def test_a_stored_duplicate_is_not_scanned_again(space, monkeypatch):
+    tell(space, "Already told.\n", channel="cli", now=NOW)
+    scanned = []
+    monkeypatch.setattr("knowr.intake._scan", lambda space, text, note: scanned.append(text))
+    tell_batch(space, [Item("Already told.\n"), Item("Fresh.\n")], channel="vacuum", budget=6000, now=NOW)
+    assert scanned == ["Fresh.\n"]

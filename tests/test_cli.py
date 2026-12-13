@@ -38,11 +38,12 @@ def test_mcp_without_the_adapter(monkeypatch, capsys):
 
 
 def test_cli_constants_match_the_core():
-    from knowr import instance, service, tokens
+    from knowr import instance, service, tokens, vacuum
 
     assert cli.DEFAULT_SPACE == instance.DEFAULT_SPACE
     assert cli.SCOPES == tokens.SCOPES
     assert cli.SCHEMAS == service.SCHEMAS
+    assert cli.PRESETS == vacuum.PRESETS
 
 
 def test_token_generate_needs_no_service(monkeypatch, tmp_path, capsys):

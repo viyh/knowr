@@ -12,9 +12,11 @@ Port 8765 in the container, published only on request and only on loopback ([02-
 
 - `POST /v0/s/{space}/ask`: `query`, `page`, `map`, and `budget`, each optional; returns `{"text": ...}` ([10-ask.md](10-ask.md)).
 - `POST /v0/s/{space}/tell`: `input`, and optionally `note`, `media_type`, `channel`, and `client`; returns a receipt ([07-tell-digest.md](07-tell-digest.md)). On the socket, `channel` is `cli` (the default), `mcp`, or `vacuum`. On the port, it's `http` (the default) or `vacuum`, `client` defaults to the `User-Agent`, and the envelope records the token's name.
+- `POST /v0/s/{space}/batch`: for the vacuum. `inputs`, a list of up to 500 objects with `input` and optionally `media_type`, `note`, and `origin`, and optionally `client`. The channel is `vacuum`. Each input is checked on its own: a refused one is reported with its reason and problems, and the rest are stored, in proposals split at `worksheet_budget`. The service fills in each origin's `previous`. Returns the proposals and one result per input (`stored` or `duplicate` with a receipt, or `rejected`).
+- `GET /v0/s/{space}/origins/{tool}`: the latest input from each origin path a tool has sent (path, SHA-256, input, status, and time received), so the vacuum can skip unchanged files and report deleted ones.
 - `POST /v0/s/{space}/digest` (M2)
 - `GET /v0/instructions`: the MCP server instructions, with a summary line for each space the caller can read.
-- `GET /v0/schema/{envelope|operations|receipt}`; `worksheet` and `instructions` come with `digest`.
+- `GET /v0/schema/{envelope|operations|receipt|vacuum}`; `worksheet` and `instructions` come with `digest`.
 - `GET /v0/health`: returns only status and version.
 
 Request bodies are JSON objects sent as `application/json`, at most 8 MiB; unknown fields are refused. Errors are `{"error": ...}` with the HTTP status: 400 for a bad request, 401 without a valid token, 403 for a refused Host or Origin or a `read` token that tries to write, 404 for a space the token can't use (the same answer as for one that doesn't exist), 413, 415, and 422 for a refused input, which also gives the reason and each problem's rule and line.
@@ -45,7 +47,7 @@ The CLI runs inside the container. On the host, the repo's `scripts/knowr` calls
 - `knowr tell [FILE|-] [--space S] [--note TEXT]`: prints a receipt.
 - `knowr digest [--space S] [--proposal ID]`: prints a worksheet. `knowr digest --worksheet ID --ops FILE` submits operations.
 - `knowr review [--space S]`
-- `knowr vacuum <preset> | --sources FILE [--dry-run | --watch]`
+- `knowr vacuum <preset> | --sources FILE [--space S] [--dry-run | --watch [--interval T] [--settle T]]`: runs in the vacuum's container, reading sources mounted under `/sources` ([11-vacuum.md](11-vacuum.md)). `--sources - --mounts` reads a sources file on standard input and prints what to mount, for `knowr-vacuum`.
 - `knowr token create|list|revoke|generate`: all but `generate` go through the service.
 - `knowr space list` (`create` in M5)
 - `knowr lint [--space S] [--worksheet]`
