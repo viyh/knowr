@@ -60,8 +60,8 @@ This is the text agents get with every worksheet, and the main thing the eval se
 
 Checks run in this order, and a submission must pass all of them:
 
-1. **Schema:** valid against `src/knowr/schemas/operations.schema.json`, and `worksheet` matches the worksheet being answered.
-2. **Limits:** at most `max_operations` operations; claim text at most 500 characters and on one line; summary at most 120 characters; reasons and notes at most 300 characters; at most 8 keywords per page, each at most 40 characters and on one line.
+1. **Schema:** valid against `src/knowr/schemas/operations.schema.json`, and `worksheet` matches the worksheet being answered. Each operation is checked against its own definition, so errors name the field. A submission that fails here gets only these errors, since the rest can't be read.
+2. **Limits:** at most `max_operations` operations; claim text at most 500 characters, on one line, and without footnote markup; summary, titles, and section names at most 120 characters and on one line, and section names without `>`; reasons and notes at most 300 characters, and reasons on one line; at most 8 keywords per page, each at most 40 characters and on one line. Required text can't be empty.
 3. **References:**
    - Claim IDs exist and are current at the worksheet's base commit.
    - Page paths are relative, end in `.md`, contain no `..`, and are outside `raw/` and `.knowr/`.
@@ -70,13 +70,16 @@ Checks run in this order, and a submission must pass all of them:
    - Section paths aren't ambiguous.
    - Source inputs exist in the worksheet, and their line ranges are within the input.
    - Dates are valid `YYYY-MM-DD`.
-4. **Grounding:** every token in a claim's text that can be checked must appear in the cited lines, ignoring case and surrounding punctuation. A token can be checked if it contains a digit, has `.`, `-`, `_`, `/`, `:`, or `@` inside it, is in backticks, or is at least two characters and all capitals. The worksheet's `today` date and the day before always count as present, since inputs say "today" and "yesterday". This catches invented names, numbers, versions, and paths; it doesn't catch wrong wording.
-5. **Secrets:** the summary, claim text, titles, keywords, reasons, and notes are scanned like inputs ([06-inputs.md](06-inputs.md)).
+4. **Grounding:** every token in a claim's text that can be checked must appear in the cited lines, ignoring case and surrounding punctuation. It must appear as a whole token, not inside a longer one (`mlkem768` isn't in `mlkem768x25519`). A token can be checked if it contains a digit, has `.`, `-`, `_`, `/`, `:`, or `@` inside it, is in backticks, or is at least two characters and all capitals. The worksheet's `today` date and the day before always count as present, since inputs say "today" and "yesterday". This catches invented names, numbers, versions, and paths; it doesn't catch wrong wording.
+5. **Secrets:** the summary, claim text, titles, keywords, reasons, and notes are scanned like inputs ([06-inputs.md](06-inputs.md)). Errors name the rule, never the value, and grounding doesn't list the tokens of a field that has a secret.
 6. **Consistency:**
    - A claim isn't both superseded and retracted.
    - `supersede_claim` and `retract_claim` have a reason.
+   - Once a claim is superseded or retracted, no later operation in the submission refers to it.
+   - `add_claim`, `add_source`, `supersede_claim`, and `retract_claim` cite at least one source.
    - `flag_conflict` names at least one existing claim, or carries text and sources.
-7. **Duplicates:** an `add_claim` whose normalized text (case, whitespace, and final period ignored) equals an existing claim fails with a hint to use `add_source`.
+7. **Duplicates:** an `add_claim` whose normalized text (case, whitespace, and final period ignored) equals an existing claim fails with a hint to use `add_source`. Two `add_claim`s with the same text in one submission fail too.
+8. **A dry run:** when everything above passes, the operations are applied to the pages in memory, which catches what only applying can find, such as a section that a new page names twice.
 
 Errors come back as a list of `{index, field, message}` so the agent can fix them and resubmit.
 
