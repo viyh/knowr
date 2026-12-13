@@ -12,13 +12,13 @@ All checks are deterministic. Each finding has a code, a page or claim, and a me
 | `source-missing` | A cited raw file isn't on main |
 | `source-range` | A cited line range is outside the file |
 | `grounding` | A claim (often after a direct edit) has checkable tokens missing from its sources |
-| `stale` | No new source for longer than `stale_after` since the claim was recorded |
+| `stale` | No new source for longer than `stale_after` (the page's, else the policy's) since the claim was recorded |
 | `duplicate` | Identical normalized claim text on different pages |
 | `broken-link` | A relative Markdown link to a missing file |
 | `origin-deleted` | A source file the vacuum sent is gone |
-| `pending-old` | A pending or held proposal older than 14 days |
+| `pending-old` | A pending or held proposal whose oldest input arrived more than 14 days ago |
 
-`knowr lint --worksheet` turns the findings that need judgment (`stale`, `duplicate`, `grounding`) into a worksheet that an agent can work through with `digest`.
+Later, `knowr lint --worksheet` will turn the findings that need judgment (`stale`, `duplicate`, `grounding`) into a worksheet that an agent can work through with `digest`.
 
 ## Index (DuckDB, rebuildable)
 

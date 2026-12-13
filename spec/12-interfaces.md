@@ -4,7 +4,7 @@
 
 `/run/knowr/knowr.sock` carries every request, administration included. The CLI, stdio MCP (`knowr mcp`), and the vacuum use it. It needs no token, because access to it is local administration ([03-security.md](03-security.md)). The socket has mode 0600, in a folder with mode 0700. knowr replaces a stale socket when it starts, but refuses to start if another knowr is still serving on it.
 
-Only the socket serves administration, under `/v0/admin/`: listing spaces (`GET spaces`), rebuilding a space's index (`POST s/{space}/rebuild`), tokens (`GET tokens`, `POST tokens`, `DELETE tokens/{name}`), and review: open proposals by when their input arrived (`GET s/{space}/proposals`), one proposal's inputs, digest message, and page diff (`GET s/{space}/proposals/{id}`), and `POST s/{space}/proposals/{id}/accept`, `reject`, or `redo`, with `by` (the reviewer), `reason` (for reject), and `head` (the commit the reviewer saw; a proposal that has changed since is refused). `redo` drops a held proposal's page commit, so it's pending again. The port has none of these routes.
+Only the socket serves administration, under `/v0/admin/`: listing spaces (`GET spaces`), rebuilding a space's index (`POST s/{space}/rebuild`), lint findings (`GET s/{space}/lint`), tokens (`GET tokens`, `POST tokens`, `DELETE tokens/{name}`), and review: open proposals by when their input arrived (`GET s/{space}/proposals`), one proposal's inputs, digest message, and page diff (`GET s/{space}/proposals/{id}`), and `POST s/{space}/proposals/{id}/accept`, `reject`, or `redo`, with `by` (the reviewer), `reason` (for reject), and `head` (the commit the reviewer saw; a proposal that has changed since is refused). `redo` drops a held proposal's page commit, so it's pending again. The port has none of these routes.
 
 ## HTTP
 
@@ -51,7 +51,7 @@ The CLI runs inside the container. On the host, the repo's `scripts/knowr` calls
 - `knowr hook claude-code [--space S] [--budget N] [--start-budget N] [--min-terms N]`: reads a Claude Code hook's event on standard input and prints context for it, or nothing ([Hooks](#hooks)).
 - `knowr token create|list|revoke|generate`: all but `generate` go through the service.
 - `knowr space list` (`create` in M5)
-- `knowr lint [--space S] [--worksheet]`
+- `knowr lint [--space S]`: prints each finding as `path:line: code: message`, then the count; exits 1 when there are findings
 - `knowr index --rebuild [--space S]`: every space, unless one is named.
 - `knowr schema NAME`: a JSON Schema, or `instructions` for the interpretation guide.
 - `knowr sql`: opens the index read-only. Deferred past M1 (decided 2026-12-12): DuckDB lets only one process open the index, so it will run through the service.

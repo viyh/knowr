@@ -1,0 +1,125 @@
+"""knowr lint: each check, on a fixture space with problems committed to main."""
+
+from datetime import date
+
+import pytest
+
+from knowr import proposals
+from knowr.index import Index
+from knowr.lint import lint
+
+DAY = date(2026, 12, 12)
+SSH_NOTES = "raw/2026/11/2026-11-02-ssh-notes-fd667309.md"
+
+
+@pytest.fixture
+def space(fixture_space):
+    return fixture_space("basic")
+
+
+def commit(space, files):
+    """Commits files (None removes one) on main, as a direct edit would."""
+    repo = space.repo
+    main = repo.resolve(proposals.MAIN)
+    new = repo.make_commit(main, files, "edit\n", "2026-12-12T09:00:00-08:00")
+    repo.update_ref(proposals.MAIN, new, main)
+    repo.run("reset", "--hard", "-q")
+
+
+def findings(space, today=DAY):
+    index = Index(space)
+    try:
+        return [(item.code, item.path, item.line, item.message) for item in lint(space, index, today)]
+    finally:
+        index.close()
+
+
+def page(body, kind="knowledge", title="Odd"):
+    return f"---\nkind: {kind}\ntitle: {title}\n---\n# {title}\n\n{body}".encode()
+
+
+def test_a_clean_space_has_no_findings(space):
+    assert findings(space) == []
+
+
+def test_page_syntax_encoding_and_links(space):
+    body = "See [SSH](ssh.md#keys), [hosts](../pages/hosts.md), [nowhere](../pages/missing.md#top), [web](https://example.com), and ![pic](gone.png).\n\n## Notes\n\n- A note with no definition.[^kzz0000]\n"
+    commit(space, {"pages/odd.md": page(body) + b"\xff\n", "pages/bad-front.md": b"---\nkind: [\n---\n# Bad\n"})
+    found = findings(space)
+    assert ("encoding", "pages/odd.md", None, "not valid UTF-8; unreadable bytes are replaced") in found
+    assert ("broken-link", "pages/odd.md", 7, "links to ../pages/missing.md#top, which isn't in the space") in found
+    assert ("claim-syntax", "pages/odd.md", 11, "claim kzz0000 has no footnote definition") in found
+    assert [item[0] for item in found if item[1] == "pages/bad-front.md"] == ["frontmatter"]
+    assert not any(item[0] == "broken-link" and ("ssh.md" in item[3] or "hosts.md" in item[3] or "example.com" in item[3] or "gone.png" in item[3]) for item in found)
+
+
+def test_sources_that_are_missing_out_of_range_or_not_grounded(space):
+    ssh = (space.root / "pages/ssh.md").read_text()
+    ssh = ssh.replace("ECDSA P-384 key", "ECDSA P-521 key")
+    ssh = ssh.replace(f"[^kp2r8tc]: {SSH_NOTES}#L3", f"[^kp2r8tc]: {SSH_NOTES}#L3-9")
+    ssh = ssh.replace(f"[^k5h2w8e]: {SSH_NOTES}#L4", "[^k5h2w8e]: raw/2026/11/gone.md#L1")
+    dated = f"## Since\n\n- Since 2026-11-01 the build box negotiates curve25519-sha256.[^kx8n3rb]\n\n[^kx8n3rb]: {SSH_NOTES}#L3\n"
+    commit(space, {"pages/ssh.md": ssh.encode(), "pages/dated.md": page(dated)})
+    assert findings(space) == [
+        ("grounding", "pages/ssh.md", 11, "claim k3m8q2d has words its sources don't: P-521"),
+        ("source-range", "pages/ssh.md", 15, f"claim kp2r8tc cites {SSH_NOTES}#L3-9, but the file has 5 lines"),
+        ("source-missing", "pages/ssh.md", 16, "claim k5h2w8e cites raw/2026/11/gone.md, which isn't on main"),
+    ]
+
+
+def test_stale_claims_follow_the_page_then_the_policy(space):
+    stale = [item for item in findings(space, date(2027, 1, 5)) if item[0] == "stale"]
+    assert stale and all(item[1].startswith("pages/status/") for item in stale)
+    assert "(30d on this page)" in stale[0][3]
+    later = {item[1] for item in findings(space, date(2027, 12, 1)) if item[0] == "stale"}
+    assert "pages/ssh.md" in later
+    text = (space.root / "pages/ssh.md").read_text().replace("title: SSH\n", "title: SSH\nstale_after: 5y\n")
+    commit(space, {"pages/ssh.md": text.encode()})
+    assert "pages/ssh.md" not in {item[1] for item in findings(space, date(2027, 12, 1)) if item[0] == "stale"}
+
+
+def test_duplicates_across_pages(space):
+    body = (
+        "## Same\n\n- the build box uses curve25519-sha256 for key exchange[^kx7m2qa]\n- Twice on one page.[^kx9p4sc]\n- Twice on one page.[^kx9p4sd]\n\n"
+        f"[^kx7m2qa]: {SSH_NOTES}#L3\n[^kx9p4sc]: {SSH_NOTES}#L3\n[^kx9p4sd]: {SSH_NOTES}#L3\n"
+    )
+    commit(space, {"pages/copy.md": page(body)})
+    assert [item for item in findings(space) if item[0] == "duplicate"] == [
+        ("duplicate", "pages/ssh.md", 15, "claim kp2r8tc says the same as kx7m2qa on pages/copy.md")
+    ]
+
+
+def test_open_proposals_older_than_two_weeks(space):
+    from datetime import datetime
+
+    from knowr.intake import tell
+
+    receipt = tell(space, "The printer is on the second floor.\n", channel="mcp", now=datetime.fromisoformat("2026-11-20T10:00:00-08:00"))
+    assert findings(space, date(2026, 12, 4)) == []
+    assert findings(space, date(2026, 12, 5)) == [
+        ("pending-old", f"proposal {receipt['proposal']}", None, "open for 15 days, since 2026-11-20; review it or reject it")
+    ]
+    from knowr import review
+
+    review.accept(space, receipt["proposal"], "Pat")
+    assert findings(space, date(2026, 12, 5)) == []
+
+
+def test_claims_from_a_memory_the_vacuum_reports_deleted(space):
+    import hashlib
+    import json
+
+    old = "raw/2026/11/2026-11-26-atlas-deploy-5497a2a3"
+    envelope = json.loads((space.root / f"{old}.json").read_text())
+    text = "Deleted: ~/.claude/projects/-Users-sam-Code-atlas/memory/atlas-deploy.md\n"
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    envelope.update(sha256=digest, received_at="2026-12-10T10:00:00-08:00")
+    envelope["origin"].update(deleted=True, previous=f"{old}.md", modified_at=None)
+    new = f"raw/2026/12/2026-12-10-atlas-deploy-{digest[:8]}"
+    commit(space, {f"{new}.md": text.encode(), f"{new}.json": json.dumps(envelope).encode()})
+    found = [item for item in findings(space) if item[0] == "origin-deleted"]
+    source = "~/.claude/projects/-Users-sam-Code-atlas/memory/atlas-deploy.md"
+    assert [item[3] for item in found] == [
+        f"claim kj4b8sw cites {old}.md, and its source {source} was deleted",
+        f"claim kh7n3pz cites {old}.md, and its source {source} was deleted",
+    ]

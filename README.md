@@ -126,7 +126,7 @@ flowchart LR
 - **One container, one process, one data folder.** No database server, no queue, and no microservices.
 - **Two ways in.** The Unix socket needs no token, because anything that can run `docker exec` already administers the instance. The HTTP port is off by default; when you publish it, every request needs a token.
 - **Git is the source of truth.** Each space is a git repo of Markdown pages and raw inputs. The DuckDB index is a cache: delete it, and knowr rebuilds it from git.
-- **No model inside.** Search is full-text (BM25). Interpreting inputs is done by the calling agent, guided by a worksheet, and knowr validates and applies what the agent proposes.
+- **No model inside.** Search is full-text (BM25). Interpreting inputs is done by the calling agent, or by a model backend you name, guided by a worksheet, and knowr validates and applies what it proposes.
 
 ### What happens to an input
 
@@ -267,7 +267,7 @@ Run these with the host script `./scripts/knowr`, or inside the container with `
 | `knowr digest --model NAME [--proposal ID \| --all]` | Digest pending proposals with a model backend from `models.yaml` | M2 |
 | `knowr model list` | List the model backends in `models.yaml` | M2 |
 | `knowr review [--as NAME]` | Accept, reject, or send back pending and held proposals, in an interactive terminal | M2 |
-| `knowr lint` | Check for stale claims, missing sources, duplicates, and broken links | M3 |
+| `knowr lint` | Check for stale claims, missing or ungrounded sources, duplicates, broken links, and old proposals | M3 |
 
 Commands that work on a space take `--space S`; the default is `me`. The full list is in [spec/12-interfaces.md](spec/12-interfaces.md).
 

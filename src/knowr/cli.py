@@ -96,6 +96,9 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
     review.add_argument("--as", dest="reviewer", help="the name to record as the reviewer (default: $KNOWR_REVIEWER, or owner)")
 
+    lint = commands.add_parser("lint", help="check a space for stale claims, missing sources, duplicates, broken links, and old proposals")
+    lint.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+
     schema = commands.add_parser("schema", help="print one of knowr's JSON Schemas")
     schema.add_argument("name", choices=SCHEMAS, help="a JSON Schema, or instructions for the interpretation guide")
     return parser
@@ -482,6 +485,14 @@ def _render(shown: dict, number: int, total: int) -> str:
     return "\n".join(lines)
 
 
+def cmd_lint(args: argparse.Namespace) -> int:
+    found = Client().get("admin", "s", args.space, "lint")["findings"]
+    for item in found:
+        where = f"{item['path']}:{item['line']}" if item["line"] else item["path"]
+        print(f"{where}: {item['code']}: {item['message']}")
+    print(f"{len(found)} finding{'' if len(found) == 1 else 's'}." if found else "No findings.")
+    return 1 if found else 0
+
 COMMANDS = {
     "ask": cmd_ask,
     "tell": cmd_tell,
@@ -494,4 +505,5 @@ COMMANDS = {
     "digest": cmd_digest,
     "review": cmd_review,
     "model": cmd_model,
+    "lint": cmd_lint,
 }
