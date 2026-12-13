@@ -30,6 +30,7 @@
             "memory": {"type": ["object", "null"]},
             "kind": {"type": ["string", "null"]},
             "modified_at": {"anyOf": [{"$ref": "#/$defs/timestamp"}, {"type": "null"}]},
+            "deleted": {"type": "boolean"},
             "previous": {"type": ["string", "null"], "pattern": "^raw/"}
           }
         }

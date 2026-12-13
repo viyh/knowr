@@ -52,6 +52,7 @@ ORIGIN_FIELDS = {
     "memory": (dict,),
     "modified_at": (str,),
     "kind": (str,),
+    "deleted": (bool,),
 }
 INSTRUCTIONS = (
     "knowr is the knowledge base for this space. Call ask before working on a topic, with synonyms and related "
@@ -117,18 +118,27 @@ class Service:
         return answer(self.index(space), query, page=page, map=map, budget=budget, min_terms=min_terms)
 
     def origins(self, space: Space, tool: str) -> dict[str, dict]:
-        """The latest input from each origin path of a tool, by origin path."""
+        """The latest input from each origin path of a tool, by origin path: the one no later input names as previous."""
         with self.index(space).reading() as snapshot:
             rows = snapshot.con.execute(
                 """
-                SELECT origin_path, sha256, path, status, received_at FROM raw_input
-                WHERE origin_tool = ? AND origin_path IS NOT NULL
-                QUALIFY row_number() OVER (PARTITION BY origin_path ORDER BY CAST(received_at AS TIMESTAMPTZ) DESC, path DESC) = 1
-                ORDER BY origin_path
+                SELECT r.origin_path, r.sha256, r.path, r.status, r.received_at, r.origin_source, r.origin_project, r.origin_deleted
+                FROM raw_input r LEFT JOIN (SELECT DISTINCT origin_previous FROM raw_input) n ON n.origin_previous = r.path
+                WHERE r.origin_tool = ? AND r.origin_path IS NOT NULL
+                QUALIFY row_number() OVER (
+                    PARTITION BY r.origin_path ORDER BY n.origin_previous IS NOT NULL, CAST(r.received_at AS TIMESTAMPTZ) DESC, r.path DESC
+                ) = 1
+                ORDER BY r.origin_path
                 """,
                 [tool],
             ).fetchall()
-        return {row[0]: {"path": row[0], "sha256": row[1], "input": row[2], "status": row[3], "received_at": row[4]} for row in rows}
+        return {
+            row[0]: {
+                "path": row[0], "sha256": row[1], "input": row[2], "status": row[3], "received_at": row[4],
+                "source": row[5], "project": row[6], "deleted": row[7],
+            }  # fmt: skip
+            for row in rows
+        }
 
     def batch(self, space: Space, items: list[intake.Item], client: str | None, token: str | None) -> dict:
         """Stores a batch from the vacuum, pointing each changed file's origin at its previous input."""

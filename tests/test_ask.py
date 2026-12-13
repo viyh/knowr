@@ -318,8 +318,8 @@ def test_an_empty_space(space):
     assert summary(index) == "me: Personal knowledge: facts, decisions, preferences, procedures, and status."
 
 
-def memory_origin(path: str, previous: str | None = None) -> dict:
-    return {"tool": "claude-code", "source": "auto-memory", "path": path, "previous": previous}
+def memory_origin(path: str, previous: str | None = None, **fields) -> dict:
+    return {"tool": "claude-code", "source": "auto-memory", "path": path, "previous": previous, **fields}
 
 
 HOSTS = "---\nname: hosts\ndescription: Build hosts\n---\n\nThe build box is an arm64 machine.\n"
@@ -375,6 +375,33 @@ def test_the_map_lists_only_the_latest_version_and_clips_long_lines(space):
     (line,) = [line for line in listed.split("\n") if line.startswith(f"- {plain} ")]
     quoted = line.split(": ", 1)[1]
     assert len(quoted) == 122 and quoted.endswith('..."')
+
+
+def test_a_deletion_record_hides_the_file_and_itself(space):
+    index = Index(space)
+    kept = intake.tell(space, "The guest network is called Larkspur.\n", channel="cli", now=NOW)["input"]
+    hosts = intake.tell(space, HOSTS, channel="vacuum", origin=memory_origin(HOSTS_PATH), now=NOW)["input"]
+    gone = f"No longer at its source: {HOSTS_PATH}\n"
+    deleted = memory_origin(HOSTS_PATH, hosts, deleted=True)
+    record = intake.tell(space, gone, channel="vacuum", media_type="text/plain", origin=deleted, now=NOW)["input"]
+    listed = body(ask(index))
+    assert listed.split("\n\n")[0].endswith("0 pages, 0 claims, 1 unreviewed input")
+    assert kept in listed and hosts not in listed and record not in listed
+    assert body(ask(index, "arm64 build box")) == "No matches."
+    assert body(ask(index, "longer source")) == "No matches."
+    assert "arm64" in ask(index, page=hosts) and "No longer at its source" in ask(index, page=record)
+
+
+def test_the_map_counts_unlisted_inputs_by_project(space):
+    index = Index(space)
+    for number in range(6):
+        origin = memory_origin(f"~/.claude/projects/-Users-me-delta/memory/n{number}.md", project="-Users-me-delta")
+        intake.tell(space, f"Delta note number {number}.\n", channel="vacuum", origin=origin, now=NOW)
+    origin = memory_origin("~/.claude/projects/-Users-me-kappa/memory/p.md", project="-Users-me-kappa")
+    intake.tell(space, "A note about kappa.\n", channel="vacuum", origin=origin, now=NOW)
+    head = body(ask(index)).split("\n\n")[0]
+    expected = f"{head}\n\n## Unreviewed inputs\nMore: 7 more unreviewed inputs, from -Users-me-delta (6), -Users-me-kappa (1)"
+    assert body(ask(index, budget=tokens(expected))) == expected
 
 
 def test_a_keyword_match_counts_double(space):

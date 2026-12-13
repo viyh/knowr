@@ -217,14 +217,64 @@ def test_a_second_run_sends_only_changes_and_reports_deletions(service, tree, ca
     assert vacuum_cli(tree) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "vacuum: 7 files in claude-code: 2 new, 1 changed, 4 unchanged"
-    assert "Deleted since it was sent: ~/.claude/projects/beta/memory/ok.md" in lines
+    assert "Recorded as deleted: ~/.claude/projects/beta/memory/ok.md" in lines
     assert any(line.startswith("Rejected ~/.claude/projects/beta/memory/leak.md") for line in lines)
     second = [envelope for group in stored(service).values() for envelope in group if envelope["input"] not in {e["input"] for e in first.values()}]
-    changed = by_path(second)
+    changed = by_path(envelope for envelope in second if not envelope["origin"].get("deleted"))
     assert sorted(changed) == [f"~/.claude/projects/{ALPHA}/memory/hosts.md", "~/.claude/projects/beta/memory/new.md"]
     assert changed[f"~/.claude/projects/{ALPHA}/memory/hosts.md"]["origin"]["previous"] == first[f"~/.claude/projects/{ALPHA}/memory/hosts.md"]["input"]
     assert changed["~/.claude/projects/beta/memory/new.md"]["origin"]["previous"] is None
     assert changed[f"~/.claude/projects/{ALPHA}/memory/hosts.md"]["origin"]["memory"] is None
+
+
+OK = "~/.claude/projects/beta/memory/ok.md"
+
+
+def asked(query: str | None = None) -> str:
+    return Client().post("s", "me", "ask", body={"query": query} if query else {})["text"]
+
+
+def test_a_deleted_file_is_hidden_until_it_comes_back(service, tree, capsys):
+    vacuum_cli(tree)
+    first = by_path(envelope for group in stored(service).values() for envelope in group)[OK]
+    assert "8443" in asked("beta API port") and "8443" in asked()
+    (tree.root / "projects/beta/memory/ok.md").unlink()
+    capsys.readouterr()
+    assert vacuum_cli(tree, "--dry-run") == 0
+    assert capsys.readouterr().out.splitlines()[-1] == f"Would record as deleted: {OK}"
+    assert vacuum_cli(tree) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == f"Recorded as deleted: {OK}"
+    (record,) = [envelope for group in stored(service).values() for envelope in group if envelope["origin"].get("deleted")]
+    expected = {"tool": "claude-code", "source": "auto-memory", "path": OK, "project": "beta", "deleted": True, "previous": first["input"]}
+    assert {key: record["origin"].get(key) for key in expected} == expected
+    assert record["media_type"] == "text/plain"
+    assert "8443" not in asked("beta API port") and "8443" not in asked() and "No longer at its source" not in asked("source beta")
+    assert vacuum_cli(tree) == 0
+    third = capsys.readouterr().out.splitlines()
+    assert not any("deleted" in line for line in third), third
+    _write(tree.root / "projects/beta/memory/ok.md", "The beta API listens on port 8443 again.\n")
+    assert vacuum_cli(tree) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "vacuum: 7 files in claude-code: 2 new, 0 changed, 5 unchanged"
+    later = [envelope for group in stored(service).values() for envelope in group if envelope["origin"]["path"] == OK]
+    (back,) = [envelope for envelope in later if envelope["input"] not in (first["input"], record["input"])]
+    assert back["origin"]["previous"] == record["input"]
+    assert "8443 again" in asked("beta API port")
+    (tree.root / "projects/beta/memory/ok.md").unlink()
+    assert vacuum_cli(tree) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == f"Recorded as deleted: {OK}"
+    assert "8443" not in asked("beta API port")
+
+
+def test_a_deletion_record_names_the_last_version():
+    when = datetime(2026, 12, 13, 8, 54, 9).astimezone()
+    origin = {"tool": "claude-code", "source": "auto-memory", "path": OK, "project": "beta", "input": "raw/a.md", "status": "pending"}
+    record = vacuum.deletion(origin, when)
+    assert record == {
+        "input": f"No longer at its source: {OK}\nLast version: raw/a.md\nNoticed: {when.isoformat()}\n",
+        "media_type": "text/plain",
+        "origin": {"tool": "claude-code", "source": "auto-memory", "path": OK, "deleted": True, "project": "beta"},
+    }
+    assert vacuum.deletion(origin | {"input": "raw/b.md"}, when)["input"] != record["input"]
 
 
 def test_a_dry_run_sends_nothing(service, tree, capsys):
@@ -391,15 +441,49 @@ def test_watching_stops_when_a_file_mounted_alone_goes_stale(service, tree):
     assert out.lines[-1] == "CLAUDE.md was replaced or removed; stopping so Docker mounts it again"
 
 
-def test_watching_reports_deletions_and_skips_once(service, tree):
+def test_watching_records_a_deletion_once_it_settles_and_skips_once(service, tree):
+    shown = {}
+
     def steps(cycle, now):
         if cycle == 6:
             (tree.root / "projects/beta/memory/ok.md").unlink()
             (tree.root / "rules/style.md").write_bytes(b"\xff\xfe not text\n")
+        if cycle == 11:
+            shown["while settling"] = "8443" in asked("beta API port")
 
-    code, client, out = watch(service, tree, steps, cycles=9)
-    assert out.lines.count("Deleted since it was sent: ~/.claude/projects/beta/memory/ok.md") == 1
+    code, client, out = watch(service, tree, steps, cycles=20)
+    assert shown["while settling"]
+    assert out.lines.count(f"Recorded as deleted: {OK}") == 1
     assert out.lines.count("Skipped ~/.claude/rules/style.md: not UTF-8 text") == 1
+    assert client.sent[-1] == ["ok.md"] and "8443" not in asked("beta API port")
+
+
+def test_watching_leaves_a_file_that_comes_back_before_it_settles(service, tree):
+    ok = tree.root / "projects/beta/memory/ok.md"
+    text = ok.read_text()
+
+    def steps(cycle, now):
+        if cycle == 6:
+            ok.unlink()
+        if cycle == 9:
+            ok.write_text(text)
+
+    code, client, out = watch(service, tree, steps, cycles=16)
+    assert not any("deleted" in line for line in out.lines)
+    assert sum(batch.count("ok.md") for batch in client.sent) == 1
+
+
+def test_watching_records_what_was_deleted_while_it_was_stopped(service, tree, capsys):
+    vacuum_cli(tree)
+    (tree.root / "projects/beta/memory/ok.md").unlink()
+    client = Recorder()
+    client.fail = 1
+    code, client, out = watch(service, tree, lambda cycle, now: None, cycles=2, client=client)
+    assert [line for line in out.lines if "delet" in line] == [
+        "couldn't record 1 deletion, will try again: can't reach the knowr service at the test socket; is it running?",
+        f"Recorded as deleted: {OK}",
+    ]
+    assert client.sent == [["ok.md"]]
 
 
 # Reading

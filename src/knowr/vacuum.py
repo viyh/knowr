@@ -326,7 +326,8 @@ class Plan:
     changed: list[Found]
     unchanged: list[Found]
     skipped: list[Skipped]
-    deleted: list[str]
+    deleted: list[dict]
+    """The origins of files that knowr shows but the sources no longer have."""
 
     @property
     def to_send(self) -> list[Found]:
@@ -349,15 +350,43 @@ def plan(client: Client, space: str, sources: Iterable[Source]) -> Plan:
                 result.skipped.append(found)
                 continue
             latest = known[source.tool].get(candidate.display)
-            if latest is None:
+            if latest is None or latest.get("deleted"):
                 result.new.append(found)
             elif latest["sha256"] != found.sha256:
                 result.changed.append(found)
             else:
                 result.unchanged.append(found)
-        prefix = source.display + "/"
-        result.deleted += sorted(path for path in known[source.tool] if path.startswith(prefix) and path not in seen)
+        result.deleted += [row for path, row in sorted(shown(known, source).items()) if path not in seen]
     return result
+
+
+def shown(known: dict[str, dict[str, dict]], source: Source) -> dict[str, dict]:
+    """The origins under a source whose latest input isn't a deletion record, each with its tool."""
+    prefix = source.display + "/"
+    return {path: {**row, "tool": source.tool} for path, row in known[source.tool].items() if path.startswith(prefix) and not row.get("deleted")}
+
+
+def deletion(origin: dict, when: datetime) -> dict:
+    """A record that a file knowr shows is gone from its source; it names the file, so ask stops showing it."""
+    fields = {"tool": origin["tool"], "source": origin.get("source") or "unknown", "path": origin["path"], "deleted": True}
+    if origin.get("project"):
+        fields["project"] = origin["project"]
+    last = f"Last version: {origin['input']}\n" if origin.get("input") else ""
+    text = f"No longer at its source: {origin['path']}\n{last}Noticed: {when.astimezone().replace(microsecond=0).isoformat()}\n"
+    return {"input": text, "media_type": "text/plain", "origin": fields}
+
+
+def record_deletions(client: Client, space: str, origins: list[dict], when: datetime) -> list[str]:
+    """Sends a deletion record for each origin and returns the report lines."""
+    lines = []
+    for start in range(0, len(origins), BATCH_INPUTS):
+        chunk = [deletion(origin, when) for origin in origins[start : start + BATCH_INPUTS]]
+        answer = client.post("s", space, "batch", body={"inputs": chunk, "client": CLIENT})
+        for item, result in zip(chunk, answer["results"]):
+            path = item["origin"]["path"]
+            stored = result["status"] != "rejected"
+            lines.append(f"Recorded as deleted: {path}" if stored else f"Rejected the deletion record for {path}: {result['error']}")
+    return lines
 
 
 def known_origins(client: Client, space: str, sources: Iterable[Source]) -> dict[str, dict[str, dict]]:
@@ -430,8 +459,12 @@ def run(client: Client, space: str, sources: list[Source], out: IO[str], *, dry_
             print(line, file=out)
     for skipped in result.skipped:
         print(f"Skipped {skipped.candidate.display}: {skipped.reason}", file=out)
-    for path in result.deleted:
-        print(f"Deleted since it was sent: {path}", file=out)
+    if dry_run:
+        for origin in result.deleted:
+            print(f"Would record as deleted: {origin['path']}", file=out)
+    else:
+        for line in record_deletions(client, space, result.deleted, datetime.now()):
+            print(line, file=out)
     return 0
 
 
@@ -477,6 +510,9 @@ def watch(
 ) -> int:
     """Checks the sources every interval and sends each changed file once it has stayed unchanged for settle.
 
+    A file knowr shows that has been gone from its source for settle is recorded as deleted, at once for one
+    that was already gone at the start.
+
     Returns STALE_EXIT when a file mounted on its own was replaced or removed, so Docker restarts the
     container with the new file mounted.
     """
@@ -484,6 +520,8 @@ def watch(
     singles = [source.root / name for source in sources for name in SINGLE_FILES.get(source.preset or "", ()) if _is_file(source.root / name)]
     tracked: dict[str, Tracked] = {}
     reported: dict[str, str] = {}
+    stored = {path: origin for source in sources for path, origin in shown(known, source).items()}
+    missing: dict[str, float] = {}
     _log(out, f"watching {', '.join(source.name for source in sources)} every {interval:g}s, sending changes after {settle:g}s")
     cycle = 0
     while cycles is None or cycle < cycles:
@@ -513,25 +551,39 @@ def watch(
                     reported.pop(key, None)
                     if entry is None:
                         latest = known[source.tool].get(key)
-                        entry = tracked[key] = Tracked(found.signature, found.sha256, found.modified, latest["sha256"] if latest else None)
+                        sent = latest["sha256"] if latest and not latest.get("deleted") else None
+                        entry = tracked[key] = Tracked(found.signature, found.sha256, found.modified, sent)
                     elif found.sha256 != entry.sha256:
                         entry.signature, entry.sha256, entry.stable_since = found.signature, found.sha256, now
                     else:
                         entry.signature = found.signature
                 if entry.sha256 != entry.sent and now - entry.stable_since >= settle:
                     ready.append(candidate)
-        for key in sorted(set(tracked) - present):
-            _log(out, f"Deleted since it was sent: {key}" if tracked[key].sent else f"Gone before it was sent: {key}")
+        for key in sorted(set(tracked) - present - set(stored)):
+            _log(out, f"Gone before it was sent: {key}")
             del tracked[key]
+        gone = []
+        for key in sorted(stored):
+            if key in present:
+                missing.pop(key, None)
+            elif now - missing.setdefault(key, now if cycle else now - settle) >= settle:
+                gone.append(key)
         if ready:
-            _send_ready(client, space, ready, tracked, now, out)
+            _send_ready(client, space, ready, tracked, stored, now, out)
+        if gone:
+            _record_gone(client, space, [stored[key] for key in gone], stored, missing, now, out)
+            for key in gone:
+                if key not in stored:
+                    tracked.pop(key, None)
         cycle += 1
         if cycles is None or cycle < cycles:
             sleep(interval)
     return 0
 
 
-def _send_ready(client: Client, space: str, ready: list[Candidate], tracked: dict[str, Tracked], now: float, out: IO[str]) -> None:
+def _send_ready(
+    client: Client, space: str, ready: list[Candidate], tracked: dict[str, Tracked], stored: dict[str, dict], now: float, out: IO[str]
+) -> None:
     found = []
     for candidate in ready:
         item = read(candidate)
@@ -545,14 +597,34 @@ def _send_ready(client: Client, space: str, ready: list[Candidate], tracked: dic
         for _, items in _by_batch(found):
             for batch in send(client, space, items):
                 sent.append(batch)
-                for item, _ in batch.results:
-                    tracked[item.candidate.display].sent = item.sha256
+                for item, result in batch.results:
+                    candidate = item.candidate
+                    tracked[candidate.display].sent = item.sha256
+                    if result["status"] != "rejected":
+                        raw = result.get("receipt", {}).get("input")
+                        origin = {"tool": candidate.source.tool, "path": candidate.display, "source": candidate.origin_source, "project": candidate.project}
+                        stored[candidate.display] = origin | {"input": raw}
     except (Unreachable, ServiceError) as error:
         if isinstance(error, ServiceError) and error.status < 500:
             raise
         unsent = len(found) - sum(len(batch.results) for batch in sent)
         _log(out, f"couldn't send {_count(unsent, 'file')}, will try again: {error}")
     for line in _report(sent):
+        _log(out, line)
+
+
+def _record_gone(client: Client, space: str, origins: list[dict], stored: dict[str, dict], missing: dict[str, float], now: float, out: IO[str]) -> None:
+    try:
+        lines = record_deletions(client, space, origins, datetime.fromtimestamp(now))
+    except (Unreachable, ServiceError) as error:
+        if isinstance(error, ServiceError) and error.status < 500:
+            raise
+        _log(out, f"couldn't record {_count(len(origins), 'deletion')}, will try again: {error}")
+        return
+    for origin in origins:
+        stored.pop(origin["path"], None)
+        missing.pop(origin["path"], None)
+    for line in lines:
         _log(out, line)
 
 

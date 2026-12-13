@@ -18,7 +18,9 @@ SUMMARY_LIMIT = 400
 KEYWORD_WEIGHT = 2.0
 INPUTS = "unreviewed inputs"
 # Inputs a newer input from the same origin replaces; ask shows only the newest.
-REPLACED = "SELECT origin_previous FROM raw_input WHERE origin_previous IS NOT NULL"
+HIDDEN = (
+    "SELECT origin_previous FROM raw_input WHERE origin_previous IS NOT NULL UNION ALL SELECT path FROM raw_input WHERE origin_deleted"
+)
 MAP_OFF = "The topic map is off for this space. Ask with a query, or fetch a page."
 
 
@@ -128,7 +130,7 @@ def _match(snapshot: Snapshot, query: str) -> Match:
         f"""
         SELECT id, kind, page, section, raw_path, line_from, text, score FROM (
             SELECT *, fts_main_doc.match_bm25(id, ?) AS score FROM doc
-        ) WHERE score IS NOT NULL AND (kind <> 'input' OR raw_path NOT IN ({REPLACED}))
+        ) WHERE score IS NOT NULL AND (kind <> 'input' OR raw_path NOT IN ({HIDDEN}))
         """,
         [query],
     ).fetchall()
@@ -242,7 +244,7 @@ def _keep_enough_terms(snapshot: Snapshot, match: Match, min_terms: int) -> None
 def _size(snapshot: Snapshot) -> int:
     """Pages plus unreviewed inputs: what the map lists."""
     (pages,) = snapshot.con.execute("SELECT count(*) FROM page").fetchone()
-    (inputs,) = snapshot.con.execute(f"SELECT count(*) FROM raw_input WHERE status IN ('pending', 'held') AND path NOT IN ({REPLACED})").fetchone()
+    (inputs,) = snapshot.con.execute(f"SELECT count(*) FROM raw_input WHERE status IN ('pending', 'held') AND path NOT IN ({HIDDEN})").fetchone()
     return pages + inputs
 
 
@@ -412,11 +414,11 @@ def _contents(snapshot: Snapshot, budget: int) -> str:
 
 
 def _unreviewed(con) -> list[tuple]:
-    """Unreviewed inputs that nothing replaces, newest first: path, label, and a summary line."""
+    """Unreviewed inputs that nothing hides, newest first: path, label, the project or folder or channel it came from, and a summary line."""
     rows = con.execute(
         f"""
-        SELECT path, channel, origin_tool, origin_source, origin_path, status, received_at FROM raw_input
-        WHERE status IN ('pending', 'held') AND path NOT IN ({REPLACED})
+        SELECT path, channel, origin_tool, origin_source, origin_path, origin_project, status, received_at FROM raw_input
+        WHERE status IN ('pending', 'held') AND path NOT IN ({HIDDEN})
         ORDER BY CAST(received_at AS TIMESTAMPTZ) DESC NULLS LAST, path DESC
         """
     ).fetchall()
@@ -425,9 +427,23 @@ def _unreviewed(con) -> list[tuple]:
     for raw_path, text in con.execute(query + " ORDER BY raw_path, line_from", [[row[0] for row in rows]]).fetchall():
         lines.setdefault(raw_path, []).append(text)
     return [
-        (path, _input_label(channel, tool, source, status, received), origin_path or tool or channel or "unknown", _first_line(lines.get(path, [])))
-        for path, channel, tool, source, origin_path, status, received in rows
+        (
+            path,
+            _input_label(channel, tool, source, status, received),
+            _group(origin_path, project, tool or channel),
+            _first_line(lines.get(path, [])),
+        )
+        for path, channel, tool, source, origin_path, project, status, received in rows
     ]
+
+
+def _group(origin_path: str | None, project: str | None, fallback: str | None) -> str:
+    """Where an input came from, for counting: its project, else its folder, else its tool or channel."""
+    if project:
+        return project
+    if origin_path and "/" in origin_path:
+        return str(PurePosixPath(origin_path).parent)
+    return origin_path or fallback or "unknown"
 
 
 def _first_line(lines: list[str]) -> str:
@@ -444,7 +460,7 @@ def _first_line(lines: list[str]) -> str:
 
 
 def _inputs_block(inputs: list[tuple], count: int) -> str:
-    """The first count inputs, one line each, and the rest counted by the folder or channel they came from."""
+    """The first count inputs, one line each, and the rest counted by where they came from."""
     lines = ["## Unreviewed inputs"]
     for path, label, _, first in inputs[:count]:
         if len(first) > INPUT_LINE_LIMIT:
@@ -453,8 +469,7 @@ def _inputs_block(inputs: list[tuple], count: int) -> str:
     rest = inputs[count:]
     if rest:
         sources: dict[str, int] = {}
-        for _, _, origin, _ in rest:
-            source = str(PurePosixPath(origin).parent) if "/" in origin else origin
+        for _, _, source, _ in rest:
             sources[source] = sources.get(source, 0) + 1
         ranked = sorted(sources.items(), key=lambda item: (-item[1], item[0]))
         named = ", ".join(f"{source} ({number})" for source, number in ranked[:MORE_SOURCES])
@@ -469,7 +484,7 @@ def _page_contents(snapshot: Snapshot, budget: int) -> str:
     paths = [row[0] for row in con.execute("SELECT path FROM page ORDER BY path").fetchall()]
     details = _page_details(con, paths)
     claims = sum(detail["claims"] for detail in details.values())
-    (unreviewed,) = con.execute(f"SELECT count(*) FROM raw_input WHERE status IN ('pending', 'held') AND path NOT IN ({REPLACED})").fetchone()
+    (unreviewed,) = con.execute(f"SELECT count(*) FROM raw_input WHERE status IN ('pending', 'held') AND path NOT IN ({HIDDEN})").fetchone()
     description = snapshot.config["description"].strip()
     head = [f"{snapshot.space}: {description}" if description else f"{snapshot.space}:"]
     counts = f"{_count(len(paths), 'page')}, {_count(claims, 'claim')}"

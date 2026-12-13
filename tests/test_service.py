@@ -411,6 +411,25 @@ def test_a_batch_stores_inputs_and_links_each_change_to_the_previous_input(serve
     assert served.local("GET", "/v0/s/me/origins/nothing").body == {"tool": "nothing", "origins": []}
 
 
+def latest_from(served, path: str) -> dict:
+    (row,) = [row for row in served.local("GET", "/v0/s/me/origins/claude-code").body["origins"] if row["path"] == path]
+    return row
+
+
+def test_the_latest_input_follows_previous_and_a_deletion_record_is_marked(served):
+    path = "~/.claude/projects/api/memory/zones.md"
+    inputs = []
+    versions = [("The zone file lives in /etc/bind.\n", {}), ("A newer note: zones live in /srv/dns.\n", {}), ("A deleted file.\n", {"deleted": True})]
+    for text, fields in versions:
+        answer = served.local("POST", "/v0/s/me/batch", {"inputs": [{"input": text, "origin": memory_origin(path, project="api", **fields)}]})
+        inputs.append(answer.body["results"][0]["receipt"]["input"])
+        assert latest_from(served, path)["input"] == inputs[-1]
+    expected = {"path": path, "input": inputs[-1], "status": "pending", "source": "auto-memory", "project": "api", "deleted": True}
+    assert latest_from(served, path) | {"received_at": None, "sha256": None} == expected | {"received_at": None, "sha256": None}
+    refused = served.local("POST", "/v0/s/me/batch", {"inputs": [{"input": "x\n", "origin": memory_origin(path, deleted="yes")}]})
+    assert refused.status == 400
+
+
 def unreviewed(served) -> int:
     found = re.search(r"(\d+) unreviewed inputs?\b", served.cli("ask").stdout)
     return int(found.group(1)) if found else 0
