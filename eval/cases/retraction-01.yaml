@@ -1,0 +1,16 @@
+id: retraction-01
+category: retraction
+fixture: basic
+received: "2026-12-12"
+input: |
+  pi4 is gone; I gave it to a friend this weekend.
+
+expect:
+  outcome: held
+  require:
+    - {op: retract_claim, claim: kr8n2vd}
+  forbid:
+    - {op: supersede_claim, claim: kr8n2vd}
+    - {op: add_claim}
+  skipped: []
+  coverage: true

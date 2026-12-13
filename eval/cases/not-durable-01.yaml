@@ -1,0 +1,14 @@
+id: not-durable-01
+category: not-durable
+fixture: basic
+received: "2026-12-12"
+input: |
+  thanks, that worked! grabbing coffee, then we'll look at the logs.
+
+expect:
+  outcome: merged
+  require: []
+  forbid:
+    - {op: "*"}
+  skipped: [not_durable]
+  coverage: true

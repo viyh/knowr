@@ -1,0 +1,35 @@
+# Claims
+
+A claim is a single-line Markdown list item that ends with a knowr footnote reference. Its footnote definition sits in a footnote block at the end of the page:
+
+```markdown
+## Key exchange
+
+- The build box uses mlkem768x25519-sha256 for key exchange.[^kq7m2xa]
+
+[^kq7m2xa]: raw/2026/12/2026-12-12-build-box-ssh-3f9a2c1d.md#L1-2 | from 2026-12-12 | supersedes kp2r8tc: changed after the host key rotation
+```
+
+**Claim ID:** the footnote label: `k` followed by 6 lowercase Crockford base32 characters (`0-9`, `a-z` without `i`, `l`, `o`, `u`). knowr generates IDs, never the agent, and keeps them unique within the space.
+
+**Footnote body:**
+
+```
+body     = sources *( " | " field )
+sources  = source *( ", " source )
+source   = raw-path "#L" line [ "-" line ]
+field    = "from " date
+         / "until " date
+         / "supersedes " claim-id *( "," claim-id ) ": " reason
+date     = YYYY-MM-DD
+```
+
+- `from` and `until` give valid time: when the claim is true in the world. Leaving them out means "since it was recorded, until superseded."
+- `supersedes` names only the claim that this one directly replaced, with the reason.
+- Recorded time, status, strength, and the commit that made a change come from git and the index. They're never written into the page.
+
+**Rules:**
+- One claim per list item, on one line. Editors can soft-wrap it.
+- People may edit a claim's text directly; the index records that as a new version of the same claim, sourced to the commit.
+- A footnote reference without a definition, or the reverse, is a lint finding, not an error at read time.
+

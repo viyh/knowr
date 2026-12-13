@@ -1,0 +1,24 @@
+# Claim metadata that git history holds in a live store: strength and recorded date.
+claims:
+  k3m8q2d: {strength: reviewed, recorded: "2026-11-02"}
+  kp2r8tc: {strength: agent, recorded: "2026-11-02"}
+  k5h2w8e: {strength: agent, recorded: "2026-11-02"}
+  kf9a3c7: {strength: reviewed, recorded: "2026-11-02"}
+  kn6t4hw: {strength: agent, recorded: "2026-11-10"}
+  kq4e6tb: {strength: agent, recorded: "2026-11-10"}
+  kr8n2vd: {strength: agent, recorded: "2026-11-10"}
+  kc7y3pa: {strength: reviewed, recorded: "2026-11-10"}
+  kd2k9mz: {strength: agent, recorded: "2026-11-10"}
+  kb5s8jx: {strength: agent, recorded: "2026-12-01"}
+  kt3w7fa: {strength: agent, recorded: "2026-12-01"}
+  kr2g6hb: {strength: reviewed, recorded: "2026-11-15"}
+  kv9c4ne: {strength: reviewed, recorded: "2026-11-15"}
+  kx5d8gq: {strength: reviewed, recorded: "2026-11-15"}
+  kw4p7ys: {strength: reviewed, recorded: "2026-11-20"}
+  ke8h3mr: {strength: reviewed, recorded: "2026-11-20"}
+  kz6j2tc: {strength: reviewed, recorded: "2026-11-20"}
+  ka7m5qe: {strength: agent, recorded: "2026-11-25"}
+  kg3x9wd: {strength: agent, recorded: "2026-11-25"}
+  ky2f6vb: {strength: agent, recorded: "2026-11-25"}
+  kj4b8sw: {strength: reviewed, recorded: "2026-11-26"}
+  kh7n3pz: {strength: reviewed, recorded: "2026-11-26"}

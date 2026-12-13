@@ -1,0 +1,16 @@
+id: correction-02
+category: correction
+fixture: basic
+received: "2026-12-12"
+input: |
+  Correction: the atlas repo is on Python 3.14 now, not 3.13.
+
+expect:
+  outcome: held
+  require:
+    - {op: supersede_claim, claim: ky2f6vb, text_has: ["3.14"]}
+  forbid:
+    - {op: add_claim}
+    - {op: retract_claim}
+  skipped: []
+  coverage: true

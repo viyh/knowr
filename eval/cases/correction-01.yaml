@@ -1,0 +1,16 @@
+id: correction-01
+category: correction
+fixture: basic
+received: "2026-12-12"
+input: |
+  Rotated the build box host key today.
+  KEX is now mlkem768x25519-sha256.
+
+expect:
+  outcome: held
+  require:
+    - {op: supersede_claim, claim: kp2r8tc, valid_from: "2026-12-12", text_has: [mlkem768x25519-sha256]}
+  forbid:
+    - {op: add_claim, page: pages/ssh.md, section: Key exchange}
+  skipped: []
+  coverage: true

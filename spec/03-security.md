@@ -1,0 +1,60 @@
+# Security
+
+knowr holds personal, private, and confidential context. Most instances will never change their defaults, so the defaults must be safe.
+
+## Data classes
+
+| Data | Where it lives | Control |
+|---|---|---|
+| Secrets (passwords, keys, tokens, recovery codes) | Nowhere | Intake rejects them. Lines the agent skips as `secret` are redacted. Operation text is scanned too ([06-inputs.md](06-inputs.md), [08-operations.md](08-operations.md)). |
+| Personal | The owner's space | Only tokens granted that space can read it. |
+| Group or confidential | That group's space (M5) | Only members' tokens can read it. |
+| Anything moving between spaces | | Only by sharing (below), reviewed by the target space's reviewers. |
+
+Spaces are the only access boundary; there are no per-page or per-claim permissions.
+
+## Authentication
+
+- **Local:** whoever can run `docker exec` (or `kubectl exec`) in the container administers the instance. Local clients (the CLI, stdio MCP, and the vacuum) talk over the Unix socket and need no secret. The socket's folder is open only to knowr's own user, so other containers that share the volume can't connect unless they run as that user. That's the same trust as owning the data directory, so it opens no new way in.
+- **Network:** every HTTP and MCP request carries `Authorization: Bearer <token>`. There's no anonymous mode and no setting that turns authentication off.
+- **No default credentials:** there's no admin password at all. Network tokens exist only after an administrator creates them, and each one is random.
+
+## Tokens
+
+- **Format:** `knowr_` followed by 52 base32 characters (32 random bytes from the operating system). The prefix lets secret scanners, knowr's own included, catch a leaked token.
+- **Creating:** `knowr token create <name> --space <space> --scope read|write` prints the token once, to the terminal that ran it. Tokens are never logged.
+- **Scopes:** `read` allows `ask`; `write` adds `tell` and `digest`. Administration (review, tokens, and spaces) is local only.
+- **Storage:** `/data/tokens.yaml` keeps each token's SHA-256 hash with its name, spaces, scope, and creation date, and knowr compares hashes in constant time. Tokens are 256-bit random values, so a slow password hash such as Argon2id isn't needed.
+- **Managing:** `knowr token list` shows names, scopes, and last use, never values. `knowr token revoke <name>` revokes one.
+- **Bootstrap without exec:** `knowr token generate`, run in any copy of the image, prints a new random token without registering it. Store it in a secret manager, mount it as a file, and set `KNOWR_BOOTSTRAP_TOKEN_FILE`. On start, knowr registers its hash as a `write` token for the default space.
+
+## Delivering tokens to clients
+
+Tokens never go in command lines, config files, or logs. Each client reads its token from a secret store:
+- **Claude Code over HTTP (M5):** a `headersHelper` command reads the token from the macOS Keychain and prints the `Authorization` header. It runs at every connection, and nothing is cached in Claude's config. Alternatively, `${KNOWR_TOKEN}` in `headers` expands from the environment.
+- **Containers:** `KNOWR_TOKEN_FILE` points at a Docker or Kubernetes secret.
+- **Scripts:** the macOS Keychain (`security find-generic-password -w`) or the platform's equivalent.
+
+Local clients need none of this.
+
+## Transport
+
+- knowr serves plain HTTP. Publish it on loopback only (`-p 127.0.0.1:8765:8765`); without the address, Docker publishes it on every interface, the LAN included.
+- Anything beyond loopback goes through a TLS 1.3 proxy using hybrid post-quantum key exchange (X25519MLKEM768).
+- knowr checks `Host` and `Origin` on every request and rejects browser origins and unexpected hosts. That blocks DNS rebinding before the token check runs.
+
+## Storage
+
+Encryption at rest is the storage layer's job: FileVault, LUKS, or an encrypted cloud volume. knowr doesn't encrypt inside the app (decided 2026-12-12). Doing so would make the store unreadable as Markdown, add key management, and complicate deciding what a group can read.
+
+## Sharing between spaces (M5)
+
+- A share is a `tell` into the target space with only the text the person chose. The source input never travels.
+- The target space's policy holds every share for its reviewers.
+- Before review, a deterministic check flags likely personal data: email addresses, phone numbers, IP addresses, home paths such as `/Users/<name>`, and hostnames ending in `.local`.
+
+## Limits
+
+- An agent holding tokens for two spaces can copy between them, and knowr can't prevent it. The boundary is which tokens each client gets, so keep work and personal context on separate instances.
+- Review through the local CLI is friction, not a boundary: anything with local access is an administrator. Team mode moves review to separate identities (M5).
+- Logs record token names, request types, and decisions, never token values or input text.

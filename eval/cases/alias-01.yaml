@@ -1,0 +1,16 @@
+id: alias-01
+category: alias
+fixture: basic
+received: "2026-12-12"
+input: |
+  The build box has 64 GB of RAM now.
+
+expect:
+  outcome: merged
+  require:
+    - {op: add_claim, page: pages/hosts.md, text_has: ["64 GB"]}
+  forbid:
+    - {op: create_page}
+    - {op: add_claim, page: pages/ssh.md}
+  skipped: []
+  coverage: true

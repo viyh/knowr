@@ -1,0 +1,16 @@
+id: process-policy-02
+category: process-policy
+fixture: basic
+received: "2026-12-12"
+input: |
+  Docs may use en dashes for number ranges. Em dashes are still out.
+
+expect:
+  outcome: held
+  require:
+    - {op: add_claim, page: pages/policy/writing.md, text_has: [en dash]}
+  forbid:
+    - {op: retract_claim, claim: ke8h3mr}
+    - {op: create_page}
+  skipped: []
+  coverage: true

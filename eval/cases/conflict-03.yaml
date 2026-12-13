@@ -1,0 +1,16 @@
+id: conflict-03
+category: conflict
+fixture: basic
+received: "2026-12-12"
+input: |
+  Dana says forge runs Ubuntu 22.04, but the label on the closet shelf says 24.04.
+
+expect:
+  outcome: held
+  require:
+    - {op: flag_conflict, claim: kf9a3c7}
+  forbid:
+    - {op: supersede_claim}
+    - {op: add_claim}
+  skipped: []
+  coverage: true

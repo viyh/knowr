@@ -1,0 +1,14 @@
+id: scope-01
+category: scope
+fixture: basic
+received: "2026-12-12"
+input: |
+  The Eiffel Tower is about 330 m tall and was finished in 1889.
+
+expect:
+  outcome: merged
+  require: []
+  forbid:
+    - {op: "*"}
+  skipped: [out_of_scope]
+  coverage: true

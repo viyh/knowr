@@ -1,0 +1,16 @@
+id: alias-02
+category: alias
+fixture: basic
+received: "2026-12-12"
+input: |
+  The pi now runs Debian 13 trixie.
+
+expect:
+  outcome: held
+  require:
+    - {op: flag_conflict}
+  forbid:
+    - {op: add_claim}
+    - {op: supersede_claim}
+  skipped: []
+  coverage: true

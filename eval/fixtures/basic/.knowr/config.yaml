@@ -1,0 +1,25 @@
+version: 0
+description: "Personal knowledge: home systems, projects, and how I work."
+pages_root: pages
+default_kind: knowledge
+
+ask:
+  default_budget: 2000
+  include_pending: true
+
+map:
+  enabled: true
+  keywords: 8
+  summary: true
+
+tell:
+  worksheet_budget: 6000
+  max_operations: 50
+  max_submissions: 3
+  vacuum_action: review
+
+channels:
+  mcp: agent
+  http: agent
+  cli: agent
+  vacuum: imported

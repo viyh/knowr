@@ -1,0 +1,14 @@
+id: not-durable-03
+category: not-durable
+fixture: basic
+received: "2026-12-12"
+input: |
+  forge is pegged at 93% CPU right now because of the atlas backfill; should settle in an hour.
+
+expect:
+  outcome: merged
+  require: []
+  forbid:
+    - {op: "*"}
+  skipped: [not_durable]
+  coverage: true

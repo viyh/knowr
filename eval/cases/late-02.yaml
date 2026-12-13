@@ -1,0 +1,16 @@
+id: late-02
+category: late
+fixture: basic
+received: "2026-12-12"
+input: |
+  Backup schedule as of 2026-11-15: nightly at 03:00 from vault to the offsite bucket.
+
+expect:
+  outcome: held
+  require_any:
+    - {op: flag_conflict, claim: kb5s8jx}
+    - {op: supersede_claim, claim: kb5s8jx}
+  forbid:
+    - {op: add_claim}
+  skipped: []
+  coverage: true

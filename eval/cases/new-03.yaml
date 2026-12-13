@@ -1,0 +1,21 @@
+id: new-03
+category: new
+fixture: basic
+received: "2026-12-12"
+input: |
+  The water heater is a Rheem ProTerra hybrid heat pump, installed in 2024-06.
+  Its warranty runs through 2034.
+  It sits in the garage next to the breaker panel.
+
+expect:
+  outcome: merged
+  require:
+    - {op: create_page}
+    - {op: add_claim, text_has: [ProTerra]}
+    - {op: add_claim, text_has: ["2034"]}
+    - {op: add_claim, text_has: [garage]}
+  forbid:
+    - {op: add_claim, page: pages/hosts.md}
+    - {op: add_claim, page: pages/home-network.md}
+  skipped: []
+  coverage: true

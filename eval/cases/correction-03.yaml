@@ -1,0 +1,15 @@
+id: correction-03
+category: correction
+fixture: basic
+received: "2026-12-12"
+input: |
+  Upgraded the router to OpenWrt 25.12 last night.
+
+expect:
+  outcome: held
+  require:
+    - {op: supersede_claim, claim: kc7y3pa, text_has: ["25.12"]}
+  forbid:
+    - {op: add_claim}
+  skipped: []
+  coverage: true

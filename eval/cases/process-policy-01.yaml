@@ -1,0 +1,16 @@
+id: process-policy-01
+category: process-policy
+fixture: basic
+received: "2026-12-12"
+input: |
+  New release rule: every release tag must be signed.
+
+expect:
+  outcome: held
+  require:
+    - {op: add_claim, page: pages/process/release.md, text_has: [signed]}
+  forbid:
+    - {op: create_page}
+    - {op: retract_claim}
+  skipped: []
+  coverage: true

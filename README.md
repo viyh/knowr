@@ -1,0 +1,292 @@
+# knowr
+
+knowr keeps the context your agents need (facts, decisions, preferences, procedures, and status) in one place that any agent can search and add to. It runs as one Docker container, stores everything as Markdown in git, and needs no model or API key.
+
+- **Push anything.** An agent or a person sends a sentence or a whole doc with `tell`. It's searchable at once.
+- **Ask in plain words.** `ask` returns a short briefing with sources, sized to a token budget. With no query, it returns a map of everything the space covers.
+- **Interpret later.** `digest` turns pending inputs into claims on pages, checking for conflicts and holding risky changes for review (M2).
+- **Keep what you have.** The vacuum copies in existing memories, such as Claude Code's, without touching the originals.
+
+> **Status: pre-release.** The design is done ([spec v0.2](spec/README.md)), and the first milestone, M1, is being built ([plan](plans/m1.md)). Until M1 is done, the commands below describe how knowr will work, not how it works today. See the [roadmap](#roadmap).
+
+**Contents:** [Quickstart](#quickstart) · [How it works](#how-it-works) · [Commands](#commands) · [Pulling in memories](#pulling-in-memories-the-vacuum) · [Network access](#network-access-and-tokens) · [Security](#security) · [Teams](#teams) · [Removing knowr](#removing-knowr) · [Roadmap](#roadmap) · [Repository](#repository)
+
+## Quickstart
+
+You need Docker (Docker Desktop, Colima, or Docker Engine) and a checkout of this repo.
+
+**1. Build the image.**
+
+```bash
+docker build -t knowr:0 .
+```
+
+**2. Start knowr.** Your knowledge lives in `~/knowr`, as Markdown in git. Nothing listens outside the container.
+
+```bash
+docker run -d --name knowr -v ~/knowr:/data knowr:0
+```
+
+**3. Connect Claude Code.** `--scope user` makes knowr available in every project. Any MCP client that starts stdio servers connects the same way.
+
+```bash
+claude mcp add --scope user knowr -- docker exec -i knowr knowr mcp
+```
+
+**4. Use it.** Claude Code now calls `ask` before working on a topic and `tell` when it learns something worth keeping. You can do the same from a shell with the `knowr` host script:
+
+```bash
+echo "The build box uses mlkem768x25519-sha256 for SSH key exchange." | ./scripts/knowr tell -
+./scripts/knowr ask "ssh key exchange"
+./scripts/knowr ask
+```
+
+The last command, with no query, prints a map of everything in the space.
+
+**5. Optional: bring in your Claude Code memories.** The vacuum mounts only the memory folders, read-only, and copies them in. A dry run lists what it would read and stores nothing:
+
+```bash
+./scripts/knowr-vacuum claude-code --dry-run
+./scripts/knowr-vacuum claude-code --watch
+```
+
+`--watch` keeps it running, so a memory an agent writes reaches knowr a few minutes later.
+
+That's all a single-user setup needs. For clients that can't run `docker exec`, see [Network access](#network-access-and-tokens).
+
+## How it works
+
+### The pieces
+
+```mermaid
+flowchart LR
+  subgraph clients["Clients"]
+    agent["Claude Code or<br/>any MCP client"]
+    cli["knowr CLI"]
+    vac["Vacuum container<br/>read-only mounts"]
+    net["Remote clients<br/>and scripts"]
+  end
+  subgraph box["knowr container"]
+    sock["Unix socket<br/>no token"]
+    port["Port 8765<br/>token required"]
+    api["One HTTP API:<br/>ask, tell, digest"]
+    intake["Intake:<br/>size, secrets, duplicates"]
+    index[("DuckDB index<br/>rebuilt from git")]
+  end
+  data[("/data: spaces as<br/>Markdown in git")]
+
+  agent -->|"stdio MCP<br/>via docker exec"| sock
+  cli -->|"docker exec"| sock
+  vac -->|"shared socket"| sock
+  net -->|"bearer token"| port
+  sock --> api
+  port --> api
+  api --> intake
+  intake --> data
+  data --> index
+  index --> api
+```
+
+- **One container, one process, one data folder.** No database server, no queue, and no microservices.
+- **Two ways in.** The Unix socket needs no token, because anything that can run `docker exec` already administers the instance. The HTTP port is off by default; when you publish it, every request needs a token.
+- **Git is the source of truth.** Each space is a git repo of Markdown pages and raw inputs. The DuckDB index is a cache: delete it, and knowr rebuilds it from git.
+- **No model inside.** Search is full-text (BM25). Interpreting inputs is done by the calling agent, guided by a worksheet, and knowr validates and applies what the agent proposes.
+
+### What happens to an input
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor A as Agent or person
+  participant K as knowr
+  participant G as Space (git)
+  A->>K: tell(text)
+  K->>K: size limit, secret scan, duplicate check
+  K->>G: raw file and envelope, on a new proposal branch
+  K-->>A: receipt, status pending
+  Note over K,G: Searchable at once, labeled unreviewed
+  A->>K: digest() (M2)
+  K-->>A: worksheet: the input, related pages and claims
+  A->>K: digest(worksheet, operations)
+  K->>K: validate, then apply policy
+  K->>G: one commit: merged, or held for review
+```
+
+1. **Push.** `tell` rejects anything that looks like a secret ([Kingfisher](https://github.com/mongodb/kingfisher)'s rules, run offline), then stores the input byte for byte under `raw/`, with a JSON envelope saying where it came from. The receipt comes back at once.
+2. **Search.** From then on, `ask` returns matching lines from the input under "Unreviewed inputs". This works with no model and no review, so knowr is useful from the first `tell`.
+3. **Interpret (M2).** Whenever it suits, any agent calls `digest` and gets a worksheet: the input with line numbers, plus related pages and claims. It fills in operations, such as `add_claim` or `supersede_claim`, and knowr validates them against the space as the agent saw it.
+4. **Policy and review.** Each space's policy decides what merges on its own and what waits for a person:
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> pending: tell or vacuum
+  pending --> merged: digest, and policy allows it
+  pending --> held: digest, and policy holds it
+  held --> merged: a person accepts
+  held --> rejected: a person rejects
+  pending --> rejected: a person rejects
+```
+
+Changes that contradict a reviewed claim or flag a conflict are always held, and so is vacuumed input by default. Review happens only in the CLI, in an interactive terminal, so an agent can't approve its own changes by accident.
+
+### Spaces, pages, and claims
+
+A space is a git repo you can read, edit, and back up like any other:
+
+```
+~/knowr/
+  tokens.yaml          hashed network tokens
+  spaces/
+    me/                the default space
+      .knowr/          config.yaml, policy.yaml, and optional secret rules
+      raw/2026/12/     every input, unchanged, with a JSON envelope
+      pages/ssh.md     Markdown pages, with optional frontmatter
+```
+
+Pages are plain Markdown, and knowr never edits the prose people write. It adds, replaces, and removes **claims**: single-line list items whose footnote cites a source.
+
+```markdown
+## Key exchange
+
+- The build box uses mlkem768x25519-sha256 for key exchange.[^kq7m2xa]
+
+[^kq7m2xa]: raw/2026/12/2026-12-12-build-box-ssh-3f9a2c1d.md#L1-2 | from 2026-12-12 | supersedes kp2r8tc: changed after the host key rotation
+```
+
+Each claim has a strength: `reviewed` (a person approved it), `agent`, or `imported` (from the vacuum). When a fact changes, the new claim supersedes the old one, and git keeps the history. You can also edit pages directly with any editor and commit; knowr picks the changes up.
+
+### Finding things: ask and the topic map
+
+`ask` ranks claims, page text, titles, headings, and keywords, groups the results by page, and stops at a token budget:
+
+```
+ask "build box key exchange" (budget 2000, used 310)
+
+## pages/ssh.md: SSH (knowledge)
+### Key exchange
+- The build box uses mlkem768x25519-sha256 for key exchange. [kq7m2xa, agent, from 2026-12-12]
+
+## Unreviewed inputs
+- raw/2026/12/2026-12-10-memory-ssh-key-pq-5b0e7f21.md (claude-code memory, pending), lines 3-4: "..."
+
+More: pages/hosts.md (2 matches)
+```
+
+An agent that knows nothing about a space can call `ask` with no query to get its **topic map**: its folders, pages, and sections, with claim counts, dates, and keywords. Keywords come from each page's frontmatter and from the words most particular to it, so a broad query such as "key algorithms cryptography signatures" lands on the right pages. The map is on by default; set `map.enabled: false` in a space's `.knowr/config.yaml` to turn it off.
+
+## Commands
+
+Run these with the host script `./scripts/knowr`, or inside the container with `docker exec -it knowr knowr`. MCP clients get `ask`, `tell`, and `digest` as tools.
+
+| Command | Does | From |
+|---|---|---|
+| `knowr ask [QUERY] [--map] [--page P] [--budget N]` | Search, fetch a page, or show the topic map | M1 |
+| `knowr tell [FILE\|-] [--note TEXT]` | Push an input and print its receipt | M1 |
+| `knowr token create\|list\|revoke\|generate` | Manage network tokens | M1 |
+| `knowr mcp` | MCP over stdio, for local clients | M1 |
+| `knowr index --rebuild` | Rebuild the index from git | M1 |
+| `knowr digest [--proposal ID]` | Print a worksheet, or submit operations with `--worksheet ID --ops FILE` | M2 |
+| `knowr review` | Accept or reject pending and held proposals | M2 |
+| `knowr schema NAME` | Print a JSON Schema or the interpretation guide | M2 |
+| `knowr lint` | Check for stale claims, missing sources, duplicates, and broken links | M3 |
+
+Every command takes `--space S`; the default is `me`. The full list is in [spec/12-interfaces.md](spec/12-interfaces.md).
+
+## Pulling in memories: the vacuum
+
+The vacuum copies existing memories and docs into a space. It runs in its own short-lived container, which sees only what it's allowed to read:
+
+```mermaid
+flowchart LR
+  subgraph home["~/.claude on your machine"]
+    claudemd["CLAUDE.md"]
+    rules["rules/"]
+    mem["projects/*/memory/"]
+    subgraph never["Never mounted"]
+      other["settings, credentials,<br/>transcripts, skills, plugins"]
+    end
+  end
+  subgraph vac["Vacuum container"]
+    src["/sources/claude-code<br/>read-only"]
+  end
+  claudemd -->|"read-only mount"| src
+  rules -->|"read-only mount"| src
+  mem -->|"read-only mount"| src
+  src -->|"tell, over the socket"| knowr["knowr"]
+```
+
+- **Narrow mounts.** `knowr-vacuum` mounts only the files and folders on the allowlist, each read-only. Everything else in `~/.claude` doesn't exist inside the container.
+- **Nothing changes at the source.** Inputs are copies; removing knowr leaves your memories as they were.
+- **Only changes are sent.** Re-running sends new and changed files, compared by SHA-256. With `--watch`, it checks every minute and sends a file once it has been unchanged for five minutes, so a memory edited several times in one session arrives once.
+- **Held for review.** Vacuumed inputs are searchable at once, but claims made from them wait for a person while `vacuum_action` is `review`.
+
+Other folders, such as a notes directory, go in a `vacuum.yaml` sources file ([spec/11-vacuum.md](spec/11-vacuum.md)). Presets for agy and Codex come later.
+
+## Network access and tokens
+
+Local clients need no secrets. For anything that can't run `docker exec`, publish the port on loopback and give each client its own token:
+
+```bash
+docker run -d --name knowr -p 127.0.0.1:8765:8765 -v ~/knowr:/data knowr:0
+docker exec -it knowr knowr token create claude-desktop --space me --scope write
+```
+
+```mermaid
+flowchart LR
+  admin["Anything that can<br/>run docker exec"] -->|"Unix socket, no token"| api["knowr API"]
+  local["Clients on<br/>this machine"] -->|"127.0.0.1:8765, token"| api
+  remote["Other machines"] -->|"TLS 1.3"| proxy["TLS proxy"]
+  proxy -->|"token"| api
+```
+
+- **Tokens** start with `knowr_`, are shown once, and are stored only as hashes. `read` tokens can `ask`; `write` tokens can also `tell` and `digest`. List and revoke them with `knowr token list` and `knowr token revoke NAME`.
+- **Keep tokens in a secret store,** such as the macOS Keychain or a Docker secret, never in command lines or config files.
+- **Always publish on `127.0.0.1`.** Without the address, Docker publishes the port on every interface, your network included. Anything beyond loopback goes through a TLS 1.3 proxy.
+- **Host and Origin checks** on every request block browser-based attacks such as DNS rebinding.
+
+## Security
+
+- **Nothing to lock down after install.** There's no default password, no anonymous network access, and no setting that turns authentication off.
+- **Secrets are refused at the door.** Intake rejects anything that looks like a password, key, or token before storing anything, and the error names the rule and line, never the value.
+- **Non-destructive.** Sources are mounted read-only and copied in, and knowr writes only to its own data folder.
+- **Quiet logs.** Logs record token names, request types, and decisions, never token values or input text.
+- **Encryption at rest** is the storage layer's job: FileVault, LUKS, or an encrypted volume.
+
+Details are in [spec/03-security.md](spec/03-security.md).
+
+## Teams
+
+The same image runs under Docker Compose or Kubernetes: `/data` on a persistent volume, the port behind your TLS ingress, and `knowr` commands through `kubectl exec`. A first token can come from a mounted secret, so no one has to exec in. Group spaces, sharing between spaces, and review by separate identities arrive in M5.
+
+## Removing knowr
+
+```bash
+claude mcp remove --scope user knowr
+docker rm -f knowr
+```
+
+Your spaces stay in `~/knowr`, as a git repo, until you delete the folder. Nothing outside it was ever changed.
+
+## Roadmap
+
+| Milestone | Adds | Status |
+|---|---|---|
+| M0 | The design: spec, eval set, and schemas | Done |
+| M1 | Store, `tell`, `ask` and the topic map, the socket, CLI, HTTP with tokens, MCP over stdio, the vacuum, and the image | In progress |
+| M2 | `digest`: worksheets, operations, validation, review, and `as_of` | Planned |
+| M3 | Policy and lint | Planned |
+| M4 | Model backends, so `digest` can run unattended | Planned |
+| M5 | Teams: group spaces, sharing, separate reviewers, and MCP over HTTP | Planned |
+
+## Repository
+
+| Path | Holds |
+|---|---|
+| [spec/](spec/README.md) | The design, one topic per file. Where the code and the spec differ, the spec wins. |
+| [plans/](plans/) | Milestone plans, starting with [M1](plans/m1.md) |
+| [schemas/](schemas/) | JSON Schemas for operations and other contracts |
+| [eval/](eval/) | Eval cases and fixtures |
+| [NOTES.md](NOTES.md) | The research and reasoning behind the design |
+
+The development setup arrives with M1 step 1: everything builds and runs in Docker, with nothing installed on the host.

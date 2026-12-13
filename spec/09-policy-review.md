@@ -1,0 +1,50 @@
+# Policy and review
+
+## Policy
+
+`.knowr/policy.yaml`:
+
+```yaml
+version: 0
+
+defaults:
+  action: review
+  stale_after: 180d
+
+rules:
+  - kind: status
+    action: auto
+    stale_after: 30d
+  - kind: knowledge
+    action: auto-if-additive
+    stale_after: 365d
+  - kind: [process, policy]
+    action: review
+    stale_after: 365d
+```
+
+- **Matching:** a rule can match on `kind` and on `path` (a glob such as `pages/work/**`). For each page a proposal touches, the last matching rule wins, as in CODEOWNERS. Across pages, the strictest action wins: `review` over `auto-if-additive` over `auto`.
+- **`auto`:** merge if validation passes.
+- **`auto-if-additive`:** merge only if every operation is `create_page`, `add_claim`, or `add_source`.
+- **`review`:** hold for a person.
+- **Always held, whatever the rules say:**
+  - any `flag_conflict`;
+  - any `supersede_claim` or `retract_claim` of a claim stronger than the input's trust (any agent input against a reviewed claim);
+  - a `supersede_claim` whose `valid_from` is earlier than the target claim's `valid_from`, or than its recorded date if it has none (an older fact arriving late);
+  - any `skipped` entry with reason `secret`;
+  - input from the vacuum, while `vacuum_action` is `review`.
+- **No operations:** a submission with no operations touches no pages, so it merges (recording the raw input on main) unless one of the always-held conditions applies.
+- **Strength:** a claim merged after a person approves it is `reviewed`. A claim merged automatically takes its input's trust (`agent` or `imported`). Direct edits don't change strength.
+
+## Review
+
+- `knowr review` lists pending and held proposals, oldest first, with:
+  - the input (redactions shown);
+  - the operations and the resulting diff;
+  - check results;
+  - why policy held it.
+- **Actions:** accept (merge), reject (with a reason; the branch moves to `knowr/rejected/<id>`), or skip. A pending proposal's worksheet can be printed, so a session can fill it in.
+- Review isn't offered over MCP or the network API. Only the CLI does it, and the CLI requires an interactive terminal.
+
+That's friction against an agent approving its own changes by accident, not a security boundary. An agent with a shell on the same machine could still run the CLI or edit git directly. The real boundary is a git host with branch protection and separate identities, which comes with team mode (M5).
+

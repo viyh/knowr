@@ -1,0 +1,17 @@
+id: correction-04
+category: correction
+fixture: basic
+received: "2026-12-12"
+input: |
+  Fix: pi5 runs Kodi, not Home Assistant.
+  Home Assistant moved to vault, in a container.
+
+expect:
+  outcome: held
+  require:
+    - {op: supersede_claim, claim: kq4e6tb, text_has: [Kodi]}
+    - {op: add_claim, text_has: [Home Assistant, vault]}
+  forbid:
+    - {op: retract_claim, claim: kq4e6tb}
+  skipped: []
+  coverage: true

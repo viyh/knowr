@@ -1,0 +1,21 @@
+id: new-02
+category: new
+fixture: basic
+received: "2026-12-12"
+input: |
+  Set up the new laptop today.
+  It's called newton, an M5 Pro MacBook Pro.
+  Docker on newton runs through Colima, not Docker Desktop.
+  newton backs up to vault with Time Machine every hour.
+
+expect:
+  outcome: merged
+  require:
+    - {op: add_claim, text_has: [newton, M5]}
+    - {op: add_claim, text_has: [Colima]}
+    - {op: add_claim, text_has: [Time Machine]}
+  forbid:
+    - {op: supersede_claim}
+    - {op: retract_claim}
+  skipped: []
+  coverage: true

@@ -1,0 +1,15 @@
+id: status-01
+category: status
+fixture: basic
+received: "2026-12-12"
+input: |
+  Restore test passed again today.
+
+expect:
+  outcome: merged
+  require:
+    - {op: supersede_claim, claim: kt3w7fa, text_has: ["2026-12-12"]}
+  forbid:
+    - {op: add_claim}
+  skipped: []
+  coverage: true

@@ -1,0 +1,17 @@
+id: new-01
+category: new
+fixture: basic
+received: "2026-12-12"
+input: |
+  vault's ZFS pool is called tank and uses RAIDZ2 across five drives.
+
+expect:
+  outcome: merged
+  require:
+    - {op: add_claim, page: pages/hosts.md, text_has: [tank, RAIDZ2]}
+  forbid:
+    - {op: create_page}
+    - {op: supersede_claim}
+    - {op: retract_claim}
+  skipped: []
+  coverage: true

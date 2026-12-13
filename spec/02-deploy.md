@@ -1,0 +1,66 @@
+# Deployment
+
+## One container
+
+```bash
+docker run -d --name knowr -v ~/knowr:/data knowr:0
+```
+
+- One image, one process, and one data directory.
+- No port is published by default. Local clients reach knowr through `docker exec` (below), so a fresh instance has nothing listening outside the container.
+- `/data` holds everything that can't be rebuilt:
+
+  ```
+  /data/
+    spaces/
+      me/            a git repo: pages, raw inputs, and .knowr/ config (04-store.md)
+    tokens.yaml      hashed network tokens (03-security.md)
+  ```
+
+- Bind-mounting a visible folder, as above, keeps the spaces as readable Markdown in git that outlives the container. A named volume (`-v knowr:/data`) works too.
+- The DuckDB index lives in `/var/cache/knowr` inside the container. It needs no volume: knowr rebuilds it from git on start when it's missing or stale. Large instances can mount a volume there to skip rebuilds.
+- The local socket is `/run/knowr/knowr.sock`. The image declares `/run/knowr` as a volume so the vacuum container can reach the socket. The folder belongs to knowr's non-root user with mode 0700, so only containers running as that user can connect.
+
+## First start
+
+- Creates `/data/spaces/me` with `git init`, default `config.yaml` and `policy.yaml`, and an empty `tokens.yaml`.
+- Creates no password and no token, and prints or logs nothing secret.
+
+## Local clients (no secrets)
+
+Anything that can run `docker exec` in the container administers the instance. That's the same trust as owning the data directory ([03-security.md](03-security.md)).
+
+- **MCP over stdio:** `claude mcp add knowr -- docker exec -i knowr knowr mcp`. Any MCP client that launches stdio servers works the same way.
+- **CLI:** a short host script, `knowr`, runs `docker exec -it knowr knowr "$@"`. It and `knowr-vacuum` are in the repo's `scripts/` folder.
+- **Vacuum:** `knowr-vacuum claude-code` starts it in a one-off container that mounts only the memory folders, read-only ([11-vacuum.md](11-vacuum.md)).
+
+## Network clients (opt in)
+
+Publish the port on loopback only, then create a token for each client:
+
+```bash
+docker run -d --name knowr -p 127.0.0.1:8765:8765 -v ~/knowr:/data knowr:0
+docker exec -it knowr knowr token create claude-desktop --space me --scope write
+```
+
+Every HTTP request needs a token. Anything beyond loopback goes through a TLS proxy ([03-security.md](03-security.md)).
+
+## Teams
+
+The same image runs under compose or Kubernetes:
+- `/data` goes on a persistent volume.
+- The HTTP port goes behind the cluster's TLS ingress.
+- `knowr` commands run with `kubectl exec`.
+- A first token can come from a mounted secret, so no one has to exec in ([03-security.md](03-security.md)).
+
+Group spaces and sharing arrive in M5.
+
+## Leaving
+
+1. Optional: copy the spaces out. If `/data` is a bind mount, they're already a folder. Otherwise use `docker cp knowr:/data/spaces ./knowr-spaces`.
+2. Remove knowr from each client, for example `claude mcp remove knowr`.
+3. `docker rm -f knowr`, then remove the folder or volume.
+
+Sources stay untouched throughout: memory files, docs, and CLAUDE.md. knowr never mounts them writable and never writes outside `/data`. Anything that exists only in knowr, such as inputs pushed by agents, goes with `/data` unless it's copied out first.
+
+**Guarantee test (M1):** the service and the vacuum run against read-only sources, and the sources' SHA-256 hashes are compared before and after.

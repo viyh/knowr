@@ -1,0 +1,15 @@
+id: new-04
+category: new
+fixture: empty
+received: "2026-12-12"
+input: |
+  My dotfiles live in ~/Code/dotfiles and are linked into place with GNU Stow.
+
+expect:
+  outcome: merged
+  require:
+    - {op: create_page}
+    - {op: add_claim, text_has: ["~/Code/dotfiles", Stow]}
+  forbid: []
+  skipped: []
+  coverage: true

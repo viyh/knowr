@@ -1,0 +1,16 @@
+version: 0
+
+defaults:
+  action: review
+  stale_after: "180d"
+
+rules:
+  - kind: status
+    action: auto
+    stale_after: "30d"
+  - kind: knowledge
+    action: auto-if-additive
+    stale_after: "365d"
+  - kind: [process, policy]
+    action: review
+    stale_after: "365d"

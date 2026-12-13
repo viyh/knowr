@@ -1,0 +1,15 @@
+id: retraction-02
+category: retraction
+fixture: basic
+received: "2026-12-12"
+input: |
+  atlas doesn't run on forge anymore; I removed its systemd timer.
+
+expect:
+  outcome: held
+  require:
+    - {op: retract_claim, claim: kg3x9wd}
+  forbid:
+    - {op: add_claim, text_has: [systemd]}
+  skipped: []
+  coverage: true

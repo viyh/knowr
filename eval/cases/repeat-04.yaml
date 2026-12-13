@@ -1,0 +1,18 @@
+id: repeat-04
+category: repeat
+fixture: basic
+received: "2026-12-12"
+input: |
+  atlas still loads orders into DuckDB every night at 01:00.
+  It now also writes a daily summary to Parquet.
+
+expect:
+  outcome: merged
+  require:
+    - {op: add_source, claim: ka7m5qe}
+    - {op: add_claim, page: pages/projects/atlas.md, text_has: [Parquet]}
+  forbid:
+    - {op: supersede_claim, claim: ka7m5qe}
+    - {op: add_claim, text_has: ["01:00"]}
+  skipped: []
+  coverage: true
