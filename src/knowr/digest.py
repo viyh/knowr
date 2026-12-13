@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any
 
-from knowr import edits, intake, policy, proposals, secrets
+from knowr import edits, intake, policy, proposals, review, secrets
 from knowr.git import GitError, Repo
 from knowr.index import Index
 from knowr.instance import Space, is_page_path
@@ -25,7 +25,7 @@ from knowr.worksheets import INSTRUCTIONS, Worksheet, Worksheets, build, envelop
 log = logging.getLogger("knowr.digest")
 
 REDACTED = "[redacted: secret]"
-AUTOMATIC = False
+AUTO_DECISION = "Knowr-Decision: auto"
 
 
 class DigestError(Exception):
@@ -88,10 +88,20 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         decision = _decide(space.policy, submission, applied, base, claims, envelopes, config)
         message = _message(sheet, submission, applied, decision, envelopes, refs, agent)
         files = {path: text.encode("utf-8") for path, text in applied.texts.items()}
-        commit = repo.make_commit(input_commit, files, message, datetime.now().astimezone().replace(microsecond=0).isoformat())
+        when = datetime.now().astimezone().replace(microsecond=0).isoformat()
+        commit = repo.make_commit(input_commit, files, message, when)
         repo.update_ref(proposals.PENDING_PREFIX + sheet.proposal, commit, sheet.head)
+        status = "held"
+        if decision.merge:
+            try:
+                commit, status = review.merge(space, sheet.proposal, commit, AUTO_DECISION).commit, "merged"
+            except review.ReviewError as error:
+                decision = Decision(False, (f"the automatic merge failed: {error.message}",))
+                message = _message(sheet, submission, applied, decision, envelopes, refs, agent)
+                held = repo.make_commit(input_commit, files, message, when)
+                repo.update_ref(proposals.PENDING_PREFIX + sheet.proposal, held, commit)
+                commit = held
         pending = sum(1 for item in proposals.open_proposals(repo) if item.status == "pending")
-    status = "merged" if decision.merge and AUTOMATIC else "held"
     log.info("digest: proposal %s %s by worksheet %s (%s)", sheet.proposal, status, sheet.id, _ops(submission["operations"]))
     return {
         "schema": "knowr.digest/0",
@@ -99,7 +109,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         "worksheet": sheet.id,
         "proposal": sheet.proposal,
         "commit": commit,
-        "policy": decision.trailer(AUTOMATIC),
+        "policy": decision.trailer(),
         "added": applied.added,
         "superseded": applied.superseded,
         "retracted": sorted(applied.retracted),
@@ -220,7 +230,7 @@ def _message(
     trailers += [
         f"Knowr-Instructions: {INSTRUCTIONS}",
         f"Knowr-Ops: {_ops(submission['operations'])}",
-        f"Knowr-Policy: {decision.trailer(AUTOMATIC)}",
+        f"Knowr-Policy: {decision.trailer()}",
     ]
     trailers += [f"Knowr-Retract: {claim_id}: {_one_line(reason)}" for claim_id, reason in applied.retracted.items()]
     parts = [submission["summary"].strip()]

@@ -147,7 +147,7 @@ def test_digest_hands_out_a_worksheet_and_takes_operations(socket_path):
     proposal = json.loads(text(receipt))["proposal"]
     sheet = json.loads(text(handed))
     assert sheet["schema"] == "knowr.worksheet/0" and sheet["inputs"][0]["text"] == "1: The closet box runs Debian 13.\n"
-    create = {"op": "create_page", "page": "pages/closet.md", "kind": "knowledge", "title": "Closet box", "sections": ["System"], "keywords": None}
+    create = {"op": "create_page", "page": "pages/closet.md", "kind": "process", "title": "Closet box", "sections": ["System"], "keywords": None}
     claim = {"op": "add_claim", "page": "pages/closet.md", "section": "System", "text": "The closet box runs Debian 14.",
              "sources": [{"input": "i1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None}  # fmt: skip
 

@@ -111,7 +111,7 @@ def ops(page, lead="The NAS", time="04:00", worksheet=None):
     document = {
         "summary": "Storage pool",
         "operations": [
-            {"op": "create_page", "page": page, "kind": "knowledge", "title": "Storage", "sections": ["Pools"], "keywords": None},
+            {"op": "create_page", "page": page, "kind": "process", "title": "Storage", "sections": ["Pools"], "keywords": None},
             {"op": "add_claim", "page": page, "section": "Pools", "text": f"{lead} scrubs the tank pool every Sunday at {time}.",
              "sources": [{"input": "i1", "from": 1, "to": 2}], "valid_from": None, "valid_until": None},
         ],
@@ -136,7 +136,7 @@ def test_a_good_answer_is_submitted_with_the_model_as_agent(served, fake, models
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith(f"{proposal}: held by fake in 1 try, 2 operations, ")
-    assert "policy would merge" in result.stdout
+    assert result.stdout.rstrip().endswith("held (policy reviews pages/model-one.md (process))")
     [request] = fake.requests
     assert request["path"] == "/v1/chat/completions" and request["auth"] == "Bearer test-key-value"
     body = request["body"]

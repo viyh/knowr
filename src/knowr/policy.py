@@ -1,4 +1,4 @@
-"""Policy: whether a digested proposal would merge on its own, and if not, why it waits for a person.
+"""Policy: whether a digested proposal merges on its own, and if not, why it waits for a person.
 
 For each page a proposal touches, the last matching rule with an action wins; across pages, the
 strictest action wins. Some changes are always held, whatever the rules say.
@@ -27,13 +27,9 @@ class Decision:
     merge: bool
     reasons: tuple[str, ...]
 
-    def trailer(self, automatic: bool) -> str:
-        """The Knowr-Policy trailer: held with the reasons, or merged when merging is automatic."""
-        if self.merge and automatic:
-            return "merged (" + "; ".join(self.reasons) + ")"
-        if self.merge:
-            return "held (policy would merge: " + "; ".join(self.reasons) + "; automatic merging is off)"
-        return "held (" + "; ".join(self.reasons) + ")"
+    def trailer(self) -> str:
+        """The Knowr-Policy trailer: merged or held, with the reasons."""
+        return ("merged (" if self.merge else "held (") + "; ".join(self.reasons) + ")"
 
 
 def decide(
@@ -98,3 +94,12 @@ def _matches(rule: Mapping, path: str, kind: str) -> bool:
     if globs is not None and not any(PurePosixPath(path).full_match(glob) for glob in ([globs] if isinstance(globs, str) else globs)):
         return False
     return True
+
+
+def stale_after(policy: Mapping, path: str, kind: str) -> str:
+    """How long a claim on this page can go without a new source: the last matching rule that sets it, or the default."""
+    found = (policy.get("defaults") or {}).get("stale_after", "180d")
+    for rule in policy.get("rules") or []:
+        if "stale_after" in rule and _matches(rule, path, kind):
+            found = rule["stale_after"]
+    return found

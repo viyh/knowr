@@ -212,21 +212,53 @@ def test_the_strictest_page_wins_wherever_it_sorts():
     assert policy_reasons(add, {"pages/a.md": "status", "pages/z.md": "knowledge"}) == (True, ("pages/z.md (knowledge) is auto-if-additive",))
 
 
-def test_the_trailer_says_merged_only_when_merging_is_automatic():
-
-    assert Decision(True, ("pages/a.md (status) is auto",)).trailer(True) == "merged (pages/a.md (status) is auto)"
-    assert Decision(True, ("pages/a.md (status) is auto",)).trailer(False) == "held (policy would merge: pages/a.md (status) is auto; automatic merging is off)"
-    assert Decision(False, ("redacts a secret", "flags a conflict for a person to decide")).trailer(True) == "held (redacts a secret; flags a conflict for a person to decide)"
+def test_the_trailer_says_merged_or_held_with_the_reasons():
+    assert Decision(True, ("pages/a.md (status) is auto",)).trailer() == "merged (pages/a.md (status) is auto)"
+    assert Decision(False, ("redacts a secret", "flags a conflict for a person to decide")).trailer() == "held (redacts a secret; flags a conflict for a person to decide)"
 
 
-def test_what_policy_would_merge_is_still_held_for_review_in_m2(setup):
+def new_claim():
+    return {
+        "op": "add_claim",
+        "page": "pages/ssh.md",
+        "section": "Key exchange",
+        "text": "The build box host key was rotated.",
+        "sources": [{"input": "i1", "from": 1, "to": 1}],
+        "valid_from": "2026-12-12",
+        "valid_until": None,
+    }
+
+
+def test_what_policy_allows_merges_at_once_with_the_input_trust(setup):
     space, index, sheets, proposal = setup
     sheet = digest.worksheet(index, sheets)
-    source = {"input": "i1", "from": 2, "to": 2}
-    result = digest.submit(space, index, sheets, sheet.id, submission(sheet, {"op": "add_source", "claim": "k3m8q2d", "sources": [source]}))
-    expected = "held (policy would merge: pages/ssh.md (knowledge) is auto-if-additive; automatic merging is off)"
+    result = digest.submit(space, index, sheets, sheet.id, submission(sheet, new_claim()))
+    expected = "merged (pages/ssh.md (knowledge) is auto-if-additive)"
+    assert result["status"] == "merged" and result["policy"] == expected
+    repo = space.repo
+    assert repo.resolve(proposals.MAIN) == result["commit"]
+    assert repo.resolve(proposals.PENDING_PREFIX + proposal) is None
+    found = trailers(repo, result["commit"])
+    assert found["Knowr-Policy"] == expected and found["Knowr-Decision"] == "auto"
+    assert "The build box host key was rotated." in (space.root / "pages/ssh.md").read_text()
+    with index.reading() as snapshot:
+        rows = snapshot.con.execute("SELECT strength FROM fact_claim_version WHERE claim_id = ?", [result["added"][0]]).fetchall()
+    assert rows == [("agent",)]
+
+
+def test_a_failed_automatic_merge_leaves_the_proposal_held_with_the_reason(setup):
+    space, index, sheets, proposal = setup
+    repo = space.repo
+    main = repo.resolve(proposals.MAIN)
+    repo.run("checkout", "-q", "-b", "elsewhere")
+    sheet = digest.worksheet(index, sheets)
+    result = digest.submit(space, index, sheets, sheet.id, submission(sheet, new_claim()))
+    expected = "held (the automatic merge failed: the space's working tree is on elsewhere, not main; switch it back first)"
     assert result["status"] == "held" and result["policy"] == expected
-    assert trailers(space.repo, result["commit"])["Knowr-Policy"] == expected
+    assert repo.resolve(proposals.MAIN) == main
+    assert repo.resolve(proposals.PENDING_PREFIX + proposal) == result["commit"]
+    assert trailers(repo, result["commit"])["Knowr-Policy"] == expected
+    assert [item.status for item in proposals.open_proposals(repo) if item.id == proposal] == ["held"]
 
 
 def test_a_retraction_is_recorded_in_a_trailer(setup):
@@ -268,7 +300,7 @@ def test_new_claim_ids_avoid_ids_waiting_on_other_proposals(setup, monkeypatch):
     sheet = digest.worksheet(index, sheets, second)
     claim = {"op": "add_claim", "page": "pages/hosts.md", "section": "forge", "text": "forge runs ZFS.", "sources": [{"input": "i1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None}
     result = digest.submit(space, index, sheets, sheet.id, submission(sheet, claim))
-    assert result["status"] == "held"
+    assert result["status"] == "merged"
     assert waiting in seen[-1]
 
 

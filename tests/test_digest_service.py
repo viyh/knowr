@@ -30,13 +30,13 @@ def worksheet(served, proposal=None):
     return answer.body
 
 
-def operations(sheet, page="pages/storage.md", lead="The NAS"):
+def operations(sheet, page="pages/storage.md", lead="The NAS", kind="process"):
     return {
         "schema": "knowr.operations/0",
         "worksheet": sheet["worksheet"],
         "summary": "Storage: the pool and its scrub",
         "operations": [
-            {"op": "create_page", "page": page, "kind": "knowledge", "title": "Storage", "sections": ["Pools"], "keywords": ["zfs", "nas"]},
+            {"op": "create_page", "page": page, "kind": kind, "title": "Storage", "sections": ["Pools"], "keywords": ["zfs", "nas"]},
             {"op": "add_claim", "page": page, "section": "Pools", "text": f"{lead} keeps everything on a ZFS pool called tank.",
              "sources": [{"input": "i1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None},
             {"op": "add_claim", "page": page, "section": "Pools", "text": f"{lead} scrubs the tank pool every Sunday at 04:00.",
@@ -85,6 +85,17 @@ def test_digest_hands_out_a_worksheet_then_takes_operations(served):
     found = served.local("POST", "/v0/s/me/ask", {"query": "tank pool scrub"}).body["text"]
     assert "Our NAS scrubs the tank pool every Sunday at 04:00." in found
     assert "Unreviewed" not in found
+
+
+def test_what_policy_allows_merges_as_soon_as_it_is_digested(served):
+    proposal = tell(served, STORAGE + "Case merge.\n")
+    sheet = worksheet(served, proposal)
+    answer = served.local("POST", "/v0/s/me/digest", operations(sheet, page="pages/storage-auto.md", lead="The backup NAS", kind="knowledge"))
+    assert answer.status == 200, answer.body
+    assert (answer.body["status"], answer.body["policy"]) == ("merged", "merged (pages/storage-auto.md (knowledge) is auto-if-additive)")
+    assert served.local("GET", "/v0/admin/s/me/proposals").body["proposals"] == []
+    found = served.local("POST", "/v0/s/me/ask", {"query": "backup NAS tank pool"}).body["text"]
+    assert "The backup NAS keeps everything on a ZFS pool called tank." in found and "Unreviewed" not in found
 
 
 def test_digest_requests_are_checked(served):
@@ -211,3 +222,24 @@ def test_review_can_send_back_and_print_a_worksheet(served):
     code, output = drive(served, [(prompt, "w"), (prompt, "q")])
     assert '"schema": "knowr.worksheet/0"' in output
     assert "0 accepted, 0 rejected, 0 sent back, 0 skipped." in output
+
+
+def test_lint_reports_findings_through_the_cli(served):
+    from knowr.git import Repo
+
+    repo = Repo(served.root / "data" / "spaces" / "me")
+    main = repo.resolve("refs/heads/main")
+    page = b"---\nkind: knowledge\ntitle: Linked\n---\n# Linked\n\nSee [the plan](plan.md).\n"
+    new = repo.make_commit(main, {"pages/linked.md": page}, "edit\n", "2026-12-12T09:00:00-08:00")
+    repo.update_ref("refs/heads/main", new, main)
+    repo.run("reset", "--hard", "-q")
+    try:
+        result = served.cli("lint")
+        assert result.returncode == 1
+        assert "pages/linked.md:7: broken-link: links to plan.md, which isn't in the space\n" in result.stdout
+        assert result.stdout.endswith(" finding.\n") or result.stdout.endswith(" findings.\n")
+    finally:
+        removed = repo.make_commit(new, {"pages/linked.md": None}, "edit\n", "2026-12-12T09:00:00-08:00")
+        repo.update_ref("refs/heads/main", removed, new)
+        repo.run("reset", "--hard", "-q")
+    assert "broken-link" not in served.cli("lint").stdout

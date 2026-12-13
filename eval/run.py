@@ -308,13 +308,15 @@ def grade(built: Built, submissions: list[tuple[dict, dict]], outcomes: list, er
         if text.lower() in everything:
             failures.append(f"never_contains: {text!r} appears")
     first_try = not failures and len(submissions) == len(built.proposals)
-    return {**result, "passed": not failures, "first_try": first_try, "outcome": outcome, "operations": len(operations), "failures": failures}
+    policies = [answer["policy"] for _, answer in accepted]
+    submitted = [{key: body[key] for key in ("summary", "operations", "skipped")} for body, _ in accepted]
+    return {**result, "passed": not failures, "first_try": first_try, "outcome": outcome, "operations": len(operations), "failures": failures,
+            "policies": policies, "submissions": submitted}  # fmt: skip
 
 
 def _outcome(policies: list[str]) -> str:
-    """What policy decided across a case's proposals: merged only if every one would merge."""
-    merged = all(policy.startswith("merged") or policy.startswith("held (policy would merge") for policy in policies)
-    return "merged" if merged else "held"
+    """What policy decided across a case's proposals: merged only if every one merged."""
+    return "merged" if all(policy.startswith("merged") for policy in policies) else "held"
 
 
 def _matches(pattern: dict, operation: dict) -> bool:
@@ -379,7 +381,8 @@ def _content_lines(text: str) -> list[tuple[int, str]]:
 
 def _line(result: dict) -> str:
     mark = "pass" if result["passed"] else "FAIL"
-    extra = f", {result['tries']} tries" if result.get("tries") else ""
+    tries = result.get("tries")
+    extra = f", {tries} {'try' if tries == 1 else 'tries'}" if tries else ""
     seconds = f", {result['seconds']}s" if result.get("seconds") is not None else ""
     detail = f": {'; '.join(result['failures'])}" if result["failures"] else ""
     return f"{result['id']}: {mark}{extra}{seconds}{detail}"

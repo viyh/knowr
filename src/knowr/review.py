@@ -89,10 +89,14 @@ def accept(space: Space, proposal_id: str, name: str, head: str | None = None) -
     repo = space.repo
     with repo.write_lock():
         current = _head(repo, proposal_id, head)
-        decision = f"Knowr-Decision: accepted by {_one_line(name)}"
-        new, pages = _replay(repo, current, decision)
-        _fast_forward(space, new)
-        repo.run("update-ref", "-d", proposals.PENDING_PREFIX + proposal_id, current)
+        return merge(space, proposal_id, current, f"Knowr-Decision: accepted by {_one_line(name)}")
+
+
+def merge(space: Space, proposal_id: str, head: str, decision: str) -> Merged:
+    """Merges the proposal whose branch is at head, adding the decision trailer; the caller holds the write lock."""
+    new, pages = _replay(space.repo, head, decision)
+    _fast_forward(space, new)
+    space.repo.run("update-ref", "-d", proposals.PENDING_PREFIX + proposal_id, head)
     return Merged(new, pages)
 
 

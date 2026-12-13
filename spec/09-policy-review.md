@@ -2,9 +2,9 @@
 
 ## Policy
 
-In M2, knowr computes the decision and records it in the commit (`Knowr-Policy`), and every proposal is held for review. Automatic merging comes with M3.
+After each digest, knowr decides, records the decision in the page commit (`Knowr-Policy`), and merges at once what policy allows, adding `Knowr-Decision: auto`. Everything else is held for review.
 
-The trailer is `held (<reasons>)` when policy holds a proposal, and `held (policy would merge: <reason>; automatic merging is off)` when only the lack of automatic merging does. Reasons name the page, its kind, and the rule's action, or the always-held condition, such as `supersedes kp2r8tc (reviewed) with agent input`.
+The trailer is `merged (<reason>)` when policy merges a proposal and `held (<reasons>)` when it holds one. If the merge itself fails, such as on a conflict with main, the proposal is held as `held (the automatic merge failed: <why>)`. Reasons name the page, its kind, and the rule's action, or the always-held condition, such as `supersedes kp2r8tc (reviewed) with agent input`.
 
 `.knowr/policy.yaml`:
 
