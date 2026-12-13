@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:receipt:0",
+  "title": "knowr receipt",
+  "description": "What tell returns: where the input is stored, its proposal, and how many proposals are pending in the space.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "input", "proposal", "status", "pending"],
+  "properties": {
+    "schema": {"const": "knowr.receipt/0"},
+    "input": {"type": "string", "title": "the raw input's path in the space", "pattern": "^raw/[0-9]{4}/[0-9]{2}/[^/]+$"},
+    "proposal": {"type": ["string", "null"], "title": "the proposal ID, or null when a merged input's proposal isn't known", "pattern": "^p[0-9a-hjkmnp-tv-z]{8}$"},
+    "status": {"enum": ["pending", "held", "merged"]},
+    "pending": {"type": "integer", "minimum": 0}
+  }
+}

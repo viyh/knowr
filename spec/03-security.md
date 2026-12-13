@@ -25,8 +25,8 @@ Spaces are the only access boundary; there are no per-page or per-claim permissi
 - **Creating:** `knowr token create <name> --space <space> --scope read|write` prints the token once, to the terminal that ran it. Tokens are never logged.
 - **Scopes:** `read` allows `ask`; `write` adds `tell` and `digest`. Administration (review, tokens, and spaces) is local only.
 - **Storage:** `/data/tokens.yaml` keeps each token's SHA-256 hash with its name, spaces, scope, and creation date, and knowr compares hashes in constant time. Tokens are 256-bit random values, so a slow password hash such as Argon2id isn't needed.
-- **Managing:** `knowr token list` shows names, scopes, and last use, never values. `knowr token revoke <name>` revokes one.
-- **Bootstrap without exec:** `knowr token generate`, run in any copy of the image, prints a new random token without registering it. Store it in a secret manager, mount it as a file, and set `KNOWR_BOOTSTRAP_TOKEN_FILE`. On start, knowr registers its hash as a `write` token for the default space.
+- **Managing:** `knowr token list` shows names, spaces, scopes, and last use (recorded at most once an hour), never values. `knowr token revoke <name>` revokes one. knowr reads `tokens.yaml` again whenever it changes, so editing the file by hand takes effect at once.
+- **Bootstrap without exec:** `knowr token generate`, run in any copy of the image, prints a new random token without registering it. Store it in a secret manager, mount it as a file, and set `KNOWR_BOOTSTRAP_TOKEN_FILE`. On start, knowr registers its hash as a `write` token named `bootstrap` for the default space, replacing the previous one, so changing the secret and restarting rotates it. Revoking `bootstrap` lasts only until the next start while the variable is set. A file that's missing or doesn't hold a token stops the start.
 
 ## Delivering tokens to clients
 
@@ -41,7 +41,7 @@ Local clients need none of this.
 
 - knowr serves plain HTTP. Publish it on loopback only (`-p 127.0.0.1:8765:8765`); without the address, Docker publishes it on every interface, the LAN included.
 - Anything beyond loopback goes through a TLS 1.3 proxy using hybrid post-quantum key exchange (X25519MLKEM768).
-- knowr checks `Host` and `Origin` on every request and rejects browser origins and unexpected hosts. That blocks DNS rebinding before the token check runs.
+- knowr checks `Host` and `Origin` on every request and rejects browser origins and unexpected hosts. That blocks DNS rebinding before the token check runs. `Host` must be `localhost`, `127.0.0.1`, or `[::1]`, with any port, or a name listed in `KNOWR_ALLOWED_HOSTS` (comma-separated, for a proxy that keeps its own host name). Any request with an `Origin` header is refused.
 
 ## Storage
 

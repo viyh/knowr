@@ -1,0 +1,129 @@
+"""The adapter end to end: an MCP client talks to knowr-mcp over stdio, and knowr-mcp to a real `knowr serve`.
+
+These tests use only knowr's public interface: its executable and its API.
+"""
+
+import asyncio
+import json
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from mcp import Client
+from mcp.client.stdio import StdioServerParameters
+
+from knowr_mcp import cli
+
+BIN = Path(sys.executable).parent
+
+
+@pytest.fixture(scope="module")
+def socket_path(tmp_path_factory):
+    root = tmp_path_factory.mktemp("adapter")
+    path = root / "run" / "knowr.sock"
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    env = {**os.environ, "KNOWR_DATA": str(root / "data"), "KNOWR_CACHE": str(root / "cache"), "KNOWR_SOCKET": str(path), "KNOWR_PORT": str(port)}
+    with open(root / "service.log", "wb") as log:
+        process = subprocess.Popen([str(BIN / "knowr"), "serve"], env=env, stdout=log, stderr=subprocess.STDOUT)
+    deadline = time.monotonic() + 30
+    while not path.exists():
+        assert process.poll() is None and time.monotonic() < deadline, (root / "service.log").read_text()
+        time.sleep(0.05)
+    yield path
+    process.terminate()
+    assert process.wait(timeout=20) == 0
+
+
+def session(socket_path: Path, calls):
+    """Runs calls(client) against knowr-mcp started over stdio, and returns what it returns."""
+    parameters = StdioServerParameters(command=str(BIN / "knowr-mcp"), env={"KNOWR_SOCKET": str(socket_path)})
+
+    async def run():
+        async with Client(parameters, read_timeout_seconds=60) as client:
+            return await calls(client)
+
+    return asyncio.run(run())
+
+
+def text(result) -> str:
+    return "\n".join(item.text for item in result.content)
+
+
+def test_tools_and_instructions(socket_path):
+    async def calls(client):
+        return client.instructions, (await client.list_tools()).tools
+
+    instructions, tools = session(socket_path, calls)
+    assert instructions.startswith("knowr is the knowledge base for this space. Call ask before working on a topic")
+    assert "\nme: Personal knowledge: facts, decisions, preferences, procedures, and status." in instructions
+    by_name = {tool.name: tool for tool in tools}
+    assert set(by_name) == {"ask", "tell"}
+    assert set(by_name["ask"].input_schema["properties"]) == {"query", "page", "map", "budget", "space"}
+    assert by_name["ask"].input_schema.get("required", []) == []
+    assert set(by_name["tell"].input_schema["properties"]) == {"input", "note", "space"}
+    assert by_name["tell"].input_schema["required"] == ["input"]
+    assert by_name["ask"].annotations.read_only_hint is True
+    assert by_name["tell"].annotations.read_only_hint is False
+
+
+def test_tell_then_ask_and_the_map(socket_path):
+    told = "The NAS now backs up to the closet box nightly at 02:00."
+
+    async def calls(client):
+        receipt = await client.call_tool("tell", {"input": told, "note": "from a test"})
+        found = await client.call_tool("ask", {"query": "nas backup closet"})
+        mapped = await client.call_tool("ask", {})
+        return receipt, found, mapped
+
+    receipt, found, mapped = session(socket_path, calls)
+    assert not receipt.is_error
+    stored = json.loads(text(receipt))
+    assert stored["schema"] == "knowr.receipt/0" and stored["status"] == "pending"
+    assert not found.is_error
+    assert f"- {stored['input']} (mcp, pending, received " in text(found)
+    assert told in text(found)
+    assert "unreviewed input" in text(mapped)
+
+    async def page(client):
+        return await client.call_tool("ask", {"page": stored["input"]})
+
+    assert told in text(session(socket_path, page))
+    repo = socket_path.parent.parent / "data" / "spaces" / "me"
+    envelope_path = stored["input"].rsplit(".", 1)[0] + ".json"
+    shown = subprocess.run(["git", "-C", str(repo), "show", f"knowr/p/{stored['proposal']}:{envelope_path}"], capture_output=True, text=True, check=True)
+    envelope = json.loads(shown.stdout)
+    assert (envelope["channel"], envelope["token"], envelope["note"]) == ("mcp", None, "from a test")
+    assert envelope["client"]
+
+
+def test_errors_reach_the_model_without_secret_values(socket_path):
+    secret = "knowr_" + "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz234567") for _ in range(52))
+
+    async def calls(client):
+        return (
+            await client.call_tool("tell", {"input": f"the token is {secret}"}),
+            await client.call_tool("ask", {"query": "x", "space": "nowhere"}),
+            await client.call_tool("ask", {"query": "x", "page": "pages/a.md"}),
+            await client.call_tool("ask", {"budget": 0}),
+        )
+
+    refused, unknown, both, budget = session(socket_path, calls)
+    assert refused.is_error and "knowr.token on line 1" in text(refused) and secret not in text(refused)
+    assert unknown.is_error and "there's no space named 'nowhere'" in text(unknown)
+    assert both.is_error and "ask takes a page or a query, not both" in text(both)
+    assert budget.is_error
+
+
+def test_without_a_service_it_stops_with_a_message(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "missing.sock"
+    monkeypatch.setenv("KNOWR_SOCKET", str(path))
+    monkeypatch.setattr(cli, "WAIT", 0.3)
+    assert cli.main([]) == 1
+    assert capsys.readouterr().err == f"knowr-mcp: can't reach the knowr service at {path}; is it running?\n"

@@ -1,9 +1,18 @@
-"""Shared helpers: spaces to write to, and fake secrets generated at run time."""
+"""Shared helpers: spaces to write to, fake secrets generated at run time, and real services to call."""
 
+import http.client
+import json
+import os
 import re
 import secrets
 import shutil
+import signal
+import socket
 import string
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -98,3 +107,146 @@ def _with_claims(text: str, added: set[str], known: set[str]) -> str:
             continue
         kept.append(line)
     return "\n".join(kept)
+
+
+KNOWR = str(Path(sys.executable).with_name("knowr"))
+
+
+class Served:
+    """A real `knowr serve` process with its own data, cache, socket, and port, and ways to call it."""
+
+    def __init__(self, root: Path, **env: str):
+        self.root = root
+        self.socket = root / "run" / "knowr.sock"
+        self.log = root / "service.log"
+        self.port = free_port()
+        self.env = {
+            **os.environ,
+            "KNOWR_DATA": str(root / "data"),
+            "KNOWR_CACHE": str(root / "cache"),
+            "KNOWR_SOCKET": str(self.socket),
+            "KNOWR_PORT": str(self.port),
+            **env,
+        }
+        self.process: subprocess.Popen | None = None
+
+    def start(self) -> "Served":
+        with open(self.log, "ab") as log:
+            self.process = subprocess.Popen([KNOWR, "serve"], env=self.env, stdout=log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 30
+        while not (self._accepts(socket.AF_UNIX, str(self.socket)) and self._accepts(socket.AF_INET, ("127.0.0.1", self.port))):
+            if self.process.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError(f"knowr serve didn't start:\n{self.log.read_text()}")
+            time.sleep(0.05)
+        return self
+
+    def run(self) -> int:
+        """Runs `knowr serve` and returns its exit code, for starts that should fail."""
+        with open(self.log, "ab") as log:
+            return subprocess.run([KNOWR, "serve"], env=self.env, stdout=log, stderr=subprocess.STDOUT, timeout=30).returncode
+
+    def stop(self) -> int:
+        assert self.process is not None
+        if self.process.poll() is None:
+            self.process.send_signal(signal.SIGTERM)
+        return self.process.wait(timeout=20)
+
+    def cli(self, *args: str, input: str | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run([KNOWR, *args], env=self.env, input=input, capture_output=True, text=True, timeout=60)
+
+    def local(self, method: str, path: str, body=None, headers: dict | None = None) -> "Answer":
+        connection = UnixConnection(str(self.socket))
+        return _exchange(connection, method, path, body, {"Host": "localhost", **(headers or {})})
+
+    def http(self, method: str, path: str, body=None, *, token: str | None = None, host: str | None = "localhost", headers: dict | None = None) -> "Answer":
+        sent = {} if host is None else {"Host": host}
+        if token is not None:
+            sent["Authorization"] = f"Bearer {token}"
+        sent.update(headers or {})
+        return _exchange(http.client.HTTPConnection("127.0.0.1", self.port, timeout=30), method, path, body, sent)
+
+    def logged(self) -> str:
+        return self.log.read_text()
+
+    @staticmethod
+    def _accepts(family: int, address) -> bool:
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
+            try:
+                probe.connect(address)
+            except OSError:
+                return False
+            return True
+
+
+class UnixConnection(http.client.HTTPConnection):
+    def __init__(self, path: str):
+        super().__init__("localhost", timeout=30)
+        self.path = path
+
+    def connect(self) -> None:
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.path)
+
+
+@dataclass
+class Answer:
+    status: int
+    body: object
+    headers: dict
+
+
+def _exchange(connection: http.client.HTTPConnection, method: str, path: str, body, headers: dict) -> Answer:
+    """Sends a request with exactly the given headers (JSON bodies get a content type unless one is given)."""
+    if body is None:
+        data = b""
+    elif isinstance(body, bytes):
+        data = body
+    else:
+        data = json.dumps(body).encode()
+        headers = {"Content-Type": "application/json", **headers}
+    connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+    for name, value in headers.items():
+        for item in value if isinstance(value, list) else [value]:
+            connection.putheader(name, item)
+    if (method != "GET" or data) and not any(name.lower() == "content-length" for name in headers):
+        connection.putheader("Content-Length", str(len(data)))
+    connection.endheaders(data or None)
+    response = connection.getresponse()
+    raw = response.read()
+    connection.close()
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        parsed = raw
+    return Answer(response.status, parsed, {key.lower(): value for key, value in response.getheaders()})
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.fixture
+def serve(tmp_path_factory):
+    """Returns a function that starts a service; every service started is stopped after the test."""
+    started = []
+
+    def make(**env: str) -> Served:
+        served = Served(tmp_path_factory.mktemp("serve"), **env)
+        started.append(served)
+        return served
+
+    yield make
+    for served in started:
+        if served.process is not None and served.process.poll() is None:
+            served.stop()
+
+
+@pytest.fixture(scope="module")
+def served(tmp_path_factory):
+    """One service shared by a test module."""
+    service = Served(tmp_path_factory.mktemp("served")).start()
+    yield service
+    assert service.stop() == 0

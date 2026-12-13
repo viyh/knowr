@@ -1,0 +1,580 @@
+"""The knowr service: one HTTP API on two listeners.
+
+The local socket needs no token and also serves administration. The port checks Host, then Origin,
+then a token on every request except /v0/health, and serves no administration at all.
+"""
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import signal
+import socket
+import stat
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+from starlette.applications import Starlette
+from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers
+from starlette.exceptions import HTTPException
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from knowr import __version__, files, intake
+from knowr.ask import AskError, ask, summary
+from knowr.index import Index, IndexBuildError
+from knowr.instance import DEFAULT_SPACE, Instance, Space, SpaceError
+from knowr.tokens import BOOTSTRAP, TOKEN, Token, TokenError, TokenStore
+
+log = logging.getLogger("knowr.service")
+
+SOCKET = "/run/knowr/knowr.sock"
+PORT = 8765
+MAX_BODY = 8 * 1024 * 1024
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+SCHEMAS = ("envelope", "operations", "receipt")
+LOCAL_CHANNELS = ("cli", "mcp", "vacuum")
+NETWORK_CHANNELS = ("http", "vacuum")
+INSTRUCTIONS = (
+    "knowr is the knowledge base for this space. Call ask before working on a topic, with synonyms and related "
+    "terms in the query; call it with no query to see what the space covers. When you learn something durable "
+    "(a fact, decision, preference, procedure, or change in status), call tell with the text."
+)
+
+
+class StartError(Exception):
+    """A reason the service can't start."""
+
+
+class ApiError(Exception):
+    """A request the API refuses, with its HTTP status."""
+
+    def __init__(self, status: int, message: str):
+        self.status = status
+        super().__init__(message)
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who is calling: local administration over the socket, or a verified network token."""
+
+    local: bool = False
+    token: Token | None = None
+
+    def can_read(self, space: str) -> bool:
+        return self.local or (self.token is not None and self.token.can_read(space))
+
+    def can_write(self, space: str) -> bool:
+        return self.local or (self.token is not None and self.token.can_write(space))
+
+
+LOCAL = Caller(local=True)
+
+
+class Service:
+    """The instance, its token store, and one index per space, shared by both listeners."""
+
+    def __init__(self, instance: Instance, tokens: TokenStore):
+        self.instance = instance
+        self.tokens = tokens
+        self._indexes: dict[str, Index] = {}
+        self._lock = threading.Lock()
+
+    def space(self, name: str, caller: Caller, *, write: bool = False) -> Space:
+        """The named space, if the caller may use it; a space a token can't read looks like one that doesn't exist."""
+        if not caller.can_read(name):
+            raise SpaceError(f"there's no space named {name!r}")
+        if write and not caller.can_write(name):
+            raise ApiError(403, f"this token can only read space {name}")
+        return self.instance.space(name)
+
+    def index(self, space: Space) -> Index:
+        with self._lock:
+            index = self._indexes.get(space.name)
+            if index is None:
+                index = self._indexes[space.name] = Index(space)
+            return index
+
+    def ask(self, space: Space, query: str | None, page: str | None, map: bool, budget: int | None) -> str:
+        return ask(self.index(space), query, page=page, map=map, budget=budget)
+
+    def refresh(self, space: Space) -> None:
+        try:
+            self.index(space).refresh()
+        except Exception:
+            log.exception("refreshing the index for space %s failed", space.name)
+
+    def warm(self) -> None:
+        """Brings every space's index up to date, so the first ask doesn't wait for it."""
+        for name in self.instance.space_names():
+            try:
+                self.refresh(self.instance.space(name))
+            except SpaceError:
+                continue
+
+    def instructions(self, caller: Caller) -> str:
+        """The MCP server instructions, then one summary line for each space the caller can read."""
+        lines = []
+        for name in self.instance.space_names():
+            if not caller.can_read(name):
+                continue
+            try:
+                line = summary(self.index(self.instance.space(name)))
+            except Exception:
+                log.exception("summarizing space %s failed", name)
+                continue
+            if line:
+                lines.append(line)
+        return INSTRUCTIONS + ("\n\n" + "\n".join(lines) if lines else "")
+
+    def spaces(self) -> list[dict]:
+        result = []
+        for name in self.instance.space_names():
+            config = self.instance.space(name).config
+            result.append({"name": name, "description": " ".join(config["description"].split())})
+        return result
+
+    def close(self) -> None:
+        with self._lock:
+            for index in self._indexes.values():
+                index.close()
+            self._indexes.clear()
+
+
+# Endpoints
+
+
+async def health(request: Request) -> JSONResponse:
+    return JSONResponse({"status": "ok", "version": __version__})
+
+
+async def schema(request: Request) -> JSONResponse:
+    name = request.path_params["name"]
+    if name not in SCHEMAS:
+        raise ApiError(404, f"there's no schema named {name!r}; there are {', '.join(SCHEMAS)}")
+    return JSONResponse(files.schema(name))
+
+
+async def instructions(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    return JSONResponse({"instructions": await run_in_threadpool(service.instructions, caller)})
+
+
+async def ask_endpoint(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    body = _fields(await _body(request), {"query": (str,), "page": (str,), "map": (bool,), "budget": (int,)})
+    space = service.space(request.path_params["space"], caller)
+    text = await run_in_threadpool(service.ask, space, body.get("query"), body.get("page"), bool(body.get("map")), body.get("budget"))
+    return JSONResponse({"text": text})
+
+
+async def tell_endpoint(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    fields = {"input": (str,), "note": (str,), "media_type": (str,), "channel": (str,), "client": (str,)}
+    body = _fields(await _body(request), fields)
+    if body.get("input") is None:
+        raise ApiError(400, "input is required")
+    channels = LOCAL_CHANNELS if caller.local else NETWORK_CHANNELS
+    channel = body.get("channel") or channels[0]
+    if channel not in channels:
+        raise ApiError(400, f"channel must be one of {', '.join(channels)}")
+    client = body.get("client") or (None if caller.local else request.headers.get("user-agent"))
+    space = service.space(request.path_params["space"], caller, write=True)
+    receipt = await run_in_threadpool(
+        lambda: intake.tell(
+            space,
+            body["input"],
+            channel=channel,
+            client=client,
+            token=caller.token.name if caller.token else None,
+            note=body.get("note"),
+            media_type=body.get("media_type") or "text/markdown",
+        )
+    )
+    return JSONResponse(receipt, background=BackgroundTask(service.refresh, space))
+
+
+async def list_spaces(request: Request) -> JSONResponse:
+    service, _ = _context(request)
+    return JSONResponse({"spaces": await run_in_threadpool(service.spaces)})
+
+
+async def rebuild(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    space = service.space(request.path_params["space"], caller)
+    await run_in_threadpool(service.index(space).rebuild)
+    return JSONResponse({"space": space.name, "rebuilt": True})
+
+
+async def list_tokens(request: Request) -> JSONResponse:
+    service, _ = _context(request)
+    return JSONResponse({"tokens": await run_in_threadpool(service.tokens.list)})
+
+
+async def create_token(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    body = _fields(await _body(request), {"name": (str,), "spaces": (list,), "scope": (str,)})
+    name, scope = body.get("name"), body.get("scope")
+    spaces = body.get("spaces") or [DEFAULT_SPACE]
+    if name is None or scope is None:
+        raise ApiError(400, "name and scope are required")
+    if not all(isinstance(space, str) for space in spaces):
+        raise ApiError(400, "spaces must be a list of space names")
+    for space in spaces:
+        service.space(space, caller)
+    token = await run_in_threadpool(service.tokens.create, name, spaces, scope)
+    return JSONResponse({"name": name, "token": token, "spaces": sorted(set(spaces)), "scope": scope})
+
+
+async def revoke_token(request: Request) -> JSONResponse:
+    service, _ = _context(request)
+    name = request.path_params["name"]
+    await run_in_threadpool(service.tokens.revoke, name)
+    return JSONResponse({"name": name, "revoked": True})
+
+
+def _context(request: Request) -> tuple[Service, Caller]:
+    caller = request.state.caller
+    if not isinstance(caller, Caller):
+        raise RuntimeError("no caller on the request")
+    return request.app.state.service, caller
+
+
+async def _body(request: Request) -> Any:
+    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type != "application/json":
+        raise ApiError(415, "send the request body as application/json")
+    length = request.headers.get("content-length")
+    if length is not None and (not length.isdigit() or int(length) > MAX_BODY):
+        raise ApiError(413, f"the request body is larger than {MAX_BODY:,} bytes")
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_BODY:
+            raise ApiError(413, f"the request body is larger than {MAX_BODY:,} bytes")
+        chunks.append(chunk)
+    try:
+        return json.loads(b"".join(chunks), parse_constant=_no_constant)
+    except (ValueError, RecursionError):
+        raise ApiError(400, "the request body isn't valid JSON") from None
+
+
+def _no_constant(name: str) -> None:
+    raise ValueError(name)
+
+
+def _fields(body: Any, allowed: dict[str, tuple[type, ...]]) -> dict:
+    """Checks a JSON object's fields: none unknown, each null or of its type (a boolean isn't a number)."""
+    if not isinstance(body, dict):
+        raise ApiError(400, "the request body must be a JSON object")
+    for key, value in body.items():
+        if key not in allowed:
+            raise ApiError(400, f"unknown field {key!r}")
+        types = allowed[key]
+        if value is not None and (not isinstance(value, types) or (isinstance(value, bool) and bool not in types)):
+            raise ApiError(400, f"{key} must be {_type_name(types[0])}")
+    return body
+
+
+def _type_name(kind: type) -> str:
+    return {str: "a string", bool: "true or false", int: "a whole number", list: "a list"}[kind]
+
+
+# Errors
+
+
+def _error(status: int, message: str, **extra: Any) -> JSONResponse:
+    headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
+    return JSONResponse({"error": message, **extra}, status_code=status, headers=headers)
+
+
+async def _api_error(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, ApiError)
+    return _error(error.status, str(error))
+
+
+async def _http_error(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, HTTPException)
+    messages = {404: "there's nothing here", 405: "this method isn't allowed here"}
+    return _error(error.status_code, messages.get(error.status_code, str(error.detail)))
+
+
+async def _rejected(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, intake.InputRejected)
+    problems = [{"rule": problem.rule, "line": problem.line, "field": problem.field} for problem in error.problems]
+    return _error(422, str(error), reason=error.reason, problems=problems)
+
+
+async def _bad_request(request: Request, error: Exception) -> JSONResponse:
+    return _error(400, str(error))
+
+
+async def _not_found(request: Request, error: Exception) -> JSONResponse:
+    return _error(404, str(error))
+
+
+async def _server_error(request: Request, error: Exception) -> JSONResponse:
+    if isinstance(error, (IndexBuildError, files.FileError)):
+        return _error(500, str(error))
+    return _error(500, "knowr hit an error; the service log has the details")
+
+
+EXCEPTION_HANDLERS = {
+    ApiError: _api_error,
+    HTTPException: _http_error,
+    intake.InputRejected: _rejected,
+    AskError: _bad_request,
+    TokenError: _bad_request,
+    SpaceError: _not_found,
+    Exception: _server_error,
+}
+
+
+# Middleware
+
+
+class LocalCaller:
+    """Marks every request on the socket as local administration."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            scope.setdefault("state", {})["caller"] = LOCAL
+        await self.app(scope, receive, send)
+
+
+class Guard:
+    """The port's checks, in order: Host, then Origin, then the token. Only /v0/health needs no token."""
+
+    def __init__(self, app: ASGIApp, tokens: TokenStore, hosts: tuple[str, ...]):
+        self.app = app
+        self.tokens = tokens
+        self.hosts = hosts
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            return
+        headers = Headers(scope=scope)
+        hosts = headers.getlist("host")
+        if len(hosts) != 1 or host_name(hosts[0]) not in self.hosts:
+            return await _error(403, "this Host isn't allowed")(scope, receive, send)
+        if "origin" in headers:
+            return await _error(403, "requests from browsers aren't allowed")(scope, receive, send)
+        if scope["path"] != "/v0/health":
+            scheme, _, value = headers.get("authorization", "").partition(" ")
+            token = None
+            if scheme.lower() == "bearer":
+                try:
+                    token = await run_in_threadpool(self.tokens.verify, value.strip())
+                except Exception:
+                    log.exception("checking a token failed")
+                    return await _error(500, "knowr can't read its tokens; the service log has the details")(scope, receive, send)
+            if token is None:
+                return await _error(401, "a valid token is required")(scope, receive, send)
+            scope.setdefault("state", {})["caller"] = Caller(token=token)
+        await self.app(scope, receive, send)
+
+
+def host_name(value: str) -> str:
+    """The host in a Host header, without its port, in lowercase; empty if it's malformed."""
+    value = value.strip().lower()
+    if value.startswith("["):
+        end = value.find("]")
+        rest = value[end + 1 :]
+        if end < 0 or (rest and not (rest.startswith(":") and rest[1:].isdigit())):
+            return ""
+        return value[1:end]
+    name, colon, port = value.partition(":")
+    if colon and not port.isdigit():
+        return ""
+    return name
+
+
+class AccessLog:
+    """Logs each request: listener, method, path, status, and token name. Never headers or bodies."""
+
+    def __init__(self, app: ASGIApp, listener: str):
+        self.app = app
+        self.listener = listener
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        status = 500
+
+        async def capture(message: dict) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, capture)
+        finally:
+            caller = scope.get("state", {}).get("caller")
+            name = caller.token.name if isinstance(caller, Caller) and caller.token else "-"
+            log.info("%s %s %s %d %s", self.listener, scope["method"], repr(scope["path"])[1:-1], status, name)
+
+
+def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_HOSTS) -> ASGIApp:
+    """The API for one listener. Administration routes exist only on the socket's app."""
+    routes = [
+        Route("/v0/health", health),
+        Route("/v0/schema/{name}", schema),
+        Route("/v0/instructions", instructions),
+        Route("/v0/s/{space}/ask", ask_endpoint, methods=["POST"]),
+        Route("/v0/s/{space}/tell", tell_endpoint, methods=["POST"]),
+    ]
+    if local:
+        routes += [
+            Route("/v0/admin/spaces", list_spaces),
+            Route("/v0/admin/s/{space}/rebuild", rebuild, methods=["POST"]),
+            Route("/v0/admin/tokens", list_tokens),
+            Route("/v0/admin/tokens", create_token, methods=["POST"]),
+            Route("/v0/admin/tokens/{name}", revoke_token, methods=["DELETE"]),
+        ]
+    app = Starlette(routes=routes, exception_handlers=EXCEPTION_HANDLERS)
+    app.state.service = service
+    inner: ASGIApp = LocalCaller(app) if local else Guard(app, service.tokens, hosts)
+    return AccessLog(inner, "socket" if local else "port")
+
+
+# Running
+
+
+class _Server(uvicorn.Server):
+    """A uvicorn server that leaves signals to serve(), which stops both servers together."""
+
+    @contextlib.contextmanager
+    def capture_signals(self):
+        yield
+
+
+def serve() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("uvicorn.error").setLevel(logging.WARNING)
+    try:
+        service, unix, tcp, socket_path, hosts = _start()
+    except StartError as error:
+        log.error("%s", error)
+        return 1
+    try:
+        asyncio.run(_run(service, unix, tcp, hosts))
+    finally:
+        unix.close()
+        tcp.close()
+        with contextlib.suppress(FileNotFoundError):
+            socket_path.unlink()
+        service.close()
+    log.info("stopped")
+    return 0
+
+
+def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ...]]:
+    instance = Instance.from_env()
+    for item in instance.init():
+        log.info("created %s", item)
+    tokens = TokenStore(instance.tokens_file)
+    try:
+        tokens.list()
+    except files.FileError as error:
+        raise StartError(str(error)) from None
+    bootstrap(tokens)
+    port_text = os.environ.get("KNOWR_PORT", str(PORT))
+    if not port_text.isdigit() or not 0 < int(port_text) < 65536:
+        raise StartError("KNOWR_PORT must be a port number")
+    extra = os.environ.get("KNOWR_ALLOWED_HOSTS", "")
+    hosts = LOCAL_HOSTS + tuple(host.strip().lower() for host in extra.split(",") if host.strip())
+    socket_path = Path(os.environ.get("KNOWR_SOCKET", SOCKET))
+    unix = bind_unix(socket_path)
+    try:
+        tcp = socket.create_server(("0.0.0.0", int(port_text)))
+    except OSError as error:
+        unix.close()
+        socket_path.unlink()
+        raise StartError(f"can't listen on port {port_text}: {error.strerror}") from None
+    return Service(instance, tokens), unix, tcp, socket_path, hosts
+
+
+def bootstrap(tokens: TokenStore) -> None:
+    """Registers the token in KNOWR_BOOTSTRAP_TOKEN_FILE as a write token for the default space."""
+    path = os.environ.get("KNOWR_BOOTSTRAP_TOKEN_FILE")
+    if not path:
+        return
+    try:
+        value = Path(path).read_text(encoding="utf-8").strip()
+    except OSError as error:
+        raise StartError(f"can't read KNOWR_BOOTSTRAP_TOKEN_FILE: {error.strerror}") from None
+    except UnicodeDecodeError:
+        raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE isn't UTF-8 text") from None
+    if not TOKEN.fullmatch(value):
+        raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE doesn't hold a knowr token; make one with knowr token generate")
+    tokens.register(BOOTSTRAP, value, [DEFAULT_SPACE], "write")
+
+
+def bind_unix(path: Path) -> socket.socket:
+    """Binds the local socket with mode 0600, replacing a stale one but never a live one or another kind of file."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        existing = path.lstat()
+    except FileNotFoundError:
+        existing = None
+    if existing is not None:
+        if not stat.S_ISSOCK(existing.st_mode):
+            raise StartError(f"{path} exists and isn't a socket")
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            probe.connect(str(path))
+        except ConnectionRefusedError:
+            path.unlink()
+        else:
+            raise StartError(f"another knowr is already serving on {path}")
+        finally:
+            probe.close()
+    unix = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    old = os.umask(0o177)
+    try:
+        unix.bind(str(path))
+    finally:
+        os.umask(old)
+    os.chmod(path, 0o600)
+    return unix
+
+
+async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts: tuple[str, ...]) -> None:
+    options: dict[str, Any] = {
+        "lifespan": "off",
+        "access_log": False,
+        "log_config": None,
+        "proxy_headers": False,
+        "server_header": False,
+        "ws": "none",
+        "timeout_graceful_shutdown": 10,
+    }
+    servers = [
+        _Server(uvicorn.Config(build_app(service, local=True), **options)),
+        _Server(uvicorn.Config(build_app(service, local=False, hosts=hosts), **options)),
+    ]
+
+    def stop() -> None:
+        for server in servers:
+            if server.should_exit:
+                server.force_exit = True
+            server.should_exit = True
+
+    loop = asyncio.get_running_loop()
+    for number in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(number, stop)
+    threading.Thread(target=service.warm, name="warm", daemon=True).start()
+    log.info("knowr %s serving on %s and port %d", __version__, unix.getsockname(), tcp.getsockname()[1])
+    await asyncio.gather(servers[0].serve([unix]), servers[1].serve([tcp]))

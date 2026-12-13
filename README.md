@@ -243,7 +243,7 @@ An agent that knows nothing about a space can call `ask` with no query to get it
 
 ## Commands
 
-Run these with the host script `./scripts/knowr`, or inside the container with `docker exec -it knowr knowr`. MCP clients get `ask`, `tell`, and `digest` as tools.
+Run these with the host script `./scripts/knowr`, or inside the container with `docker exec -it knowr knowr`. MCP clients get `ask` and `tell` as tools, and `digest` with M2.
 
 | Command | Does | From |
 |---|---|---|
@@ -251,13 +251,14 @@ Run these with the host script `./scripts/knowr`, or inside the container with `
 | `knowr tell [FILE\|-] [--note TEXT]` | Push an input and print its receipt | M1 |
 | `knowr token create\|list\|revoke\|generate` | Manage network tokens | M1 |
 | `knowr mcp` | MCP over stdio, for local clients | M1 |
+| `knowr space list` | List spaces and their descriptions | M1 |
 | `knowr index --rebuild` | Rebuild the index from git | M1 |
+| `knowr schema NAME` | Print a JSON Schema: `envelope`, `operations`, or `receipt` | M1 |
 | `knowr digest [--proposal ID]` | Print a worksheet, or submit operations with `--worksheet ID --ops FILE` | M2 |
 | `knowr review` | Accept or reject pending and held proposals | M2 |
-| `knowr schema NAME` | Print a JSON Schema or the interpretation guide | M2 |
 | `knowr lint` | Check for stale claims, missing sources, duplicates, and broken links | M3 |
 
-Every command takes `--space S`; the default is `me`. The full list is in [spec/12-interfaces.md](spec/12-interfaces.md).
+Commands that work on a space take `--space S`; the default is `me`. The full list is in [spec/12-interfaces.md](spec/12-interfaces.md).
 
 ## Pulling in memories: the vacuum
 
