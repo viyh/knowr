@@ -407,13 +407,13 @@ Your spaces stay in `~/knowr`, as a git repo, until you delete the folder. Nothi
 | [tests/](tests/) | Tests for the core and the host scripts |
 | [spec/](spec/README.md) | The design, one topic per file. Where the code and the spec differ, the spec wins. |
 | [plans/](plans/) | Milestone plans, starting with [M1](plans/m1.md) |
-| [schemas/](schemas/) | JSON Schemas for operations and other contracts |
+| [src/knowr/schemas/](src/knowr/schemas/) | JSON Schemas for knowr's files and contracts |
 | [eval/](eval/) | Eval cases and fixtures |
 | [NOTES.md](NOTES.md) | The research and reasoning behind the design |
 
 ## Development
 
-Everything builds and runs in Docker, with nothing installed on the host. `scripts/dev` runs a command in the uv Python image, with the repo mounted:
+Everything builds and runs in Docker, with nothing installed on the host. `scripts/dev` runs a command in a development image (the uv Python image plus git), with the repo mounted:
 
 ```bash
 scripts/dev uv run --all-packages pytest

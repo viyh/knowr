@@ -1,6 +1,16 @@
 # knowr: one image for the service, the CLI, the MCP adapter, and the vacuum.
+# The last stage is the image; the dev stage is for scripts/dev.
 
-FROM ghcr.io/astral-sh/uv:python3.14-trixie-slim@sha256:7e6ab7c586d3c3f04c87402afbd6ff91173fc7b127f4ee76e89c57e95a7cfca6 AS build
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:python3.14-trixie-slim@sha256:7e6ab7c586d3c3f04c87402afbd6ff91173fc7b127f4ee76e89c57e95a7cfca6
+
+FROM ${UV_IMAGE} AS dev
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
+
+FROM ${UV_IMAGE} AS build
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \

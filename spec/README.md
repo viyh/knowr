@@ -22,4 +22,4 @@ Each file stands on its own and links to the others, so read only the one you ne
 | [14-eval.md](14-eval.md) | Eval set format and grading |
 | [15-open-questions.md](15-open-questions.md) | Undecided points |
 
-Machine-readable contracts are in [`../schemas/`](../schemas/), and the eval set is in [`../eval/`](../eval/).
+Machine-readable contracts are in [`../src/knowr/schemas/`](../src/knowr/schemas/), and the eval set is in [`../eval/`](../eval/).

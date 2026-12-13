@@ -5,6 +5,7 @@
   "received_at": "2026-11-26T10:00:00-08:00",
   "channel": "vacuum",
   "client": "fixture",
+  "token": null,
   "trust": "imported",
   "note": null,
   "origin": {

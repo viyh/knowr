@@ -6,7 +6,9 @@ All checks are deterministic. Each finding has a code, a page or claim, and a me
 
 | Code | Finds |
 |---|---|
-| `claim-syntax` | References without definitions, definitions without references, malformed footnotes, duplicate IDs |
+| `claim-syntax` | References without definitions, definitions without references, malformed footnotes, duplicate IDs, and references outside a single-line list item |
+| `frontmatter` | Page frontmatter that isn't valid YAML or doesn't match its schema; the page is read with defaults |
+| `encoding` | A page that isn't valid UTF-8; unreadable bytes are replaced |
 | `source-missing` | A cited raw file isn't on main |
 | `source-range` | A cited line range is outside the file |
 | `grounding` | A claim (often after a direct edit) has checkable tokens missing from its sources |

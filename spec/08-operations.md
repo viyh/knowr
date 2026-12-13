@@ -2,7 +2,7 @@
 
 ## Operations
 
-The JSON Schema is `schemas/operations.schema.json`. It uses only what every planned model backend enforces: every field required, `null` for "not set", no extra fields, `anyOf` rather than `oneOf`, no recursion, and no length or pattern keywords. knowr enforces lengths and patterns itself (see Validation, below).
+The JSON Schema is `src/knowr/schemas/operations.schema.json`. It uses only what every planned model backend enforces: every field required, `null` for "not set", no extra fields, `anyOf` rather than `oneOf`, no recursion, and no length or pattern keywords. knowr enforces lengths and patterns itself (see Validation, below).
 
 | Operation | Fields | Effect |
 |---|---|---|
@@ -60,7 +60,7 @@ This is the text agents get with every worksheet, and the main thing the eval se
 
 Checks run in this order, and a submission must pass all of them:
 
-1. **Schema:** valid against `schemas/operations.schema.json`, and `worksheet` matches the worksheet being answered.
+1. **Schema:** valid against `src/knowr/schemas/operations.schema.json`, and `worksheet` matches the worksheet being answered.
 2. **Limits:** at most `max_operations` operations; claim text at most 500 characters and on one line; summary at most 120 characters; reasons and notes at most 300 characters; at most 8 keywords per page, each at most 40 characters and on one line.
 3. **References:**
    - Claim IDs exist and are current at the worksheet's base commit.

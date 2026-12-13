@@ -1,0 +1,239 @@
+"""An instance's data folder: its spaces, its token file, and first start."""
+
+import os
+import re
+import shutil
+from dataclasses import dataclass
+from functools import cached_property
+from pathlib import Path
+
+from knowr import files
+from knowr.git import Repo
+from knowr.pages import Finding, Page, parse_page
+
+SPACE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+DEFAULT_SPACE = "me"
+SKIPPED_DIRS = {".git", ".knowr", "raw"}
+
+DEFAULT_CONFIG = """\
+# How knowr treats this space. Missing keys take their defaults.
+version: 0
+
+# What belongs in this space. Agents see it, so they can skip input that doesn't fit.
+description: "Personal knowledge: facts, decisions, preferences, procedures, and status."
+
+# Where new pages go, and the kind a page gets when its frontmatter doesn't say.
+pages_root: pages
+default_kind: knowledge
+
+ask:
+  # The size of an answer, in tokens.
+  default_budget: 2000
+  # Include matching lines from inputs that haven't been interpreted yet.
+  include_pending: true
+
+map:
+  # The topic map: what ask returns with no query.
+  enabled: true
+  # Automatic keywords for each page and section; 0 for none.
+  keywords: 8
+  # Adds a line about this space to the MCP server instructions.
+  summary: true
+
+tell:
+  # The size of a worksheet, in tokens.
+  worksheet_budget: 6000
+  # The most operations one submission can hold.
+  max_operations: 50
+  # Tries an agent gets per worksheet; after that, the input waits for review.
+  max_submissions: 3
+  # review holds everything from the vacuum for a person; policy lets the rules decide.
+  vacuum_action: review
+
+# The trust each channel's inputs get: agent or imported.
+channels:
+  mcp: agent
+  http: agent
+  cli: agent
+  vacuum: imported
+"""
+
+DEFAULT_POLICY = """\
+# What merges on its own and what waits for a person. For each page, the last
+# matching rule wins; across pages, the strictest action wins.
+version: 0
+
+defaults:
+  # auto, auto-if-additive, or review.
+  action: review
+  # How long a claim stays fresh without a new source.
+  stale_after: 180d
+
+rules:
+  - kind: status
+    action: auto
+    stale_after: 30d
+  - kind: knowledge
+    action: auto-if-additive
+    stale_after: 365d
+  - kind: [process, policy]
+    action: review
+    stale_after: 365d
+"""
+
+DEFAULT_TOKENS = """\
+# Network tokens, stored only as SHA-256 hashes. Manage them with knowr token.
+version: 0
+tokens: []
+"""
+
+
+class SpaceError(Exception):
+    """A space that doesn't exist or can't be used."""
+
+
+@dataclass(frozen=True)
+class Instance:
+    """The data folder: /data in the container."""
+
+    root: Path
+
+    @classmethod
+    def from_env(cls) -> "Instance":
+        return cls(Path(os.environ.get("KNOWR_DATA", "/data")))
+
+    @property
+    def spaces_dir(self) -> Path:
+        return self.root / "spaces"
+
+    @property
+    def tokens_file(self) -> Path:
+        return self.root / "tokens.yaml"
+
+    def init(self) -> list[str]:
+        """Creates whatever is missing, never overwrites, and returns what it created."""
+        created = []
+        if not (self.spaces_dir / DEFAULT_SPACE).exists():
+            create_space(self.spaces_dir / DEFAULT_SPACE)
+            created.append(f"space {DEFAULT_SPACE}")
+        if not self.tokens_file.exists():
+            self.root.mkdir(parents=True, exist_ok=True)
+            descriptor = os.open(self.tokens_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "w") as tokens:
+                tokens.write(DEFAULT_TOKENS)
+            created.append("tokens.yaml")
+        return created
+
+    def space_names(self) -> list[str]:
+        if not self.spaces_dir.is_dir():
+            return []
+        return sorted(
+            entry.name
+            for entry in self.spaces_dir.iterdir()
+            if SPACE_NAME.fullmatch(entry.name) and entry.is_dir() and not entry.is_symlink()
+        )
+
+    def space(self, name: str) -> "Space":
+        if not SPACE_NAME.fullmatch(name):
+            raise SpaceError(f"{name!r} isn't a space name: lowercase letters, digits, and dashes, at most 32")
+        root = self.spaces_dir / name
+        if not root.is_dir() or root.is_symlink():
+            raise SpaceError(f"there's no space named {name!r}")
+        return Space(name, root)
+
+    def tokens(self) -> dict:
+        return files.load_yaml(self.tokens_file, "tokens")
+
+
+@dataclass
+class Space:
+    """One space: a git repo of pages and raw inputs, with its own config and policy."""
+
+    name: str
+    root: Path
+
+    @cached_property
+    def repo(self) -> Repo:
+        return Repo(self.root)
+
+    @cached_property
+    def config(self) -> dict:
+        return files.load_yaml(self.root / ".knowr" / "config.yaml", "config", f"{self.name}/.knowr/config.yaml")
+
+    @cached_property
+    def policy(self) -> dict:
+        return files.load_yaml(self.root / ".knowr" / "policy.yaml", "policy", f"{self.name}/.knowr/policy.yaml")
+
+    def page_paths(self) -> list[str]:
+        """Every Markdown file outside raw/ and .knowr/, relative to the space's root. Links aren't followed."""
+        found = []
+        for folder, dirs, names in os.walk(self.root, followlinks=False):
+            here = Path(folder)
+            dirs[:] = sorted(name for name in dirs if not (name == ".git" or (here == self.root and name in SKIPPED_DIRS)))
+            for name in names:
+                path = here / name
+                if name.endswith(".md") and not path.is_symlink() and path.is_file():
+                    found.append(path.relative_to(self.root).as_posix())
+        return sorted(found)
+
+    def read_page(self, path: str) -> Page:
+        data = (self.root / path).read_bytes()
+        try:
+            text = data.decode("utf-8")
+            problem = None
+        except UnicodeDecodeError:
+            text = data.decode("utf-8", errors="replace")
+            problem = Finding("encoding", path, None, "not valid UTF-8; unreadable bytes were replaced")
+        page = parse_page(text, path, self.config["default_kind"])
+        if problem:
+            page.findings.insert(0, problem)
+        return page
+
+    def read_pages(self) -> list[Page]:
+        return [self.read_page(path) for path in self.page_paths()]
+
+    def raw_paths(self) -> list[str]:
+        """Every raw input (not its envelope), relative to the space's root."""
+        raw = self.root / "raw"
+        if not raw.is_dir():
+            return []
+        return sorted(
+            path.relative_to(self.root).as_posix()
+            for path in raw.rglob("*")
+            if path.is_file() and not path.is_symlink() and path.suffix != ".json"
+        )
+
+    def envelope(self, raw_path: str) -> dict:
+        envelope_path = (self.root / raw_path).with_suffix(".json")
+        return files.load_json(envelope_path, "envelope", f"{self.name}/{envelope_path.relative_to(self.root).as_posix()}")
+
+
+def duplicate_claims(pages: list[Page]) -> list[Finding]:
+    """Claim IDs used on more than one page."""
+    pages_by_id: dict[str, list[str]] = {}
+    for page in pages:
+        for claim_id in dict.fromkeys(claim.id for claim in page.claims):
+            pages_by_id.setdefault(claim_id, []).append(page.path)
+    findings = []
+    for claim_id, paths in pages_by_id.items():
+        if len(paths) > 1:
+            for path in paths:
+                others = ", ".join(other for other in paths if other != path)
+                findings.append(Finding("claim-syntax", path, None, f"claim ID {claim_id} is also used in {others}"))
+    return findings
+
+
+def create_space(root: Path) -> None:
+    """Creates a space with default config and policy, in one commit. Builds it aside, then moves it in place."""
+    staging = root.parent / f".{root.name}.creating"
+    if staging.exists():
+        shutil.rmtree(staging)
+    repo = Repo(staging)
+    repo.init()
+    (staging / ".knowr").mkdir()
+    (staging / ".knowr" / "config.yaml").write_text(DEFAULT_CONFIG)
+    (staging / ".knowr" / "policy.yaml").write_text(DEFAULT_POLICY)
+    with repo.write_lock():
+        repo.commit_all(f"knowr: create space {root.name}")
+    staging.rename(root)
+

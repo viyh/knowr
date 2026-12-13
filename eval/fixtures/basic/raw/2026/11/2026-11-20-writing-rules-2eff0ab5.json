@@ -5,6 +5,7 @@
   "received_at": "2026-11-20T11:20:00-08:00",
   "channel": "cli",
   "client": "fixture",
+  "token": null,
   "trust": "agent",
   "note": null,
   "origin": null

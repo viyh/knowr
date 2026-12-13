@@ -53,6 +53,7 @@ channels:
 
 - `description` says what belongs in the space. Worksheets include it, so the agent can skip input that's out of scope.
 - `map` controls the topic map ([10-ask.md](10-ask.md)). `enabled: false` turns it off, along with automatic keywords and the summary. `keywords` is how many automatic keywords each page and section gets (0 for none). `summary` adds a line about the space to the MCP server instructions.
+- `tell.vacuum_action` decides what happens to vacuumed input once it's digested: `review` holds it for a person, and `policy` lets the space's rules decide ([09-policy-review.md](09-policy-review.md)).
 - `channels` sets the trust each channel's inputs get ([06-inputs.md](06-inputs.md)).
 
 ## Formats
