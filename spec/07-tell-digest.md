@@ -23,7 +23,7 @@ Pushing an input and interpreting it are separate steps. Pushing is cheap and ma
 
 ## digest: interpret
 
-- `digest(space)` returns a worksheet for the oldest pending proposal; `digest(space, proposal)` picks one.
+- `digest(space)` returns a worksheet for the oldest pending proposal; `digest(space, proposal)` picks one. A held proposal already has operations and waits for review, so it gets no worksheet.
 - The agent fills in operations and calls `digest(space, worksheet, operations)`.
 - knowr validates the operations ([08-operations.md](08-operations.md)). If they fail, it returns the errors, and the agent may resubmit up to `max_submissions` times. After that, the proposal stays `pending` and shows up in review.
 - knowr applies valid operations as one commit on the proposal branch and evaluates policy ([09-policy-review.md](09-policy-review.md)). The proposal is then `merged` or `held`.
@@ -58,7 +58,10 @@ Any agent can digest at any time: the one that pushed, a stronger model later, o
 }
 ```
 
-- **`worksheet`** is `w` plus 8 Crockford base32 characters. It pins the base commit, so operations are checked against the space as the agent saw it.
+- **`worksheet`** is `w` plus 8 Crockford base32 characters. It pins the base commit, so operations are checked against the space as the agent saw it. The service keeps worksheets in memory; one lost to a restart is simply asked for again.
+- **`today`** is the day the inputs were received, so "today" and "yesterday" in them mean what the sender meant, however long the digest waits.
+- **`inputs`** are numbered by line as `ask` numbers them. **`origin`** says how each arrived, and for the vacuum, which file it came from.
+- **`pages`** list each page's sections as heading paths (`Keys > Rotation`), the form `add_claim` takes.
 - **`instructions`** names the version of the interpretation guide ([08-operations.md](08-operations.md)). The guide's text is in the `digest` tool's description, and `knowr schema instructions` prints it, so worksheets don't repeat it.
 - **The operations schema** is the `digest` tool's input schema over MCP; `knowr schema operations` prints it.
 - A vacuum proposal's worksheet holds several inputs (`i1`, `i2`, ...).
@@ -69,5 +72,5 @@ Any agent can digest at any time: the one that pushed, a stronger model later, o
 2. Claims that cite an earlier version of the same origin (files the vacuum sent before).
 3. Claims and pages ranked by BM25 against the input text: claims first, then page titles and headings.
 
-Context is added in that order until `worksheet_budget` tokens are used, and `truncated` is set if anything was left out. Tokens are estimated as characters divided by 4.
+Context is added in that order until `worksheet_budget` tokens are used, and `truncated` is set if anything was left out. A claim brings its page along. Inputs are always whole and don't count against the budget; the vacuum already keeps each batch's inputs within it. Tokens are estimated as characters divided by 4.
 

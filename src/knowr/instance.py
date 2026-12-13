@@ -48,7 +48,7 @@ map:
   summary: true
 
 tell:
-  # The size of a worksheet, in tokens.
+  # The most tokens of context in a worksheet, and of inputs in one vacuum batch.
   worksheet_budget: 6000
   # The most operations one submission can hold.
   max_operations: 50
