@@ -69,3 +69,5 @@ Cases are run through the worksheet by whichever agent is in use. Scores are rep
 | Vacuum: 3 batches of real memories (private), 1 changed memory sent again | 4 | covered or skipped, grounded; changed lines superseded |
 | Long document | 1 | covered or skipped, grounded |
 
+
+**Runner (M2):** `scripts/eval` builds each case's space in a throwaway folder, sends the input, and writes the worksheet and the prompt. A driver answers each prompt: a model backend run by the runner, or a script on the host for agents that run outside the container, such as Claude Code. The runner then grades the answers. Every model gets the same prompt: the interpretation guide, the operations schema, and the worksheet. Results go in a gitignored `eval/results/`, with the model, its settings, tries, and time per case; a summary goes in NOTES.md.

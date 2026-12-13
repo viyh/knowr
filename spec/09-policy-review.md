@@ -2,6 +2,8 @@
 
 ## Policy
 
+In M2, knowr computes the decision and records it in the commit (`Knowr-Policy`), and every proposal is held for review. Automatic merging comes with M3.
+
 `.knowr/policy.yaml`:
 
 ```yaml
