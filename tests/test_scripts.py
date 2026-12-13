@@ -138,6 +138,15 @@ def test_vacuum_is_isolated(claude):
     assert args[-4:] == ["knowr:0", "knowr", "vacuum", "claude-code"]
 
 
+def test_vacuum_takes_knowrs_time_zone(claude, monkeypatch):
+    args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(claude), "--print").stdout)
+    assert not any(arg.startswith("TZ=") for arg in args)
+    monkeypatch.setenv("FAKE_INSPECT", "volume\\0037knowr-run\\0037/var/lib/docker/volumes/knowr-run/_data\\0037TZ=Europe/Berlin")
+    args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(claude), "--print").stdout)
+    assert args[args.index("TZ=Europe/Berlin") - 1] == "-e"
+    assert args.index("TZ=Europe/Berlin") < args.index("knowr:0")
+
+
 def test_vacuum_mounts_only_what_exists(tmp_path):
     root = tmp_path / "claude"
     (root / "projects" / "alpha" / "memory").mkdir(parents=True)

@@ -229,6 +229,7 @@ else
     set -- "$@" --rm
 fi
 set -- "$@" --read-only --cap-drop ALL --security-opt no-new-privileges
+tz=
 if [ -n "$remote" ]; then
     folder=$(real_folder "$(dirname -- "$token_file")") || die "$token_file isn't a file"
     real=$folder/$(basename -- "$token_file")
@@ -239,9 +240,9 @@ if [ -n "$remote" ]; then
 else
     # Only the folder that holds knowr's socket, read-only.
     socket_mount=$(docker inspect --format \
-        '{{range .Mounts}}{{if eq .Destination "/run/knowr"}}{{.Type}}{{"\x1f"}}{{.Name}}{{"\x1f"}}{{.Source}}{{end}}{{end}}' \
+        '{{range .Mounts}}{{if eq .Destination "/run/knowr"}}{{.Type}}{{"\x1f"}}{{.Name}}{{"\x1f"}}{{.Source}}{{end}}{{end}}{{"\x1f"}}{{range .Config.Env}}{{if eq (index (split . "=") 0) "TZ"}}{{.}}{{end}}{{end}}' \
         "$container" 2>/dev/null) || die "can't find the container $container; is knowr running?"
-    IFS=$(printf '\037') read -r kind name source <<EOF || true
+    IFS=$(printf '\037') read -r kind name source tz <<EOF || true
 $socket_mount
 EOF
     case $kind in
@@ -252,7 +253,10 @@ EOF
         *) die "the container $container has no volume at /run/knowr" ;;
     esac
     set -- "$@" --network none
+    # The same time zone as knowr, for the file times it records.
+    tz=${tz#TZ=}
 fi
+[ -z "$tz" ] || set -- "$@" -e "TZ=$tz"
 # The image's other volumes, empty and read-only, so Docker creates none for them.
 for path in /data /var/cache/knowr; do
     set -- "$@" --mount "type=tmpfs,dst=$path,readonly"

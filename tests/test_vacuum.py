@@ -230,14 +230,14 @@ def test_a_dry_run_sends_nothing(service, tree, capsys):
     assert vacuum_cli(tree, "--dry-run") == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "vacuum (dry run): 7 files in claude-code: 7 new, 0 changed, 0 unchanged"
-    assert lines[1] == "Would send user files: ~/.claude/CLAUDE.md (new), ~/.claude/rules/hosts/debian.md (new), ~/.claude/rules/style.md (new)"
+    assert lines[1] == "Would send user files: ~/.claude/CLAUDE.md (new, 29 bytes), ~/.claude/rules/hosts/debian.md (new, 25 bytes), ~/.claude/rules/style.md (new, 21 bytes)"
     assert stored(service) == {}
     assert tree.hashes() == before
 
 
 def test_the_host_path_names_the_origin(service, tree, capsys):
     assert vacuum_cli(tree, "--host-path", "/home/pat/.claude/", "--dry-run") == 0
-    assert "/home/pat/.claude/CLAUDE.md (new)" in capsys.readouterr().out
+    assert "/home/pat/.claude/CLAUDE.md (new, 29 bytes)" in capsys.readouterr().out
 
 
 # Watching
@@ -522,7 +522,7 @@ def test_the_cli_reads_a_sources_file(service, tree, tmp_path, monkeypatch, caps
     assert main(["vacuum", "--sources", "-", "--mounts"]) == 0
     assert capsys.readouterr().out == "claude-code\tclaude-code\t/home/pat/.claude\n"
     assert main(["vacuum", "--sources", str(path), "--root", str(tree.mounts), "--dry-run"]) == 0
-    assert "/home/pat/.claude/CLAUDE.md (new)" in capsys.readouterr().out
+    assert "/home/pat/.claude/CLAUDE.md (new, 29 bytes)" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

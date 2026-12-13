@@ -395,7 +395,7 @@ def run(client: Client, space: str, sources: list[Source], out: IO[str], *, dry_
     if dry_run:
         new = {id(item) for item in result.new}
         for batch, items in _by_batch(result.to_send):
-            listed = ", ".join(f"{item.candidate.display} ({'new' if id(item) in new else 'changed'})" for item in items)
+            listed = ", ".join(f"{item.candidate.display} ({'new' if id(item) in new else 'changed'}, {len(item.text.encode()):,} bytes)" for item in items)
             print(f"Would send {batch}: {listed}", file=out)
     else:
         for line in _report(send(client, space, result.to_send)):

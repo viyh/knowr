@@ -3,10 +3,11 @@
 ## One container
 
 ```bash
-docker run -d --name knowr -v ~/knowr:/data knowr:0
+docker run -d --name knowr -e TZ=America/New_York -v ~/knowr:/data knowr:0
 ```
 
 - One image, one process, and one data directory.
+- `TZ` sets the time zone for the dates knowr records, such as when an input was received and the date in its file name. Without it, they're in UTC. The vacuum takes the same time zone from the knowr container.
 - No port is published by default. Local clients reach knowr through `docker exec` (below), so a fresh instance has nothing listening outside the container.
 - `/data` holds everything that can't be rebuilt:
 
@@ -39,7 +40,7 @@ Anything that can run `docker exec` in the container administers the instance. T
 Publish the port on loopback only, then create a token for each client:
 
 ```bash
-docker run -d --name knowr -p 127.0.0.1:8765:8765 -v ~/knowr:/data knowr:0
+docker run -d --name knowr -e TZ=America/New_York -p 127.0.0.1:8765:8765 -v ~/knowr:/data knowr:0
 docker exec -it knowr knowr token create claude-desktop --space me --scope write
 ```
 

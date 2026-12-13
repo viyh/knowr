@@ -21,10 +21,10 @@ You need Docker (Docker Desktop, Colima, or Docker Engine) and a checkout of thi
 docker build -t knowr:0 .
 ```
 
-**2. Start knowr.** Your knowledge lives in `~/knowr`, as Markdown in git. Nothing listens outside the container.
+**2. Start knowr.** Your knowledge lives in `~/knowr`, as Markdown in git. Nothing listens outside the container. Set `TZ` to your time zone; without it, dates are in UTC.
 
 ```bash
-docker run -d --name knowr -v ~/knowr:/data knowr:0
+docker run -d --name knowr -e TZ=America/New_York -v ~/knowr:/data knowr:0
 ```
 
 **3. Connect Claude Code.** `--scope user` makes knowr available in every project. Any MCP client that starts stdio servers connects the same way.
@@ -322,7 +322,7 @@ Other folders, such as a notes directory, go in a `vacuum.yaml` sources file, pa
 Local clients need no secrets. For anything that can't run `docker exec`, publish the port on loopback and give each client its own token:
 
 ```bash
-docker run -d --name knowr -p 127.0.0.1:8765:8765 -v ~/knowr:/data knowr:0
+docker run -d --name knowr -e TZ=America/New_York -p 127.0.0.1:8765:8765 -v ~/knowr:/data knowr:0
 docker exec -it knowr knowr token create claude-desktop --space me --scope write
 ```
 
