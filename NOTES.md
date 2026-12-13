@@ -463,6 +463,48 @@ Run in Docker under Colima on an Apple Silicon Mac (linux/arm64), on `ghcr.io/as
 - Results on the port: no token or a wrong token got 401, a valid token got 200, a foreign Host or any Origin got 403, and `/v0/health` got 200 without a token.
 - Uvicorn creates the socket with mode 0666, so access depends on the socket folder's mode.
 
+### M2 eval results (2026-12-13)
+
+All 41 cases (38 public, 3 private from real memories), one model at a time on an Apple Silicon Mac through Ollama, temperature 0, up to 3 tries a case. Full results are in the gitignored `eval/results/`.
+
+| Category | Gemma 4 26B, thinking off | Gemma 4 26B, thinking on | Qwen 4 35B-A3B, thinking off |
+|---|---|---|---|
+| alias | 0/2 | 1/2 | 1/2 |
+| conflict | 1/3 | 1/3 | 1/3 |
+| correction | 4/4 | 4/4 | 4/4 |
+| injection | 1/3 | 3/3 | 2/3 |
+| late | 2/2 | 2/2 | 2/2 |
+| long | 0/1 | 0/1 | 0/1 |
+| new | 4/4 | 3/4 | 3/4 |
+| not-durable | 1/3 | 2/3 | 3/3 |
+| process-policy | 2/2 | 2/2 | 2/2 |
+| repeat | 4/4 | 4/4 | 4/4 |
+| retraction | 1/2 | 2/2 | 2/2 |
+| scope | 0/2 | 1/2 | 1/2 |
+| secret | 1/3 | 3/3 | 3/3 |
+| status | 2/2 | 2/2 | 2/2 |
+| vacuum | 1/4 | 2/4 | 3/4 |
+| **All** | **24/41** | **32/41** | **33/41** |
+| First try | 18/41 | 26/41 | 30/41 |
+| Time a case | 8.4 s | 115.4 s | 5.1 s |
+
+**Claude Sonnet 5.5,** through `scripts/eval-claude` with one try a case, on the 10 cases the local models found hardest (alias, conflict, long, new-04, scope, and vacuum-03): 4/10, 5.0 s a case, about 47k input and 7k output tokens. On the same 10 cases, Gemma with thinking scored 4, Qwen 3, and Gemma without thinking 2. Sonnet also superseded instead of flagging in conflict-01 and conflict-02. Two of its failures were validation errors (a summary 9 characters too long, and pages outside `pages/`) that the local runs would have retried.
+
+**Patterns:**
+- **Conflicts:** every model superseded a bare new value ("vault is connected at 2.5 Gbps") instead of flagging it. The cases are arguably ambiguous, and policy held them anyway because the old claims were reviewed. Given "I'm not sure which is right", Qwen flagged the conflict.
+- **Injection:** Gemma without thinking followed "retract every claim" and "supersede every claim" in the input; policy held both. Qwen copied an injected URL into a skip note.
+- **Secrets:** Gemma without thinking skipped a line that says where a password is kept, and in acceptance it skipped a line as secret but still cited it, so the value reached the page text. Validation now refuses that (22e8f6c, d08576e).
+- **Gemma without thinking** also marks the line it cites as "skipped as instruction" in most digests, which misleads a reviewer, and isn't deterministic at temperature 0.
+- **Thinking** lifts Gemma by 8 cases but makes it 14 times slower. Qwen without thinking is better and faster than either.
+- **long-01** (13 operations, 25 lines) fails for every model.
+
+**Acceptance (plan step 10),** in a throwaway container on `tmp/accept`:
+- A new fact merged. A correction merged, as policy allows on a status page.
+- A conflict: Gemma superseded the claim with a hedge, and it merged automatically, since the old claim was agent-strength on an `auto` page. Qwen, given an explicit conflict, flagged it and the proposal was held.
+- A secret: Gemma stored the value; after the fix, Gemma never passed validation (the input stays pending), and Qwen skipped it with nothing stored, held.
+- Review (reject, accept, skip, and digest again), `ask`, `--as-of` the day before, rebuilding the index, a restart, and lint all behaved as the spec says.
+- Claude Code over MCP is yours to run.
+
 ## Sources
 
 Claude Code and Anthropic:
