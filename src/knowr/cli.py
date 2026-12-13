@@ -73,7 +73,10 @@ def build_parser() -> argparse.ArgumentParser:
     hook = commands.add_parser("hook", help="print context from knowr for an agent's hook, given the hook's event on standard input")
     hook.add_argument("tool", choices=hooks.TOOLS)
     hook.add_argument("--space", default=DEFAULT_SPACE, help=f"the space to read (default: {DEFAULT_SPACE})")
-    hook.add_argument("--budget", type=int, default=400, help="the most tokens of context for an event (default: 400)")
+    hook.add_argument("--budget", type=int, default=400, help="the most tokens of notes added to a prompt (default: 400)")
+    hook.add_argument(
+        "--start-budget", type=int, default=hooks.MAX_BUDGET, help=f"the most tokens of map at session start (default and most: {hooks.MAX_BUDGET})"
+    )
     hook.add_argument("--min-terms", type=int, default=2, help="how many of a prompt's words a note must contain to be added (default: 2)")
 
     schema = commands.add_parser("schema", help="print one of knowr's JSON Schemas")
@@ -247,7 +250,7 @@ def cmd_hook(args: argparse.Namespace) -> int:
     if len(data) > hooks.MAX_INPUT:
         return 0
     try:
-        output = hooks.claude_code(data.decode("utf-8"), from_env(), args.space, args.budget, args.min_terms)
+        output = hooks.claude_code(data.decode("utf-8"), from_env(), args.space, args.budget, args.min_terms, args.start_budget)
     except Exception as error:
         print(f"knowr hook: {error}", file=sys.stderr)
         return 0

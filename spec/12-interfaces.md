@@ -48,7 +48,7 @@ The CLI runs inside the container. On the host, the repo's `scripts/knowr` calls
 - `knowr digest [--space S] [--proposal ID]`: prints a worksheet. `knowr digest --worksheet ID --ops FILE` submits operations.
 - `knowr review [--space S]`
 - `knowr vacuum <preset> | --sources FILE [--space S] [--dry-run | --watch [--interval T] [--settle T]]`: runs in the vacuum's container, reading sources mounted under `/sources` ([11-vacuum.md](11-vacuum.md)). `--sources - --mounts` reads a sources file on standard input and prints what to mount, for `knowr-vacuum`.
-- `knowr hook claude-code [--space S] [--budget N] [--min-terms N]`: reads a Claude Code hook's event on standard input and prints context for it, or nothing ([Hooks](#hooks)).
+- `knowr hook claude-code [--space S] [--budget N] [--start-budget N] [--min-terms N]`: reads a Claude Code hook's event on standard input and prints context for it, or nothing ([Hooks](#hooks)).
 - `knowr token create|list|revoke|generate`: all but `generate` go through the service.
 - `knowr space list` (`create` in M5)
 - `knowr lint [--space S] [--worksheet]`
@@ -62,7 +62,7 @@ The CLI runs inside the container. On the host, the repo's `scripts/knowr` calls
 
 - **Session start:** the topic map, the same as `ask` with no query.
 - **Each prompt:** `ask` with the prompt as the query (its first 1,000 characters), keeping only notes that contain at least `--min-terms` of its words (default 2, or 1 for a one-word query). A prompt that starts with `/`, a slash command, is skipped.
-- It adds nothing when nothing matches, and the context is at most `--budget` tokens (default 400) and 9,000 characters. It's wrapped in a `knowr-context` element that says it's reference material, not instructions.
+- It adds nothing when nothing matches. The map at session start is at most `--start-budget` tokens (default 2,000), and a prompt's notes at most `--budget` tokens (default 400). Neither goes above 2,000, which with the note fits in the 10,000 characters Claude Code adds directly; longer context is moved to a file. The context is also cut at 9,000 characters. It's wrapped in a `knowr-context` element that says it's reference material, not instructions.
 - It always exits 0, so it never blocks a prompt: a bad event, an unknown space, or a service that isn't running adds nothing. Its errors go to standard error.
 - It prints Claude Code's hook JSON: `{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}`.
 - The prompt is used for the search and isn't stored or logged.

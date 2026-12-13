@@ -76,6 +76,20 @@ def test_a_session_start_gets_the_map(notes):
     assert "unreviewed inputs" in added
 
 
+def test_a_session_start_fills_its_own_budget_without_being_cut(notes):
+    create_space(notes.root / "data" / "spaces" / "big")
+    inputs = [{"input": f"Note {number}: build box {number} runs Debian with {number} cores and a quiet fan.\n"} for number in range(150)]
+    assert notes.local("POST", "/v0/s/big/batch", {"inputs": inputs, "client": "test"}).status == 200
+    start = {"hook_event_name": "SessionStart", "source": "startup"}
+    added = context(hook(notes, start, "--space", "big"), "SessionStart")
+    assert len(added) <= hooks.MAX_CONTEXT and "\n…\n" not in added
+    assert added.endswith("</knowr-context>") and "\nMore: " in added
+    listed = added.count("\n- raw/")
+    assert listed > context(hook(notes, start, "--space", "big", "--start-budget", "400"), "SessionStart").count("\n- raw/")
+    assert context(hook(notes, start, "--space", "big", "--start-budget", "5000"), "SessionStart") == added
+    assert context(hook(notes, start, "--space", "big", "--budget", "100"), "SessionStart") == added
+
+
 def test_an_empty_space_adds_nothing(notes):
     create_space(notes.root / "data" / "spaces" / "empty")
     assert hook(notes, {"hook_event_name": "SessionStart", "source": "startup"}, "--space", "empty") is None
