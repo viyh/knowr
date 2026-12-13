@@ -1,0 +1,155 @@
+#!/bin/sh
+# Starts the knowr vacuum in a container that sees only the files it may
+# read, each mounted read-only, and that has no network.
+set -eu
+
+usage() {
+    cat >&2 <<'EOF'
+Usage: knowr-vacuum claude-code [--path DIR] [--dry-run | --watch] [--print]
+
+  --path DIR   the Claude Code folder (default: ~/.claude)
+  --dry-run    list what would be read, and store nothing
+  --watch      keep running in a detached container that restarts with Docker
+  --print      print the docker command without running it
+
+KNOWR_CONTAINER names the knowr container (default: knowr), and
+KNOWR_IMAGE the image (default: knowr:0).
+EOF
+    exit "${1:-2}"
+}
+
+die() {
+    printf 'knowr-vacuum: %s\n' "$1" >&2
+    exit 1
+}
+
+skip() {
+    printf 'knowr-vacuum: skipped %s (%s)\n' "$1" "$2" >&2
+}
+
+# Docker's --mount syntax can't carry commas, quotes, or newlines in a path.
+mountable() {
+    case $1 in
+        *,* | *\"* | *'
+'*)
+            skip "$1" "Docker can't mount a path with a comma, quote, or newline"
+            return 1 ;;
+    esac
+    return 0
+}
+
+# Prints an argument, quoted for the shell if it needs it.
+quote() {
+    case $1 in
+        '' | *[!A-Za-z0-9_./:=,@%+-]*)
+            printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+        *)
+            printf '%s' "$1" ;;
+    esac
+}
+
+# Prints a command, one mount per line.
+show() {
+    line=
+    for arg do
+        if [ "$arg" = --mount ] || [ "$arg" = "$image" ]; then
+            printf '%s \\\n' "$line"
+            line="  $(quote "$arg")"
+        elif [ -z "$line" ]; then
+            line=$(quote "$arg")
+        else
+            line="$line $(quote "$arg")"
+        fi
+    done
+    printf '%s\n' "$line"
+}
+
+preset=
+root=
+mode=
+print_only=
+while [ $# -gt 0 ]; do
+    case $1 in
+        claude-code) preset=$1 ;;
+        --path)
+            [ $# -ge 2 ] || usage
+            root=$2
+            shift ;;
+        --dry-run | --watch)
+            [ -z "$mode" ] || [ "$mode" = "$1" ] || die "--dry-run and --watch can't be combined"
+            mode=$1 ;;
+        --print) print_only=1 ;;
+        -h | --help) usage 0 ;;
+        *) usage ;;
+    esac
+    shift
+done
+[ -n "$preset" ] || usage
+
+container=${KNOWR_CONTAINER:-knowr}
+image=${KNOWR_IMAGE:-knowr:0}
+root=${root:-${HOME:?}/.claude}
+[ -d "$root" ] || die "$root isn't a folder"
+root=$(CDPATH='' cd -- "$root" && pwd -P)
+mountable "$root" || exit 1
+dst=/sources/$preset
+
+set -- docker run
+if [ "$mode" = --watch ]; then
+    set -- "$@" -d --name "$container-vacuum" --restart unless-stopped
+else
+    set -- "$@" --rm
+fi
+set -- "$@" --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --volumes-from "$container:ro"
+
+mounts=0
+
+# CLAUDE.md, mounted as a single file.
+if [ -f "$root/CLAUDE.md" ]; then
+    set -- "$@" --mount "type=bind,src=$root/CLAUDE.md,dst=$dst/CLAUDE.md,readonly"
+    mounts=$((mounts + 1))
+fi
+
+# rules/, unless it's a link to somewhere else.
+if [ -L "$root/rules" ]; then
+    skip "$root/rules" "symbolic link"
+elif [ -d "$root/rules" ]; then
+    set -- "$@" --mount "type=bind,src=$root/rules,dst=$dst/rules,readonly"
+    mounts=$((mounts + 1))
+fi
+
+# Each project's memory folder, unless a link leads out of the tree.
+if [ -L "$root/projects" ]; then
+    skip "$root/projects" "symbolic link"
+elif [ -d "$root/projects" ]; then
+    for project in "$root"/projects/*; do
+        memory=$project/memory
+        [ -d "$memory" ] || continue
+        if [ -L "$project" ] || [ -L "$memory" ]; then
+            skip "$memory" "symbolic link"
+            continue
+        fi
+        mountable "$memory" || continue
+        name=${project##*/}
+        set -- "$@" --mount "type=bind,src=$memory,dst=$dst/projects/$name/memory,readonly"
+        mounts=$((mounts + 1))
+    done
+fi
+
+[ "$mounts" -gt 0 ] || die "found nothing to read in $root"
+
+set -- "$@" "$image" knowr vacuum "$preset"
+if [ -n "$mode" ]; then
+    set -- "$@" "$mode"
+fi
+
+if [ -n "$print_only" ]; then
+    show "$@"
+    exit 0
+fi
+show "$@" >&2
+if [ "$mode" = --watch ]; then
+    docker rm -f "$container-vacuum" >/dev/null 2>&1 || true
+fi
+exec "$@"

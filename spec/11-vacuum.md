@@ -12,7 +12,9 @@ The vacuum pulls existing memories and docs into a space. It's optional: pushing
 
 - **Narrow mounts:** the script mounts only what the vacuum may read, each one read-only, at the same relative path under `/sources/<name>`. For `claude-code` that means `~/.claude/CLAUDE.md`, `~/.claude/rules`, and each `~/.claude/projects/*/memory` folder. Transcripts, settings, credentials, skills, and plugins are never mounted, so the container can't see them. The allowlist inside the vacuum checks again.
 - The script mounts only paths that exist, and always with `--mount`, never `-v`. Given a missing path, `-v` creates a folder there on the host; `--mount` refuses.
+- A folder reached through a symbolic link is skipped and reported, so a link can't widen what's mounted. So is a path that `--mount` can't express (one with a comma, quote, or newline).
 - The vacuum runs as the same user as the service, which is the only user that can reach its socket.
+- Locally, its container has no network, a read-only root filesystem, and no Linux capabilities. It reaches knowr only through the socket.
 - The script prints the `docker run` command it runs; `--print` prints it without running it.
 - It's a client like any other. It pushes through the local socket, or through the HTTP API with a `write` token for a remote instance. Its channel is `vacuum`, so its inputs get trust `imported`.
 - The service container never mounts sources.
@@ -42,7 +44,7 @@ sources:
 - `path` is on the host. The script mounts each source read-only at `/sources/<name>`: only the folders its preset allows, or the whole `path` for a source without a preset. It then passes the file to the container.
 - `preset` fills in `include`, `exclude`, and origin details for a known tool. Without a preset, `include` is required.
 - `kind` is a hint for the worksheet. The agent decides.
-- `knowr-vacuum <preset>` with no sources file uses the preset's default path (`~/.claude` for `claude-code`).
+- `knowr-vacuum <preset>` with no sources file uses the preset's default path (`~/.claude` for `claude-code`), or the folder given with `--path`.
 
 ## Watching
 

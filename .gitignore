@@ -1,2 +1,6 @@
 # Eval cases built from real memories stay on this machine.
 eval/private/
+.venv/
+__pycache__/
+.pytest_cache/
+tmp/

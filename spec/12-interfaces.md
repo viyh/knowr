@@ -32,15 +32,15 @@ With `map.summary` on, knowr adds one line per space after these instructions ([
 
 ## CLI
 
-The CLI runs inside the container. On the host, the repo's `scripts/knowr` calls `docker exec -it knowr knowr "$@"`, and `scripts/knowr-vacuum` starts the vacuum with narrow mounts ([11-vacuum.md](11-vacuum.md)).
+The CLI runs inside the container. On the host, the repo's `scripts/knowr` calls `docker exec -i knowr knowr "$@"`, adding `-t` in a terminal, and `scripts/knowr-vacuum` starts the vacuum with narrow mounts ([11-vacuum.md](11-vacuum.md)).
 
-- `knowr serve`: runs the service; the container's entrypoint.
+- `knowr serve`: runs the service; the image's default command.
 - `knowr mcp`: MCP over stdio, for local clients; runs the `knowr-mcp` adapter.
 - `knowr ask [QUERY] [--space S] [--page P] [--map] [--budget N] [--as-of DATE]`
 - `knowr tell [FILE|-] [--space S] [--note TEXT]`: prints a receipt.
 - `knowr digest [--space S] [--proposal ID]`: prints a worksheet. `knowr digest --worksheet ID --ops FILE` submits operations.
 - `knowr review [--space S]`
-- `knowr vacuum <preset> | --sources FILE [--dry-run]`
+- `knowr vacuum <preset> | --sources FILE [--dry-run | --watch]`
 - `knowr token create|list|revoke|generate`
 - `knowr space list` (`create` in M5)
 - `knowr lint [--space S] [--worksheet]`

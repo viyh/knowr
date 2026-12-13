@@ -9,7 +9,7 @@ knowr keeps the context your agents need (facts, decisions, preferences, procedu
 
 > **Status: pre-release.** The design is done ([spec v0.2](spec/README.md)), and the first milestone, M1, is being built ([plan](plans/m1.md)). Until M1 is done, the commands below describe how knowr will work, not how it works today. See the [roadmap](#roadmap).
 
-**Contents:** [Quickstart](#quickstart) · [How it works](#how-it-works) · [Commands](#commands) · [Pulling in memories](#pulling-in-memories-the-vacuum) · [Network access](#network-access-and-tokens) · [Security](#security) · [Teams](#teams) · [Removing knowr](#removing-knowr) · [Roadmap](#roadmap) · [Repository](#repository)
+**Contents:** [Quickstart](#quickstart) · [How it works](#how-it-works) · [Commands](#commands) · [Pulling in memories](#pulling-in-memories-the-vacuum) · [Network access](#network-access-and-tokens) · [Security](#security) · [Teams](#teams) · [Removing knowr](#removing-knowr) · [Roadmap](#roadmap) · [Repository](#repository) · [Development](#development)
 
 ## Quickstart
 
@@ -216,7 +216,7 @@ flowchart LR
   src -->|"tell, over the socket"| knowr["knowr"]
 ```
 
-- **Narrow mounts.** `knowr-vacuum` mounts only the files and folders on the allowlist, each read-only. Everything else in `~/.claude` doesn't exist inside the container.
+- **Narrow mounts.** `knowr-vacuum` mounts only the files and folders on the allowlist, each read-only. Everything else in `~/.claude` doesn't exist inside the container. The container also has no network.
 - **Nothing changes at the source.** Inputs are copies; removing knowr leaves your memories as they were.
 - **Only changes are sent.** Re-running sends new and changed files, compared by SHA-256. With `--watch`, it checks every minute and sends a file once it has been unchanged for five minutes, so a memory edited several times in one session arrives once.
 - **Held for review.** Vacuumed inputs are searchable at once, but claims made from them wait for a person while `vacuum_action` is `review`.
@@ -283,10 +283,26 @@ Your spaces stay in `~/knowr`, as a git repo, until you delete the folder. Nothi
 
 | Path | Holds |
 |---|---|
+| [src/knowr/](src/knowr/) | The service and the CLI |
+| [knowr-mcp/](knowr-mcp/) | The MCP adapter, a separate package |
+| [scripts/](scripts/) | Host scripts: `knowr`, `knowr-vacuum`, and `dev` |
+| [tests/](tests/) | Tests for the core and the host scripts |
 | [spec/](spec/README.md) | The design, one topic per file. Where the code and the spec differ, the spec wins. |
 | [plans/](plans/) | Milestone plans, starting with [M1](plans/m1.md) |
 | [schemas/](schemas/) | JSON Schemas for operations and other contracts |
 | [eval/](eval/) | Eval cases and fixtures |
 | [NOTES.md](NOTES.md) | The research and reasoning behind the design |
 
-The development setup arrives with M1 step 1: everything builds and runs in Docker, with nothing installed on the host.
+## Development
+
+Everything builds and runs in Docker, with nothing installed on the host. `scripts/dev` runs a command in the uv Python image, with the repo mounted:
+
+```bash
+scripts/dev uv run --all-packages pytest
+scripts/dev uv lock
+docker build -t knowr:0 .
+```
+
+- **Two packages, one lockfile.** `knowr` is the service and CLI. `knowr-mcp` is the MCP adapter: it talks to knowr only through the HTTP API, so it can move to its own repo. Tests fail if either imports the other.
+- **Pinned.** Python packages are locked in `uv.lock` with hashes, and both base images are pinned by digest.
+- **Tests never read real data.** The vacuum tests build a fake `~/.claude`, with decoys that must never be mounted.

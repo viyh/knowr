@@ -1,0 +1,23 @@
+#!/bin/sh
+# Runs a command in the uv Python image, with this repo mounted at /src.
+# Example: scripts/dev uv run --all-packages pytest
+set -eu
+
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+image=ghcr.io/astral-sh/uv:python3.14-trixie-slim@sha256:7e6ab7c586d3c3f04c87402afbd6ff91173fc7b127f4ee76e89c57e95a7cfca6
+
+tty=
+if [ -t 0 ] && [ -t 1 ]; then
+    tty=-t
+fi
+
+exec docker run --rm -i $tty \
+    --mount "type=bind,src=$repo,dst=/src" \
+    --mount type=volume,src=knowr-dev-uv,dst=/root/.cache/uv \
+    --mount type=volume,src=knowr-dev-venv,dst=/venv \
+    --workdir /src \
+    --env UV_PROJECT_ENVIRONMENT=/venv \
+    --env UV_PYTHON_DOWNLOADS=never \
+    --env UV_LINK_MODE=copy \
+    --env PYTHONDONTWRITEBYTECODE=1 \
+    "$image" "$@"
