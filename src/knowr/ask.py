@@ -8,6 +8,7 @@ from knowr.index import Index, Snapshot
 
 MAX_BUDGET = 100_000
 MAX_ITEMS = 2000
+MAX_MIN_TERMS = 10
 LINE_LIMIT = 300
 MORE_LIMIT = 10
 SUMMARY_LIMIT = 400
@@ -29,11 +30,29 @@ def tokens(text: str) -> int:
 
 def ask(index: Index, query: str | None = None, *, page: str | None = None, map: bool = False, budget: int | None = None) -> str:
     """Answers from the index: passages for a query, the map with no query or with map, or a whole page."""
+    return answer(index, query, page=page, map=map, budget=budget).text
+
+
+@dataclass(frozen=True)
+class Answer:
+    """ask's text, and how much it found: for a query, the items that matched; for the map, pages plus unreviewed inputs."""
+
+    text: str
+    found: int | None
+
+
+def answer(
+    index: Index, query: str | None = None, *, page: str | None = None, map: bool = False, budget: int | None = None, min_terms: int = 1
+) -> Answer:
+    """ask, with a count of what it found. With min_terms, a query matches only items that contain that many of its words."""
     query = " ".join((query or "").split())
     if page is not None and (query or map):
         raise AskError("ask takes a page or a query, not both")
     if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or not 1 <= budget <= MAX_BUDGET):
         raise AskError(f"budget must be a whole number from 1 to {MAX_BUDGET}")
+    if isinstance(min_terms, bool) or not isinstance(min_terms, int) or not 1 <= min_terms <= MAX_MIN_TERMS:
+        raise AskError(f"min_terms must be a whole number from 1 to {MAX_MIN_TERMS}")
+    found = None
     with index.reading() as snapshot:
         budget = budget or snapshot.config["ask"]["default_budget"]
         map_on = snapshot.config["map"]["enabled"]
@@ -41,11 +60,16 @@ def ask(index: Index, query: str | None = None, *, page: str | None = None, map:
             header, body = f"ask --page {page}", _whole_page(snapshot, page, budget)
         elif not query:
             header, body = "ask", _contents(snapshot, budget) if map_on else MAP_OFF
+            found = _size(snapshot) if map_on else 0
         elif map:
             header, body = f'ask --map "{query}"', _map(snapshot, query, budget) if map_on else MAP_OFF
         else:
-            header, body = f'ask "{query}"', _passages(snapshot, query, budget)
-    return f"{header} (budget {budget}, used {tokens(body)})\n\n{body}"
+            match = _match(snapshot, query)
+            if min_terms > 1:
+                _keep_enough_terms(snapshot, match, min_terms)
+            header, body = f'ask "{query}"', _passages(snapshot, match, budget)
+            found = len(match.items)
+    return Answer(f"{header} (budget {budget}, used {tokens(body)})\n\n{body}", found)
 
 
 def summary(index: Index) -> str | None:
@@ -202,8 +226,24 @@ def _words(con, texts: list[str], stems: set[str]) -> list[set[str]]:
     return [found.get(i, set()) for i in range(1, len(texts) + 1)]
 
 
-def _passages(snapshot: Snapshot, query: str, budget: int) -> str:
-    match = _match(snapshot, query)
+def _keep_enough_terms(snapshot: Snapshot, match: Match, min_terms: int) -> None:
+    """Drops items with fewer of the query's words than min_terms, or than the query has if that's fewer."""
+    stems = {term for _, term in match.terms}
+    needed = min(min_terms, len(stems))
+    if needed <= 1:
+        return
+    found = _words(snapshot.con, [item.text for item in match.items], stems)
+    match.items = [item for item, words in zip(match.items, found, strict=True) if len(words) >= needed]
+
+
+def _size(snapshot: Snapshot) -> int:
+    """Pages plus unreviewed inputs: what the map lists."""
+    (pages,) = snapshot.con.execute("SELECT count(*) FROM page").fetchone()
+    (inputs,) = snapshot.con.execute(f"SELECT count(*) FROM raw_input WHERE status IN ('pending', 'held') AND path NOT IN ({REPLACED})").fetchone()
+    return pages + inputs
+
+
+def _passages(snapshot: Snapshot, match: Match, budget: int) -> str:
     candidates = match.items[:MAX_ITEMS]
     if not candidates:
         return "No matches."

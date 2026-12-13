@@ -2,8 +2,8 @@
 
 ## To decide
 
-1. **Claim IDs:** whether 6 base32 characters (about a billion values) is right, or shorter IDs that are easier to read.
-2. **Sections:** addressed by heading text (readable, but breaks if a heading is renamed), or by stable anchors (sturdy, but adds markup).
+1. **Claim IDs (decided 2026-12-13):** 6 Crockford base32 characters (about a billion values), random, with a uniqueness check when knowr applies operations ([05-claims.md](05-claims.md)).
+2. **Sections (decided 2026-12-13):** addressed by heading text, which keeps pages plain Markdown; a heading renamed through knowr updates what refers to it.
 3. **Retention** of rejected proposal branches.
 4. **Entity registry:** in the MVP, or later. This draft leaves it out; claims link to entities only through page text.
 5. **Review UI:** terminal only, or also a local web page later.

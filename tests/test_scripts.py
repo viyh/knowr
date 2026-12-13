@@ -138,6 +138,24 @@ def test_vacuum_is_isolated(claude):
     assert args[-4:] == ["knowr:0", "knowr", "vacuum", "claude-code"]
 
 
+def test_the_claude_code_hooks_file_runs_the_hook_and_never_blocks():
+    settings = json.loads((SCRIPTS / "claude-code-hooks.json").read_text())
+    assert set(settings) == {"hooks"} and set(settings["hooks"]) == {"SessionStart", "UserPromptSubmit"}
+    assert settings["hooks"]["SessionStart"][0]["matcher"] == "startup|clear|compact"
+    assert "matcher" not in settings["hooks"]["UserPromptSubmit"][0]
+    for groups in settings["hooks"].values():
+        (hook,) = groups[0]["hooks"]
+        assert hook == {"type": "command", "command": "docker exec -i knowr knowr hook claude-code 2>/dev/null || true", "timeout": 10}
+
+
+def test_the_claude_code_mcp_file_matches_the_readme():
+    settings = json.loads((SCRIPTS / "claude-code-mcp.json").read_text())
+    assert settings == {"mcpServers": {"knowr": {"command": "docker", "args": ["exec", "-i", "knowr", "knowr", "mcp"]}}}
+    readme = (SCRIPTS.parent / "README.md").read_text()
+    assert "claude mcp add --scope user knowr -- docker exec -i knowr knowr mcp" in readme
+    assert "--settings ~/knowr-repo/scripts/claude-code-hooks.json --mcp-config ~/knowr-repo/scripts/claude-code-mcp.json" in readme
+
+
 def test_vacuum_takes_knowrs_time_zone(claude, monkeypatch):
     args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(claude), "--print").stdout)
     assert not any(arg.startswith("TZ=") for arg in args)

@@ -10,7 +10,7 @@ A claim is a single-line Markdown list item that ends with a knowr footnote refe
 [^kq7m2xa]: raw/2026/12/2026-12-12-build-box-ssh-3f9a2c1d.md#L1-2 | from 2026-12-12 | supersedes kp2r8tc: changed after the host key rotation
 ```
 
-**Claim ID:** the footnote label: `k` followed by 6 lowercase Crockford base32 characters (`0-9`, `a-z` without `i`, `l`, `o`, `u`). knowr generates IDs, never the agent, and keeps them unique within the space.
+**Claim ID:** the footnote label: `k` followed by 6 lowercase Crockford base32 characters (`0-9`, `a-z` without `i`, `l`, `o`, `u`). knowr generates IDs, never the agent, at random. When it applies operations it checks each new ID against every ID in the space, on main and on open proposals, and draws again on a clash, so two claims never share one.
 
 **Footnote body:**
 

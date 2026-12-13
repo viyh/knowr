@@ -52,6 +52,14 @@ The last command, with no query, prints a map of everything in the space.
 
 `--watch` keeps it running, so a memory an agent writes reaches knowr a few minutes later.
 
+**6. Optional: knowr context in every prompt.** Claude Code calls `ask` when it decides to. Its hooks make that automatic: each session starts with knowr's topic map, and each prompt gets the notes that match it. Nothing is added when nothing matches, and if knowr isn't running, your prompt goes through as usual. Try it for one session, with knowr's tools as well, from any folder, without changing your settings:
+
+```bash
+claude --settings ~/knowr-repo/scripts/claude-code-hooks.json --mcp-config ~/knowr-repo/scripts/claude-code-mcp.json
+```
+
+Replace `~/knowr-repo` with where this repo is. To keep the hooks, copy the `hooks` block from that file into `~/.claude/settings.json`; step 3 keeps the tools.
+
 That's all a single-user setup needs. For clients that can't run `docker exec`, see [Network access](#network-access-and-tokens).
 
 ## How it works
@@ -251,6 +259,7 @@ Run these with the host script `./scripts/knowr`, or inside the container with `
 | `knowr tell [FILE\|-] [--note TEXT]` | Push an input and print its receipt | M1 |
 | `knowr token create\|list\|revoke\|generate` | Manage network tokens | M1 |
 | `knowr mcp` | MCP over stdio, for local clients | M1 |
+| `knowr hook claude-code` | Print context for a Claude Code hook: the topic map at session start, and the notes that match each prompt | M1 |
 | `knowr space list` | List spaces and their descriptions | M1 |
 | `knowr index --rebuild` | Rebuild the index from git | M1 |
 | `knowr schema NAME` | Print a JSON Schema: `envelope`, `operations`, `receipt`, or `vacuum` | M1 |
@@ -405,7 +414,7 @@ docker rm -f -v knowr
 |---|---|
 | [src/knowr/](src/knowr/) | The service and the CLI |
 | [knowr-mcp/](knowr-mcp/) | The MCP adapter, a separate package |
-| [scripts/](scripts/) | Host scripts: `knowr`, `knowr-vacuum`, and `dev` |
+| [scripts/](scripts/) | Host scripts: `knowr`, `knowr-vacuum`, and `dev`, and `claude-code-hooks.json` and `claude-code-mcp.json` for trying knowr in Claude Code |
 | [tests/](tests/) | Tests for the core and the host scripts |
 | [spec/](spec/README.md) | The design, one topic per file. Where the code and the spec differ, the spec wins. |
 | [plans/](plans/) | Milestone plans, starting with [M1](plans/m1.md) |

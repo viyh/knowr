@@ -10,7 +10,7 @@ Only the socket serves administration, under `/v0/admin/`: listing spaces (`GET 
 
 Port 8765 in the container, published only on request and only on loopback ([02-deploy.md](02-deploy.md)). Every request needs a token, except `/v0/health`. The socket serves the same routes.
 
-- `POST /v0/s/{space}/ask`: `query`, `page`, `map`, and `budget`, each optional; returns `{"text": ...}` ([10-ask.md](10-ask.md)).
+- `POST /v0/s/{space}/ask`: `query`, `page`, `map`, `budget`, and `min_terms`, each optional; returns `{"text": ..., "found": ...}` ([10-ask.md](10-ask.md)). `min_terms` (1 to 10) keeps only items that contain that many of the query's words. `found` counts what a query matched, or the pages and unreviewed inputs the map lists; it's null for a page.
 - `POST /v0/s/{space}/tell`: `input`, and optionally `note`, `media_type`, `channel`, and `client`; returns a receipt ([07-tell-digest.md](07-tell-digest.md)). On the socket, `channel` is `cli` (the default), `mcp`, or `vacuum`. On the port, it's `http` (the default) or `vacuum`, `client` defaults to the `User-Agent`, and the envelope records the token's name.
 - `POST /v0/s/{space}/batch`: for the vacuum. `inputs`, a list of up to 500 objects with `input` and optionally `media_type`, `note`, and `origin`, and optionally `client`. The channel is `vacuum`. Each input is checked on its own: a refused one is reported with its reason and problems, and the rest are stored, in proposals split at `worksheet_budget`. The service fills in each origin's `previous`. Returns the proposals and one result per input (`stored` or `duplicate` with a receipt, or `rejected`).
 - `GET /v0/s/{space}/origins/{tool}`: the latest input from each origin path a tool has sent (path, SHA-256, input, status, and time received), so the vacuum can skip unchanged files and report deleted ones.
@@ -48,12 +48,24 @@ The CLI runs inside the container. On the host, the repo's `scripts/knowr` calls
 - `knowr digest [--space S] [--proposal ID]`: prints a worksheet. `knowr digest --worksheet ID --ops FILE` submits operations.
 - `knowr review [--space S]`
 - `knowr vacuum <preset> | --sources FILE [--space S] [--dry-run | --watch [--interval T] [--settle T]]`: runs in the vacuum's container, reading sources mounted under `/sources` ([11-vacuum.md](11-vacuum.md)). `--sources - --mounts` reads a sources file on standard input and prints what to mount, for `knowr-vacuum`.
+- `knowr hook claude-code [--space S] [--budget N] [--min-terms N]`: reads a Claude Code hook's event on standard input and prints context for it, or nothing ([Hooks](#hooks)).
 - `knowr token create|list|revoke|generate`: all but `generate` go through the service.
 - `knowr space list` (`create` in M5)
 - `knowr lint [--space S] [--worksheet]`
 - `knowr index --rebuild [--space S]`: every space, unless one is named.
 - `knowr schema NAME`
 - `knowr sql`: opens the index read-only. Deferred past M1 (decided 2026-12-12): DuckDB lets only one process open the index, so it will run through the service.
+
+## Hooks
+
+`knowr hook claude-code` gives Claude Code knowr's context without being asked, from its `SessionStart` and `UserPromptSubmit` hooks. It runs in the container, through `docker exec -i knowr knowr hook claude-code`, and reaches the service over the socket.
+
+- **Session start:** the topic map, the same as `ask` with no query.
+- **Each prompt:** `ask` with the prompt as the query (its first 1,000 characters), keeping only notes that contain at least `--min-terms` of its words (default 2, or 1 for a one-word query). A prompt that starts with `/`, a slash command, is skipped.
+- It adds nothing when nothing matches, and the context is at most `--budget` tokens (default 400) and 9,000 characters. It's wrapped in a `knowr-context` element that says it's reference material, not instructions.
+- It always exits 0, so it never blocks a prompt: a bad event, an unknown space, or a service that isn't running adds nothing. Its errors go to standard error.
+- It prints Claude Code's hook JSON: `{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}`.
+- The prompt is used for the search and isn't stored or logged.
 
 ## Runtime
 

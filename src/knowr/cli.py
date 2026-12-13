@@ -7,7 +7,8 @@ import sys
 from pathlib import Path
 
 from knowr import __version__
-from knowr.client import Client, ServiceError, Unreachable
+from knowr import hooks
+from knowr.client import Client, ServiceError, Unreachable, from_env
 
 DEFAULT_SPACE = "me"
 SCOPES = ("read", "write")
@@ -68,6 +69,12 @@ def build_parser() -> argparse.ArgumentParser:
     modes.add_argument("--mounts", action="store_true", help="print what a sources file needs mounted, for knowr-vacuum")
     vacuum.add_argument("--interval", help="with --watch, how often to check, such as 60s (default: 60s)")
     vacuum.add_argument("--settle", help="with --watch, how long a file stays unchanged before it's sent (default: 5m)")
+
+    hook = commands.add_parser("hook", help="print context from knowr for an agent's hook, given the hook's event on standard input")
+    hook.add_argument("tool", choices=hooks.TOOLS)
+    hook.add_argument("--space", default=DEFAULT_SPACE, help=f"the space to read (default: {DEFAULT_SPACE})")
+    hook.add_argument("--budget", type=int, default=400, help="the most tokens of context for an event (default: 400)")
+    hook.add_argument("--min-terms", type=int, default=2, help="how many of a prompt's words a note must contain to be added (default: 2)")
 
     schema = commands.add_parser("schema", help="print one of knowr's JSON Schemas")
     schema.add_argument("name", choices=SCHEMAS)
@@ -191,7 +198,6 @@ def cmd_index(args: argparse.Namespace) -> int:
 
 def cmd_vacuum(args: argparse.Namespace) -> int:
     from knowr import vacuum
-    from knowr.client import from_env
     from knowr.files import FileError
 
     root = Path(args.root)
@@ -235,6 +241,21 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
     return vacuum.run(client, space, sources, sys.stdout, dry_run=args.dry_run)
 
 
+def cmd_hook(args: argparse.Namespace) -> int:
+    """Prints the context for a hook, or nothing. It always exits 0, so the agent's prompt always goes through."""
+    data = sys.stdin.buffer.read(hooks.MAX_INPUT + 1)
+    if len(data) > hooks.MAX_INPUT:
+        return 0
+    try:
+        output = hooks.claude_code(data.decode("utf-8"), from_env(), args.space, args.budget, args.min_terms)
+    except Exception as error:
+        print(f"knowr hook: {error}", file=sys.stderr)
+        return 0
+    if output:
+        print(output)
+    return 0
+
+
 def cmd_schema(args: argparse.Namespace) -> int:
     from knowr.files import schema
 
@@ -242,4 +263,13 @@ def cmd_schema(args: argparse.Namespace) -> int:
     return 0
 
 
-COMMANDS = {"ask": cmd_ask, "tell": cmd_tell, "token": cmd_token, "space": cmd_space, "index": cmd_index, "vacuum": cmd_vacuum, "schema": cmd_schema}
+COMMANDS = {
+    "ask": cmd_ask,
+    "tell": cmd_tell,
+    "token": cmd_token,
+    "space": cmd_space,
+    "index": cmd_index,
+    "vacuum": cmd_vacuum,
+    "hook": cmd_hook,
+    "schema": cmd_schema,
+}

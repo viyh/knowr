@@ -29,7 +29,7 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from knowr import __version__, files, intake
-from knowr.ask import AskError, ask, summary
+from knowr.ask import Answer, AskError, answer, summary
 from knowr.index import Index, IndexBuildError
 from knowr.instance import DEFAULT_SPACE, Instance, Space, SpaceError
 from knowr.tokens import BOOTSTRAP, TOKEN, Token, TokenError, TokenStore
@@ -113,8 +113,8 @@ class Service:
                 index = self._indexes[space.name] = Index(space)
             return index
 
-    def ask(self, space: Space, query: str | None, page: str | None, map: bool, budget: int | None) -> str:
-        return ask(self.index(space), query, page=page, map=map, budget=budget)
+    def ask(self, space: Space, query: str | None, page: str | None, map: bool, budget: int | None, min_terms: int = 1) -> Answer:
+        return answer(self.index(space), query, page=page, map=map, budget=budget, min_terms=min_terms)
 
     def origins(self, space: Space, tool: str) -> dict[str, dict]:
         """The latest input from each origin path of a tool, by origin path."""
@@ -209,10 +209,12 @@ async def instructions(request: Request) -> JSONResponse:
 
 async def ask_endpoint(request: Request) -> JSONResponse:
     service, caller = _context(request)
-    body = _fields(await _body(request), {"query": (str,), "page": (str,), "map": (bool,), "budget": (int,)})
+    body = _fields(await _body(request), {"query": (str,), "page": (str,), "map": (bool,), "budget": (int,), "min_terms": (int,)})
     space = service.space(request.path_params["space"], caller)
-    text = await run_in_threadpool(service.ask, space, body.get("query"), body.get("page"), bool(body.get("map")), body.get("budget"))
-    return JSONResponse({"text": text})
+    found = await run_in_threadpool(
+        service.ask, space, body.get("query"), body.get("page"), bool(body.get("map")), body.get("budget"), body.get("min_terms", 1)
+    )
+    return JSONResponse({"text": found.text, "found": found.found})
 
 
 async def tell_endpoint(request: Request) -> JSONResponse:
