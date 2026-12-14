@@ -2,6 +2,7 @@
 name = "knowr"
 version = "0.1.0.dev0"
 description = "A knowledge base that agents search and add to, kept as Markdown in git."
+license = "MIT"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [

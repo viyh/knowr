@@ -2,6 +2,7 @@
 name = "knowr-mcp"
 version = "0.1.0.dev0"
 description = "MCP adapter for knowr: serves knowr's API to MCP clients over stdio."
+license = "MIT"
 requires-python = ">=3.14"
 dependencies = ["mcp>=2.3,<3"]
 
