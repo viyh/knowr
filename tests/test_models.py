@@ -223,6 +223,51 @@ def test_backends_that_fail_say_why_and_leave_the_proposal_pending(served, fake,
     assert [item["status"] for item in served.local("GET", "/v0/admin/s/me/proposals").body["proposals"]] == ["pending", "pending"]
 
 
+def keyed(served, fake, **fields):
+    """Adds a backend named keyed, which reaches the fake server with a key from a file, to models.yaml."""
+    lines = "".join(f"    {name}: {value}\n" for name, value in fields.items())
+    path = served.root / "data" / "models.yaml"
+    path.write_text(path.read_text() + f"  keyed:\n    adapter: openai\n    url: {fake.url}\n    model: fake-1\n    max_tokens: 1000\n{lines}")
+
+
+def test_a_key_file_is_read_for_each_request(served, fake, models):
+    keyed(served, fake, api_key_file="keys/fake.key")
+    key = served.root / "data" / "keys" / "fake.key"
+    key.parent.mkdir()
+    key.write_text("first-key\n")
+    first = tell(served, STORAGE + "Model case 9.\n")
+    fake.answers.append(ops("pages/model-nine.md"))
+    assert digest(served, "keyed", "--proposal", first).returncode == 0
+    key.write_text("  second-key  \n")
+    second = tell(served, STORAGE + "Model case 10.\n")
+    fake.answers.append(ops("pages/model-ten.md"))
+    assert digest(served, "keyed", "--proposal", second).returncode == 0
+    assert [request["auth"] for request in fake.requests[-2:]] == ["Bearer first-key", "Bearer second-key"]
+    listed = served.cli("model", "list").stdout
+    assert f"{key} (found)" in listed and "first-key" not in listed and "second-key" not in listed
+
+
+def test_a_bad_key_file_fails_without_showing_it(served, fake, models):
+    keyed(served, fake, api_key_file="missing.key")
+    proposal = tell(served, STORAGE + "Model case 11.\n")
+    path = served.root / "data" / "missing.key"
+    result = digest(served, "keyed", "--proposal", proposal)
+    assert result.returncode == 1
+    assert result.stdout == f"{proposal}: still pending: keyed: can't read the key file {path}: No such file or directory\n"
+    assert f"{path} (missing)" in served.cli("model", "list").stdout
+    for content in ("two\nlines\n", "a key with spaces\n", "\n", "x" * 5000):
+        path.write_text(content)
+        result = digest(served, "keyed", "--proposal", proposal)
+        assert result.stdout == f"{proposal}: still pending: keyed: the key file {path} must hold one key, on one line, of at most 4096 bytes\n"
+    assert fake.requests == [] and [item["status"] for item in served.local("GET", "/v0/admin/s/me/proposals").body["proposals"]] == ["pending"]
+
+
+def test_a_backend_takes_a_key_from_one_place(served, fake, models):
+    keyed(served, fake, api_key_env="FAKE_MODEL_KEY", api_key_file="fake.key")
+    result = served.cli("model", "list")
+    assert result.returncode == 1 and "keyed in models.yaml: set api_key_env or api_key_file, not both" in result.stderr
+
+
 def test_digest_with_a_model_checks_its_arguments(served, models):
     for args, error in (
         (["nothing"], "models.yaml has no model named 'nothing'; it has down, failing, fake, hanging, script"),

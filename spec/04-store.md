@@ -68,6 +68,7 @@ models:
     url: http://host.docker.internal:11434/v1
     model: gemma4:26b
     api_key_env: null        # the name of an environment variable that holds the key; never the key
+    api_key_file: null       # or a file that holds the key, such as runner.key; never the key itself
     max_tokens: 16384        # the output cap for each answer
     timeout: 600             # seconds to wait for each answer
     settings:                # fields added to each request
@@ -85,7 +86,8 @@ models:
 - **Tries:** knowr submits each answer and sends problems back until one passes or `max_submissions` is used up. An answer that isn't a JSON object, or stops at the cap, is sent back without a submission, up to 3 times. A proposal whose answers keep failing stays pending. Each retry sends the prompt with only the last answer and its problems, so the conversation stays within the model's context.
 - **One at a time:** the CLI uses one backend per run and digests proposals one after another.
 - **Size:** a batch of several inputs can take 60 to 80 operations and 6,000 to 23,000 tokens of answer, so the default cap is 16384. A local model's context must hold the prompt, the last answer on a retry, and the new answer: about 32K tokens with the default worksheet budget.
-- `knowr model list` shows each backend, and whether its key's environment variable is set, never its value.
+- **Keys:** `api_key_env` or `api_key_file`, not both. A relative `api_key_file` is from the folder `models.yaml` is in, so `runner.key` is `/data/runner.key` in the container. The file is read for each request, so a new key takes effect at once, and must hold one key on one line.
+- `knowr model list` shows each backend, and whether its key's environment variable is set or its key file is there, never the key.
 
 ## Formats
 

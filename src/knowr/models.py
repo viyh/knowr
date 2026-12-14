@@ -7,6 +7,7 @@ problems sends them back and tries again, as many times as the service allows.
 
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -22,6 +23,7 @@ FILE = "models.yaml"
 SAFETY_CALLS = 10
 LOCAL_TRIES = 3
 ERROR_LIMIT = 300
+KEY_FILE_LIMIT = 4096
 
 
 class ModelError(Exception):
@@ -46,12 +48,17 @@ def load(data: Path) -> dict[str, dict]:
 def load_file(path: Path) -> dict[str, dict]:
     """The backends named in a models file, by name, with defaults filled in."""
     entries = files.load_yaml(path, "models", path.name)["models"]
-    for entry in entries.values():
+    for name, entry in entries.items():
         entry.setdefault("max_tokens", 16384)
         entry.setdefault("timeout", 600)
         if entry["adapter"] == "openai":
             entry.setdefault("api_key_env", None)
+            entry.setdefault("api_key_file", None)
             entry.setdefault("settings", {})
+            if entry["api_key_env"] and entry["api_key_file"]:
+                raise ModelError(f"{name} in {path.name}: set api_key_env or api_key_file, not both")
+            if entry["api_key_file"]:
+                entry["api_key_file"] = str(path.parent / entry["api_key_file"])
     return entries
 
 
@@ -72,12 +79,31 @@ def backend(name: str, entry: dict) -> Callable[[list[dict]], Reply]:
     return lambda messages: _command(name, entry, messages)
 
 
-def _openai(name: str, entry: dict, messages: list[dict]) -> Reply:
-    headers = {"Content-Type": "application/json"}
+def _key(name: str, entry: dict) -> str | None:
+    """The API key from the environment variable or the file the entry names, or None. Errors never show the key."""
     if entry["api_key_env"]:
         key = os.environ.get(entry["api_key_env"])
         if not key:
             raise ModelError(f"{name}: the environment variable {entry['api_key_env']} isn't set")
+        return key
+    if not entry["api_key_file"]:
+        return None
+    path = entry["api_key_file"]
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(KEY_FILE_LIMIT + 1)
+    except OSError as error:
+        raise ModelError(f"{name}: can't read the key file {path}: {error.strerror}") from None
+    key = data.decode("utf-8", "replace").strip()
+    if len(data) > KEY_FILE_LIMIT or not re.fullmatch(r"[!-~]+", key):
+        raise ModelError(f"{name}: the key file {path} must hold one key, on one line, of at most {KEY_FILE_LIMIT} bytes")
+    return key
+
+
+def _openai(name: str, entry: dict, messages: list[dict]) -> Reply:
+    headers = {"Content-Type": "application/json"}
+    key = _key(name, entry)
+    if key:
         headers["Authorization"] = f"Bearer {key}"
     body = {"model": entry["model"], "max_tokens": entry["max_tokens"], "response_format": {"type": "json_object"}, **entry["settings"]}
     body["messages"] = messages

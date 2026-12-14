@@ -338,8 +338,13 @@ def cmd_model(args: argparse.Namespace) -> int:
     rows = [("NAME", "ADAPTER", "MODEL", "WHERE", "KEY")]
     for name, entry in sorted(entries.items()):
         if entry["adapter"] == "openai":
-            key = entry["api_key_env"]
-            shown = f"{key} ({'set' if os.environ.get(key) else 'not set'})" if key else "none"
+            key, path = entry["api_key_env"], entry["api_key_file"]
+            if key:
+                shown = f"{key} ({'set' if os.environ.get(key) else 'not set'})"
+            elif path:
+                shown = f"{path} ({'found' if os.path.isfile(path) else 'missing'})"
+            else:
+                shown = "none"
             rows.append((name, "openai", entry["model"], entry["url"], shown))
         else:
             rows.append((name, "command", "-", " ".join(entry["command"]), "-"))

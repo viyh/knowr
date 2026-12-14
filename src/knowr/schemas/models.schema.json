@@ -27,6 +27,7 @@
         "url": {"type": "string", "title": "the API's base URL, such as http://host.docker.internal:11434/v1", "pattern": "^https?://[^/@\\s]+(/[^\\s]*)?$"},
         "model": {"type": "string", "minLength": 1, "maxLength": 200},
         "api_key_env": {"type": ["string", "null"], "title": "the name of an environment variable that holds the API key", "pattern": "^[A-Z_][A-Z0-9_]{0,63}$", "default": null},
+        "api_key_file": {"type": ["string", "null"], "title": "a file that holds the API key, read for each request; a relative path is from the folder models.yaml is in", "minLength": 1, "maxLength": 4096, "default": null},
         "max_tokens": {"type": "integer", "minimum": 256, "maximum": 131072, "default": 16384},
         "timeout": {"type": "integer", "title": "seconds to wait for each answer", "minimum": 1, "maximum": 3600, "default": 600},
         "settings": {

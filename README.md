@@ -295,7 +295,7 @@ Then:
 ./scripts/knowr review
 ```
 
-The container reaches the Mac at `host.docker.internal`, which the run command's `--add-host` sets up under any Docker. Any OpenAI-compatible server works the same way (LM Studio, llama.cpp, vLLM, or a hosted API, whose key goes in an environment variable named by `api_key_env`), and so does any program that reads the prompt on standard input (`adapter: command`). Everything a backend digests stays on the Mac only if the backend does. [spec/04-store.md](spec/04-store.md#model-backends) has the details.
+The container reaches the Mac at `host.docker.internal`, which the run command's `--add-host` sets up under any Docker. Any OpenAI-compatible server works the same way (LM Studio, llama.cpp, vLLM, or a hosted API, whose key goes in an environment variable named by `api_key_env` or a file named by `api_key_file`), and so does any program that reads the prompt on standard input (`adapter: command`). Everything a backend digests stays on the Mac only if the backend does. [spec/04-store.md](spec/04-store.md#model-backends) has the details.
 
 ## Pulling in memories: the vacuum
 
