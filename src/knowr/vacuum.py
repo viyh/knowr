@@ -7,7 +7,9 @@ include globs allow. It reaches knowr through the API, like any other client.
 import hashlib
 import os
 import re
+import signal
 import stat
+import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -513,8 +515,9 @@ def watch(
     interval: float = DEFAULT_INTERVAL,
     settle: float = DEFAULT_SETTLE,
     clock: Callable[[], float] = time.time,
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Callable[[float], object] | None = None,
     cycles: int | None = None,
+    stop: threading.Event | None = None,
 ) -> int:
     """Checks the sources every interval and sends each changed file once it has stayed unchanged for settle.
 
@@ -522,8 +525,10 @@ def watch(
     that was already gone at the start.
 
     Returns STALE_EXIT when a file mounted on its own was replaced or removed, so Docker restarts the
-    container with the new file mounted.
+    container with the new file mounted. Returns 0 once stop is set, after the check in progress.
     """
+    stop = threading.Event() if stop is None else stop
+    sleep = stop.wait if sleep is None else sleep
     known = known_origins(client, space, sources)
     singles = [source.root / name for source in sources for name in SINGLE_FILES.get(source.preset or "", ()) if _is_file(source.root / name)]
     tracked: dict[str, Tracked] = {}
@@ -532,7 +537,7 @@ def watch(
     missing: dict[str, float] = {}
     _log(out, f"watching {', '.join(source.name for source in sources)} every {interval:g}s, sending changes after {settle:g}s")
     cycle = 0
-    while cycles is None or cycle < cycles:
+    while (cycles is None or cycle < cycles) and not stop.is_set():
         for path in singles:
             if _stale(path):
                 _log(out, f"{path.name} was replaced or removed; stopping so Docker mounts it again")
@@ -586,7 +591,18 @@ def watch(
         cycle += 1
         if cycles is None or cycle < cycles:
             sleep(interval)
+    if stop.is_set():
+        _log(out, "stopping on request")
     return 0
+
+
+def stop_on_signals() -> threading.Event:
+    """An event that SIGTERM or SIGINT sets, so a watcher running as its container's first process, which
+    ignores signals it doesn't handle, stops when Docker asks."""
+    stop = threading.Event()
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, lambda *_: stop.set())
+    return stop
 
 
 def _send_ready(

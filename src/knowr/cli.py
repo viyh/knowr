@@ -262,7 +262,7 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
     except (vacuum.VacuumError, FileError, ValueError) as error:
         raise UsageError(str(error)) from None
     if args.watch:
-        return vacuum.watch(client, space, sources, sys.stdout, interval=interval, settle=settle)
+        return vacuum.watch(client, space, sources, sys.stdout, interval=interval, settle=settle, stop=vacuum.stop_on_signals())
     return vacuum.run(client, space, sources, sys.stdout, dry_run=args.dry_run)
 
 

@@ -5,9 +5,11 @@ import io
 import json
 import os
 import secrets
+import signal
 import ssl
 import subprocess
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -439,6 +441,26 @@ def test_watching_stops_when_a_file_mounted_alone_goes_stale(service, tree):
     code, _, out = watch(service, tree, lambda cycle, now: cycle == 2 and (tree.root / "CLAUDE.md").unlink(), cycles=10)
     assert code == vacuum.STALE_EXIT
     assert out.lines[-1] == "CLAUDE.md was replaced or removed; stopping so Docker mounts it again"
+
+
+def test_watching_stops_after_the_check_in_progress_when_asked(service, tree):
+    stop = threading.Event()
+    clock = Clock(lambda cycle, now: cycle == 3 and stop.set())
+    code = vacuum.watch(Recorder(), "me", [vacuum.preset_source("claude-code", tree.root, None)], Output(), clock=clock.time, sleep=clock.sleep, cycles=50, stop=stop)
+    assert code == 0 and clock.cycle == 3
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT], ids=["SIGTERM", "SIGINT"])
+def test_a_stop_signal_sets_the_watchers_stop_event(number):
+    previous = {each: signal.getsignal(each) for each in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        stop = vacuum.stop_on_signals()
+        assert not stop.is_set()
+        signal.raise_signal(number)
+        assert stop.wait(1)
+    finally:
+        for each, handler in previous.items():
+            signal.signal(each, handler)
 
 
 def test_watching_records_a_deletion_once_it_settles_and_skips_once(service, tree):

@@ -65,6 +65,7 @@ knowr-vacuum claude-code --watch
 ```
 
 - The script starts a detached container named `knowr-vacuum` that restarts with Docker, replacing one that's already running.
+- On SIGTERM or SIGINT the watcher finishes the check in progress and exits, so `docker stop` doesn't have to kill it.
 - Mounts are fixed when the container starts, so a project created later is picked up the next time the script runs.
 - A file mounted on its own (`CLAUDE.md`) disappears inside the container when it's replaced by rename, which is how many editors and agents save. When that happens the watcher exits, and Docker restarts it with the new file mounted. Folder mounts see such changes directly.
 - If `CLAUDE.md` is deleted, the watcher stops the same way, and Docker can't start it again without the file. Run `knowr-vacuum` again.
