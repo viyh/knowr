@@ -13,7 +13,7 @@ The vacuum pulls existing memories and docs into a space. It's optional: pushing
 - **Narrow mounts:** the script mounts only what the vacuum may read, each one read-only, at the same relative path under `/sources/<name>`. For `claude-code` that means `~/.claude/CLAUDE.md`, `~/.claude/rules`, and each `~/.claude/projects/*/memory` folder. Transcripts, settings, credentials, skills, and plugins are never mounted, so the container can't see them. The allowlist inside the vacuum checks again.
 - The script mounts only paths that exist, and always with `--mount`, never `-v`. Given a missing path, `-v` creates a folder there on the host; `--mount` refuses.
 - A folder or `CLAUDE.md` reached through a symbolic link is skipped and reported, so a link can't widen what's mounted. So is a path that `--mount` can't express (one with a comma, quote, or newline).
-- Inside a memory folder, a subfolder or a symbolic link is reported as skipped, not read: Claude Code keeps its memories directly in that folder.
+- Inside a memory folder, subfolders are read too. A symbolic link, to a file or a folder, is reported as skipped, not read.
 - Inside the container, the vacuum lists folders and opens files without following links, read-only, and reads only what the allowlist names.
 - The vacuum runs as the same user as the service, which is the only user that can reach its socket. That user must be able to read the mounted files: on Linux, a file only its owner can read isn't readable from the container.
 - Of knowr's own volumes, it mounts only the folder that holds the socket, read-only; the script finds it with `docker inspect`. The image's other volumes (`/data` and the cache) get empty, read-only tmpfs mounts, so the vacuum can't see knowr's data and Docker creates no volumes for it.
@@ -83,7 +83,7 @@ knowr-vacuum claude-code --watch
 - **Reads only these globs**, an allowlist, relative to the mounted `~/.claude`:
   - `CLAUDE.md`
   - `rules/**/*.md`
-  - `projects/*/memory/*.md`, except `MEMORY.md`, which is an index of the other files
+  - `projects/*/memory/**/*.md`, except the folder's own `MEMORY.md`, which is an index of the other files
 - **Never reads:** skills, plugins, commands, agents, settings, credentials, caches, or transcripts (`projects/*/*.jsonl`). Mounts should be as narrow as Docker allows; the allowlist enforces the rest.
 - **Origin** for each file:
 

@@ -124,7 +124,7 @@ def candidates(source: Source) -> list[Candidate]:
 
 
 def _claude_code(source: Source) -> list[Candidate]:
-    """CLAUDE.md, rules/**/*.md, and projects/*/memory/*.md but MEMORY.md, never through a link, less what the source excludes."""
+    """CLAUDE.md, rules/**/*.md, and projects/*/memory/**/*.md but the top MEMORY.md, never through a link, less what the source excludes."""
     root = source.root
     found = []
     if _is_file(root / "CLAUDE.md"):
@@ -135,16 +135,24 @@ def _claude_code(source: Source) -> list[Candidate]:
             folder = root / "projects" / project.name / "memory"
             if not project.is_dir(follow_symlinks=False) or not _is_dir(folder):
                 continue
-            for entry in sorted(os.scandir(folder), key=lambda entry: entry.name):
-                relative = f"projects/{project.name}/memory/{entry.name}"
-                batch = f"project {project.name}"
-                if entry.is_symlink():
-                    found.append(Candidate(source, relative, batch, "auto-memory", project.name, "symbolic link"))
-                elif entry.is_dir(follow_symlinks=False):
-                    found.append(Candidate(source, relative, batch, "auto-memory", project.name, f"a folder; only files directly in {folder.name}/ are read"))
-                elif entry.name.endswith(".md") and entry.name != "MEMORY.md" and entry.is_file(follow_symlinks=False):
-                    found.append(Candidate(source, relative, batch, "auto-memory", project.name))
+            found += _memories(source, folder, project.name)
     return [candidate for candidate in found if not _excluded(source, candidate.relative)]
+
+
+def _memories(source: Source, folder: Path, project: str) -> list[Candidate]:
+    """Markdown files in a memory folder and its subfolders, but its own MEMORY.md; a link is reported, never followed."""
+    found = []
+    batch = f"project {project}"
+    for directory, names, file_names in os.walk(folder, followlinks=False):
+        here = Path(directory)
+        for name in names + file_names:
+            path = here / name
+            relative = f"projects/{project}/memory/{path.relative_to(folder).as_posix()}"
+            if path.is_symlink():
+                found.append(Candidate(source, relative, batch, "auto-memory", project, "symbolic link"))
+            elif name.endswith(".md") and not (here == folder and name == "MEMORY.md") and _is_file(path):
+                found.append(Candidate(source, relative, batch, "auto-memory", project))
+    return sorted(found, key=lambda candidate: candidate.relative)
 
 
 def _matching(source: Source) -> list[Candidate]:

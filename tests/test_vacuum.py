@@ -566,19 +566,30 @@ def test_a_preset_source_leaves_out_what_it_excludes(tree, tmp_path):
     assert vacuum.unmounted(vacuum.Source("notes", tmp_path, "~/notes", None, ("*.md",), ("drafts/**",))) == []
 
 
-def test_a_memory_folders_subfolders_and_links_are_reported(service, tmp_path, capsys):
+def test_a_memory_folders_subfolders_are_read_and_links_reported(service, tmp_path, capsys):
     memory = tmp_path / "claude" / "projects" / "p" / "memory"
     _write(memory / "a.md", "The NAS scrubs monthly.\n")
-    _write(memory / "finance" / "b.md", "Not read.\n")
+    _write(memory / "finance" / "b.md", "The budget is reviewed in January.\n")
+    _write(memory / "finance" / "MEMORY.md", "A nested index is a memory like any other.\n")
     _write(memory / "notes.txt", "Not a memory.\n")
+    _write(tmp_path / "elsewhere" / "c.md", "Outside the memory folder.\n")
     (memory / "link.md").symlink_to(memory / "a.md")
+    (memory / "finance" / "deep-link.md").symlink_to(memory / "a.md")
+    (memory / "linked").symlink_to(tmp_path / "elsewhere")
     source = vacuum.Source("claude-code", tmp_path / "claude", "~/.claude", "claude-code")
+    assert [candidate.relative for candidate in vacuum.candidates(source) if not candidate.skip] == [
+        "projects/p/memory/a.md",
+        "projects/p/memory/finance/MEMORY.md",
+        "projects/p/memory/finance/b.md",
+    ]
     assert vacuum.run(Client(), "me", [source], sys.stdout, dry_run=True) == 0
     out = capsys.readouterr().out
     assert "~/.claude/projects/p/memory/a.md (new" in out
-    assert "Skipped ~/.claude/projects/p/memory/finance: a folder; only files directly in memory/ are read" in out
+    assert "~/.claude/projects/p/memory/finance/b.md (new" in out
     assert "Skipped ~/.claude/projects/p/memory/link.md: symbolic link" in out
-    assert "notes.txt" not in out and "b.md" not in out
+    assert "Skipped ~/.claude/projects/p/memory/finance/deep-link.md: symbolic link" in out
+    assert "Skipped ~/.claude/projects/p/memory/linked: symbolic link" in out
+    assert "notes.txt" not in out and "c.md" not in out
 
 
 def test_a_source_without_a_preset_matches_its_globs(service, tmp_path, capsys):
