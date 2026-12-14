@@ -162,6 +162,16 @@ def test_a_redacted_original_is_purged_from_git_and_the_index(setup, packed):
     assert b"hunter2" not in stored()
 
 
+def test_page_paths_may_leave_out_the_pages_folder(setup):
+    space, index, sheets, proposal = setup
+    sheet = digest.worksheet(index, sheets)
+    page = {"op": "create_page", "page": "build/box.md", "kind": "knowledge", "title": "Build box", "sections": ["Keys"], "keywords": None}
+    claim = {"op": "add_claim", "page": "build/box.md", "section": "Keys", "text": "The build box host key was rotated.", "sources": [{"input": "i1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None}
+    result = digest.submit(space, index, sheets, sheet.id, submission(sheet, page, claim))
+    assert result["status"] == "merged"
+    assert space.repo.run("ls-tree", "-r", "--name-only", result["commit"], "--", "pages/build/").split() == ["pages/build/box.md"]
+
+
 def test_redacting_the_line_a_name_came_from_renames_the_input(fixture_space):
     space = fixture_space("basic")
     receipt = intake.tell(space, "Password hunter2 for the NAS.\nThe NAS runs ZFS.\n", channel="mcp", now=NOW)

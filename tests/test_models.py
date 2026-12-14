@@ -159,8 +159,11 @@ def test_bad_answers_are_sent_back_until_one_passes(served, fake, models):
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 0, result.stderr
     assert f"{proposal}: held by fake in 2 tries" in result.stdout
-    messages = fake.requests[-1]["body"]["messages"]
-    feedback = [message["content"] for message in messages if message["role"] == "user"][1:]
+    sent = [request["body"]["messages"] for request in fake.requests[-4:]]
+    assert [len(messages) for messages in sent] == [2, 4, 4, 4]
+    assert all(messages[:2] == sent[0] for messages in sent)
+    assert [messages[2]["content"] for messages in sent[1:]] == ["not json at all", ops("pages/model-two.md")[:40], ops("pages/model-two.md", time="03:00")]
+    feedback = [messages[3]["content"] for messages in sent[1:]]
     assert feedback[0].startswith("That answer wasn't JSON (")
     assert feedback[1].startswith("That answer stopped at the output limit (1000 tokens)")
     assert feedback[2].startswith("knowr checked that answer and found these problems:") and "03:00" in feedback[2]

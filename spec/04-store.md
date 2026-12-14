@@ -40,7 +40,7 @@ map:
 
 tell:
   worksheet_budget: 6000
-  max_operations: 50
+  max_operations: 100
   max_submissions: 3
   vacuum_action: review
 
@@ -82,7 +82,7 @@ models:
 - **`openai`:** posts to `<url>/chat/completions` with the model, the messages, `max_tokens`, JSON mode (`response_format: json_object`), and `settings`, which can't replace the model, the messages, or `stream`. An answer cut off at the cap is sent back as a problem.
 - **`command`:** runs the program in the container with `{"messages": [...], "max_tokens": N}` on standard input, and takes its standard output as the answer. A program that exits with an error or runs past `timeout` fails the digest.
 - **The prompt** is the same for every backend: the interpretation guide, then the operations schema, then the worksheet as JSON.
-- **Tries:** knowr submits each answer and sends problems back until one passes or `max_submissions` is used up. An answer that isn't a JSON object, or stops at the cap, is sent back without a submission, up to 3 times. A proposal whose answers keep failing stays pending.
+- **Tries:** knowr submits each answer and sends problems back until one passes or `max_submissions` is used up. An answer that isn't a JSON object, or stops at the cap, is sent back without a submission, up to 3 times. A proposal whose answers keep failing stays pending. Each retry sends the prompt with only the last answer and its problems, so the conversation stays within the model's context.
 - **One at a time:** the CLI uses one backend per run and digests proposals one after another.
 - `knowr model list` shows each backend, and whether its key's environment variable is set, never its value.
 

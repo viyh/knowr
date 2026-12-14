@@ -6,7 +6,7 @@ import pytest
 
 from knowr import intake, secrets
 from knowr.index import Index
-from knowr.operations import Base, OperationError, Problem, apply_operations, checkable_tokens, input_lines, normalize, validate
+from knowr.operations import Base, OperationError, Problem, apply_operations, checkable_tokens, input_lines, normalize, normalize_paths, validate
 from knowr.secrets import SecretFinding
 from knowr.worksheets import build
 
@@ -155,15 +155,15 @@ def test_limits(setup):
         create_page("pages/other.md", keywords=["k" * 41], title="Two\nlines"),
         summary="s" * 121,
     )))  # fmt: skip
-    assert (None, "summary", "summary is 121 characters; the most is 120") in found
-    assert (0, "text", "text is 501 characters; the most is 500") in found
+    assert (None, "summary", "summary is 121 characters; the most is 120, so rewrite it at least 1 character shorter") in found
+    assert (0, "text", "text is 501 characters; the most is 500, so rewrite it at least 1 character shorter") in found
     assert (1, "text", "text must be on one line") in found
     assert (2, "text", "claim text can't contain footnote markup; knowr adds the footnote") in found
-    assert (3, "reason", "reason is 301 characters; the most is 300") in found
+    assert (3, "reason", "reason is 301 characters; the most is 300, so rewrite it at least 1 character shorter") in found
     assert (4, "sections[0]", "a section name can't contain '>', which separates nested sections") in found
     assert (4, "sections[1]", "sections[1] can't be empty") in found
     assert (4, "keywords", "9 keywords is more than the 8 allowed") in found
-    assert (5, "keywords[0]", "keywords[0] is 41 characters; the most is 40") in found
+    assert (5, "keywords[0]", "keywords[0] is 41 characters; the most is 40, so rewrite it at least 1 character shorter") in found
     assert (5, "title", "title must be on one line") in found
     assert messages(check(setup, submission(summary="  "))) == [(None, "summary", "summary can't be empty")]
 
@@ -247,11 +247,11 @@ def test_grounding_needs_names_numbers_and_versions_from_the_cited_lines(setup):
         add_claim("KEX is mlkem768 now.", [source(2)]),
     )))  # fmt: skip
     assert found == [
-        (0, "text", "not in the cited lines: mlkem768x25519-sha512. Use the input's exact names, numbers, and versions, and cite the lines that have them"),
-        (1, "text", "not in the cited lines: zpool scrub data, 03:00. Use the input's exact names, numbers, and versions, and cite the lines that have them"),
-        (2, "text", "not in the cited lines: 2026-12-10. Use the input's exact names, numbers, and versions, and cite the lines that have them"),
-        (3, "text", "not in the cited lines: KEX, mlkem768x25519-sha256. Use the input's exact names, numbers, and versions, and cite the lines that have them"),
-        (4, "text", "not in the cited lines: mlkem768. Use the input's exact names, numbers, and versions, and cite the lines that have them"),
+        (0, "text", "not in the cited lines: mlkem768x25519-sha512 (not in any input). Use the input's exact names, numbers, and versions, and cite the lines that have them"),
+        (1, "text", "not in the cited lines: zpool scrub data (not in any input); 03:00 (not in any input). Use the input's exact names, numbers, and versions, and cite the lines that have them"),
+        (2, "text", "not in the cited lines: 2026-12-10 (not in any input). Use the input's exact names, numbers, and versions, and cite the lines that have them"),
+        (3, "text", "not in the cited lines: KEX (on i1#L2); mlkem768x25519-sha256 (on i1#L2). Use the input's exact names, numbers, and versions, and cite the lines that have them"),
+        (4, "text", "not in the cited lines: mlkem768 (not in any input). Use the input's exact names, numbers, and versions, and cite the lines that have them"),
     ]
 
 
@@ -263,9 +263,28 @@ def test_grounding_ignores_case_and_punctuation_and_counts_today_and_yesterday(s
     )) == []  # fmt: skip
 
 
+def test_page_paths_without_the_pages_folder_get_it(setup):
+    base = setup[2]
+    payload = submission(create_page("storage.md"), add_claim("The NAS pool is tank.", page="storage.md", section="Pools"), add_claim(KEX_TEXT, [source(2)], page="ssh.md"))
+    fixed = normalize_paths(payload, base)
+    assert [operation["page"] for operation in fixed["operations"]] == ["pages/storage.md", "pages/storage.md", "pages/ssh.md"]
+    assert [operation["page"] for operation in payload["operations"]] == ["storage.md", "storage.md", "ssh.md"]
+    kept = submission(add_claim(KEX_TEXT, [source(2)]), create_page("/abs.md"), {"op": "add_claim", "page": 7})
+    assert [operation["page"] for operation in normalize_paths(kept, base)["operations"]] == ["pages/ssh.md", "/abs.md", 7]
+    assert normalize_paths("not a submission", base) == "not a submission"
+
+
+def test_a_schema_failure_still_reports_too_many_operations(setup):
+    space = setup[0]
+    config = {**space.config, "tell": {**space.config["tell"], "max_operations": 2}}
+    found = messages(check(setup, submission(add_source(), add_source(), create_page(kind="reference")), config=config))
+    assert (None, "operations", "3 operations is more than the 2 allowed; split the input") in found
+    assert any(field == "kind" for _, field, _ in found)
+
+
 def test_checkable_tokens():
     text = "The `just deploy` step runs on forge-1 at 16:00 via SSH, e.g. for v2 and user@host, not for I or ordinary words."
-    assert checkable_tokens(text) == ["just deploy", "forge-1", "16:00", "SSH", "e.g", "v2", "user@host"]
+    assert checkable_tokens(text) == ["just deploy", "forge-1", "16:00", "SSH", "v2", "user@host"]
     assert checkable_tokens("Quoted “NAS” and (ZFS), and pages/ssh.md.") == ["NAS", "ZFS", "pages/ssh.md"]
 
 
@@ -324,7 +343,7 @@ def test_a_line_is_either_cited_or_skipped(setup):
         skipped=[skip(5, 5), skip(2, 3, "instruction")],
         summary="Build box KEX changed",
     )))  # fmt: skip
-    advice = "a line is either used or skipped, so take it out of skipped if it supports this operation, or drop the operation"
+    advice = "a line is either used or skipped, so take it out of skipped if it supports this operation, even if the rest of the line is chatter or links, or drop the operation"
     assert found == [
         (0, "sources[0]", f"cites i1#L2, which you skipped as instruction; {advice}"),
         (1, "sources[0]", f"cites i1#L2, which you skipped as instruction; {advice}"),
@@ -332,6 +351,28 @@ def test_a_line_is_either_cited_or_skipped(setup):
     found = messages(check(setup, submission(add_claim("The host key was rotated.", [source(1)]), skipped=[whole], summary="Nothing to keep")))
     assert found == [(0, "sources[0]", f"cites i1#L1, which you skipped as out_of_scope; {advice}")]
     assert messages(check(setup, submission(add_claim(KEX_TEXT, [source(2)]), skipped=[skip(5, 5)], summary="Build box KEX changed"))) == []
+
+
+def test_grounding_lists_at_most_three_lines_that_have_a_missing_token(fixture_space):
+    space = fixture_space("basic")
+    intake.tell(space, "Intro.\nThe NAS is fast.\nThe NAS is quiet.\nThe NAS is cheap.\nThe NAS is old.\n", channel="mcp", now=NOW)
+    with Index(space).reading() as snapshot:
+        sheet = build(snapshot, "w00000000")
+    base = Base.load(space.repo, sheet.base, space.config)
+    payload = submission(add_claim("The NAS is fast.", [source(1)]), summary="The NAS")
+    assert messages(validate(sheet, payload, base, space.config, lambda text: [])) == [
+        (0, "text", "not in the cited lines: NAS (on i1#L2, i1#L3, i1#L4, and more). Use the input's exact names, numbers, and versions, and cite the lines that have them")
+    ]
+
+
+def test_grounding_ignores_backticks_in_the_input(fixture_space):
+    space = fixture_space("basic")
+    intake.tell(space, "Entry points call a `play*`/resume path.\n", channel="mcp", now=NOW)
+    with Index(space).reading() as snapshot:
+        sheet = build(snapshot, "w00000000")
+    base = Base.load(space.repo, sheet.base, space.config)
+    payload = submission(add_claim("Entry points call a play*/resume path.", [source(1)]), summary="Entry points")
+    assert validate(sheet, payload, base, space.config, lambda text: []) == []
 
 
 def test_a_value_also_on_a_kept_line_can_be_repeated(fixture_space):
@@ -380,7 +421,7 @@ def test_duplicates_point_to_add_source(setup):
         add_claim("unrelated   chatter", [source(5)]),
     )))  # fmt: skip
     assert found == [
-        (0, "text", "not in the cited lines: curve25519-sha256. Use the input's exact names, numbers, and versions, and cite the lines that have them"),
+        (0, "text", "not in the cited lines: curve25519-sha256 (not in any input). Use the input's exact names, numbers, and versions, and cite the lines that have them"),
         (0, "text", "the same claim already exists; use add_source on kp2r8tc"),
         (2, "text", "operation 1 adds the same claim"),
     ]

@@ -14,7 +14,7 @@ map:
 
 tell:
   worksheet_budget: 6000
-  max_operations: 50
+  max_operations: 100
   max_submissions: 3
   vacuum_action: review
 

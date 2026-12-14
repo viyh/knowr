@@ -51,7 +51,7 @@ tell:
   # The most tokens of context in a worksheet, and of inputs in one vacuum batch.
   worksheet_budget: 6000
   # The most operations one submission can hold.
-  max_operations: 50
+  max_operations: 100
   # Tries an agent gets per worksheet; after that, the input waits for review.
   max_submissions: 3
   # review holds everything from the vacuum for a person; policy lets the rules decide.

@@ -34,6 +34,7 @@ CHANGES = ("supersede_claim", "retract_claim")
 PUNCTUATION = string.punctuation + "“”‘’«»…"
 INSIDE = re.compile(r"[^.\-_/:@][.\-_/:@]+[^.\-_/:@]")
 BACKTICKS = re.compile(r"`([^`]+)`")
+ABBREVIATIONS = {"e.g", "i.e", "a.k.a", "n.b", "p.s"}
 
 
 @dataclass(frozen=True)
@@ -145,6 +146,9 @@ def validate(
     """Every problem with a submission, in the order the checks run; an empty list means it passes."""
     problems = _schema(submission)
     if problems:
+        operations = submission.get("operations") if isinstance(submission, dict) else None
+        if isinstance(operations, list):
+            problems += _count(operations, config["tell"]["max_operations"])
         return problems
     if submission["worksheet"] != worksheet.id:
         return [Problem(None, "worksheet", f"this answers worksheet {submission['worksheet']}, not {worksheet.id}")]
@@ -207,11 +211,29 @@ def _path(parts) -> str:
     return text
 
 
-def _limits(submission: dict, max_operations: int) -> list[Problem]:
-    problems = []
-    operations = submission["operations"]
+def normalize_paths(submission: Any, base: Base) -> Any:
+    """Puts the pages folder in front of a page path that leaves it out and isn't an existing page, since agents
+    often write paths relative to that folder. Anything that isn't shaped like a submission is left to the schema."""
+    if not isinstance(submission, dict) or not isinstance(submission.get("operations"), list):
+        return submission
+    operations = []
+    for operation in submission["operations"]:
+        page = operation.get("page") if isinstance(operation, dict) else None
+        if isinstance(page, str) and page and not page.startswith(("/", base.pages_root + "/")) and page not in base.pages:
+            operation = {**operation, "page": f"{base.pages_root}/{page}"}
+        operations.append(operation)
+    return {**submission, "operations": operations}
+
+
+def _count(operations: list, max_operations: int) -> list[Problem]:
     if len(operations) > max_operations:
-        problems.append(Problem(None, "operations", f"{len(operations)} operations is more than the {max_operations} allowed; split the input"))
+        return [Problem(None, "operations", f"{len(operations)} operations is more than the {max_operations} allowed; split the input")]
+    return []
+
+
+def _limits(submission: dict, max_operations: int) -> list[Problem]:
+    operations = submission["operations"]
+    problems = _count(operations, max_operations)
     problems += _text(None, "summary", submission["summary"], SUMMARY_LIMIT)
     for index, operation in enumerate(operations):
         op = operation["op"]
@@ -248,7 +270,9 @@ def _text(index: int | None, name: str, value: str, limit: int, one_line: bool =
     if not value.strip():
         return [Problem(index, name, f"{name} can't be empty")]
     if len(value) > limit:
-        return [Problem(index, name, f"{name} is {len(value)} characters; the most is {limit}")]
+        over = len(value) - limit
+        unit = "character" if over == 1 else "characters"
+        return [Problem(index, name, f"{name} is {len(value)} characters; the most is {limit}, so rewrite it at least {over} {unit} shorter")]
     if one_line and ("\n" in value or "\r" in value):
         return [Problem(index, name, f"{name} must be on one line")]
     return []
@@ -343,25 +367,40 @@ def _grounding(operations: Sequence[dict], worksheet: Worksheet) -> list[Problem
         )
         missing = [token for token in checkable_tokens(operation["text"]) if token.lower() not in always and not _appears(token, cited)]
         if missing:
-            listed = ", ".join(dict.fromkeys(missing))
+            listed = "; ".join(_where(token, worksheet) for token in dict.fromkeys(missing))
             hint = "Use the input's exact names, numbers, and versions, and cite the lines that have them"
             problems.append(Problem(index, "text", f"not in the cited lines: {listed}. {hint}"))
     return problems
 
 
+def _where(token: str, worksheet: Worksheet) -> str:
+    """A token and up to three input lines that have it, so an agent can fix the citation."""
+    found = [
+        f"{ref}#L{number}"
+        for ref in worksheet.inputs
+        for number, line in enumerate(input_lines(worksheet, ref), 1)
+        if _appears(token, line)
+    ]
+    if not found:
+        return f"{token} (not in any input)"
+    return f"{token} (on {', '.join(found[:3])}{', and more' if len(found) > 3 else ''})"
+
+
 def checkable_tokens(text: str) -> list[str]:
     """The tokens of a claim that grounding checks: anything in backticks, and words with digits,
-    inner punctuation such as . - _ / : @, or two or more capital letters."""
+    inner punctuation such as . - _ / : @, or two or more capital letters, but not abbreviations such as e.g."""
     found = [span.strip() for span in BACKTICKS.findall(text) if span.strip()]
     for word in BACKTICKS.sub(" ", text).split():
         token = word.strip(PUNCTUATION)
+        if token.lower() in ABBREVIATIONS:
+            continue
         if token and (any(char.isdigit() for char in token) or INSIDE.search(token) or (len(token) >= 2 and token.isupper())):
             found.append(token)
     return found
 
 
 def _appears(token: str, cited: str) -> bool:
-    return re.search(rf"(?<![0-9a-z]){re.escape(token.lower())}(?![0-9a-z])", cited.lower()) is not None
+    return re.search(rf"(?<![0-9a-z]){re.escape(token.lower())}(?![0-9a-z])", cited.lower().replace("`", "")) is not None
 
 
 def _fields(submission: dict) -> list[tuple[int | None, str, str]]:
@@ -445,7 +484,7 @@ def _cited_and_skipped(submission: dict, worksheet: Worksheet) -> list[Problem]:
                         index,
                         f"sources[{number}]",
                         f"cites {source['input']}#L{first}, which you skipped as {lines[first]}; a line is either used or skipped, "
-                        "so take it out of skipped if it supports this operation, or drop the operation",
+                        "so take it out of skipped if it supports this operation, even if the rest of the line is chatter or links, or drop the operation",
                     )
                 )
     return problems

@@ -129,10 +129,14 @@ class Outcome:
 
 
 def digest(client, space: str, name: str, entry: dict, proposal: str, guide: str, schema: dict) -> Outcome:
-    """Digests a pending proposal with a backend. A backend whose answers keep failing leaves the proposal pending."""
+    """Digests a pending proposal with a backend. A backend whose answers keep failing leaves the proposal pending.
+
+    Each retry sends the prompt with only the last answer and what was wrong with it, so the conversation doesn't
+    grow past the model's context on a large worksheet."""
     sheet = client.post("s", space, "digest", body={"proposal": proposal})
     complete = backend(name, entry)
-    messages = prompt(guide, schema, sheet)
+    base = prompt(guide, schema, sheet)
+    messages = base
     agent = name if entry["adapter"] == "command" else f"{name} ({entry['model']})"
     started = time.monotonic()
     tries = unusable = calls = 0
@@ -146,7 +150,7 @@ def digest(client, space: str, name: str, entry: dict, proposal: str, guide: str
             last = problem
             if unusable >= LOCAL_TRIES:
                 break
-            messages += [{"role": "assistant", "content": reply.text}, {"role": "user", "content": f"{problem} Answer again with only the JSON object."}]
+            messages = [*base, {"role": "assistant", "content": reply.text}, {"role": "user", "content": f"{problem} Answer again with only the JSON object."}]
             continue
         submission["schema"] = "knowr.operations/0"
         submission["worksheet"] = sheet["worksheet"]
@@ -160,13 +164,13 @@ def digest(client, space: str, name: str, entry: dict, proposal: str, guide: str
             break
         feedback = "knowr checked that answer and found these problems:\n" + json.dumps(result["problems"], indent=1, ensure_ascii=False)
         feedback += "\nFix them and answer with the whole operations document again."
-        messages += [{"role": "assistant", "content": reply.text}, {"role": "user", "content": feedback}]
+        messages = [*base, {"role": "assistant", "content": reply.text}, {"role": "user", "content": feedback}]
     return Outcome(proposal, "pending", tries, 0, time.monotonic() - started, last)
 
 
 def _parse(reply: Reply, entry: dict) -> tuple[dict | None, str]:
     if reply.stopped:
-        return None, f"That answer stopped at the output limit ({entry['max_tokens']} tokens) before it was complete. Keep it shorter."
+        return None, f"That answer stopped at the output limit ({entry['max_tokens']} tokens) before it was complete. Answer again covering the same input, but more tersely: shorter claim text and notes, and no keywords or sections you don't need."
     text = reply.text.strip()
     if text.startswith("```"):
         text = text.split("\n", 1)[1] if "\n" in text else ""

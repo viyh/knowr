@@ -160,7 +160,7 @@ def test_digest_hands_out_a_worksheet_and_takes_operations(socket_path):
 
     wrong, right, misuse = session(socket_path, answer)
     problems = json.loads(text(wrong))
-    assert problems["status"] == "invalid" and "not in the cited lines: 14." in problems["problems"][0]["message"]
+    assert problems["status"] == "invalid" and "not in the cited lines: 14 (not in any input)." in problems["problems"][0]["message"]
     result = json.loads(text(right))
     assert (result["status"], result["proposal"]) == ("held", proposal)
     assert misuse.is_error and "give the worksheet" in text(misuse)
