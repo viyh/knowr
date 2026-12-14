@@ -213,10 +213,10 @@ def _path(parts) -> str:
 
 
 def tidy(submission: Any, base: Base, worksheet: Worksheet) -> Any:
-    """Fixes two harmless slips before the checks run. A page path that leaves out the pages folder and isn't an
-    existing page gets the folder, and lines an operation cites are taken out of entries that skip them as
-    not_durable or out_of_scope, since the citation shows the line is used. Anything that isn't shaped like a
-    submission is left to the schema."""
+    """Fixes three harmless slips before the checks run. A page path that leaves out the pages folder and isn't an
+    existing page gets the folder; lines an operation cites are taken out of entries that skip them as not_durable
+    or out_of_scope, since the citation shows the line is used; and a summary over the limit is cut at the last word
+    that fits. Anything that isn't shaped like a submission is left to the schema."""
     if not isinstance(submission, dict) or not isinstance(submission.get("operations"), list):
         return submission
     operations = []
@@ -228,7 +228,19 @@ def tidy(submission: Any, base: Base, worksheet: Worksheet) -> Any:
     tidied = {**submission, "operations": operations}
     if isinstance(submission.get("skipped"), list):
         tidied["skipped"] = _uncited(submission["skipped"], _cited(operations, worksheet), worksheet)
+    if isinstance(submission.get("summary"), str):
+        tidied["summary"] = _shorten(submission["summary"], SUMMARY_LIMIT)
     return tidied
+
+
+def _shorten(text: str, limit: int) -> str:
+    """The text cut at the last space that keeps it within the limit, without trailing punctuation; a single word
+    longer than the limit is cut at the limit."""
+    if len(text) <= limit:
+        return text
+    cut = text[: limit + 1]
+    space = cut.rfind(" ")
+    return (cut[:space] if space > 0 else text[:limit]).rstrip(" ,;:-")
 
 
 def _cited(operations: list, worksheet: Worksheet) -> dict[str, set[int]]:

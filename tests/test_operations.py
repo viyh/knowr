@@ -274,6 +274,17 @@ def test_page_paths_without_the_pages_folder_get_it(setup):
     assert tidy("not a submission", base, sheet) == "not a submission"
 
 
+def test_a_summary_over_the_limit_is_cut_at_a_word(setup):
+    _, sheet, base = setup
+    long = "Initial knowledge base from Northwind project memories: app architecture, service lifecycle, preferences, network, debugging."
+    assert len(long) == 125
+    cut = tidy(submission(summary=long), base, sheet)["summary"]
+    assert cut == "Initial knowledge base from Northwind project memories: app architecture, service lifecycle, preferences, network" and len(cut) <= 120
+    assert tidy(submission(summary="x" * 130), base, sheet)["summary"] == "x" * 120
+    assert tidy(submission(summary="Short."), base, sheet)["summary"] == "Short."
+    assert check(setup, tidy(submission(add_claim(KEX_TEXT, [source(2)]), summary=long), base, sheet)) == []
+
+
 def test_a_schema_failure_still_reports_too_many_operations(setup):
     space = setup[0]
     config = {**space.config, "tell": {**space.config["tell"], "max_operations": 2}}
