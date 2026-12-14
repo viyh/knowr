@@ -11,7 +11,7 @@
 7. **Model wrappers in M4 (decided 2026-12-13):** a small host-side runner. Backends are whatever CLIs and logins the host already has, named in `models.yaml` as commands; the image carries none, so adding one never needs an image change.
 8. **Team review in M5:** branch protection on a git host with separate identities, or tokens with a review scope.
 9. **Embeddings (after the MVP):** a local embedding model and DuckDB's vector index, as a plugin, for matching by meaning and grouping topics automatically. The index is rebuildable, so nothing in the MVP blocks adding them.
-10. **Redaction at rest:** a line skipped as `secret` is redacted on the proposal branch, but the original stays in the space's git objects and the pending ref's reflog until git expires them (90 days by default), and in the index until it's rebuilt. Before a digest, `ask` also shows it as an unreviewed input. Options: purge under the write lock after redacting (expire that ref's reflog, prune unreachable objects, and reindex the input), or accept it, since it never leaves `/data`.
+10. **Redaction at rest (decided 2026-12-13):** purge. After redacting, knowr deletes the unredacted original from git and rebuilds the index ([08-operations.md](08-operations.md)). Before a digest it's stored like any input and `ask` shows it; copies already in backups are out of reach.
 
 ## To confirm in M1
 

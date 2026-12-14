@@ -84,7 +84,7 @@ Checks run in this order, and a submission must pass all of them:
 
 Errors come back as a list of `{index, field, message}` so the agent can fix them and resubmit.
 
-**Redaction:** if the agent skips lines as `secret`, knowr replaces those lines in the stored raw input with `[redacted: secret]` before anything leaves the pending branch. The original hash stays in the envelope as `redacted_from`, and the proposal is held for review. If the file name's slug came from a redacted line, the file is renamed too. Pending branches are never pushed, so rewriting them is safe.
+**Redaction:** if the agent skips lines as `secret`, knowr replaces those lines in the stored raw input with `[redacted: secret]` before anything leaves the pending branch. The original hash stays in the envelope as `redacted_from`, and the proposal is held for review. If the file name's slug came from a redacted line, the file is renamed too. Pending branches are never pushed, so rewriting them is safe. Then, still under the write lock, knowr purges the unredacted original: it expires the branch's reflog entries that the new tip doesn't reach, prunes unreachable objects (repacking if the space has packs), and rebuilds the index in a new file. Until the digest, the original is stored like any input, and `ask` shows it as unreviewed.
 
 ## Applying operations
 

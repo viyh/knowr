@@ -145,6 +145,15 @@ class Repo:
         """Points ref at new only if it's still at old; an empty old means the ref mustn't exist yet."""
         self.run("update-ref", ref, new, old)
 
+    def purge(self, ref: str) -> None:
+        """Deletes what nothing reaches any more: ref's reflog entries that its tip doesn't reach, then every
+        unreachable object, loose or packed. Run it under the write lock, so no write is half done."""
+        if self.resolve(ref) is not None:
+            self.run("reflog", "expire", "--expire-unreachable=now", ref)
+        self.run("prune", "--expire=now")
+        if any((self.root / ".git" / "objects" / "pack").glob("*.pack")):
+            self.run("repack", "-a", "-d", "-q")
+
     @contextmanager
     def write_lock(self) -> Iterator[None]:
         """Holds the space's write lock, so git writes happen one at a time."""

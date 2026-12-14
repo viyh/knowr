@@ -2,7 +2,8 @@
 proposal's branch with the policy's decision.
 
 The input commit is rebuilt on the worksheet's base, with lines skipped as secret redacted, and the page
-changes go in a second commit on top. Pending branches are never pushed, so rewriting them is safe.
+changes go in a second commit on top. Pending branches are never pushed, so rewriting them is safe. After a
+redaction, the unredacted original is purged from git and the index is rebuilt in a new file.
 """
 
 import hashlib
@@ -101,6 +102,10 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
                 held = repo.make_commit(input_commit, files, message, when)
                 repo.update_ref(proposals.PENDING_PREFIX + sheet.proposal, held, commit)
                 commit = held
+        if any(entry["reason"] == "secret" for entry in submission["skipped"]):
+            repo.purge(proposals.PENDING_PREFIX + sheet.proposal)
+            index.rebuild()
+            log.info("digest: purged the unredacted input of proposal %s from git and the index", sheet.proposal)
         pending = sum(1 for item in proposals.open_proposals(repo) if item.status == "pending")
     log.info("digest: proposal %s %s by worksheet %s (%s)", sheet.proposal, status, sheet.id, _ops(submission["operations"]))
     return {

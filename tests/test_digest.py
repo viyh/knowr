@@ -7,6 +7,7 @@ import pytest
 
 from knowr import digest, intake, proposals
 from knowr.digest import DigestError
+from knowr.git import GitError
 from knowr.index import Index
 from knowr.policy import ClaimInfo, Decision, decide
 from knowr.worksheets import Worksheets, envelope_path
@@ -130,6 +131,35 @@ def test_lines_skipped_as_secret_are_redacted_and_the_input_is_still_a_duplicate
     assert "hunter2" not in space.repo.run("log", "-p", "--all", f"{sheet.base}..{head}")
     receipt = intake.tell(space, INPUT, channel="mcp", now=NOW)
     assert receipt["proposal"] == proposal and receipt["input"] == path
+
+
+@pytest.mark.parametrize("packed", [False, True], ids=["loose", "packed"])
+def test_a_redacted_original_is_purged_from_git_and_the_index(setup, packed):
+    space, index, sheets, proposal = setup
+    repo = space.repo
+    ref = proposals.PENDING_PREFIX + proposal
+    sheet = digest.worksheet(index, sheets)
+    path = sheet.inputs["i1"][0]
+    original = repo.tree(sheet.head, [path])[path][1]
+    files = (index.path, index.path.with_name(index.path.name + ".wal"))
+
+    def stored() -> bytes:
+        return b"".join(file.read_bytes() for file in files if file.exists())
+
+    assert b"hunter2" in stored()
+    if packed:
+        repo.run("repack", "-a", "-d", "-q")
+    skip = {"input": "i1", "from": 3, "to": 3, "reason": "secret", "note": None}
+    digest.submit(space, index, sheets, sheet.id, submission(sheet, supersede(), skipped=[skip]))
+    for name in (sheet.head, original):
+        with pytest.raises(GitError):
+            repo.run("cat-file", "-e", name)
+    assert sheet.head not in repo.run("reflog", "show", "--format=%H", ref)
+    repo.run("fsck", "--no-dangling")
+    with index.reading() as snapshot:
+        found = snapshot.con.execute("SELECT text FROM doc WHERE kind = 'input' AND raw_path = ? ORDER BY line_from", [path]).fetchall()
+    assert [row[0] for row in found] == ["Rotated the build box host key today.", "KEX is now mlkem768x25519-sha256.", "[redacted: secret]"]
+    assert b"hunter2" not in stored()
 
 
 def test_redacting_the_line_a_name_came_from_renames_the_input(fixture_space):
