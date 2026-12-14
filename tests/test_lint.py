@@ -78,6 +78,28 @@ def test_stale_claims_follow_the_page_then_the_policy(space):
     assert "pages/ssh.md" not in {item[1] for item in findings(space, date(2027, 12, 1)) if item[0] == "stale"}
 
 
+def stale_claims(space, today=date(2027, 12, 1)):
+    return {item[3].split()[1] for item in findings(space, today) if item[0] == "stale"}
+
+
+def test_a_newer_version_that_keeps_a_cited_line_refreshes_its_claim(space):
+    import hashlib
+    import json
+
+    old = "raw/2026/11/2026-11-26-atlas-deploy-5497a2a3"
+    lines = (space.root / f"{old}.md").read_text().split("\n")
+    lines[7:9] = ["Deploys need a green build.", lines[7], "Deploys happen only on weekdays before 15:00."]
+    text = "\n".join(lines)
+    envelope = json.loads((space.root / f"{old}.json").read_text())
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    envelope.update(sha256=digest, received_at="2027-06-01T10:00:00-07:00")
+    envelope["origin"].update(previous=f"{old}.md")
+    new = f"raw/2027/06/2027-06-01-atlas-deploy-{digest[:8]}"
+    assert {"kj4b8sw", "kh7n3pz"} <= stale_claims(space)
+    commit(space, {f"{new}.md": text.encode(), f"{new}.json": json.dumps(envelope).encode()})
+    assert {"kj4b8sw", "kh7n3pz"} & stale_claims(space) == {"kh7n3pz"}
+
+
 def test_duplicates_across_pages(space):
     body = (
         "## Same\n\n- the build box uses curve25519-sha256 for key exchange[^kx7m2qa]\n- Twice on one page.[^kx9p4sc]\n- Twice on one page.[^kx9p4sd]\n\n"

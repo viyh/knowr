@@ -3,16 +3,18 @@
 Pages and raw files are read from git; dates, sources, and open proposals come from the index.
 """
 
+import difflib
 import re
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import PurePosixPath
 
 from knowr import policy, proposals
+from knowr.git import Repo
 from knowr.index import Index
 from knowr.instance import Space, is_page_path
 from knowr.operations import checkable_tokens, normalize
-from knowr.pages import Finding, Page, parse_page
+from knowr.pages import Finding, Page, Source, parse_page
 
 PENDING_DAYS = 14
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\)")
@@ -54,7 +56,7 @@ def lint(space: Space, index: Index, today: date | None = None) -> list[Finding]
             "SELECT path, origin_tool, origin_path, origin_deleted, received_at, proposal, status FROM raw_input"
         ).fetchall()
     findings += _sources(repo, main, pages, present, received)
-    findings += _stale(space.policy, pages, recorded, today)
+    findings += _stale(space.policy, pages, recorded, _refreshed(repo, main, pages, inputs), today)
     findings += _duplicates(pages)
     findings += _deleted_origins(pages, inputs)
     findings += _old_proposals(inputs, today)
@@ -129,9 +131,10 @@ def _appears(token: str, text: str) -> bool:
     return re.search(rf"(?<![0-9a-z]){re.escape(token.lower())}(?![0-9a-z])", text) is not None
 
 
-def _stale(rules: dict, pages: dict[str, Page], recorded: dict[str, date], today: date) -> list[Finding]:
+def _stale(rules: dict, pages: dict[str, Page], recorded: dict[str, date], refreshed: dict[str, date], today: date) -> list[Finding]:
     """Current claims unchanged for longer than their page's stale_after. A new source records a new version of a
-    claim, so the date its current version was recorded is also when its newest source was added."""
+    claim, so the date its current version was recorded is also when its newest source was added. A newer version of
+    a cited file that keeps the cited lines unchanged counts as a new source too."""
     found = []
     for page in pages.values():
         limit = page.stale_after or policy.stale_after(rules, page.path, page.kind)
@@ -139,7 +142,7 @@ def _stale(rules: dict, pages: dict[str, Page], recorded: dict[str, date], today
         for claim in page.claims:
             if claim.footnote is None or claim.footnote.valid_until is not None or claim.id not in recorded:
                 continue
-            last = recorded[claim.id]
+            last = max(recorded[claim.id], refreshed.get(claim.id, recorded[claim.id]))
             if (today - last).days > days:
                 found.append(Finding("stale", page.path, claim.line, f"claim {claim.id} has had no new source since {last.isoformat()} ({limit} on this page)"))
     return found
@@ -156,6 +159,43 @@ def _duplicates(pages: dict[str, Page]) -> list[Finding]:
                 where, claim_id = first[key]
                 found.append(Finding("duplicate", page.path, claim.line, f"claim {claim.id} says the same as {claim_id} on {where}"))
             first.setdefault(key, (page.path, claim.id))
+    return found
+
+
+def _refreshed(repo: Repo, main: str, pages: dict[str, Page], inputs: list[tuple]) -> dict[str, date]:
+    """For each claim, the day the newest version of a file it cites arrived on main with the cited lines unchanged,
+    when that's later than the cited version. An edit elsewhere in a file leaves the claim's lines confirmed."""
+    versions: dict[tuple[str, str], list[tuple[datetime, str]]] = defaultdict(list)
+    origin_of: dict[str, tuple[tuple[str, str], datetime]] = {}
+    for path, tool, origin_path, deleted, received_at, _proposal, status in inputs:
+        if origin_path and status == "merged" and not deleted:
+            key, received = (tool or "", origin_path), datetime.fromisoformat(received_at)
+            versions[key].append((received, path))
+            origin_of[path] = (key, received)
+    wanted: list[tuple[str, Source, list[tuple[datetime, str]]]] = []
+    for page in pages.values():
+        for claim in page.claims:
+            for source in claim.footnote.sources if claim.footnote else ():
+                if source.path in origin_of:
+                    key, received = origin_of[source.path]
+                    later = sorted((item for item in versions[key] if item[0] > received), reverse=True)
+                    if later:
+                        wanted.append((claim.id, source, later))
+    if not wanted:
+        return {}
+    paths = {source.path for _, source, _ in wanted} | {path for _, _, later in wanted for _, path in later}
+    blobs = repo.read_blobs(f"{main}:{path}" for path in paths)
+    lines = {path: [line.removesuffix("\r") for line in blobs[f"{main}:{path}"].decode("utf-8", "replace").split("\n")] for path in paths}
+    kept: dict[tuple[str, str], list[tuple[int, int]]] = {}
+    found: dict[str, date] = {}
+    for claim_id, source, later in wanted:
+        for received, path in later:
+            if (source.path, path) not in kept:
+                matcher = difflib.SequenceMatcher(None, lines[source.path], lines[path], autojunk=False)
+                kept[(source.path, path)] = [(start, end) for tag, start, end, _, _ in matcher.get_opcodes() if tag == "equal"]
+            if any(start < source.start and source.end <= end for start, end in kept[(source.path, path)]):
+                found[claim_id] = max(found.get(claim_id, received.date()), received.date())
+                break
     return found
 
 

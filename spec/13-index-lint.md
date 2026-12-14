@@ -12,7 +12,7 @@ All checks are deterministic. Each finding has a code, a page or claim, and a me
 | `source-missing` | A cited raw file isn't on main |
 | `source-range` | A cited line range is outside the file |
 | `grounding` | A claim (often after a direct edit) has checkable tokens missing from its sources |
-| `stale` | No new source for longer than `stale_after` (the page's, else the policy's) since the claim was recorded |
+| `stale` | No new source for longer than `stale_after` (the page's, else the policy's) since the claim was recorded. A newer version of a cited file on main that keeps the cited lines unchanged counts as a new source. |
 | `duplicate` | Identical normalized claim text on different pages |
 | `broken-link` | A relative Markdown link to a missing file |
 | `origin-deleted` | A source file the vacuum sent is gone |
