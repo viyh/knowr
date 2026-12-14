@@ -87,6 +87,9 @@ def build_parser() -> argparse.ArgumentParser:
     digest.add_argument("--ops", metavar="FILE", help="the operations to submit, as JSON, or - for standard input")
     digest.add_argument("--model", metavar="NAME", help="digest with a model backend named in models.yaml")
     digest.add_argument("--all", action="store_true", help="with --model, digest every pending proposal, one at a time")
+    digest.add_argument("--watch", action="store_true", help="with --model, keep digesting pending proposals as they arrive")
+    digest.add_argument("--interval", help="with --watch, how often to check, such as 60s (default: 60s)")
+    digest.add_argument("--mounts", action="store_true", help="with --model, print the files knowr-digest mounts from the data folder")
 
     model = commands.add_parser("model", help="list the model backends in models.yaml")
     model_actions = model.add_subparsers(dest="action", metavar="ACTION", required=True)
@@ -298,9 +301,17 @@ def cmd_digest(args: argparse.Namespace) -> int:
     if args.model is not None:
         if args.worksheet is not None or args.ops is not None:
             raise UsageError("--model fills in worksheets itself; leave out --worksheet and --ops")
-        if args.all and args.proposal:
-            raise UsageError("give --proposal or --all, not both")
+        if sum([bool(args.proposal), args.all, args.watch, args.mounts]) > 1:
+            raise UsageError("give one of --proposal, --all, --watch, or --mounts")
+        if args.interval is not None and not args.watch:
+            raise UsageError("--interval goes with --watch")
+        if args.mounts:
+            return _watch_mounts(args.model)
+        if args.watch:
+            return _watch(args, client)
         return _digest_with_model(args, client)
+    if args.watch or args.mounts or args.interval is not None:
+        raise UsageError("--watch, --interval, and --mounts need --model")
     if args.all:
         raise UsageError("--all needs --model")
     if args.worksheet is None:
@@ -364,14 +375,64 @@ def _models() -> dict:
     except (ModelError, FileError) as error:
         raise UsageError(str(error)) from None
 
+def _entry(name: str) -> dict:
+    entries = _models()
+    entry = entries.get(name)
+    if entry is None:
+        names = ", ".join(sorted(entries)) or "none"
+        raise UsageError(f"models.yaml has no model named {name!r}; it has {names}")
+    return entry
+
+
+def _watch(args: argparse.Namespace, client: Client) -> int:
+    from knowr.instance import Instance
+    from knowr.models import FILE, watch
+    from knowr.vacuum import VacuumError, duration, stop_on_signals
+
+    entry = _entry(args.model)
+    try:
+        interval = duration(args.interval) if args.interval else 60.0
+    except VacuumError as error:
+        raise UsageError(str(error)) from None
+    if interval <= 0:
+        raise UsageError("--interval must be more than 0")
+    path = Instance.from_env().root / FILE
+    started = _signature(path)
+    return watch(client, args.space, args.model, entry, sys.stdout, interval=interval, changed=lambda: _signature(path) != started, stop=stop_on_signals())
+
+
+def _signature(path: Path) -> tuple | None:
+    """What tells a changed file: a file mounted on its own and replaced on the host keeps its old inode, unlinked."""
+    try:
+        status = path.stat()
+    except FileNotFoundError:
+        return None
+    return status.st_ino, status.st_size, status.st_mtime_ns, status.st_nlink > 0
+
+
+def _watch_mounts(name: str) -> int:
+    """Prints the files a watcher for this backend needs from the data folder, one a line, for knowr-digest."""
+    from knowr.instance import Instance
+    from knowr.models import FILE
+
+    entry = _entry(name)
+    if entry.get("api_key_env"):
+        raise UsageError(f"{name} takes its key from the environment variable {entry['api_key_env']}; knowr-digest takes a key only from a file, so use api_key_file")
+    needed = [FILE]
+    if entry.get("api_key_file"):
+        root = Instance.from_env().root
+        key = Path(os.path.normpath(entry["api_key_file"]))
+        if not key.is_relative_to(root):
+            raise UsageError(f"{name}'s key file {key} isn't in the data folder, and knowr-digest mounts files only from there")
+        needed.append(key.relative_to(root).as_posix())
+    print("\n".join(needed))
+    return 0
+
+
 def _digest_with_model(args: argparse.Namespace, client: Client) -> int:
     from knowr.models import ModelError, digest
 
-    entries = _models()
-    entry = entries.get(args.model)
-    if entry is None:
-        names = ", ".join(sorted(entries)) or "none"
-        raise UsageError(f"models.yaml has no model named {args.model!r}; it has {names}")
+    entry = _entry(args.model)
     pending = [item["proposal"] for item in client.get("admin", "s", args.space, "proposals")["proposals"] if item["status"] == "pending"]
     if args.proposal:
         chosen = [args.proposal]

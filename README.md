@@ -321,6 +321,22 @@ Each command gets the prompt on standard input, in an empty temporary folder, an
     api_key_file: runner.key
 ```
 
+### Digesting unattended
+
+`scripts/knowr-digest` starts a watcher in its own container that digests each new pending proposal with a backend you choose, every minute, and restarts with Docker. Your policy still decides what waits for review:
+
+```bash
+./scripts/knowr-digest qwen
+docker logs -f knowr-digest
+```
+
+- **What it sees:** knowr's socket, `models.yaml`, and the backend's key file, all read-only. Keys come only from `api_key_file`.
+- **What it logs:** one line per proposal, with counts and the policy's reasons, never what an input says.
+- **When a digest fails:** a proposal whose tries run out waits for you in `knowr review` and isn't tried again until it changes. A backend that's down is tried again every minute and logged once.
+- **What it spends:** for a backend that costs money or quota, set `daily_limit` in `models.yaml` to cap its requests a day. The count starts over when the watcher restarts.
+
+`docker stop knowr-digest` stops it. Editing `models.yaml` restarts it with the new file.
+
 ## Pulling in memories: the vacuum
 
 The vacuum copies existing memories and docs into a space. It runs in its own short-lived container, which sees only what it's allowed to read:
@@ -467,7 +483,7 @@ docker rm -f -v knowr
 |---|---|
 | [src/knowr/](src/knowr/) | The service and the CLI |
 | [knowr-mcp/](knowr-mcp/) | The MCP adapter, a separate package |
-| [scripts/](scripts/) | Host scripts: `knowr`, `knowr-vacuum`, `knowr-runner`, and `dev`, and `claude-code-hooks.json` and `claude-code-mcp.json` for trying knowr in Claude Code |
+| [scripts/](scripts/) | Host scripts: `knowr`, `knowr-vacuum`, `knowr-runner`, `knowr-digest`, and `dev`, and `claude-code-hooks.json` and `claude-code-mcp.json` for trying knowr in Claude Code |
 | [tests/](tests/) | Tests for the core and the host scripts |
 | [spec/](spec/README.md) | The design, one topic per file. Where the code and the spec differ, the spec wins. |
 | [plans/](plans/) | Milestone plans, starting with [M1](plans/m1.md) |

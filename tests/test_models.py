@@ -1,13 +1,21 @@
 """Model backends: knowr digest --model against a fake OpenAI-compatible server and a fake command."""
 
+import io
 import json
+import signal
+import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
+from knowr import models as backends
+from knowr.client import Client
 from knowr.models import Reply, _parse, prompt
 
+KNOWR = str(Path(sys.executable).with_name("knowr"))
 STORAGE = "The NAS keeps everything on a ZFS pool called tank.\nIt scrubs every Sunday at 04:00.\n"
 
 
@@ -271,13 +279,56 @@ def test_a_backend_takes_a_key_from_one_place(served, fake, models):
 def test_digest_with_a_model_checks_its_arguments(served, models):
     for args, error in (
         (["nothing"], "models.yaml has no model named 'nothing'; it has down, failing, fake, hanging, script"),
-        (["fake", "--all", "--proposal", "p00000000"], "give --proposal or --all, not both"),
+        (["fake", "--all", "--proposal", "p00000000"], "give one of --proposal, --all, --watch, or --mounts"),
+        (["fake", "--watch", "--all"], "give one of --proposal, --all, --watch, or --mounts"),
+        (["fake", "--interval", "5m"], "--interval goes with --watch"),
+        (["fake", "--watch", "--interval", "soon"], "isn't a duration such as 90s, 5m, or 1h"),
+        (["fake", "--watch", "--interval", "0"], "--interval must be more than 0"),
         (["fake", "--worksheet", "w1"], "leave out --worksheet and --ops"),
     ):
         result = digest(served, *args)
         assert result.returncode == 1 and error in result.stderr, (args, result.stderr)
     assert "--all needs --model" in served.cli("digest", "--all").stderr
+    assert "--watch, --interval, and --mounts need --model" in served.cli("digest", "--watch").stderr
     assert digest(served, "fake").stdout == "Nothing is pending in space me.\n"
+
+
+def test_the_watcher_digests_with_a_backend_and_logs_no_content(served, fake, models, monkeypatch):
+    monkeypatch.setenv("FAKE_MODEL_KEY", "k")
+    proposal = tell(served, STORAGE + "Model case 12.\n")
+    fake.answers.append(ops("pages/model-twelve.md"))
+    entry = backends.load(served.root / "data")["fake"]
+    out = io.StringIO()
+    assert backends.watch(Client(str(served.socket)), "me", "fake", entry, out, sleep=lambda seconds: None, cycles=2) == 0
+    lines = out.getvalue().splitlines()
+    assert len(fake.requests) == 1 and len(lines) == 2
+    assert lines[1].split(" ", 1)[1].startswith(f"{proposal}: held by fake in 1 try, 2 operations, ")
+    assert not any(word in out.getvalue() for word in ("NAS", "tank", "ZFS", "Sunday"))
+
+
+def test_the_watcher_runs_until_asked_to_stop(served, models):
+    process = subprocess.Popen([KNOWR, "digest", "--model", "script", "--watch", "--interval", "1"], env=served.env, stdout=subprocess.PIPE, text=True)
+    try:
+        first = process.stdout.readline()
+        assert "digesting pending proposals in space me with script every 1s" in first
+        process.send_signal(signal.SIGTERM)
+        assert process.wait(timeout=10) == 0
+        assert process.stdout.read().rstrip().endswith("stopping on request")
+    finally:
+        process.kill()
+        process.stdout.close()
+
+
+def test_mounts_lists_the_files_knowr_digest_needs(served, fake, models):
+    assert digest(served, "script", "--mounts").stdout == "models.yaml\n"
+    result = digest(served, "fake", "--mounts")
+    assert result.returncode == 1 and "takes its key from the environment variable FAKE_MODEL_KEY; knowr-digest takes a key only from a file" in result.stderr
+    keyed(served, fake, api_key_file="keys/../keys/fake.key")
+    assert digest(served, "keyed", "--mounts").stdout == "models.yaml\nkeys/fake.key\n"
+    path = served.root / "data" / "models.yaml"
+    path.write_text(path.read_text().replace("keys/../keys/fake.key", "/etc/fake.key"))
+    result = digest(served, "keyed", "--mounts")
+    assert result.returncode == 1 and "key file /etc/fake.key isn't in the data folder" in result.stderr
 
 
 def test_model_list_never_shows_a_key(served, models):

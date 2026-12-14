@@ -1,0 +1,150 @@
+#!/bin/sh
+# Starts knowr's digest watcher in a detached container that restarts with
+# Docker. It reaches knowr through the socket and the model backend through
+# the network, and sees only models.yaml and the backend's key file, each
+# mounted read-only.
+set -eu
+
+usage() {
+    cat >&2 <<'EOF'
+Usage: knowr-digest MODEL [options]
+
+  MODEL               a backend named in models.yaml in knowr's data folder
+  --space NAME        the space to digest (default: me)
+  --interval TIME     how often to check for pending proposals, such as 60s or 5m
+  --print             print the docker command without running it
+
+KNOWR_CONTAINER names the knowr container (default: knowr), and
+KNOWR_IMAGE the image (default: knowr:0).
+EOF
+    exit "${1:-2}"
+}
+
+die() {
+    printf 'knowr-digest: %s\n' "$1" >&2
+    exit 1
+}
+
+# Docker's --mount syntax can't carry commas, quotes, or newlines in a path.
+mountable() {
+    case $1 in
+        *,* | *\"* | *'
+'*)
+            die "Docker can't mount $1: the path has a comma, quote, or newline" ;;
+    esac
+}
+
+# Prints an argument, quoted for the shell if it needs it.
+quote() {
+    case $1 in
+        '' | *[!A-Za-z0-9_./:=,@%+-]*)
+            printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+        *)
+            printf '%s' "$1" ;;
+    esac
+}
+
+# Prints a command, one mount per line.
+show() {
+    line=
+    for arg do
+        if [ "$arg" = --mount ] || [ "$arg" = "$image" ]; then
+            printf '%s \\\n' "$line"
+            line="  $(quote "$arg")"
+        elif [ -z "$line" ]; then
+            line=$(quote "$arg")
+        else
+            line="$line $(quote "$arg")"
+        fi
+    done
+    printf '%s\n' "$line"
+}
+
+container=${KNOWR_CONTAINER:-knowr}
+image=${KNOWR_IMAGE:-knowr:0}
+model= space= interval= print_only=
+while [ $# -gt 0 ]; do
+    case $1 in
+        -h | --help) usage 0 ;;
+        --space | --interval)
+            [ $# -ge 2 ] || usage
+            case $1 in
+                --space) space=$2 ;;
+                --interval) interval=$2 ;;
+            esac
+            shift 2 ;;
+        --print) print_only=1; shift ;;
+        -*) usage ;;
+        *)
+            [ -z "$model" ] || usage
+            model=$1
+            shift ;;
+    esac
+done
+[ -n "$model" ] || usage
+if [ -n "$interval" ]; then
+    printf '%s' "$interval" | grep -Eq '^[0-9]+(\.[0-9]+)?[smh]?$' || die "--interval needs a time such as 60s, 5m, or 1h"
+    printf '%s' "$interval" | grep -Eq '^0+(\.0+)?[smh]?$' && die "--interval must be more than 0"
+fi
+
+# knowr's socket folder, its time zone, and its data folder.
+us=$(printf '\037')
+found=$(docker inspect --format \
+    '{{range .Mounts}}{{if eq .Destination "/run/knowr"}}{{.Type}}{{"\x1f"}}{{.Name}}{{"\x1f"}}{{.Source}}{{end}}{{end}}{{"\x1f"}}{{range .Config.Env}}{{if eq (index (split . "=") 0) "TZ"}}{{.}}{{end}}{{end}}{{"\x1f"}}{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}}{{"\x1f"}}{{.Source}}{{end}}{{end}}' \
+    "$container" 2>/dev/null) || die "can't find the container $container; is knowr running?"
+IFS=$us read -r kind name source tz data_kind data <<EOF || true
+$found
+EOF
+[ "$data_kind" = bind ] || die "knowr's data folder must be a folder on this machine, mounted at /data, for knowr-digest to mount models.yaml from it"
+[ -f "$data/models.yaml" ] && [ ! -L "$data/models.yaml" ] || die "there's no models.yaml in $data"
+mountable "$data/models.yaml"
+
+# The files the watcher needs, as the image lists them from models.yaml.
+needed=$(docker run --rm -i --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges \
+    --mount type=tmpfs,dst=/data,tmpfs-mode=0755 \
+    --mount "type=bind,src=$data/models.yaml,dst=/data/models.yaml,readonly" \
+    --mount type=tmpfs,dst=/var/cache/knowr,readonly \
+    "$image" knowr digest --model "$model" --mounts </dev/null) || exit 1
+
+set -- docker run -d --name "$container-digest" --restart unless-stopped \
+    --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --add-host=host.docker.internal:host-gateway
+tz=${tz#TZ=}
+[ -z "$tz" ] || set -- "$@" -e "TZ=$tz"
+# Only the folder that holds knowr's socket, read-only.
+case $kind in
+    volume) set -- "$@" --mount "type=volume,src=$name,dst=/run/knowr,readonly" ;;
+    bind)
+        mountable "$source"
+        set -- "$@" --mount "type=bind,src=$source,dst=/run/knowr,readonly" ;;
+    *) die "the container $container has no volume at /run/knowr" ;;
+esac
+# An empty data folder that only root can write, with each file the watcher needs.
+set -- "$@" --mount type=tmpfs,dst=/data,tmpfs-mode=0755
+old_ifs=$IFS
+IFS='
+'
+set -f
+for file in $needed; do
+    case $file in
+        /* | ../* | */../* | *.. | '') die "the image named a file outside the data folder: $file" ;;
+    esac
+    [ -f "$data/$file" ] && [ ! -L "$data/$file" ] || die "$data/$file isn't a file"
+    mountable "$data/$file"
+    set -- "$@" --mount "type=bind,src=$data/$file,dst=/data/$file,readonly"
+done
+set +f
+IFS=$old_ifs
+set -- "$@" --mount type=tmpfs,dst=/var/cache/knowr,readonly
+set -- "$@" "$image" knowr digest --model "$model" --watch
+[ -z "$space" ] || set -- "$@" --space "$space"
+[ -z "$interval" ] || set -- "$@" --interval "$interval"
+
+if [ -n "$print_only" ]; then
+    show "$@"
+    exit 0
+fi
+show "$@" >&2
+docker rm -f "$container-digest" >/dev/null 2>&1 || true
+exec "$@"

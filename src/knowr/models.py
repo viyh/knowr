@@ -9,15 +9,18 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from knowr import files
+from knowr.client import ServiceError, Unreachable
 
 FILE = "models.yaml"
 SAFETY_CALLS = 10
@@ -28,6 +31,10 @@ KEY_FILE_LIMIT = 4096
 
 class ModelError(Exception):
     """A backend that can't be used or didn't answer."""
+
+
+class LimitReached(ModelError):
+    """A backend has had its daily_limit of requests for today."""
 
 
 @dataclass(frozen=True)
@@ -51,6 +58,7 @@ def load_file(path: Path) -> dict[str, dict]:
     for name, entry in entries.items():
         entry.setdefault("max_tokens", 16384)
         entry.setdefault("timeout", 600)
+        entry.setdefault("daily_limit", None)
         if entry["adapter"] == "openai":
             entry.setdefault("api_key_env", None)
             entry.setdefault("api_key_file", None)
@@ -154,11 +162,14 @@ class Outcome:
     detail: str
 
 
-def digest(client, space: str, name: str, entry: dict, proposal: str, guide: str, schema: dict) -> Outcome:
+def digest(
+    client, space: str, name: str, entry: dict, proposal: str, guide: str, schema: dict, before_call: Callable[[], None] | None = None
+) -> Outcome:
     """Digests a pending proposal with a backend. A backend whose answers keep failing leaves the proposal pending.
 
     Each retry sends the prompt with only the last answer and what was wrong with it, so the conversation doesn't
-    grow past the model's context on a large worksheet."""
+    grow past the model's context on a large worksheet. before_call runs before each request to the backend, and may
+    raise to stop."""
     sheet = client.post("s", space, "digest", body={"proposal": proposal})
     complete = backend(name, entry)
     base = prompt(guide, schema, sheet)
@@ -169,6 +180,8 @@ def digest(client, space: str, name: str, entry: dict, proposal: str, guide: str
     last = "no answer"
     while calls < SAFETY_CALLS:
         calls += 1
+        if before_call is not None:
+            before_call()
         reply = complete(messages)
         submission, problem = _parse(reply, entry)
         if submission is None:
@@ -213,3 +226,122 @@ def _parse(reply: Reply, entry: dict) -> tuple[dict | None, str]:
 def _problem_line(problem: dict) -> str:
     where = f"operation {problem['index']}" if problem.get("index") is not None else "submission"
     return f"{where}, {problem['field'] or 'whole'}: {problem['message']}"
+
+
+# Watching for pending proposals
+
+STALE_EXIT = 75
+
+
+def watch(
+    client,
+    space: str,
+    name: str,
+    entry: dict,
+    out: IO[str],
+    *,
+    interval: float = 60.0,
+    changed: Callable[[], bool] = lambda: False,
+    clock: Callable[[], float] = time.time,
+    sleep: Callable[[float], object] | None = None,
+    cycles: int | None = None,
+    stop: threading.Event | None = None,
+) -> int:
+    """Digests each pending proposal in turn with a backend, every interval, until stop is set.
+
+    A proposal whose tries run out isn't tried again until it changes. That's kept in memory, so after a restart it
+    gets one more go. A backend that fails ends the round, and the proposal it failed on goes last in the next, so
+    one that always fails can't hold up the rest. With daily_limit, the backend gets at most that many requests a
+    day, by the local date, counted from when the watcher started.
+
+    Returns STALE_EXIT once changed() says models.yaml changed, so Docker starts the watcher again with it, and 0
+    once stop is set, after the proposal in progress.
+    """
+    stop = threading.Event() if stop is None else stop
+    sleep = stop.wait if sleep is None else sleep
+    limit = entry.get("daily_limit")
+    given_up: dict[str, str] = {}
+    failed: set[str] = set()
+    day: date | None = None
+    used = 0
+    said: str | None = None
+
+    def problem(message: str) -> None:
+        """Logs a problem once, until something else happens, so a backend that stays down isn't logged each round."""
+        nonlocal said
+        if message != said:
+            said = message
+            _say(out, message)
+
+    def spend() -> None:
+        nonlocal used
+        if limit is not None and used >= limit:
+            raise LimitReached(f"{name} has had its {limit} requests for today; the rest wait until tomorrow")
+        used += 1
+
+    _say(out, f"digesting pending proposals in space {space} with {name} every {interval:g}s" + (f", at most {limit} requests a day" if limit else ""))
+    cycle = 0
+    while (cycles is None or cycle < cycles) and not stop.is_set():
+        if changed():
+            _say(out, f"{FILE} changed; stopping so Docker starts the watcher with it")
+            return STALE_EXIT
+        today = datetime.fromtimestamp(clock()).date()
+        if today != day:
+            day, used = today, 0
+        try:
+            listing = client.get("admin", "s", space, "proposals")["proposals"]
+        except (Unreachable, ServiceError) as error:
+            problem(f"can't list the proposals: {error}")
+            listing = None
+        heads: dict[str, str] = {}
+        if listing is None:
+            queue = []
+        else:
+            if said is not None and said.startswith("can't list"):
+                said = None
+            heads = {item["proposal"]: item["head"] for item in listing if item["status"] == "pending"}
+            given_up = {proposal: head for proposal, head in given_up.items() if proposal in heads}
+            failed &= set(heads)
+            queue = sorted((proposal for proposal in heads if given_up.get(proposal) != heads[proposal]), key=lambda proposal: proposal in failed)
+        guide: str | None = None
+        schema: dict = {}
+        for proposal in queue:
+            if stop.is_set():
+                break
+            if limit is not None and used >= limit:
+                problem(f"{name} has had its {limit} requests for today; the rest wait until tomorrow")
+                break
+            try:
+                if guide is None:
+                    guide, schema = client.get("schema", "instructions")["text"], client.get("schema", "operations")
+                outcome = digest(client, space, name, entry, proposal, guide, schema, before_call=spend)
+            except LimitReached as error:
+                problem(str(error))
+                break
+            except (ModelError, Unreachable) as error:
+                failed.add(proposal)
+                problem(f"{proposal}: still pending: {error}")
+                break
+            except ServiceError as error:
+                failed.add(proposal)
+                problem(f"{proposal}: still pending: {error}")
+                continue
+            said = None
+            failed.discard(proposal)
+            tries = f"{outcome.tries} {'try' if outcome.tries == 1 else 'tries'}"
+            if outcome.status == "pending":
+                given_up[proposal] = heads[proposal]
+                _say(out, f"{proposal}: still pending after {tries} by {name}, {outcome.seconds:.1f}s; it waits until it changes")
+            else:
+                count = f"{outcome.operations} {'operation' if outcome.operations == 1 else 'operations'}"
+                _say(out, f"{proposal}: {outcome.status} by {name} in {tries}, {count}, {outcome.seconds:.1f}s: {outcome.detail}")
+        cycle += 1
+        if cycles is None or cycle < cycles:
+            sleep(interval)
+    if stop.is_set():
+        _say(out, "stopping on request")
+    return 0
+
+
+def _say(out: IO[str], message: str) -> None:
+    print(f"{datetime.now().astimezone().replace(microsecond=0).isoformat()} {message}", file=out, flush=True)

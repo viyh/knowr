@@ -34,12 +34,23 @@ docker run -d --name knowr -e TZ=America/New_York --add-host=host.docker.interna
 - It runs while you keep it running, in a terminal. Starting it on its own at login is left to the host.
 - Its key file sits in the data folder, so `models.yaml` can name it as `api_key_file: runner.key`. See [03-security.md](03-security.md#model-backends).
 
+## Unattended digests (opt in)
+
+`scripts/knowr-digest NAME` starts `knowr digest --model NAME --watch` in its own container, `knowr-digest`, which restarts with Docker and replaces one already running ([07-tell-digest.md](07-tell-digest.md#unattended-digests-m4)).
+
+- **Isolated:** a read-only filesystem, no Linux capabilities, and no new privileges.
+- **Narrow mounts:** knowr's socket folder, read-only, and from the data folder only `models.yaml` and the backend's key file, each read-only, in a `/data` that only root can write. The image lists those files from `models.yaml` in a container with no network.
+- **Keys only from a file:** a backend with `api_key_env` is refused, since a container's environment shows in `docker inspect`. A key file must be in the data folder.
+- **Network:** the default bridge, with `host.docker.internal`, to reach the backend.
+- **The data folder** must be a folder on the host, mounted at `/data`, as in the run command above.
+- `docker stop knowr-digest` stops it; `docker logs knowr-digest` shows what it did.
+
 ## Local clients (no secrets)
 
 Anything that can run `docker exec` in the container administers the instance. That's the same trust as owning the data directory ([03-security.md](03-security.md)).
 
 - **MCP over stdio:** `claude mcp add knowr -- docker exec -i knowr knowr mcp`. Any MCP client that launches stdio servers works the same way.
-- **CLI:** a short host script, `knowr`, runs `docker exec -i knowr knowr "$@"`, adding `-t` when it runs in a terminal. It and `knowr-vacuum` are in the repo's `scripts/` folder.
+- **CLI:** a short host script, `knowr`, runs `docker exec -i knowr knowr "$@"`, adding `-t` when it runs in a terminal. It, `knowr-vacuum`, and `knowr-digest` are in the repo's `scripts/` folder.
 - **Vacuum:** `knowr-vacuum claude-code` starts it in a one-off container that mounts only the memory folders, read-only ([11-vacuum.md](11-vacuum.md)).
 
 ## Network clients (opt in)

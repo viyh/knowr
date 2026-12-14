@@ -30,6 +30,18 @@ Pushing an input and interpreting it are separate steps. Pushing is cheap and ma
 
 Any agent can digest at any time: the one that pushed, a stronger model later, or a person through the CLI. The input stays in the space whatever happens to its operations, so nothing is lost.
 
+## Unattended digests (M4)
+
+`knowr digest --model NAME --watch` digests each pending proposal as it arrives, with a backend from `models.yaml` ([04-store.md](04-store.md#model-backends)), through the service's API like any other client. The policy decides what waits for review, as for every digest.
+
+- **Every interval** (`--interval`, 60 seconds by default), it lists the pending proposals and digests them one at a time, oldest first.
+- **A proposal whose tries run out** isn't tried again until it changes. The watcher remembers that in memory, so after a restart each such proposal gets one more go.
+- **A backend that fails** (unreachable, an error, no answer in time) ends the round, and the proposal it failed on goes last in the next, so one that always fails can't hold up the rest. A problem that repeats is logged once.
+- **`daily_limit`** caps the requests the watcher sends a backend in a day, by the local date. Once it's used up, digests wait until the next day; a proposal cut off partway is tried again then. The count starts over when the watcher restarts.
+- **Logs** have one line per proposal: its status, tries, operations, and time, and the policy's reasons. Never an input, a claim, or a problem's text, which can quote them.
+- It stops cleanly on SIGTERM, after the proposal in progress. When `models.yaml` changes, it exits with 75 so Docker starts it again with the new file.
+- `scripts/knowr-digest NAME` runs it in its own container ([02-deploy.md](02-deploy.md#unattended-digests-opt-in)).
+
 ## Worksheet
 
 ```json

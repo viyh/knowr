@@ -39,13 +39,14 @@ With `map.summary` on, knowr adds one line per space after these instructions ([
 
 ## CLI
 
-The CLI runs inside the container. On the host, the repo's `scripts/knowr` calls `docker exec -i knowr knowr "$@"`, adding `-t` in a terminal, and `scripts/knowr-vacuum` starts the vacuum with narrow mounts ([11-vacuum.md](11-vacuum.md)).
+The CLI runs inside the container. On the host, the repo's `scripts/knowr` calls `docker exec -i knowr knowr "$@"`, adding `-t` in a terminal, `scripts/knowr-vacuum` starts the vacuum with narrow mounts ([11-vacuum.md](11-vacuum.md)), and `scripts/knowr-digest` starts the digest watcher ([02-deploy.md](02-deploy.md#unattended-digests-opt-in)).
 
 - `knowr serve`: runs the service; the image's default command.
 - `knowr mcp`: MCP over stdio, for local clients; runs the `knowr-mcp` adapter.
 - `knowr ask [QUERY] [--space S] [--page P] [--map] [--budget N] [--as-of DATE]`
 - `knowr tell [FILE|-] [--space S] [--note TEXT]`: prints a receipt.
 - `knowr digest [--space S] [--proposal ID]`: prints a worksheet. `knowr digest --worksheet ID --ops FILE` submits operations.
+- `knowr digest --model NAME [--space S] [--proposal ID | --all | --watch [--interval T]]`: digests with a backend from `models.yaml`: the oldest pending proposal, one named, every pending one, or each as it arrives ([07-tell-digest.md](07-tell-digest.md#unattended-digests-m4)). `--mounts` prints the files `scripts/knowr-digest` mounts for the backend.
 - `knowr review [--space S] [--as NAME]`: needs an interactive terminal. For each open proposal it shows the inputs (with redactions), the digest message, and the page diff, then asks: accept, reject (with a reason), digest again (held) or print the worksheet (pending), skip, or quit. The reviewer is `--as`, else `KNOWR_REVIEWER`, which `scripts/knowr` sets from git's `user.name`, else `owner`.
 - `knowr vacuum <preset> | --sources FILE [--space S] [--dry-run | --watch [--interval T] [--settle T]]`: runs in the vacuum's container, reading sources mounted under `/sources` ([11-vacuum.md](11-vacuum.md)). `--sources - --mounts` reads a sources file on standard input and prints what to mount, for `knowr-vacuum`.
 - `knowr hook claude-code [--space S] [--budget N] [--start-budget N] [--min-terms N]`: reads a Claude Code hook's event on standard input and prints context for it, or nothing ([Hooks](#hooks)).

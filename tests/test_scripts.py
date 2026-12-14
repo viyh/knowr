@@ -376,3 +376,86 @@ def test_vacuum_covers_every_volume_the_image_declares(claude):
     args = parse_command(run("knowr-vacuum", "claude-code", "--print").stdout)
     covered = {dict(field.partition("=")[::2] for field in spec.split(","))["dst"] for spec in mounts(args) if not spec.startswith("type=bind")}
     assert covered == declared
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    """knowr's data folder with models.yaml and a key file, bound at /data in the fake knowr container."""
+    data = tmp_path / "store"
+    data.mkdir()
+    (data / "models.yaml").write_text("version: 0\n")
+    (data / "runner.key").write_text("not-a-real-key\n")
+    needed = tmp_path / "needed.txt"
+    needed.write_text("models.yaml\nrunner.key\n")
+    monkeypatch.setenv("FAKE_MOUNTS", str(needed))
+    socket = "volume\\0037knowr-run\\0037/var/lib/docker/volumes/knowr-run/_data"
+    monkeypatch.setenv("FAKE_INSPECT", f"{socket}\\0037TZ=America/Los_Angeles\\0037bind\\0037{data}")
+    return data
+
+
+def test_digest_watcher_is_isolated_and_sees_only_what_it_needs(store, docker):
+    result = run("knowr-digest", "qwen", "--print")
+    assert result.returncode == 0, result.stderr
+    args = parse_command(result.stdout)
+    assert args[:7] == ["docker", "run", "-d", "--name", "knowr-digest", "--restart", "unless-stopped"]
+    for option in (["--read-only"], ["--cap-drop", "ALL"], ["--security-opt", "no-new-privileges"], ["-e", "TZ=America/Los_Angeles"]):
+        assert any(args[i : i + len(option)] == option for i in range(len(args))), option
+    assert "--add-host=host.docker.internal:host-gateway" in args and "--network" not in args
+    assert mounts(args) == [
+        "type=volume,src=knowr-run,dst=/run/knowr,readonly",
+        "type=tmpfs,dst=/data,tmpfs-mode=0755",
+        f"type=bind,src={store}/models.yaml,dst=/data/models.yaml,readonly",
+        f"type=bind,src={store}/runner.key,dst=/data/runner.key,readonly",
+        "type=tmpfs,dst=/var/cache/knowr,readonly",
+    ]
+    assert args[-6:] == ["knowr:0", "knowr", "digest", "--model", "qwen", "--watch"]
+    listing = docker()[1]
+    assert listing[:2] == ["run", "--rm"] and "--network" in listing and listing[listing.index("--network") + 1] == "none"
+    assert f"type=bind,src={store}/models.yaml,dst=/data/models.yaml,readonly" in listing and listing[-4:] == ["digest", "--model", "qwen", "--mounts"]
+    assert "not-a-real-key" not in result.stdout + result.stderr
+
+
+def test_digest_watcher_replaces_a_running_one_and_passes_its_options_on(store, docker):
+    result = run("knowr-digest", "claude", "--space", "work", "--interval", "2m")
+    assert result.returncode == 0, result.stderr
+    *_, removal, started = docker()
+    assert removal == ["rm", "-f", "knowr-digest"]
+    assert started[-6:] == ["claude", "--watch", "--space", "work", "--interval", "2m"] and started[:2] == ["run", "-d"]
+    assert "docker run -d --name knowr-digest" in result.stderr
+
+
+def test_digest_watcher_refuses_what_it_shouldnt_mount(store, tmp_path, monkeypatch):
+    needed = tmp_path / "needed.txt"
+    for listed, error in (
+        ("models.yaml\n../secrets\n", "the image named a file outside the data folder: ../secrets"),
+        ("models.yaml\n/etc/passwd\n", "the image named a file outside the data folder: /etc/passwd"),
+        ("models.yaml\nmissing.key\n", "missing.key isn't a file"),
+    ):
+        needed.write_text(listed)
+        result = run("knowr-digest", "qwen", "--print")
+        assert result.returncode == 1 and error in result.stderr, (listed, result.stderr)
+    (store / "linked.key").symlink_to(store / "runner.key")
+    needed.write_text("models.yaml\nlinked.key\n")
+    assert "linked.key isn't a file" in run("knowr-digest", "qwen", "--print").stderr
+    monkeypatch.setenv("FAKE_STATUS", "1")
+    assert run("knowr-digest", "qwen", "--print").returncode == 1
+
+
+def test_digest_watcher_needs_knowrs_data_in_a_host_folder(store, monkeypatch):
+    socket = "volume\\0037knowr-run\\0037/var/lib/docker/volumes/knowr-run/_data"
+    monkeypatch.setenv("FAKE_INSPECT", f"{socket}\\0037\\0037volume\\0037/var/lib/docker/volumes/knowr-data/_data")
+    assert "knowr's data folder must be a folder on this machine" in run("knowr-digest", "qwen", "--print").stderr
+    monkeypatch.setenv("FAKE_INSPECT", f"{socket}\\0037\\0037bind\\0037{store / 'nowhere'}")
+    assert "there's no models.yaml in" in run("knowr-digest", "qwen", "--print").stderr
+
+
+@pytest.mark.parametrize("args", [[], ["qwen", "claude"], ["qwen", "--bogus"], ["qwen", "--space"]])
+def test_digest_watcher_usage_errors(store, args):
+    result = run("knowr-digest", *args)
+    assert result.returncode == 2 and "Usage: knowr-digest" in result.stderr
+
+
+@pytest.mark.parametrize("interval, error", [("soon", "--interval needs a time"), ("0s", "--interval must be more than 0")])
+def test_digest_watcher_checks_the_interval(store, interval, error):
+    result = run("knowr-digest", "qwen", "--interval", interval, "--print")
+    assert result.returncode == 1 and error in result.stderr
