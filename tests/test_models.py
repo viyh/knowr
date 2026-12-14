@@ -196,7 +196,7 @@ def test_a_command_backend_gets_the_messages_on_standard_input(served, models):
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith(f"{proposal}: held by script in 1 try")
     sent = json.loads((models / "stdin.json").read_text())
-    assert sent["max_tokens"] == 8192 and [message["role"] for message in sent["messages"]] == ["system", "user"]
+    assert sent["max_tokens"] == 16384 and [message["role"] for message in sent["messages"]] == ["system", "user"]
     shown = served.local("GET", f"/v0/admin/s/me/proposals/{proposal}").body
     assert "Knowr-Agent: script\n" in shown["message"]
 

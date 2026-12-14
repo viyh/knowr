@@ -68,7 +68,7 @@ models:
     url: http://host.docker.internal:11434/v1
     model: gemma4:26b
     api_key_env: null        # the name of an environment variable that holds the key; never the key
-    max_tokens: 8192         # the output cap for each answer
+    max_tokens: 16384        # the output cap for each answer
     timeout: 600             # seconds to wait for each answer
     settings:                # fields added to each request
       temperature: 0
@@ -84,6 +84,7 @@ models:
 - **The prompt** is the same for every backend: the interpretation guide, then the operations schema, then the worksheet as JSON.
 - **Tries:** knowr submits each answer and sends problems back until one passes or `max_submissions` is used up. An answer that isn't a JSON object, or stops at the cap, is sent back without a submission, up to 3 times. A proposal whose answers keep failing stays pending. Each retry sends the prompt with only the last answer and its problems, so the conversation stays within the model's context.
 - **One at a time:** the CLI uses one backend per run and digests proposals one after another.
+- **Size:** a batch of several inputs can take 60 to 80 operations and 6,000 to 23,000 tokens of answer, so the default cap is 16384. A local model's context must hold the prompt, the last answer on a retry, and the new answer: about 32K tokens with the default worksheet budget.
 - `knowr model list` shows each backend, and whether its key's environment variable is set, never its value.
 
 ## Formats

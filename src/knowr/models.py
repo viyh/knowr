@@ -47,7 +47,7 @@ def load_file(path: Path) -> dict[str, dict]:
     """The backends named in a models file, by name, with defaults filled in."""
     entries = files.load_yaml(path, "models", path.name)["models"]
     for entry in entries.values():
-        entry.setdefault("max_tokens", 8192)
+        entry.setdefault("max_tokens", 16384)
         entry.setdefault("timeout", 600)
         if entry["adapter"] == "openai":
             entry.setdefault("api_key_env", None)

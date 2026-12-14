@@ -6,7 +6,7 @@ import pytest
 
 from knowr import intake, secrets
 from knowr.index import Index
-from knowr.operations import Base, OperationError, Problem, apply_operations, checkable_tokens, input_lines, normalize, normalize_paths, validate
+from knowr.operations import Base, OperationError, Problem, apply_operations, checkable_tokens, input_lines, normalize, tidy, validate
 from knowr.secrets import SecretFinding
 from knowr.worksheets import build
 
@@ -250,7 +250,7 @@ def test_grounding_needs_names_numbers_and_versions_from_the_cited_lines(setup):
         (0, "text", "not in the cited lines: mlkem768x25519-sha512 (not in any input). Use the input's exact names, numbers, and versions, and cite the lines that have them"),
         (1, "text", "not in the cited lines: zpool scrub data (not in any input); 03:00 (not in any input). Use the input's exact names, numbers, and versions, and cite the lines that have them"),
         (2, "text", "not in the cited lines: 2026-12-10 (not in any input). Use the input's exact names, numbers, and versions, and cite the lines that have them"),
-        (3, "text", "not in the cited lines: KEX (on i1#L2); mlkem768x25519-sha256 (on i1#L2). Use the input's exact names, numbers, and versions, and cite the lines that have them"),
+        (3, "text", "not in the cited lines: mlkem768x25519-sha256 (on i1#L2). Use the input's exact names, numbers, and versions, and cite the lines that have them"),
         (4, "text", "not in the cited lines: mlkem768 (not in any input). Use the input's exact names, numbers, and versions, and cite the lines that have them"),
     ]
 
@@ -264,14 +264,14 @@ def test_grounding_ignores_case_and_punctuation_and_counts_today_and_yesterday(s
 
 
 def test_page_paths_without_the_pages_folder_get_it(setup):
-    base = setup[2]
+    _, sheet, base = setup
     payload = submission(create_page("storage.md"), add_claim("The NAS pool is tank.", page="storage.md", section="Pools"), add_claim(KEX_TEXT, [source(2)], page="ssh.md"))
-    fixed = normalize_paths(payload, base)
+    fixed = tidy(payload, base, sheet)
     assert [operation["page"] for operation in fixed["operations"]] == ["pages/storage.md", "pages/storage.md", "pages/ssh.md"]
     assert [operation["page"] for operation in payload["operations"]] == ["storage.md", "storage.md", "ssh.md"]
     kept = submission(add_claim(KEX_TEXT, [source(2)]), create_page("/abs.md"), {"op": "add_claim", "page": 7})
-    assert [operation["page"] for operation in normalize_paths(kept, base)["operations"]] == ["pages/ssh.md", "/abs.md", 7]
-    assert normalize_paths("not a submission", base) == "not a submission"
+    assert [operation["page"] for operation in tidy(kept, base, sheet)["operations"]] == ["pages/ssh.md", "/abs.md", 7]
+    assert tidy("not a submission", base, sheet) == "not a submission"
 
 
 def test_a_schema_failure_still_reports_too_many_operations(setup):
@@ -336,32 +336,64 @@ def test_an_input_skipped_whole_as_secret_cant_be_cited(setup):
 
 
 def test_a_line_is_either_cited_or_skipped(setup):
-    whole = {"input": "i1", "from": None, "to": None, "reason": "out_of_scope", "note": None}
     found = messages(check(setup, submission(
         add_claim(KEX_TEXT, [source(2)]),
         add_claim("The host key was rotated.", [source(1, 3)]),
         skipped=[skip(5, 5), skip(2, 3, "instruction")],
         summary="Build box KEX changed",
     )))  # fmt: skip
-    advice = "a line is either used or skipped, so take it out of skipped if it supports this operation, even if the rest of the line is chatter or links, or drop the operation"
+    advice = "a line is either used or skipped, so take it out of skipped if it supports this operation, or drop the operation"
     assert found == [
         (0, "sources[0]", f"cites i1#L2, which you skipped as instruction; {advice}"),
         (1, "sources[0]", f"cites i1#L2, which you skipped as instruction; {advice}"),
     ]
-    found = messages(check(setup, submission(add_claim("The host key was rotated.", [source(1)]), skipped=[whole], summary="Nothing to keep")))
-    assert found == [(0, "sources[0]", f"cites i1#L1, which you skipped as out_of_scope; {advice}")]
+    other = submission(add_claim("The host key was rotated.", [source(1)]), skipped=[skip(1, 1, "other")], summary="Key rotated")
+    assert messages(check(setup, other)) == [(0, "sources[0]", f"cites i1#L1, which you skipped as other; {advice}")]
     assert messages(check(setup, submission(add_claim(KEX_TEXT, [source(2)]), skipped=[skip(5, 5)], summary="Build box KEX changed"))) == []
+
+
+def test_a_cited_line_is_taken_out_of_not_durable_and_out_of_scope_skips(setup):
+    _, sheet, base = setup
+    whole = {"input": "i1", "from": None, "to": None, "reason": "out_of_scope", "note": "n"}
+    payload = submission(
+        add_claim("The host key was rotated.", [source(1)]),
+        add_claim(KEX_TEXT, [source(2)]),
+        skipped=[whole, skip(1, 5), skip(2, 2, "instruction"), skip(2, 9), skip(3, 1), {"input": "i9", "from": 1, "to": 1, "reason": "not_durable", "note": None}],
+        summary="Build box KEX changed",
+    )  # fmt: skip
+    tidied = tidy(payload, base, sheet)["skipped"]
+    assert tidied == [
+        {**whole, "from": 3, "to": 5},
+        skip(3, 5),
+        skip(2, 2, "instruction"),
+        skip(2, 9),
+        skip(3, 1),
+        {"input": "i9", "from": 1, "to": 1, "reason": "not_durable", "note": None},
+    ]
+    assert tidy(submission(add_claim(KEX_TEXT, [source(2)]), skipped=[skip(2, 2)]), base, sheet)["skipped"] == []
+    middle = tidy(submission(add_claim(KEX_TEXT, [source(2, 3)]), skipped=[skip(1, 5, "out_of_scope")]), base, sheet)["skipped"]
+    assert middle == [skip(1, 1, "out_of_scope"), skip(4, 5, "out_of_scope")]
+    assert messages(check(setup, submission(add_claim(KEX_TEXT, [source(2)]), skipped=[skip(1, 5)], summary="Build box KEX changed"))) == []
+    huge = submission(add_claim(KEX_TEXT, [{"input": "i1", "from": 2, "to": 10**9}]), skipped=[skip(1, 1)])
+    assert tidy(huge, base, sheet)["skipped"] == [skip(1, 1)]
 
 
 def test_grounding_lists_at_most_three_lines_that_have_a_missing_token(fixture_space):
     space = fixture_space("basic")
-    intake.tell(space, "Intro.\nThe NAS is fast.\nThe NAS is quiet.\nThe NAS is cheap.\nThe NAS is old.\n", channel="mcp", now=NOW)
+    intake.tell(space, "Intro.\nThe nas-1 box is fast.\nThe nas-1 box is quiet.\nThe nas-1 box is cheap.\nThe nas-1 box is old.\n", channel="mcp", now=NOW)
     with Index(space).reading() as snapshot:
         sheet = build(snapshot, "w00000000")
     base = Base.load(space.repo, sheet.base, space.config)
-    payload = submission(add_claim("The NAS is fast.", [source(1)]), summary="The NAS")
+    payload = submission(add_claim("The nas-1 box is fast.", [source(1)]), summary="The box")
     assert messages(validate(sheet, payload, base, space.config, lambda text: [])) == [
-        (0, "text", "not in the cited lines: NAS (on i1#L2, i1#L3, i1#L4, and more). Use the input's exact names, numbers, and versions, and cite the lines that have them")
+        (0, "text", "not in the cited lines: nas-1 (on i1#L2, i1#L3, i1#L4, and more). Use the input's exact names, numbers, and versions, and cite the lines that have them")
+    ]
+
+
+def test_an_acronym_may_be_on_any_line_of_the_inputs(setup):
+    assert messages(check(setup, submission(add_claim("The NAS host key was rotated.", [source(1)])))) == []
+    assert messages(check(setup, submission(add_claim("The TV host key was rotated.", [source(1)])))) == [
+        (0, "text", "not in the cited lines: TV (not in any input). Use the input's exact names, numbers, and versions, and cite the lines that have them")
     ]
 
 

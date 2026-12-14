@@ -18,7 +18,7 @@ from knowr import edits, intake, policy, proposals, review, secrets
 from knowr.git import GitError, Repo
 from knowr.index import Index
 from knowr.instance import Space, is_page_path
-from knowr.operations import Applied, Base, Problem, apply_operations, normalize_paths, validate
+from knowr.operations import Applied, Base, Problem, apply_operations, tidy, validate
 from knowr.pages import parse_page
 from knowr.policy import RANK, ClaimInfo, Decision
 from knowr.worksheets import INSTRUCTIONS, Worksheet, Worksheets, build, envelope_path
@@ -71,7 +71,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         base = Base.load(repo, sheet.base, config)
         extra = space.secret_rules
         scanner = secrets.scanner(space.cache, extra["rules"], extra["allow"])
-        submission = normalize_paths(submission, base)
+        submission = tidy(submission, base, sheet)
         problems = validate(sheet, submission, base, config, scanner.scan)
         if problems:
             left = tries - sheet.submissions

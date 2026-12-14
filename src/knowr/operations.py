@@ -35,6 +35,7 @@ PUNCTUATION = string.punctuation + "“”‘’«»…"
 INSIDE = re.compile(r"[^.\-_/:@][.\-_/:@]+[^.\-_/:@]")
 BACKTICKS = re.compile(r"`([^`]+)`")
 ABBREVIATIONS = {"e.g", "i.e", "a.k.a", "n.b", "p.s"}
+YIELDING = ("not_durable", "out_of_scope")
 
 
 @dataclass(frozen=True)
@@ -211,9 +212,11 @@ def _path(parts) -> str:
     return text
 
 
-def normalize_paths(submission: Any, base: Base) -> Any:
-    """Puts the pages folder in front of a page path that leaves it out and isn't an existing page, since agents
-    often write paths relative to that folder. Anything that isn't shaped like a submission is left to the schema."""
+def tidy(submission: Any, base: Base, worksheet: Worksheet) -> Any:
+    """Fixes two harmless slips before the checks run. A page path that leaves out the pages folder and isn't an
+    existing page gets the folder, and lines an operation cites are taken out of entries that skip them as
+    not_durable or out_of_scope, since the citation shows the line is used. Anything that isn't shaped like a
+    submission is left to the schema."""
     if not isinstance(submission, dict) or not isinstance(submission.get("operations"), list):
         return submission
     operations = []
@@ -222,7 +225,53 @@ def normalize_paths(submission: Any, base: Base) -> Any:
         if isinstance(page, str) and page and not page.startswith(("/", base.pages_root + "/")) and page not in base.pages:
             operation = {**operation, "page": f"{base.pages_root}/{page}"}
         operations.append(operation)
-    return {**submission, "operations": operations}
+    tidied = {**submission, "operations": operations}
+    if isinstance(submission.get("skipped"), list):
+        tidied["skipped"] = _uncited(submission["skipped"], _cited(operations, worksheet), worksheet)
+    return tidied
+
+
+def _cited(operations: list, worksheet: Worksheet) -> dict[str, set[int]]:
+    cited: dict[str, set[int]] = {}
+    for operation in operations:
+        sources = operation.get("sources") if isinstance(operation, dict) else None
+        for source in sources if isinstance(sources, list) else []:
+            ref = source.get("input") if isinstance(source, dict) else None
+            if isinstance(ref, str) and ref in worksheet.inputs and _span(source.get("from"), source.get("to")):
+                cited.setdefault(ref, set()).update(range(max(source["from"], 1), min(source["to"], worksheet.inputs[ref][1]) + 1))
+    return cited
+
+
+def _uncited(skipped: list, cited: dict[str, set[int]], worksheet: Worksheet) -> list:
+    """Skip entries without the lines that are cited, for the reasons that yield to a citation; a range with cited
+    lines inside is split around them, and an entry left with no lines is dropped."""
+    kept = []
+    for entry in skipped:
+        ref = entry.get("input") if isinstance(entry, dict) else None
+        lines = cited.get(ref) if isinstance(ref, str) and ref in worksheet.inputs else None
+        if not lines or entry.get("reason") not in YIELDING:
+            kept.append(entry)
+            continue
+        count = worksheet.inputs[ref][1]
+        if entry.get("from") is None and entry.get("to") is None:
+            start, end = 1, count
+        elif _span(entry.get("from"), entry.get("to")) and 1 <= entry["from"] and entry["to"] <= count:
+            start, end = entry["from"], entry["to"]
+        else:
+            kept.append(entry)
+            continue
+        run: list[int] = []
+        for number in [*range(start, end + 1), None]:
+            if number is not None and number not in lines:
+                run.append(number)
+            elif run:
+                kept.append({**entry, "from": run[0], "to": run[-1]})
+                run = []
+    return kept
+
+
+def _span(start: Any, end: Any) -> bool:
+    return type(start) is int and type(end) is int and start <= end
 
 
 def _count(operations: list, max_operations: int) -> list[Problem]:
@@ -353,9 +402,11 @@ def _is_date(value: str) -> bool:
 
 
 def _grounding(operations: Sequence[dict], worksheet: Worksheet) -> list[Problem]:
-    """Every checkable token in a claim must appear in the lines it cites."""
+    """Every checkable token in a claim must appear in the lines it cites, except that a word of capital letters only,
+    such as TV, may appear anywhere in the inputs."""
     today = date.fromisoformat(worksheet.document["today"])
     always = {today.isoformat(), (today - timedelta(days=1)).isoformat()}
+    everywhere = "\n".join("\n".join(input_lines(worksheet, ref)) for ref in worksheet.inputs)
     problems = []
     for index, operation in enumerate(operations):
         if operation["op"] not in ("add_claim", "supersede_claim"):
@@ -366,11 +417,16 @@ def _grounding(operations: Sequence[dict], worksheet: Worksheet) -> list[Problem
             if source["input"] in worksheet.inputs
         )
         missing = [token for token in checkable_tokens(operation["text"]) if token.lower() not in always and not _appears(token, cited)]
+        missing = [token for token in missing if not (_acronym(token) and _appears(token, everywhere))]
         if missing:
             listed = "; ".join(_where(token, worksheet) for token in dict.fromkeys(missing))
             hint = "Use the input's exact names, numbers, and versions, and cite the lines that have them"
             problems.append(Problem(index, "text", f"not in the cited lines: {listed}. {hint}"))
     return problems
+
+
+def _acronym(token: str) -> bool:
+    return token.isalpha() and token.isupper()
 
 
 def _where(token: str, worksheet: Worksheet) -> str:
@@ -463,12 +519,12 @@ def _secret_lines(submission: dict, worksheet: Worksheet) -> list[Problem]:
 
 
 def _cited_and_skipped(submission: dict, worksheet: Worksheet) -> list[Problem]:
-    """A line is either used or skipped: no source may cite a line skipped for a reason other than secret,
-    which _secret_lines covers."""
+    """A line is either used or skipped: no source may cite a line skipped as instruction or other. Secret is
+    covered by _secret_lines, and tidy takes cited lines out of not_durable and out_of_scope skips."""
     skipped: dict[str, dict[int, str]] = {}
     for entry in submission["skipped"]:
         malformed = (entry["from"] is None) != (entry["to"] is None)
-        if entry["reason"] != "secret" and entry["input"] in worksheet.inputs and not malformed:
+        if entry["reason"] not in ("secret", *YIELDING) and entry["input"] in worksheet.inputs and not malformed:
             count = worksheet.inputs[entry["input"]][1]
             start, end = (1, count) if entry["from"] is None else (max(entry["from"], 1), min(entry["to"], count))
             for number in range(start, end + 1):
@@ -484,7 +540,7 @@ def _cited_and_skipped(submission: dict, worksheet: Worksheet) -> list[Problem]:
                         index,
                         f"sources[{number}]",
                         f"cites {source['input']}#L{first}, which you skipped as {lines[first]}; a line is either used or skipped, "
-                        "so take it out of skipped if it supports this operation, even if the rest of the line is chatter or links, or drop the operation",
+                        "so take it out of skipped if it supports this operation, or drop the operation",
                     )
                 )
     return problems
