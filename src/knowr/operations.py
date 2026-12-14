@@ -155,6 +155,7 @@ def validate(
     flagged = {(problem.index, problem.field) for problem in secret}
     problems += [problem for problem in _grounding(operations, worksheet) if (problem.index, problem.field) not in flagged]
     problems += secret
+    problems += _cited_and_skipped(submission, worksheet)
     problems += _consistency(operations, base)
     problems += _duplicates(operations, base)
     if not problems:
@@ -393,7 +394,8 @@ def _secret_lines(submission: dict, worksheet: Worksheet) -> list[Problem]:
     """Lines skipped as secret are redacted, so nothing may cite them or repeat a checkable token found only there."""
     hidden: dict[str, set[int]] = {}
     for entry in submission["skipped"]:
-        if entry["reason"] == "secret" and entry["input"] in worksheet.inputs:
+        malformed = (entry["from"] is None) != (entry["to"] is None)
+        if entry["reason"] == "secret" and entry["input"] in worksheet.inputs and not malformed:
             count = worksheet.inputs[entry["input"]][1]
             start, end = (1, count) if entry["from"] is None else (max(entry["from"], 1), min(entry["to"], count))
             hidden.setdefault(entry["input"], set()).update(range(start, end + 1))
@@ -418,6 +420,34 @@ def _secret_lines(submission: dict, worksheet: Worksheet) -> list[Problem]:
     for index, name, value in _fields(submission):
         if any(_appears(token, value) for token in tokens):
             problems.append(Problem(index, name, "repeats a value from a line you skipped as secret; never store a secret value, only where it's kept"))
+    return problems
+
+
+def _cited_and_skipped(submission: dict, worksheet: Worksheet) -> list[Problem]:
+    """A line is either used or skipped: no source may cite a line skipped for a reason other than secret,
+    which _secret_lines covers."""
+    skipped: dict[str, dict[int, str]] = {}
+    for entry in submission["skipped"]:
+        malformed = (entry["from"] is None) != (entry["to"] is None)
+        if entry["reason"] != "secret" and entry["input"] in worksheet.inputs and not malformed:
+            count = worksheet.inputs[entry["input"]][1]
+            start, end = (1, count) if entry["from"] is None else (max(entry["from"], 1), min(entry["to"], count))
+            for number in range(start, end + 1):
+                skipped.setdefault(entry["input"], {}).setdefault(number, entry["reason"])
+    problems = []
+    for index, operation in enumerate(submission["operations"]):
+        for number, source in enumerate(operation.get("sources") or []):
+            lines = skipped.get(source["input"], {})
+            first = next((line for line in range(source["from"], source["to"] + 1) if line in lines), None)
+            if first is not None:
+                problems.append(
+                    Problem(
+                        index,
+                        f"sources[{number}]",
+                        f"cites {source['input']}#L{first}, which you skipped as {lines[first]}; a line is either used or skipped, "
+                        "so take it out of skipped if it supports this operation, or drop the operation",
+                    )
+                )
     return problems
 
 

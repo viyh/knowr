@@ -188,6 +188,8 @@ def test_references_to_inputs_lines_and_dates(setup):
         (None, "skipped[1]", "lines 4 to 6 aren't within i1, which has lines 1 to 5"),
         (None, "skipped[2].input", "the worksheet has no input i3"),
     ]
+    half = submission(add_claim(KEX_TEXT, [source(2)]), skipped=[skip(5, None, "secret")], summary="Build box KEX changed")
+    assert messages(check(setup, half)) == [(None, "skipped[0]", "give both from and to, or neither for the whole input")]
 
 
 def test_references_to_pages_sections_and_claims(setup):
@@ -312,6 +314,24 @@ def test_an_input_skipped_whole_as_secret_cant_be_cited(setup):
     whole = {"input": "i1", "from": None, "to": None, "reason": "secret", "note": None}
     found = messages(check(setup, submission(add_claim("The host key was rotated.", [source(1)]), skipped=[whole], summary="Nothing to keep")))
     assert found == [(0, "sources[0]", "cites i1#L1, which you skipped as secret; cite other lines, or drop this operation if no other line supports it")]
+
+
+def test_a_line_is_either_cited_or_skipped(setup):
+    whole = {"input": "i1", "from": None, "to": None, "reason": "out_of_scope", "note": None}
+    found = messages(check(setup, submission(
+        add_claim(KEX_TEXT, [source(2)]),
+        add_claim("The host key was rotated.", [source(1, 3)]),
+        skipped=[skip(5, 5), skip(2, 3, "instruction")],
+        summary="Build box KEX changed",
+    )))  # fmt: skip
+    advice = "a line is either used or skipped, so take it out of skipped if it supports this operation, or drop the operation"
+    assert found == [
+        (0, "sources[0]", f"cites i1#L2, which you skipped as instruction; {advice}"),
+        (1, "sources[0]", f"cites i1#L2, which you skipped as instruction; {advice}"),
+    ]
+    found = messages(check(setup, submission(add_claim("The host key was rotated.", [source(1)]), skipped=[whole], summary="Nothing to keep")))
+    assert found == [(0, "sources[0]", f"cites i1#L1, which you skipped as out_of_scope; {advice}")]
+    assert messages(check(setup, submission(add_claim(KEX_TEXT, [source(2)]), skipped=[skip(5, 5)], summary="Build box KEX changed"))) == []
 
 
 def test_a_value_also_on_a_kept_line_can_be_repeated(fixture_space):

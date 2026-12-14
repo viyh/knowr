@@ -78,6 +78,7 @@ Checks run in this order, and a submission must pass all of them:
    - Once a claim is superseded or retracted, no later operation in the submission refers to it.
    - `add_claim`, `add_source`, `supersede_claim`, and `retract_claim` cite at least one source.
    - `flag_conflict` names at least one existing claim, or carries text and sources.
+   - No source cites a line the submission also skips: a line is either used or skipped. (Lines skipped as `secret` are covered under Secrets.)
 7. **Duplicates:** an `add_claim` whose normalized text (case, whitespace, and final period ignored) equals an existing claim fails with a hint to use `add_source`. Two `add_claim`s with the same text in one submission fail too.
 8. **A dry run:** when everything above passes, the operations are applied to the pages in memory, which catches what only applying can find, such as a section that a new page names twice.
 
