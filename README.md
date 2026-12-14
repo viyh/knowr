@@ -297,6 +297,30 @@ Then:
 
 The container reaches the Mac at `host.docker.internal`, which the run command's `--add-host` sets up under any Docker. Any OpenAI-compatible server works the same way (LM Studio, llama.cpp, vLLM, or a hosted API, whose key goes in an environment variable named by `api_key_env` or a file named by `api_key_file`), and so does any program that reads the prompt on standard input (`adapter: command`). Everything a backend digests stays on the Mac only if the backend does. [spec/04-store.md](spec/04-store.md#model-backends) has the details.
 
+### A CLI on the Mac: the runner
+
+A model CLI installed on the Mac, outside the container, can digest through `scripts/knowr-runner`, a uv script that answers the same chat route on loopback. Its config is `~/.config/knowr/runner.yaml`, which no container can see or change, and it runs only the commands named there:
+
+```yaml
+version: 0
+listen: 127.0.0.1:8766
+key_file: ~/knowr/runner.key   # made on first start, mode 0600
+timeout: 900                   # seconds per answer
+backends:
+  mycli:
+    command: [my-model-cli, --system, "{system}"]
+```
+
+Each command gets the prompt on standard input, in an empty temporary folder, and prints the answer. `{system}` in a command is replaced by the system prompt; without it, the system prompt comes first on standard input. Start it in a terminal with `scripts/knowr-runner`, and name it in `models.yaml`:
+
+```yaml
+  mycli:
+    adapter: openai
+    url: http://host.docker.internal:8766/v1
+    model: mycli
+    api_key_file: runner.key
+```
+
 ## Pulling in memories: the vacuum
 
 The vacuum copies existing memories and docs into a space. It runs in its own short-lived container, which sees only what it's allowed to read:
@@ -443,7 +467,7 @@ docker rm -f -v knowr
 |---|---|
 | [src/knowr/](src/knowr/) | The service and the CLI |
 | [knowr-mcp/](knowr-mcp/) | The MCP adapter, a separate package |
-| [scripts/](scripts/) | Host scripts: `knowr`, `knowr-vacuum`, and `dev`, and `claude-code-hooks.json` and `claude-code-mcp.json` for trying knowr in Claude Code |
+| [scripts/](scripts/) | Host scripts: `knowr`, `knowr-vacuum`, `knowr-runner`, and `dev`, and `claude-code-hooks.json` and `claude-code-mcp.json` for trying knowr in Claude Code |
 | [tests/](tests/) | Tests for the core and the host scripts |
 | [spec/](spec/README.md) | The design, one topic per file. Where the code and the spec differ, the spec wins. |
 | [plans/](plans/) | Milestone plans, starting with [M1](plans/m1.md) |

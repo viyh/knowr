@@ -49,6 +49,7 @@ Local clients need none of this.
 - API keys come only from an environment variable that `api_key_env` names or a file that `api_key_file` names, never from `models.yaml` itself. Errors and `knowr model list` never show a key.
 - URLs with credentials in them are refused.
 - Backends run only when someone runs `knowr digest --model`, never inside the service.
+- **The host runner** (`scripts/knowr-runner`) lets a backend be a CLI on the host, such as `claude -p`. It listens on loopback only and refuses any other address. It needs a key, which it makes on first start in the file its config names (mode 0600, refused if others can read it); `models.yaml` names that file in `api_key_file`. It runs only the commands in its own config, `~/.config/knowr/runner.yaml`, which no container can write: a request names a backend and carries the prompt, and can't add arguments or pick a program. Each command runs in an empty temporary folder, one at a time, with a timeout and limits on the request and the answer. Its log has one line per request, never the prompt or the key.
 
 ## Storage
 

@@ -28,6 +28,12 @@ docker run -d --name knowr -e TZ=America/New_York --add-host=host.docker.interna
 - Creates `/data/spaces/me` with `git init`, default `config.yaml` and `policy.yaml`, and an empty `tokens.yaml`.
 - Creates no password and no token, and prints or logs nothing secret.
 
+## Host backends (opt in)
+
+- `scripts/knowr-runner` runs on the host, outside any container, as a uv script. It answers the OpenAI chat route on `127.0.0.1:8766` with the commands in `~/.config/knowr/runner.yaml`, so a CLI such as `claude -p` can digest. The container reaches it at `host.docker.internal`, like Ollama.
+- It runs while you keep it running, in a terminal. Starting it on its own at login is left to the host.
+- Its key file sits in the data folder, so `models.yaml` can name it as `api_key_file: runner.key`. See [03-security.md](03-security.md#model-backends).
+
 ## Local clients (no secrets)
 
 Anything that can run `docker exec` in the container administers the instance. That's the same trust as owning the data directory ([03-security.md](03-security.md)).

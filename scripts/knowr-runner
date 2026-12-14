@@ -1,0 +1,243 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pyyaml>=6.0.2"]
+# ///
+"""knowr's host runner: answers knowr's chat requests with model CLIs on this machine.
+
+It speaks the OpenAI chat-completions route that knowr's openai adapter uses, listens on loopback only, and needs
+the key it keeps in key_file. It runs only the commands its own config names, one request at a time, each in an
+empty temporary folder with the prompt on standard input.
+
+Usage: scripts/knowr-runner [--config PATH]   (default: ~/.config/knowr/runner.yaml)
+"""
+
+import argparse
+import hmac
+import ipaddress
+import json
+import os
+import re
+import secrets
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import yaml
+
+DEFAULT_CONFIG = Path("~/.config/knowr/runner.yaml")
+ROUTE = "/v1/chat/completions"
+REQUEST_LIMIT = 4_000_000
+ANSWER_LIMIT = 1_000_000
+ERROR_LIMIT = 300
+READ_TIMEOUT = 30
+ROLES = ("system", "user", "assistant")
+NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,39}$")
+
+
+class ConfigError(Exception):
+    """The runner's config or key can't be used."""
+
+
+class Failure(Exception):
+    """A request that gets an error answer."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def load_config(path: Path) -> dict:
+    """The config, checked: loopback address, key file, timeout, and backends with their commands."""
+    try:
+        config = yaml.safe_load(path.read_text())
+    except OSError as error:
+        raise ConfigError(f"can't read {path}: {error.strerror}") from None
+    except yaml.YAMLError as error:
+        raise ConfigError(f"{path} isn't valid YAML: {error}") from None
+    if not isinstance(config, dict) or config.get("version") != 0:
+        raise ConfigError(f"{path} must be a mapping with version: 0")
+    unknown = set(config) - {"version", "listen", "key_file", "timeout", "backends"}
+    if unknown:
+        raise ConfigError(f"{path}: unknown fields: {', '.join(sorted(unknown))}")
+    host, port = parse_listen(config.get("listen", "127.0.0.1:8766"))
+    if not isinstance(config.get("key_file"), str) or not config["key_file"]:
+        raise ConfigError(f"{path}: key_file must name the file that holds the key, such as ~/knowr-store/runner.key")
+    timeout = config.get("timeout", 900)
+    if type(timeout) is not int or not 1 <= timeout <= 3600:
+        raise ConfigError(f"{path}: timeout must be a number of seconds from 1 to 3600")
+    backends = config.get("backends")
+    if not isinstance(backends, dict) or not backends:
+        raise ConfigError(f"{path}: backends must name at least one backend")
+    for name, backend in backends.items():
+        if not isinstance(name, str) or not NAME.match(name):
+            raise ConfigError(f"{path}: {name!r} isn't a backend name: lowercase letters, digits, dots, dashes, and underscores")
+        command = backend.get("command") if isinstance(backend, dict) else None
+        if not isinstance(command, list) or not command or not all(isinstance(part, str) for part in command) or not command[0]:
+            raise ConfigError(f"{path}: backend {name} needs a command: a list of strings, the program first")
+        if set(backend) - {"command"}:
+            raise ConfigError(f"{path}: backend {name} takes only command")
+    return {"host": host, "port": port, "key_file": Path(config["key_file"]).expanduser(), "timeout": timeout, "backends": backends}
+
+
+def parse_listen(value: object) -> tuple[str, int]:
+    """The host and port of a loopback address such as 127.0.0.1:8766 or [::1]:8766."""
+    match = re.fullmatch(r"\[([0-9a-fA-F:]+)\]:(\d{1,5})|([0-9.]+):(\d{1,5})", value) if isinstance(value, str) else None
+    if not match:
+        raise ConfigError(f"listen must be an address and port, such as 127.0.0.1:8766, not {value!r}")
+    host, port = (match.group(1), match.group(2)) if match.group(1) else (match.group(3), match.group(4))
+    try:
+        loopback = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback or int(port) > 65535:
+        raise ConfigError(f"listen must be a loopback address, such as 127.0.0.1:8766, not {value}")
+    return host, int(port)
+
+
+def load_key(path: Path) -> str:
+    """The key in the file, made on first start with a random value and mode 0600. A file others can read is refused."""
+    if not path.parent.is_dir():
+        raise ConfigError(f"the key file's folder {path.parent} doesn't exist")
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write(secrets.token_hex(32) + "\n")
+        log(f"made a new key in {path}")
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ConfigError(f"the key file {path} isn't a regular file")
+    if info.st_mode & 0o077:
+        raise ConfigError(f"others can read the key file {path}; run chmod 600 on it")
+    key = path.read_text(errors="replace").strip()
+    if not re.fullmatch(r"[!-~]{32,}", key):
+        raise ConfigError(f"the key file {path} must hold one key of at least 32 characters, on one line")
+    return key
+
+
+def render(messages: list[dict], placeholder: bool) -> tuple[str, str]:
+    """The system prompt and the text for standard input. A lone user message goes as it is; a longer conversation
+    goes as tagged turns. Without a {system} placeholder in the command, the system prompt is the first turn."""
+    system = "\n\n".join(message["content"] for message in messages if message["role"] == "system")
+    turns = [message for message in messages if message["role"] != "system" or not placeholder]
+    if len(turns) == 1 and turns[0]["role"] == "user":
+        return system, turns[0]["content"]
+    text = "\n\n".join(f"<{message['role']}>\n{message['content']}\n</{message['role']}>" for message in turns)
+    return system, text + "\n\nAnswer the last user message."
+
+
+def answer(config: dict, body: dict) -> tuple[str, str]:
+    """The backend's name and its answer to a request body."""
+    name = body.get("model")
+    if not isinstance(name, str) or name not in config["backends"]:
+        raise Failure(404, f"no backend named {str(name)[:40]!r} in the runner's config")
+    messages = body.get("messages")
+    if not isinstance(messages, list) or not messages or not all(
+        isinstance(message, dict) and message.get("role") in ROLES and isinstance(message.get("content"), str) for message in messages
+    ):
+        raise Failure(400, "messages must be a list of system, user, and assistant messages with text content")
+    command = config["backends"][name]["command"]
+    system, text = render(messages, "{system}" in command)
+    argv = [system if part == "{system}" else part for part in command]
+    with tempfile.TemporaryDirectory(prefix="knowr-runner-") as empty:
+        try:
+            done = subprocess.run(argv, input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=empty, timeout=config["timeout"])
+        except FileNotFoundError:
+            raise Failure(502, f"{name}: can't run {argv[0]}") from None
+        except subprocess.TimeoutExpired:
+            raise Failure(504, f"{name}: no answer within {config['timeout']} seconds") from None
+    if done.returncode != 0:
+        detail = " ".join(done.stderr.split())[-ERROR_LIMIT:]
+        raise Failure(502, f"{name}: the command exited with {done.returncode}" + (f": {detail}" if detail else ""))
+    if len(done.stdout.encode()) > ANSWER_LIMIT:
+        raise Failure(502, f"{name}: the answer is larger than {ANSWER_LIMIT} bytes")
+    return name, done.stdout
+
+
+def log(message: str) -> None:
+    print(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {message}", file=sys.stderr, flush=True)
+
+
+def handler(config: dict, key: str) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        timeout = READ_TIMEOUT
+
+        def do_POST(self) -> None:
+            started, name = time.monotonic(), "-"
+            try:
+                if self.path != ROUTE:
+                    raise Failure(404, f"the runner answers only POST {ROUTE}")
+                if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), f"Bearer {key}".encode()):
+                    raise Failure(401, "a wrong or missing key")
+                length = self.headers.get("Content-Length")
+                if length is None or not length.isdigit():
+                    raise Failure(411, "the request needs a Content-Length")
+                if int(length) > REQUEST_LIMIT:
+                    raise Failure(413, f"the request is larger than {REQUEST_LIMIT} bytes")
+                try:
+                    body = json.loads(self.rfile.read(int(length)))
+                except ValueError:
+                    raise Failure(400, "the request isn't JSON") from None
+                if not isinstance(body, dict):
+                    raise Failure(400, "the request must be a JSON object")
+                name, text = answer(config, body)
+            except Failure as failure:
+                self.send(failure.status, {"error": {"message": str(failure)}})
+                log(f"{name} {failure.status} {time.monotonic() - started:.1f}s {failure}")
+                return
+            self.send(200, {"object": "chat.completion", "model": name, "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]})
+            log(f"{name} 200 {time.monotonic() - started:.1f}s {len(text)} characters")
+
+        def do_GET(self) -> None:
+            self.send(404, {"error": {"message": f"the runner answers only POST {ROUTE}"}})
+
+        def send(self, status: int, payload: dict) -> None:
+            data = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    return Handler
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Answers knowr's chat requests with model CLIs on this machine.")
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG), help=f"the runner's config (default: {DEFAULT_CONFIG})")
+    args = parser.parse_args()
+    try:
+        config = load_config(Path(args.config).expanduser())
+        key = load_key(config["key_file"])
+    except ConfigError as error:
+        print(f"knowr-runner: {error}", file=sys.stderr)
+        return 1
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    family = socket.AF_INET6 if ":" in config["host"] else socket.AF_INET
+    server = type("Server", (HTTPServer,), {"address_family": family})((config["host"], config["port"]), handler(config, key))
+    host, port = server.server_address[:2]
+    log(f"listening on {host}:{port} for {', '.join(sorted(config['backends']))}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        log("stopped")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
