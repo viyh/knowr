@@ -30,7 +30,6 @@ def runner(tmp_path, monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     monkeypatch.setattr(module, "RESULTS", tmp_path / "results")
-    monkeypatch.setattr(module, "WORK", tmp_path / "work")
     return module
 
 
@@ -65,20 +64,6 @@ def test_a_wrong_answer_fails_with_the_reasons(runner, tmp_path):
     assert not result["passed"]
     assert any(failure.startswith("require {op: supersede_claim") for failure in result["failures"])
     assert any(failure.startswith("forbid {op: add_claim") for failure in result["failures"])
-
-
-def test_a_host_driver_answers_prepared_prompts_and_the_run_is_graded(runner, tmp_path):
-    assert runner.main(["--prepare", "r1", "correction-01"]) == 0
-    folder = tmp_path / "work" / "r1" / "correction-01"
-    (prompt,) = folder.glob("prompt-*.json")
-    system, user = json.loads(prompt.read_text())
-    assert system["role"] == "system" and "kp2r8tc" in user["content"]
-    sheet = prompt.stem.removeprefix("prompt-")
-    (folder / f"answer-{sheet}.txt").write_text("```json\n" + json.dumps(GOOD) + "\n```\n")
-    assert runner.main(["--prepare", "r1", "correction-01"]) == 2
-    assert runner.main(["--grade", "r1", "--label", "host"]) == 0
-    (result,) = results(tmp_path)["results"]
-    assert result["passed"], result["failures"]
 
 
 def test_patterns_and_coverage(runner):

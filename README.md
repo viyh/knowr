@@ -488,6 +488,15 @@ docker build -t knowr:0 .
 
 `--offline` runs with no network, the way the secret-scanning tests are meant to run.
 
+The eval scores a backend from `tmp/models.yaml` on the cases in `eval/cases` (and `eval/private` with `--private`), and writes results to `eval/results/`:
+
+```bash
+scripts/eval --model qwen --private
+KNOWR_RUNNER_KEY=$(cat ~/knowr/runner.key) scripts/eval --model claude alias conflict
+```
+
+A CLI on the host, such as `claude`, answers through `scripts/knowr-runner`; its entry in `tmp/models.yaml` names `api_key_env: KNOWR_RUNNER_KEY`, which `scripts/eval` passes into the container.
+
 - **Two packages, one lockfile.** `knowr` is the service and CLI. `knowr-mcp` is the MCP adapter: it talks to knowr only through the HTTP API, so it can move to its own repo. Tests fail if either imports the other.
 - **Pinned.** Python packages are locked in `uv.lock` with hashes, and both base images are pinned by digest.
 - **Tests never read real data.** The vacuum tests build a fake `~/.claude`, with decoys that must never be mounted.

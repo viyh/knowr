@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs the eval runner (eval/run.py) in the development image. The container
-# can reach model servers on this machine at host.docker.internal.
+# can reach model servers on this machine at host.docker.internal, and gets
+# KNOWR_RUNNER_KEY, the host runner's key, when it's set.
 # Example: scripts/eval --model gemma --private
 set -eu
 
@@ -18,4 +19,5 @@ exec docker run --rm -i \
     --env UV_PROJECT_ENVIRONMENT=/venv \
     --env UV_PYTHON_DOWNLOADS=never \
     --env UV_OFFLINE=1 \
+    --env KNOWR_RUNNER_KEY \
     "$image" uv run --all-packages python eval/run.py "$@"

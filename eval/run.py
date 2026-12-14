@@ -1,9 +1,10 @@
 """The eval runner: builds each case's space, sends its input, has a model answer the worksheet, and grades the result.
 
 Run it through scripts/eval, which runs it in the development image:
-  scripts/eval --model NAME [--models FILE] [--private] [CASE ...]   a backend from models.yaml answers each case
-  scripts/eval --prepare RUN [--private] [CASE ...]                  writes each case's prompt under tmp/eval/RUN
-  scripts/eval --grade RUN                                           grades the answers a host driver wrote there
+  scripts/eval --model NAME [--models FILE] [--private] [CASE ...]
+
+A backend from models.yaml answers each case. A CLI on the host, such as claude, answers through
+scripts/knowr-runner, like any other backend.
 
 Grading follows spec/14-eval.md. Results go in eval/results/, which git ignores.
 """
@@ -29,32 +30,24 @@ from knowr import digest, files, intake, models, proposals  # noqa: E402
 from knowr.git import Repo  # noqa: E402
 from knowr.index import Index  # noqa: E402
 from knowr.instance import Space  # noqa: E402
-from knowr.worksheets import Worksheets, build  # noqa: E402
+from knowr.worksheets import Worksheets  # noqa: E402
 
 CASES = ROOT / "eval" / "cases"
 PRIVATE = ROOT / "eval" / "private"
 FIXTURES = ROOT / "eval" / "fixtures"
 RESULTS = ROOT / "eval" / "results"
-WORK = ROOT / "tmp" / "eval"
 TEXT_FIELDS = ("text", "title", "reason", "note")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="scripts/eval", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--model", help="a backend named in the models file")
-    mode.add_argument("--prepare", metavar="RUN", help="write each case's prompt under tmp/eval/RUN for a host driver")
-    mode.add_argument("--grade", metavar="RUN", help="grade the answers a host driver wrote under tmp/eval/RUN")
+    parser.add_argument("--model", required=True, help="a backend named in the models file")
     parser.add_argument("--models", default=str(ROOT / "tmp" / "models.yaml"), help="the models file (default: tmp/models.yaml)")
     parser.add_argument("--private", action="store_true", help="include the cases in eval/private")
-    parser.add_argument("--label", help="a name for the results (default: the model, or the run)")
+    parser.add_argument("--label", help="a name for the results (default: the model)")
     parser.add_argument("cases", nargs="*", help="case IDs or prefixes, such as correction or new-01 (default: all)")
     args = parser.parse_args(argv)
-    if args.grade:
-        return grade_run(args.grade, args.label)
     cases = select(args.cases, args.private)
-    if args.prepare:
-        return prepare(args.prepare, cases)
     entries = models.load_file(Path(args.models))
     if args.model not in entries:
         print(f"eval: {args.models} has no model named {args.model!r}", file=sys.stderr)
@@ -74,11 +67,11 @@ def select(wanted: list[str], private: bool) -> list[dict]:
 
 
 class Built:
-    """A case's space under root: a new copy of its fixture, or one an earlier prepare left."""
+    """A case's space under root: a new copy of its fixture."""
 
-    def __init__(self, case: dict, root: Path, existing: bool = False):
+    def __init__(self, case: dict, root: Path):
         self.case = case
-        self.space = Space(case["fixture"], root / "data" / "spaces" / case["fixture"], root / "cache") if existing else make_space(case["fixture"], root)
+        self.space = make_space(case["fixture"], root)
         self.index = Index(self.space)
         self.sheets = Worksheets()
         self.rejected: list[list] | None = None
@@ -186,75 +179,6 @@ def run_model(name: str, entry: dict, cases: list[dict], label: str) -> int:
             results.append(result)
             print(_line(result), flush=True)
     return report(label, {"model": name, "adapter": entry["adapter"], "settings": entry.get("settings"), "backend_model": entry.get("model")}, results)
-
-
-# Preparing prompts for a host driver, and grading its answers
-
-
-def prepare(run: str, cases: list[dict]) -> int:
-    """Builds each case's space under tmp/eval/RUN and writes its prompts; the spaces stay for grading."""
-    folder = WORK / run
-    if folder.exists():
-        print(f"eval: tmp/eval/{run} exists already; pick another name or remove it", file=sys.stderr)
-        return 2
-    guide, schema = files.instructions(), files.schema("operations")
-    for case in cases:
-        target = folder / case["id"]
-        built = Built(case, target)
-        try:
-            send(built)
-            sheets = {}
-            if built.rejected is None:
-                for proposal in built.proposals:
-                    sheet = digest.worksheet(built.index, built.sheets, proposal)
-                    sheets[sheet.id] = proposal
-                    prompt = models.prompt(guide, schema, sheet.document)
-                    (target / f"prompt-{sheet.id}.json").write_text(json.dumps(prompt, ensure_ascii=False))
-            state = {"case": case, "texts": built.texts, "worksheets": sheets, "rejected": built.rejected}
-            (target / "state.json").write_text(json.dumps(state, ensure_ascii=False, indent=1))
-        finally:
-            built.close()
-        print(f"{case['id']}: prepared", flush=True)
-    print(f"Prompts are in tmp/eval/{run}/<case>/prompt-<worksheet>.json; write each answer next to it as answer-<worksheet>.txt.")
-    return 0
-
-
-def grade_run(run: str, label: str | None) -> int:
-    """Grades the answers a host driver wrote, against the spaces that prepare left."""
-    folder = WORK / run
-    results = []
-    for target in sorted(path for path in folder.iterdir() if (path / "state.json").exists()):
-        state = json.loads((target / "state.json").read_text())
-        built = Built(state["case"], target, existing=True)
-        try:
-            built.texts = state["texts"]
-            built.proposals = list(state["worksheets"].values())
-            built.rejected = state["rejected"]
-            client = LocalClient(built)
-            outcomes, error = [], None
-            for sheet_id, proposal in state["worksheets"].items():
-                with built.index.reading() as snapshot:
-                    built.sheets.add(build(snapshot, sheet_id, proposal))
-                answer = target / f"answer-{sheet_id}.txt"
-                if not answer.exists():
-                    error = f"no answer for worksheet {sheet_id}"
-                    continue
-                submission, problem = models._parse(models.Reply(answer.read_text(), False, None), {"max_tokens": 0})
-                if submission is None:
-                    error = problem
-                    continue
-                submission["schema"] = "knowr.operations/0"
-                submission["worksheet"] = sheet_id
-                result = client.post("s", built.space.name, "digest", body={**submission, "agent": label or run})
-                outcomes.append(models.Outcome(proposal, result["status"], 1, len(submission.get("operations") or []), 0.0, result.get("policy") or ""))
-            result = grade(built, client.submissions, outcomes, error)
-        finally:
-            built.close()
-        seconds = target / "seconds.txt"
-        result["seconds"] = float(seconds.read_text()) if seconds.exists() else None
-        results.append(result)
-        print(_line(result), flush=True)
-    return report(label or run, {"model": label or run, "adapter": "host driver"}, results)
 
 
 # Grading
