@@ -6,7 +6,7 @@ import pytest
 
 from knowr import intake, secrets
 from knowr.index import Index
-from knowr.operations import Base, OperationError, Problem, apply_operations, checkable_tokens, input_lines, normalize, tidy, validate
+from knowr.operations import Base, OperationError, Problem, apply_operations, checkable_tokens, input_lines, keep_passing, normalize, tidy, validate
 from knowr.secrets import SecretFinding
 from knowr.worksheets import build
 
@@ -283,6 +283,33 @@ def test_a_summary_over_the_limit_is_cut_at_a_word(setup):
     assert tidy(submission(summary="x" * 130), base, sheet)["summary"] == "x" * 120
     assert tidy(submission(summary="Short."), base, sheet)["summary"] == "Short."
     assert check(setup, tidy(submission(add_claim(KEX_TEXT, [source(2)]), summary=long), base, sheet)) == []
+
+
+def test_a_new_pages_keywords_past_the_limit_are_left_out(setup):
+    _, sheet, base = setup
+    many = [f"word{number}" for number in range(12)]
+    scrub = add_claim("The NAS scrubs tank every Sunday at 04:00.", [source(3)], page="pages/storage.md", section="Pools")
+    tidied = tidy(submission(create_page(keywords=many), scrub), base, sheet)
+    assert tidied["operations"][0]["keywords"] == many[:8]
+    assert check(setup, tidied) == []
+
+
+def test_keeping_what_passes_leaves_out_failing_operations_and_pages_only_they_needed(setup):
+    space, sheet, base = setup
+    good = add_claim(KEX_TEXT, [source(2)])
+    bad = add_claim("The build box runs OpenSSH 9.9.", [source(1)])
+    page = create_page()
+    orphan = add_claim("The NAS scrubs tank every Sunday at 03:00.", [source(3)], page="pages/storage.md", section="Pools")
+    payload = submission(good, bad, page, orphan)
+    problems = check(setup, payload)
+    assert sorted({problem.index for problem in problems}) == [1, 3]
+    kept, dropped = keep_passing(sheet, payload, problems, base, space.config, lambda text: [])
+    assert kept["operations"] == [good]
+    assert [(operation, len(found)) for operation, found in dropped] == [(bad, 1), (orphan, 1), (page, 0)]
+    alone = submission(bad)
+    assert keep_passing(sheet, alone, check(setup, alone), base, space.config, lambda text: []) is None
+    whole = submission(good, bad, summary="x" * 130)
+    assert keep_passing(sheet, whole, check(setup, whole), base, space.config, lambda text: []) is None
 
 
 def test_a_schema_failure_still_reports_too_many_operations(setup):

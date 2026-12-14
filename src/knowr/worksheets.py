@@ -1,5 +1,6 @@
 """Worksheets: a pending proposal's inputs, with the pages and claims an agent needs to interpret them."""
 
+import difflib
 import json
 import secrets
 import threading
@@ -11,7 +12,7 @@ from knowr.ask import tokens
 from knowr.index import Snapshot
 from knowr.proposals import ALPHABET
 
-INSTRUCTIONS = "interpret/0.2"
+INSTRUCTIONS = "interpret/0.3"
 KEPT = 500
 CURRENT_CLAIMS = """
     SELECT v.claim_id, v.page, v.section, v.text, v.strength, v.valid_from, v.valid_until,
@@ -83,32 +84,35 @@ def build(snapshot: Snapshot, worksheet_id: str, proposal: str | None = None) ->
 
     rows = con.execute(
         """
-        SELECT path, blob, received_at, channel, origin_tool, origin_source, origin_path, origin_project, origin_deleted
+        SELECT path, blob, received_at, channel, origin_tool, origin_source, origin_path, origin_project, origin_deleted, origin_previous
         FROM raw_input WHERE proposal = ? ORDER BY path
         """,
         [proposal_id],
     ).fetchall()
     if not rows:
         raise WorksheetError(f"proposal {proposal_id} has no inputs")
-    blobs = snapshot.repo.read_blobs(row[1] for row in rows)
+    earlier = _earlier_versions(con, rows)
+    blobs = snapshot.repo.read_blobs([row[1] for row in rows] + [blob for _, blob in earlier.values()])
     listed = snapshot.repo.tree(head, [envelope_path(row[0]) for row in rows])
     data = snapshot.repo.read_blobs(blob for _, blob in listed.values())
     envelopes = {path: json.loads(data[blob]) for path, (_, blob) in listed.items()}
 
     inputs, refs, texts = [], {}, []
-    for number, (path, blob, received_at, channel, tool, source, origin_path, project, deleted) in enumerate(rows, start=1):
+    for number, (path, blob, received_at, channel, tool, source, origin_path, project, deleted, _) in enumerate(rows, start=1):
         ref = f"i{number}"
         lines = _lines(blobs[blob].decode("utf-8", "replace"))
         envelope = envelopes.get(envelope_path(path), {})
-        inputs.append(
-            {
-                "ref": ref,
-                "raw": path,
-                "origin": _origin(channel, envelope.get("client"), tool, source, origin_path, project, deleted),
-                "note": envelope.get("note"),
-                "text": "".join(f"{line_number}: {line}\n" for line_number, line in enumerate(lines, start=1)),
-            }
-        )
+        entry = {
+            "ref": ref,
+            "raw": path,
+            "origin": _origin(channel, envelope.get("client"), tool, source, origin_path, project, deleted),
+            "note": envelope.get("note"),
+            "text": "".join(f"{line_number}: {line}\n" for line_number, line in enumerate(lines, start=1)),
+        }
+        if path in earlier:
+            earlier_path, earlier_blob = earlier[path]
+            entry.update(_changes(earlier_path, _lines(blobs[earlier_blob].decode("utf-8", "replace")), lines))
+        inputs.append(entry)
         refs[ref] = (path, len(lines))
         texts.append("\n".join(lines))
     today = max(row[2] for row in rows)[:10]
@@ -126,6 +130,43 @@ def build(snapshot: Snapshot, worksheet_id: str, proposal: str | None = None) ->
         "truncated": truncated,
     }
     return Worksheet(worksheet_id, snapshot.space, proposal_id, base, head, refs, document)
+
+
+def _earlier_versions(con, rows: list[tuple]) -> dict[str, tuple[str, str]]:
+    """For each input that's a new version of a file, the newest earlier version on main, as (path, blob). An
+    earlier version still waiting in a proposal is passed over, since its claims aren't in the space yet; an input
+    that records a deletion gets none, since a deleted file's claims stay as they are."""
+    known = {row[0]: (row[1], row[2], row[3]) for row in con.execute("SELECT path, origin_previous, status, blob FROM raw_input").fetchall()}
+    found = {}
+    for path, *_, deleted, previous in rows:
+        seen = {path}
+        while previous and previous not in seen and previous in known and not deleted:
+            seen.add(previous)
+            following, status, blob = known[previous]
+            if status == "merged":
+                found[path] = (previous, blob)
+                break
+            previous = following
+    return found
+
+
+def _changes(earlier: str, old: list[str], new: list[str]) -> dict:
+    """What an input changes in its earlier version: the line ranges that are new or different, and the earlier
+    version's lines that are gone, numbered as they were. Blank lines don't count."""
+    changed: list[int] = []
+    removed: list[str] = []
+    for tag, old_from, old_to, new_from, new_to in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if tag in ("replace", "insert"):
+            changed += [number for number in range(new_from + 1, new_to + 1) if new[number - 1].strip()]
+        if tag in ("replace", "delete"):
+            removed += [f"{number}: {old[number - 1]}\n" for number in range(old_from + 1, old_to + 1) if old[number - 1].strip()]
+    ranges: list[list[int]] = []
+    for number in changed:
+        if ranges and ranges[-1][1] == number - 1:
+            ranges[-1][1] = number
+        else:
+            ranges.append([number, number])
+    return {"earlier": earlier, "changed": ranges, "removed": "".join(removed)}
 
 
 def _context(snapshot: Snapshot, raw_paths: list[str], text: str) -> tuple[list[dict], list[dict], bool]:

@@ -25,7 +25,7 @@ Pushing an input and interpreting it are separate steps. Pushing is cheap and ma
 
 - `digest(space)` returns a worksheet for the oldest pending proposal; `digest(space, proposal)` picks one. A held proposal already has operations and waits for review, so it gets no worksheet.
 - The agent fills in operations and calls `digest(space, worksheet, operations)`.
-- knowr validates the operations ([08-operations.md](08-operations.md)). If they fail, it returns the errors, and the agent may resubmit up to `max_submissions` times. After that, the proposal stays `pending` and shows up in review.
+- knowr validates the operations ([08-operations.md](08-operations.md)). If they fail, it returns the errors, and the agent may resubmit up to `max_submissions` times. On the last try, operations that still fail are left out and the rest is kept, held for review ([08-operations.md](08-operations.md#validation)); if that leaves nothing, the proposal stays `pending` and shows up in review.
 - knowr applies valid operations as one commit on the proposal branch and evaluates policy ([09-policy-review.md](09-policy-review.md)). The proposal is then `merged` or `held`.
 
 Any agent can digest at any time: the one that pushed, a stronger model later, or a person through the CLI. The input stays in the space whatever happens to its operations, so nothing is lost.
@@ -35,6 +35,7 @@ Any agent can digest at any time: the one that pushed, a stronger model later, o
 `knowr digest --model NAME --watch` digests each pending proposal as it arrives, with a backend from `models.yaml` ([04-store.md](04-store.md#model-backends)), through the service's API like any other client. The policy decides what waits for review, as for every digest.
 
 - **Every interval** (`--interval`, 60 seconds by default), it lists the pending proposals and digests them one at a time, oldest first.
+- **A retry** sends the last answer and its problems and asks for only the fixes: each corrected operation by its index, or null to leave one out. The watcher merges them into the last answer before submitting it again, so a long answer isn't written again for a few problems. A whole new answer is accepted too.
 - **A proposal whose tries run out** isn't tried again until it changes. The watcher remembers that in memory, so after a restart each such proposal gets one more go.
 - **A backend that fails** (unreachable, an error, no answer in time) ends the round, and the proposal it failed on goes last in the next, so one that always fails can't hold up the rest. A problem that repeats is logged once.
 - **`daily_limit`** caps the requests the watcher sends a backend in a day, by the local date. Once it's used up, digests wait until the next day; a proposal cut off partway is tried again then. The count starts over when the watcher restarts.
@@ -49,7 +50,7 @@ Any agent can digest at any time: the one that pushed, a stronger model later, o
   "schema": "knowr.worksheet/0",
   "worksheet": "w3k9d2m7q",
   "space": "me: Personal knowledge: home systems, projects, and how I work.",
-  "instructions": "interpret/0.2",
+  "instructions": "interpret/0.3",
   "today": "2026-12-12",
   "inputs": [
     {
@@ -73,6 +74,7 @@ Any agent can digest at any time: the one that pushed, a stronger model later, o
 - **`worksheet`** is `w` plus 8 Crockford base32 characters. It pins the base commit, so operations are checked against the space as the agent saw it. The service keeps worksheets in memory; one lost to a restart is simply asked for again.
 - **`today`** is the day the inputs were received, so "today" and "yesterday" in them mean what the sender meant, however long the digest waits.
 - **`inputs`** are numbered by line as `ask` numbers them. **`origin`** says how each arrived, and for the vacuum, which file it came from.
+- **A new version of a file already digested** also has `earlier`, the newest earlier version on main; `changed`, the line ranges that are new or different; and `removed`, the earlier version's lines that are gone, numbered as they were. Blank lines don't count. The agent writes operations only for the changed lines, so an edit to a long file costs a few operations, not the whole file again. An earlier version still waiting in a proposal is passed over, since its claims aren't in the space yet, and an input that records a deletion gets none of these, since a deleted file's claims stay as they are.
 - **`pages`** list each page's sections as heading paths (`Keys > Rotation`), the form `add_claim` takes.
 - **`instructions`** names the version of the interpretation guide ([08-operations.md](08-operations.md)). The guide's text is in the `digest` tool's description, and `knowr schema instructions` prints it, so worksheets don't repeat it.
 - **The operations schema** is the `digest` tool's input schema over MCP; `knowr schema operations` prints it.

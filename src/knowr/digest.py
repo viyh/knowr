@@ -9,7 +9,7 @@ redaction, the unredacted original is purged from git and the index is rebuilt i
 import hashlib
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any
@@ -18,7 +18,7 @@ from knowr import edits, intake, policy, proposals, review, secrets
 from knowr.git import GitError, Repo
 from knowr.index import Index
 from knowr.instance import Space, is_page_path
-from knowr.operations import Applied, Base, Problem, apply_operations, tidy, validate
+from knowr.operations import Applied, Base, Problem, apply_operations, keep_passing, tidy, validate
 from knowr.pages import parse_page
 from knowr.policy import RANK, ClaimInfo, Decision
 from knowr.worksheets import INSTRUCTIONS, Worksheet, Worksheets, build, envelope_path
@@ -73,6 +73,12 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         scanner = secrets.scanner(space.cache, extra["rules"], extra["allow"])
         submission = tidy(submission, base, sheet)
         problems = validate(sheet, submission, base, config, scanner.scan)
+        dropped: list[tuple[dict, list[Problem]]] = []
+        if problems and sheet.submissions >= tries:
+            kept = keep_passing(sheet, submission, problems, base, config, scanner.scan)
+            if kept is not None:
+                (submission, dropped), problems = kept, []
+                log.info("digest: worksheet %s for proposal %s left out %d operation(s) on its last try", sheet.id, sheet.proposal, len(dropped))
         if problems:
             left = tries - sheet.submissions
             log.info("digest: worksheet %s for proposal %s failed %d check(s), %d tries left", sheet.id, sheet.proposal, len(problems), left)
@@ -88,7 +94,10 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         input_commit, refs, envelopes = _input_commit(repo, sheet, submission["skipped"])
         applied = apply_operations(base, submission["operations"], refs, lambda: edits.new_claim_id(taken))
         decision = _decide(space.policy, submission, applied, base, claims, envelopes, config)
-        message = _message(sheet, submission, applied, decision, envelopes, refs, agent)
+        if dropped:
+            reason = f"left out {len(dropped)} operation{'s' if len(dropped) != 1 else ''} that failed their checks"
+            decision = Decision(False, (reason, *(() if decision.merge else decision.reasons)))
+        message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped)
         files = {path: text.encode("utf-8") for path, text in applied.texts.items()}
         when = datetime.now().astimezone().replace(microsecond=0).isoformat()
         commit = repo.make_commit(input_commit, files, message, when)
@@ -99,7 +108,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
                 commit, status = review.merge(space, sheet.proposal, commit, AUTO_DECISION).commit, "merged"
             except review.ReviewError as error:
                 decision = Decision(False, (f"the automatic merge failed: {error.message}",))
-                message = _message(sheet, submission, applied, decision, envelopes, refs, agent)
+                message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped)
                 held = repo.make_commit(input_commit, files, message, when)
                 repo.update_ref(proposals.PENDING_PREFIX + sheet.proposal, held, commit)
                 commit = held
@@ -119,7 +128,18 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         "added": applied.added,
         "superseded": applied.superseded,
         "retracted": sorted(applied.retracted),
+        "dropped": [_dropped(operation, found) for operation, found in dropped],
         "pending": pending,
+    }
+
+
+def _dropped(operation: dict, problems: list[Problem]) -> dict:
+    """An operation left out on the last try, for the agent: what it was and why."""
+    return {
+        "op": operation["op"],
+        "page": operation.get("page"),
+        "claim": operation.get("claim"),
+        "problems": [{"field": problem.field, "message": problem.message} for problem in problems],
     }
 
 
@@ -207,9 +227,17 @@ def _decide(
 
 
 def _message(
-    sheet: Worksheet, submission: dict, applied: Applied, decision: Decision, envelopes: list[dict], refs: dict[str, tuple[str, int]], agent: str | None
+    sheet: Worksheet,
+    submission: dict,
+    applied: Applied,
+    decision: Decision,
+    envelopes: list[dict],
+    refs: dict[str, tuple[str, int]],
+    agent: str | None,
+    dropped: Sequence[tuple[dict, list[Problem]]] = (),
 ) -> str:
-    """The page commit's message: the summary, conflicts and skipped lines for the reviewer, then trailers."""
+    """The page commit's message: the summary, conflicts, skipped lines, and operations left out for the reviewer,
+    then trailers."""
     body = []
     for operation in submission["operations"]:
         if operation["op"] == "flag_conflict":
@@ -221,6 +249,7 @@ def _message(
         path = refs[entry["input"]][0]
         where = path if entry["from"] is None else f"{path}#L{entry['from']}-{entry['to']}"
         body.append(f"Skipped {where} as {entry['reason']}" + (f": {_one_line(entry['note'])}" if entry["note"] else ""))
+    body += [_left_out(operation, problems, refs) for operation, problems in dropped]
     first = envelopes[0] if envelopes else {}
     channel = first.get("channel", "unknown") + (f" ({first['client']})" if first.get("client") else "")
     trust = min((envelope.get("trust", "imported") for envelope in envelopes), key=lambda value: RANK.get(value, 0)) if envelopes else "imported"
@@ -244,6 +273,27 @@ def _message(
         parts.append("\n".join(body))
     parts.append("\n".join(trailers))
     return "\n\n".join(parts) + "\n"
+
+
+def _left_out(operation: dict, problems: list[Problem], refs: dict[str, tuple[str, int]]) -> str:
+    """A line for an operation left out on the last try. Its text and problems are withheld when one of them is
+    about a secret, so a secret value never reaches the message."""
+    target = operation.get("claim") or operation.get("page") or ""
+    line = f"Left out {operation['op']} {target}".rstrip()
+    if not problems:
+        return line + ": nothing left adds to this page"
+    if any(problem.secret for problem in problems):
+        return line + f": withheld, it touched a secret ({', '.join(dict.fromkeys(problem.field for problem in problems))})"
+    if isinstance(operation.get("text"), str):
+        line += f": {_one_line(operation['text'])}"
+    sources = [
+        source
+        for source in operation.get("sources") or []
+        if isinstance(source, dict) and source.get("input") in refs and isinstance(source.get("from"), int) and isinstance(source.get("to"), int)
+    ]
+    if sources:
+        line += f" ({_cite(sources, refs)})"
+    return line + "\n  " + "\n  ".join(f"{problem.field}: {_one_line(problem.message)}" for problem in problems)
 
 
 def _ops(operations: list[dict]) -> str:

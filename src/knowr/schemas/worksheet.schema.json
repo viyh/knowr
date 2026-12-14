@@ -24,7 +24,14 @@
           "raw": {"type": "string"},
           "origin": {"type": "string"},
           "note": {"type": ["string", "null"]},
-          "text": {"type": "string", "description": "The input, each line as N: text."}
+          "text": {"type": "string", "description": "The input, each line as N: text."},
+          "earlier": {"type": "string", "description": "For a new version of a file already digested, the raw path of that earlier version."},
+          "changed": {
+            "type": "array",
+            "items": {"type": "array", "prefixItems": [{"type": "integer", "minimum": 1}, {"type": "integer", "minimum": 1}], "items": false},
+            "description": "With earlier, the line ranges, from and to, that are new or different."
+          },
+          "removed": {"type": "string", "description": "With earlier, the earlier version's lines that are gone, each as N: text."}
         }
       }
     },

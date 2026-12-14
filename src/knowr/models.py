@@ -168,8 +168,9 @@ def digest(
     """Digests a pending proposal with a backend. A backend whose answers keep failing leaves the proposal pending.
 
     Each retry sends the prompt with only the last answer and what was wrong with it, so the conversation doesn't
-    grow past the model's context on a large worksheet. before_call runs before each request to the backend, and may
-    raise to stop."""
+    grow past the model's context on a large worksheet, and asks for only the fixes, which are merged into the last
+    answer, so a long answer isn't written again for a few problems. before_call runs before each request to the
+    backend, and may raise to stop."""
     sheet = client.post("s", space, "digest", body={"proposal": proposal})
     complete = backend(name, entry)
     base = prompt(guide, schema, sheet)
@@ -178,33 +179,72 @@ def digest(
     started = time.monotonic()
     tries = unusable = calls = 0
     last = "no answer"
+    current: dict | None = None
     while calls < SAFETY_CALLS:
         calls += 1
         if before_call is not None:
             before_call()
         reply = complete(messages)
         submission, problem = _parse(reply, entry)
+        shown = reply.text
+        if submission is not None and current is not None and "operations" not in submission:
+            submission, problem = _merge(current, submission)
+            shown = json.dumps(submission, ensure_ascii=False) if submission is not None else reply.text
         if submission is None:
             unusable += 1
             last = problem
             if unusable >= LOCAL_TRIES:
                 break
-            messages = [*base, {"role": "assistant", "content": reply.text}, {"role": "user", "content": f"{problem} Answer again with only the JSON object."}]
+            again = f"{problem} Answer again with only the JSON object."
+            messages = [*(base if current is None else messages), {"role": "assistant", "content": reply.text}, {"role": "user", "content": again}]
             continue
+        current = {key: value for key, value in submission.items() if key not in ("schema", "worksheet")}
         submission["schema"] = "knowr.operations/0"
         submission["worksheet"] = sheet["worksheet"]
         tries += 1
         result = client.post("s", space, "digest", body={**submission, "agent": agent})
         if result["status"] != "invalid":
             seconds = time.monotonic() - started
-            return Outcome(proposal, result["status"], tries, len(submission.get("operations") or []), seconds, result["policy"])
+            kept = len(submission.get("operations") or []) - len(result.get("dropped") or [])
+            return Outcome(proposal, result["status"], tries, kept, seconds, result["policy"])
         last = "; ".join(_problem_line(item) for item in result["problems"][:3])
         if result["tries_left"] <= 0:
             break
         feedback = "knowr checked that answer and found these problems:\n" + json.dumps(result["problems"], indent=1, ensure_ascii=False)
-        feedback += "\nFix them and answer with the whole operations document again."
-        messages = [*base, {"role": "assistant", "content": reply.text}, {"role": "user", "content": feedback}]
+        feedback += "\n" + FIXES
+        if result["tries_left"] == 1:
+            feedback += " This is the last try: operations that still have problems are left out, and the rest is kept."
+        messages = [*base, {"role": "assistant", "content": shown}, {"role": "user", "content": feedback}]
     return Outcome(proposal, "pending", tries, 0, time.monotonic() - started, last)
+
+
+FIXES = (
+    'Answer with only the fixes, as a JSON object like {"fixes": [{"index": 3, "operation": {...}}]}: for each operation '
+    "with a problem, its index and the whole corrected operation, or null as the operation to leave it out when no line "
+    'of the input supports it. Operations you don\'t list stay as they are. Add "summary" or "skipped" only to replace them.'
+)
+
+
+def _merge(current: dict, answer: dict) -> tuple[dict | None, str]:
+    """The last answer with an answer's fixes applied, or None and what's wrong with the fixes."""
+    fixes = answer.get("fixes")
+    if not isinstance(fixes, list):
+        return None, 'That answer had neither "operations" nor a "fixes" list.'
+    operations = list(current.get("operations") or [])
+    replaced: dict[int, dict | None] = {}
+    for number, fix in enumerate(fixes):
+        index = fix.get("index") if isinstance(fix, dict) else None
+        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(operations):
+            return None, f"fixes[{number}] needs the index of an operation in the last answer, 0 to {len(operations) - 1}."
+        if "operation" not in fix or not (fix["operation"] is None or isinstance(fix["operation"], dict)):
+            return None, f"fixes[{number}] needs an operation: the whole corrected operation, or null to leave it out."
+        replaced[index] = fix["operation"]
+    merged = {**current, "operations": [replaced.get(index, operation) for index, operation in enumerate(operations)]}
+    merged["operations"] = [operation for operation in merged["operations"] if operation is not None]
+    for key in ("summary", "skipped"):
+        if key in answer:
+            merged[key] = answer[key]
+    return merged, ""
 
 
 def _parse(reply: Reply, entry: dict) -> tuple[dict | None, str]:

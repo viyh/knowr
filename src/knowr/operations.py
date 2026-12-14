@@ -40,11 +40,13 @@ YIELDING = ("not_durable", "out_of_scope")
 
 @dataclass(frozen=True)
 class Problem:
-    """Something wrong with a submission: which operation, which field, and what to change."""
+    """Something wrong with a submission: which operation, which field, and what to change. secret marks a problem
+    with a secret value or a line skipped as secret, so the operation's text is never shown elsewhere."""
 
     index: int | None
     field: str
     message: str
+    secret: bool = False
 
     def as_dict(self) -> dict:
         return {"index": self.index, "field": self.field, "message": self.message}
@@ -172,6 +174,32 @@ def validate(
     return problems
 
 
+def keep_passing(
+    worksheet: Worksheet, submission: dict, problems: list[Problem], base: Base, config: dict, scan: Callable[[str], list[SecretFinding]]
+) -> tuple[dict, list[tuple[dict, list[Problem]]]] | None:
+    """The submission without the operations that have problems, and what was dropped with its problems; None when
+    a problem isn't an operation's or nothing would be left. Dropping one operation can break another that needs it,
+    such as a claim on a page a dropped operation creates, so the rest is checked again until it passes. A new page
+    that nothing left adds to is dropped with the claims it was for."""
+    kept = list(submission["operations"])
+    dropped: list[tuple[dict, list[Problem]]] = []
+    while problems:
+        if any(problem.index is None or not 0 <= problem.index < len(kept) for problem in problems):
+            return None
+        failing: dict[int, list[Problem]] = {}
+        for problem in problems:
+            failing.setdefault(problem.index, []).append(problem)  # type: ignore[arg-type]
+        dropped += [(kept[index], failing[index]) for index in sorted(failing)]
+        kept = [operation for index, operation in enumerate(kept) if index not in failing]
+        used = {operation["page"] for operation in kept if operation["op"] != "create_page" and operation.get("page")}
+        dropped += [(operation, []) for operation in kept if operation["op"] == "create_page" and operation["page"] not in used]
+        kept = [operation for operation in kept if operation["op"] != "create_page" or operation["page"] in used]
+        if not kept:
+            return None
+        problems = validate(worksheet, {**submission, "operations": kept}, base, config, scan)
+    return {**submission, "operations": kept}, dropped
+
+
 def input_lines(worksheet: Worksheet, ref: str) -> list[str]:
     """An input's lines, without the numbers the worksheet shows."""
     entry = next(entry for entry in worksheet.document["inputs"] if entry["ref"] == ref)
@@ -213,10 +241,11 @@ def _path(parts) -> str:
 
 
 def tidy(submission: Any, base: Base, worksheet: Worksheet) -> Any:
-    """Fixes three harmless slips before the checks run. A page path that leaves out the pages folder and isn't an
-    existing page gets the folder; lines an operation cites are taken out of entries that skip them as not_durable
-    or out_of_scope, since the citation shows the line is used; and a summary over the limit is cut at the last word
-    that fits. Anything that isn't shaped like a submission is left to the schema."""
+    """Fixes four harmless slips before the checks run. A page path that leaves out the pages folder and isn't an
+    existing page gets the folder; a new page's keywords past the limit are left out; lines an operation cites are
+    taken out of entries that skip them as not_durable or out_of_scope, since the citation shows the line is used;
+    and a summary over the limit is cut at the last word that fits. Anything that isn't shaped like a submission is
+    left to the schema."""
     if not isinstance(submission, dict) or not isinstance(submission.get("operations"), list):
         return submission
     operations = []
@@ -224,6 +253,9 @@ def tidy(submission: Any, base: Base, worksheet: Worksheet) -> Any:
         page = operation.get("page") if isinstance(operation, dict) else None
         if isinstance(page, str) and page and not page.startswith(("/", base.pages_root + "/")) and page not in base.pages:
             operation = {**operation, "page": f"{base.pages_root}/{page}"}
+        keywords = operation.get("keywords") if isinstance(operation, dict) else None
+        if isinstance(keywords, list) and len(keywords) > MAX_KEYWORDS:
+            operation = {**operation, "keywords": keywords[:MAX_KEYWORDS]}
         operations.append(operation)
     tidied = {**submission, "operations": operations}
     if isinstance(submission.get("skipped"), list):
@@ -493,7 +525,7 @@ def _secrets(submission: dict, scan: Callable[[str], list[SecretFinding]]) -> li
     for index, name, value in _fields(submission):
         rules = sorted({finding.rule for finding in scan(value)})
         if rules:
-            problems.append(Problem(index, name, f"looks like it holds a secret ({', '.join(rules)}); never store a secret value, only where it's kept"))
+            problems.append(Problem(index, name, f"looks like it holds a secret ({', '.join(rules)}); never store a secret value, only where it's kept", True))
     return problems
 
 
@@ -513,7 +545,7 @@ def _secret_lines(submission: dict, worksheet: Worksheet) -> list[Problem]:
         for number, source in enumerate(operation.get("sources") or []):
             lines = sorted(hidden.get(source["input"], set()) & set(range(source["from"], source["to"] + 1)))
             if lines:
-                problems.append(Problem(index, f"sources[{number}]", f"cites {source['input']}#L{lines[0]}, which you skipped as secret; cite other lines, or drop this operation if no other line supports it"))
+                problems.append(Problem(index, f"sources[{number}]", f"cites {source['input']}#L{lines[0]}, which you skipped as secret; cite other lines, or drop this operation if no other line supports it", True))
     kept = "\n".join(
         line for ref in worksheet.inputs for number, line in enumerate(input_lines(worksheet, ref), 1) if number not in hidden.get(ref, set())
     )
@@ -526,7 +558,7 @@ def _secret_lines(submission: dict, worksheet: Worksheet) -> list[Problem]:
     }
     for index, name, value in _fields(submission):
         if any(_appears(token, value) for token in tokens):
-            problems.append(Problem(index, name, "repeats a value from a line you skipped as secret; never store a secret value, only where it's kept"))
+            problems.append(Problem(index, name, "repeats a value from a line you skipped as secret; never store a secret value, only where it's kept", True))
     return problems
 
 

@@ -187,6 +187,8 @@ def test_answers_that_keep_failing_leave_the_proposal_pending(served, fake, mode
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 1
     assert result.stdout.startswith(f"{proposal}: still pending after 3 tries by fake") and "03:00" in result.stdout
+    feedback = [request["body"]["messages"][-1]["content"] for request in fake.requests[1:3]]
+    assert ["This is the last try" in text for text in feedback] == [False, True]
     assert [item["status"] for item in served.local("GET", "/v0/admin/s/me/proposals").body["proposals"]] == ["pending"]
     fake.answers += ["nope", "nope", "nope"]
     served.env["FAKE_MODEL_KEY"] = "x"
@@ -195,6 +197,27 @@ def test_answers_that_keep_failing_leave_the_proposal_pending(served, fake, mode
     finally:
         del served.env["FAKE_MODEL_KEY"]
     assert "still pending after 0 tries" in result.stdout and "wasn't JSON" in result.stdout
+
+
+def test_retries_ask_for_only_the_fixes(served, fake, models):
+    proposal = tell(served, STORAGE + "Model case 6.\n")
+    good = json.loads(ops("pages/model-six.md"))["operations"][1]
+    unusable = '{"fixes": [{"index": 5, "operation": null}]}'
+    fake.answers += [ops("pages/model-six.md", time="03:00"), unusable, json.dumps({"fixes": [{"index": 1, "operation": good}]})]
+    served.env["FAKE_MODEL_KEY"] = "x"
+    try:
+        result = digest(served, "fake", "--proposal", proposal)
+    finally:
+        del served.env["FAKE_MODEL_KEY"]
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith(f"{proposal}: held by fake in 2 tries, 2 operations, ")
+    sent = [request["body"]["messages"] for request in fake.requests]
+    assert [len(messages) for messages in sent] == [2, 4, 6]
+    assert sent[1][3]["content"].endswith(backends.FIXES)
+    assert sent[2][:4] == sent[1] and sent[2][4]["content"] == unusable
+    assert sent[2][5]["content"] == "fixes[0] needs the index of an operation in the last answer, 0 to 1. Answer again with only the JSON object."
+    shown = served.local("GET", f"/v0/admin/s/me/proposals/{proposal}").body
+    assert "Knowr-Ops: create_page=1, add_claim=1" in shown["message"]
 
 
 def test_a_command_backend_gets_the_messages_on_standard_input(served, models):

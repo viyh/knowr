@@ -61,7 +61,7 @@ def test_a_valid_submission_adds_a_page_commit_and_holds_the_proposal(setup):
     assert found["Knowr-Channel"] == "mcp (tester)"
     assert found["Knowr-Trust"] == "agent"
     assert found["Knowr-Agent"] == "gemma4:26b"
-    assert found["Knowr-Instructions"] == "interpret/0.2"
+    assert found["Knowr-Instructions"] == "interpret/0.3"
     assert found["Knowr-Ops"] == "supersede_claim=1"
     assert found["Knowr-Policy"] == "held (policy merges only additions to pages/ssh.md (knowledge))"
     assert "Knowr-Proposal" not in found
@@ -84,6 +84,34 @@ def test_problems_come_back_and_count_against_the_tries(setup):
         digest.submit(space, index, sheets, sheet.id, submission(sheet, supersede()))
     assert caught.value.status == 409 and "tries" in caught.value.message
     assert space.repo.resolve(proposals.PENDING_PREFIX + proposal) == sheet.head
+
+
+def test_the_last_try_keeps_what_passes_and_holds_it_for_review(setup):
+    space, index, sheets, _ = setup
+    sheet = digest.worksheet(index, sheets)
+    unsupported = {
+        "op": "add_claim",
+        "page": "pages/ssh.md",
+        "section": "Key exchange",
+        "text": "The build box runs OpenSSH 9.9.",
+        "sources": [{"input": "i1", "from": 1, "to": 1}],
+        "valid_from": None,
+        "valid_until": None,
+    }
+    secret = {**unsupported, "text": "The old build box password was hunter2.", "sources": [{"input": "i1", "from": 3, "to": 3}]}
+    skipped = [{"input": "i1", "from": 3, "to": 3, "reason": "secret", "note": None}]
+    payload = submission(sheet, supersede(), unsupported, secret, skipped=skipped)
+    for _ in range(2):
+        assert digest.submit(space, index, sheets, sheet.id, payload)["status"] == "invalid"
+    result = digest.submit(space, index, sheets, sheet.id, payload)
+    assert result["status"] == "held" and len(result["added"]) == 1
+    assert [(item["op"], item["page"]) for item in result["dropped"]] == [("add_claim", "pages/ssh.md")] * 2
+    assert result["policy"] == "held (left out 2 operations that failed their checks; redacts a secret)"
+    message = space.repo.run("log", "-1", "--format=%B", result["commit"])
+    assert "Left out add_claim pages/ssh.md: The build box runs OpenSSH 9.9. (raw/" in message
+    assert "\n  text: not in the cited lines: 9.9 (not in any input)." in message
+    assert "Left out add_claim pages/ssh.md: withheld, it touched a secret (" in message
+    assert "hunter2" not in message
 
 
 def test_an_unknown_or_stale_worksheet_is_refused(setup):

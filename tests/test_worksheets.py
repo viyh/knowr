@@ -3,11 +3,12 @@
 import json
 from datetime import datetime
 
+import jsonschema
 import pytest
 
-from knowr import intake
+from knowr import files, intake
 from knowr.index import Index
-from knowr.proposals import PENDING_PREFIX
+from knowr.proposals import PENDING_PREFIX, open_proposals
 from knowr.worksheets import Worksheet, WorksheetError, Worksheets, build
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00-08:00")
@@ -49,7 +50,7 @@ def test_the_correction_example_matches_the_spec(basic):
     assert document["schema"] == "knowr.worksheet/0"
     assert document["worksheet"] == "w00000000"
     assert document["space"] == "basic: Personal knowledge: home systems, projects, and how I work."
-    assert document["instructions"] == "interpret/0.2"
+    assert document["instructions"] == "interpret/0.3"
     assert document["today"] == "2026-12-12"
     assert document["inputs"] == [
         {
@@ -172,6 +173,47 @@ def test_an_earlier_version_is_followed_back_through_several_changes(basic):
     origin = {**origin, "previous": middle["input"]}
     intake.tell(space, "Zzz.\n", channel="vacuum", origin=origin, now=NOW.replace(hour=11))
     assert [claim["id"] for claim in worksheet(index).document["claims"]] == ["kj4b8sw", "kh7n3pz"]
+
+
+ATLAS_V2 = (
+    "---\nname: atlas-deploy\ndescription: How atlas is deployed and when deploys are allowed\nmetadata:\n  type: project\n---\n\n"
+    "atlas deploys with `just deploy`, which builds the image and restarts the timer on forge.\n"
+    "Deploys happen only on weekdays before 15:00.\n\nRollbacks use `just rollback`.\n"
+)
+
+
+def test_a_new_version_of_a_digested_file_marks_what_changed(basic):
+    space, index = basic
+    origin = {"tool": "claude-code", "source": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW}
+    intake.tell(space, ATLAS_V2, channel="vacuum", origin=origin, now=NOW)
+    document = worksheet(index).document
+    [entry] = document["inputs"]
+    assert (entry["earlier"], entry["changed"]) == (ATLAS_RAW, [[9, 9], [11, 11]])
+    assert entry["removed"] == "9: Deploys happen only on weekdays before 16:00.\n"
+    assert "8: atlas deploys with `just deploy`" in entry["text"]
+    jsonschema.validate(document, files.schema("worksheet"))
+
+
+def test_changes_are_against_the_newest_version_on_main(basic):
+    space, index = basic
+    origin = {"tool": "claude-code", "source": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW}
+    middle = intake.tell(space, ATLAS_V2.replace("15:00", "14:00"), channel="vacuum", origin=origin, now=NOW)
+    hold(space, middle["proposal"])
+    origin = {**origin, "previous": middle["input"]}
+    intake.tell(space, ATLAS_V2, channel="vacuum", origin=origin, now=NOW.replace(hour=11))
+    [entry] = worksheet(index).document["inputs"]
+    assert (entry["earlier"], entry["changed"]) == (ATLAS_RAW, [[9, 9], [11, 11]])
+
+
+def test_a_new_file_or_a_deletion_has_no_changes(basic):
+    space, index = basic
+    deleted = {"tool": "claude-code", "source": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW, "deleted": True}
+    intake.tell(space, "No longer at its source.\n", channel="vacuum", origin=deleted, now=NOW)
+    [entry] = worksheet(index).document["inputs"]
+    assert not {"earlier", "changed", "removed"} & set(entry)
+    intake.tell(space, CORRECTION, channel="mcp", now=NOW.replace(hour=11))
+    documents = [worksheet(index, item.id).document for item in open_proposals(space.repo)]
+    assert all(not {"earlier", "changed", "removed"} & set(entry) for document in documents for entry in document["inputs"])
 
 
 def test_search_ranks_claims_before_pages_that_only_match_by_title_or_heading(basic):
