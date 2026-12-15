@@ -246,8 +246,8 @@ def test_a_new_page_needs_a_claim(setup):
     payload = submission(good, page)
     problems = check(setup, payload)
     assert messages(problems) == [(1, "page", "pages/storage.md is a new page with no claims; add one with add_claim, or leave the page out")]
-    kept, dropped = keep_passing(sheet, payload, problems, base, space.config, lambda text: [])
-    assert kept["operations"] == [good]
+    kept, dropped, cleared = keep_passing(sheet, payload, problems, base, space.config, lambda text: [])
+    assert kept["operations"] == [good] and cleared == 0
     assert [(operation, len(found)) for operation, found in dropped] == [(page, 1)]
 
 
@@ -316,13 +316,25 @@ def test_keeping_what_passes_leaves_out_failing_operations_and_pages_only_they_n
     payload = submission(good, bad, page, orphan)
     problems = check(setup, payload)
     assert sorted({problem.index for problem in problems}) == [1, 3]
-    kept, dropped = keep_passing(sheet, payload, problems, base, space.config, lambda text: [])
-    assert kept["operations"] == [good]
+    kept, dropped, cleared = keep_passing(sheet, payload, problems, base, space.config, lambda text: [])
+    assert kept["operations"] == [good] and cleared == 0
     assert [(operation, len(found)) for operation, found in dropped] == [(bad, 1), (orphan, 1), (page, 0)]
     alone = submission(bad)
     assert keep_passing(sheet, alone, check(setup, alone), base, space.config, lambda text: []) is None
     whole = submission(good, bad, summary="x" * 130)
     assert keep_passing(sheet, whole, check(setup, whole), base, space.config, lambda text: []) is None
+
+
+def test_keeping_what_passes_clears_skip_notes_with_problems(setup):
+    space, sheet, base = setup
+    good = add_claim("The host key was rotated.", [source(1)])
+    payload = submission(good, skipped=[skip(2, 2, "secret", note="The mlkem768x25519-sha256 line."), skip()])
+    problems = check(setup, payload)
+    assert [(problem.index, problem.field) for problem in problems] == [(None, "skipped[0].note")]
+    kept, dropped, cleared = keep_passing(sheet, payload, problems, base, space.config, lambda text: [])
+    assert (kept["operations"], kept["skipped"], dropped, cleared) == ([good], [skip(2, 2, "secret"), skip()], [], 1)
+    with_summary = submission(good, skipped=payload["skipped"], summary="KEX is mlkem768x25519-sha256")
+    assert keep_passing(sheet, with_summary, check(setup, with_summary), base, space.config, lambda text: []) is None
 
 
 def test_a_schema_failure_still_reports_too_many_operations(setup):

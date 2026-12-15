@@ -176,14 +176,22 @@ def validate(
 
 def keep_passing(
     worksheet: Worksheet, submission: dict, problems: list[Problem], base: Base, config: dict, scan: Callable[[str], list[SecretFinding]]
-) -> tuple[dict, list[tuple[dict, list[Problem]]]] | None:
-    """The submission without the operations that have problems, and what was dropped with its problems; None when
-    a problem isn't an operation's or nothing would be left. Dropping one operation can break another that needs it,
-    such as a claim on a page a dropped operation creates, so the rest is checked again until it passes. A new page
-    that nothing left adds to is dropped with the claims it was for."""
+) -> tuple[dict, list[tuple[dict, list[Problem]]], int] | None:
+    """The submission without the operations that have problems and with the skip notes that have problems cleared,
+    what was dropped with its problems, and how many notes were cleared; None when another problem isn't an
+    operation's or nothing would be left. Dropping one operation can break another that needs it, such as a claim on
+    a page a dropped operation creates, so the rest is checked again until it passes. A new page that nothing left
+    adds to is dropped with the claims it was for."""
     kept = list(submission["operations"])
+    skipped = list(submission["skipped"])
     dropped: list[tuple[dict, list[Problem]]] = []
+    cleared = 0
     while problems:
+        notes = {int(match.group(1)) for problem in problems if problem.index is None and (match := re.fullmatch(r"skipped\[(\d+)\]\.note", problem.field))}
+        if notes:
+            skipped = [{**entry, "note": None} if number in notes else entry for number, entry in enumerate(skipped)]
+            cleared += len(notes)
+            problems = [problem for problem in problems if not (problem.index is None and re.fullmatch(r"skipped\[\d+\]\.note", problem.field))]
         if any(problem.index is None or not 0 <= problem.index < len(kept) for problem in problems):
             return None
         failing: dict[int, list[Problem]] = {}
@@ -196,8 +204,8 @@ def keep_passing(
         kept = [operation for operation in kept if operation["op"] != "create_page" or operation["page"] in used]
         if not kept:
             return None
-        problems = validate(worksheet, {**submission, "operations": kept}, base, config, scan)
-    return {**submission, "operations": kept}, dropped
+        problems = validate(worksheet, {**submission, "operations": kept, "skipped": skipped}, base, config, scan)
+    return {**submission, "operations": kept, "skipped": skipped}, dropped, cleared
 
 
 def input_lines(worksheet: Worksheet, ref: str) -> list[str]:

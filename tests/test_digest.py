@@ -114,6 +114,20 @@ def test_the_last_try_keeps_what_passes_and_holds_it_for_review(setup):
     assert "hunter2" not in message
 
 
+def test_the_last_try_clears_a_skip_note_that_fails_and_holds_the_rest(setup):
+    space, index, sheets, _ = setup
+    sheet = digest.worksheet(index, sheets)
+    skipped = [{"input": "i1", "from": 3, "to": 3, "reason": "secret", "note": "The password was hunter2."}]
+    payload = submission(sheet, supersede(), skipped=skipped)
+    for _ in range(2):
+        assert digest.submit(space, index, sheets, sheet.id, payload)["status"] == "invalid"
+    result = digest.submit(space, index, sheets, sheet.id, payload)
+    assert result["status"] == "held" and result["dropped"] == []
+    assert result["policy"] == "held (cleared 1 skip note that failed their checks; redacts a secret)"
+    message = space.repo.run("log", "-1", "--format=%B", result["commit"])
+    assert "#L3-3 as secret\n" in message and "hunter2" not in message
+
+
 def test_an_unknown_or_stale_worksheet_is_refused(setup):
     space, index, sheets, proposal = setup
     with pytest.raises(DigestError) as caught:

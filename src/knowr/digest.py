@@ -74,11 +74,18 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         submission = tidy(submission, base, sheet)
         problems = validate(sheet, submission, base, config, scanner.scan)
         dropped: list[tuple[dict, list[Problem]]] = []
+        cleared = 0
         if problems and sheet.submissions >= tries:
             kept = keep_passing(sheet, submission, problems, base, config, scanner.scan)
             if kept is not None:
-                (submission, dropped), problems = kept, []
-                log.info("digest: worksheet %s for proposal %s left out %d operation(s) on its last try", sheet.id, sheet.proposal, len(dropped))
+                (submission, dropped, cleared), problems = kept, []
+                log.info(
+                    "digest: worksheet %s for proposal %s left out %d operation(s) and cleared %d skip note(s) on its last try",
+                    sheet.id,
+                    sheet.proposal,
+                    len(dropped),
+                    cleared,
+                )
         if problems:
             left = tries - sheet.submissions
             log.info("digest: worksheet %s for proposal %s failed %d check(s), %d tries left", sheet.id, sheet.proposal, len(problems), left)
@@ -94,9 +101,10 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         input_commit, refs, envelopes = _input_commit(repo, sheet, submission["skipped"])
         applied = apply_operations(base, submission["operations"], refs, lambda: edits.new_claim_id(taken))
         decision = _decide(space.policy, submission, applied, base, claims, envelopes, config)
-        if dropped:
-            reason = f"left out {len(dropped)} operation{'s' if len(dropped) != 1 else ''} that failed their checks"
-            decision = Decision(False, (reason, *(() if decision.merge else decision.reasons)))
+        reasons = [f"left out {len(dropped)} operation{'s' if len(dropped) != 1 else ''} that failed their checks"] if dropped else []
+        reasons += [f"cleared {cleared} skip note{'s' if cleared != 1 else ''} that failed their checks"] if cleared else []
+        if reasons:
+            decision = Decision(False, (*reasons, *(() if decision.merge else decision.reasons)))
         message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped)
         files = {path: text.encode("utf-8") for path, text in applied.texts.items()}
         when = datetime.now().astimezone().replace(microsecond=0).isoformat()

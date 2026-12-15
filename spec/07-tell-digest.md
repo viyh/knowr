@@ -25,7 +25,7 @@ Pushing an input and interpreting it are separate steps. Pushing is cheap and ma
 
 - `digest(space)` returns a worksheet for the oldest pending proposal; `digest(space, proposal)` picks one. A held proposal already has operations and waits for review, so it gets no worksheet.
 - The agent fills in operations and calls `digest(space, worksheet, operations)`.
-- knowr validates the operations ([08-operations.md](08-operations.md)). If they fail, it returns the errors, and the agent may resubmit up to `max_submissions` times. On the last try, operations that still fail are left out and the rest is kept, held for review ([08-operations.md](08-operations.md#validation)); if that leaves nothing, the proposal stays `pending` and shows up in review.
+- knowr validates the operations ([08-operations.md](08-operations.md)). If they fail, it returns the errors, and the agent may resubmit up to `max_submissions` times. On the last try, operations that still fail are left out, skip notes that still fail are cleared, and the rest is kept, held for review ([08-operations.md](08-operations.md#validation)); if that leaves nothing, the proposal stays `pending` and shows up in review.
 - knowr applies valid operations as one commit on the proposal branch and evaluates policy ([09-policy-review.md](09-policy-review.md)). The proposal is then `merged` or `held`.
 
 Any agent can digest at any time: the one that pushed, a stronger model later, or a person through the CLI. The input stays in the space whatever happens to its operations, so nothing is lost.
