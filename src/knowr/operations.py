@@ -151,12 +151,12 @@ def validate(
     if problems:
         operations = submission.get("operations") if isinstance(submission, dict) else None
         if isinstance(operations, list):
-            problems += _count(operations, config["tell"]["max_operations"])
+            problems += _count(operations, operation_limit(worksheet, config))
         return problems
     if submission["worksheet"] != worksheet.id:
         return [Problem(None, "worksheet", f"this answers worksheet {submission['worksheet']}, not {worksheet.id}")]
     operations = submission["operations"]
-    problems += _limits(submission, config["tell"]["max_operations"])
+    problems += _limits(submission, operation_limit(worksheet, config))
     problems += _references(submission, worksheet.inputs, base)
     secret = _secrets(submission, scan) + _secret_lines(submission, worksheet)
     flagged = {(problem.index, problem.field) for problem in secret}
@@ -316,6 +316,11 @@ def _uncited(skipped: list, cited: dict[str, set[int]], worksheet: Worksheet) ->
 
 def _span(start: Any, end: Any) -> bool:
     return type(start) is int and type(end) is int and start <= end
+
+
+def operation_limit(worksheet: Worksheet, config: dict) -> int:
+    """The most operations a submission may have: max_operations for each part of the worksheet."""
+    return config["tell"]["max_operations"] * max(1, len(worksheet.document.get("parts", [])))
 
 
 def _count(operations: list, max_operations: int) -> list[Problem]:

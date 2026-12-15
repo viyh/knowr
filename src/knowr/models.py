@@ -70,15 +70,57 @@ def load_file(path: Path) -> dict[str, dict]:
     return entries
 
 
-def prompt(guide: str, schema: dict, worksheet: dict) -> list[dict]:
-    """The same prompt for every model: the guide, then the operations schema, then the worksheet."""
+def prompt(guide: str, schema: dict, worksheet: dict, note: str | None = None) -> list[dict]:
+    """The same prompt for every model: the guide, then the operations schema, then the worksheet, and for one part
+    of a worksheet, a note that says which."""
     system = (
         guide.rstrip("\n")
         + "\n\nAnswer with one JSON object: an operations document that follows this JSON Schema. Copy the worksheet's ID into "
         "it. Write nothing outside the JSON object.\n\n"
         + json.dumps(schema, separators=(",", ":"))
     )
-    return [{"role": "system", "content": system}, {"role": "user", "content": "The worksheet:\n\n" + json.dumps(worksheet, indent=1, ensure_ascii=False)}]
+    user = "The worksheet:\n\n" + json.dumps(worksheet, indent=1, ensure_ascii=False) + (f"\n\n{note}" if note else "")
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def part_view(worksheet: dict, number: int, earlier: list[dict]) -> tuple[dict, str]:
+    """One part of a split worksheet, as the model sees it: the inputs with only the part's lines, and the pages
+    that earlier parts' answers create; and the note that says which part it is."""
+    parts = worksheet["parts"]
+    wanted: dict[str, set[int]] = {}
+    for span in parts[number]:
+        wanted.setdefault(span["input"], set()).update(range(span["from"], span["to"] + 1))
+    inputs = []
+    for entry in worksheet["inputs"]:
+        lines = wanted.get(entry["ref"])
+        if lines is None:
+            continue
+        text = "".join(f"{line}\n" for line in entry["text"].split("\n")[:-1] if int(line.split(":", 1)[0]) in lines)
+        shown = {**entry, "text": text}
+        if "changed" in entry:
+            changed = sorted(line for start, end in entry["changed"] for line in range(start, end + 1) if line in lines)
+            shown["changed"] = []
+            for line in changed:
+                if shown["changed"] and shown["changed"][-1][1] == line - 1:
+                    shown["changed"][-1][1] = line
+                else:
+                    shown["changed"].append([line, line])
+        inputs.append(shown)
+    pages = list(worksheet["pages"])
+    for answer in earlier:
+        for operation in answer["operations"]:
+            if isinstance(operation, dict) and operation.get("op") == "create_page" and isinstance(operation.get("page"), str):
+                fields = {"kind": operation.get("kind"), "title": operation.get("title"), "sections": operation.get("sections") or []}
+                pages.append({"path": operation["page"], **fields})
+    view = {key: value for key, value in worksheet.items() if key != "parts"} | {"inputs": inputs, "pages": pages}
+    spans = ", ".join(f"{span['input']} lines {span['from']} to {span['to']}" for span in parts[number])
+    note = (
+        f"This worksheet is long, so it's split into {len(parts)} parts, each asked for on its own. This is part {number + 1}: "
+        f"{spans}. The inputs show only those lines. Write operations and skips for them only; the other parts cover the rest."
+    )
+    if number:
+        note += " The pages include those that earlier parts create: add claims to them rather than creating them again."
+    return view, note
 
 
 def backend(name: str, entry: dict) -> Callable[[list[dict]], Reply]:
@@ -169,36 +211,27 @@ def digest(
 
     Each retry sends the prompt with only the last answer and what was wrong with it, so the conversation doesn't
     grow past the model's context on a large worksheet, and asks for only the fixes, which are merged into the last
-    answer, so a long answer isn't written again for a few problems. before_call runs before each request to the
-    backend, and may raise to stop."""
+    answer, so a long answer isn't written again for a few problems. A worksheet split into parts is asked for a part
+    at a time, and the answers are joined into one submission; a retry goes to each part with problems, with that
+    part's answer and its problems. before_call runs before each request to the backend, and may raise to stop."""
     sheet = client.post("s", space, "digest", body={"proposal": proposal})
-    complete = backend(name, entry)
-    base = prompt(guide, schema, sheet)
-    messages = base
+    parts = len(sheet.get("parts") or []) or 1
+    asking = _Asking(backend(name, entry), entry, before_call, SAFETY_CALLS * parts, whole=parts > 1)
     agent = name if entry["adapter"] == "command" else f"{name} ({entry['model']})"
     started = time.monotonic()
-    tries = unusable = calls = 0
-    last = "no answer"
-    current: dict | None = None
-    while calls < SAFETY_CALLS:
-        calls += 1
-        if before_call is not None:
-            before_call()
-        reply = complete(messages)
-        submission, problem = _parse(reply, entry)
-        shown = reply.text
-        if submission is not None and current is not None and "operations" not in submission:
-            submission, problem = _merge(current, submission)
-            shown = json.dumps(submission, ensure_ascii=False) if submission is not None else reply.text
-        if submission is None:
-            unusable += 1
-            last = problem
-            if unusable >= LOCAL_TRIES:
-                break
-            again = f"{problem} Answer again with only the JSON object."
-            messages = [*(base if current is None else messages), {"role": "assistant", "content": reply.text}, {"role": "user", "content": again}]
-            continue
-        current = {key: value for key, value in submission.items() if key not in ("schema", "worksheet")}
+    bases: list[list[dict]] = []
+    answers: list[dict] = []
+    shown: list[str] = []
+    for number in range(parts):
+        bases.append(prompt(guide, schema, sheet) if parts == 1 else prompt(guide, schema, *part_view(sheet, number, answers)))
+        answer, text = asking.ask(number, bases[number], None)
+        if answer is None:
+            return Outcome(proposal, "pending", 0, 0, time.monotonic() - started, text or "no answer")
+        answers.append(answer)
+        shown.append(text)
+    tries = 0
+    while True:
+        submission = dict(answers[0]) if parts == 1 else _join(answers)
         submission["schema"] = "knowr.operations/0"
         submission["worksheet"] = sheet["worksheet"]
         tries += 1
@@ -209,13 +242,106 @@ def digest(
             return Outcome(proposal, result["status"], tries, kept, seconds, result["policy"])
         last = "; ".join(_problem_line(item) for item in result["problems"][:3])
         if result["tries_left"] <= 0:
-            break
-        feedback = "knowr checked that answer and found these problems:\n" + json.dumps(result["problems"], indent=1, ensure_ascii=False)
-        feedback += "\n" + FIXES
-        if result["tries_left"] == 1:
-            feedback += " This is the last try: operations that still have problems are left out, and the rest is kept."
-        messages = [*base, {"role": "assistant", "content": shown}, {"role": "user", "content": feedback}]
-    return Outcome(proposal, "pending", tries, 0, time.monotonic() - started, last)
+            return Outcome(proposal, "pending", tries, 0, time.monotonic() - started, last)
+        grouped = {0: result["problems"]} if parts == 1 else _by_part(result["problems"], answers)
+        for number, problems in grouped.items():
+            feedback = "knowr checked that answer and found these problems:\n" + json.dumps(problems, indent=1, ensure_ascii=False)
+            feedback += "\n" + FIXES
+            if result["tries_left"] == 1:
+                feedback += " This is the last try: operations that still have problems are left out, and the rest is kept."
+            messages = [*bases[number], {"role": "assistant", "content": shown[number]}, {"role": "user", "content": feedback}]
+            answer, text = asking.ask(number, messages, answers[number])
+            if answer is None:
+                return Outcome(proposal, "pending", tries, 0, time.monotonic() - started, text or last)
+            answers[number], shown[number] = answer, text
+
+
+class _Asking:
+    """Asks a backend for usable answers: JSON objects, with fixes merged into the answer they fix. An unusable answer
+    is sent back with why, up to LOCAL_TRIES for each part, and the requests stop at a safety limit. For a part of a
+    split worksheet (whole), an answer also needs an operations list, since the parts' lists are joined."""
+
+    def __init__(self, complete: Callable[[list[dict]], Reply], entry: dict, before_call: Callable[[], None] | None, calls: int, whole: bool):
+        self.complete = complete
+        self.entry = entry
+        self.before_call = before_call
+        self.calls_left = calls
+        self.whole = whole
+        self.unusable: dict[int, int] = {}
+
+    def ask(self, part: int, messages: list[dict], current: dict | None) -> tuple[dict | None, str]:
+        """An answer without its schema and worksheet fields, and its text to show in a retry; or None and why the
+        last answer was unusable, empty when the requests ran out first."""
+        start = messages
+        problem = ""
+        while self.calls_left > 0:
+            self.calls_left -= 1
+            if self.before_call is not None:
+                self.before_call()
+            reply = self.complete(messages)
+            answer, problem = _parse(reply, self.entry)
+            shown = reply.text
+            if answer is not None and current is not None and "operations" not in answer:
+                answer, problem = _merge(current, answer)
+                shown = json.dumps(answer, ensure_ascii=False) if answer is not None else reply.text
+            if answer is not None and self.whole:
+                problem = _shape(answer)
+                answer = None if problem else answer
+            if answer is None:
+                self.unusable[part] = self.unusable.get(part, 0) + 1
+                if self.unusable[part] >= LOCAL_TRIES:
+                    return None, problem
+                again = f"{problem} Answer again with only the JSON object."
+                messages = [*(start if current is None else messages), {"role": "assistant", "content": reply.text}, {"role": "user", "content": again}]
+                continue
+            return {key: value for key, value in answer.items() if key not in ("schema", "worksheet")}, shown
+        return None, problem
+
+
+def _shape(answer: dict) -> str:
+    if not isinstance(answer.get("operations"), list):
+        return 'That answer had no "operations" list.'
+    if not isinstance(answer.get("skipped", []), list):
+        return 'That answer\'s "skipped" wasn\'t a list.'
+    return ""
+
+
+def _join(answers: list[dict]) -> dict:
+    """One submission from the parts' answers: the first summary given, and every part's operations and skips."""
+    summaries = [answer["summary"] for answer in answers if isinstance(answer.get("summary"), str) and answer["summary"].strip()]
+    return {
+        "summary": summaries[0] if summaries else "",
+        "operations": [operation for answer in answers for operation in answer["operations"]],
+        "skipped": [entry for answer in answers for entry in answer.get("skipped", [])],
+    }
+
+
+def _by_part(problems: list[dict], answers: list[dict]) -> dict[int, list[dict]]:
+    """A joined submission's problems by the part whose answer has them, numbered as in that answer. A problem with
+    the whole submission goes to the first part, and too many operations to the part with the most."""
+    grouped: dict[int, list[dict]] = {}
+    for problem in problems:
+        number, local = 0, dict(problem)
+        index, field = problem.get("index"), problem.get("field") or ""
+        skip = re.match(r"skipped\[(\d+)\]", field)
+        if isinstance(index, int):
+            number, local["index"] = _locate(index, [len(answer["operations"]) for answer in answers])
+        elif skip:
+            number, position = _locate(int(skip.group(1)), [len(answer.get("skipped", [])) for answer in answers])
+            local["field"] = f"skipped[{position}]{field[skip.end():]}"
+        elif field == "operations":
+            number = max(range(len(answers)), key=lambda part: len(answers[part]["operations"]))
+        grouped.setdefault(number, []).append(local)
+    return grouped
+
+
+def _locate(position: int, sizes: list[int]) -> tuple[int, int]:
+    """Which list a position in the joined lists falls in, and its position there."""
+    for number, size in enumerate(sizes):
+        if position < size:
+            return number, position
+        position -= size
+    return len(sizes) - 1, position + sizes[-1]
 
 
 FIXES = (

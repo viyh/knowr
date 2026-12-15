@@ -67,6 +67,25 @@
         }
       }
     },
-    "truncated": {"type": "boolean"}
+    "truncated": {"type": "boolean"},
+    "parts": {
+      "type": "array",
+      "minItems": 2,
+      "description": "When the inputs are larger than the worksheet budget, the lines to write operations for, split into parts that can be answered one at a time. The operation limit is multiplied by the number of parts.",
+      "items": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["input", "from", "to"],
+          "properties": {
+            "input": {"type": "string", "pattern": "^i[1-9][0-9]*$"},
+            "from": {"type": "integer", "minimum": 1},
+            "to": {"type": "integer", "minimum": 1}
+          }
+        }
+      }
+    }
   }
 }

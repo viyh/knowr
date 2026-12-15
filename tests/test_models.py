@@ -384,3 +384,60 @@ def test_parsing_answers():
     assert _parse(Reply('{"a": 1}', True, None), entry)[1].startswith("That answer stopped at the output limit (100 tokens)")
     messages = prompt("Guide.\n", {"type": "object"}, {"worksheet": "w1"})
     assert messages[0]["content"].startswith("Guide.\n\nAnswer with one JSON object") and messages[0]["content"].endswith('{"type":"object"}')
+
+
+def test_a_split_worksheet_is_asked_for_a_part_at_a_time(monkeypatch):
+    text = "1: # Storage\n2: The pool is tank.\n3: ## Scrubs\n4: It scrubs on Sundays.\n"
+    sheet = {
+        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.3", "today": "2026-12-14",
+        "inputs": [{"ref": "i1", "raw": "raw/x.md", "origin": "tell via cli", "note": None, "text": text}],
+        "pages": [], "claims": [], "truncated": False,
+        "parts": [[{"input": "i1", "from": 1, "to": 2}], [{"input": "i1", "from": 3, "to": 4}]],
+    }  # fmt: skip
+    page = {"op": "create_page", "page": "pages/storage.md", "kind": "knowledge", "title": "Storage", "sections": ["Pools"], "keywords": None}
+
+    def claim(words, line):
+        return {"op": "add_claim", "page": "pages/storage.md", "section": "Pools", "text": words,
+                "sources": [{"input": "i1", "from": line, "to": line}], "valid_from": None, "valid_until": None}  # fmt: skip
+
+    skip = {"input": "i1", "from": 3, "to": 3, "reason": "not_durable", "note": "x"}
+    replies = [
+        {"summary": "Storage pool"},
+        {"summary": "Storage pool", "operations": [page, claim("The pool is tank.", 2)], "skipped": []},
+        {"summary": "Scrubs", "operations": [claim("It scrubs on Sundays.", 4)], "skipped": [skip]},
+        {"fixes": [{"index": 0, "operation": claim("The pool scrubs on Sundays.", 4)}], "skipped": []},
+    ]
+    sent = []
+
+    def complete(messages):
+        sent.append(messages)
+        return Reply(json.dumps(replies[len(sent) - 1]), False, None)
+
+    class Service:
+        bodies: list = []
+
+        def post(self, *path, body):
+            self.bodies.append(body)
+            if len(self.bodies) == 1:
+                return sheet
+            if len(self.bodies) == 2:
+                problems = [{"index": 2, "field": "text", "message": "vague"}, {"index": None, "field": "skipped[0].note", "message": "no note"}]
+                return {"status": "invalid", "problems": problems, "tries_left": 2}
+            return {"status": "held", "policy": "held (review)"}
+
+    monkeypatch.setattr(backends, "backend", lambda name, entry: complete)
+    service = Service()
+    outcome = backends.digest(service, "me", "fake", {"adapter": "command"}, "p1", "Guide.", {"type": "object"})
+    assert (outcome.status, outcome.tries, outcome.operations) == ("held", 2, 3)
+    assert [len(messages) for messages in sent] == [2, 4, 2, 4]
+    assert sent[1][3]["content"] == 'That answer had no "operations" list. Answer again with only the JSON object.'
+    first, second = sent[0][1]["content"], sent[2][1]["content"]
+    assert "2: The pool is tank." in first and "3: ## Scrubs" not in first and "This is part 1: i1 lines 1 to 2." in first
+    assert "3: ## Scrubs" in second and "1: # Storage" not in second and "This is part 2: i1 lines 3 to 4." in second
+    assert '"path": "pages/storage.md"' in second and "earlier parts create" in second
+    assert sent[3][:3] == [*sent[2], {"role": "assistant", "content": json.dumps(replies[2])}]
+    shown = json.loads(sent[3][3]["content"].split("\n", 1)[1].rsplit("\n", 1)[0])
+    assert shown == [{"index": 0, "field": "text", "message": "vague"}, {"index": None, "field": "skipped[0].note", "message": "no note"}]
+    joined, fixed = service.bodies[1], service.bodies[2]
+    assert (joined["summary"], len(joined["operations"]), joined["skipped"], joined["worksheet"]) == ("Storage pool", 3, [skip], "w00000000")
+    assert fixed["operations"][2]["text"] == "The pool scrubs on Sundays." and fixed["skipped"] == []

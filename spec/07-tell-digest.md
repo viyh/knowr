@@ -36,6 +36,7 @@ Any agent can digest at any time: the one that pushed, a stronger model later, o
 
 - **Every interval** (`--interval`, 60 seconds by default), it lists the pending proposals and digests them one at a time, oldest first.
 - **A retry** sends the last answer and its problems and asks for only the fixes: each corrected operation by its index, or null to leave one out. The watcher merges them into the last answer before submitting it again, so a long answer isn't written again for a few problems. A whole new answer is accepted too.
+- **A split worksheet** (one with `parts`) is asked for a part at a time: each request shows only that part's lines, with the pages earlier parts create, and the answers are joined into one submission, with the first summary. A retry goes to each part that has problems, with that part's answer and its problems numbered as in that answer.
 - **A proposal whose tries run out** isn't tried again until it changes, and its log line gives the last problems or why the last answer was unusable. The watcher remembers that in memory, so after a restart each such proposal gets one more go.
 - **A backend that fails** (unreachable, an error, no answer in time) ends the round, and the proposal it failed on goes last in the next, so one that always fails can't hold up the rest. A problem that repeats is logged once.
 - **`daily_limit`** caps the requests the watcher sends a backend in a day, by the local date. Once it's used up, digests wait until the next day; a proposal cut off partway is tried again then. The count starts over when the watcher restarts.
@@ -79,6 +80,7 @@ Any agent can digest at any time: the one that pushed, a stronger model later, o
 - **`instructions`** names the version of the interpretation guide ([08-operations.md](08-operations.md)). The guide's text is in the `digest` tool's description, and `knowr schema instructions` prints it, so worksheets don't repeat it.
 - **The operations schema** is the `digest` tool's input schema over MCP; `knowr schema operations` prints it.
 - A vacuum proposal's worksheet holds several inputs (`i1`, `i2`, ...).
+- **`parts`** appears when the lines to write operations for (an input's `changed` lines, or all of it) come to more than `worksheet_budget` tokens. Each part is a list of line ranges (`{"input": "i1", "from": 1, "to": 40}`) of at most the budget and at least half of it, ending before a new input, a heading, or after a blank line where it can; a single line larger than the budget is a part of its own. The submission may then have `max_operations` for each part. An agent can answer the whole worksheet at once, or a part at a time and submit the parts' operations together.
 
 ## Choosing context (deterministic)
 
@@ -86,5 +88,5 @@ Any agent can digest at any time: the one that pushed, a stronger model later, o
 2. Claims that cite an earlier version of the same origin (files the vacuum sent before).
 3. Claims and pages ranked by BM25 against the input text: claims first, then page titles and headings.
 
-Context is added in that order until `worksheet_budget` tokens are used, and `truncated` is set if anything was left out. A claim brings its page along. Inputs are always whole and don't count against the budget; the vacuum already keeps each batch's inputs within it. Tokens are estimated as characters divided by 4.
+Context is added in that order until `worksheet_budget` tokens are used, and `truncated` is set if anything was left out. A claim brings its page along. Inputs are always whole and don't count against the budget; the vacuum keeps each batch's inputs within it, and a larger input gets `parts`. Tokens are estimated as characters divided by 4.
 

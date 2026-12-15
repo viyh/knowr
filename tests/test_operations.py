@@ -333,6 +333,16 @@ def test_a_schema_failure_still_reports_too_many_operations(setup):
     assert any(field == "kind" for _, field, _ in found)
 
 
+def test_a_split_worksheet_allows_max_operations_for_each_part(setup):
+    space, sheet = setup[0], setup[1]
+    config = {**space.config, "tell": {**space.config["tell"], "max_operations": 1}}
+    three, two = submission(add_source(), add_source(), add_source()), submission(add_source(), add_source())
+    assert (None, "operations", "2 operations is more than the 1 allowed; split the input") in messages(check(setup, two, config=config))
+    sheet.document["parts"] = [[{"input": "i1", "from": 1, "to": 2}], [{"input": "i1", "from": 3, "to": 5}]]
+    assert (None, "operations", "3 operations is more than the 2 allowed; split the input") in messages(check(setup, three, config=config))
+    assert not [field for _, field, _ in messages(check(setup, two, config=config)) if field == "operations"]
+
+
 def test_checkable_tokens():
     text = "The `just deploy` step runs on forge-1 at 16:00 via SSH, e.g. for v2 and user@host, not for I or ordinary words."
     assert checkable_tokens(text) == ["just deploy", "forge-1", "16:00", "SSH", "v2", "user@host"]

@@ -7,9 +7,10 @@ import jsonschema
 import pytest
 
 from knowr import files, intake
+from knowr.ask import tokens
 from knowr.index import Index
 from knowr.proposals import PENDING_PREFIX, open_proposals
-from knowr.worksheets import Worksheet, WorksheetError, Worksheets, build
+from knowr.worksheets import Worksheet, WorksheetError, Worksheets, _parts, build
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00-08:00")
 CORRECTION = "Rotated the build box host key today.\nKEX is now mlkem768x25519-sha256.\n"
@@ -243,6 +244,39 @@ def test_context_stops_at_the_budget_and_says_it_was_cut(basic):
     assert 0 < used <= 500 * 4
     assert cut["claims"] == whole["claims"][: len(cut["claims"])]
     assert {claim["page"] for claim in cut["claims"]} <= {page["path"] for page in cut["pages"]}
+
+
+def test_a_large_input_is_split_into_parts_at_headings(basic):
+    space, index = basic
+    configure(space, "worksheet_budget: 6000", "worksheet_budget: 500")
+    sections = [f"## Section {n}\n" + "".join(f"Fact {n}.{m} is about the build box and its keys.\n" for m in range(12)) for n in range(6)]
+    intake.tell(space, "# Notes\n" + "\n".join(sections), channel="cli", now=NOW)
+    document = worksheet(index).document
+    jsonschema.validate(document, files.schema("worksheet"))
+    lines = document["inputs"][0]["text"].split("\n")[:-1]
+    parts = document["parts"]
+    assert len(parts) == 2
+    numbers = [[number for span in part for number in range(span["from"], span["to"] + 1)] for part in parts]
+    assert [number for part in numbers for number in part] == list(range(1, len(lines) + 1))
+    sizes = [sum(tokens(lines[number - 1] + "\n") for number in part) for part in numbers]
+    assert all(size <= 500 for size in sizes) and all(size >= 250 for size in sizes[:-1])
+    assert all(lines[part[0] - 1].startswith(f"{part[0]}: ## Section") for part in numbers[1:])
+    intake.tell(space, CORRECTION, channel="cli", now=NOW.replace(hour=11))
+    assert "parts" not in worksheet(index, open_proposals(space.repo)[-1].id).document
+
+
+def test_parts_keep_inputs_whole_where_they_can_and_a_huge_line_alone():
+    line = "x" * 396
+    work = [("i1", number, line) for number in range(1, 4)] + [("i2", number, line) for number in range(1, 4)]
+    assert _parts(work, 600) == []
+    assert _parts(work, 500) == [[{"input": "i1", "from": 1, "to": 3}], [{"input": "i2", "from": 1, "to": 3}]]
+    huge = [("i1", 1, "short"), ("i1", 2, "y" * 3000), ("i1", 3, "short")]
+    assert _parts(huge, 500) == [[{"input": "i1", "from": number, "to": number}] for number in (1, 2, 3)]
+    changed = [("i1", number, line) for number in (1, 2, 5, 6, 9)]
+    assert _parts(changed, 300) == [
+        [{"input": "i1", "from": 1, "to": 2}, {"input": "i1", "from": 5, "to": 5}],
+        [{"input": "i1", "from": 6, "to": 6}, {"input": "i1", "from": 9, "to": 9}],
+    ]
 
 
 def test_nothing_to_add_is_not_truncated(basic):

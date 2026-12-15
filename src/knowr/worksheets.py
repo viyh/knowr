@@ -2,6 +2,7 @@
 
 import difflib
 import json
+import re
 import secrets
 import threading
 from collections import OrderedDict
@@ -97,7 +98,7 @@ def build(snapshot: Snapshot, worksheet_id: str, proposal: str | None = None) ->
     data = snapshot.repo.read_blobs(blob for _, blob in listed.values())
     envelopes = {path: json.loads(data[blob]) for path, (_, blob) in listed.items()}
 
-    inputs, refs, texts = [], {}, []
+    inputs, refs, texts, work = [], {}, [], []
     for number, (path, blob, received_at, channel, tool, source, origin_path, project, deleted, _) in enumerate(rows, start=1):
         ref = f"i{number}"
         lines = _lines(blobs[blob].decode("utf-8", "replace"))
@@ -115,6 +116,8 @@ def build(snapshot: Snapshot, worksheet_id: str, proposal: str | None = None) ->
         inputs.append(entry)
         refs[ref] = (path, len(lines))
         texts.append("\n".join(lines))
+        wanted = {number for start, end in entry["changed"] for number in range(start, end + 1)} if "changed" in entry else None
+        work += [(ref, line_number, line) for line_number, line in enumerate(lines, start=1) if wanted is None or line_number in wanted]
     today = max(row[2] for row in rows)[:10]
 
     pages, claims, truncated = _context(snapshot, [row[0] for row in rows], "\n".join(texts))
@@ -129,7 +132,58 @@ def build(snapshot: Snapshot, worksheet_id: str, proposal: str | None = None) ->
         "claims": claims,
         "truncated": truncated,
     }
+    parts = _parts(work, snapshot.config["tell"]["worksheet_budget"])
+    if parts:
+        document["parts"] = parts
     return Worksheet(worksheet_id, snapshot.space, proposal_id, base, head, refs, document)
+
+
+def _parts(work: list[tuple[str, int, str]], budget: int) -> list[list[dict]]:
+    """The lines to write operations for, split into parts of at most the budget when there's more than that; none
+    when it all fits. A part ends before a new input, a heading, or after a blank line where it can, and holds at
+    least half the budget. A line larger than the budget is a part on its own."""
+    sizes = [tokens(f"{number}: {line}\n") for _, number, line in work]
+    if sum(sizes) <= budget:
+        return []
+    parts = []
+    start = 0
+    while start < len(work):
+        end, size = start + 1, sizes[start]
+        while end < len(work) and size + sizes[end] <= budget:
+            size += sizes[end]
+            end += 1
+        if end < len(work):
+            best, rank, held = end, 0, size
+            for cut in range(end, start, -1):
+                if held < budget / 2:
+                    break
+                found = _rank(work, cut)
+                if found > rank:
+                    best, rank = cut, found
+                held -= sizes[cut - 1]
+            end = best
+        parts.append(_ranges(work[start:end]))
+        start = end
+    return parts
+
+
+def _rank(work: list[tuple[str, int, str]], cut: int) -> int:
+    """How good a place it is to start a new part: before a new input, before a heading, after a blank line."""
+    if work[cut][0] != work[cut - 1][0]:
+        return 3
+    if re.match(r"#{1,6}\s", work[cut][2]):
+        return 2
+    return 1 if not work[cut - 1][2].strip() else 0
+
+
+def _ranges(lines: list[tuple[str, int, str]]) -> list[dict]:
+    ranges: list[dict] = []
+    for ref, number, _ in lines:
+        if ranges and ranges[-1]["input"] == ref and ranges[-1]["to"] == number - 1:
+            ranges[-1]["to"] = number
+        else:
+            ranges.append({"input": ref, "from": number, "to": number})
+    return ranges
 
 
 def _earlier_versions(con, rows: list[tuple]) -> dict[str, tuple[str, str]]:
