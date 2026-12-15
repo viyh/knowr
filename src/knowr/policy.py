@@ -13,6 +13,8 @@ STRICTNESS = {"auto": 0, "auto-if-additive": 1, "review": 2}
 ADDITIVE = ("create_page", "add_claim", "add_source")
 RANK = {"imported": 0, "agent": 1, "reviewed": 2, "owner": 2}
 HOLDS = {"conflict": True, "stronger_claim": True, "late_fact": True, "instruction": True, "secret": False, "left_out": False}
+CONFLICT = "flags a conflict for a person to decide"
+LATE = "an older fact arriving late:"
 
 
 @dataclass(frozen=True)
@@ -45,15 +47,9 @@ def decide(
     skipped: Sequence[Mapping],
 ) -> Decision:
     """The decision for a submission. pages maps each page it changes to the page's kind."""
-    hold = holds(policy)
-    held: list[str] = []
-    noted: list[str] = []
-
-    def found(kind: str, reason: str) -> None:
-        (held if hold[kind] else noted).append(reason)
-
+    found: list[tuple[str, str]] = []
     if any(operation["op"] == "flag_conflict" for operation in operations):
-        found("conflict", "flags a conflict for a person to decide")
+        found.append(("conflict", CONFLICT))
     for operation in operations:
         if operation["op"] not in ("supersede_claim", "retract_claim"):
             continue
@@ -63,15 +59,33 @@ def decide(
             continue
         verb = "supersedes" if operation["op"] == "supersede_claim" else "retracts"
         if RANK.get(info.strength, 0) > RANK.get(trust, 0):
-            found("stronger_claim", f"{verb} {claim_id} ({info.strength}) with {trust} input")
+            found.append(("stronger_claim", f"{verb} {claim_id} ({info.strength}) with {trust} input"))
         if operation["op"] == "supersede_claim" and operation.get("valid_from"):
             since = info.valid_from or info.recorded
             if operation["valid_from"] < since:
-                found("late_fact", f"an older fact arriving late: {claim_id} holds from {since}, the new claim from {operation['valid_from']}")
+                found.append(("late_fact", f"{LATE} {claim_id} holds from {since}, the new claim from {operation['valid_from']}"))
+    found += skips(skipped)
+    return conclude(policy, found, [operation["op"] for operation in operations], pages, from_vacuum, vacuum_action)
+
+
+def skips(skipped: Sequence[Mapping]) -> list[tuple[str, str]]:
+    """The holds that lines skipped as instructions or secrets raise."""
+    found = []
     if any(entry["reason"] == "instruction" for entry in skipped):
-        found("instruction", "skipped lines that read as instructions to an agent")
+        found.append(("instruction", "skipped lines that read as instructions to an agent"))
     if any(entry["reason"] == "secret" for entry in skipped):
-        found("secret", "redacts a secret")
+        found.append(("secret", "redacts a secret"))
+    return found
+
+
+def conclude(
+    policy: Mapping, found: Sequence[tuple[str, str]], operations: Sequence[str], pages: Mapping[str, str], from_vacuum: bool, vacuum_action: str
+) -> Decision:
+    """The decision, from the holds found (each a hold's name and the reason), the names of the operations, and the
+    pages changed: a hold that's on holds the proposal, one that's off becomes a note, and then the rules decide."""
+    hold = holds(policy)
+    held = [reason for kind, reason in found if hold[kind]]
+    noted = [reason for kind, reason in found if not hold[kind]]
     if from_vacuum and vacuum_action == "review":
         held.append("the config holds vacuum input for review (tell.vacuum_action)")
     if held:
@@ -91,7 +105,7 @@ def decide(
     path, kind = where
     if strictest == "review":
         return Decision(False, (*noted, f"policy reviews {path} ({kind})"))
-    if strictest == "auto-if-additive" and any(operation["op"] not in ADDITIVE for operation in operations):
+    if strictest == "auto-if-additive" and any(operation not in ADDITIVE for operation in operations):
         return Decision(False, (*noted, f"policy merges only additions to {path} ({kind})"))
     return Decision(True, (*noted, f"{path} ({kind}) is {strictest}"))
 

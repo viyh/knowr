@@ -327,3 +327,67 @@ def _one_line(text: str) -> str:
 
 def problems_text(problems: list[Problem]) -> str:
     return "\n".join(f"operation {p.index}, {p.field}: {p.message}" if p.index is not None else f"{p.field}: {p.message}" for p in problems)
+
+
+CARRIED = (("supersedes ", "stronger_claim"), ("retracts ", "stronger_claim"), (policy.LATE, "late_fact"))
+LEFT_OUT = ("left out ", "cleared ")
+
+
+def recheck(space: Space, dry_run: bool = False) -> list[dict]:
+    """Decides each held proposal again under the space's policy and config as they are now, from what its page
+    commit records: the operations' names, the lines skipped, the pages it changes and their kinds, and the
+    reasons that depended on claims as they stood. One that now passes merges; one still held gets its new
+    reasons. With dry_run, nothing changes."""
+    repo = space.repo
+    results = []
+    with repo.write_lock():
+        for item in review.summary(repo):
+            if item["status"] != "held":
+                continue
+            shown = review.detail(repo, item["proposal"])
+            decision = _redecide(space.policy, space.config, shown)
+            result = {"proposal": item["proposal"], "summary": shown["summary"], "was": item["policy"], "now": decision.trailer(), "status": "held"}
+            if decision.merge:
+                result["status"] = "merged"
+            if dry_run or decision.trailer() == item["policy"]:
+                result["changed"] = decision.trailer() != item["policy"]
+                results.append(result)
+                continue
+            head = _restamp(repo, item["proposal"], shown["head"], decision)
+            if decision.merge:
+                try:
+                    review.merge(space, item["proposal"], head, AUTO_DECISION)
+                except review.ReviewError as error:
+                    failed = Decision(False, (f"the automatic merge failed: {error.message}",))
+                    _restamp(repo, item["proposal"], head, failed)
+                    result.update(status="held", now=failed.trailer())
+            result["changed"] = True
+            log.info("recheck: proposal %s %s (was %s)", item["proposal"], result["now"], item["policy"])
+            results.append(result)
+    return results
+
+
+def _redecide(policy_doc: Mapping, config: Mapping, shown: dict) -> Decision:
+    """The decision for a digested proposal under the given policy and config, from what its page commit records."""
+    stored = shown["message"] or ""
+    counts = next((line.removeprefix("Knowr-Ops: ") for line in stored.splitlines() if line.startswith("Knowr-Ops: ")), "")
+    operations = [part.partition("=")[0] for part in counts.split(", ") if "=" in part]
+    left = [("left_out", reason) for reason in shown["reasons"] if reason.startswith(LEFT_OUT)]
+    found = left + ([("conflict", policy.CONFLICT)] if "flag_conflict" in operations else [])
+    found += [(kind, reason) for reason in shown["reasons"] for prefix, kind in CARRIED if reason.startswith(prefix)]
+    skipped = [{"reason": note.split(" as ", 1)[1].split(":", 1)[0]} for note in shown["notes"] if note.startswith("Skipped ") and " as " in note]
+    found += policy.skips(skipped)
+    pages = {change["page"]: change["kind"] for change in shown["changes"] if change["kind"]}
+    from_vacuum = any(entry["channel"] == "vacuum" for entry in shown["inputs"])
+    return policy.conclude(policy_doc, found, operations, pages, from_vacuum, config["tell"]["vacuum_action"])
+
+
+def _restamp(repo: Repo, proposal_id: str, head: str, decision: Decision) -> str:
+    """Replaces the page commit's Knowr-Policy trailer with the decision, keeping its tree, parent, and date."""
+    message, date = repo.run("log", "-1", "--format=%B%x00%aI", head).rsplit("\0", 1)
+    lines = [f"Knowr-Policy: {decision.trailer()}" if line.startswith("Knowr-Policy: ") else line for line in message.rstrip("\n").splitlines()]
+    tree = repo.run("rev-parse", f"{head}^{{tree}}").strip()
+    parent = repo.run("rev-parse", f"{head}^").strip()
+    commit = repo.run("commit-tree", tree, "-p", parent, input="\n".join(lines) + "\n", env={"GIT_AUTHOR_DATE": date.strip()}).strip()
+    repo.update_ref(proposals.PENDING_PREFIX + proposal_id, commit, head)
+    return commit

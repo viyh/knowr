@@ -266,3 +266,15 @@ def test_lint_reports_findings_through_the_cli(served):
         repo.update_ref("refs/heads/main", removed, new)
         repo.run("reset", "--hard", "-q")
     assert "broken-link" not in served.cli("lint").stdout
+
+
+def test_recheck_reports_what_the_current_policy_would_change(served):
+    proposal = tell(served, STORAGE + "Case recheck.\n")
+    sheet = worksheet(served, proposal)
+    held = served.local("POST", "/v0/s/me/digest", operations(sheet, page="pages/storage-recheck.md", lead="The recheck NAS"))
+    assert held.body["status"] == "held", held.body
+    env = {**served.env, "NO_COLOR": "1"}
+    shown = subprocess.run([KNOWR, "recheck", "--dry-run"], env=env, capture_output=True, text=True)
+    assert shown.returncode == 0, shown.stderr
+    assert " checked under the current policy: 0 would merge, 0 still held with new reasons, " in shown.stdout and shown.stdout.endswith(" unchanged.\n")
+    assert served.local("POST", f"/v0/admin/s/me/proposals/{proposal}/reject", {"reason": "Test done."}).status == 200

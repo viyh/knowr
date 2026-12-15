@@ -51,6 +51,7 @@ The CLI runs inside the container. On the host, the repo's `scripts/knowr` calls
 - `knowr recent [--space S] [--since 7d]`: lists the proposals that merged lately, newest first, with counts and flags ([09-policy-review.md](09-policy-review.md#what-merged-and-undoing-it)).
 - `knowr show <proposal> [--space S] [--input]`: shows one proposal, open or merged, as the review screen does.
 - `knowr revert <proposal> --reason TEXT [--redo] [--space S] [--as NAME]`: undoes a merged proposal in a new commit on main; `--redo` also sends its inputs back to be digested again.
+- `knowr recheck [--space S] [--dry-run]`: decides each held proposal again under the current policy and config, merging what now passes ([09-policy-review.md](09-policy-review.md#review)).
 - `knowr vacuum <preset> | --sources FILE [--space S] [--dry-run | --watch [--interval T] [--settle T]]`: runs in the vacuum's container, reading sources mounted under `/sources` ([11-vacuum.md](11-vacuum.md)). `--sources - --mounts` reads a sources file on standard input and prints what to mount, for `knowr-vacuum`.
 - `knowr hook claude-code [--space S] [--budget N] [--start-budget N] [--min-terms N]`: reads a Claude Code hook's event on standard input and prints context for it, or nothing ([Hooks](#hooks)).
 - `knowr token create|list|revoke|generate`: all but `generate` go through the service.

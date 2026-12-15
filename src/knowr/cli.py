@@ -119,6 +119,10 @@ def build_parser() -> argparse.ArgumentParser:
     revert.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
     revert.add_argument("--as", dest="reviewer", help="the name to record (default: $KNOWR_REVIEWER, or owner)")
 
+    recheck = commands.add_parser("recheck", help="decide each held proposal again under the current policy, merging what now passes")
+    recheck.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    recheck.add_argument("--dry-run", action="store_true", help="show what would change, and change nothing")
+
     lint = commands.add_parser("lint", help="check a space for stale claims, missing sources, duplicates, broken links, and old proposals")
     lint.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
 
@@ -812,6 +816,33 @@ def cmd_revert(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_recheck(args: argparse.Namespace) -> int:
+    result = Client().post("admin", "s", args.space, "recheck", body={"dry_run": args.dry_run})
+    items = result["proposals"]
+    if not items:
+        print(f"No proposals are held in space {args.space}.")
+        return 0
+    look = _Look()
+    changed = [item for item in items if item["changed"]]
+    merged = sum(1 for item in changed if item["status"] == "merged")
+    verb = "would merge" if args.dry_run else "merged"
+    for item in changed:
+        print()
+        print(look.style(f"  {item['proposal']} · {verb if item['status'] == 'merged' else 'still held'}", "bold"))
+        if item["summary"]:
+            print("\n".join(look.wrap(item["summary"], "    ", "    ")))
+        print("\n".join(look.wrap(f"was {item['was']}", "    ", "      ", "dim")))
+        print("\n".join(look.wrap(f"now {item['now']}", "    ", "      ", "green" if item["status"] == "merged" else "yellow")))
+    print()
+    print(
+        f"{_plural(len(items), 'held proposal')} checked under the current policy: {merged} {verb}, "
+        f"{len(changed) - merged} still held with new reasons, {len(items) - len(changed)} unchanged."
+    )
+    if args.dry_run and changed:
+        print("Nothing changed. Run it without --dry-run to apply it.")
+    return 0
+
+
 def cmd_lint(args: argparse.Namespace) -> int:
     found = Client().get("admin", "s", args.space, "lint")["findings"]
     for item in found:
@@ -834,6 +865,7 @@ COMMANDS = {
     "recent": cmd_recent,
     "show": cmd_show,
     "revert": cmd_revert,
+    "recheck": cmd_recheck,
     "model": cmd_model,
     "lint": cmd_lint,
 }

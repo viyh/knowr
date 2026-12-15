@@ -68,6 +68,7 @@ rules:
   - the changes by page: each claim added, replaced (with what it said and why), given new sources, edited, or removed (with why), under its section, with the input lines it cites.
 - Headings are bold, and claims added, replaced, and removed are green, yellow, and red, unless `NO_COLOR` is set.
 - **Actions:** accept (merge), reject (with a reason; the branch moves to `knowr/rejected/<id>`), or skip. A pending proposal's worksheet can be printed, so a session can fill it in.
-- Review, recent, show, and revert aren't offered over MCP or the network API. Only the CLI does them, and review requires an interactive terminal.
+- `knowr recheck [--dry-run]` decides each held proposal again under the policy and config as they are now, after either changes. It works from what the page commit records (the operations' names, the lines skipped, the pages and their kinds, and the reasons that depended on claims as they stood), so nothing is digested again. One that now passes merges as `auto`; one still held gets its new reasons. `--dry-run` only lists what would change.
+- Review, recent, show, revert, and recheck aren't offered over MCP or the network API. Only the CLI does them, and review requires an interactive terminal.
 
 That's friction against an agent approving its own changes by accident, not a security boundary. An agent with a shell on the same machine could still run the CLI or edit git directly. The real boundary is a git host with branch protection and separate identities, which comes with team mode (M5).

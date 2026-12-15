@@ -413,6 +413,15 @@ async def recent_proposals(request: Request) -> JSONResponse:
     return JSONResponse({"space": space.name, "since": start.isoformat(), "proposals": await run_in_threadpool(review.recent, space.repo, start)})
 
 
+async def recheck_proposals(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    body = _fields(await _body(request), {"dry_run": (bool,)})
+    space = service.space(request.path_params["space"], caller, write=True)
+    dry_run = bool(body.get("dry_run"))
+    results = await run_in_threadpool(digest.recheck, space, dry_run)
+    return JSONResponse({"space": space.name, "dry_run": dry_run, "proposals": results}, background=BackgroundTask(service.refresh, space))
+
+
 async def list_tokens(request: Request) -> JSONResponse:
     service, _ = _context(request)
     return JSONResponse({"tokens": await run_in_threadpool(service.tokens.list)})
@@ -658,6 +667,7 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
             Route("/v0/admin/s/{space}/proposals/{proposal}", show_proposal),
             Route("/v0/admin/s/{space}/proposals/{proposal}/{action}", decide_proposal, methods=["POST"]),
             Route("/v0/admin/s/{space}/recent", recent_proposals),
+            Route("/v0/admin/s/{space}/recheck", recheck_proposals, methods=["POST"]),
             Route("/v0/admin/tokens", list_tokens),
             Route("/v0/admin/tokens", create_token, methods=["POST"]),
             Route("/v0/admin/tokens/{name}", revoke_token, methods=["DELETE"]),
