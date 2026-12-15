@@ -27,7 +27,8 @@ def test_default_files_match_the_schema_defaults():
     assert config("version: 0\n") == config(DEFAULT_CONFIG) | {"description": ""}
     policy = parse_yaml(DEFAULT_POLICY, "policy", "policy.yaml")
     assert parse_yaml("version: 0\n", "policy", "policy.yaml")["defaults"] == policy["defaults"]
-    assert policy["rules"][2] == {"kind": ["process", "policy"], "action": "review", "stale_after": "365d"}
+    assert policy["rules"][2] == {"kind": ["process", "policy"], "stale_after": "365d"}
+    assert parse_yaml("version: 0\n", "policy", "policy.yaml")["hold"] == policy["hold"]
     assert parse_yaml(DEFAULT_TOKENS, "tokens", "tokens.yaml") == {"version": 0, "tokens": []}
 
 

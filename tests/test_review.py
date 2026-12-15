@@ -1,11 +1,12 @@
 """Reviewing proposals: accepting replays them onto main, rejecting moves them aside."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
 from knowr import digest, intake, proposals, review
 from knowr.index import Index
+from knowr.pages import parse_page
 from knowr.review import ReviewError
 from knowr.worksheets import Worksheets
 
@@ -260,3 +261,112 @@ def test_detail_lists_each_pages_claims_by_what_happens_to_them(setup):
     assert changes["sourced"]["text"].startswith("forge is the build box") and changes["sourced"]["sources"] == [{"path": raw, "from": 1, "to": 1}]
     assert changes["removed"]["text"] == "pi4 is a spare test box." and changes["removed"]["reason"] == "pi4 was given away."
     assert sorted(changes) == ["added", "removed", "replaced", "sourced"]
+
+
+def merged_changes(space, index, proposal):
+    """Digests the proposal with a replaced, a newly sourced, a removed, and an added claim on a new page, then accepts it."""
+    sheets = Worksheets()
+    sheet = digest.worksheet(index, sheets, proposal)
+    cited = [{"input": "i1", "from": 1, "to": 2}]
+    operations = [
+        {"op": "supersede_claim", "claim": "kp2r8tc", "text": NEW_TEXT, "sources": cited, "reason": "The input says the key exchange changed.", "valid_from": "2026-12-12"},
+        {"op": "add_source", "claim": "kf9a3c7", "sources": [{"input": "i1", "from": 1, "to": 1}]},
+        {"op": "retract_claim", "claim": "kr8n2vd", "sources": cited, "reason": "pi4 was given away."},
+        {"op": "create_page", "page": "pages/keys.md", "kind": "knowledge", "title": "Keys", "sections": ["Exchange"], "keywords": ["kex"]},
+        {"op": "add_claim", "page": "pages/keys.md", "section": "Exchange", "text": "KEX is now mlkem768x25519-sha256.", "sources": cited,
+         "valid_from": None, "valid_until": None},
+    ]  # fmt: skip
+    payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Key exchange changed", "operations": operations, "skipped": []}
+    result = digest.submit(space, index, sheets, sheet.id, payload)
+    review.accept(space, proposal, "Sam Example")
+    return result
+
+
+def claims_on(space, path):
+    return {(claim.id, claim.text, claim.section, claim.footnote) for claim in parse_page((space.root / path).read_text(), path).claims}
+
+
+def test_a_merged_proposal_is_listed_shown_and_reverted(setup):
+    space, index, proposal = setup
+    before = {path: claims_on(space, path) for path in ("pages/ssh.md", "pages/hosts.md")}
+    ssh = (space.root / "pages/ssh.md").read_text()
+    with index.reading() as snapshot:
+        strength = snapshot.con.execute("SELECT strength FROM fact_claim_version WHERE claim_id = 'kp2r8tc' AND recorded_to IS NULL").fetchone()[0]
+    added = merged_changes(space, index, proposal)["added"]
+    [found] = review.recent(space.repo, datetime.now().astimezone() - timedelta(hours=1))
+    assert (found["proposal"], found["decision"], found["summary"]) == (proposal, "accepted by Sam Example", "Key exchange changed")
+    assert found["counts"] == {"supersede_claim": 1, "add_source": 1, "retract_claim": 1, "create_page": 1, "add_claim": 1}
+    assert found["sources"] == ["told via mcp"] and found["notes"] == [] and found["reverted"] is None
+    shown = review.detail(space.repo, proposal)
+    assert (shown["status"], shown["decision"], shown["behind"]) == ("merged", "accepted by Sam Example", 0)
+    assert sorted(page["page"] for page in shown["changes"]) == ["pages/hosts.md", "pages/keys.md", "pages/ssh.md"]
+    assert shown["inputs"][0]["text"] == INPUT
+
+    result = review.revert(space, proposal, "Sam Example", "Wrong box.")
+    assert (result["pages"], result["kept"], result["again"]) == (["pages/hosts.md", "pages/keys.md", "pages/ssh.md"], [], None)
+    assert not (space.root / "pages/keys.md").exists() and (space.root / "pages/ssh.md").read_text() == ssh
+    assert {path: claims_on(space, path) for path in before} == before
+    assert space.repo.run("status", "--porcelain") == ""
+    message = space.repo.run("log", "-1", "--format=%B", "main")
+    assert f"Knowr-Revert: {proposal}\n" in message and "Knowr-Decision: reverted by Sam Example: Wrong box.\n" in message
+    assert review.detail(space.repo, proposal)["status"] == "reverted"
+    assert review.recent(space.repo, datetime.now().astimezone() - timedelta(hours=1))[0]["reverted"]["decision"] == "reverted by Sam Example: Wrong box."
+    with index.reading() as snapshot:
+        rows = dict(snapshot.con.execute("SELECT claim_id, status FROM fact_claim_version WHERE recorded_to IS NULL").fetchall())
+        restored = snapshot.con.execute("SELECT strength FROM fact_claim_version WHERE claim_id = 'kp2r8tc' AND recorded_to IS NULL").fetchone()[0]
+        reason = snapshot.con.execute("SELECT reason FROM fact_claim_version WHERE claim_id = ? AND recorded_to IS NULL", [added[0]]).fetchone()[0]
+    assert (rows["kp2r8tc"], rows["kr8n2vd"], restored) == ("current", "current", strength)
+    assert all(rows[claim_id] == "retracted" for claim_id in added) and reason == f"reverted {proposal}: Wrong box."
+    with pytest.raises(ReviewError, match="already reverted"):
+        review.revert(space, proposal, "Sam Example", "Again.")
+
+
+def test_a_claim_changed_since_it_merged_is_left_as_it_is(setup):
+    space, index, proposal = setup
+    merged_changes(space, index, proposal)
+    direct_edit(space, "pages/keys.md", "KEX is now", "KEX is still")
+    with pytest.raises(ReviewError, match="later proposals changed 1 of its claims"):
+        review.revert(space, proposal, "Sam Example", "Wrong box.", redo=True)
+    result = review.revert(space, proposal, "Sam Example", "Wrong box.")
+    [kept] = result["kept"]
+    assert "on pages/keys.md changed since: KEX is still mlkem768x25519-sha256." in kept
+    assert "KEX is still" in (space.root / "pages/keys.md").read_text()
+    assert "curve25519-sha256 for key exchange" in (space.root / "pages/ssh.md").read_text()
+    assert "Left as it is: " in space.repo.run("log", "-1", "--format=%B", "main")
+
+
+def test_reverting_with_redo_sends_the_input_back_to_be_digested(setup):
+    space, index, proposal = setup
+    merged_changes(space, index, proposal)
+    raw = review.detail(space.repo, proposal)["inputs"][0]["path"]
+    result = review.revert(space, proposal, "Sam Example", "Digest it again.", redo=True)
+    again = result["again"]
+    assert again and again != proposal and not (space.root / raw).exists()
+    [waiting] = review.summary(space.repo)
+    assert (waiting["proposal"], waiting["status"], waiting["inputs"]) == (again, "pending", [raw])
+    assert review.detail(space.repo, again)["inputs"][0]["text"] == INPUT
+
+
+def test_only_the_newest_waiting_version_of_a_file_stays(fixture_space):
+    space = fixture_space("basic")
+
+    def memory(name: str, text: str) -> intake.Item:
+        return intake.Item(text, "text/markdown", None, {"tool": "claude-code", "source": "auto-memory", "path": f"~/.claude/memory/{name}", "previous": None})
+
+    later = NOW.replace(minute=31)
+    batch = intake.tell_batch(space, [memory("a.md", "Alpha one.\n"), memory("b.md", "Beta one.\n")], channel="vacuum", budget=6000, now=NOW)
+    [both] = batch["proposals"]
+    newer_a = intake.tell_batch(space, [memory("a.md", "Alpha two.\n")], channel="vacuum", budget=6000, now=later)["proposals"][0]
+    assert review.close_superseded(space) == [f"dropped 1 input from proposal {both}: newer versions are in {newer_a}"]
+    inputs = {item["proposal"]: item["inputs"] for item in review.summary(space.repo)}
+    assert len(inputs[both]) == 1 and "-b-" in inputs[both][0] and len(inputs[newer_a]) == 1
+    assert review.close_superseded(space) == []
+    newer_b = intake.tell_batch(space, [memory("b.md", "Beta two.\n")], channel="vacuum", budget=6000, now=later)["proposals"][0]
+    assert review.close_superseded(space, frozenset(intake_paths(space, newer_b))) == [f"closed proposal {both}: newer versions of its inputs are in {newer_b}"]
+    assert sorted(item["proposal"] for item in review.summary(space.repo)) == sorted([newer_a, newer_b])
+    closed = space.repo.resolve(proposals.REJECTED_PREFIX + both)
+    assert f"Knowr-Decision: superseded by {newer_b}: newer versions of its inputs arrived" in space.repo.run("log", "-1", "--format=%B", closed)
+
+
+def intake_paths(space, proposal):
+    return proposals.added_inputs(space.repo, space.repo.resolve(proposals.PENDING_PREFIX + proposal))

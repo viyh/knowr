@@ -9,11 +9,13 @@ import contextlib
 import json
 import logging
 import os
+import re
 import signal
 import socket
 import stat
 import threading
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +41,7 @@ log = logging.getLogger("knowr.service")
 
 SOCKET = "/run/knowr/knowr.sock"
 PORT = 8765
+SINCE = re.compile(r"([1-9][0-9]{0,4})([hdw])")
 MAX_BODY = 8 * 1024 * 1024
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "worksheet", "instructions")
@@ -123,14 +126,15 @@ class Service:
     ) -> Answer:
         return answer(self.index(space), query, page=page, map=map, budget=budget, min_terms=min_terms, as_of=as_of)
 
-    def origins(self, space: Space, tool: str) -> dict[str, dict]:
-        """The latest input from each origin path of a tool, by origin path: the one no later input names as previous."""
+    def origins(self, space: Space, tool: str, merged: bool = False) -> dict[str, dict]:
+        """The latest input from each origin path of a tool, by origin path: the one no later input names as previous.
+        With merged, the latest of those on main."""
         with self.index(space).reading() as snapshot:
             rows = snapshot.con.execute(
-                """
+                f"""
                 SELECT r.origin_path, r.sha256, r.path, r.status, r.received_at, r.origin_source, r.origin_project, r.origin_deleted
                 FROM raw_input r LEFT JOIN (SELECT DISTINCT origin_previous FROM raw_input) n ON n.origin_previous = r.path
-                WHERE r.origin_tool = ? AND r.origin_path IS NOT NULL
+                WHERE r.origin_tool = ? AND r.origin_path IS NOT NULL {"AND r.status = 'merged'" if merged else ""}
                 QUALIFY row_number() OVER (
                     PARTITION BY r.origin_path ORDER BY n.origin_previous IS NOT NULL, CAST(r.received_at AS TIMESTAMPTZ) DESC, r.path DESC
                 ) = 1
@@ -147,10 +151,11 @@ class Service:
         }
 
     def batch(self, space: Space, items: list[intake.Item], client: str | None, token: str | None) -> dict:
-        """Stores a batch from the vacuum, pointing each changed file's origin at its previous input."""
+        """Stores a batch from the vacuum, pointing each changed file's origin at its latest version on main, then
+        drops older versions that are still waiting."""
         latest: dict[tuple[str, str], str] = {}
         for tool in sorted({item.origin["tool"] for item in items if item.origin}):
-            for path, row in self.origins(space, tool).items():
+            for path, row in self.origins(space, tool, merged=True).items():
                 latest[(tool, path)] = row["input"]
         items = [
             intake.Item(item.text, item.media_type, item.note, {**item.origin, "previous": latest.get((item.origin["tool"], item.origin["path"]))})
@@ -159,7 +164,13 @@ class Service:
             for item in items
         ]
         budget = space.config["tell"]["worksheet_budget"]
-        return intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, token=token)
+        result = intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, token=token)
+        self.close_superseded(space, frozenset(entry["receipt"]["input"] for entry in result["results"] if entry and entry["status"] == "stored"))
+        return result
+
+    def close_superseded(self, space: Space, newest: frozenset[str] = frozenset()) -> None:
+        for line in review.close_superseded(space, newest):
+            log.info("superseded: space %s: %s", space.name, line)
 
     def worksheet(self, space: Space, proposal: str | None) -> dict:
         sheet = digest.worksheet(self.index(space), self.worksheets, proposal)
@@ -180,12 +191,18 @@ class Service:
             log.exception("refreshing the index for space %s failed", space.name)
 
     def warm(self) -> None:
-        """Brings every space's index up to date, so the first ask doesn't wait for it."""
+        """Drops older versions of inputs that are still waiting, then brings every space's index up to date, so
+        the first ask doesn't wait for it."""
         for name in self.instance.space_names():
             try:
-                self.refresh(self.instance.space(name))
+                space = self.instance.space(name)
             except SpaceError:
                 continue
+            try:
+                self.close_superseded(space)
+            except Exception:
+                log.exception("dropping superseded inputs in space %s failed", space.name)
+            self.refresh(space)
 
     def instructions(self, caller: Caller) -> str:
         """The MCP server instructions, then one summary line for each space the caller can read."""
@@ -363,11 +380,14 @@ async def show_proposal(request: Request) -> JSONResponse:
 async def decide_proposal(request: Request) -> JSONResponse:
     service, caller = _context(request)
     action = request.path_params["action"]
-    body = _fields(await _body(request), {"by": (str,), "reason": (str,), "head": (str,)})
+    body = _fields(await _body(request), {"by": (str,), "reason": (str,), "head": (str,), "redo": (bool,)})
     space = service.space(request.path_params["space"], caller, write=True)
     proposal, head = request.path_params["proposal"], body.get("head")
     by = body.get("by") or "owner"
-    if action == "accept":
+    if action == "revert":
+        result = await run_in_threadpool(review.revert, space, proposal, by, body.get("reason") or "", bool(body.get("redo")))
+        result["status"] = "reverted"
+    elif action == "accept":
         merged = await run_in_threadpool(review.accept, space, proposal, by, head)
         result = {"proposal": proposal, "status": "merged", "commit": merged.commit, "pages": merged.pages}
     elif action == "reject":
@@ -377,8 +397,20 @@ async def decide_proposal(request: Request) -> JSONResponse:
         await run_in_threadpool(review.redo, space, proposal, head)
         result = {"proposal": proposal, "status": "pending"}
     else:
-        raise ApiError(404, "the actions are accept, reject, and redo")
+        raise ApiError(404, "the actions are accept, reject, redo, and revert")
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
+
+
+async def recent_proposals(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    space = service.space(request.path_params["space"], caller)
+    since = request.query_params.get("since") or "7d"
+    match = SINCE.fullmatch(since)
+    if match is None:
+        raise ApiError(400, "since is a number of hours, days, or weeks, such as 12h, 7d, or 2w")
+    hours = int(match[1]) * {"h": 1, "d": 24, "w": 168}[match[2]]
+    start = datetime.now().astimezone() - timedelta(hours=hours)
+    return JSONResponse({"space": space.name, "since": start.isoformat(), "proposals": await run_in_threadpool(review.recent, space.repo, start)})
 
 
 async def list_tokens(request: Request) -> JSONResponse:
@@ -625,6 +657,7 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
             Route("/v0/admin/s/{space}/proposals", list_proposals),
             Route("/v0/admin/s/{space}/proposals/{proposal}", show_proposal),
             Route("/v0/admin/s/{space}/proposals/{proposal}/{action}", decide_proposal, methods=["POST"]),
+            Route("/v0/admin/s/{space}/recent", recent_proposals),
             Route("/v0/admin/tokens", list_tokens),
             Route("/v0/admin/tokens", create_token, methods=["POST"]),
             Route("/v0/admin/tokens/{name}", revoke_token, methods=["DELETE"]),

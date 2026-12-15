@@ -99,14 +99,17 @@ def test_the_review_screen_shows_why_where_from_and_changes_by_page(monkeypatch)
     shown = {
         "proposal": "p1", "status": "held", "behind": 2, "message": "Two inputs", "summary": "Two inputs",
         "inputs": [entry("raw/a.md", long, origin, redacted=True), entry("raw/b.md", "one\n")],
-        "reasons": ["redacts a secret", "policy reviews pages/x.md (process)"], "notes": ["Skipped raw/a.md#L3-3 as secret"],
+        "reasons": ["vacuum input waits for review", "policy reviews pages/x.md (process)"],
+        "notes": ["Skipped raw/a.md#L3-3 as secret", "Skipped raw/a.md#L1-2 as not_durable: Heading.", "Skipped raw/b.md#L1-1 as not_durable: Blank.", "Left out add_claim pages/x.md"],
         "changes": [{"page": "pages/x.md", "status": "changed", "kind": "process", "title": "X", "keywords": [], "notes": [], "claims": claims}],
     }  # fmt: skip
     monkeypatch.setenv("NO_COLOR", "1")
     out = cli._render(shown, 2, 5, cli._Look())
-    assert "PROPOSAL 2 of 5 · p1 · held" in out and "    • redacts a secret" in out and "Main has 2 newer commits" in out
+    assert "PROPOSAL 2 of 5 · p1 · held" in out and "    • the config holds vacuum input for review (tell.vacuum_action)" in out and "Main has 2 newer commits" in out
     assert "    Input 1: ~/.claude/CLAUDE.md (claude-code, vacuum)" in out and "secret lines hidden" in out and "newer version of raw/old.md" in out
-    assert "    1 changed page, 1 replaced, 1 removed.\n" in out and "    • Skipped raw/a.md#L3-3 as secret" in out
+    assert "    1 changed page, 1 replaced, 1 removed.\n" in out and "    • Skipped input 1 line 3 as a secret\n" in out
+    assert "    • Skipped as not durable: lines 1:1-2, 2:1\n" in out and "    • Left out add_claim pages/x.md\n" in out
+    assert "Main has 1 newer commit;" in cli._render({**shown, "behind": 1}, 2, 5, cli._Look())
     assert "  INPUT 1 (claims cite these line numbers)" in out and "  15  line 15" in out and "line 16" not in out
     assert "  … 5 more lines: type i to see them all" in out and "  INPUT 2 (claims" in out and "  1  one" in out
     assert "  pages/x.md  (changed)\n    Steps\n      ~ New. [1:2-3, 2:1] (from 2026-12-12)\n        was: Old.\n        why: Changed.\n      - Gone.\n" in out

@@ -162,9 +162,9 @@ def test_digest_hands_out_a_worksheet_and_takes_operations(socket_path):
     problems = json.loads(text(wrong))
     assert problems["status"] == "invalid" and "not in the cited lines: 14 (not in any input)." in problems["problems"][0]["message"]
     result = json.loads(text(right))
-    assert (result["status"], result["proposal"]) == ("held", proposal)
+    assert (result["status"], result["proposal"]) == ("merged", proposal)
     assert misuse.is_error and "give the worksheet" in text(misuse)
     repo = socket_path.parent.parent / "data" / "spaces" / "me"
-    trailers = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%(trailers:key=Knowr-Agent,valueonly)", f"knowr/p/{proposal}"],
+    trailers = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%(trailers:key=Knowr-Agent,valueonly)", "main"],
                               capture_output=True, text=True, check=True).stdout  # fmt: skip
     assert trailers.strip()

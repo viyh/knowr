@@ -1,7 +1,8 @@
 """Policy: whether a digested proposal merges on its own, and if not, why it waits for a person.
 
 For each page a proposal touches, the last matching rule with an action wins; across pages, the
-strictest action wins. Some changes are always held, whatever the rules say.
+strictest action wins. The policy's hold section names changes that wait for a person whatever the
+rules say; the others merge with a note.
 """
 
 from collections.abc import Mapping, Sequence
@@ -11,6 +12,7 @@ from pathlib import PurePosixPath
 STRICTNESS = {"auto": 0, "auto-if-additive": 1, "review": 2}
 ADDITIVE = ("create_page", "add_claim", "add_source")
 RANK = {"imported": 0, "agent": 1, "reviewed": 2, "owner": 2}
+HOLDS = {"conflict": True, "stronger_claim": True, "late_fact": True, "instruction": True, "secret": False, "left_out": False}
 
 
 @dataclass(frozen=True)
@@ -43,9 +45,15 @@ def decide(
     skipped: Sequence[Mapping],
 ) -> Decision:
     """The decision for a submission. pages maps each page it changes to the page's kind."""
-    held = []
+    hold = holds(policy)
+    held: list[str] = []
+    noted: list[str] = []
+
+    def found(kind: str, reason: str) -> None:
+        (held if hold[kind] else noted).append(reason)
+
     if any(operation["op"] == "flag_conflict" for operation in operations):
-        held.append("flags a conflict for a person to decide")
+        found("conflict", "flags a conflict for a person to decide")
     for operation in operations:
         if operation["op"] not in ("supersede_claim", "retract_claim"):
             continue
@@ -55,19 +63,21 @@ def decide(
             continue
         verb = "supersedes" if operation["op"] == "supersede_claim" else "retracts"
         if RANK.get(info.strength, 0) > RANK.get(trust, 0):
-            held.append(f"{verb} {claim_id} ({info.strength}) with {trust} input")
+            found("stronger_claim", f"{verb} {claim_id} ({info.strength}) with {trust} input")
         if operation["op"] == "supersede_claim" and operation.get("valid_from"):
             since = info.valid_from or info.recorded
             if operation["valid_from"] < since:
-                held.append(f"an older fact arriving late: {claim_id} holds from {since}, the new claim from {operation['valid_from']}")
+                found("late_fact", f"an older fact arriving late: {claim_id} holds from {since}, the new claim from {operation['valid_from']}")
+    if any(entry["reason"] == "instruction" for entry in skipped):
+        found("instruction", "skipped lines that read as instructions to an agent")
     if any(entry["reason"] == "secret" for entry in skipped):
-        held.append("redacts a secret")
+        found("secret", "redacts a secret")
     if from_vacuum and vacuum_action == "review":
-        held.append("vacuum input waits for review")
+        held.append("the config holds vacuum input for review (tell.vacuum_action)")
     if held:
-        return Decision(False, tuple(held))
+        return Decision(False, (*held, *noted))
     if not pages:
-        return Decision(True, ("changes no pages",))
+        return Decision(True, (*noted, "changes no pages"))
 
     defaults = policy.get("defaults") or {}
     strictest, where = "auto", None
@@ -80,10 +90,15 @@ def decide(
             strictest, where = action, (path, kind)
     path, kind = where
     if strictest == "review":
-        return Decision(False, (f"policy reviews {path} ({kind})",))
+        return Decision(False, (*noted, f"policy reviews {path} ({kind})"))
     if strictest == "auto-if-additive" and any(operation["op"] not in ADDITIVE for operation in operations):
-        return Decision(False, (f"policy merges only additions to {path} ({kind})",))
-    return Decision(True, (f"{path} ({kind}) is {strictest}",))
+        return Decision(False, (*noted, f"policy merges only additions to {path} ({kind})"))
+    return Decision(True, (*noted, f"{path} ({kind}) is {strictest}"))
+
+
+def holds(policy: Mapping) -> dict[str, bool]:
+    """Which changes wait for a person whatever the rules say: the policy's hold section over the defaults."""
+    return {**HOLDS, **(policy.get("hold") or {})}
 
 
 def _matches(rule: Mapping, path: str, kind: str) -> bool:

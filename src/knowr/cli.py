@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import textwrap
@@ -101,6 +102,22 @@ def build_parser() -> argparse.ArgumentParser:
     review = commands.add_parser("review", help="accept or reject pending and held proposals, in an interactive terminal")
     review.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
     review.add_argument("--as", dest="reviewer", help="the name to record as the reviewer (default: $KNOWR_REVIEWER, or owner)")
+
+    recent = commands.add_parser("recent", help="list the proposals that merged lately, newest first")
+    recent.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    recent.add_argument("--since", default="7d", help="how far back, in hours, days, or weeks, such as 12h, 7d, or 2w (default: 7d)")
+
+    show = commands.add_parser("show", help="show one proposal, open or merged, as the review screen does")
+    show.add_argument("proposal", help="the proposal's ID, such as p7c2m9q4h")
+    show.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    show.add_argument("--input", action="store_true", help="show every line of its inputs")
+
+    revert = commands.add_parser("revert", help="undo a merged proposal in a new commit on main")
+    revert.add_argument("proposal", help="the proposal's ID, such as p7c2m9q4h")
+    revert.add_argument("--reason", required=True, help="why, recorded in the commit")
+    revert.add_argument("--redo", action="store_true", help="also send its inputs back to be digested again")
+    revert.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    revert.add_argument("--as", dest="reviewer", help="the name to record (default: $KNOWR_REVIEWER, or owner)")
 
     lint = commands.add_parser("lint", help="check a space for stale claims, missing sources, duplicates, broken links, and old proposals")
     lint.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
@@ -538,6 +555,9 @@ def _decide(client: Client, space: str, shown: dict, reviewer: str, look: _Look)
 INPUT_LINES = 15
 STYLES = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33"}
 MARKERS = {"added": ("+", "green"), "replaced": ("~", "yellow"), "edited": ("~", "yellow"), "sourced": ("+", "dim"), "removed": ("-", "red")}
+OLD_REASONS = {"vacuum input waits for review": "the config holds vacuum input for review (tell.vacuum_action)"}
+SKIPPED = re.compile(r"Skipped (?P<path>\S+?)(?:#L(?P<from>\d+)-(?P<to>\d+))? as (?P<reason>\w+)(?:: (?P<note>.*))?")
+SKIP_REASONS = {"not_durable": "not durable", "secret": "a secret", "instruction": "an instruction to an agent", "out_of_scope": "out of scope"}
 
 
 class _Look:
@@ -561,19 +581,25 @@ class _Look:
         return [self.style(line, *names) for line in lines]
 
 
-def _render(shown: dict, number: int, total: int, look: _Look) -> str:
-    """One proposal on the review screen: why it's held, its sources and inputs, then its changes by page."""
+def _render(shown: dict, number: int | None, total: int | None, look: _Look, full: bool = False, more: str = "type i to see them all") -> str:
+    """One proposal on the review screen: why it's held, or how it merged, its sources and inputs, then its
+    changes by page."""
     rule = look.style("═" * look.width, "bold")
-    lines = [rule, look.style(f"  PROPOSAL {number} of {total} · {shown['proposal']} · {shown['status']}", "bold"), rule]
+    place = f"{number} of {total} · " if number else ""
+    lines = [rule, look.style(f"  PROPOSAL {place}{shown['proposal']} · {shown['status']}", "bold"), rule]
     if shown["summary"]:
         lines += ["", *look.wrap(shown["summary"], "  ", "  ")]
-    if shown["status"] == "held":
-        lines += ["", look.style("  WHY IT'S HELD", "bold")]
-        lines += [line for reason in shown["reasons"] for line in look.wrap(reason, "    • ", "      ")]
+    merged = shown["status"] in ("merged", "reverted")
+    if merged:
+        lines += _decision(shown, look)
+    elif shown["status"] == "held":
+        lines += ["", look.style("  WHY IT'S HELD", "bold"), *look.wrap("Held means it waits for your decision. It isn't an error unless a reason below says something failed.", "    ", "    ", "dim")]
+        lines += [line for reason in shown["reasons"] for line in look.wrap(_plain(reason), "    • ", "      ")]
     elif shown["message"] is None:
         lines += ["", look.style("  NOT DIGESTED YET", "bold"), "    Accepting stores the input without changing any page."]
     if shown["behind"]:
-        lines += ["", *look.wrap(f"Main has {shown['behind']} newer commits; accepting replays this proposal onto them.", "  ", "  ", "yellow")]
+        moved = f"Main has {_plural(shown['behind'], 'newer commit')}; accepting replays this proposal onto them."
+        lines += ["", *look.wrap(moved, "  ", "  ", "yellow")]
     lines += ["", look.style("  SOURCE", "bold")]
     many = len(shown["inputs"]) > 1
     for index, entry in enumerate(shown["inputs"], start=1):
@@ -589,21 +615,71 @@ def _render(shown: dict, number: int, total: int, look: _Look) -> str:
             lines += look.wrap(f"newer version of {entry['previous']}", "      ", "      ", "dim")
         if entry["note"]:
             lines += look.wrap(f"Note: {entry['note']}", "      ", "      ")
+    paths = {entry["path"]: index for index, entry in enumerate(shown["inputs"], start=1)}
     if shown["changes"]:
-        lines += ["", look.style("  WOULD CHANGE", "bold"), *look.wrap(_tally(shown["changes"]), "    ", "    ")]
+        lines += ["", look.style("  CHANGED" if merged else "  WOULD CHANGE", "bold"), *look.wrap(_tally(shown["changes"]), "    ", "    ")]
     if shown["notes"]:
         lines += ["", look.style("  NOTES FROM THE DIGEST", "bold")]
-        lines += [line for note in shown["notes"] for line in look.wrap(note.strip(), "    • ", "      ")]
-    lines += _inputs(shown, look, full=False)
+        lines += [line for note in _notes(shown["notes"], paths, many) for line in look.wrap(note, "    • ", "      ")]
+    lines += _inputs(shown, look, full, more)
     if shown["changes"]:
         lines += look.heading("CHANGES BY PAGE")
-        paths = {entry["path"]: index for index, entry in enumerate(shown["inputs"], start=1)}
         for page in shown["changes"]:
             lines += _page(page, paths, many, look)
     return "\n".join(lines) + "\n"
 
 
-def _inputs(shown: dict, look: _Look, full: bool) -> list[str]:
+def _plain(reason: str) -> str:
+    """A policy reason as the review screen shows it, for reasons recorded in older wording."""
+    return OLD_REASONS.get(reason, reason)
+
+
+def _decision(shown: dict, look: _Look) -> list[str]:
+    """How a merged proposal merged, the notes policy made, and the revert that undid it, if one did."""
+    decision = shown["decision"] or ""
+    when = shown["merged_at"][:16].replace("T", " ")
+    how = f"Merged on its own at {when}." if decision == "auto" else f"Merged at {when}: {decision}."
+    lines = ["", look.style("  HOW IT MERGED", "bold"), *look.wrap(how, "    ", "    ")]
+    notes = shown["reasons"][:-1] if decision == "auto" else []
+    lines += [line for note in notes for line in look.wrap(_plain(note), "    • ", "      ")]
+    if shown["reverted"]:
+        undone = f"Then {shown['reverted']['decision'].rstrip('.')} ({shown['reverted']['when'][:16].replace('T', ' ')})."
+        lines += look.wrap(undone, "    ", "    ", "yellow")
+    else:
+        lines += look.wrap(f"To undo it: knowr revert {shown['proposal']} --reason TEXT", "    ", "    ", "dim")
+    return lines
+
+
+def _notes(notes: list[str], paths: dict[str, int], many: bool) -> list[str]:
+    """The digest's notes, with skipped lines named by input line numbers. Lines skipped as not durable, such as
+    headings and blank lines, share one note."""
+    found: list[str] = []
+    durable: list[str] = []
+    for note in notes:
+        note = note.strip()
+        match = SKIPPED.fullmatch(note)
+        if match is None:
+            found.append(note)
+            continue
+        index = paths.get(match["path"])
+        span = None if match["from"] is None else match["from"] if match["from"] == match["to"] else f"{match['from']}-{match['to']}"
+        if index is None:
+            where = match["path"] + (f" lines {span}" if span else "")
+        elif span is None:
+            where = f"input {index}" if many else "the whole input"
+        else:
+            where = (f"input {index} " if many else "") + ("line " if "-" not in span else "lines ") + span
+        if match["reason"] == "not_durable" and span is not None:
+            durable.append(f"{index}:{span}" if many and index else span)
+            continue
+        reason = SKIP_REASONS.get(match["reason"], match["reason"].replace("_", " "))
+        found.append(f"Skipped {where} as {reason}" + (f": {match['note']}" if match["note"] else ""))
+    if durable:
+        found.insert(0, "Skipped as not durable: lines " + ", ".join(durable))
+    return found
+
+
+def _inputs(shown: dict, look: _Look, full: bool, more: str = "") -> list[str]:
     """Each input's lines, numbered as claims cite them; past INPUT_LINES only when full."""
     lines = []
     many = len(shown["inputs"]) > 1
@@ -618,7 +694,7 @@ def _inputs(shown: dict, look: _Look, full: bool) -> list[str]:
             wrapped = textwrap.wrap(line, look.width, initial_indent=f"  {number:>{width}}  ", subsequent_indent=" " * (width + 4), break_on_hyphens=False)
             lines += wrapped or [f"  {number:>{width}}"]
         if len(text) > len(shown_lines):
-            lines.append(look.style(f"  … {len(text) - len(shown_lines)} more lines: type i to see them all", "dim"))
+            lines.append(look.style(f"  … {len(text) - len(shown_lines)} more lines: {more}", "dim"))
     return lines
 
 
@@ -679,6 +755,63 @@ def _cite(sources: list[dict], paths: dict[str, int], many: bool) -> str:
     return " [" + ", ".join(items) + "]" if items else ""
 
 
+def cmd_recent(args: argparse.Namespace) -> int:
+    items = Client().get("admin", "s", args.space, "recent", query={"since": args.since})["proposals"]
+    if not items:
+        print(f"Nothing merged in space {args.space} in the last {args.since}.")
+        return 0
+    look = _Look()
+    print(look.style(f"Merged in space {args.space} in the last {args.since}, newest first", "bold"))
+    for item in items:
+        when = item["when"][:16].replace("T", " ")
+        how = "" if item["decision"] == "auto" else f" ({item['decision']})"
+        print()
+        print(look.style(f"  {item['proposal']} · {when}{how}", "bold"))
+        for source in item["sources"]:
+            print("\n".join(look.wrap(source, "    ", "      ")))
+        counts = item["counts"]
+        print("\n".join(look.wrap(_counts(counts), "    ", "    ", "dim")))
+        flags = [_plain(note) for note in item["notes"]]
+        flags += [f"replaces {_plural(counts['supersede_claim'], 'claim')}"] if counts.get("supersede_claim") else []
+        flags += [f"removes {_plural(counts['retract_claim'], 'claim')}"] if counts.get("retract_claim") else []
+        for flag in flags:
+            print("\n".join(look.wrap(flag, "    ! ", "      ", "yellow")))
+        if item["reverted"]:
+            print("\n".join(look.wrap(f"Then {item['reverted']['decision'].rstrip('.')}.", "    ", "    ", "yellow")))
+    print()
+    print(f"{_plural(len(items), 'proposal')}. To see one: knowr show ID. To undo one: knowr revert ID --reason TEXT.")
+    return 0
+
+
+def _counts(counts: dict[str, int]) -> str:
+    """What a merged proposal changed, from its operation counts."""
+    parts = [_plural(counts[op], noun) for op, noun in (("create_page", "new page"),) if counts.get(op)]
+    parts += [f"{_plural(counts['add_claim'], 'claim')} added"] if counts.get("add_claim") else []
+    parts += [f"{counts[op]} {label}" for op, label in (("supersede_claim", "replaced"), ("retract_claim", "removed"), ("add_source", "given new sources")) if counts.get(op)]
+    return ", ".join(parts) + "." if parts else "No page changes."
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    shown = Client().get("admin", "s", args.space, "proposals", args.proposal)
+    look = _Look()
+    print(_render(shown, None, None, look, full=args.input, more="add --input to see them all"), end="")
+    return 0
+
+
+def cmd_revert(args: argparse.Namespace) -> int:
+    name = args.reviewer or os.environ.get("KNOWR_REVIEWER") or "owner"
+    body = {"by": name, "reason": args.reason, "redo": args.redo}
+    result = Client().post("admin", "s", args.space, "proposals", args.proposal, "revert", body=body)
+    print(f"Reverted {args.proposal}: main is now {result['commit'][:12]}.")
+    if result["pages"]:
+        print("Pages changed: " + ", ".join(result["pages"]) + ".")
+    for line in result["kept"]:
+        print(f"Left as it is: {line}")
+    if result["again"]:
+        print(f"Its inputs wait to be digested again as proposal {result['again']}.")
+    return 0
+
+
 def cmd_lint(args: argparse.Namespace) -> int:
     found = Client().get("admin", "s", args.space, "lint")["findings"]
     for item in found:
@@ -698,6 +831,9 @@ COMMANDS = {
     "schema": cmd_schema,
     "digest": cmd_digest,
     "review": cmd_review,
+    "recent": cmd_recent,
+    "show": cmd_show,
+    "revert": cmd_revert,
     "model": cmd_model,
     "lint": cmd_lint,
 }

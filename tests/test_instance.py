@@ -20,8 +20,8 @@ def test_first_start_creates_the_space_and_the_token_file(tmp_path):
     assert instance.init() == ["space me", "tokens.yaml"]
     space = instance.space("me")
     assert space.config["description"].startswith("Personal knowledge")
-    assert space.config["tell"]["vacuum_action"] == "review"
-    assert space.policy["rules"][0] == {"kind": "status", "action": "auto", "stale_after": "30d"}
+    assert space.config["tell"]["vacuum_action"] == "policy"
+    assert space.policy["rules"][0] == {"kind": "status", "stale_after": "30d"}
     assert instance.tokens() == {"version": 0, "tokens": []}
     assert stat.S_IMODE(instance.tokens_file.stat().st_mode) == 0o600
     assert instance.space_names() == ["me"]

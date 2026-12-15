@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 
-from knowr import proposals
+from knowr import edits, proposals
 from knowr.git import GitError, Repo
 from knowr.instance import Space, is_page_path
 from knowr.pages import parse_page
@@ -51,11 +51,18 @@ def summary(repo: Repo) -> list[dict]:
 
 def detail(repo: Repo, proposal_id: str) -> dict:
     """What a reviewer needs: the inputs as stored (redactions shown), the page commit's message, and the
-    diff of the pages."""
-    head = _head(repo, proposal_id)
-    base = repo.run("merge-base", proposals.MAIN, head).strip()
+    diff of the pages. A proposal that has merged is shown as it merged, with its decision."""
+    if not proposals.PROPOSAL_ID.fullmatch(proposal_id) or repo.resolve(proposals.PENDING_PREFIX + proposal_id):
+        head = _head(repo, proposal_id)
+        base = repo.run("merge-base", proposals.MAIN, head).strip()
+        added = proposals.added_inputs(repo, head)
+        merged = None
+    else:
+        merged = _merged(repo, proposal_id)
+        head, base = merged["last"], merged["base"]
+        added = [path for path in repo.run("diff", "--name-only", "--diff-filter=A", base, head, "--", "raw/").splitlines() if not path.endswith(".json")]
     inputs = []
-    for path in proposals.added_inputs(repo, head):
+    for path in added:
         envelope = json.loads(repo.show(head, envelope_path(path)))
         inputs.append({
             "path": path,
@@ -83,12 +90,19 @@ def detail(repo: Repo, proposal_id: str) -> dict:
         changes = page_changes(repo, f"{digested}^", digested, retracted)
     for entry in inputs:
         entry["previous"] = (entry["origin"] or {}).get("previous")
+    if merged is not None:
+        status = "reverted" if merged["reverted"] else "merged"
+    else:
+        status = "held" if digested and _trailer(repo, head, "Knowr-Policy").startswith("held") else "pending"
     return {
         "proposal": proposal_id,
-        "status": "held" if digested and _trailer(repo, head, "Knowr-Policy").startswith("held") else "pending",
+        "status": status,
         "head": head,
         "base": base,
-        "behind": int(repo.run("rev-list", "--count", f"{base}..{proposals.MAIN}").strip()),
+        "behind": 0 if merged else int(repo.run("rev-list", "--count", f"{base}..{proposals.MAIN}").strip()),
+        "decision": merged["decision"] if merged else None,
+        "merged_at": merged["when"] if merged else None,
+        "reverted": merged["reverted"] if merged else None,
         "inputs": inputs,
         "message": message,
         "summary": message.split("\n\n")[0] if message else None,
@@ -216,6 +230,245 @@ def redo(space: Space, proposal_id: str, head: str | None = None) -> str:
         previous = repo.run("rev-parse", f"{digested}^").strip()
         repo.update_ref(proposals.PENDING_PREFIX + proposal_id, previous, current)
     return previous
+
+
+def merged_proposals(repo: Repo) -> list[dict]:
+    """Every proposal that merged into main, oldest first: where it starts and ends there, when it merged, its
+    decision, summary, operation counts, and policy, and the revert that undid it, if one did."""
+    keys = ("Knowr-Proposal", "Knowr-Decision", "Knowr-Ops", "Knowr-Policy", "Knowr-Revert")
+    fields = "%x1e%H%x1f%cI%x1f%s" + "".join(f"%x1f%(trailers:key={key},valueonly,separator=%x1d)" for key in keys)
+    found: list[dict] = []
+    by_id: dict[str, dict] = {}
+    current, base, previous = None, None, None
+    for record in repo.run("log", "--first-parent", "--reverse", f"--format={fields}", proposals.MAIN).split("\x1e")[1:]:
+        commit, when, subject, proposal_id, decision, ops, policy, reverted = (part.strip() for part in record.split("\x1f"))
+        if reverted:
+            if reverted in by_id:
+                by_id[reverted]["reverted"] = {"commit": commit, "when": when, "decision": decision}
+        else:
+            if proposal_id and current is None:
+                current, base = proposal_id, previous
+            if decision and current is not None:
+                entry = {
+                    "proposal": current, "base": base, "last": commit, "when": when, "decision": decision,
+                    "summary": subject if ops else None, "ops": ops, "policy": policy, "reverted": None,
+                }  # fmt: skip
+                found.append(entry)
+                by_id[current] = entry
+                current = None
+        previous = commit
+    return found
+
+
+def _merged(repo: Repo, proposal_id: str) -> dict:
+    if not proposals.PROPOSAL_ID.fullmatch(proposal_id):
+        raise ReviewError(400, f"{proposal_id!r} isn't a proposal ID such as p7c2m9q4h")
+    for entry in merged_proposals(repo):
+        if entry["proposal"] == proposal_id:
+            return entry
+    raise ReviewError(404, f"proposal {proposal_id} isn't open and didn't merge")
+
+
+def recent(repo: Repo, since: datetime) -> list[dict]:
+    """Proposals that merged since a time, newest first: when, the files their inputs came from, counts of what
+    they changed, their decision, and the notes policy made when it merged them on its own."""
+    entries = [entry for entry in merged_proposals(repo) if datetime.fromisoformat(entry["when"]) >= since]
+    added = {
+        entry["proposal"]: [
+            path for path in repo.run("diff", "--name-only", "--diff-filter=A", entry["base"], entry["last"], "--", "raw/").splitlines()
+            if not path.endswith(".json")
+        ]
+        for entry in entries
+    }  # fmt: skip
+    blobs = repo.read_blobs(f"{entry['last']}:{envelope_path(path)}" for entry in entries for path in added[entry["proposal"]])
+    found = []
+    for entry in reversed(entries):
+        origins = []
+        for path in added[entry["proposal"]]:
+            envelope = json.loads(blobs[f"{entry['last']}:{envelope_path(path)}"])
+            origin = envelope.get("origin") or {}
+            origins.append(origin.get("path") or f"told via {envelope['channel']}")
+        counts = {}
+        for part in entry["ops"].split(", "):
+            op, _, count = part.partition("=")
+            if count.isdigit():
+                counts[op] = int(count)
+        reasons = [reason for reason in entry["policy"].partition("(")[2].removesuffix(")").split("; ") if reason]
+        found.append({
+            "proposal": entry["proposal"],
+            "when": entry["when"],
+            "summary": entry["summary"],
+            "sources": origins,
+            "counts": counts,
+            "decision": entry["decision"],
+            "notes": reasons[:-1] if entry["decision"] == "auto" else [],
+            "reverted": entry["reverted"],
+        })  # fmt: skip
+    return found
+
+
+def revert(space: Space, proposal_id: str, name: str, reason: str, redo: bool = False) -> dict:
+    """Undoes a merged proposal in a new commit on main. Claims it added go, claims it replaced, edited, or removed
+    come back, and a page it created goes once it has no claims left; a claim changed since is left as it is and
+    named. With redo, its inputs move from main to a new proposal, to be digested again."""
+    reason = _one_line(reason)
+    if not reason:
+        raise ReviewError(400, "give a reason for reverting")
+    if len(reason) > REASON_LIMIT:
+        raise ReviewError(400, f"the reason is {len(reason)} characters; the most is {REASON_LIMIT}")
+    repo = space.repo
+    with repo.write_lock():
+        merged = _merged(repo, proposal_id)
+        if merged["reverted"]:
+            raise ReviewError(409, f"proposal {proposal_id} was already reverted")
+        main = repo.resolve(proposals.MAIN)
+        assert main is not None
+        last = merged["last"]
+        files: dict[str, bytes | None] = {}
+        retracts: dict[str, str] = {}
+        kept: list[str] = []
+        why = f"reverted {proposal_id}: {reason}"
+        if _trailer(repo, last, "Knowr-Ops"):
+            changed = [path for path in repo.run("diff", "--name-only", "--no-renames", f"{last}^", last).splitlines() if is_page_path(path)]
+            for path in changed:
+                text, gone, left = _undo_page(repo, path, f"{last}^", last, main, why)
+                retracts.update(gone)
+                kept += left
+                if text is not False:
+                    files[path] = text
+        inputs = [path for path in repo.run("diff", "--name-only", "--diff-filter=A", merged["base"], last, "--", "raw/").splitlines()]
+        if redo and kept:
+            raise ReviewError(409, f"proposal {proposal_id} can't go back to be digested: later proposals changed {len(kept)} of its claims; revert it without redo")
+        if redo:
+            for path in inputs:
+                files[path] = None
+        if not files:
+            raise ReviewError(409, f"proposal {proposal_id} has nothing left to undo: " + "; ".join(kept))
+        body = "\n".join(f"Left as it is: {line}" for line in kept)
+        trailers = [f"Knowr-Revert: {proposal_id}"]
+        trailers += [f"Knowr-Retract: {claim_id}: {_one_line(text)}" for claim_id, text in retracts.items()]
+        trailers.append(f"Knowr-Decision: reverted by {_one_line(name)}: {reason}")
+        message = f"knowr: revert {proposal_id}\n\n" + (body + "\n\n" if body else "") + "\n".join(trailers) + "\n"
+        when = datetime.now().astimezone().replace(microsecond=0).isoformat()
+        commit = repo.make_commit(main, {path: (data.encode("utf-8") if isinstance(data, str) else data) for path, data in files.items()}, message, when)
+        _fast_forward(space, commit)
+        again = None
+        if redo:
+            again = proposals.new_id(repo)
+            saved = {path: repo.show(last, path) for path in inputs}
+            note = f"knowr: add {_plural(len([path for path in inputs if not path.endswith('.json')]), 'input')} again\n\nKnowr-Proposal: {again}\n"
+            repo.commit_files(proposals.PENDING_PREFIX.removeprefix("refs/heads/") + again, commit, saved, note, when)
+    return {"proposal": proposal_id, "commit": commit, "pages": sorted(path for path in files if is_page_path(path)), "kept": kept, "again": again}
+
+
+def _undo_page(repo: Repo, path: str, before: str, after: str, main: str, why: str) -> tuple[str | None | bool, dict[str, str], list[str]]:
+    """One page's part of a revert: its new text (None to delete it, False to leave it), the claims that go, and
+    a line for each claim left as it is."""
+    old = _page_at(repo, before, path) if repo.tree(before, [path]) else None
+    new = _page_at(repo, after, path) if repo.tree(after, [path]) else None
+    if not repo.tree(main, [path]):
+        return False, {}, [f"{path} is gone from main"]
+    text = repo.show(main, path).decode("utf-8")
+    now = parse_page(text, path)
+    old_claims = {claim.id: claim for claim in old.claims} if old else {}
+    new_claims = {claim.id: claim for claim in new.claims} if new else {}
+    now_claims = {claim.id: claim for claim in now.claims}
+    gone: dict[str, str] = {}
+    kept: list[str] = []
+    replaced: set[str] = set()
+    for claim_id, claim in new_claims.items():
+        old_claim = old_claims.get(claim_id)
+        if old_claim is not None and _lines(old, old_claim) == _lines(new, claim):
+            continue
+        supersedes = [other for other in (claim.footnote.supersedes if claim.footnote else ()) if other in old_claims and other not in new_claims]
+        replaced.update(supersedes)
+        current = now_claims.get(claim_id)
+        if current is None:
+            kept.append(f"{claim_id} isn't on {path} any more")
+            continue
+        if _lines(now, current) != _lines(new, claim):
+            kept.append(f"{claim_id} on {path} changed since: {_one_line(current.text)}")
+            continue
+        if old_claim is not None:
+            text = edits.put_back(text, path, claim_id, *_lines(old, old_claim))
+        elif supersedes:
+            text = edits.put_back(text, path, claim_id, *_lines(old, old_claims[supersedes[0]]))
+            gone[claim_id] = why
+        else:
+            text = edits.retract_claim(text, path, claim_id)
+            gone[claim_id] = why
+        now = parse_page(text, path)
+        now_claims = {claim.id: claim for claim in now.claims}
+    for claim_id, claim in old_claims.items():
+        if claim_id in new_claims or claim_id in replaced:
+            continue
+        if claim_id in now_claims:
+            kept.append(f"{claim_id} is back on {path} already")
+            continue
+        sources = claim.footnote.sources if claim.footnote else ()
+        text = edits.add_claim(text, path, " > ".join(claim.section), claim_id, claim.text, sources)
+        text = edits.put_back(text, path, claim_id, *_lines(old, claim))
+    if old is None and not parse_page(text, path).claims:
+        return None, gone, kept
+    return text, gone, kept
+
+
+def _lines(page, claim) -> tuple[str, str | None]:
+    """A claim's list item and footnote definition, as they appear on its page."""
+    number = page.footnote_lines.get(claim.id)
+    return page.lines[claim.line - 1], (page.lines[number - 1] if number else None)
+
+
+def close_superseded(space: Space, newest: frozenset[str] = frozenset()) -> list[str]:
+    """Among open inputs from the same origin, only the newest waits to be digested. An older one is dropped from
+    its proposal, which is digested again without it; a proposal left with no inputs is closed. Inputs in newest,
+    the ones that just arrived, count as newer than any other. Returns a line for each proposal it changed."""
+    repo = space.repo
+    done = []
+    with repo.write_lock():
+        found: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
+        heads = {item.id: item.head for item in proposals.open_proposals(repo)}
+        paths = {proposal_id: proposals.added_inputs(repo, head) for proposal_id, head in heads.items()}
+        names = [f"{heads[proposal_id]}:{envelope_path(path)}" for proposal_id, added in paths.items() for path in added]
+        blobs = repo.read_blobs(names)
+        for proposal_id, added in paths.items():
+            for path in added:
+                envelope = json.loads(blobs[f"{heads[proposal_id]}:{envelope_path(path)}"])
+                origin = envelope.get("origin") or {}
+                if origin.get("tool") and origin.get("path"):
+                    found.setdefault((origin["tool"], origin["path"]), []).append((envelope["received_at"], path, proposal_id))
+        drop: dict[str, dict[str, str]] = {}
+        for versions in found.values():
+            versions.sort(key=lambda version: (version[1] in newest, datetime.fromisoformat(version[0]), version[1]))
+            _, _, keep = versions[-1]
+            for _, path, proposal_id in versions[:-1]:
+                if proposal_id != keep:
+                    drop.setdefault(proposal_id, {})[path] = keep
+        when = datetime.now().astimezone().replace(microsecond=0).isoformat()
+        for proposal_id, dropped in sorted(drop.items()):
+            head = heads[proposal_id]
+            newer = ", ".join(sorted(set(dropped.values())))
+            if set(paths[proposal_id]) <= set(dropped):
+                message = f"knowr: superseded\n\nKnowr-Decision: superseded by {newer}: newer versions of its inputs arrived\n"
+                tree = repo.run("rev-parse", f"{head}^{{tree}}").strip()
+                commit = repo.run("commit-tree", tree, "-p", head, input=message).strip()
+                repo.update_ref(proposals.REJECTED_PREFIX + proposal_id, commit, "")
+                repo.run("update-ref", "-d", proposals.PENDING_PREFIX + proposal_id, head)
+                done.append(f"closed proposal {proposal_id}: newer versions of its inputs are in {newer}")
+                continue
+            start = repo.run("rev-parse", f"{head}^").strip() if _page_commit(repo, head) else head
+            files: dict[str, bytes | None] = {}
+            for path in dropped:
+                files[path] = files[envelope_path(path)] = None
+            trailers = "".join(f"Knowr-Superseded: {path} by {proposal}\n" for path, proposal in sorted(dropped.items()))
+            commit = repo.make_commit(start, files, f"knowr: drop inputs that newer versions replace\n\n{trailers}", when)
+            repo.update_ref(proposals.PENDING_PREFIX + proposal_id, commit, head)
+            done.append(f"dropped {_plural(len(dropped), 'input')} from proposal {proposal_id}: newer versions are in {newer}")
+    return done
+
+
+def _plural(count: int, thing: str) -> str:
+    return f"{count} {thing}" + ("" if count == 1 else "s")
 
 
 def _head(repo: Repo, proposal_id: str, expected: str | None = None) -> str:

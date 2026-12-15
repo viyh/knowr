@@ -7,7 +7,7 @@ import socket
 import ssl
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 SOCKET = "/run/knowr/knowr.sock"
 TIMEOUT = 600
@@ -51,8 +51,8 @@ class Client:
         self.timeout = timeout
         self.where = self.path
 
-    def get(self, *parts: str) -> Any:
-        return self.request("GET", parts)
+    def get(self, *parts: str, query: dict[str, str] | None = None) -> Any:
+        return self.request("GET", parts, query=query)
 
     def post(self, *parts: str, body: dict | None = None) -> Any:
         return self.request("POST", parts, body or {})
@@ -60,8 +60,8 @@ class Client:
     def delete(self, *parts: str) -> Any:
         return self.request("DELETE", parts)
 
-    def request(self, method: str, parts: tuple[str, ...], body: dict | None = None) -> Any:
-        url = self._prefix() + "/v0/" + "/".join(quote(part, safe="") for part in parts)
+    def request(self, method: str, parts: tuple[str, ...], body: dict | None = None, query: dict[str, str] | None = None) -> Any:
+        url = self._prefix() + "/v0/" + "/".join(quote(part, safe="") for part in parts) + (f"?{urlencode(query)}" if query else "")
         payload = None if body is None else json.dumps(body).encode()
         headers = self._headers()
         if payload is not None:

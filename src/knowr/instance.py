@@ -54,8 +54,8 @@ tell:
   max_operations: 100
   # Tries an agent gets per worksheet; after that, the input waits for review.
   max_submissions: 3
-  # review holds everything from the vacuum for a person; policy lets the rules decide.
-  vacuum_action: review
+  # policy lets the policy decide; review holds everything from the vacuum for a person.
+  vacuum_action: policy
 
 # The trust each channel's inputs get: agent or imported.
 channels:
@@ -72,19 +72,32 @@ version: 0
 
 defaults:
   # auto, auto-if-additive, or review.
-  action: review
+  action: auto
   # How long a claim stays fresh without a new source.
   stale_after: 180d
 
+# Changes that wait for a person whatever the rules say. true holds the
+# proposal; false merges it, with a note in knowr recent.
+hold:
+  # A conflict an agent flagged.
+  conflict: true
+  # Replacing or retracting a claim from stronger input (reviewed, then agent, then imported).
+  stronger_claim: true
+  # A fact older than the claim it replaces.
+  late_fact: true
+  # Lines skipped as instructions to an agent.
+  instruction: true
+  # Lines skipped as secrets; their values never reach a page.
+  secret: false
+  # Operations left out on the last try because they failed their checks.
+  left_out: false
+
 rules:
   - kind: status
-    action: auto
     stale_after: 30d
   - kind: knowledge
-    action: auto-if-additive
     stale_after: 365d
   - kind: [process, policy]
-    action: review
     stale_after: 365d
 """
 

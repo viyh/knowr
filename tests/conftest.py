@@ -250,3 +250,30 @@ def served(tmp_path_factory):
     service = Served(tmp_path_factory.mktemp("served")).start()
     yield service
     assert service.stop() == 0
+
+
+REVIEW_POLICY = """\
+version: 0
+defaults:
+  action: review
+rules:
+  - kind: status
+    action: auto
+  - kind: knowledge
+    action: auto-if-additive
+  - kind: [process, policy]
+    action: review
+"""
+
+
+def hold_for_review(root: Path) -> None:
+    """Gives a space a policy that holds process and policy pages, and changes to knowledge pages, for a person."""
+    (root / ".knowr" / "policy.yaml").write_text(REVIEW_POLICY)
+    Repo(root).commit_all("test: hold process and policy pages for review")
+
+
+@pytest.fixture(scope="module")
+def reviewing(served):
+    """The shared service's space, holding process and policy pages, and changes to knowledge pages, for review."""
+    hold_for_review(served.root / "data" / "spaces" / "me")
+    return served

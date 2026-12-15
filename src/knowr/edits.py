@@ -172,6 +172,33 @@ def retract_claim(text: str, path: str, claim_id: str) -> str:
     return newline.join(lines)
 
 
+def put_back(text: str, path: str, claim_id: str, item: str, footnote: str | None) -> str:
+    """Puts back a claim as it was: item replaces claim_id's list item, and footnote (a whole definition
+    line, or None for none) replaces claim_id's footnote."""
+    page, lines, newline = _open(text, path)
+    claim = _claim(page, path, claim_id)
+    lines[claim.line - 1] = item
+    if claim_id in page.footnote_lines:
+        number = page.footnote_lines[claim_id]
+        if footnote is None:
+            _remove(lines, number - 1)
+        else:
+            lines[number - 1] = footnote
+        return newline.join(lines)
+    if footnote is None:
+        return newline.join(lines)
+    parsed = parse_page(newline.join(lines), path)
+    end = max([number for number in parsed.footnote_lines.values()], default=0)
+    if end:
+        lines.insert(end, footnote)
+    else:
+        last = len(lines)
+        while last and not lines[last - 1].strip():
+            last -= 1
+        lines[last:last] = ["", footnote]
+    return newline.join(lines)
+
+
 def _open(text: str, path: str) -> tuple[Page, list[str], str]:
     newline = "\r\n" if "\r\n" in text else "\n"
     return parse_page(text, path), text.replace("\r\n", "\n").split("\n"), newline

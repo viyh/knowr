@@ -13,8 +13,22 @@
       "additionalProperties": false,
       "default": {},
       "properties": {
-        "action": {"$ref": "#/$defs/action", "default": "review"},
+        "action": {"$ref": "#/$defs/action", "default": "auto"},
         "stale_after": {"$ref": "#/$defs/duration", "default": "180d"}
+      }
+    },
+    "hold": {
+      "type": "object",
+      "description": "Changes that wait for a person whatever the rules say: true holds the proposal, false merges it with a note.",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "conflict": {"type": "boolean", "default": true, "description": "A conflict an agent flagged."},
+        "stronger_claim": {"type": "boolean", "default": true, "description": "Replacing or retracting a claim from stronger input: reviewed, then agent, then imported."},
+        "late_fact": {"type": "boolean", "default": true, "description": "A fact older than the claim it replaces."},
+        "instruction": {"type": "boolean", "default": true, "description": "Lines skipped as instructions to an agent."},
+        "secret": {"type": "boolean", "default": false, "description": "Lines skipped as secrets, whose values never reach a page."},
+        "left_out": {"type": "boolean", "default": false, "description": "Operations left out, or skip notes cleared, on the last try because they failed their checks."}
       }
     },
     "rules": {

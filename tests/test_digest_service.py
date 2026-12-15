@@ -15,6 +15,7 @@ import pytest
 from knowr import files
 
 KNOWR = str(Path(sys.executable).with_name("knowr"))
+pytestmark = pytest.mark.usefixtures("reviewing")
 STORAGE = "The NAS keeps everything on a ZFS pool called tank.\nIt scrubs every Sunday at 04:00.\n"
 
 
@@ -96,6 +97,28 @@ def test_what_policy_allows_merges_as_soon_as_it_is_digested(served):
     assert served.local("GET", "/v0/admin/s/me/proposals").body["proposals"] == []
     found = served.local("POST", "/v0/s/me/ask", {"query": "backup NAS tank pool"}).body["text"]
     assert "The backup NAS keeps everything on a ZFS pool called tank." in found and "Unreviewed" not in found
+
+
+def test_recent_lists_what_merged_show_shows_it_and_revert_undoes_it(served):
+    proposal = tell(served, STORAGE + "Case recent.\n")
+    sheet = worksheet(served, proposal)
+    answer = served.local("POST", "/v0/s/me/digest", operations(sheet, page="pages/storage-spare.md", lead="The spare NAS", kind="knowledge"))
+    assert answer.body["status"] == "merged", answer.body
+    env = {**served.env, "NO_COLOR": "1"}
+    listed = subprocess.run([KNOWR, "recent", "--since", "1h"], env=env, capture_output=True, text=True)
+    assert listed.returncode == 0, listed.stderr
+    assert f"  {proposal} · " in listed.stdout and "    told via cli\n" in listed.stdout and "    1 new page, 2 claims added.\n" in listed.stdout
+    shown = subprocess.run([KNOWR, "show", proposal], env=env, capture_output=True, text=True)
+    assert f"PROPOSAL {proposal} · merged" in shown.stdout and "  HOW IT MERGED\n    Merged on its own at " in shown.stdout
+    assert f"To undo it: knowr revert {proposal} --reason TEXT" in shown.stdout and "  CHANGED\n" in shown.stdout
+    reverted = subprocess.run([KNOWR, "revert", proposal, "--reason", "Testing revert."], env=env, capture_output=True, text=True)
+    assert reverted.returncode == 0, reverted.stderr
+    assert reverted.stdout.startswith(f"Reverted {proposal}: main is now ") and "Pages changed: pages/storage-spare.md." in reverted.stdout
+    again = subprocess.run([KNOWR, "recent", "--since", "1h"], env=env, capture_output=True, text=True).stdout
+    assert "    Then reverted by owner: Testing revert.\n" in again, again
+    assert "The spare NAS keeps" not in served.local("POST", "/v0/s/me/ask", {"query": "spare NAS tank pool"}).body["text"]
+    bad = subprocess.run([KNOWR, "recent", "--since", "soon"], env=env, capture_output=True, text=True)
+    assert bad.returncode == 1 and "since is a number of hours, days, or weeks" in bad.stderr
 
 
 def test_digest_requests_are_checked(served):

@@ -141,6 +141,8 @@ class History:
                 if (current.page, current.state) == (page, state):
                     continue
                 strength = current.strength
+            elif current is not None and commit.decision.startswith("reverted by "):
+                strength = current.strength
             else:
                 strength = commit_strength(commit)
             if current is not None:

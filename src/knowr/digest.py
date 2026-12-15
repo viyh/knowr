@@ -101,10 +101,12 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         input_commit, refs, envelopes = _input_commit(repo, sheet, submission["skipped"])
         applied = apply_operations(base, submission["operations"], refs, lambda: edits.new_claim_id(taken))
         decision = _decide(space.policy, submission, applied, base, claims, envelopes, config)
-        reasons = [f"left out {len(dropped)} operation{'s' if len(dropped) != 1 else ''} that failed their checks"] if dropped else []
-        reasons += [f"cleared {cleared} skip note{'s' if cleared != 1 else ''} that failed their checks"] if cleared else []
-        if reasons:
-            decision = Decision(False, (*reasons, *(() if decision.merge else decision.reasons)))
+        reasons = [f"left out {_failed(len(dropped), 'operation')}"] if dropped else []
+        reasons += [f"cleared {_failed(cleared, 'skip note')}"] if cleared else []
+        if reasons and decision.merge and policy.holds(space.policy)["left_out"]:
+            decision = Decision(False, tuple(reasons))
+        elif reasons:
+            decision = Decision(decision.merge, (*reasons, *decision.reasons))
         message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped)
         files = {path: text.encode("utf-8") for path, text in applied.texts.items()}
         when = datetime.now().astimezone().replace(microsecond=0).isoformat()
@@ -302,6 +304,10 @@ def _left_out(operation: dict, problems: list[Problem], refs: dict[str, tuple[st
     if sources:
         line += f" ({_cite(sources, refs)})"
     return line + "\n  " + "\n  ".join(f"{problem.field}: {_one_line(problem.message)}" for problem in problems)
+
+
+def _failed(count: int, thing: str) -> str:
+    return f"1 {thing} that failed its checks" if count == 1 else f"{count} {thing}s that failed their checks"
 
 
 def _ops(operations: list[dict]) -> str:

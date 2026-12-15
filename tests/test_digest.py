@@ -9,7 +9,7 @@ from knowr import digest, intake, proposals
 from knowr.digest import DigestError
 from knowr.git import GitError
 from knowr.index import Index
-from knowr.policy import ClaimInfo, Decision, decide
+from knowr.policy import ClaimInfo, Decision, decide, holds
 from knowr.worksheets import Worksheets, envelope_path
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00-08:00")
@@ -106,7 +106,7 @@ def test_the_last_try_keeps_what_passes_and_holds_it_for_review(setup):
     result = digest.submit(space, index, sheets, sheet.id, payload)
     assert result["status"] == "held" and len(result["added"]) == 1
     assert [(item["op"], item["page"]) for item in result["dropped"]] == [("add_claim", "pages/ssh.md")] * 2
-    assert result["policy"] == "held (left out 2 operations that failed their checks; redacts a secret)"
+    assert result["policy"] == "held (left out 2 operations that failed their checks; redacts a secret; policy merges only additions to pages/ssh.md (knowledge))"
     message = space.repo.run("log", "-1", "--format=%B", result["commit"])
     assert "Left out add_claim pages/ssh.md: The build box runs OpenSSH 9.9. (raw/" in message
     assert "\n  text: not in the cited lines: 9.9 (not in any input)." in message
@@ -123,7 +123,7 @@ def test_the_last_try_clears_a_skip_note_that_fails_and_holds_the_rest(setup):
         assert digest.submit(space, index, sheets, sheet.id, payload)["status"] == "invalid"
     result = digest.submit(space, index, sheets, sheet.id, payload)
     assert result["status"] == "held" and result["dropped"] == []
-    assert result["policy"] == "held (cleared 1 skip note that failed their checks; redacts a secret)"
+    assert result["policy"] == "held (cleared 1 skip note that failed its checks; redacts a secret; policy merges only additions to pages/ssh.md (knowledge))"
     message = space.repo.run("log", "-1", "--format=%B", result["commit"])
     assert "#L3-3 as secret\n" in message and "hunter2" not in message
 
@@ -228,7 +228,7 @@ def test_redacting_the_line_a_name_came_from_renames_the_input(fixture_space):
         files = space.repo.run("ls-tree", "-r", "--name-only", result["commit"], "--", "raw/").split()
         assert old not in files and not any("hunter2" in name for name in files)
         assert any(name.endswith(".md") and "redacted-secret" in name for name in files)
-        assert result["status"] == "held"
+        assert (result["status"], result["policy"]) == ("merged", "merged (redacts a secret; changes no pages)")
     finally:
         index.close()
     assert receipt["proposal"] == result["proposal"]
@@ -274,7 +274,7 @@ def test_policy_rules_per_page_and_across_pages():
     assert policy_reasons([], {}) == (True, ("changes no pages",))
 
 
-def test_policy_always_holds_some_changes():
+def test_policy_holds_some_changes_whatever_the_rules_say():
     pages = {"pages/now.md": "status"}
     assert policy_reasons([{"op": "flag_conflict"}], pages) == (False, ("flags a conflict for a person to decide",))
     retract = [{"op": "retract_claim", "claim": "kreview"}]
@@ -284,8 +284,19 @@ def test_policy_always_holds_some_changes():
     assert policy_reasons(weaker, pages, trust="imported") == (False, ("supersedes kagent1 (agent) with imported input",))
     late = [{"op": "supersede_claim", "claim": "kagent1", "valid_from": "2026-10-01"}]
     assert policy_reasons(late, pages) == (False, ("an older fact arriving late: kagent1 holds from 2026-11-01, the new claim from 2026-10-01",))
-    assert policy_reasons([], pages, skipped=[{"reason": "secret"}]) == (False, ("redacts a secret",))
-    assert policy_reasons([], pages, vacuum=True) == (False, ("vacuum input waits for review",))
+    assert policy_reasons([], pages, skipped=[{"reason": "instruction"}]) == (False, ("skipped lines that read as instructions to an agent",))
+    assert policy_reasons([], pages, skipped=[{"reason": "secret"}]) == (True, ("redacts a secret", "pages/now.md (status) is auto"))
+    assert policy_reasons([], pages, vacuum=True) == (False, ("the config holds vacuum input for review (tell.vacuum_action)",))
+
+
+def test_the_hold_section_switches_each_hold_on_or_off():
+    pages = {"pages/now.md": "status"}
+    switched = {**POLICY, "hold": {"conflict": False, "secret": True}}
+    conflict = decide(switched, [{"op": "flag_conflict"}], pages, CLAIMS, "agent", False, "review", [])
+    assert (conflict.merge, conflict.reasons) == (True, ("flags a conflict for a person to decide", "pages/now.md (status) is auto"))
+    secret = decide(switched, [], pages, CLAIMS, "agent", False, "review", [{"reason": "secret"}])
+    assert (secret.merge, secret.reasons) == (False, ("redacts a secret",))
+    assert holds({}) == {"conflict": True, "stronger_claim": True, "late_fact": True, "instruction": True, "secret": False, "left_out": False}
 
 
 def test_the_strictest_page_wins_wherever_it_sorts():

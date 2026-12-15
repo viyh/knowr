@@ -389,7 +389,7 @@ def memory_origin(path: str, **fields) -> dict:
     return {"tool": "claude-code", "source": "auto-memory", "path": path, **fields}
 
 
-def test_a_batch_stores_inputs_and_links_each_change_to_the_previous_input(served):
+def test_a_batch_stores_inputs_and_a_change_replaces_the_version_still_waiting(served):
     path = "~/.claude/projects/api/memory/hosts.md"
     first = served.local("POST", "/v0/s/me/batch", {"inputs": [{"input": "The API box runs Debian 13.\n", "origin": memory_origin(path, project="api")}], "client": "test"})
     assert first.status == 200, first.body
@@ -405,10 +405,20 @@ def test_a_batch_stores_inputs_and_links_each_change_to_the_previous_input(serve
     assert listed["sha256"] == envelope["sha256"]
 
     second = served.local("POST", "/v0/s/me/batch", {"inputs": [{"input": "The API box runs Debian 14.\n", "origin": memory_origin(path)}]})
-    changed = json.loads(_envelope(served, second.body["results"][0]["receipt"]["input"]))
-    assert changed["origin"]["previous"] == result["receipt"]["input"]
+    receipt = second.body["results"][0]["receipt"]
+    changed = json.loads(_envelope(served, receipt["input"]))
+    assert changed["origin"]["previous"] is None
     (latest,) = [row for row in served.local("GET", "/v0/s/me/origins/claude-code").body["origins"] if row["path"] == path]
-    assert latest["input"] == second.body["results"][0]["receipt"]["input"]
+    assert latest["input"] == receipt["input"]
+    waiting = [item["proposal"] for item in served.local("GET", "/v0/admin/s/me/proposals").body["proposals"]]
+    assert receipt["proposal"] in waiting and first.body["proposals"][0] not in waiting
+    assert "closed proposal " + first.body["proposals"][0] in served.logged()
+
+    accepted = served.local("POST", f"/v0/admin/s/me/proposals/{receipt['proposal']}/accept", {"by": "test"})
+    assert accepted.status == 200, accepted.body
+    third = served.local("POST", "/v0/s/me/batch", {"inputs": [{"input": "The API box runs Debian 15.\n", "origin": memory_origin(path)}]})
+    newest = json.loads(_envelope(served, third.body["results"][0]["receipt"]["input"]))
+    assert newest["origin"]["previous"] == receipt["input"]
     assert served.local("GET", "/v0/s/me/origins/nothing").body == {"tool": "nothing", "origins": []}
 
 
@@ -445,7 +455,7 @@ def test_ask_shows_only_the_newest_version_of_a_file(served):
     answer = served.cli("ask", "gateway", "port").stdout
     assert "port 9443" in answer and "port 8443" not in answer
     assert unreviewed(served) == before + 1
-    assert "port 8443" in served.cli("ask", "--page", old).stdout
+    assert "no page or input" in served.cli("ask", "--page", old).stderr
     told = served.cli("tell", "-", input="The gateway's port 8443 is closed now.\n")
     assert told.returncode == 0, told.stderr
     assert "port 8443 is closed" in served.cli("ask", "gateway", "port").stdout

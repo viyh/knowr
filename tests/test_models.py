@@ -16,6 +16,7 @@ from knowr.client import Client
 from knowr.models import Reply, _parse, prompt
 
 KNOWR = str(Path(sys.executable).with_name("knowr"))
+pytestmark = pytest.mark.usefixtures("reviewing")
 STORAGE = "The NAS keeps everything on a ZFS pool called tank.\nIt scrubs every Sunday at 04:00.\n"
 
 
@@ -295,7 +296,7 @@ def test_unusable_fixes_send_the_last_answer_again_so_the_last_try_keeps_what_pa
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith(f"{proposal}: held by fake in 3 tries, 2 operations, ")
-    assert "held (left out 1 operation that failed their checks; " in result.stdout
+    assert "held (left out 1 operation that failed its checks; " in result.stdout
     assert fake.answers == [] and len(fake.requests) == 5
 
 

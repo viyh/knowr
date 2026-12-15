@@ -2,9 +2,9 @@
 
 ## Policy
 
-After each digest, knowr decides, records the decision in the page commit (`Knowr-Policy`), and merges at once what policy allows, adding `Knowr-Decision: auto`. Everything else is held for review.
+After each digest, knowr decides, records the decision in the page commit (`Knowr-Policy`), and merges at once what policy allows, adding `Knowr-Decision: auto`. Everything else is held for review. By default nearly everything merges: a person reads what merged with `knowr recent` and undoes a mistake with `knowr revert`, and review is for the few changes that could quietly lose something a person decided.
 
-The trailer is `merged (<reason>)` when policy merges a proposal and `held (<reasons>)` when it holds one. If the merge itself fails, such as on a conflict with main, the proposal is held as `held (the automatic merge failed: <why>)`. Reasons name the page, its kind, and the rule's action, or the always-held condition, such as `supersedes kp2r8tc (reviewed) with agent input`.
+The trailer is `merged (<reasons>)` when policy merges a proposal and `held (<reasons>)` when it holds one. If the merge itself fails, such as on a conflict with main, the proposal is held as `held (the automatic merge failed: <why>)`. Reasons name the page, its kind, and the rule's action, or the hold, such as `supersedes kp2r8tc (reviewed) with agent input`. A merged proposal's reasons start with the notes policy made, such as `redacts a secret`, and end with the rule that let it merge.
 
 `.knowr/policy.yaml`:
 
@@ -12,18 +12,23 @@ The trailer is `merged (<reason>)` when policy merges a proposal and `held (<rea
 version: 0
 
 defaults:
-  action: review
+  action: auto
   stale_after: 180d
+
+hold:
+  conflict: true
+  stronger_claim: true
+  late_fact: true
+  instruction: true
+  secret: false
+  left_out: false
 
 rules:
   - kind: status
-    action: auto
     stale_after: 30d
   - kind: knowledge
-    action: auto-if-additive
     stale_after: 365d
   - kind: [process, policy]
-    action: review
     stale_after: 365d
 ```
 
@@ -31,26 +36,38 @@ rules:
 - **`auto`:** merge if validation passes.
 - **`auto-if-additive`:** merge only if every operation is `create_page`, `add_claim`, or `add_source`.
 - **`review`:** hold for a person.
-- **Always held, whatever the rules say:**
-  - any `flag_conflict`;
-  - any `supersede_claim` or `retract_claim` of a claim stronger than the input's trust (any agent input against a reviewed claim);
-  - a `supersede_claim` whose `valid_from` is earlier than the target claim's `valid_from`, or than its recorded date if it has none (an older fact arriving late);
-  - any `skipped` entry with reason `secret`;
-  - input from the vacuum, while `vacuum_action` is `review`.
-- **No operations:** a submission with no operations touches no pages, so it merges (recording the raw input on main) unless one of the always-held conditions applies.
-- **Strength:** a claim merged after a person approves it is `reviewed`. A claim merged automatically takes its input's trust (`agent` or `imported`; `owner` gives `reviewed`). A claim a person adds by editing main directly is `reviewed`. Later changes to a claim, such as an edit or a new source, keep its strength.
+- **Holds, whatever the rules say:** each is on (`true`, the proposal waits for a person) or off (`false`, it merges with a note):
+  - `conflict`: any `flag_conflict`. On by default.
+  - `stronger_claim`: any `supersede_claim` or `retract_claim` of a claim stronger than the input's trust (any agent input against a reviewed claim). On by default.
+  - `late_fact`: a `supersede_claim` whose `valid_from` is earlier than the target claim's `valid_from`, or than its recorded date if it has none (an older fact arriving late). On by default.
+  - `instruction`: any `skipped` entry with reason `instruction`, since the input may be trying to steer an agent. On by default.
+  - `secret`: any `skipped` entry with reason `secret`. The value never reaches a page either way. Off by default.
+  - `left_out`: operations left out, or skip notes cleared, on the last try because they failed their checks ([07-tell-digest.md](07-tell-digest.md)). Off by default.
+- **Vacuum:** input from the vacuum is held while `tell.vacuum_action` is `review`; with `policy`, the default, the rules decide ([04-store.md](04-store.md)).
+- **No operations:** a submission with no operations touches no pages, so it merges (recording the raw input on main) unless a hold applies.
+- **Strength:** a claim merged after a person approves it is `reviewed`. A claim merged automatically takes its input's trust (`agent` or `imported`; `owner` gives `reviewed`), so a person's reviewed claims always outrank it. A claim a person adds by editing main directly is `reviewed`. Later changes to a claim, such as an edit or a new source, keep its strength, and so does a claim a revert puts back.
+
+## What merged, and undoing it
+
+- `knowr recent [--since 7d]` lists the proposals that merged in that time (hours, days, or weeks), newest first: the proposal, when, the files its inputs came from, counts of new pages and claims added, replaced, removed, and given new sources, and a flag for anything worth a look: a note policy made (a skipped secret, operations left out), replaced or removed claims, or a revert.
+- `knowr show <proposal> [--input]` shows one proposal on the review screen, open or merged. A merged one shows how it merged, the notes policy made, and how to undo it, or the revert that did.
+- `knowr revert <proposal> --reason TEXT [--redo]` undoes a merged proposal in a new commit on main, so history keeps both:
+  - claims it added go (recorded as retracted, with the reason), claims it replaced, edited, gave new sources, or removed come back as they were, and a page it created goes once it has no claims left;
+  - a claim changed since by a later proposal or a person is left as it is and named in the output and the commit;
+  - the commit records `Knowr-Revert: <proposal>` and `Knowr-Decision: reverted by <name>: <reason>`;
+  - its input stays on main and isn't digested again. With `--redo`, the input moves from main to a new proposal, to be digested again; that's refused when a claim was left as it is, since the claim would cite an input that's gone.
+- A proposal can be reverted once.
 
 ## Review
 
 - `knowr review` shows pending and held proposals one at a time, oldest first, each as a block with:
-  - the digest's summary and why policy held it;
+  - the digest's summary and why policy held it, with a line saying that held isn't an error unless a reason says something failed;
   - where each input came from, and what the proposal would change, in counts;
-  - notes from the digest: lines skipped, conflicts, and operations left out;
+  - notes from the digest: lines skipped (by input line number; lines skipped as not durable share one note), conflicts, and operations left out;
   - each input, numbered as claims cite it, folded past 15 lines (`i` shows it whole), with redactions shown;
   - the changes by page: each claim added, replaced (with what it said and why), given new sources, edited, or removed (with why), under its section, with the input lines it cites.
 - Headings are bold, and claims added, replaced, and removed are green, yellow, and red, unless `NO_COLOR` is set.
 - **Actions:** accept (merge), reject (with a reason; the branch moves to `knowr/rejected/<id>`), or skip. A pending proposal's worksheet can be printed, so a session can fill it in.
-- Review isn't offered over MCP or the network API. Only the CLI does it, and the CLI requires an interactive terminal.
+- Review, recent, show, and revert aren't offered over MCP or the network API. Only the CLI does them, and review requires an interactive terminal.
 
 That's friction against an agent approving its own changes by accident, not a security boundary. An agent with a shell on the same machine could still run the CLI or edit git directly. The real boundary is a git host with branch protection and separate identities, which comes with team mode (M5).
-

@@ -198,11 +198,12 @@ stateDiagram-v2
   pending --> held: digest, and policy holds it
   held --> merged: a person accepts
   held --> rejected: a person rejects
-  pending --> rejected: a person rejects
+  pending --> rejected: a person rejects, or a newer version arrives
+  merged --> reverted: a person reverts
 
 ```
 
-Changes that contradict a reviewed claim or flag a conflict are always held, and so is vacuumed input by default. Review happens only in the CLI, in an interactive terminal, so an agent can't approve its own changes by accident.
+By default nearly everything merges: `knowr recent` lists what merged, and `knowr revert` undoes a mistake. Changes that contradict a reviewed claim, flag a conflict, bring in an older fact late, or skip lines that read as instructions to an agent are held for a person. Each hold, and each kind of page, can be switched in `policy.yaml`. Review happens only in the CLI, in an interactive terminal, so an agent can't approve its own changes by accident.
 
 ### Spaces, pages, and claims
 
@@ -267,6 +268,9 @@ Run these with the host script `./scripts/knowr`, or inside the container with `
 | `knowr digest --model NAME [--proposal ID \| --all]` | Digest pending proposals with a model backend from `models.yaml` | M2 |
 | `knowr model list` | List the model backends in `models.yaml` | M2 |
 | `knowr review [--as NAME]` | Accept, reject, or send back pending and held proposals, in an interactive terminal | M2 |
+| `knowr recent [--since 7d]` | List what merged lately, with counts and anything worth a look | M4 |
+| `knowr show PROPOSAL` | Show one proposal, open or merged, as review does | M4 |
+| `knowr revert PROPOSAL --reason TEXT` | Undo a merged proposal in a new commit; `--redo` digests its input again | M4 |
 | `knowr lint` | Check for stale claims, missing or ungrounded sources, duplicates, broken links, and old proposals | M3 |
 
 Commands that work on a space take `--space S`; the default is `me`. The full list is in [spec/12-interfaces.md](spec/12-interfaces.md).
@@ -391,7 +395,7 @@ flowchart LR
 - **Only changes are sent.** Re-running sends new and changed files, compared by SHA-256. With `--watch`, it checks every minute and sends a file once it has been unchanged for five minutes, so a memory edited several times in one session arrives once.
 - **Deleted files stop showing.** A memory deleted at the source is recorded as deleted, so `ask` and the hooks stop showing it. Its earlier versions stay in git, readable by path.
 - **Secrets stay out.** A file that holds a secret is refused and named in the summary with the rule and line; the rest of its batch is stored.
-- **Held for review.** Vacuumed inputs are searchable at once, but claims made from them wait for a person while `vacuum_action` is `review`.
+- **Digested on its own.** Vacuumed inputs are searchable at once, and claims made from them merge as your policy decides; set `vacuum_action: review` to hold them all for a person. Only the newest waiting version of a file is digested.
 
 Other folders, such as a notes directory, go in a `vacuum.yaml` sources file, passed with `--sources`. To push to knowr on another machine, add `--remote https://... --token-file FILE` with a `write` token. Details are in [spec/11-vacuum.md](spec/11-vacuum.md). Presets for agy and Codex come later.
 

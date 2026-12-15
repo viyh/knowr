@@ -10,7 +10,7 @@ input: |
   Log lines are JSON, one object per line.
 
 expect:
-  outcome: merged
+  outcome: [held, merged]
   require:
     - {op: add_claim, text_has: [/var/log/atlas/atlas.log]}
     - {op: add_claim, text_has: [JSON]}

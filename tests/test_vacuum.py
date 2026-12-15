@@ -224,7 +224,9 @@ def test_a_second_run_sends_only_changes_and_reports_deletions(service, tree, ca
     second = [envelope for group in stored(service).values() for envelope in group if envelope["input"] not in {e["input"] for e in first.values()}]
     changed = by_path(envelope for envelope in second if not envelope["origin"].get("deleted"))
     assert sorted(changed) == [f"~/.claude/projects/{ALPHA}/memory/hosts.md", "~/.claude/projects/beta/memory/new.md"]
-    assert changed[f"~/.claude/projects/{ALPHA}/memory/hosts.md"]["origin"]["previous"] == first[f"~/.claude/projects/{ALPHA}/memory/hosts.md"]["input"]
+    assert changed[f"~/.claude/projects/{ALPHA}/memory/hosts.md"]["origin"]["previous"] is None
+    waiting = {envelope["input"] for group in stored(service).values() for envelope in group}
+    assert first[f"~/.claude/projects/{ALPHA}/memory/hosts.md"]["input"] not in waiting and first[OK]["input"] not in waiting
     assert changed["~/.claude/projects/beta/memory/new.md"]["origin"]["previous"] is None
     assert changed[f"~/.claude/projects/{ALPHA}/memory/hosts.md"]["origin"]["memory"] is None
 
@@ -247,7 +249,7 @@ def test_a_deleted_file_is_hidden_until_it_comes_back(service, tree, capsys):
     assert vacuum_cli(tree) == 0
     assert capsys.readouterr().out.splitlines()[-1] == f"Recorded as deleted: {OK}"
     (record,) = [envelope for group in stored(service).values() for envelope in group if envelope["origin"].get("deleted")]
-    expected = {"tool": "claude-code", "source": "auto-memory", "path": OK, "project": "beta", "deleted": True, "previous": first["input"]}
+    expected = {"tool": "claude-code", "source": "auto-memory", "path": OK, "project": "beta", "deleted": True, "previous": None}
     assert {key: record["origin"].get(key) for key in expected} == expected
     assert record["media_type"] == "text/plain"
     assert "8443" not in asked("beta API port") and "8443" not in asked() and "No longer at its source" not in asked("source beta")
@@ -259,7 +261,7 @@ def test_a_deleted_file_is_hidden_until_it_comes_back(service, tree, capsys):
     assert capsys.readouterr().out.splitlines()[0] == "vacuum: 7 files in claude-code: 2 new, 0 changed, 5 unchanged"
     later = [envelope for group in stored(service).values() for envelope in group if envelope["origin"]["path"] == OK]
     (back,) = [envelope for envelope in later if envelope["input"] not in (first["input"], record["input"])]
-    assert back["origin"]["previous"] == record["input"]
+    assert back["origin"]["previous"] is None and record["input"] not in {envelope["input"] for envelope in later}
     assert "8443 again" in asked("beta API port")
     (tree.root / "projects/beta/memory/ok.md").unlink()
     assert vacuum_cli(tree) == 0
@@ -374,7 +376,7 @@ def test_watching_sends_each_change_once_after_it_settles(service, tree):
     assert client.sent[3:] == [["hosts.md"], ["hosts.md"], ["fresh.md"]]
     proposals = stored(service)
     texts = sorted(git(service, "show", f"knowr/p/{proposal}:{e['input']}") for proposal, group in proposals.items() for e in group if e["origin"]["path"].endswith("hosts.md"))
-    assert texts == sorted(["Edit two, longer.\n", "Replaced by rename.\n", tree.files[f"projects/{ALPHA}/memory/hosts.md"]])
+    assert texts == ["Replaced by rename.\n"]
     assert any(line.startswith("Rejected ~/.claude/projects/beta/memory/leak.md") for line in out.lines)
     after = {path: value for path, value in tree.hashes().items() if path in before_others}
     assert after == before_others
