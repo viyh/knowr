@@ -374,6 +374,7 @@ def _text(index: int | None, name: str, value: str, limit: int, one_line: bool =
 def _references(submission: dict, refs: dict[str, tuple[str, int]], base: Base) -> list[Problem]:
     problems = []
     created: set[str] = set()
+    claimed = {operation["page"] for operation in submission["operations"] if operation["op"] == "add_claim"}
     for index, operation in enumerate(submission["operations"]):
         op = operation["op"]
         for number, source in enumerate(operation.get("sources") or []):
@@ -389,6 +390,8 @@ def _references(submission: dict, refs: dict[str, tuple[str, int]], base: Base) 
             elif op == "create_page":
                 if path in base.texts or path in created:
                     problems.append(Problem(index, "page", f"{path} already exists; add claims to it instead"))
+                elif path not in claimed:
+                    problems.append(Problem(index, "page", f"{path} is a new page with no claims; add one with add_claim, or leave the page out"))
                 created.add(path)
             elif path not in base.texts and path not in created:
                 problems.append(Problem(index, "page", f"{path} doesn't exist; create it first with create_page"))

@@ -215,6 +215,7 @@ def test_references_to_pages_sections_and_claims(setup):
         (3, "page", "'raw/x.md' must end in .md and be outside raw/ and .knowr/"),
         (4, "page", "new pages go under pages/"),
         (5, "page", "pages/ssh.md already exists; add claims to it instead"),
+        (6, "page", "pages/new.md is a new page with no claims; add one with add_claim, or leave the page out"),
         (7, "page", "pages/new.md already exists; add claims to it instead"),
         (8, "page", "pages/missing.md doesn't exist; create it first with create_page"),
         (9, "section", "'Keys >' isn't a section path such as 'Keys' or 'Keys > Rotation'"),
@@ -236,6 +237,18 @@ def test_an_ambiguous_section_on_an_existing_page_is_a_reference_problem(setup):
 
 def test_a_new_page_can_take_claims_in_the_same_submission(setup):
     assert check(setup, submission(create_page(), add_claim("The pool is called tank.", page="pages/storage.md", section="Pools > Names"))) == []
+
+
+def test_a_new_page_needs_a_claim(setup):
+    space, sheet, base = setup
+    good = add_claim(KEX_TEXT, [source(2)])
+    page = create_page()
+    payload = submission(good, page)
+    problems = check(setup, payload)
+    assert messages(problems) == [(1, "page", "pages/storage.md is a new page with no claims; add one with add_claim, or leave the page out")]
+    kept, dropped = keep_passing(sheet, payload, problems, base, space.config, lambda text: [])
+    assert kept["operations"] == [good]
+    assert [(operation, len(found)) for operation, found in dropped] == [(page, 1)]
 
 
 def test_grounding_needs_names_numbers_and_versions_from_the_cited_lines(setup):
@@ -351,6 +364,7 @@ def test_lines_skipped_as_secret_cant_be_cited_or_repeated(setup):
         add_claim("The host key was rotated.", [source(1, 3)]),
         add_claim("KEX is mlkem768x25519-sha256 now.", [source(1)]),
         create_page(keywords=["kex"]),
+        add_claim("The NAS scrubs every Sunday.", [source(3)], page="pages/storage.md", section="Pools"),
         skipped=[skip(2, 2, "secret", note="The mlkem768x25519-sha256 line."), skip()],
         summary="Build box KEX changed",
     )))  # fmt: skip

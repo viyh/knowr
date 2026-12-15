@@ -68,6 +68,7 @@ Checks run in this order, and a submission must pass all of them:
    - Page paths are relative, end in `.md`, contain no `..`, and are outside `raw/` and `.knowr/`. A path that isn't an existing page and doesn't start with `pages_root` gets it added first, since agents often write paths relative to that folder.
    - `create_page` targets a path under `pages_root` that doesn't exist yet.
    - `add_claim` targets an existing page or one created earlier in the same submission.
+   - A new page gets at least one `add_claim` in the same submission.
    - Section paths aren't ambiguous.
    - Source inputs exist in the worksheet, and their line ranges are within the input.
    - Dates are valid `YYYY-MM-DD`.
