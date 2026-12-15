@@ -159,7 +159,7 @@ def test_review_needs_a_terminal(served):
 def drive(served, answers, *args):
     """Runs knowr review in a pseudo-terminal, typing each answer after the prompt that ends with it."""
     main, child = pty.openpty()
-    process = subprocess.Popen([KNOWR, "review", *args], env=served.env, stdin=child, stdout=child, stderr=child, close_fds=True)
+    process = subprocess.Popen([KNOWR, "review", *args], env={**served.env, "NO_COLOR": "1"}, stdin=child, stdout=child, stderr=child, close_fds=True)
     os.close(child)
     output = b""
     pending = list(answers)
@@ -195,12 +195,12 @@ def test_review_accepts_rejects_and_skips_in_a_terminal(served):
     prompt = "[s]kip, [q]uit?"
     code, output = drive(served, [(prompt, "x"), (prompt, "a"), (prompt, "r"), ("Reason:", "Not durable."), (prompt, "s")], "--as", "Pat Example")
     assert code == 0, output
-    assert f"=== {first} (held), 1 of 3" in output
-    assert "1: The NAS keeps everything on a ZFS pool called tank." in output
-    assert "+- The home NAS keeps everything on a ZFS pool called tank." in output
+    assert f"PROPOSAL 1 of 3 · {first} · held" in output
+    assert "  1  The NAS keeps everything on a ZFS pool called tank." in output
+    assert "      + The home NAS keeps everything on a ZFS pool called tank. [1]" in output and "1 new page, 2 claims added. Removes nothing." in output
     assert "Type one of the letters in brackets." in output
     assert f"Accepted {first}" in output and f"Rejected {second}" in output
-    assert "Not digested yet" in output
+    assert "  NOT DIGESTED YET\n    Accepting stores the input without changing any page." in output
     assert "1 accepted, 1 rejected, 0 sent back, 1 skipped." in output
     [left] = served.local("GET", "/v0/admin/s/me/proposals").body["proposals"]
     assert left["proposal"] == third

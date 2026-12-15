@@ -42,11 +42,13 @@ rules:
 
 ## Review
 
-- `knowr review` lists pending and held proposals, oldest first, with:
-  - the input (redactions shown);
-  - the operations and the resulting diff;
-  - check results;
-  - why policy held it.
+- `knowr review` shows pending and held proposals one at a time, oldest first, each as a block with:
+  - the digest's summary and why policy held it;
+  - where each input came from, and what the proposal would change, in counts;
+  - notes from the digest: lines skipped, conflicts, and operations left out;
+  - each input, numbered as claims cite it, folded past 15 lines (`i` shows it whole), with redactions shown;
+  - the changes by page: each claim added, replaced (with what it said and why), given new sources, edited, or removed (with why), under its section, with the input lines it cites.
+- Headings are bold, and claims added, replaced, and removed are green, yellow, and red, unless `NO_COLOR` is set.
 - **Actions:** accept (merge), reject (with a reason; the branch moves to `knowr/rejected/<id>`), or skip. A pending proposal's worksheet can be printed, so a session can fill it in.
 - Review isn't offered over MCP or the network API. Only the CLI does it, and the CLI requires an interactive terminal.
 

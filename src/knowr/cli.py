@@ -3,7 +3,9 @@
 import argparse
 import json
 import os
+import shutil
 import sys
+import textwrap
 from pathlib import Path
 
 from knowr import __version__
@@ -480,8 +482,9 @@ def cmd_review(args: argparse.Namespace) -> int:
     counts = {"accepted": 0, "rejected": 0, "sent back": 0, "skipped": 0}
     for number, item in enumerate(items, start=1):
         shown = client.get("admin", "s", args.space, "proposals", item["proposal"])
-        print(_render(shown, number, len(items)))
-        outcome = _decide(client, args.space, shown, reviewer)
+        look = _Look()
+        print(_render(shown, number, len(items), look))
+        outcome = _decide(client, args.space, shown, reviewer, look)
         if outcome == "quit":
             break
         counts[outcome] += 1
@@ -489,10 +492,10 @@ def cmd_review(args: argparse.Namespace) -> int:
     return 0
 
 
-def _decide(client: Client, space: str, shown: dict, reviewer: str) -> str:
+def _decide(client: Client, space: str, shown: dict, reviewer: str, look: _Look) -> str:
     proposal, held = shown["proposal"], shown["status"] == "held"
     path = ("admin", "s", space, "proposals", proposal)
-    choices = ["[a]ccept", "[r]eject"] + (["[d]igest again"] if held else ["[w]orksheet"]) + ["[s]kip", "[q]uit"]
+    choices = ["[a]ccept", "[r]eject"] + (["[d]igest again"] if held else ["[w]orksheet"]) + (["[i]nput"] if _folded(shown) else []) + ["[s]kip", "[q]uit"]
     while True:
         try:
             answer = input(", ".join(choices) + "? ").strip().lower()
@@ -519,6 +522,9 @@ def _decide(client: Client, space: str, shown: dict, reviewer: str) -> str:
             if answer == "w" and not held:
                 print(json.dumps(client.post("s", space, "digest", body={"proposal": proposal}), indent=2, ensure_ascii=False))
                 continue
+            if answer == "i" and _folded(shown):
+                print("\n".join(_inputs(shown, look, full=True)) + "\n")
+                continue
             if answer == "s":
                 return "skipped"
             if answer == "q":
@@ -529,30 +535,148 @@ def _decide(client: Client, space: str, shown: dict, reviewer: str) -> str:
         print("Type one of the letters in brackets.")
 
 
-def _render(shown: dict, number: int, total: int) -> str:
-    lines = [f"=== {shown['proposal']} ({shown['status']}), {number} of {total}"]
+INPUT_LINES = 15
+STYLES = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33"}
+MARKERS = {"added": ("+", "green"), "replaced": ("~", "yellow"), "edited": ("~", "yellow"), "sourced": ("+", "dim"), "removed": ("-", "red")}
+
+
+class _Look:
+    """The review screen's width and colors; no color when NO_COLOR is set."""
+
+    def __init__(self):
+        self.width = max(60, min(100, shutil.get_terminal_size((80, 24)).columns))
+        self.color = "NO_COLOR" not in os.environ
+
+    def style(self, text: str, *names: str) -> str:
+        if not self.color or not names:
+            return text
+        return "\033[" + ";".join(STYLES[name] for name in names) + "m" + text + "\033[0m"
+
+    def heading(self, title: str) -> list[str]:
+        return ["", self.style("─" * self.width, "dim"), self.style(f"  {title}", "bold"), self.style("─" * self.width, "dim")]
+
+    def wrap(self, text: str, first: str, rest: str, *names: str) -> list[str]:
+        lines = textwrap.wrap(text, self.width, initial_indent=first, subsequent_indent=rest, break_long_words=False, break_on_hyphens=False)
+        lines = lines or [first.rstrip()]
+        return [self.style(line, *names) for line in lines]
+
+
+def _render(shown: dict, number: int, total: int, look: _Look) -> str:
+    """One proposal on the review screen: why it's held, its sources and inputs, then its changes by page."""
+    rule = look.style("═" * look.width, "bold")
+    lines = [rule, look.style(f"  PROPOSAL {number} of {total} · {shown['proposal']} · {shown['status']}", "bold"), rule]
+    if shown["summary"]:
+        lines += ["", *look.wrap(shown["summary"], "  ", "  ")]
+    if shown["status"] == "held":
+        lines += ["", look.style("  WHY IT'S HELD", "bold")]
+        lines += [line for reason in shown["reasons"] for line in look.wrap(reason, "    • ", "      ")]
+    elif shown["message"] is None:
+        lines += ["", look.style("  NOT DIGESTED YET", "bold"), "    Accepting stores the input without changing any page."]
     if shown["behind"]:
-        lines.append(f"Main has {shown['behind']} newer commits; accepting replays this proposal onto them.")
-    for entry in shown["inputs"]:
-        how = entry["channel"] + (f" ({entry['client']})" if entry["client"] else "")
+        lines += ["", *look.wrap(f"Main has {shown['behind']} newer commits; accepting replays this proposal onto them.", "  ", "  ", "yellow")]
+    lines += ["", look.style("  SOURCE", "bold")]
+    many = len(shown["inputs"]) > 1
+    for index, entry in enumerate(shown["inputs"], start=1):
         origin = entry["origin"]
         if origin:
-            how += f", from {origin['tool']} {origin['path']}"
-        lines.append(f"--- {entry['path']} via {how}, {entry['trust']}" + (", with secret lines redacted" if entry["redacted"] else ""))
+            where = f"{origin['path']} ({origin['tool']}, {entry['channel']})"
+        else:
+            where = f"told via {entry['channel']}" + (f" ({entry['client']})" if entry["client"] else "")
+        lines += look.wrap((f"Input {index}: " if many else "") + where, "    ", "      ")
+        stored = f"stored as {entry['path']}, trust {entry['trust']}" + (", secret lines hidden" if entry["redacted"] else "")
+        lines += look.wrap(stored, "      ", "      ", "dim")
+        if entry["previous"]:
+            lines += look.wrap(f"newer version of {entry['previous']}", "      ", "      ", "dim")
         if entry["note"]:
-            lines.append(f"Note: {entry['note']}")
+            lines += look.wrap(f"Note: {entry['note']}", "      ", "      ")
+    if shown["changes"]:
+        lines += ["", look.style("  WOULD CHANGE", "bold"), *look.wrap(_tally(shown["changes"]), "    ", "    ")]
+    if shown["notes"]:
+        lines += ["", look.style("  NOTES FROM THE DIGEST", "bold")]
+        lines += [line for note in shown["notes"] for line in look.wrap(note.strip(), "    • ", "      ")]
+    lines += _inputs(shown, look, full=False)
+    if shown["changes"]:
+        lines += look.heading("CHANGES BY PAGE")
+        paths = {entry["path"]: index for index, entry in enumerate(shown["inputs"], start=1)}
+        for page in shown["changes"]:
+            lines += _page(page, paths, many, look)
+    return "\n".join(lines) + "\n"
+
+
+def _inputs(shown: dict, look: _Look, full: bool) -> list[str]:
+    """Each input's lines, numbered as claims cite them; past INPUT_LINES only when full."""
+    lines = []
+    many = len(shown["inputs"]) > 1
+    for index, entry in enumerate(shown["inputs"], start=1):
+        lines += look.heading((f"INPUT {index}" if many else "INPUT") + " (claims cite these line numbers)")
         text = entry["text"].split("\n")
         if text and text[-1] == "":
             text.pop()
         width = len(str(len(text)))
-        lines += [f"{index:>{width}}: {line}" for index, line in enumerate(text, start=1)]
-    if shown["message"]:
-        lines += ["--- Digest", shown["message"]]
+        shown_lines = text if full else text[:INPUT_LINES]
+        for number, line in enumerate(shown_lines, start=1):
+            wrapped = textwrap.wrap(line, look.width, initial_indent=f"  {number:>{width}}  ", subsequent_indent=" " * (width + 4), break_on_hyphens=False)
+            lines += wrapped or [f"  {number:>{width}}"]
+        if len(text) > len(shown_lines):
+            lines.append(look.style(f"  … {len(text) - len(shown_lines)} more lines: type i to see them all", "dim"))
+    return lines
+
+
+def _folded(shown: dict) -> bool:
+    return any(len(entry["text"].rstrip("\n").split("\n")) > INPUT_LINES for entry in shown["inputs"])
+
+
+def _tally(changes: list[dict]) -> str:
+    """What a proposal would change, in counts."""
+    counts = {name: sum(claim["change"] == name for page in changes for claim in page["claims"]) for name in MARKERS}
+    new = sum(page["status"] == "new" for page in changes)
+    parts = [_plural(new, "new page"), _plural(len(changes) - new, "changed page"), _plural(counts["added"], "claim") + " added"]
+    parts += [f"{counts[name]} {label}" for name, label in (("replaced", "replaced"), ("edited", "edited"), ("sourced", "given new sources"), ("removed", "removed"))]
+    shown = [part for part in parts if not part.startswith("0 ")]
+    safe = not (counts["replaced"] or counts["edited"] or counts["removed"] or any(page["status"] == "removed" for page in changes))
+    return (", ".join(shown) or "nothing") + "." + (" Removes nothing." if safe else "")
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" + ("" if count == 1 else "s")
+
+
+def _page(page: dict, paths: dict[str, int], many: bool, look: _Look) -> list[str]:
+    """A page's changes: what it is, then its claims under their sections."""
+    if page["status"] == "new":
+        what = f"new {page['kind']} page: {page['title']}"
+    elif page["status"] == "removed":
+        what = "page removed"
     else:
-        lines.append("--- Not digested yet: accepting stores the input without changing any page.")
-    if shown["diff"]:
-        lines += ["--- Changes", shown["diff"].rstrip("\n")]
-    return "\n".join(lines)
+        what = "changed"
+    lines = ["", look.style(f"  {page['page']}", "bold") + look.style(f"  ({what})", "dim")]
+    if page["status"] == "new" and page["keywords"]:
+        lines += look.wrap("keywords: " + ", ".join(page["keywords"]), "    ", "      ", "dim")
+    lines += [line for note in page["notes"] for line in look.wrap(note, "    ", "      ", "dim")]
+    section = None
+    for claim in page["claims"]:
+        if claim["section"] != section or section is None:
+            section = claim["section"]
+            lines.append(look.style(f"    {section or '(top of the page)'}", "bold"))
+        marker, color = MARKERS[claim["change"]]
+        cited = _cite(claim["sources"], paths, many)
+        when = " ".join(part for part in (claim["valid_from"] and f"from {claim['valid_from']}", claim["valid_until"] and f"until {claim['valid_until']}") if part)
+        text = f"new source{cited} for: {claim['text']}" if claim["change"] == "sourced" else claim["text"] + cited + (f" ({when})" if when else "")
+        lines += look.wrap(text, f"      {marker} ", "        ", color)
+        lines += [line for old in claim["was"] for line in look.wrap(f"was: {old}", "        ", "          ", "dim")]
+        if claim["reason"]:
+            lines += look.wrap(f"why: {claim['reason']}", "        ", "          ", "dim")
+    return lines
+
+
+def _cite(sources: list[dict], paths: dict[str, int], many: bool) -> str:
+    """Sources as input line numbers, such as [31-33]; with several inputs, [2:31-33]."""
+    items = []
+    for source in sources:
+        span = str(source["from"]) if source["from"] == source["to"] else f"{source['from']}-{source['to']}"
+        index = paths.get(source["path"])
+        items.append(f"{source['path']}#L{span}" if index is None else f"{index}:{span}" if many else span)
+    return " [" + ", ".join(items) + "]" if items else ""
 
 
 def cmd_lint(args: argparse.Namespace) -> int:

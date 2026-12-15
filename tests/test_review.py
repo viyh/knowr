@@ -229,3 +229,34 @@ def test_as_of_shows_claims_as_they_stood_and_what_became_of_them(setup):
         with pytest.raises(AskError) as caught:
             answer(index, "kex" if "map" in kwargs else None, **kwargs)
         assert message in str(caught.value)
+
+
+def test_detail_lists_each_pages_claims_by_what_happens_to_them(setup):
+    space, index, proposal = setup
+    sheets = Worksheets()
+    sheet = digest.worksheet(index, sheets, proposal)
+    cited = [{"input": "i1", "from": 1, "to": 2}]
+    operations = [
+        {"op": "supersede_claim", "claim": "kp2r8tc", "text": NEW_TEXT, "sources": cited, "reason": "The input says the key exchange changed.", "valid_from": "2026-12-12"},
+        {"op": "add_source", "claim": "kf9a3c7", "sources": [{"input": "i1", "from": 1, "to": 1}]},
+        {"op": "retract_claim", "claim": "kr8n2vd", "sources": cited, "reason": "pi4 was given away."},
+        {"op": "create_page", "page": "pages/keys.md", "kind": "knowledge", "title": "Keys", "sections": ["Exchange"], "keywords": ["kex"]},
+        {"op": "add_claim", "page": "pages/keys.md", "section": "Exchange", "text": "KEX is now mlkem768x25519-sha256.", "sources": cited,
+         "valid_from": None, "valid_until": None},
+    ]  # fmt: skip
+    payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Key exchange changed", "operations": operations, "skipped": []}
+    assert digest.submit(space, index, sheets, sheet.id, payload)["status"] == "held"
+    shown = review.detail(space.repo, proposal)
+    assert shown["summary"] == "Key exchange changed" and shown["reasons"] and not shown["reasons"][0].startswith("held")
+    raw = shown["inputs"][0]["path"]
+    pages = {page["page"]: page for page in shown["changes"]}
+    keys = pages["pages/keys.md"]
+    assert (keys["status"], keys["kind"], keys["title"], keys["keywords"]) == ("new", "knowledge", "Keys", ["kex"])
+    assert [(claim["change"], claim["section"], claim["text"]) for claim in keys["claims"]] == [("added", "Exchange", "KEX is now mlkem768x25519-sha256.")]
+    assert keys["claims"][0]["sources"] == [{"path": raw, "from": 1, "to": 2}]
+    changes = {claim["change"]: claim for page in shown["changes"] for claim in page["claims"]}
+    assert changes["replaced"]["text"] == NEW_TEXT and changes["replaced"]["reason"] == "The input says the key exchange changed."
+    assert changes["replaced"]["was"] and changes["replaced"]["valid_from"] == "2026-12-12"
+    assert changes["sourced"]["text"].startswith("forge is the build box") and changes["sourced"]["sources"] == [{"path": raw, "from": 1, "to": 1}]
+    assert changes["removed"]["text"] == "pi4 is a spare test box." and changes["removed"]["reason"] == "pi4 was given away."
+    assert sorted(changes) == ["added", "removed", "replaced", "sourced"]

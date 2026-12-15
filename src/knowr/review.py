@@ -68,9 +68,21 @@ def detail(repo: Repo, proposal_id: str) -> dict:
             "text": repo.show(head, path).decode("utf-8", "replace"),
         })  # fmt: skip
     digested = _page_commit(repo, head)
-    diff = ""
+    diff, message, changes, notes, reasons = "", None, [], [], []
     if digested:
         diff = repo.run("diff", "--no-color", "--no-renames", f"{digested}^", digested, "--", ".", ":(exclude)raw/")
+        message = repo.run("log", "-1", "--format=%B", digested).strip()
+        paragraphs = message.split("\n\n")
+        notes = [line for paragraph in paragraphs[1:-1] for line in paragraph.splitlines()]
+        policy = _trailer(repo, digested, "Knowr-Policy")
+        reasons = [reason for reason in policy.partition("(")[2].removesuffix(")").split("; ") if reason]
+        retracted = {}
+        for line in repo.run("log", "-1", "--format=%(trailers:key=Knowr-Retract,valueonly)", digested).splitlines():
+            claim_id, _, reason = line.partition(": ")
+            retracted[claim_id.strip()] = reason.strip()
+        changes = page_changes(repo, f"{digested}^", digested, retracted)
+    for entry in inputs:
+        entry["previous"] = (entry["origin"] or {}).get("previous")
     return {
         "proposal": proposal_id,
         "status": "held" if digested and _trailer(repo, head, "Knowr-Policy").startswith("held") else "pending",
@@ -78,8 +90,83 @@ def detail(repo: Repo, proposal_id: str) -> dict:
         "base": base,
         "behind": int(repo.run("rev-list", "--count", f"{base}..{proposals.MAIN}").strip()),
         "inputs": inputs,
-        "message": repo.run("log", "-1", "--format=%B", digested).strip() if digested else None,
+        "message": message,
+        "summary": message.split("\n\n")[0] if message else None,
+        "reasons": reasons,
+        "notes": notes,
+        "changes": changes,
         "diff": diff,
+    }
+
+
+def page_changes(repo: Repo, before: str, after: str, retracted: dict[str, str]) -> list[dict]:
+    """Each file a commit changes, in path order; for a page, its claims that were added, replaced, edited, given
+    new sources, or removed, in page order, with what a replaced claim said and why it was replaced or removed."""
+    files = []
+    for line in repo.run("diff", "--name-status", "--no-renames", before, after, "--", ".", ":(exclude)raw/").splitlines():
+        status, path = line.split("\t", 1)
+        old = _page_at(repo, before, path) if status != "A" and is_page_path(path) else None
+        new = _page_at(repo, after, path) if status != "D" and is_page_path(path) else None
+        files.append((path, {"A": "new", "D": "removed"}.get(status, "changed"), old, new))
+    earlier = {claim.id: claim for _, _, old, _ in files if old for claim in old.claims}
+    replaced = set()
+    for _, _, _, new in files:
+        for claim in new.claims if new else []:
+            if claim.footnote and claim.id not in earlier:
+                replaced.update(claim.footnote.supersedes)
+    found = []
+    for path, status, old, new in files:
+        page = {"page": path, "status": status, "kind": None, "title": None, "keywords": [], "claims": [], "notes": []}
+        if old is None and new is None:
+            page["notes"].append("not a page")
+            found.append(page)
+            continue
+        shown = new or old
+        page.update(kind=shown.kind, title=shown.title, keywords=list(shown.keywords))
+        before_claims = {claim.id: claim for claim in old.claims} if old else {}
+        for claim in new.claims if new else []:
+            previous = before_claims.get(claim.id)
+            footnote = claim.footnote
+            if previous is None:
+                was = [earlier[claim_id].text for claim_id in (footnote.supersedes if footnote else ()) if claim_id in earlier]
+                change = "replaced" if was else "added"
+                page["claims"].append(_claim(change, claim, footnote.sources if footnote else (), was, footnote.reason if was and footnote else None))
+            elif previous.text != claim.text:
+                page["claims"].append(_claim("edited", claim, (), [previous.text], None))
+            elif previous.footnote != footnote:
+                sources = [source for source in (footnote.sources if footnote else ()) if not previous.footnote or source not in previous.footnote.sources]
+                page["claims"].append(_claim("sourced", claim, sources, [], None))
+        after_ids = {claim.id for claim in new.claims} if new else set()
+        for claim in old.claims if old else []:
+            if claim.id not in after_ids and claim.id not in replaced:
+                page["claims"].append(_claim("removed", claim, (), [], retracted.get(claim.id)))
+        if old and new:
+            if old.title != new.title:
+                page["notes"].append(f"title: {old.title} -> {new.title}")
+            if old.keywords != new.keywords:
+                page["notes"].append("keywords: " + ", ".join(new.keywords))
+            sections = [" > ".join(section.path) for section in new.sections if section.path and not old.section(section.path)]
+            if sections:
+                page["notes"].append("new sections: " + ", ".join(sections))
+        found.append(page)
+    return found
+
+
+def _page_at(repo: Repo, commit: str, path: str):
+    return parse_page(repo.show(commit, path).decode("utf-8", "replace"), path)
+
+
+def _claim(change: str, claim, sources, was: list[str], reason: str | None) -> dict:
+    footnote = claim.footnote
+    return {
+        "change": change,
+        "section": " > ".join(claim.section),
+        "text": claim.text,
+        "sources": [{"path": source.path, "from": source.start, "to": source.end} for source in sources],
+        "was": was,
+        "reason": reason,
+        "valid_from": footnote.valid_from if footnote else None,
+        "valid_until": footnote.valid_until if footnote else None,
     }
 
 

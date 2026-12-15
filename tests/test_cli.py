@@ -82,3 +82,35 @@ def test_index_needs_rebuild(capsys):
         cli.main(["index"])
     assert exited.value.code == 2
     assert "--rebuild" in capsys.readouterr().err
+
+
+def test_the_review_screen_shows_why_where_from_and_changes_by_page(monkeypatch):
+    def entry(path, text, origin=None, redacted=False):
+        return {"path": path, "channel": "vacuum" if origin else "cli", "client": None, "trust": "imported", "note": None, "origin": origin,
+                "redacted": redacted, "previous": (origin or {}).get("previous"), "text": text}  # fmt: skip
+
+    long = "".join(f"line {number}\n" for number in range(1, 21))
+    origin = {"tool": "claude-code", "path": "~/.claude/CLAUDE.md", "previous": "raw/old.md"}
+    claims = [
+        {"change": "replaced", "section": "Steps", "text": "New.", "sources": [{"path": "raw/a.md", "from": 2, "to": 3}, {"path": "raw/b.md", "from": 1, "to": 1}],
+         "was": ["Old."], "reason": "Changed.", "valid_from": "2026-12-12", "valid_until": None},
+        {"change": "removed", "section": "Steps", "text": "Gone.", "sources": [], "was": [], "reason": "No longer.", "valid_from": None, "valid_until": None},
+    ]  # fmt: skip
+    shown = {
+        "proposal": "p1", "status": "held", "behind": 2, "message": "Two inputs", "summary": "Two inputs",
+        "inputs": [entry("raw/a.md", long, origin, redacted=True), entry("raw/b.md", "one\n")],
+        "reasons": ["redacts a secret", "policy reviews pages/x.md (process)"], "notes": ["Skipped raw/a.md#L3-3 as secret"],
+        "changes": [{"page": "pages/x.md", "status": "changed", "kind": "process", "title": "X", "keywords": [], "notes": [], "claims": claims}],
+    }  # fmt: skip
+    monkeypatch.setenv("NO_COLOR", "1")
+    out = cli._render(shown, 2, 5, cli._Look())
+    assert "PROPOSAL 2 of 5 · p1 · held" in out and "    • redacts a secret" in out and "Main has 2 newer commits" in out
+    assert "    Input 1: ~/.claude/CLAUDE.md (claude-code, vacuum)" in out and "secret lines hidden" in out and "newer version of raw/old.md" in out
+    assert "    1 changed page, 1 replaced, 1 removed.\n" in out and "    • Skipped raw/a.md#L3-3 as secret" in out
+    assert "  INPUT 1 (claims cite these line numbers)" in out and "  15  line 15" in out and "line 16" not in out
+    assert "  … 5 more lines: type i to see them all" in out and "  INPUT 2 (claims" in out and "  1  one" in out
+    assert "  pages/x.md  (changed)\n    Steps\n      ~ New. [1:2-3, 2:1] (from 2026-12-12)\n        was: Old.\n        why: Changed.\n      - Gone.\n" in out
+    assert cli._folded(shown) and "  20  line 20" in "\n".join(cli._inputs(shown, cli._Look(), full=True))
+    monkeypatch.delenv("NO_COLOR")
+    out = cli._render(shown, 2, 5, cli._Look())
+    assert "\033[1m  PROPOSAL 2 of 5" in out and "\033[33m      ~ New." in out and "\033[31m      - Gone." in out
