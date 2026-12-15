@@ -10,7 +10,7 @@ from knowr import files, intake
 from knowr.ask import tokens
 from knowr.index import Index
 from knowr.proposals import PENDING_PREFIX, open_proposals
-from knowr.worksheets import Worksheet, WorksheetError, Worksheets, _parts, build
+from knowr.worksheets import Worksheet, WorksheetError, Worksheets, _parts, build, halve
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00-08:00")
 CORRECTION = "Rotated the build box host key today.\nKEX is now mlkem768x25519-sha256.\n"
@@ -277,6 +277,18 @@ def test_parts_keep_inputs_whole_where_they_can_and_a_huge_line_alone():
         [{"input": "i1", "from": 1, "to": 2}, {"input": "i1", "from": 5, "to": 5}],
         [{"input": "i1", "from": 6, "to": 6}, {"input": "i1", "from": 9, "to": 9}],
     ]
+
+
+def test_halving_cuts_at_the_best_place_in_the_middle_third():
+    line = "x" * 396
+    work = [("i1", number, line) for number in range(1, 7)]
+    assert halve(work) == [[{"input": "i1", "from": 1, "to": 3}], [{"input": "i1", "from": 4, "to": 6}]]
+    work[2] = ("i1", 3, "## Heading")
+    assert halve(work) == [[{"input": "i1", "from": 1, "to": 2}], [{"input": "i1", "from": 3, "to": 6}]]
+    mixed = [("i1", 1, line), ("i1", 2, line), ("i2", 1, line), ("i2", 2, line), ("i2", 3, line)]
+    assert halve(mixed) == [[{"input": "i1", "from": 1, "to": 2}], [{"input": "i2", "from": 1, "to": 3}]]
+    assert halve([("i1", 1, "y" * 3000), ("i1", 2, "short")]) == [[{"input": "i1", "from": 1, "to": 1}], [{"input": "i1", "from": 2, "to": 2}]]
+    assert halve([("i1", 1, line)]) == []
 
 
 def test_nothing_to_add_is_not_truncated(basic):

@@ -167,6 +167,22 @@ def _parts(work: list[tuple[str, int, str]], budget: int) -> list[list[dict]]:
     return parts
 
 
+def halve(work: list[tuple[str, int, str]]) -> list[list[dict]]:
+    """The lines to write operations for, as two parts of about half each: cut at the best place in the middle
+    third, nearest the middle, or nearest the middle where there's none. None for a single line."""
+    if len(work) < 2:
+        return []
+    sizes = [tokens(f"{number}: {line}\n") for _, number, line in work]
+    total, held = sum(sizes), 0
+    best, score = 1, None
+    for cut in range(1, len(work)):
+        held += sizes[cut - 1]
+        found = (_rank(work, cut) if total / 3 <= held <= 2 * total / 3 else -1, -abs(held - total / 2))
+        if score is None or found > score:
+            best, score = cut, found
+    return [_ranges(work[:best]), _ranges(work[best:])]
+
+
 def _rank(work: list[tuple[str, int, str]], cut: int) -> int:
     """How good a place it is to start a new part: before a new input, before a heading, after a blank line."""
     if work[cut][0] != work[cut - 1][0]:

@@ -159,7 +159,7 @@ def test_a_good_answer_is_submitted_with_the_model_as_agent(served, fake, models
 
 def test_bad_answers_are_sent_back_until_one_passes(served, fake, models):
     proposal = tell(served, STORAGE + "Model case 2.\n")
-    fake.answers += ["not json at all", (ops("pages/model-two.md")[:40], "length"), ops("pages/model-two.md", time="03:00"), "```json\n" + ops("pages/model-two.md") + "\n```"]
+    fake.answers += ["not json at all", ops("pages/model-two.md", time="03:00"), "```json\n" + ops("pages/model-two.md") + "\n```"]
     served.env["FAKE_MODEL_KEY"] = "x"
     try:
         result = digest(served, "fake", "--proposal", proposal)
@@ -167,14 +167,59 @@ def test_bad_answers_are_sent_back_until_one_passes(served, fake, models):
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 0, result.stderr
     assert f"{proposal}: held by fake in 2 tries" in result.stdout
-    sent = [request["body"]["messages"] for request in fake.requests[-4:]]
-    assert [len(messages) for messages in sent] == [2, 4, 4, 4]
+    sent = [request["body"]["messages"] for request in fake.requests[-3:]]
+    assert [len(messages) for messages in sent] == [2, 4, 4]
     assert all(messages[:2] == sent[0] for messages in sent)
-    assert [messages[2]["content"] for messages in sent[1:]] == ["not json at all", ops("pages/model-two.md")[:40], ops("pages/model-two.md", time="03:00")]
+    assert [messages[2]["content"] for messages in sent[1:]] == ["not json at all", ops("pages/model-two.md", time="03:00")]
     feedback = [messages[3]["content"] for messages in sent[1:]]
     assert feedback[0].startswith("That answer wasn't JSON (")
-    assert feedback[1].startswith("That answer stopped at the output limit (1000 tokens)")
-    assert feedback[2].startswith("knowr checked that answer and found these problems:") and "03:00" in feedback[2]
+    assert feedback[1].startswith("knowr checked that answer and found these problems:") and "03:00" in feedback[1]
+
+
+def test_an_answer_cut_off_at_the_limit_has_its_lines_split_in_two(served, fake, models):
+    proposal = tell(served, STORAGE + "Model case 33.\n")
+    first = json.loads(ops("pages/model-33.md"))
+    first["operations"][1].update(text="The NAS keeps everything on a ZFS pool called tank.", sources=[{"input": "i1", "from": 1, "to": 1}])
+    second = json.loads(ops("pages/model-33.md"))
+    second["operations"] = second["operations"][1:]
+    fake.answers += [(ops("pages/model-33.md")[:40], "length"), json.dumps(first), json.dumps(second)]
+    served.env["FAKE_MODEL_KEY"] = "x"
+    try:
+        result = digest(served, "fake", "--proposal", proposal)
+    finally:
+        del served.env["FAKE_MODEL_KEY"]
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith(f"{proposal}: held by fake in 1 try, 3 operations, ")
+    sent = [request["body"]["messages"] for request in fake.requests]
+    assert [len(messages) for messages in sent] == [2, 2, 2]
+    assert "This is part" not in sent[0][1]["content"]
+    assert "split into 2 parts" in sent[1][1]["content"] and "This is part 1: i1 lines 1 to 1." in sent[1][1]["content"]
+    assert "2: It scrubs" not in sent[1][1]["content"]
+    assert "This is part 2: i1 lines 2 to 3." in sent[2][1]["content"] and "1: The NAS" not in sent[2][1]["content"]
+
+
+def test_a_single_line_cut_off_at_the_limit_is_asked_for_again_more_tersely(monkeypatch):
+    sheet = {
+        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.3", "today": "2026-12-14",
+        "inputs": [{"ref": "i1", "raw": "raw/x.md", "origin": "tell via cli", "note": None, "text": "1: The pool is tank.\n"}],
+        "pages": [], "claims": [], "truncated": False,
+    }  # fmt: skip
+    good = {"summary": "Pool", "operations": [], "skipped": [{"input": "i1", "from": 1, "to": 1, "reason": "not_durable", "note": None}]}
+    replies = [Reply('{"operations": [', True, 16384), Reply(json.dumps(good), False, 10)]
+    sent = []
+
+    def complete(messages):
+        sent.append(messages)
+        return replies[len(sent) - 1]
+
+    class Service:
+        def post(self, *path, body):
+            return sheet if "proposal" in body else {"status": "held", "policy": "held (review)"}
+
+    monkeypatch.setattr(backends, "backend", lambda name, entry: complete)
+    outcome = backends.digest(Service(), "me", "fake", {"adapter": "command", "max_tokens": 16384}, "p1", "Guide.", {"type": "object"})
+    assert (outcome.status, outcome.tries) == ("held", 1)
+    assert [len(messages) for messages in sent] == [2, 4] and sent[1][3]["content"].startswith("That answer stopped at the output limit")
 
 
 def test_answers_that_keep_failing_leave_the_proposal_pending(served, fake, models):
@@ -420,6 +465,14 @@ def test_parsing_answers():
     assert _parse(Reply('{"a": 1}', True, None), entry)[1].startswith("That answer stopped at the output limit (100 tokens)")
     messages = prompt("Guide.\n", {"type": "object"}, {"worksheet": "w1"})
     assert messages[0]["content"].startswith("Guide.\n\nAnswer with one JSON object") and messages[0]["content"].endswith('{"type":"object"}')
+
+
+def test_work_lines_are_a_parts_lines_or_each_inputs_changed_lines():
+    text = "1: # Storage\n2: The pool is tank.\n3: \n4: It scrubs on Sundays.\n"
+    sheet = {"inputs": [{"ref": "i1", "text": text}, {"ref": "i2", "text": "1: Old.\n2: New: yes.\n", "changed": [[2, 2]]}]}
+    whole = [("i1", 1, "# Storage"), ("i1", 2, "The pool is tank."), ("i1", 3, ""), ("i1", 4, "It scrubs on Sundays."), ("i2", 2, "New: yes.")]
+    assert backends.work_lines(sheet, None) == whole
+    assert backends.work_lines(sheet, [{"input": "i1", "from": 3, "to": 4}]) == [("i1", 3, ""), ("i1", 4, "It scrubs on Sundays.")]
 
 
 def test_a_split_worksheet_is_asked_for_a_part_at_a_time(monkeypatch):

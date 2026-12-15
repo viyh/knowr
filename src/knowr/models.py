@@ -21,6 +21,7 @@ from typing import IO, Any
 
 from knowr import files
 from knowr.client import ServiceError, Unreachable
+from knowr.worksheets import halve
 
 FILE = "models.yaml"
 SAFETY_CALLS = 10
@@ -83,10 +84,24 @@ def prompt(guide: str, schema: dict, worksheet: dict, note: str | None = None) -
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-def part_view(worksheet: dict, number: int, earlier: list[dict]) -> tuple[dict, str]:
+def work_lines(worksheet: dict, part: list[dict] | None) -> list[tuple[str, int, str]]:
+    """The lines a part asks for operations on, as (input, line number, text); for None, the whole worksheet's:
+    each input's changed lines where it has them, or all its lines."""
+    wanted = None if part is None else {(span["input"], line) for span in part for line in range(span["from"], span["to"] + 1)}
+    work = []
+    for entry in worksheet["inputs"]:
+        changed = {line for start, end in entry["changed"] for line in range(start, end + 1)} if "changed" in entry else None
+        for shown in entry["text"].split("\n")[:-1]:
+            number, text = shown.split(": ", 1) if ": " in shown else (shown.rstrip(":"), "")
+            line = int(number)
+            if (wanted is None and (changed is None or line in changed)) or (wanted is not None and (entry["ref"], line) in wanted):
+                work.append((entry["ref"], line, text))
+    return work
+
+
+def part_view(worksheet: dict, parts: list[list[dict]], number: int, earlier: list[dict]) -> tuple[dict, str]:
     """One part of a split worksheet, as the model sees it: the inputs with only the part's lines, and the pages
     that earlier parts' answers create; and the note that says which part it is."""
-    parts = worksheet["parts"]
     wanted: dict[str, set[int]] = {}
     for span in parts[number]:
         wanted.setdefault(span["input"], set()).update(range(span["from"], span["to"] + 1))
@@ -215,12 +230,13 @@ def digest(
     grow past the model's context on a large worksheet, and asks for only the fixes, which are merged into the last
     answer, so a long answer isn't written again for a few problems. A worksheet split into parts is asked for a part
     at a time, and the answers are joined into one submission; a retry goes to each part with problems, with that
-    part's answer and its problems. When a part's fixes stay unusable, its last answer is submitted again as it was,
-    so the last try can still keep what passes. The outcome carries every reply and each submission's problems.
+    part's answer and its problems. An answer that stops at the output limit has its lines split in two, each asked
+    for on its own, until a part is a single line. When a part's fixes stay unusable, its last answer is submitted
+    again as it was, so the last try can still keep what passes. The outcome carries every reply and each submission's problems.
     before_call runs before each request to the backend, and may raise to stop."""
     sheet = client.post("s", space, "digest", body={"proposal": proposal})
-    parts = len(sheet.get("parts") or []) or 1
-    asking = _Asking(backend(name, entry), entry, before_call, SAFETY_CALLS * parts, whole=parts > 1)
+    parts: list[list[dict] | None] = list(sheet.get("parts") or [None])
+    asking = _Asking(backend(name, entry), entry, before_call, SAFETY_CALLS * len(parts), whole=len(parts) > 1)
     agent = name if entry["adapter"] == "command" else f"{name} ({entry['model']})"
     started = time.monotonic()
     submitted: list[dict] = []
@@ -231,16 +247,23 @@ def digest(
     bases: list[list[dict]] = []
     answers: list[dict] = []
     shown: list[str] = []
-    for number in range(parts):
-        bases.append(prompt(guide, schema, sheet) if parts == 1 else prompt(guide, schema, *part_view(sheet, number, answers)))
-        answer, text = asking.ask(number, bases[number], None)
+    while len(answers) < len(parts):
+        number = len(answers)
+        base = prompt(guide, schema, sheet) if parts == [None] else prompt(guide, schema, *part_view(sheet, parts, number, answers))
+        halves = halve(work_lines(sheet, parts[number]))
+        answer, text = asking.ask(number, base, None, split=bool(halves))
+        if answer is None and asking.capped:
+            parts[number : number + 1] = halves
+            asking.split(number)
+            continue
         if answer is None:
             return outcome("pending", 0, 0, text or "no answer")
+        bases.append(base)
         answers.append(answer)
         shown.append(text)
     tries = 0
     while True:
-        submission = dict(answers[0]) if parts == 1 else _join(answers)
+        submission = dict(answers[0]) if len(parts) == 1 else _join(answers)
         submission["schema"] = "knowr.operations/0"
         submission["worksheet"] = sheet["worksheet"]
         tries += 1
@@ -253,7 +276,7 @@ def digest(
         last = "; ".join(_problem_line(item) for item in result["problems"][:3])
         if result["tries_left"] <= 0:
             return outcome("pending", tries, 0, last)
-        grouped = {0: result["problems"]} if parts == 1 else _by_part(result["problems"], answers)
+        grouped = {0: result["problems"]} if len(parts) == 1 else _by_part(result["problems"], answers)
         for number, problems in grouped.items():
             feedback = "knowr checked that answer and found these problems:\n" + json.dumps(problems, indent=1, ensure_ascii=False)
             feedback += "\n" + FIXES
@@ -278,12 +301,21 @@ class _Asking:
         self.whole = whole
         self.unusable: dict[int, int] = {}
         self.replies: list[dict] = []
+        self.capped = False
 
-    def ask(self, part: int, messages: list[dict], current: dict | None) -> tuple[dict | None, str]:
+    def split(self, part: int) -> None:
+        """Makes room for a part split in two: its unusable answers start over, and the halves get their requests."""
+        self.unusable.pop(part, None)
+        self.calls_left += SAFETY_CALLS
+        self.whole = True
+
+    def ask(self, part: int, messages: list[dict], current: dict | None, split: bool = False) -> tuple[dict | None, str]:
         """An answer without its schema and worksheet fields, and its text to show in a retry; or None and why the
-        last answer was unusable, empty when the requests ran out first."""
+        last answer was unusable, empty when the requests ran out first. With split, an answer that stops at the
+        output limit returns None at once and sets capped, so the part can be split instead of asked again."""
         start = messages
         problem = ""
+        self.capped = False
         while self.calls_left > 0:
             self.calls_left -= 1
             if self.before_call is not None:
@@ -291,6 +323,9 @@ class _Asking:
             reply = self.complete(messages)
             self.replies.append({"part": part, "stopped": reply.stopped, "tokens": reply.tokens, "text": reply.text})
             answer, problem = _parse(reply, self.entry)
+            if answer is None and split and reply.stopped:
+                self.capped = True
+                return None, problem
             shown = reply.text
             if answer is not None and current is not None and "operations" not in answer:
                 answer, problem = _merge(current, answer)
