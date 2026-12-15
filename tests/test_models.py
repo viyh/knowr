@@ -202,7 +202,7 @@ def test_answers_that_keep_failing_leave_the_proposal_pending(served, fake, mode
 def test_retries_ask_for_only_the_fixes(served, fake, models):
     proposal = tell(served, STORAGE + "Model case 6.\n")
     good = json.loads(ops("pages/model-six.md"))["operations"][1]
-    unusable = '{"fixes": [{"index": 5, "operation": null}]}'
+    unusable = '{"fixes": [{"index": "1", "operation": null}]}'
     fake.answers += [ops("pages/model-six.md", time="03:00"), unusable, json.dumps({"fixes": [{"index": 1, "operation": good}]})]
     served.env["FAKE_MODEL_KEY"] = "x"
     try:
@@ -218,6 +218,40 @@ def test_retries_ask_for_only_the_fixes(served, fake, models):
     assert sent[2][5]["content"] == "fixes[0] needs the index of an operation in the last answer, 0 to 1. Answer again with only the JSON object."
     shown = served.local("GET", f"/v0/admin/s/me/proposals/{proposal}").body
     assert "Knowr-Ops: create_page=1, add_claim=1" in shown["message"]
+
+
+def three_ops(page):
+    """A create_page, a claim that passes, and a claim whose time isn't in the input."""
+    document = json.loads(ops(page))
+    document["operations"].append(json.loads(ops(page, lead="It", time="03:00"))["operations"][1])
+    return json.dumps(document)
+
+
+def test_a_fix_for_an_operation_that_isnt_there_is_left_out(served, fake, models):
+    proposal = tell(served, STORAGE + "Model case 31.\n")
+    fake.answers += [three_ops("pages/model-twelve.md"), json.dumps({"fixes": [{"index": 7, "operation": None}, {"index": 2, "operation": None}]})]
+    served.env["FAKE_MODEL_KEY"] = "x"
+    try:
+        result = digest(served, "fake", "--proposal", proposal)
+    finally:
+        del served.env["FAKE_MODEL_KEY"]
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith(f"{proposal}: held by fake in 2 tries, 2 operations, ")
+    assert len(fake.requests) == 2
+
+
+def test_unusable_fixes_send_the_last_answer_again_so_the_last_try_keeps_what_passes(served, fake, models):
+    proposal = tell(served, STORAGE + "Model case 32.\n")
+    fake.answers += [three_ops("pages/model-thirteen.md"), "nope", "nope", "nope", "nope"]
+    served.env["FAKE_MODEL_KEY"] = "x"
+    try:
+        result = digest(served, "fake", "--proposal", proposal)
+    finally:
+        del served.env["FAKE_MODEL_KEY"]
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith(f"{proposal}: held by fake in 3 tries, 2 operations, ")
+    assert "held (left out 1 operation that failed their checks; " in result.stdout
+    assert fake.answers == [] and len(fake.requests) == 5
 
 
 def test_a_command_backend_gets_the_messages_on_standard_input(served, models):
@@ -304,7 +338,9 @@ def test_digest_with_a_model_checks_its_arguments(served, models):
         (["nothing"], "models.yaml has no model named 'nothing'; it has down, failing, fake, hanging, script"),
         (["fake", "--all", "--proposal", "p00000000"], "give one of --proposal, --all, --watch, or --mounts"),
         (["fake", "--watch", "--all"], "give one of --proposal, --all, --watch, or --mounts"),
-        (["fake", "--interval", "5m"], "--interval goes with --watch"),
+        (["fake", "--interval", "5m"], "--interval and --keep-failed go with --watch"),
+        (["fake", "--keep-failed", "/tmp"], "--interval and --keep-failed go with --watch"),
+        (["fake", "--watch", "--keep-failed", "/nowhere/at/all"], "--keep-failed needs a folder that exists: /nowhere/at/all"),
         (["fake", "--watch", "--interval", "soon"], "isn't a duration such as 90s, 5m, or 1h"),
         (["fake", "--watch", "--interval", "0"], "--interval must be more than 0"),
         (["fake", "--worksheet", "w1"], "leave out --worksheet and --ops"),
@@ -312,7 +348,7 @@ def test_digest_with_a_model_checks_its_arguments(served, models):
         result = digest(served, *args)
         assert result.returncode == 1 and error in result.stderr, (args, result.stderr)
     assert "--all needs --model" in served.cli("digest", "--all").stderr
-    assert "--watch, --interval, and --mounts need --model" in served.cli("digest", "--watch").stderr
+    assert "--watch, --interval, --keep-failed, and --mounts need --model" in served.cli("digest", "--watch").stderr
     assert digest(served, "fake").stdout == "Nothing is pending in space me.\n"
 
 

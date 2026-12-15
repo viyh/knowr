@@ -2,7 +2,8 @@
 # Starts knowr's digest watcher in a detached container that restarts with
 # Docker. It reaches knowr through the socket and the model backend through
 # the network, and sees only models.yaml and the backend's key file, each
-# mounted read-only.
+# mounted read-only, and the folder failed-digests, where it saves the replies
+# of digests that fail.
 set -eu
 
 usage() {
@@ -136,8 +137,13 @@ for file in $needed; do
 done
 set +f
 IFS=$old_ifs
+# The folder for failed digests, which only its owner can read.
+failed=$data/failed-digests
+mountable "$failed"
+[ ! -L "$failed" ] || die "$failed is a link"
+set -- "$@" --mount "type=bind,src=$failed,dst=/data/failed-digests"
 set -- "$@" --mount type=tmpfs,dst=/var/cache/knowr,readonly
-set -- "$@" "$image" knowr digest --model "$model" --watch
+set -- "$@" "$image" knowr digest --model "$model" --watch --keep-failed /data/failed-digests
 [ -z "$space" ] || set -- "$@" --space "$space"
 [ -z "$interval" ] || set -- "$@" --interval "$interval"
 
@@ -145,6 +151,8 @@ if [ -n "$print_only" ]; then
     show "$@"
     exit 0
 fi
+mkdir -p "$failed"
+chmod 700 "$failed"
 show "$@" >&2
 docker rm -f "$container-digest" >/dev/null 2>&1 || true
 exec "$@"

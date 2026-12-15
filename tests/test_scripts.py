@@ -406,9 +406,11 @@ def test_digest_watcher_is_isolated_and_sees_only_what_it_needs(store, docker):
         "type=tmpfs,dst=/data,tmpfs-mode=0755",
         f"type=bind,src={store}/models.yaml,dst=/data/models.yaml,readonly",
         f"type=bind,src={store}/runner.key,dst=/data/runner.key,readonly",
+        f"type=bind,src={store}/failed-digests,dst=/data/failed-digests",
         "type=tmpfs,dst=/var/cache/knowr,readonly",
     ]
-    assert args[-6:] == ["knowr:0", "knowr", "digest", "--model", "qwen", "--watch"]
+    assert args[-8:] == ["knowr:0", "knowr", "digest", "--model", "qwen", "--watch", "--keep-failed", "/data/failed-digests"]
+    assert not (store / "failed-digests").exists()
     listing = docker()[1]
     assert listing[:2] == ["run", "--rm"] and "--network" in listing and listing[listing.index("--network") + 1] == "none"
     assert f"type=bind,src={store}/models.yaml,dst=/data/models.yaml,readonly" in listing and listing[-4:] == ["digest", "--model", "qwen", "--mounts"]
@@ -420,7 +422,8 @@ def test_digest_watcher_replaces_a_running_one_and_passes_its_options_on(store, 
     assert result.returncode == 0, result.stderr
     *_, removal, started = docker()
     assert removal == ["rm", "-f", "knowr-digest"]
-    assert started[-6:] == ["claude", "--watch", "--space", "work", "--interval", "2m"] and started[:2] == ["run", "-d"]
+    assert started[-8:] == ["claude", "--watch", "--keep-failed", "/data/failed-digests", "--space", "work", "--interval", "2m"] and started[:2] == ["run", "-d"]
+    assert (store / "failed-digests").stat().st_mode & 0o777 == 0o700
     assert "docker run -d --name knowr-digest" in result.stderr
 
 
@@ -437,6 +440,9 @@ def test_digest_watcher_refuses_what_it_shouldnt_mount(store, tmp_path, monkeypa
     (store / "linked.key").symlink_to(store / "runner.key")
     needed.write_text("models.yaml\nlinked.key\n")
     assert "linked.key isn't a file" in run("knowr-digest", "qwen", "--print").stderr
+    needed.write_text("models.yaml\n")
+    (store / "failed-digests").symlink_to(store)
+    assert "failed-digests is a link" in run("knowr-digest", "qwen", "--print").stderr
     monkeypatch.setenv("FAKE_STATUS", "1")
     assert run("knowr-digest", "qwen", "--print").returncode == 1
 

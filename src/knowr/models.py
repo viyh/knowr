@@ -14,7 +14,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from typing import IO, Any
@@ -202,6 +202,8 @@ class Outcome:
     operations: int
     seconds: float
     detail: str
+    replies: list[dict] = field(default_factory=list)
+    submissions: list[dict] = field(default_factory=list)
 
 
 def digest(
@@ -213,12 +215,19 @@ def digest(
     grow past the model's context on a large worksheet, and asks for only the fixes, which are merged into the last
     answer, so a long answer isn't written again for a few problems. A worksheet split into parts is asked for a part
     at a time, and the answers are joined into one submission; a retry goes to each part with problems, with that
-    part's answer and its problems. before_call runs before each request to the backend, and may raise to stop."""
+    part's answer and its problems. When a part's fixes stay unusable, its last answer is submitted again as it was,
+    so the last try can still keep what passes. The outcome carries every reply and each submission's problems.
+    before_call runs before each request to the backend, and may raise to stop."""
     sheet = client.post("s", space, "digest", body={"proposal": proposal})
     parts = len(sheet.get("parts") or []) or 1
     asking = _Asking(backend(name, entry), entry, before_call, SAFETY_CALLS * parts, whole=parts > 1)
     agent = name if entry["adapter"] == "command" else f"{name} ({entry['model']})"
     started = time.monotonic()
+    submitted: list[dict] = []
+
+    def outcome(status: str, tries: int, kept: int, detail: str) -> Outcome:
+        return Outcome(proposal, status, tries, kept, time.monotonic() - started, detail, asking.replies, submitted)
+
     bases: list[list[dict]] = []
     answers: list[dict] = []
     shown: list[str] = []
@@ -226,7 +235,7 @@ def digest(
         bases.append(prompt(guide, schema, sheet) if parts == 1 else prompt(guide, schema, *part_view(sheet, number, answers)))
         answer, text = asking.ask(number, bases[number], None)
         if answer is None:
-            return Outcome(proposal, "pending", 0, 0, time.monotonic() - started, text or "no answer")
+            return outcome("pending", 0, 0, text or "no answer")
         answers.append(answer)
         shown.append(text)
     tries = 0
@@ -236,13 +245,14 @@ def digest(
         submission["worksheet"] = sheet["worksheet"]
         tries += 1
         result = client.post("s", space, "digest", body={**submission, "agent": agent})
+        operations = submission.get("operations")
+        submitted.append({"operations": len(operations) if isinstance(operations, list) else None, "problems": result.get("problems") or []})
         if result["status"] != "invalid":
-            seconds = time.monotonic() - started
-            kept = len(submission.get("operations") or []) - len(result.get("dropped") or [])
-            return Outcome(proposal, result["status"], tries, kept, seconds, result["policy"])
+            kept = len(operations if isinstance(operations, list) else []) - len(result.get("dropped") or [])
+            return outcome(result["status"], tries, kept, result["policy"])
         last = "; ".join(_problem_line(item) for item in result["problems"][:3])
         if result["tries_left"] <= 0:
-            return Outcome(proposal, "pending", tries, 0, time.monotonic() - started, last)
+            return outcome("pending", tries, 0, last)
         grouped = {0: result["problems"]} if parts == 1 else _by_part(result["problems"], answers)
         for number, problems in grouped.items():
             feedback = "knowr checked that answer and found these problems:\n" + json.dumps(problems, indent=1, ensure_ascii=False)
@@ -251,9 +261,8 @@ def digest(
                 feedback += " This is the last try: operations that still have problems are left out, and the rest is kept."
             messages = [*bases[number], {"role": "assistant", "content": shown[number]}, {"role": "user", "content": feedback}]
             answer, text = asking.ask(number, messages, answers[number])
-            if answer is None:
-                return Outcome(proposal, "pending", tries, 0, time.monotonic() - started, text or last)
-            answers[number], shown[number] = answer, text
+            if answer is not None:
+                answers[number], shown[number] = answer, text
 
 
 class _Asking:
@@ -268,6 +277,7 @@ class _Asking:
         self.calls_left = calls
         self.whole = whole
         self.unusable: dict[int, int] = {}
+        self.replies: list[dict] = []
 
     def ask(self, part: int, messages: list[dict], current: dict | None) -> tuple[dict | None, str]:
         """An answer without its schema and worksheet fields, and its text to show in a retry; or None and why the
@@ -279,6 +289,7 @@ class _Asking:
             if self.before_call is not None:
                 self.before_call()
             reply = self.complete(messages)
+            self.replies.append({"part": part, "stopped": reply.stopped, "tokens": reply.tokens, "text": reply.text})
             answer, problem = _parse(reply, self.entry)
             shown = reply.text
             if answer is not None and current is not None and "operations" not in answer:
@@ -352,7 +363,8 @@ FIXES = (
 
 
 def _merge(current: dict, answer: dict) -> tuple[dict | None, str]:
-    """The last answer with an answer's fixes applied, or None and what's wrong with the fixes."""
+    """The last answer with an answer's fixes applied, or None and what's wrong with the fixes. A fix for an
+    operation the last answer doesn't have is left out, since there's nothing for it to change."""
     fixes = answer.get("fixes")
     if not isinstance(fixes, list):
         return None, 'That answer had neither "operations" nor a "fixes" list.'
@@ -360,11 +372,12 @@ def _merge(current: dict, answer: dict) -> tuple[dict | None, str]:
     replaced: dict[int, dict | None] = {}
     for number, fix in enumerate(fixes):
         index = fix.get("index") if isinstance(fix, dict) else None
-        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(operations):
+        if not isinstance(index, int) or isinstance(index, bool):
             return None, f"fixes[{number}] needs the index of an operation in the last answer, 0 to {len(operations) - 1}."
         if "operation" not in fix or not (fix["operation"] is None or isinstance(fix["operation"], dict)):
             return None, f"fixes[{number}] needs an operation: the whole corrected operation, or null to leave it out."
-        replaced[index] = fix["operation"]
+        if 0 <= index < len(operations):
+            replaced[index] = fix["operation"]
     merged = {**current, "operations": [replaced.get(index, operation) for index, operation in enumerate(operations)]}
     merged["operations"] = [operation for operation in merged["operations"] if operation is not None]
     for key in ("summary", "skipped"):
@@ -397,6 +410,8 @@ def _problem_line(problem: dict) -> str:
 # Watching for pending proposals
 
 STALE_EXIT = 75
+KEEP_FAILED = 20
+PROPOSAL_ID = re.compile(r"p[0-9a-hjkmnp-tv-z]{8}")
 
 
 def watch(
@@ -412,13 +427,15 @@ def watch(
     sleep: Callable[[float], object] | None = None,
     cycles: int | None = None,
     stop: threading.Event | None = None,
+    keep: Path | None = None,
 ) -> int:
     """Digests each pending proposal in turn with a backend, every interval, until stop is set.
 
     A proposal whose tries run out isn't tried again until it changes. That's kept in memory, so after a restart it
     gets one more go. A backend that fails ends the round, and the proposal it failed on goes last in the next, so
     one that always fails can't hold up the rest. With daily_limit, the backend gets at most that many requests a
-    day, by the local date, counted from when the watcher started.
+    day, by the local date, counted from when the watcher started. With keep, each failed digest's replies and
+    problems are saved there for a person to read (see save_failed), and removed once the proposal digests.
 
     Returns STALE_EXIT once changed() says models.yaml changed, so Docker starts the watcher again with it, and 0
     once stop is set, after the proposal in progress.
@@ -501,12 +518,53 @@ def watch(
             else:
                 count = f"{outcome.operations} {'operation' if outcome.operations == 1 else 'operations'}"
                 _say(out, f"{proposal}: {outcome.status} by {name} in {tries}, {count}, {outcome.seconds:.1f}s: {outcome.detail}")
+            if keep is not None:
+                try:
+                    if outcome.status == "pending":
+                        save_failed(keep, space, name, outcome, datetime.fromtimestamp(clock()).astimezone())
+                    else:
+                        forget_failed(keep, proposal)
+                except OSError as error:
+                    problem(f"{proposal}: can't save or remove its failed replies in {keep}: {error.strerror}")
         cycle += 1
         if cycles is None or cycle < cycles:
             sleep(interval)
     if stop.is_set():
         _say(out, "stopping on request")
     return 0
+
+
+def save_failed(folder: Path, space: str, name: str, outcome: Outcome, when: datetime) -> None:
+    """Writes a failed digest to folder/PROPOSAL.json for a person to read: every reply, by part, and each
+    submission's problems. Replies can quote the input, secrets included, so the file is readable only by this user
+    and never logged. Only the newest KEEP_FAILED files are kept."""
+    if not PROPOSAL_ID.fullmatch(outcome.proposal):
+        return
+    record = {
+        "space": space,
+        "proposal": outcome.proposal,
+        "model": name,
+        "finished": when.isoformat(timespec="seconds"),
+        "tries": outcome.tries,
+        "seconds": round(outcome.seconds, 1),
+        "detail": outcome.detail,
+        "replies": outcome.replies,
+        "submissions": outcome.submissions,
+    }
+    temporary = folder / f".{outcome.proposal}.tmp"
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        json.dump(record, handle, indent=1, ensure_ascii=False)
+    os.replace(temporary, folder / f"{outcome.proposal}.json")
+    saved = sorted(folder.glob("p*.json"), key=lambda path: (path.stat().st_mtime, path.name), reverse=True)
+    for path in saved[KEEP_FAILED:]:
+        path.unlink(missing_ok=True)
+
+
+def forget_failed(folder: Path, proposal: str) -> None:
+    """Removes a proposal's saved failure once it digests."""
+    if PROPOSAL_ID.fullmatch(proposal):
+        (folder / f"{proposal}.json").unlink(missing_ok=True)
 
 
 def _say(out: IO[str], message: str) -> None:

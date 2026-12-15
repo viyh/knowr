@@ -89,6 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
     digest.add_argument("--all", action="store_true", help="with --model, digest every pending proposal, one at a time")
     digest.add_argument("--watch", action="store_true", help="with --model, keep digesting pending proposals as they arrive")
     digest.add_argument("--interval", help="with --watch, how often to check, such as 60s (default: 60s)")
+    digest.add_argument("--keep-failed", metavar="DIR", help="with --watch, save each failed digest's replies and problems in DIR")
     digest.add_argument("--mounts", action="store_true", help="with --model, print the files knowr-digest mounts from the data folder")
 
     model = commands.add_parser("model", help="list the model backends in models.yaml")
@@ -303,15 +304,15 @@ def cmd_digest(args: argparse.Namespace) -> int:
             raise UsageError("--model fills in worksheets itself; leave out --worksheet and --ops")
         if sum([bool(args.proposal), args.all, args.watch, args.mounts]) > 1:
             raise UsageError("give one of --proposal, --all, --watch, or --mounts")
-        if args.interval is not None and not args.watch:
-            raise UsageError("--interval goes with --watch")
+        if (args.interval is not None or args.keep_failed is not None) and not args.watch:
+            raise UsageError("--interval and --keep-failed go with --watch")
         if args.mounts:
             return _watch_mounts(args.model)
         if args.watch:
             return _watch(args, client)
         return _digest_with_model(args, client)
-    if args.watch or args.mounts or args.interval is not None:
-        raise UsageError("--watch, --interval, and --mounts need --model")
+    if args.watch or args.mounts or args.interval is not None or args.keep_failed is not None:
+        raise UsageError("--watch, --interval, --keep-failed, and --mounts need --model")
     if args.all:
         raise UsageError("--all needs --model")
     if args.worksheet is None:
@@ -396,9 +397,12 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
         raise UsageError(str(error)) from None
     if interval <= 0:
         raise UsageError("--interval must be more than 0")
+    keep = Path(args.keep_failed) if args.keep_failed is not None else None
+    if keep is not None and not keep.is_dir():
+        raise UsageError(f"--keep-failed needs a folder that exists: {keep}")
     path = Instance.from_env().root / FILE
     started = _signature(path)
-    return watch(client, args.space, args.model, entry, sys.stdout, interval=interval, changed=lambda: _signature(path) != started, stop=stop_on_signals())
+    return watch(client, args.space, args.model, entry, sys.stdout, interval=interval, changed=lambda: _signature(path) != started, stop=stop_on_signals(), keep=keep)
 
 
 def _signature(path: Path) -> tuple | None:

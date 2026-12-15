@@ -39,7 +39,7 @@ docker run -d --name knowr -e TZ=America/New_York --add-host=host.docker.interna
 `scripts/knowr-digest NAME` starts `knowr digest --model NAME --watch` in its own container, `knowr-digest`, which restarts with Docker and replaces one already running ([07-tell-digest.md](07-tell-digest.md#unattended-digests-m4)).
 
 - **Isolated:** a read-only filesystem, no Linux capabilities, and no new privileges.
-- **Narrow mounts:** knowr's socket folder, read-only, and from the data folder only `models.yaml` and the backend's key file, each read-only, in a `/data` that only root can write. The image lists those files from `models.yaml` in a container with no network.
+- **Narrow mounts:** knowr's socket folder, read-only, and from the data folder only `models.yaml` and the backend's key file, each read-only, in a `/data` that only root can write. The one writable mount is the data folder's `failed-digests`, which the script creates for its owner only, where the watcher saves failed digests. The image lists those files from `models.yaml` in a container with no network.
 - **Keys only from a file:** a backend with `api_key_env` is refused, since a container's environment shows in `docker inspect`. A key file must be in the data folder.
 - **Network:** the default bridge, with `host.docker.internal`, to reach the backend.
 - **The data folder** must be a folder on the host, mounted at `/data`, as in the run command above.

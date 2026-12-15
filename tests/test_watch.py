@@ -1,6 +1,8 @@
 """knowr digest --watch: which pending proposals the watcher digests, when it waits, and when it stops."""
 
 import io
+import json
+import os
 import threading
 from datetime import datetime
 
@@ -46,7 +48,8 @@ def digests(monkeypatch):
         status = answer.get("status", "held")
         if status != "pending":
             client.pending.pop(proposal, None)
-        return Outcome(proposal, status, 1, 0 if status == "pending" else 2, 0.5, "held (review)" if status == "held" else "not checked")
+        detail = "held (review)" if status == "held" else "not checked"
+        return Outcome(proposal, status, 1, 0 if status == "pending" else 2, 0.5, detail, answer.get("replies", []), answer.get("submissions", []))
 
     monkeypatch.setattr(models, "digest", digest)
     return calls, table
@@ -137,3 +140,51 @@ def test_stopping_waits_for_the_proposal_in_progress(digests):
     code, out = run(FakeClient(p1="h1", p2="h2"), stop=stop)
     assert code == 0 and calls == ["p1"]
     assert "p1: held by m" in out and out.rstrip().endswith("stopping on request")
+
+
+def test_a_failed_digest_is_saved_for_a_person_and_removed_once_it_digests(digests, tmp_path):
+    calls, table = digests
+    client = FakeClient(p1234abcd="h1", p5678efgh="h2")
+    reply = {"part": 0, "stopped": True, "tokens": 16384, "text": '{"operations": ['}
+    problems = [{"index": 3, "field": "text", "message": "not in the cited lines"}]
+    table["p1234abcd"] = {"status": "pending", "replies": [reply], "submissions": [{"operations": 4, "problems": problems}]}
+    code, out = run(client, cycles=1, keep=tmp_path, clock=lambda: NOON)
+    assert code == 0 and sorted(path.name for path in tmp_path.iterdir()) == ["p1234abcd.json"]
+    saved = tmp_path / "p1234abcd.json"
+    assert saved.stat().st_mode & 0o777 == 0o600
+    record = json.loads(saved.read_text())
+    assert (record["space"], record["proposal"], record["model"], record["detail"]) == ("me", "p1234abcd", "m", "not checked")
+    assert record["replies"] == [reply] and record["submissions"] == [{"operations": 4, "problems": problems}]
+    assert record["finished"].startswith("2026-12-13T12:00:00")
+    assert '{"operations": [' not in out
+    table["p1234abcd"] = {}
+    client.pending["p1234abcd"] = "h3"
+    run(client, cycles=1, keep=tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_only_the_newest_failed_digests_are_kept(digests, tmp_path, monkeypatch):
+    calls, table = digests
+    monkeypatch.setattr(models, "KEEP_FAILED", 2)
+    for name, age in (("paaaaaaaa.json", 2000), ("pbbbbbbbb.json", 1000)):
+        (tmp_path / name).write_text("{}")
+        os.utime(tmp_path / name, (NOON - age, NOON - age))
+    (tmp_path / "notes.txt").write_text("mine")
+    table["p1234abcd"] = {"status": "pending"}
+    run(FakeClient(p1234abcd="h1"), cycles=1, keep=tmp_path)
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["notes.txt", "p1234abcd.json", "pbbbbbbbb.json"]
+
+
+def test_a_proposal_that_isnt_a_proposal_id_is_never_saved(tmp_path):
+    outcome = Outcome("../escape", "pending", 1, 0, 0.5, "not checked")
+    models.save_failed(tmp_path / "failed", "me", "m", outcome, datetime.fromtimestamp(NOON))
+    models.forget_failed(tmp_path, "../escape")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_folder_it_cant_write_is_logged_and_the_watcher_goes_on(digests, tmp_path):
+    calls, table = digests
+    table["p1234abcd"] = {"status": "pending"}
+    code, out = run(FakeClient(p1234abcd="h1", p5678efgh="h2"), cycles=1, keep=tmp_path / "missing")
+    assert code == 0 and calls == ["p1234abcd", "p5678efgh"]
+    assert f"p1234abcd: can't save or remove its failed replies in {tmp_path / 'missing'}: No such file or directory" in out
