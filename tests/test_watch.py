@@ -73,7 +73,7 @@ def test_a_proposal_whose_tries_run_out_waits_until_it_changes(digests):
     code, out = run(client, sleep=sleep, cycles=3, interval=30)
     assert code == 0 and calls == ["p1", "p2", "p2"] and sleeps == [30, 30]
     assert "p1: held by m in 1 try, 2 operations, 0.5s: held (review)" in out
-    assert out.count("p2: still pending after 1 try by m, 0.5s; it waits until it changes") == 2
+    assert out.count("p2: still pending after 1 try by m, 0.5s; it waits until it changes: not checked") == 2
     assert "every 30s" in out.splitlines()[0]
 
 

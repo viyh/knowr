@@ -371,7 +371,7 @@ def watch(
             tries = f"{outcome.tries} {'try' if outcome.tries == 1 else 'tries'}"
             if outcome.status == "pending":
                 given_up[proposal] = heads[proposal]
-                _say(out, f"{proposal}: still pending after {tries} by {name}, {outcome.seconds:.1f}s; it waits until it changes")
+                _say(out, f"{proposal}: still pending after {tries} by {name}, {outcome.seconds:.1f}s; it waits until it changes: {outcome.detail}")
             else:
                 count = f"{outcome.operations} {'operation' if outcome.operations == 1 else 'operations'}"
                 _say(out, f"{proposal}: {outcome.status} by {name} in {tries}, {count}, {outcome.seconds:.1f}s: {outcome.detail}")
