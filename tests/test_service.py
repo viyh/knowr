@@ -377,6 +377,36 @@ def test_a_broken_tokens_file_stops_the_start(serve):
     assert "tokens.yaml" in service.logged()
 
 
+def test_the_service_says_which_time_zone_it_uses(serve):
+    service = serve(TZ="").start()
+    assert "created config.yaml" in service.logged()
+    assert "time zone UTC; set timezone in config.yaml in the data folder to use another" in service.logged()
+    service.stop()
+    (service.root / "data" / "config.yaml").write_text("version: 0\ntimezone: America/Los_Angeles\n")
+    service.start()
+    assert "time zone America/Los_Angeles\n" in service.logged()
+    assert service.local("GET", "/v0/admin/timezone").body == {"timezone": "America/Los_Angeles"}
+    assert service.http("GET", "/v0/admin/timezone", token=make_token(service, None, "write", "me")).status == 404
+
+
+def test_tz_comes_before_the_time_zone_in_config_yaml(serve):
+    service = serve(TZ="Europe/Berlin")
+    (service.root / "data").mkdir()
+    (service.root / "data" / "config.yaml").write_text("version: 0\ntimezone: America/Los_Angeles\n")
+    service.start()
+    assert service.local("GET", "/v0/admin/timezone").body == {"timezone": "Europe/Berlin"}
+    assert service.cli("recent").returncode == 0
+
+
+def test_a_time_zone_that_doesnt_exist_stops_the_start(serve):
+    service = serve(TZ="")
+    (service.root / "data").mkdir()
+    (service.root / "data" / "config.yaml").write_text("version: 0\ntimezone: Mars/Olympus\n")
+    assert service.run() == 1
+    assert "config.yaml, timezone: 'Mars/Olympus' isn't a time zone such as America/Los_Angeles" in service.logged()
+    assert "knowr: config.yaml" in service.cli("recent").stderr
+
+
 def test_the_service_creates_a_private_socket_folder(serve):
     service = serve().start()
     assert stat.S_IMODE(os.stat(service.socket.parent).st_mode) == 0o700

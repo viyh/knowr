@@ -8,10 +8,12 @@ problems sends them back and tries again, as many times as the service allows.
 import json
 import os
 import re
+import socket
 import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -181,7 +183,10 @@ def _openai(name: str, entry: dict, messages: list[dict]) -> Reply:
         raise ModelError(f"{name}: {entry['url']} answered {error.code}: {detail}") from None
     except (urllib.error.URLError, TimeoutError, OSError) as error:
         reason = getattr(error, "reason", error)
-        raise ModelError(f"{name}: can't reach {entry['url']}: {reason}") from None
+        hint = ""
+        if isinstance(reason, socket.gaierror) and urllib.parse.urlsplit(entry["url"]).hostname == "host.docker.internal":
+            hint = "; start the container with --add-host=host.docker.internal:host-gateway to reach this computer"
+        raise ModelError(f"{name}: can't reach {entry['url']}: {reason}{hint}") from None
     except ValueError:
         raise ModelError(f"{name}: {entry['url']} didn't answer with JSON") from None
     try:

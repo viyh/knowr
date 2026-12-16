@@ -3,6 +3,8 @@
 import os
 import re
 import shutil
+import time
+import zoneinfo
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -14,6 +16,9 @@ from knowr.pages import Finding, Page, parse_page
 SPACE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 DEFAULT_SPACE = "me"
 SKIPPED_DIRS = {".git", ".knowr", "raw"}
+# A time zone name such as America/Los_Angeles, or a POSIX rule such as PST8PDT,M3.2.0,M11.1.0.
+TIMEZONE = re.compile(r"(?!.*\.\.)[A-Za-z<][A-Za-z0-9_+\-/<>,.:]{0,63}")
+LOCALTIME = Path("/etc/localtime")
 
 
 def is_page_path(path: str) -> bool:
@@ -112,6 +117,14 @@ rules:
     stale_after: 365d
 """
 
+DEFAULT_SETTINGS = """\
+# knowr's settings for this data folder. Each space has its own in .knowr/config.yaml.
+version: 0
+# The time zone for the dates and times knowr records and shows. TZ, if set,
+# comes first; without either, knowr uses UTC.
+# timezone: America/Los_Angeles
+"""
+
 DEFAULT_TOKENS = """\
 # Network tokens, stored only as SHA-256 hashes. Manage them with knowr token.
 version: 0
@@ -142,12 +155,26 @@ class Instance:
     def tokens_file(self) -> Path:
         return self.root / "tokens.yaml"
 
+    @property
+    def config_file(self) -> Path:
+        return self.root / "config.yaml"
+
+    def settings(self) -> dict:
+        """config.yaml's settings, or none when there's no such file."""
+        if not self.config_file.is_file():
+            return {"version": 0}
+        return files.load_yaml(self.config_file, "instance", "config.yaml")
+
     def init(self) -> list[str]:
         """Creates whatever is missing, never overwrites, and returns what it created."""
         created = []
         if not (self.spaces_dir / DEFAULT_SPACE).exists():
             create_space(self.spaces_dir / DEFAULT_SPACE)
             created.append(f"space {DEFAULT_SPACE}")
+        if not self.config_file.exists():
+            self.root.mkdir(parents=True, exist_ok=True)
+            self.config_file.write_text(DEFAULT_SETTINGS, encoding="utf-8")
+            created.append("config.yaml")
         if not self.tokens_file.exists():
             self.root.mkdir(parents=True, exist_ok=True)
             descriptor = os.open(self.tokens_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -248,6 +275,38 @@ class Space:
     def envelope(self, raw_path: str) -> dict:
         envelope_path = (self.root / raw_path).with_suffix(".json")
         return files.load_json(envelope_path, "envelope", f"{self.name}/{envelope_path.relative_to(self.root).as_posix()}")
+
+
+def use_timezone(instance: Instance) -> str:
+    """Sets this process's time zone from config.yaml's timezone unless TZ is set, and returns the zone in use."""
+    if not os.environ.get("TZ"):
+        zone = instance.settings().get("timezone")
+        if zone is not None:
+            try:
+                zoneinfo.ZoneInfo(zone)
+            except (ValueError, zoneinfo.ZoneInfoNotFoundError):
+                raise files.FileError("config.yaml", f"{zone!r} isn't a time zone such as America/Los_Angeles", key="timezone") from None
+            adopt_timezone(zone)
+    return current_timezone()
+
+
+def adopt_timezone(zone: str) -> None:
+    """Sets this process's time zone, unless TZ is set."""
+    if not os.environ.get("TZ") and TIMEZONE.fullmatch(zone):
+        os.environ["TZ"] = zone
+        time.tzset()
+
+
+def current_timezone() -> str:
+    """The time zone this process uses, as a TZ value: TZ if set, else the rule at the end of /etc/localtime, else UTC."""
+    if zone := os.environ.get("TZ"):
+        return zone
+    try:
+        data = LOCALTIME.read_bytes()
+    except OSError:
+        return "UTC"
+    rule = data.rstrip(b"\n").rpartition(b"\n")[2].decode("ascii", "replace") if data.startswith(b"TZif") else ""
+    return rule if TIMEZONE.fullmatch(rule) else "UTC"
 
 
 def duplicate_claims(pages: list[Page]) -> list[Finding]:

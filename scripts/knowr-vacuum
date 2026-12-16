@@ -21,7 +21,7 @@ Usage: knowr-vacuum claude-code [--path DIR] [options]
   --print             print the docker command without running it
 
 KNOWR_CONTAINER names the knowr container (default: knowr), and
-KNOWR_IMAGE the image (default: knowr:0).
+KNOWR_IMAGE the image (default: knowr).
 EOF
     exit "${1:-2}"
 }
@@ -203,7 +203,7 @@ case $remote in
 esac
 
 container=${KNOWR_CONTAINER:-knowr}
-image=${KNOWR_IMAGE:-knowr:0}
+image=${KNOWR_IMAGE:-knowr}
 home=$(real_folder "${HOME:?}") || die "$HOME isn't a folder"
 nl='
 '

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:instance:0",
+  "title": "knowr instance settings",
+  "description": "/data/config.yaml: settings for the whole data folder. Each space has its own .knowr/config.yaml.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {"type": "integer", "const": 0},
+    "timezone": {
+      "type": "string",
+      "title": "a time zone such as America/Los_Angeles",
+      "description": "The time zone for the dates and times knowr records and shows. TZ, if set, comes first; without either, UTC.",
+      "pattern": "^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$"
+    }
+  }
+}

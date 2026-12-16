@@ -146,7 +146,7 @@ def test_vacuum_is_isolated(claude):
     assert "--volumes-from" not in args
     assert "type=volume,src=knowr-run,dst=/run/knowr,readonly" in mounts(args)
     assert "--read-only" in args
-    assert args[-4:] == ["knowr:0", "knowr", "vacuum", "claude-code"]
+    assert args[-4:] == ["knowr", "knowr", "vacuum", "claude-code"]
 
 
 def test_the_claude_code_hooks_file_runs_the_hook_and_never_blocks():
@@ -173,7 +173,7 @@ def test_vacuum_takes_knowrs_time_zone(claude, monkeypatch):
     monkeypatch.setenv("FAKE_INSPECT", "volume\\0037knowr-run\\0037/var/lib/docker/volumes/knowr-run/_data\\0037TZ=Europe/Berlin")
     args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(claude), "--print").stdout)
     assert args[args.index("TZ=Europe/Berlin") - 1] == "-e"
-    assert args.index("TZ=Europe/Berlin") < args.index("knowr:0")
+    assert args.index("TZ=Europe/Berlin") < args.index("knowr")
 
 
 def test_vacuum_mounts_only_what_exists(tmp_path):
@@ -229,7 +229,7 @@ def test_vacuum_names_a_folder_outside_home_by_its_path(tmp_path, monkeypatch):
     root = tmp_path / "elsewhere"
     (root / "rules").mkdir(parents=True)
     args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(root), "--print").stdout)
-    assert args[-6:] == ["knowr:0", "knowr", "vacuum", "claude-code", "--host-path", str(root.resolve())]
+    assert args[-6:] == ["knowr", "knowr", "vacuum", "claude-code", "--host-path", str(root.resolve())]
     monkeypatch.setenv("HOME", str(tmp_path))
     args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(root), "--print").stdout)
     assert args[-2:] == ["--host-path", "~/elsewhere"]
@@ -248,7 +248,7 @@ def test_vacuum_passes_its_options_on(claude, docker):
     result = run("knowr-vacuum", "claude-code", "--space", "work", "--watch", "--interval", "30s", "--settle", "2m")
     assert result.returncode == 0, result.stderr
     started = docker()[-1]
-    assert started[started.index("knowr:0") :] == ["knowr:0", "knowr", "vacuum", "claude-code", "--space", "work", "--watch", "--interval", "30s", "--settle", "2m"]
+    assert started[started.index("knowr") :] == ["knowr", "knowr", "vacuum", "claude-code", "--space", "work", "--watch", "--interval", "30s", "--settle", "2m"]
 
 
 def sources_setup(tmp_path, claude, text="claude\tclaude-code\t~/.claude\nnotes\t-\t~/notes\n"):
@@ -266,7 +266,7 @@ def test_vacuum_mounts_what_a_sources_file_lists(claude, docker, tmp_path, monke
     result = run("knowr-vacuum", "--sources", str(sources), "--dry-run")
     assert result.returncode == 0, result.stderr
     query, _, started = docker()
-    assert query == ["run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "knowr:0", "knowr", "vacuum", "--sources", "-", "--mounts"]
+    assert query == ["run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "knowr", "knowr", "vacuum", "--sources", "-", "--mounts"]
     home = tmp_path.resolve()
     found = {}
     for spec in mounts(started):
@@ -282,7 +282,7 @@ def test_vacuum_mounts_what_a_sources_file_lists(claude, docker, tmp_path, monke
         f"{home}/notes": "/sources/notes",
         f"{home}/vacuum.yaml": "/etc/knowr/vacuum.yaml",
     }
-    assert started[started.index("knowr:0") :] == ["knowr:0", "knowr", "vacuum", "--sources", "/etc/knowr/vacuum.yaml", "--dry-run"]
+    assert started[started.index("knowr") :] == ["knowr", "knowr", "vacuum", "--sources", "/etc/knowr/vacuum.yaml", "--dry-run"]
     assert started[started.index("--network") + 1] == "none"
 
 
@@ -409,7 +409,7 @@ def test_digest_watcher_is_isolated_and_sees_only_what_it_needs(store, docker):
         f"type=bind,src={store}/failed-digests,dst=/data/failed-digests",
         "type=tmpfs,dst=/var/cache/knowr,readonly",
     ]
-    assert args[-8:] == ["knowr:0", "knowr", "digest", "--model", "qwen", "--watch", "--keep-failed", "/data/failed-digests"]
+    assert args[-8:] == ["knowr", "knowr", "digest", "--model", "qwen", "--watch", "--keep-failed", "/data/failed-digests"]
     assert not (store / "failed-digests").exists()
     listing = docker()[1]
     assert listing[:2] == ["run", "--rm"] and "--network" in listing and listing[listing.index("--network") + 1] == "none"
@@ -450,7 +450,7 @@ def test_digest_watcher_refuses_what_it_shouldnt_mount(store, tmp_path, monkeypa
 def test_digest_watcher_needs_knowrs_data_in_a_host_folder(store, monkeypatch):
     socket = "volume\\0037knowr-run\\0037/var/lib/docker/volumes/knowr-run/_data"
     monkeypatch.setenv("FAKE_INSPECT", f"{socket}\\0037\\0037volume\\0037/var/lib/docker/volumes/knowr-data/_data")
-    assert "knowr's data folder must be a folder on this machine" in run("knowr-digest", "qwen", "--print").stderr
+    assert "needs knowr's data folder on this computer, for models.yaml: start knowr with -v ~/knowr:/data" in run("knowr-digest", "qwen", "--print").stderr
     monkeypatch.setenv("FAKE_INSPECT", f"{socket}\\0037\\0037bind\\0037{store / 'nowhere'}")
     assert "there's no models.yaml in" in run("knowr-digest", "qwen", "--print").stderr
 

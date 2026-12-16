@@ -1,6 +1,10 @@
+import os
+import time
+
 import pytest
 
 from knowr import __version__, cli
+from knowr.client import Unreachable
 
 
 def test_version(capsys):
@@ -122,3 +126,30 @@ def test_the_review_screen_shows_why_where_from_and_changes_by_page(monkeypatch)
 def test_times_are_shown_in_the_local_time_zone(pacific):
     assert cli._when("2026-12-16T05:09:00Z") == "2026-12-15 21:09"
     assert cli._when("2026-12-15T21:09:30-08:00") == "2026-12-15 21:09"
+
+
+class Answers:
+    """A client whose service gives one answer to every GET."""
+
+    def __init__(self, answer):
+        self.answer = answer
+
+    def get(self, *path):
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+def test_a_watcher_takes_the_services_time_zone_unless_tz_is_set(monkeypatch):
+    monkeypatch.setenv("TZ", "")
+    try:
+        cli._service_timezone(Answers(Unreachable("knowr isn't running")))
+        assert os.environ["TZ"] == ""
+        cli._service_timezone(Answers({"timezone": "America/Los_Angeles"}))
+        assert os.environ["TZ"] == "America/Los_Angeles"
+        assert cli._when("2026-12-16T05:09:00Z") == "2026-12-15 21:09"
+        cli._service_timezone(Answers({"timezone": "Europe/Berlin"}))
+        assert os.environ["TZ"] == "America/Los_Angeles"
+    finally:
+        monkeypatch.undo()
+        time.tzset()

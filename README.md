@@ -4,67 +4,95 @@ knowr keeps the context your agents need (facts, decisions, preferences, procedu
 
 - **Push anything.** An agent or a person sends a sentence or a whole doc with `tell`. It's searchable at once.
 - **Ask in plain words.** `ask` returns a short briefing with sources, sized to a token budget. With no query, it returns a map of everything the space covers.
-- **Interpret later.** `digest` turns pending inputs into claims on pages, checking for conflicts and holding risky changes for review (M2).
+- **Interpret later.** `digest` turns pending inputs into claims on pages, checking for conflicts and holding risky changes for review.
 - **Keep what you have.** The vacuum copies in existing memories, such as Claude Code's, without touching the originals.
 
 > **Status: pre-release.** The design is done ([spec v0.2](spec/README.md)), and milestones M1 to M3 are built: storing and asking, digesting with a model you choose, review, policy, and lint. M4 is built, with acceptance testing next: unattended digests, with any CLI on the host as a backend, starting with `claude`. Teams come next. See the [roadmap](#roadmap).
 
-**Contents:** [Quickstart](#quickstart) · [How it works](#how-it-works) · [Commands](#commands) · [Pulling in memories](#pulling-in-memories-the-vacuum) · [Network access](#network-access-and-tokens) · [Security](#security) · [Teams](#teams) · [Removing knowr](#removing-knowr) · [Roadmap](#roadmap) · [Repository](#repository) · [Development](#development)
+**Contents:** [Quickstart](#quickstart) · [Usage](#usage) · [Build](#build) · [Details](#details): [How it works](#how-it-works) · [Commands](#commands) · [Settings](#settings) · [Digesting](#digesting-with-a-local-model) · [The vacuum](#pulling-in-memories-the-vacuum) · [Claude Code hooks](#claude-code-hooks) · [Network access](#network-access-and-tokens) · [Security](#security) · [Teams](#teams) · [Removing knowr](#removing-knowr) · [Roadmap](#roadmap) · [Repository](#repository) · [Development](#development)
 
 ## Quickstart
 
-You need Docker (Docker Desktop, Colima, or Docker Engine) and a checkout of this repo.
-
-**1. Build the image.**
+You need Docker: Docker Desktop, Colima, or Docker Engine. The image isn't on Docker Hub yet, so [build it](#build) first.
 
 ```bash
-docker build -t knowr:0 .
+docker run -d --name knowr knowr
 ```
 
-**2. Start knowr.** Your knowledge lives in `~/knowr`, as Markdown in git. Nothing listens outside the container. Set `TZ` to your time zone; without it, dates are in UTC.
+That's a working instance: one space, nothing listening outside the container, and no password or token to set up.
+
+**Keep your data in a folder.** Without `-v`, it lives in a Docker volume that `docker rm -v knowr` deletes. A folder keeps it as Markdown in git, which you can read and back up:
 
 ```bash
-docker run -d --name knowr -e TZ=America/New_York --add-host=host.docker.internal:host-gateway -v ~/knowr:/data knowr:0
+docker run -d --name knowr -v ~/knowr:/data knowr
 ```
 
-**3. Connect Claude Code.** `--scope user` makes knowr available in every project. Any MCP client that starts stdio servers connects the same way.
+**Set your time zone.** A container can't see your computer's time zone, so dates are in UTC until you name one. knowr creates `config.yaml` in the data folder on first start; set it there, then `docker restart knowr`:
+
+```yaml
+version: 0
+timezone: America/Los_Angeles
+```
+
+Or pass it on the run command, where it wins over the file:
+
+```bash
+docker run -d --name knowr -e TZ=America/Los_Angeles -v ~/knowr:/data knowr
+```
+
+## Usage
+
+**Connect Claude Code.** `--scope user` makes knowr available in every project. Any MCP client that starts stdio servers connects the same way.
 
 ```bash
 claude mcp add --scope user knowr -- docker exec -i knowr knowr mcp
 ```
 
-**4. Use it.** Claude Code now calls `ask` before working on a topic and `tell` when it learns something worth keeping. You can do the same from a shell with the `knowr` host script:
+**Use it in Claude Code.** Claude calls `ask` before working on a topic and `tell` when it learns something worth keeping. You can ask for either in your own words:
 
-```bash
-echo "The build box uses mlkem768x25519-sha256 for SSH key exchange." | ./scripts/knowr tell -
-./scripts/knowr ask "ssh key exchange"
-./scripts/knowr ask
+```
+> Remember that the build box uses mlkem768x25519-sha256 for SSH key exchange.
+> Which key exchange does the build box use?
 ```
 
-The last command, with no query, prints a map of everything in the space.
+The second question gets its answer from knowr in any later session, in any project.
 
-**5. Optional: bring in your Claude Code memories.** The vacuum mounts only the memory folders, read-only, and copies them in. A dry run lists what it would read and stores nothing:
+**Use it from a shell.**
+
+```bash
+echo "The build box uses mlkem768x25519-sha256 for SSH key exchange." | docker exec -i knowr knowr tell -
+docker exec knowr knowr ask "ssh key exchange"
+docker exec knowr knowr ask
+```
+
+The last command, with no query, prints a map of everything in the space. In a checkout of this repo, `./scripts/knowr` does the same with less typing: `./scripts/knowr ask "ssh key exchange"`.
+
+**Bring in Claude Code's memories.** This doesn't happen on its own: knowr stores only what it's sent. The vacuum is a second container, started by a script in this repo, that mounts only Claude Code's memory folders, read-only, and copies them in. A dry run lists what it would read and stores nothing. `--watch` keeps it running, restarting with Docker, so a memory an agent writes reaches knowr a few minutes later.
 
 ```bash
 ./scripts/knowr-vacuum claude-code --dry-run
 ./scripts/knowr-vacuum claude-code --watch
 ```
 
-`--watch` keeps it running, so a memory an agent writes reaches knowr a few minutes later.
+Inputs are searchable as soon as they arrive. To turn them into claims on pages, ask Claude Code to digest them, or let a [local model](#digesting-with-a-local-model) do it unattended. For knowr's notes in every prompt, add the [Claude Code hooks](#claude-code-hooks).
 
-**6. Optional: knowr context in every prompt.** Claude Code calls `ask` when it decides to. Its hooks make that automatic: each session starts with knowr's topic map, and each prompt gets the notes that match it. A note matches when it contains at least two of your prompt's words (`--min-terms`), as written: there are no synonyms, so a question in other words may need `ask`, which Claude calls through MCP. Nothing is added when nothing matches, and if knowr isn't running, your prompt goes through as usual. Try it for one session, with knowr's tools as well, from any folder, without changing your settings:
+## Build
+
+Until the image is on Docker Hub, build it from a checkout of this repo, which also holds the host scripts:
 
 ```bash
-claude --settings ~/knowr-repo/scripts/claude-code-hooks.json --mcp-config ~/knowr-repo/scripts/claude-code-mcp.json
+git clone https://github.com/viyh/knowr.git
+cd knowr
+docker build -t knowr .
 ```
 
-Replace `~/knowr-repo` with where this repo is. To keep the hooks, copy the `hooks` block from that file into `~/.claude/settings.json`; step 3 keeps the tools.
+## Details
 
-That's all a single-user setup needs. For clients that can't run `docker exec`, see [Network access](#network-access-and-tokens).
+Everything below is reference: how knowr works, its commands and settings, and the optional pieces.
 
-## How it works
+### How it works
 
-### The pieces
+#### The pieces
 
 ```mermaid
 ---
@@ -128,7 +156,7 @@ flowchart LR
 - **Git is the source of truth.** Each space is a git repo of Markdown pages and raw inputs. The DuckDB index is a cache: delete it, and knowr rebuilds it from git.
 - **No model inside.** Search is full-text (BM25). Interpreting inputs is done by the calling agent, or by a model backend you name, guided by a worksheet, and knowr validates and applies what it proposes.
 
-### What happens to an input
+#### What happens to an input
 
 ```mermaid
 ---
@@ -205,12 +233,13 @@ stateDiagram-v2
 
 By default nearly everything merges: `knowr recent` lists what merged, and `knowr revert` undoes a mistake. Changes that contradict a reviewed claim, flag a conflict, bring in an older fact late, or skip lines that read as instructions to an agent are held for a person; lines skipped from your own CLAUDE.md, rules, and agent memories merge with a note instead. Accepting a proposal makes its claims `reviewed`, so a later edit to the same memory that changes them waits for you too. Each hold, and each kind of page, can be switched in `policy.yaml`. Review happens only in the CLI, in an interactive terminal, so an agent can't approve its own changes by accident.
 
-### Spaces, pages, and claims
+#### Spaces, pages, and claims
 
 A space is a git repo you can read, edit, and back up like any other:
 
 ```
 ~/knowr/
+  config.yaml          settings, such as the time zone
   tokens.yaml          hashed network tokens
   spaces/
     me/                the default space
@@ -231,7 +260,7 @@ Pages are plain Markdown, and knowr never edits the prose people write. It adds,
 
 Each claim has a strength: `reviewed` (a person approved it), `agent`, or `imported` (from the vacuum). When a fact changes, the new claim supersedes the old one, and git keeps the history. You can also edit pages directly with any editor and commit; knowr picks the changes up.
 
-### Finding things: ask and the topic map
+#### Finding things: ask and the topic map
 
 `ask` ranks claims, page text, titles, headings, and keywords, groups the results by page, and stops at a token budget:
 
@@ -250,7 +279,7 @@ More: pages/hosts.md (2 matches)
 
 An agent that knows nothing about a space can call `ask` with no query to get its **topic map**: its folders, pages, and sections, with claim counts, dates, and keywords, then its unreviewed inputs, newest first, one line each. Keywords come from each page's frontmatter and from the words most particular to it, so a broad query such as "key algorithms cryptography signatures" lands on the right pages. The map is on by default; set `map.enabled: false` in a space's `.knowr/config.yaml` to turn it off.
 
-## Commands
+### Commands
 
 Run these with the host script `./scripts/knowr`, or inside the container with `docker exec -it knowr knowr`. MCP clients get `ask`, `tell`, and `digest` as tools.
 
@@ -276,9 +305,17 @@ Run these with the host script `./scripts/knowr`, or inside the container with `
 
 Commands that work on a space take `--space S`; the default is `me`. The full list is in [spec/12-interfaces.md](spec/12-interfaces.md).
 
-## Digesting with a local model
+### Settings
 
-Any agent can digest: Claude Code through the MCP `digest` tool, a person with `knowr digest --worksheet`, or a model backend that knowr calls for you. Backends are named in `models.yaml` in the data folder (`~/knowr/models.yaml` with the quickstart's mounts). For Ollama on the Mac:
+`config.yaml` in the data folder holds settings for the whole instance, and knowr creates it on first start. For now it has one:
+
+- **`timezone`:** the time zone for the dates and times knowr records and shows, such as when an input arrived and when a claim was made. knowr uses the first of: `TZ` on the run command, `timezone` in this file, your computer's zone if you mount it (`-v /etc/localtime:/etc/localtime:ro`, which works under Colima and on Linux), and UTC. It logs the zone it uses when it starts (`docker logs knowr`), and the vacuum and digest watchers take it from knowr.
+
+A setting knowr can't use stops the start, and the log names the file and the problem. Each space has its own settings in `.knowr/config.yaml` (the search budget, the topic map, and how vacuumed inputs are handled) and `.knowr/policy.yaml` (what merges on its own and what waits for review). The data folder also holds `models.yaml`, for [model backends](#digesting-with-a-local-model), and `tokens.yaml`, for [network tokens](#network-access-and-tokens).
+
+### Digesting with a local model
+
+Any agent can digest: Claude Code through the MCP `digest` tool, a person with `knowr digest --worksheet`, or a model backend that knowr calls for you. Backends are named in `models.yaml` in the data folder (`~/knowr/models.yaml` with `-v ~/knowr:/data`). For Ollama on the Mac:
 
 ```yaml
 version: 0
@@ -300,9 +337,9 @@ Then:
 ./scripts/knowr review
 ```
 
-The container reaches the Mac at `host.docker.internal`, which the run command's `--add-host` sets up under any Docker. Any OpenAI-compatible server works the same way (LM Studio, llama.cpp, vLLM, or a hosted API, whose key goes in an environment variable named by `api_key_env` or a file named by `api_key_file`), and so does any program that reads the prompt on standard input (`adapter: command`). Everything a backend digests stays on the Mac only if the backend does. [spec/04-store.md](spec/04-store.md#model-backends) has the details.
+The container reaches the Mac at `host.docker.internal`. Docker Desktop and Colima provide that name; with Docker Engine on Linux, add `--add-host=host.docker.internal:host-gateway` to knowr's run command (the watcher below adds it to its own container). Any OpenAI-compatible server works the same way (LM Studio, llama.cpp, vLLM, or a hosted API, whose key goes in an environment variable named by `api_key_env` or a file named by `api_key_file`), and so does any program that reads the prompt on standard input (`adapter: command`). Everything a backend digests stays on the Mac only if the backend does. [spec/04-store.md](spec/04-store.md#model-backends) has the details.
 
-### A CLI on the Mac: the runner
+#### A CLI on the Mac: the runner
 
 A model CLI installed on the Mac, outside the container, can digest through `scripts/knowr-runner`, a uv script that answers the same chat route on loopback. Its config is `~/.config/knowr/runner.yaml`, which no container can see or change, and it runs only the commands named there:
 
@@ -326,9 +363,9 @@ Each command gets the prompt on standard input, in an empty temporary folder, an
     api_key_file: runner.key
 ```
 
-### Digesting unattended
+#### Digesting unattended
 
-`scripts/knowr-digest` starts a watcher in its own container that digests each new pending proposal with a backend you choose, every minute, and restarts with Docker. Your policy still decides what waits for review:
+`scripts/knowr-digest` starts a watcher in its own container that digests each new pending proposal with a backend you choose, every minute, and restarts with Docker. Your policy still decides what waits for review. It reads `models.yaml` from the data folder, so knowr needs `-v ~/knowr:/data`:
 
 ```bash
 ./scripts/knowr-digest qwen
@@ -342,7 +379,7 @@ docker logs -f knowr-digest
 
 `docker stop knowr-digest` stops it. Editing `models.yaml` restarts it with the new file.
 
-## Pulling in memories: the vacuum
+### Pulling in memories: the vacuum
 
 The vacuum copies existing memories and docs into a space. It runs in its own short-lived container, which sees only what it's allowed to read:
 
@@ -400,12 +437,22 @@ flowchart LR
 
 Other folders, such as a notes directory, go in a `vacuum.yaml` sources file, passed with `--sources`. To push to knowr on another machine, add `--remote https://... --token-file FILE` with a `write` token. Details are in [spec/11-vacuum.md](spec/11-vacuum.md). Presets for agy and Codex come later.
 
-## Network access and tokens
+### Claude Code hooks
+
+Claude Code calls `ask` when it decides to. Its hooks make that automatic: each session starts with knowr's topic map, and each prompt gets the notes that match it. A note matches when it contains at least two of your prompt's words (`--min-terms`), as written: there are no synonyms, so a question in other words may need `ask`, which Claude calls through MCP. Nothing is added when nothing matches, and if knowr isn't running, your prompt goes through as usual. Try it for one session, with knowr's tools as well, from any folder, without changing your settings:
+
+```bash
+claude --settings ~/knowr-repo/scripts/claude-code-hooks.json --mcp-config ~/knowr-repo/scripts/claude-code-mcp.json
+```
+
+Replace `~/knowr-repo` with where this repo is. To keep the hooks, copy the `hooks` block from that file into `~/.claude/settings.json`; `claude mcp add` in [Usage](#usage) keeps the tools.
+
+### Network access and tokens
 
 Local clients need no secrets. For anything that can't run `docker exec`, publish the port on loopback and give each client its own token:
 
 ```bash
-docker run -d --name knowr -e TZ=America/New_York --add-host=host.docker.internal:host-gateway -p 127.0.0.1:8765:8765 -v ~/knowr:/data knowr:0
+docker run -d --name knowr -p 127.0.0.1:8765:8765 -v ~/knowr:/data knowr
 docker exec -it knowr knowr token create claude-desktop --space me --scope write
 ```
 
@@ -448,7 +495,7 @@ flowchart LR
 - **Always publish on `127.0.0.1`.** Without the address, Docker publishes the port on every interface, your network included. Anything beyond loopback goes through a TLS 1.3 proxy.
 - **Host and Origin checks** on every request block browser-based attacks such as DNS rebinding.
 
-## Security
+### Security
 
 - **Nothing to lock down after install.** There's no default password, no anonymous network access, and no setting that turns authentication off.
 - **Secrets are refused at the door.** Intake rejects anything that looks like a password, key, or token before storing anything, and the error names the rule and line, never the value.
@@ -458,20 +505,21 @@ flowchart LR
 
 Details are in [spec/03-security.md](spec/03-security.md).
 
-## Teams
+### Teams
 
 The same image runs under Docker Compose or Kubernetes: `/data` on a persistent volume, the port behind your TLS ingress, and `knowr` commands through `kubectl exec`. A first token can come from a mounted secret, so no one has to exec in. Group spaces, sharing between spaces, and review by separate identities arrive in M5.
 
-## Removing knowr
+### Removing knowr
 
 ```bash
 claude mcp remove --scope user knowr
+docker rm -f knowr-vacuum knowr-digest
 docker rm -f -v knowr
 ```
 
-`-v` removes only the container's own volumes (its socket folder and index cache), not `~/knowr`. Your spaces stay there, as a git repo, until you delete the folder. Nothing outside it was ever changed.
+The second line removes the vacuum and digest watchers, if you started them. `-v` removes the container's own volumes: its socket folder, its index cache, and your data if you started knowr without `-v ~/knowr:/data`. With the folder, your spaces stay in `~/knowr`, as git repos, until you delete it. Nothing outside it was ever changed.
 
-## Roadmap
+### Roadmap
 
 | Milestone | Adds | Status |
 |---|---|---|
@@ -482,7 +530,7 @@ docker rm -f -v knowr
 | M4 | Unattended digests, and CLIs on the host (`claude` first; agy deferred) as backends knowr calls itself | Built; acceptance testing next |
 | M5 | Teams: group spaces, sharing, separate reviewers, and MCP over HTTP | Planned |
 
-## Repository
+### Repository
 
 | Path | Holds |
 |---|---|
@@ -496,7 +544,7 @@ docker rm -f -v knowr
 | [eval/](eval/) | Eval cases and fixtures |
 | [NOTES.md](NOTES.md) | The research and reasoning behind the design |
 
-## Development
+### Development
 
 Everything builds and runs in Docker, with nothing installed on the host. `scripts/dev` runs a command in a development image (the uv Python image plus git and DuckDB's full-text search extension), with the repo mounted:
 
@@ -504,7 +552,7 @@ Everything builds and runs in Docker, with nothing installed on the host. `scrip
 scripts/dev uv run --all-packages pytest
 scripts/dev --offline uv run --all-packages pytest
 scripts/dev uv lock
-docker build -t knowr:0 .
+docker build -t knowr .
 ```
 
 `--offline` runs with no network, the way the secret-scanning tests are meant to run.

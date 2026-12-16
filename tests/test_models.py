@@ -3,9 +3,12 @@
 import io
 import json
 import signal
+import socket
 import subprocess
 import sys
 import threading
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -531,3 +534,22 @@ def test_a_split_worksheet_is_asked_for_a_part_at_a_time(monkeypatch):
     joined, fixed = service.bodies[1], service.bodies[2]
     assert (joined["summary"], len(joined["operations"]), joined["skipped"], joined["worksheet"]) == ("Storage pool", 3, [skip], "w00000000")
     assert fixed["operations"][2]["text"] == "The pool scrubs on Sundays." and fixed["skipped"] == []
+
+
+def test_a_backend_on_this_computer_that_cant_be_found_says_how_to_reach_it(tmp_path, monkeypatch):
+    (tmp_path / "models.yaml").write_text(
+        "version: 0\nmodels:\n  local:\n    adapter: openai\n    url: http://host.docker.internal:11434/v1\n    model: m\n"
+        "  remote:\n    adapter: openai\n    url: http://models.example:11434/v1\n    model: m\n"
+    )
+    entries = backends.load(tmp_path)
+
+    def unknown(request, timeout):
+        raise urllib.error.URLError(socket.gaierror(-2, "Name or service not known"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", unknown)
+    with pytest.raises(backends.ModelError) as raised:
+        backends._openai("local", entries["local"], [])
+    assert str(raised.value).endswith("; start the container with --add-host=host.docker.internal:host-gateway to reach this computer")
+    with pytest.raises(backends.ModelError) as raised:
+        backends._openai("remote", entries["remote"], [])
+    assert "--add-host" not in str(raised.value)

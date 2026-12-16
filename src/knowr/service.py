@@ -33,7 +33,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from knowr import __version__, digest, files, intake, lint, review
 from knowr.ask import Answer, AskError, answer, summary
 from knowr.index import Index, IndexBuildError
-from knowr.instance import DEFAULT_SPACE, Instance, Space, SpaceError
+from knowr.instance import DEFAULT_SPACE, Instance, Space, SpaceError, current_timezone, use_timezone
 from knowr.tokens import BOOTSTRAP, TOKEN, Token, TokenError, TokenStore
 from knowr.worksheets import INSTRUCTIONS as INTERPRET, WorksheetError, Worksheets
 
@@ -352,6 +352,12 @@ async def origins_endpoint(request: Request) -> JSONResponse:
     return JSONResponse({"tool": tool, "origins": list(origins.values())})
 
 
+async def timezone(request: Request) -> JSONResponse:
+    """The time zone the service uses, so its watchers date things the same way."""
+    _context(request)
+    return JSONResponse({"timezone": current_timezone()})
+
+
 async def list_spaces(request: Request) -> JSONResponse:
     service, _ = _context(request)
     return JSONResponse({"spaces": await run_in_threadpool(service.spaces)})
@@ -667,6 +673,7 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
     if local:
         routes += [
             Route("/v0/admin/spaces", list_spaces),
+            Route("/v0/admin/timezone", timezone),
             Route("/v0/admin/s/{space}/rebuild", rebuild, methods=["POST"]),
             Route("/v0/admin/s/{space}/lint", lint_space),
             Route("/v0/admin/s/{space}/proposals", list_proposals),
@@ -717,8 +724,17 @@ def serve() -> int:
 
 def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ...]]:
     instance = Instance.from_env()
-    for item in instance.init():
+    created = instance.init()
+    try:
+        zone = use_timezone(instance)
+    except files.FileError as error:
+        raise StartError(str(error)) from None
+    for item in created:
         log.info("created %s", item)
+    if zone in ("UTC", "UTC0", "Etc/UTC"):
+        log.info("time zone UTC; set timezone in config.yaml in the data folder to use another")
+    else:
+        log.info("time zone %s", zone)
     tokens = TokenStore(instance.tokens_file)
     try:
         tokens.list()

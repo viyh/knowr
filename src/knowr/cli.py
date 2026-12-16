@@ -155,15 +155,41 @@ def main(argv: list[str] | None = None) -> int:
         from knowr.service import serve
 
         return serve()
+    from knowr.files import FileError
+
     try:
+        _config_timezone()
         return COMMANDS[args.command](args)
-    except (Unreachable, ServiceError, UsageError) as error:
+    except (Unreachable, ServiceError, UsageError, FileError) as error:
         print(f"knowr: {error}", file=sys.stderr)
         return 1
 
 
 class UsageError(Exception):
     """A command the CLI can't send as given."""
+
+
+def _config_timezone() -> None:
+    """In knowr's own container, takes the time zone from config.yaml, as the service does."""
+    from knowr.instance import Instance, use_timezone
+
+    instance = Instance.from_env()
+    if instance.config_file.is_file():
+        use_timezone(instance)
+
+
+def _service_timezone(client: Client) -> None:
+    """Takes the service's time zone unless TZ is set, so a watcher dates things as knowr does."""
+    from knowr.instance import adopt_timezone
+
+    if os.environ.get("TZ"):
+        return
+    try:
+        zone = client.get("admin", "timezone").get("timezone")
+    except (Unreachable, ServiceError):
+        return
+    if isinstance(zone, str):
+        adopt_timezone(zone)
 
 
 def cmd_ask(args: argparse.Namespace) -> int:
@@ -289,6 +315,7 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
         raise UsageError(f"can't read {error.filename}: {error.strerror}") from None
     except (vacuum.VacuumError, FileError, ValueError) as error:
         raise UsageError(str(error)) from None
+    _service_timezone(client)
     if args.watch:
         return vacuum.watch(client, space, sources, sys.stdout, interval=interval, settle=settle, stop=vacuum.stop_on_signals())
     return vacuum.run(client, space, sources, sys.stdout, dry_run=args.dry_run)
@@ -414,6 +441,7 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
     from knowr.models import FILE, watch
     from knowr.vacuum import VacuumError, duration, stop_on_signals
 
+    _service_timezone(client)
     entry = _entry(args.model)
     try:
         interval = duration(args.interval) if args.interval else 60.0

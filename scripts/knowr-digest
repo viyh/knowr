@@ -16,7 +16,7 @@ Usage: knowr-digest MODEL [options]
   --print             print the docker command without running it
 
 KNOWR_CONTAINER names the knowr container (default: knowr), and
-KNOWR_IMAGE the image (default: knowr:0).
+KNOWR_IMAGE the image (default: knowr).
 EOF
     exit "${1:-2}"
 }
@@ -62,7 +62,7 @@ show() {
 }
 
 container=${KNOWR_CONTAINER:-knowr}
-image=${KNOWR_IMAGE:-knowr:0}
+image=${KNOWR_IMAGE:-knowr}
 model= space= interval= print_only=
 while [ $# -gt 0 ]; do
     case $1 in
@@ -96,7 +96,7 @@ found=$(docker inspect --format \
 IFS=$us read -r kind name source tz data_kind data <<EOF || true
 $found
 EOF
-[ "$data_kind" = bind ] || die "knowr's data folder must be a folder on this machine, mounted at /data, for knowr-digest to mount models.yaml from it"
+[ "$data_kind" = bind ] || die "knowr-digest needs knowr's data folder on this computer, for models.yaml: start knowr with -v ~/knowr:/data"
 [ -f "$data/models.yaml" ] && [ ! -L "$data/models.yaml" ] || die "there's no models.yaml in $data"
 mountable "$data/models.yaml"
 

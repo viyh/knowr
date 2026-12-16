@@ -1,10 +1,14 @@
 """The data folder: first start, spaces, and how pages are found."""
 
+import os
 import stat
+import time
 
 import pytest
 
-from knowr.instance import Instance, SpaceError, duplicate_claims
+from knowr import instance as instance_module
+from knowr.files import FileError
+from knowr.instance import Instance, SpaceError, adopt_timezone, current_timezone, duplicate_claims, use_timezone
 from knowr.pages import parse_page
 
 
@@ -17,7 +21,7 @@ def instance(tmp_path):
 
 def test_first_start_creates_the_space_and_the_token_file(tmp_path):
     instance = Instance(tmp_path / "data")
-    assert instance.init() == ["space me", "tokens.yaml"]
+    assert instance.init() == ["space me", "config.yaml", "tokens.yaml"]
     space = instance.space("me")
     assert space.config["description"].startswith("Personal knowledge")
     assert space.config["tell"]["vacuum_action"] == "policy"
@@ -41,10 +45,12 @@ def test_first_start_is_idempotent_and_never_overwrites(instance):
     config = space.root / ".knowr" / "config.yaml"
     config.write_text(config.read_text().replace("default_budget: 2000", "default_budget: 3000"))
     instance.tokens_file.write_text("version: 0\ntokens: []\n# edited\n")
+    instance.config_file.write_text("version: 0\n# edited\n")
     head = space.repo.head()
     assert instance.init() == []
     assert "default_budget: 3000" in config.read_text()
     assert instance.tokens_file.read_text().endswith("# edited\n")
+    assert instance.config_file.read_text() == "version: 0\n# edited\n"
     assert space.repo.head() == head
 
 
@@ -122,3 +128,61 @@ def test_claim_ids_used_on_two_pages_are_findings():
         ("a.md", "claim ID k2b4c6d is also used in b.md"),
         ("b.md", "claim ID k2b4c6d is also used in a.md"),
     ]
+
+
+@pytest.fixture
+def zone(monkeypatch):
+    """Lets a test change this process's time zone, and puts it back afterwards."""
+    monkeypatch.setenv("TZ", "")
+    yield monkeypatch
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_first_start_writes_a_config_file_with_no_time_zone(instance):
+    assert instance.settings() == {"version": 0}
+    assert "# timezone: America/Los_Angeles" in instance.config_file.read_text()
+
+
+def test_the_time_zone_comes_from_tz_then_config_yaml(instance, zone):
+    instance.config_file.write_text("version: 0\ntimezone: America/Los_Angeles\n")
+    zone.setenv("TZ", "Europe/Berlin")
+    assert use_timezone(instance) == "Europe/Berlin"
+    zone.setenv("TZ", "")
+    assert use_timezone(instance) == "America/Los_Angeles"
+    assert time.strftime("%Z", time.localtime(1765800000)) == "PST"
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [("Mars/Olympus", "'Mars/Olympus' isn't a time zone such as America/Los_Angeles"), ("../etc/passwd", "a time zone such as America/Los_Angeles")],
+)
+def test_a_time_zone_that_doesnt_exist_is_an_error(instance, zone, value, message):
+    instance.config_file.write_text(f"version: 0\ntimezone: {value}\n")
+    with pytest.raises(FileError, match="config.yaml") as raised:
+        use_timezone(instance)
+    assert message in str(raised.value)
+    assert os.environ["TZ"] == ""
+
+
+def test_without_tz_the_zone_is_the_rule_at_the_end_of_localtime(tmp_path, zone):
+    localtime = tmp_path / "localtime"
+    zone.setattr(instance_module, "LOCALTIME", localtime)
+    localtime.write_bytes(b"TZif2\0\0\0\x01binary\nPST8PDT,M3.2.0,M11.1.0\n")
+    assert current_timezone() == "PST8PDT,M3.2.0,M11.1.0"
+    localtime.write_bytes(b"not a zone file\n")
+    assert current_timezone() == "UTC"
+    localtime.unlink()
+    assert current_timezone() == "UTC"
+    zone.setenv("TZ", "Asia/Tokyo")
+    assert current_timezone() == "Asia/Tokyo"
+
+
+def test_a_zone_from_elsewhere_is_taken_only_when_tz_is_unset(zone):
+    adopt_timezone(":/etc/passwd")
+    adopt_timezone("America/../../etc/passwd")
+    assert os.environ["TZ"] == ""
+    adopt_timezone("America/Los_Angeles")
+    assert os.environ["TZ"] == "America/Los_Angeles"
+    adopt_timezone("Europe/Berlin")
+    assert os.environ["TZ"] == "America/Los_Angeles"
