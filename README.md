@@ -33,7 +33,7 @@ timezone: America/Los_Angeles
 
 ![On Monday Claude Code learns to install Python packages with uv; on Thursday Ollama, in another project, recalls it from knowr and runs uv sync](docs/images/global-context.svg)
 
-**Connect Claude Code:**
+**Connect Claude Code**, or [another agent](docs/agents.md):
 
 ```bash
 claude mcp add --scope user knowr -- docker exec -i knowr knowr mcp
@@ -78,6 +78,7 @@ docker build -t viyh/knowr .
 
 - [How it works](docs/how-it-works.md)
 - [Commands and settings](docs/commands.md)
+- [Connecting agents](docs/agents.md)
 - [Digesting with a local model](docs/digesting.md)
 - [Pulling in memories](docs/vacuum.md)
 - [Claude Code hooks](docs/claude-code-hooks.md)
