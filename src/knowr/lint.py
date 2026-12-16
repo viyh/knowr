@@ -13,7 +13,7 @@ from knowr import policy, proposals
 from knowr.git import Repo
 from knowr.index import Index
 from knowr.instance import Space, is_page_path
-from knowr.operations import checkable_tokens, normalize
+from knowr.operations import normalize, ungrounded
 from knowr.pages import Finding, Page, Source, parse_page
 
 PENDING_DAYS = 14
@@ -93,7 +93,8 @@ def _resolve(folder: PurePosixPath, relative: str) -> str | None:
 
 
 def _sources(repo, main: str, pages: dict[str, Page], present: set[str], received: dict[str, str]) -> list[Finding]:
-    """Cited raw files that are missing, line ranges outside them, and claims whose checkable tokens aren't in their sources."""
+    """Cited raw files that are missing, line ranges outside them, and claims whose checkable tokens aren't in their
+    sources, checked as the digest checks them, with the files a claim cites as its inputs."""
     cited = sorted({source.path for page in pages.values() for claim in page.claims if claim.footnote for source in claim.footnote.sources})
     blobs = repo.read_blobs(f"{main}:{path}" for path in cited if path in present)
     lines = {path: blobs[f"{main}:{path}"].decode("utf-8", "replace").splitlines() for path in cited if path in present}
@@ -102,7 +103,7 @@ def _sources(repo, main: str, pages: dict[str, Page], present: set[str], receive
         for claim in page.claims:
             if claim.footnote is None:
                 continue
-            quoted, allowed, checkable = [], set(), True
+            quoted, whole, allowed, checkable = [], [], set(), True
             for source in claim.footnote.sources:
                 where = f"{source.path}#L{source.start}" + (f"-{source.end}" if source.end != source.start else "")
                 if source.path not in lines:
@@ -114,21 +115,17 @@ def _sources(repo, main: str, pages: dict[str, Page], present: set[str], receive
                     checkable = False
                     continue
                 quoted += lines[source.path][source.start - 1 : source.end]
-                day = received.get(source.path, "")[:10]
+                whole += lines[source.path]
+                day = (received.get(source.path) or "")[:10]
                 if day:
                     allowed |= {day, (date.fromisoformat(day) - timedelta(days=1)).isoformat()}
             if not checkable or not quoted:
                 continue
-            text = "\n".join(quoted).lower()
-            missing = [token for token in checkable_tokens(claim.text) if token.lower() not in allowed and not _appears(token, text)]
+            missing = ungrounded(claim.text, "\n".join(quoted), "\n".join(whole), allowed)
             if missing:
                 listed = ", ".join(dict.fromkeys(missing))
                 found.append(Finding("grounding", page.path, claim.line, f"claim {claim.id} has words its sources don't: {listed}"))
     return found
-
-
-def _appears(token: str, text: str) -> bool:
-    return re.search(rf"(?<![0-9a-z]){re.escape(token.lower())}(?![0-9a-z])", text) is not None
 
 
 def _stale(rules: dict, pages: dict[str, Page], recorded: dict[str, date], refreshed: dict[str, date], today: date) -> list[Finding]:

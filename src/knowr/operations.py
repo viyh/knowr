@@ -476,13 +476,19 @@ def _grounding(operations: Sequence[dict], worksheet: Worksheet) -> list[Problem
             for source in operation["sources"]
             if source["input"] in worksheet.inputs
         )
-        missing = [token for token in checkable_tokens(operation["text"]) if token.lower() not in always and not _appears(token, cited)]
-        missing = [token for token in missing if not (_acronym(token) and _appears(token, everywhere))]
+        missing = ungrounded(operation["text"], cited, everywhere, always)
         if missing:
             listed = "; ".join(_where(token, worksheet) for token in dict.fromkeys(missing))
             hint = "Use the input's exact names, numbers, and versions, and cite the lines that have them"
             problems.append(Problem(index, "text", f"not in the cited lines: {listed}. {hint}"))
     return problems
+
+
+def ungrounded(text: str, cited: str, everywhere: str, allowed: set[str]) -> list[str]:
+    """The checkable tokens of a claim that its cited lines don't have, leaving out allowed ones and words of capital
+    letters only that appear anywhere in the inputs."""
+    missing = [token for token in checkable_tokens(text) if token.lower() not in allowed and not _appears(token, cited)]
+    return [token for token in missing if not (_acronym(token) and _appears(token, everywhere))]
 
 
 def _acronym(token: str) -> bool:

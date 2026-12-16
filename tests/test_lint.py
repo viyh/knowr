@@ -67,6 +67,19 @@ def test_sources_that_are_missing_out_of_range_or_not_grounded(space):
     ]
 
 
+def test_grounding_allows_what_the_digest_allows(space):
+    ticks = "raw/2026/11/2026-11-03-ticks-0a1b2c3d.md"
+    body = (
+        "## Since\n\n"
+        "- The build box negotiates curve25519-sha256 over SSH.[^kx8n3rb]\n"
+        "- Ports east/west face the hall.[^kx8n3rc]\n"
+        "- The build box sits by the NAS.[^kx8n3rd]\n\n"
+        f"[^kx8n3rb]: {SSH_NOTES}#L3\n[^kx8n3rc]: {ticks}#L1\n[^kx8n3rd]: {SSH_NOTES}#L3\n"
+    )
+    commit(space, {ticks: b"Ports `east`/`west` face the hall.\n", "pages/odd.md": page(body)})
+    assert findings(space) == [("grounding", "pages/odd.md", 11, "claim kx8n3rd has words its sources don't: NAS")]
+
+
 def test_stale_claims_follow_the_page_then_the_policy(space):
     stale = [item for item in findings(space, date(2027, 1, 5)) if item[0] == "stale"]
     assert stale and all(item[1].startswith("pages/status/") for item in stale)
