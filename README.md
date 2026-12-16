@@ -52,7 +52,7 @@ The last command, with no query, prints a map of everything in the space.
 
 `--watch` keeps it running, so a memory an agent writes reaches knowr a few minutes later.
 
-**6. Optional: knowr context in every prompt.** Claude Code calls `ask` when it decides to. Its hooks make that automatic: each session starts with knowr's topic map, and each prompt gets the notes that match it. Nothing is added when nothing matches, and if knowr isn't running, your prompt goes through as usual. Try it for one session, with knowr's tools as well, from any folder, without changing your settings:
+**6. Optional: knowr context in every prompt.** Claude Code calls `ask` when it decides to. Its hooks make that automatic: each session starts with knowr's topic map, and each prompt gets the notes that match it. A note matches when it contains at least two of your prompt's words (`--min-terms`), as written: there are no synonyms, so a question in other words may need `ask`, which Claude calls through MCP. Nothing is added when nothing matches, and if knowr isn't running, your prompt goes through as usual. Try it for one session, with knowr's tools as well, from any folder, without changing your settings:
 
 ```bash
 claude --settings ~/knowr-repo/scripts/claude-code-hooks.json --mcp-config ~/knowr-repo/scripts/claude-code-mcp.json
@@ -203,7 +203,7 @@ stateDiagram-v2
 
 ```
 
-By default nearly everything merges: `knowr recent` lists what merged, and `knowr revert` undoes a mistake. Changes that contradict a reviewed claim, flag a conflict, bring in an older fact late, or skip lines that read as instructions to an agent are held for a person; lines skipped from your own CLAUDE.md, rules, and agent memories merge with a note instead. Each hold, and each kind of page, can be switched in `policy.yaml`. Review happens only in the CLI, in an interactive terminal, so an agent can't approve its own changes by accident.
+By default nearly everything merges: `knowr recent` lists what merged, and `knowr revert` undoes a mistake. Changes that contradict a reviewed claim, flag a conflict, bring in an older fact late, or skip lines that read as instructions to an agent are held for a person; lines skipped from your own CLAUDE.md, rules, and agent memories merge with a note instead. Accepting a proposal makes its claims `reviewed`, so a later edit to the same memory that changes them waits for you too. Each hold, and each kind of page, can be switched in `policy.yaml`. Review happens only in the CLI, in an interactive terminal, so an agent can't approve its own changes by accident.
 
 ### Spaces, pages, and claims
 
