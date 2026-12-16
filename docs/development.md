@@ -6,7 +6,7 @@
 |---|---|
 | [src/knowr/](../src/knowr/) | The service and the CLI |
 | [knowr-mcp/](../knowr-mcp/) | The MCP adapter, a separate package |
-| [scripts/](../scripts/) | Host scripts: `knowr`, `knowr-vacuum`, `knowr-runner`, `knowr-digest`, and `dev`, and `claude-code-hooks.json` and `claude-code-mcp.json` for trying knowr in Claude Code |
+| [scripts/](../scripts/) | Host scripts: `knowr`, `knowr-vacuum`, `knowr-runner`, `knowr-digest`, `knowr-chat`, and `dev`, and `claude-code-hooks.json` and `claude-code-mcp.json` for trying knowr in Claude Code |
 | [tests/](../tests/) | Tests for the core and the host scripts |
 | [spec/](../spec/README.md) | The design, one topic per file. Where the code and the spec differ, the spec wins. |
 | [plans/](../plans/) | Milestone plans, starting with [M1](../plans/m1.md) |

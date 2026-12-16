@@ -39,7 +39,7 @@ With `map.summary` on, knowr adds one line per space after these instructions ([
 
 ## CLI
 
-The CLI runs inside the container. On the host, the repo's `scripts/knowr` calls `docker exec -i knowr knowr "$@"`, adding `-t` in a terminal, `scripts/knowr-vacuum` starts the vacuum with narrow mounts ([11-vacuum.md](11-vacuum.md)), and `scripts/knowr-digest` starts the digest watcher ([02-deploy.md](02-deploy.md#unattended-digests-opt-in)).
+The CLI runs inside the container. On the host, the repo's `scripts/knowr` calls `docker exec -i knowr knowr "$@"`, adding `-t` in a terminal, `scripts/knowr-vacuum` starts the vacuum with narrow mounts ([11-vacuum.md](11-vacuum.md)), `scripts/knowr-digest` starts the digest watcher ([02-deploy.md](02-deploy.md#unattended-digests-opt-in)), and `scripts/knowr-chat` chats with an Ollama model that gets the notes matching each message and can ask and tell.
 
 - `knowr serve`: runs the service; the image's default command.
 - `knowr mcp`: MCP over stdio, for local clients; runs the `knowr-mcp` adapter.

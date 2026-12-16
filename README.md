@@ -61,6 +61,12 @@ git clone https://github.com/viyh/knowr.git && cd knowr
 ./scripts/knowr-vacuum claude-code --watch
 ```
 
+**Chat with an Ollama model** that uses knowr (needs uv):
+
+```bash
+./scripts/knowr-chat gemma4:26b
+```
+
 ## Build
 
 ```bash
@@ -75,6 +81,7 @@ docker build -t viyh/knowr .
 - [Digesting with a local model](docs/digesting.md)
 - [Pulling in memories](docs/vacuum.md)
 - [Claude Code hooks](docs/claude-code-hooks.md)
+- [Chatting with a local model](docs/chat.md)
 - [Security and network access](docs/security.md)
 - [Development and roadmap](docs/development.md)
 - [Design spec](spec/README.md)

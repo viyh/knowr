@@ -1,0 +1,236 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+# ///
+"""Chat with an Ollama model that uses knowr.
+
+The chat starts with knowr's topic map, and each message gets the notes that match it, as the Claude Code hooks add
+them. The model can also ask knowr and tell it things. knowr runs in its container (KNOWR_CONTAINER, default:
+knowr), and Ollama answers at OLLAMA_HOST (default: 127.0.0.1:11434).
+
+Usage:
+    scripts/knowr-chat MODEL                  start a chat (/clear starts over, /bye exits)
+    scripts/knowr-chat MODEL "question"       ask one question
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+try:
+    import readline  # noqa: F401 - line editing and history for input()
+except ImportError:
+    pass
+
+DEFAULT_SPACE = "me"
+MAX_ROUNDS = 6
+MAX_QUERY = 1000
+
+SYSTEM = (
+    "You are a helpful assistant with access to knowr, the user's knowledge base of facts, decisions, preferences, "
+    "and procedures. Notes from knowr that match a message come with it, in a knowr-context element. Before you answer "
+    "a question that may depend on the user's preferences, setup, or past decisions, call knowr_ask, with synonyms and "
+    "related terms in the query, and follow the preferences you find. When the user tells you something worth keeping, "
+    "such as a preference, decision, or fact, call knowr_tell with it. Never say you checked knowr unless you did."
+)
+FINAL_NUDGE = {"role": "system", "content": "No more tool calls. Answer now from what you have."}
+
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "knowr_ask",
+            "description": "Search the user's knowledge base. Returns matching claims and notes, each with its source.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "what to look for, with synonyms and related terms"}},
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "knowr_tell",
+            "description": "Save a fact, decision, preference, or procedure the user wants kept, in their own words.",
+            "parameters": {
+                "type": "object",
+                "properties": {"text": {"type": "string", "description": "the text to keep"}},
+                "required": ["text"],
+            },
+        },
+    },
+]
+
+
+class ServiceError(Exception):
+    """Ollama or knowr could not be reached, or refused a request."""
+
+
+def knowr(args: list[str], stdin: str = "") -> str:
+    """Runs the knowr CLI in its container and returns what it prints."""
+    container = os.environ.get("KNOWR_CONTAINER") or "knowr"
+    try:
+        done = subprocess.run(
+            ["docker", "exec", "-i", container, "knowr", *args], input=stdin, capture_output=True, text=True, timeout=120
+        )
+    except FileNotFoundError:
+        raise ServiceError("docker isn't installed, or isn't on PATH") from None
+    except subprocess.TimeoutExpired:
+        raise ServiceError("knowr didn't answer within 120 seconds") from None
+    if done.returncode != 0:
+        raise ServiceError((done.stderr or done.stdout).strip() or f"knowr exited with status {done.returncode}")
+    return done.stdout
+
+
+def context(event: dict, space: str) -> str | None:
+    """The notes knowr's hook adds for an event, or None when nothing matches."""
+    output = knowr(["hook", "claude-code", "--space", space], json.dumps(event)).strip()
+    if not output:
+        return None
+    return json.loads(output)["hookSpecificOutput"]["additionalContext"]
+
+
+def ollama_url() -> str:
+    """Ollama's chat route, from OLLAMA_HOST as Ollama reads it: a host, with a scheme and port if not the defaults."""
+    host = os.environ.get("OLLAMA_HOST", "").strip() or "127.0.0.1"
+    parts = urllib.parse.urlsplit(host if "://" in host else "http://" + host)
+    netloc = parts.netloc if parts.port else parts.netloc + ":11434"
+    return f"{parts.scheme}://{netloc}{parts.path.rstrip('/')}/api/chat"
+
+
+def chat(model: str, messages: list, use_tools: bool) -> dict:
+    """Sends one chat request to Ollama and returns the reply message."""
+    payload = {"model": model, "messages": messages, "stream": False}
+    if use_tools:
+        payload["tools"] = TOOLS
+    url = ollama_url()
+    request = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=600) as response:
+            return json.load(response)["message"]
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode(errors="replace").strip()
+        raise ServiceError(f"Ollama refused the request ({error.code}): {detail}") from None
+    except (urllib.error.URLError, OSError) as error:
+        raise ServiceError(f"can't reach Ollama at {url} ({error}); is it running?") from None
+
+
+def run_tool(call: dict, model: str, space: str) -> str:
+    """Runs one tool call and returns its result for the model."""
+    function = call.get("function") or {}
+    name = function.get("name")
+    arguments = function.get("arguments") or {}
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            arguments = {}
+    try:
+        if name == "knowr_ask":
+            query = arguments.get("query") if isinstance(arguments, dict) else None
+            if not isinstance(query, str) or not query.strip():
+                return "error: knowr_ask needs a query"
+            print(f"[knowr ask] {query}", file=sys.stderr)
+            return knowr(["ask", "--space", space, "--", query[:MAX_QUERY]]).strip()
+        if name == "knowr_tell":
+            text = arguments.get("text") if isinstance(arguments, dict) else None
+            if not isinstance(text, str) or not text.strip():
+                return "error: knowr_tell needs text"
+            print(f"[knowr tell] {text.splitlines()[0][:80]}", file=sys.stderr)
+            return knowr(["tell", "-", "--space", space, "--note", f"knowr-chat with {model}"], text).strip()
+    except ServiceError as error:
+        return f"error: {error}"
+    return f"error: there's no tool named {name}"
+
+
+def answer(model: str, messages: list, space: str) -> str:
+    """Runs the model, with the tool calls it makes, until it answers; returns the answer."""
+    for round_number in range(MAX_ROUNDS):
+        use_tools = round_number < MAX_ROUNDS - 1
+        reply = chat(model, messages if use_tools else messages + [FINAL_NUDGE], use_tools)
+        calls = reply.get("tool_calls") or []
+        if not use_tools or not calls:
+            reply.pop("tool_calls", None)
+            messages.append(reply)
+            return (reply.get("content") or "").strip() or "(no answer)"
+        messages.append(reply)
+        for call in calls:
+            name = (call.get("function") or {}).get("name", "")
+            messages.append({"role": "tool", "tool_name": name, "content": run_tool(call, model, space)})
+    return "(no answer)"
+
+
+def message(text: str, space: str) -> dict:
+    """The user's message, with the notes that match it."""
+    try:
+        notes = context({"hook_event_name": "UserPromptSubmit", "prompt": text}, space)
+    except (ServiceError, ValueError, KeyError) as error:
+        print(f"[knowr] no notes added: {error}", file=sys.stderr)
+        notes = None
+    if notes:
+        print("[knowr] added the notes that match", file=sys.stderr)
+        return {"role": "user", "content": f"{text}\n\n{notes}"}
+    return {"role": "user", "content": text}
+
+
+def chat_loop(model: str, messages: list, space: str) -> None:
+    """An interactive chat that keeps the conversation between messages."""
+    system = messages[:1]
+    print(f"Chatting with {model}, using knowr. /clear starts over, /bye exits.")
+    while True:
+        try:
+            line = input(">>> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        if not line:
+            continue
+        if line == "/bye":
+            return
+        if line == "/clear":
+            messages[:] = system
+            print("Conversation cleared.")
+            continue
+        start = len(messages)
+        messages.append(message(line, space))
+        try:
+            print(answer(model, messages, space) + "\n")
+        except ServiceError as error:
+            del messages[start:]
+            print(error, file=sys.stderr)
+        except KeyboardInterrupt:
+            del messages[start:]
+            print("\n(interrupted)")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("model", help="the Ollama model, such as gemma4:26b")
+    parser.add_argument("question", nargs="*", help="the question to ask; leave it out to start a chat")
+    parser.add_argument("--space", default=DEFAULT_SPACE, help=f"the knowr space to use (default: {DEFAULT_SPACE})")
+    args = parser.parse_args()
+
+    try:
+        notes = context({"hook_event_name": "SessionStart"}, args.space)
+    except (ServiceError, ValueError, KeyError) as error:
+        sys.exit(f"knowr-chat: can't reach knowr: {error}")
+    messages = [{"role": "system", "content": SYSTEM + (f"\n\n{notes}" if notes else "")}]
+    if not args.question:
+        chat_loop(args.model, messages, args.space)
+        return
+    messages.append(message(" ".join(args.question), args.space))
+    try:
+        print(answer(args.model, messages, args.space))
+    except ServiceError as error:
+        sys.exit(f"knowr-chat: {error}")
+
+
+if __name__ == "__main__":
+    main()
