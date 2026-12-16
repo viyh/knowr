@@ -160,12 +160,13 @@ def test_the_claude_code_hooks_file_runs_the_hook_and_never_blocks():
         assert hook == {"type": "command", "command": "docker exec -i knowr knowr hook claude-code 2>/dev/null || true", "timeout": 10}
 
 
-def test_the_claude_code_mcp_file_matches_the_readme():
+def test_the_claude_code_files_match_the_docs():
     settings = json.loads((SCRIPTS / "claude-code-mcp.json").read_text())
     assert settings == {"mcpServers": {"knowr": {"command": "docker", "args": ["exec", "-i", "knowr", "knowr", "mcp"]}}}
     readme = (SCRIPTS.parent / "README.md").read_text()
     assert "claude mcp add --scope user knowr -- docker exec -i knowr knowr mcp" in readme
-    assert "--settings ~/knowr-repo/scripts/claude-code-hooks.json --mcp-config ~/knowr-repo/scripts/claude-code-mcp.json" in readme
+    hooks = (SCRIPTS.parent / "docs" / "claude-code-hooks.md").read_text()
+    assert "--settings ~/knowr-repo/scripts/claude-code-hooks.json --mcp-config ~/knowr-repo/scripts/claude-code-mcp.json" in hooks
 
 
 def test_vacuum_takes_knowrs_time_zone(claude, monkeypatch):

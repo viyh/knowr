@@ -51,7 +51,7 @@ def load(data: Path) -> dict[str, dict]:
     """The backends named in models.yaml, by name."""
     path = data / FILE
     if not path.exists():
-        raise ModelError(f"there's no {FILE} in the data folder; add one to name model backends (see the README)")
+        raise ModelError(f"there's no {FILE} in the data folder; add one to name model backends (see docs/digesting.md)")
     return load_file(path)
 
 

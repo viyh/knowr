@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="title desc">
+  <title id="title">How knowr fits together</title>
+  <desc id="desc">Agents such as Claude Code, agy, and Ollama tell knowr what they learn, and imports bring in memories, docs, and notes. knowr keeps it all as one global context, and a local or paid model resolves conflicts automatically. Agents ask it questions and get short answers that cite their sources.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a0f1d"/>
+      <stop offset="1" stop-color="#121a2f"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="480" cy="200" r="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6366f1" stop-opacity=".2"/>
+      <stop offset=".55" stop-color="#14b8a6" stop-opacity=".05"/>
+      <stop offset="1" stop-color="#14b8a6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accent" x1="350" y1="70" x2="610" y2="336" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2dd4bf"/>
+      <stop offset=".55" stop-color="#818cf8"/>
+      <stop offset="1" stop-color="#c084fc"/>
+    </linearGradient>
+    <filter id="blur" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+  </defs>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .label { font-size: 11px; font-weight: 600; letter-spacing: 1.6px; fill: #6f7c96; }
+    .node { fill: rgba(255, 255, 255, .04); stroke: rgba(255, 255, 255, .12); }
+    .chip { fill: rgba(255, 255, 255, .035); stroke: rgba(255, 255, 255, .08); }
+    .name { font-size: 14px; font-weight: 500; fill: #e5e9f2; }
+    .agent { font-size: 13px; font-weight: 600; fill: #e5e9f2; }
+    .prompt { font-size: 12px; fill: #e5e9f2; }
+    .answer { font-size: 11.5px; fill: #aab4c8; }
+    .muted { font-size: 12px; fill: #8a96ad; }
+    .wire { fill: none; stroke: rgba(255, 255, 255, .14); stroke-width: 1.5; }
+    .pulse { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 1 15; animation: flow 1.4s linear infinite; }
+    @keyframes flow { to { stroke-dashoffset: -16; } }
+    @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+  </style>
+
+  <rect width="960" height="440" rx="22" fill="url(#bg)"/>
+  <rect width="960" height="440" rx="22" fill="url(#glow)"/>
+  <rect x=".5" y=".5" width="959" height="439" rx="21.5" fill="none" stroke="rgba(255, 255, 255, .08)"/>
+
+  <!-- Connections -->
+  <path class="wire" d="M250 90 C300 90 300 160 350 160"/>
+  <path class="wire" d="M250 140 C300 140 300 180 350 180"/>
+  <path class="wire" d="M250 190 C300 190 300 200 350 200"/>
+  <path class="wire" d="M250 240 C300 240 300 220 350 220"/>
+  <path class="wire" d="M250 316 C300 316 300 300 350 300"/>
+  <path class="wire" d="M610 180 C655 180 655 108 700 108"/>
+  <path class="wire" d="M610 200 C655 200 655 196 700 196"/>
+  <path class="wire" d="M610 220 C655 220 655 284 700 284"/>
+  <path class="pulse" stroke="#2dd4bf" d="M250 90 C300 90 300 160 350 160"/>
+  <path class="pulse" stroke="#38bdf8" d="M250 140 C300 140 300 180 350 180"/>
+  <path class="pulse" stroke="#818cf8" d="M250 190 C300 190 300 200 350 200"/>
+  <path class="pulse" stroke="#c084fc" d="M250 240 C300 240 300 220 350 220"/>
+  <path class="pulse" stroke="#f0abfc" d="M250 316 C300 316 300 300 350 300"/>
+  <path class="pulse" stroke="#2dd4bf" d="M610 180 C655 180 655 108 700 108"/>
+  <path class="pulse" stroke="#38bdf8" d="M610 200 C655 200 655 196 700 196"/>
+  <path class="pulse" stroke="#818cf8" d="M610 220 C655 220 655 284 700 284"/>
+  <path class="wire" d="M462 336 L462 368"/>
+  <path class="wire" d="M498 368 L498 336"/>
+  <path class="pulse" stroke="#a5b4fc" d="M462 336 L462 368"/>
+  <path class="pulse" stroke="#c084fc" d="M498 368 L498 336"/>
+  <path d="M457 361 L462 368 L467 361" fill="none" stroke="#a5b4fc" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M493 343 L498 336 L503 343" fill="none" stroke="#c084fc" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect class="node" x="380" y="368" width="200" height="48" rx="14"/>
+  <text class="sans" x="480" y="388" text-anchor="middle" font-size="13" font-weight="600" fill="#e5e9f2">Automatic conflict resolver</text>
+  <text class="sans" x="480" y="405" text-anchor="middle" font-size="11.5" fill="#8a96ad">any local or paid model</text>
+
+  <!-- Agents and imports -->
+  <text class="sans label" x="40" y="54">AGENTS</text>
+  <rect class="node" x="40" y="70" width="210" height="40" rx="12"/>
+  <circle cx="60" cy="90" r="5" fill="#2dd4bf"/>
+  <text class="sans name" x="76" y="95">Claude Code</text>
+  <rect class="node" x="40" y="120" width="210" height="40" rx="12"/>
+  <circle cx="60" cy="140" r="5" fill="#38bdf8"/>
+  <text class="sans name" x="76" y="145">agy</text>
+  <rect class="node" x="40" y="170" width="210" height="40" rx="12"/>
+  <circle cx="60" cy="190" r="5" fill="#818cf8"/>
+  <text class="sans name" x="76" y="195">Ollama</text>
+  <rect class="node" x="40" y="220" width="210" height="40" rx="12"/>
+  <circle cx="60" cy="240" r="5" fill="#c084fc"/>
+  <text class="sans name" x="76" y="245">Any MCP client</text>
+  <text class="sans label" x="40" y="286">IMPORTS</text>
+  <rect class="node" x="40" y="296" width="210" height="40" rx="12"/>
+  <circle cx="60" cy="316" r="5" fill="#f0abfc"/>
+  <text class="sans name" x="76" y="321">Memories, docs, notes</text>
+
+  <!-- knowr -->
+  <rect x="350" y="70" width="260" height="266" rx="22" fill="url(#accent)" opacity=".35" filter="url(#blur)"/>
+  <rect x="350" y="70" width="260" height="266" rx="22" fill="#0d1426"/>
+  <rect x="350.75" y="70.75" width="258.5" height="264.5" rx="21.25" fill="none" stroke="url(#accent)" stroke-width="1.5"/>
+  <text class="sans" x="480" y="112" text-anchor="middle" font-size="26" font-weight="700" letter-spacing="-.3" fill="#ffffff">knowr</text>
+  <text class="sans muted" x="480" y="134" text-anchor="middle">global context</text>
+  <rect class="chip" x="372" y="156" width="216" height="50" rx="12"/>
+  <text class="mono" x="390" y="186" font-size="15" font-weight="700" fill="#2dd4bf">tell</text>
+  <text class="sans muted" x="572" y="186" text-anchor="end">store anything</text>
+  <rect class="chip" x="372" y="214" width="216" height="50" rx="12"/>
+  <text class="mono" x="390" y="244" font-size="15" font-weight="700" fill="#38bdf8">ask</text>
+  <text class="sans muted" x="572" y="244" text-anchor="end">cited answers</text>
+  <rect class="chip" x="372" y="272" width="216" height="50" rx="12"/>
+  <text class="mono" x="390" y="302" font-size="15" font-weight="700" fill="#a5b4fc">digest</text>
+  <text class="sans muted" x="572" y="302" text-anchor="end">claims on pages</text>
+
+  <!-- Answers -->
+  <text class="sans label" x="700" y="54">ANSWERS</text>
+  <rect class="node" x="700" y="70" width="220" height="76" rx="12"/>
+  <circle cx="718" cy="90" r="4" fill="#2dd4bf"/>
+  <text class="sans agent" x="730" y="94">Claude Code</text>
+  <text class="mono prompt" x="716" y="116"><tspan fill="#2dd4bf">›</tspan> how do we deploy?</text>
+  <rect x="716" y="124" width="2" height="14" rx="1" fill="#2dd4bf"/>
+  <text class="mono answer" x="726" y="135">Tag a release. <tspan fill="#2dd4bf">[1]</tspan></text>
+
+  <rect class="node" x="700" y="158" width="220" height="76" rx="12"/>
+  <circle cx="718" cy="178" r="4" fill="#38bdf8"/>
+  <text class="sans agent" x="730" y="182">agy</text>
+  <text class="mono prompt" x="716" y="204"><tspan fill="#38bdf8">›</tspan> python tooling?</text>
+  <rect x="716" y="212" width="2" height="14" rx="1" fill="#38bdf8"/>
+  <text class="mono answer" x="726" y="223">uv for packages. <tspan fill="#38bdf8">[2]</tspan></text>
+
+  <rect class="node" x="700" y="246" width="220" height="76" rx="12"/>
+  <circle cx="718" cy="266" r="4" fill="#818cf8"/>
+  <text class="sans agent" x="730" y="270">Ollama</text>
+  <text class="mono prompt" x="716" y="292"><tspan fill="#818cf8">›</tspan> reply style?</text>
+  <rect x="716" y="300" width="2" height="14" rx="1" fill="#818cf8"/>
+  <text class="mono answer" x="726" y="311">Short, no em dashes. <tspan fill="#818cf8">[3]</tspan></text>
+</svg>

@@ -45,7 +45,7 @@ Local clients need none of this.
 
 ## Model backends
 
-- A backend in `models.yaml` gets each worksheet it digests: the inputs and the claims chosen as context. A URL beyond the Mac sends them off the machine, so local models are the default, and the README's example uses one.
+- A backend in `models.yaml` gets each worksheet it digests: the inputs and the claims chosen as context. A URL beyond the Mac sends them off the machine, so local models are the default, and the example in docs/digesting.md uses one.
 - API keys come only from an environment variable that `api_key_env` names or a file that `api_key_file` names, never from `models.yaml` itself. Errors and `knowr model list` never show a key.
 - URLs with credentials in them are refused.
 - Backends run only when someone runs `knowr digest --model`, or in the `knowr-digest` container, never inside the service. That container sees only knowr's socket, `models.yaml`, and the backend's key file, all read-only, and `failed-digests`, where it saves failed digests for their owner only, and takes keys only from files ([02-deploy.md](02-deploy.md#unattended-digests-opt-in)). `daily_limit` caps what it spends on a backend that costs money or quota.
