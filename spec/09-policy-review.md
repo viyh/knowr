@@ -23,6 +23,8 @@ hold:
   secret: false
   left_out: false
 
+own_instructions: [user-instructions, user-rules, auto-memory]
+
 rules:
   - kind: status
     stale_after: 30d
@@ -43,6 +45,7 @@ rules:
   - `instruction`: any `skipped` entry with reason `instruction`, since the input may be trying to steer an agent. On by default.
   - `secret`: any `skipped` entry with reason `secret`. The value never reaches a page either way. Off by default.
   - `left_out`: operations left out, or skip notes cleared, on the last try because they failed their checks ([07-tell-digest.md](07-tell-digest.md)). Off by default.
+- **Your own instructions:** files you write as instructions to agents, such as a CLAUDE.md or an agent's memories, read as instructions by design. When lines are skipped as instructions only from inputs whose origin source `own_instructions` lists (as the vacuum names them, [11-vacuum.md](11-vacuum.md)), the proposal merges with a note, whatever `instruction` says; no claim may cite the lines either way. The default lists `user-instructions`, `user-rules`, and `auto-memory`; an empty list holds them like any other input.
 - **Vacuum:** input from the vacuum is held while `tell.vacuum_action` is `review`; with `policy`, the default, the rules decide ([04-store.md](04-store.md)).
 - **No operations:** a submission with no operations touches no pages, so it merges (recording the raw input on main) unless a hold applies.
 - **Strength:** a claim merged after a person approves it is `reviewed`. A claim merged automatically takes its input's trust (`agent` or `imported`; `owner` gives `reviewed`), so a person's reviewed claims always outrank it. A claim a person adds by editing main directly is `reviewed`. Later changes to a claim, such as an edit or a new source, keep its strength, and so does a claim a revert puts back.

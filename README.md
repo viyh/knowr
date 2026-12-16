@@ -203,7 +203,7 @@ stateDiagram-v2
 
 ```
 
-By default nearly everything merges: `knowr recent` lists what merged, and `knowr revert` undoes a mistake. Changes that contradict a reviewed claim, flag a conflict, bring in an older fact late, or skip lines that read as instructions to an agent are held for a person. Each hold, and each kind of page, can be switched in `policy.yaml`. Review happens only in the CLI, in an interactive terminal, so an agent can't approve its own changes by accident.
+By default nearly everything merges: `knowr recent` lists what merged, and `knowr revert` undoes a mistake. Changes that contradict a reviewed claim, flag a conflict, bring in an older fact late, or skip lines that read as instructions to an agent are held for a person; lines skipped from your own CLAUDE.md, rules, and agent memories merge with a note instead. Each hold, and each kind of page, can be switched in `policy.yaml`. Review happens only in the CLI, in an interactive terminal, so an agent can't approve its own changes by accident.
 
 ### Spaces, pages, and claims
 

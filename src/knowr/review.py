@@ -5,6 +5,7 @@ the space's working tree. Rejecting adds the decision as an empty commit and mov
 """
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -431,9 +432,11 @@ def close_superseded(space: Space, newest: frozenset[str] = frozenset()) -> list
         paths = {proposal_id: proposals.added_inputs(repo, head) for proposal_id, head in heads.items()}
         names = [f"{heads[proposal_id]}:{envelope_path(path)}" for proposal_id, added in paths.items() for path in added]
         blobs = repo.read_blobs(names)
+        hashes: dict[str, set[str]] = {}
         for proposal_id, added in paths.items():
             for path in added:
                 envelope = json.loads(blobs[f"{heads[proposal_id]}:{envelope_path(path)}"])
+                hashes[path] = {envelope["sha256"], envelope.get("redacted_from") or envelope["sha256"]}
                 origin = envelope.get("origin") or {}
                 if origin.get("tool") and origin.get("path"):
                     found.setdefault((origin["tool"], origin["path"]), []).append((envelope["received_at"], path, proposal_id))
@@ -444,7 +447,6 @@ def close_superseded(space: Space, newest: frozenset[str] = frozenset()) -> list
             for _, path, proposal_id in versions[:-1]:
                 if proposal_id != keep:
                     drop.setdefault(proposal_id, {})[path] = keep
-        when = datetime.now().astimezone().replace(microsecond=0).isoformat()
         for proposal_id, dropped in sorted(drop.items()):
             head = heads[proposal_id]
             newer = ", ".join(sorted(set(dropped.values())))
@@ -456,15 +458,26 @@ def close_superseded(space: Space, newest: frozenset[str] = frozenset()) -> list
                 repo.run("update-ref", "-d", proposals.PENDING_PREFIX + proposal_id, head)
                 done.append(f"closed proposal {proposal_id}: newer versions of its inputs are in {newer}")
                 continue
-            start = repo.run("rev-parse", f"{head}^").strip() if _page_commit(repo, head) else head
-            files: dict[str, bytes | None] = {}
-            for path in dropped:
-                files[path] = files[envelope_path(path)] = None
-            trailers = "".join(f"Knowr-Superseded: {path} by {proposal}\n" for path, proposal in sorted(dropped.items()))
-            commit = repo.make_commit(start, files, f"knowr: drop inputs that newer versions replace\n\n{trailers}", when)
+            commit = _without_inputs(repo, head, dropped, {sha for path in dropped for sha in hashes[path]})
             repo.update_ref(proposals.PENDING_PREFIX + proposal_id, commit, head)
             done.append(f"dropped {_plural(len(dropped), 'input')} from proposal {proposal_id}: newer versions are in {newer}")
     return done
+
+
+def _without_inputs(repo: Repo, head: str, dropped: Mapping[str, str], hashes: set[str]) -> str:
+    """The proposal's input commit made again without the dropped inputs (each mapped to the proposal with its newer
+    version), keeping its parent, date, and message but the dropped inputs' Knowr-Input trailers, and adding a
+    Knowr-Superseded trailer for each. A page commit on top is left behind, so the proposal is digested again."""
+    commit = repo.run("rev-parse", f"{head}^").strip() if _page_commit(repo, head) else head
+    parent = repo.run("rev-parse", f"{commit}^").strip()
+    message, author_date, committer_date = repo.run("log", "-1", "--format=%B%x00%aI%x00%cI", commit).rsplit("\0", 2)
+    gone = {f"Knowr-Input: sha256:{sha}" for sha in hashes}
+    lines = [line for line in message.rstrip("\n").splitlines() if line not in gone]
+    lines += [f"Knowr-Superseded: {path} by {proposal}" for path, proposal in sorted(dropped.items())]
+    files: dict[str, bytes | None] = {}
+    for path in dropped:
+        files[path] = files[envelope_path(path)] = None
+    return repo.make_commit(parent, files, "\n".join(lines) + "\n", author_date.strip(), committer_date.strip(), start=commit)
 
 
 def _plural(count: int, thing: str) -> str:

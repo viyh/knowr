@@ -26,10 +26,16 @@
         "conflict": {"type": "boolean", "default": true, "description": "A conflict an agent flagged."},
         "stronger_claim": {"type": "boolean", "default": true, "description": "Replacing or retracting a claim from stronger input: reviewed, then agent, then imported."},
         "late_fact": {"type": "boolean", "default": true, "description": "A fact older than the claim it replaces."},
-        "instruction": {"type": "boolean", "default": true, "description": "Lines skipped as instructions to an agent."},
+        "instruction": {"type": "boolean", "default": true, "description": "Lines skipped as instructions to an agent, but those only from the user's own files (own_instructions)."},
         "secret": {"type": "boolean", "default": false, "description": "Lines skipped as secrets, whose values never reach a page."},
         "left_out": {"type": "boolean", "default": false, "description": "Operations left out, or skip notes cleared, on the last try because they failed their checks."}
       }
+    },
+    "own_instructions": {
+      "type": "array",
+      "description": "The origin sources of the user's own files, written as instructions to agents, as the vacuum names them. Lines skipped as instructions only from these merge with a note.",
+      "default": ["user-instructions", "user-rules", "auto-memory"],
+      "items": {"type": "string", "minLength": 1}
     },
     "rules": {
       "type": "array",

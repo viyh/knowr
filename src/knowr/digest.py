@@ -100,7 +100,8 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         taken |= set(base.claims) | _claims_on_open_branches(repo, sheet.proposal)
         input_commit, refs, envelopes = _input_commit(repo, sheet, submission["skipped"])
         applied = apply_operations(base, submission["operations"], refs, lambda: edits.new_claim_id(taken))
-        decision = _decide(space.policy, submission, applied, base, claims, envelopes, config)
+        own = {ref for ref, envelope in zip(sorted(refs, key=lambda ref: int(ref[1:])), envelopes) if policy.own(space.policy, envelope.get("origin"))}
+        decision = _decide(space.policy, submission, applied, base, claims, envelopes, config, own)
         reasons = [f"left out {_failed(len(dropped), 'operation')}"] if dropped else []
         reasons += [f"cleared {_failed(cleared, 'skip note')}"] if cleared else []
         if reasons and decision.merge and policy.holds(space.policy)["left_out"]:
@@ -225,15 +226,22 @@ def _redact(text: str, numbers: set[int]) -> str:
 
 
 def _decide(
-    policy_doc: Mapping, submission: dict, applied: Applied, base: Base, claims: dict[str, ClaimInfo], envelopes: list[dict], config: dict
+    policy_doc: Mapping,
+    submission: dict,
+    applied: Applied,
+    base: Base,
+    claims: dict[str, ClaimInfo],
+    envelopes: list[dict],
+    config: dict,
+    own: set[str],
 ) -> Decision:
+    """The policy decision for a submission; own names the worksheet refs of inputs that are the user's own files."""
     created = {operation["page"]: operation["kind"] for operation in submission["operations"] if operation["op"] == "create_page"}
     kinds = {path: created.get(path) or base.pages[path].kind for path in applied.texts}
     trust = min((envelope.get("trust", "imported") for envelope in envelopes), key=lambda value: RANK.get(value, 0))
     from_vacuum = any(envelope.get("channel") == "vacuum" for envelope in envelopes)
-    return policy.decide(
-        policy_doc, submission["operations"], kinds, claims, trust, from_vacuum, config["tell"]["vacuum_action"], submission["skipped"]
-    )
+    skipped = [{**entry, "own": entry["input"] in own} for entry in submission["skipped"]]
+    return policy.decide(policy_doc, submission["operations"], kinds, claims, trust, from_vacuum, config["tell"]["vacuum_action"], skipped)
 
 
 def _message(
@@ -375,7 +383,12 @@ def _redecide(policy_doc: Mapping, config: Mapping, shown: dict) -> Decision:
     left = [("left_out", reason) for reason in shown["reasons"] if reason.startswith(LEFT_OUT)]
     found = left + ([("conflict", policy.CONFLICT)] if "flag_conflict" in operations else [])
     found += [(kind, reason) for reason in shown["reasons"] for prefix, kind in CARRIED if reason.startswith(prefix)]
-    skipped = [{"reason": note.split(" as ", 1)[1].split(":", 1)[0]} for note in shown["notes"] if note.startswith("Skipped ") and " as " in note]
+    origins = {entry["path"]: entry["origin"] for entry in shown["inputs"]}
+    skipped = []
+    for note in shown["notes"]:
+        if note.startswith("Skipped ") and " as " in note:
+            where, _, rest = note.removeprefix("Skipped ").partition(" as ")
+            skipped.append({"reason": rest.split(":", 1)[0], "own": policy.own(policy_doc, origins.get(where.split("#", 1)[0]))})
     found += policy.skips(skipped)
     pages = {change["page"]: change["kind"] for change in shown["changes"] if change["kind"]}
     from_vacuum = any(entry["channel"] == "vacuum" for entry in shown["inputs"])

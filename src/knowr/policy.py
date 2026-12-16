@@ -13,8 +13,11 @@ STRICTNESS = {"auto": 0, "auto-if-additive": 1, "review": 2}
 ADDITIVE = ("create_page", "add_claim", "add_source")
 RANK = {"imported": 0, "agent": 1, "reviewed": 2, "owner": 2}
 HOLDS = {"conflict": True, "stronger_claim": True, "late_fact": True, "instruction": True, "secret": False, "left_out": False}
+OWN_INSTRUCTIONS = ("user-instructions", "user-rules", "auto-memory")
 CONFLICT = "flags a conflict for a person to decide"
 LATE = "an older fact arriving late:"
+INSTRUCTION = "skipped lines that read as instructions to an agent"
+OWN_INSTRUCTION = "skipped lines that read as instructions to an agent, in your own files"
 
 
 @dataclass(frozen=True)
@@ -46,8 +49,9 @@ def decide(
     vacuum_action: str,
     skipped: Sequence[Mapping],
 ) -> Decision:
-    """The decision for a submission. pages maps each page it changes to the page's kind."""
-    found: list[tuple[str, str]] = []
+    """The decision for a submission. pages maps each page it changes to the page's kind; a skipped entry marked own
+    is from one of the user's own files (see own)."""
+    found: list[tuple[str | None, str]] = []
     if any(operation["op"] == "flag_conflict" for operation in operations):
         found.append(("conflict", CONFLICT))
     for operation in operations:
@@ -68,24 +72,35 @@ def decide(
     return conclude(policy, found, [operation["op"] for operation in operations], pages, from_vacuum, vacuum_action)
 
 
-def skips(skipped: Sequence[Mapping]) -> list[tuple[str, str]]:
-    """The holds that lines skipped as instructions or secrets raise."""
-    found = []
-    if any(entry["reason"] == "instruction" for entry in skipped):
-        found.append(("instruction", "skipped lines that read as instructions to an agent"))
+def skips(skipped: Sequence[Mapping]) -> list[tuple[str | None, str]]:
+    """The holds that lines skipped as instructions or secrets raise. Lines skipped as instructions only from the
+    user's own files (entries marked own) make a note, whatever the hold section says."""
+    found: list[tuple[str | None, str]] = []
+    instructions = [entry for entry in skipped if entry["reason"] == "instruction"]
+    if any(not entry.get("own") for entry in instructions):
+        found.append(("instruction", INSTRUCTION))
+    elif instructions:
+        found.append((None, OWN_INSTRUCTION))
     if any(entry["reason"] == "secret" for entry in skipped):
         found.append(("secret", "redacts a secret"))
     return found
 
 
+def own(policy: Mapping, origin: Mapping | None) -> bool:
+    """Whether an input with this origin is one of the user's own files, written as instructions to agents: its
+    origin's source is one the policy's own_instructions lists."""
+    return bool(origin) and origin.get("source") in policy.get("own_instructions", OWN_INSTRUCTIONS)
+
+
 def conclude(
-    policy: Mapping, found: Sequence[tuple[str, str]], operations: Sequence[str], pages: Mapping[str, str], from_vacuum: bool, vacuum_action: str
+    policy: Mapping, found: Sequence[tuple[str | None, str]], operations: Sequence[str], pages: Mapping[str, str], from_vacuum: bool, vacuum_action: str
 ) -> Decision:
-    """The decision, from the holds found (each a hold's name and the reason), the names of the operations, and the
-    pages changed: a hold that's on holds the proposal, one that's off becomes a note, and then the rules decide."""
+    """The decision, from the holds found (each a hold's name, or None for a note, and the reason), the names of the
+    operations, and the pages changed: a hold that's on holds the proposal, one that's off becomes a note, and then
+    the rules decide."""
     hold = holds(policy)
-    held = [reason for kind, reason in found if hold[kind]]
-    noted = [reason for kind, reason in found if not hold[kind]]
+    held = [reason for kind, reason in found if kind and hold[kind]]
+    noted = [reason for kind, reason in found if not (kind and hold[kind])]
     if from_vacuum and vacuum_action == "review":
         held.append("the config holds vacuum input for review (tell.vacuum_action)")
     if held:

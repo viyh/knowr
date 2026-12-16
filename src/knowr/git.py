@@ -122,13 +122,15 @@ class Repo:
         self.update_ref(f"refs/heads/{branch}", commit, "")
         return commit
 
-    def make_commit(self, parent: str, files: Mapping[str, bytes | None], message: str, date: str, committer_date: str | None = None) -> str:
-        """Makes a commit of parent's tree with files added, replaced, or removed (None), without touching the
-        working tree or index."""
+    def make_commit(
+        self, parent: str, files: Mapping[str, bytes | None], message: str, date: str, committer_date: str | None = None, start: str | None = None
+    ) -> str:
+        """Makes a commit on parent of start's tree (parent's by default) with files added, replaced, or removed
+        (None), without touching the working tree or index."""
         index = self.root / ".git" / f"knowr-index-{secrets.token_hex(8)}"
         env = {"GIT_INDEX_FILE": str(index)}
         try:
-            self.run("read-tree", parent, env=env)
+            self.run("read-tree", start or parent, env=env)
             for path, data in files.items():
                 if data is None:
                     self.run("update-index", "--force-remove", "--", path, env=env)

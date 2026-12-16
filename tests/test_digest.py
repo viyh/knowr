@@ -9,7 +9,7 @@ from knowr import digest, intake, proposals
 from knowr.digest import DigestError
 from knowr.git import GitError
 from knowr.index import Index
-from knowr.policy import ClaimInfo, Decision, decide, holds
+from knowr.policy import OWN_INSTRUCTION, ClaimInfo, Decision, decide, holds, own
 from knowr.worksheets import Worksheets, envelope_path
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00-08:00")
@@ -297,6 +297,16 @@ def test_the_hold_section_switches_each_hold_on_or_off():
     secret = decide(switched, [], pages, CLAIMS, "agent", False, "review", [{"reason": "secret"}])
     assert (secret.merge, secret.reasons) == (False, ("redacts a secret",))
     assert holds({}) == {"conflict": True, "stronger_claim": True, "late_fact": True, "instruction": True, "secret": False, "left_out": False}
+
+
+def test_instructions_skipped_only_from_the_users_own_files_merge_with_a_note():
+    pages = {"pages/now.md": "status"}
+    mine, theirs = {"reason": "instruction", "own": True}, {"reason": "instruction", "own": False}
+    assert policy_reasons([], pages, skipped=[mine]) == (True, (OWN_INSTRUCTION, "pages/now.md (status) is auto"))
+    assert policy_reasons([], pages, skipped=[mine, theirs]) == (False, ("skipped lines that read as instructions to an agent",))
+    assert own({}, {"tool": "claude-code", "source": "auto-memory"}) and own({}, {"source": "user-instructions"})
+    assert not own({}, {"tool": "files", "source": "files"}) and not own({}, None)
+    assert not own({"own_instructions": []}, {"source": "auto-memory"}) and own({"own_instructions": ["notes"]}, {"source": "notes"})
 
 
 def test_the_strictest_page_wins_wherever_it_sorts():

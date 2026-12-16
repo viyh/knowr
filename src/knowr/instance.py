@@ -85,12 +85,17 @@ hold:
   stronger_claim: true
   # A fact older than the claim it replaces.
   late_fact: true
-  # Lines skipped as instructions to an agent.
+  # Lines skipped as instructions to an agent, but those only from your own
+  # files (own_instructions), which merge with a note.
   instruction: true
   # Lines skipped as secrets; their values never reach a page.
   secret: false
   # Operations left out on the last try because they failed their checks.
   left_out: false
+
+# Your own files, written as instructions to agents, by the source the vacuum
+# names: CLAUDE.md, rules, and agent memories.
+own_instructions: [user-instructions, user-rules, auto-memory]
 
 rules:
   - kind: status
