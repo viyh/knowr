@@ -14,6 +14,7 @@ ADDITIVE = ("create_page", "add_claim", "add_source")
 RANK = {"imported": 0, "agent": 1, "reviewed": 2, "owner": 2}
 HOLDS = {"conflict": True, "stronger_claim": True, "late_fact": True, "instruction": True, "secret": False, "left_out": False}
 OWN_INSTRUCTIONS = ("user-instructions", "user-rules", "auto-memory")
+UNDATED_SINCE = "source"
 CONFLICT = "flags a conflict for a person to decide"
 LATE = "an older fact arriving late:"
 INSTRUCTION = "skipped lines that read as instructions to an agent"
@@ -27,6 +28,8 @@ class ClaimInfo:
     strength: str
     valid_from: str | None
     recorded: str
+    sourced: str | None = None
+    """The date of its newest source, if knowr knows one."""
 
 
 @dataclass(frozen=True)
@@ -65,11 +68,21 @@ def decide(
         if RANK.get(info.strength, 0) > RANK.get(trust, 0):
             found.append(("stronger_claim", f"{verb} {claim_id} ({info.strength}) with {trust} input"))
         if operation["op"] == "supersede_claim" and operation.get("valid_from"):
-            since = info.valid_from or info.recorded
+            since, held = _since(policy, info)
             if operation["valid_from"] < since:
-                found.append(("late_fact", f"{LATE} {claim_id} holds from {since}, the new claim from {operation['valid_from']}"))
+                found.append(("late_fact", f"{LATE} {claim_id} {held} {since}, the new claim from {operation['valid_from']}"))
     found += skips(skipped)
     return conclude(policy, found, [operation["op"] for operation in operations], pages, from_vacuum, vacuum_action)
+
+
+def _since(policy: Mapping, info: ClaimInfo) -> tuple[str, str]:
+    """The date a claim holds from, and how to say where it came from: its own date, or for a claim with none, the
+    date undated_since names, its newest source's or the day it was recorded."""
+    if info.valid_from:
+        return info.valid_from, "holds from"
+    if policy.get("undated_since", UNDATED_SINCE) == "source" and info.sourced:
+        return info.sourced, "has no date of its own; its newest source is from"
+    return info.recorded, "has no date of its own and was recorded"
 
 
 def skips(skipped: Sequence[Mapping]) -> list[tuple[str | None, str]]:

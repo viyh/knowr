@@ -27,6 +27,17 @@ log = logging.getLogger("knowr.digest")
 
 REDACTED = "[redacted: secret]"
 AUTO_DECISION = "Knowr-Decision: auto"
+# Each current claim, with the date of its newest source: when the vacuum saw the file last modified, or else
+# when knowr received it.
+CLAIMS = """
+SELECT v.claim_id, v.strength, v.valid_from, CAST(v.recorded_from AS DATE),
+    max(coalesce(left(r.origin_modified_at, 10), left(r.received_at, 10)))
+FROM fact_claim_version v
+LEFT JOIN claim_source s ON s.claim_id = v.claim_id
+LEFT JOIN raw_input r ON r.path = s.raw_path
+WHERE v.status = 'current' AND v.recorded_to IS NULL
+GROUP BY ALL
+"""
 
 
 class DigestError(Exception):
@@ -56,13 +67,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             raise DigestError(409, f"proposal {sheet.proposal} changed or closed since worksheet {sheet.id}; ask for a new worksheet")
         with index.reading() as snapshot:
             config = snapshot.config
-            claims = {
-                row[0]: ClaimInfo(row[1], row[2], row[3].isoformat())
-                for row in snapshot.con.execute(
-                    "SELECT claim_id, strength, valid_from, CAST(recorded_from AS DATE) FROM fact_claim_version "
-                    "WHERE status = 'current' AND recorded_to IS NULL"
-                ).fetchall()
-            }
+            claims = {row[0]: ClaimInfo(row[1], row[2], row[3].isoformat(), row[4]) for row in snapshot.con.execute(CLAIMS).fetchall()}
             taken = {row[0] for row in snapshot.con.execute("SELECT DISTINCT claim_id FROM fact_claim_version").fetchall()}
         tries = config["tell"]["max_submissions"]
         if sheet.submissions >= tries:

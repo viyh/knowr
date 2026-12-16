@@ -83,7 +83,8 @@ hold:
   conflict: true
   # Replacing or retracting a claim from stronger input (reviewed, then agent, then imported).
   stronger_claim: true
-  # A fact older than the claim it replaces.
+  # A fact older than the claim it replaces (undated_since dates a claim that
+  # has no date of its own).
   late_fact: true
   # Lines skipped as instructions to an agent, but those only from your own
   # files (own_instructions), which merge with a note.
@@ -96,6 +97,11 @@ hold:
 # Your own files, written as instructions to agents, by the source the vacuum
 # names: CLAUDE.md, rules, and agent memories.
 own_instructions: [user-instructions, user-rules, auto-memory]
+
+# The date of a claim with no date of its own, for late_fact: source, its
+# newest source's (when the file was last modified, or else when it arrived),
+# or recorded, the day the claim was recorded.
+undated_since: source
 
 rules:
   - kind: status

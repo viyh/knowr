@@ -299,6 +299,42 @@ def test_the_hold_section_switches_each_hold_on_or_off():
     assert holds({}) == {"conflict": True, "stronger_claim": True, "late_fact": True, "instruction": True, "secret": False, "left_out": False}
 
 
+def test_late_fact_dates_a_claim_with_no_date_by_its_newest_source():
+    claims = {"kold": ClaimInfo("agent", None, "2026-12-15", "2026-12-05"), "knone": ClaimInfo("agent", None, "2026-11-20")}
+    pages = {"pages/now.md": "status"}
+
+    def reasons(policy, claim, valid_from):
+        decision = decide(policy, [{"op": "supersede_claim", "claim": claim, "valid_from": valid_from}], pages, claims, "agent", False, "review", [])
+        return decision.merge, decision.reasons
+
+    late = "an older fact arriving late: kold has no date of its own; its newest source is from 2026-12-05, the new claim from 2026-12-04"
+    assert reasons(POLICY, "kold", "2026-12-04") == (False, (late,))
+    assert reasons(POLICY, "kold", "2026-12-10") == (True, ("pages/now.md (status) is auto",))
+    recorded = {**POLICY, "undated_since": "recorded"}
+    late = "an older fact arriving late: kold has no date of its own and was recorded 2026-12-15, the new claim from 2026-12-10"
+    assert reasons(recorded, "kold", "2026-12-10") == (False, (late,))
+    late = "an older fact arriving late: knone has no date of its own and was recorded 2026-11-20, the new claim from 2026-11-01"
+    assert reasons(POLICY, "knone", "2026-11-01") == (False, (late,))
+
+
+def test_a_claims_source_is_dated_when_its_file_was_modified_or_else_received(fixture_space):
+    space = fixture_space("basic")
+    repo = space.repo
+    path = "raw/2026/11/2026-11-10-home-network-e5820f07.json"
+    envelope = json.loads((space.root / path).read_text())
+    envelope["origin"] = {"tool": "claude-code", "source": "auto-memory", "path": "~/.claude/memory/home.md", "modified_at": "2026-10-30T22:00:00-08:00"}
+    main = repo.resolve(proposals.MAIN)
+    repo.update_ref(proposals.MAIN, repo.make_commit(main, {path: json.dumps(envelope).encode()}, "edit\n", "2026-12-12T09:00:00-08:00"), main)
+    index = Index(space)
+    try:
+        with index.reading() as snapshot:
+            dates = {row[0]: row[4] for row in snapshot.con.execute(digest.CLAIMS).fetchall()}
+    finally:
+        index.close()
+    assert dates["kr8n2vd"] == "2026-10-30"
+    assert dates["kb5s8jx"] == "2026-12-01"
+
+
 def test_instructions_skipped_only_from_the_users_own_files_merge_with_a_note():
     pages = {"pages/now.md": "status"}
     mine, theirs = {"reason": "instruction", "own": True}, {"reason": "instruction", "own": False}

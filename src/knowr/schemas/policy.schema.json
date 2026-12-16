@@ -25,7 +25,7 @@
       "properties": {
         "conflict": {"type": "boolean", "default": true, "description": "A conflict an agent flagged."},
         "stronger_claim": {"type": "boolean", "default": true, "description": "Replacing or retracting a claim from stronger input: reviewed, then agent, then imported."},
-        "late_fact": {"type": "boolean", "default": true, "description": "A fact older than the claim it replaces."},
+        "late_fact": {"type": "boolean", "default": true, "description": "A fact older than the claim it replaces, dated as undated_since says when that claim has no date of its own."},
         "instruction": {"type": "boolean", "default": true, "description": "Lines skipped as instructions to an agent, but those only from the user's own files (own_instructions)."},
         "secret": {"type": "boolean", "default": false, "description": "Lines skipped as secrets, whose values never reach a page."},
         "left_out": {"type": "boolean", "default": false, "description": "Operations left out, or skip notes cleared, on the last try because they failed their checks."}
@@ -36,6 +36,11 @@
       "description": "The origin sources of the user's own files, written as instructions to agents, as the vacuum names them. Lines skipped as instructions only from these merge with a note.",
       "default": ["user-instructions", "user-rules", "auto-memory"],
       "items": {"type": "string", "minLength": 1}
+    },
+    "undated_since": {
+      "enum": ["source", "recorded"],
+      "description": "For late_fact, the date of a claim with no date of its own: source, its newest source's (when the file was last modified, if the vacuum saw it, or else when knowr received it), or recorded, the day the claim was recorded. source falls back to recorded when no source date is known.",
+      "default": "source"
     },
     "rules": {
       "type": "array",

@@ -21,7 +21,7 @@ from knowr.pages import Page, parse_page
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 FILE_MODES = ("100644", "100755")
 TRUST_STRENGTH = {"owner": "reviewed", "agent": "agent", "imported": "imported"}
 FTS = (
@@ -41,6 +41,7 @@ CREATE TABLE fact_claim_version (claim_id VARCHAR, page VARCHAR, section VARCHAR
 CREATE TABLE claim_source (claim_id VARCHAR, raw_path VARCHAR, line_from INTEGER, line_to INTEGER);
 CREATE TABLE raw_input (path VARCHAR, blob VARCHAR, sha256 VARCHAR, received_at VARCHAR, channel VARCHAR,
     trust VARCHAR, origin_tool VARCHAR, origin_source VARCHAR, origin_path VARCHAR, origin_previous VARCHAR, origin_project VARCHAR,
+    origin_modified_at VARCHAR,
     origin_deleted BOOLEAN, proposal VARCHAR, status VARCHAR);
 CREATE TABLE proposal (id VARCHAR, head VARCHAR, status VARCHAR, updated TIMESTAMP);
 CREATE TABLE doc (id BIGINT NOT NULL, kind VARCHAR, page VARCHAR, section INTEGER, claim_id VARCHAR,
@@ -610,6 +611,6 @@ def _input_row(path: str, blob: str, envelope: bytes | None, proposal: str | Non
     origin = fields.get("origin") if isinstance(fields.get("origin"), dict) else {}
     return (
         path, blob, fields.get("sha256"), fields.get("received_at"), fields.get("channel"), fields.get("trust"),
-        origin.get("tool"), origin.get("source"), origin.get("path"), origin.get("previous"), origin.get("project"),
+        origin.get("tool"), origin.get("source"), origin.get("path"), origin.get("previous"), origin.get("project"), origin.get("modified_at"),
         origin.get("deleted") is True, proposal, status,
     )  # fmt: skip
