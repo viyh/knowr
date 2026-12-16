@@ -7,7 +7,7 @@ knowr keeps the context your agents need (facts, decisions, preferences, procedu
 - **Interpret later.** `digest` turns pending inputs into claims on pages, checking for conflicts and holding risky changes for review.
 - **Keep what you have.** The vacuum copies in existing memories, such as Claude Code's, without touching the originals.
 
-> **Status: pre-release.** The design is done ([spec v0.2](spec/README.md)), and milestones M1 to M3 are built: storing and asking, digesting with a model you choose, review, policy, and lint. M4 is built, with acceptance testing next: unattended digests, with any CLI on the host as a backend, starting with `claude`. Teams come next. See the [roadmap](#roadmap).
+> **Status: pre-release.** The design is done ([spec v0.2](spec/README.md)), and milestones M1 to M4 are built: storing and asking, digesting with a model you choose, review, policy, lint, and unattended digests, with any CLI on the host as a backend, starting with `claude`. Teams come next. See the [roadmap](#roadmap).
 
 **Contents:** [Quickstart](#quickstart) · [Usage](#usage) · [Build](#build) · [Details](#details): [How it works](#how-it-works) · [Commands](#commands) · [Settings](#settings) · [Digesting](#digesting-with-a-local-model) · [The vacuum](#pulling-in-memories-the-vacuum) · [Claude Code hooks](#claude-code-hooks) · [Network access](#network-access-and-tokens) · [Security](#security) · [Teams](#teams) · [Removing knowr](#removing-knowr) · [Roadmap](#roadmap) · [Repository](#repository) · [Development](#development)
 
@@ -527,7 +527,7 @@ The second line removes the vacuum and digest watchers, if you started them. `-v
 | M1 | Store, `tell`, `ask` and the topic map, the socket, CLI, HTTP with tokens, MCP over stdio, the vacuum, and the image | Done |
 | M2 | `digest`: worksheets, operations, validation, review, `as_of`, and model backends | Done |
 | M3 | Policy and lint | Done, except `knowr lint --worksheet` |
-| M4 | Unattended digests, and CLIs on the host (`claude` first; agy deferred) as backends knowr calls itself | Built; acceptance testing next |
+| M4 | Unattended digests, and CLIs on the host (`claude` first; agy deferred) as backends knowr calls itself | Done |
 | M5 | Teams: group spaces, sharing, separate reviewers, and MCP over HTTP | Planned |
 
 ### Repository
