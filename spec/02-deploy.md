@@ -3,7 +3,7 @@
 ## One container
 
 ```bash
-docker run -d --name knowr knowr
+docker run -d --name knowr viyh/knowr
 ```
 
 - One image, one process, and one data directory. The command above is a complete, working instance: every option below is a choice, not a requirement.
@@ -59,7 +59,7 @@ Anything that can run `docker exec` in the container administers the instance. T
 Publish the port on loopback only, then create a token for each client:
 
 ```bash
-docker run -d --name knowr -p 127.0.0.1:8765:8765 -v ~/knowr:/data knowr
+docker run -d --name knowr -p 127.0.0.1:8765:8765 -v ~/knowr:/data viyh/knowr
 docker exec -it knowr knowr token create claude-desktop --space me --scope write
 ```
 

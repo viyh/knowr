@@ -13,10 +13,10 @@ knowr keeps the context your agents need (facts, decisions, preferences, procedu
 
 ## Quickstart
 
-You need Docker: Docker Desktop, Colima, or Docker Engine. The image isn't on Docker Hub yet, so [build it](#build) first.
+You need Docker: Docker Desktop, Colima, or Docker Engine. The image is on Docker Hub, for amd64 and arm64.
 
 ```bash
-docker run -d --name knowr knowr
+docker run -d --name knowr viyh/knowr
 ```
 
 That's a working instance: one space, nothing listening outside the container, and no password or token to set up.
@@ -24,7 +24,7 @@ That's a working instance: one space, nothing listening outside the container, a
 **Keep your data in a folder.** Without `-v`, it lives in a Docker volume that `docker rm -v knowr` deletes. A folder keeps it as Markdown in git, which you can read and back up:
 
 ```bash
-docker run -d --name knowr -v ~/knowr:/data knowr
+docker run -d --name knowr -v ~/knowr:/data viyh/knowr
 ```
 
 **Set your time zone.** A container can't see your computer's time zone, so dates are in UTC until you name one. knowr creates `config.yaml` in the data folder on first start; set it there, then `docker restart knowr`:
@@ -37,7 +37,7 @@ timezone: America/Los_Angeles
 Or pass it on the run command, where it wins over the file:
 
 ```bash
-docker run -d --name knowr -e TZ=America/Los_Angeles -v ~/knowr:/data knowr
+docker run -d --name knowr -e TZ=America/Los_Angeles -v ~/knowr:/data viyh/knowr
 ```
 
 ## Usage
@@ -70,6 +70,7 @@ The last command, with no query, prints a map of everything in the space. In a c
 **Bring in Claude Code's memories.** This doesn't happen on its own: knowr stores only what it's sent. The vacuum is a second container, started by a script in this repo, that mounts only Claude Code's memory folders, read-only, and copies them in. A dry run lists what it would read and stores nothing. `--watch` keeps it running, restarting with Docker, so a memory an agent writes reaches knowr a few minutes later.
 
 ```bash
+git clone https://github.com/viyh/knowr.git && cd knowr
 ./scripts/knowr-vacuum claude-code --dry-run
 ./scripts/knowr-vacuum claude-code --watch
 ```
@@ -78,13 +79,15 @@ Inputs are searchable as soon as they arrive. To turn them into claims on pages,
 
 ## Build
 
-Until the image is on Docker Hub, build it from a checkout of this repo, which also holds the host scripts:
+The image on Docker Hub is built from `main` by the `image` workflow, on native amd64 and arm64 runners. To build it yourself, from a checkout of this repo:
 
 ```bash
 git clone https://github.com/viyh/knowr.git
 cd knowr
 docker build -t knowr .
 ```
+
+Then use `knowr` in place of `viyh/knowr`.
 
 ## Details
 
@@ -452,7 +455,7 @@ Replace `~/knowr-repo` with where this repo is. To keep the hooks, copy the `hoo
 Local clients need no secrets. For anything that can't run `docker exec`, publish the port on loopback and give each client its own token:
 
 ```bash
-docker run -d --name knowr -p 127.0.0.1:8765:8765 -v ~/knowr:/data knowr
+docker run -d --name knowr -p 127.0.0.1:8765:8765 -v ~/knowr:/data viyh/knowr
 docker exec -it knowr knowr token create claude-desktop --space me --scope write
 ```
 
