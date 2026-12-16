@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import PurePosixPath
 
-from knowr.index import Index, Snapshot
+from knowr.index import Index, Snapshot, local_time, stored_time
 
 MAX_BUDGET = 100_000
 MAX_ITEMS = 2000
@@ -101,11 +101,11 @@ def answer(
 
 
 def _as_of(snapshot: Snapshot, query: str, day: date, budget: int) -> tuple[str, int]:
-    """Claims as they stood at the end of a day (UTC), from the index's history, with what has become of each
+    """Claims as they stood at the end of a day (local time), from the index's history, with what has become of each
     since. The full-text index holds only the present, so claims are ranked by how many of the query's words
     they contain."""
     con = snapshot.con
-    end = datetime.combine(day + timedelta(days=1), time())
+    end = stored_time(datetime.combine(day + timedelta(days=1), time()))
     rows = con.execute(
         """
         SELECT v.claim_id, v.page, v.section, v.text, v.strength, v.valid_from, v.valid_until, v.recorded_from,
@@ -154,14 +154,14 @@ def _then_tag(row: tuple) -> str:
     if valid_until:
         parts.append(f"until {valid_until}")
     if not valid_from:
-        parts.append(f"recorded {recorded:%Y-%m-%d}")
+        parts.append(f"recorded {local_time(recorded):%Y-%m-%d}")
     tag = ", ".join(parts)
     if status == "superseded":
-        tag += f"; superseded by {by} on {changed:%Y-%m-%d}"
+        tag += f"; superseded by {by} on {local_time(changed):%Y-%m-%d}"
     elif status in ("retracted", "removed"):
-        tag += f"; {status} on {changed:%Y-%m-%d}"
+        tag += f"; {status} on {local_time(changed):%Y-%m-%d}"
     elif now_text != text:
-        tag += f"; reworded on {changed:%Y-%m-%d}"
+        tag += f"; reworded on {local_time(changed):%Y-%m-%d}"
     return f"[{tag}]"
 
 def summary(index: Index) -> str | None:
@@ -430,7 +430,7 @@ class _PassageView:
         if valid_until:
             parts.append(f"until {valid_until}")
         if not valid_from:
-            parts.append(f"recorded {recorded:%Y-%m-%d}")
+            parts.append(f"recorded {local_time(recorded):%Y-%m-%d}")
         return f"[{', '.join(parts)}]"
 
     def _more(self, rest: list[Item], shown: set[str]) -> str:

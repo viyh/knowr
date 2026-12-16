@@ -57,7 +57,7 @@ rules:
 - `knowr recent [--since 7d]` lists the proposals that merged in that time (hours, days, or weeks), newest first: the proposal, when, the files its inputs came from, counts of new pages and claims added, replaced, removed, and given new sources, and a flag for anything worth a look: a note policy made (a skipped secret, operations left out), replaced or removed claims, or a revert.
 - `knowr show <proposal> [--input]` shows one proposal on the review screen, open or merged. A merged one shows how it merged, the notes policy made, and how to undo it, or the revert that did.
 - `knowr revert <proposal> --reason TEXT [--redo]` undoes a merged proposal in a new commit on main, so history keeps both:
-  - claims it added go (recorded as retracted, with the reason), claims it replaced, edited, gave new sources, or removed come back as they were, and a page it created goes once it has no claims left;
+  - claims it added go (recorded as retracted, with the reason), claims it replaced, edited, gave new sources, or removed come back as they were, a heading it added goes once nothing is left under it, and a page it created goes once it has no claims left;
   - a claim changed since by a later proposal or a person is left as it is and named in the output and the commit;
   - the commit records `Knowr-Revert: <proposal>` and `Knowr-Decision: reverted by <name>: <reason>`;
   - its input stays on main and isn't digested again. With `--redo`, the input moves from main to a new proposal, to be digested again; that's refused when a claim was left as it is, since the claim would cite an input that's gone.

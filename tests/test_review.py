@@ -203,15 +203,26 @@ def test_summary_and_detail_show_what_a_reviewer_needs(setup):
     assert f"+- {NEW_TEXT}" in shown["diff"] and "diff --git a/raw" not in shown["diff"]
 
 
-def test_as_of_shows_claims_as_they_stood_and_what_became_of_them(setup):
-    from datetime import UTC
+def test_as_of_and_recorded_dates_go_by_the_local_day(setup, pacific):
+    from knowr.ask import answer
 
+    space, index, _ = setup
+    file = space.root / "pages/ssh.md"
+    file.write_text(file.read_text().replace("curve25519-sha256 for key exchange", "curve25519-sha256 for its key exchange"))
+    evening = "2026-12-15T20:00:00-08:00"
+    space.repo.run("commit", "--quiet", "-am", "a direct edit", env={"GIT_AUTHOR_DATE": evening, "GIT_COMMITTER_DATE": evening})
+    then = answer(index, "build box key exchange", as_of="2026-12-15")
+    assert "- The build box uses curve25519-sha256 for its key exchange. [kp2r8tc, agent, recorded 2026-12-15]" in then.text
+    assert "[kp2r8tc, agent, recorded 2026-12-15]" in answer(index, "build box key exchange").text
+
+
+def test_as_of_shows_claims_as_they_stood_and_what_became_of_them(setup):
     from knowr.ask import AskError, answer
 
     space, index, proposal = setup
     new_id = digested(space, index, proposal)["added"][0]
     review.accept(space, proposal, "owner")
-    today = datetime.now(UTC).date().isoformat()
+    today = datetime.now().astimezone().date().isoformat()
     before = answer(index, "build box key exchange", as_of="2026-12-01")
     assert before.text.startswith('ask "build box key exchange" --as-of 2026-12-01 (budget ')
     assert f"- The build box uses curve25519-sha256 for key exchange. [kp2r8tc, agent, recorded 2026-11-02; superseded by {new_id} on {today}]" in before.text
@@ -335,6 +346,27 @@ def test_a_claim_changed_since_it_merged_is_left_as_it_is(setup):
     assert "KEX is still" in (space.root / "pages/keys.md").read_text()
     assert "curve25519-sha256 for key exchange" in (space.root / "pages/ssh.md").read_text()
     assert "Left as it is: " in space.repo.run("log", "-1", "--format=%B", "main")
+
+
+def test_a_revert_drops_the_headings_it_leaves_empty(setup):
+    space, index, proposal = setup
+    sheets = Worksheets()
+    sheet = digest.worksheet(index, sheets, proposal)
+    cited = [{"input": "i1", "from": 2, "to": 2}]
+    operations = [
+        {"op": "create_page", "page": "pages/keys.md", "kind": "knowledge", "title": "Keys", "sections": ["Exchange", "Rotation"], "keywords": ["kex"]},
+        {"op": "add_claim", "page": "pages/keys.md", "section": "Exchange", "text": "KEX is now mlkem768x25519-sha256.", "sources": cited,
+         "valid_from": None, "valid_until": None},
+        {"op": "add_claim", "page": "pages/keys.md", "section": "Rotation", "text": "The build box host key was rotated.",
+         "sources": [{"input": "i1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None},
+    ]  # fmt: skip
+    payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Keys page", "operations": operations, "skipped": []}
+    assert digest.submit(space, index, sheets, sheet.id, payload)["status"] == "merged"
+    direct_edit(space, "pages/keys.md", "KEX is now", "KEX is still")
+    review.revert(space, proposal, "Sam Example", "Wrong box.")
+    text = (space.root / "pages/keys.md").read_text()
+    assert "## Exchange\n\n- KEX is still mlkem768x25519-sha256." in text
+    assert "## Rotation" not in text and "host key was rotated" not in text and "\n\n\n" not in text
 
 
 def test_reverting_with_redo_sends_the_input_back_to_be_digested(setup):

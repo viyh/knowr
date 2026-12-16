@@ -6,7 +6,7 @@ the same text.
 
 import re
 import secrets
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 
 import yaml
 
@@ -170,6 +170,25 @@ def retract_claim(text: str, path: str, claim_id: str) -> str:
     for number in sorted({claim.line, page.footnote_lines.get(claim_id, claim.line)}, reverse=True):
         _remove(lines, number - 1)
     return newline.join(lines)
+
+
+def drop_empty_sections(text: str, path: str, wanted: Iterable[tuple[str, ...]]) -> str:
+    """Removes the heading of each of these sections that has nothing under it: no text and no subsection.
+    Subsections go first, so a section whose subsections all go goes too."""
+    for heading in sorted(set(wanted), key=len, reverse=True):
+        page, lines, newline = _open(text, path)
+        found = page.section(heading)
+        if len(found) != 1 or found[0].heading_line is None:
+            continue
+        section = found[0]
+        if any(other.path[: len(heading)] == heading and len(other.path) > len(heading) for other in page.sections):
+            continue
+        under = lines[section.heading_line : section.end]
+        if any(line.strip() and not ANY_DEFINITION.match(line) for line in under):
+            continue
+        _remove(lines, section.heading_line - 1)
+        text = newline.join(lines)
+    return text
 
 
 def put_back(text: str, path: str, claim_id: str, item: str, footnote: str | None) -> str:

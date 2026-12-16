@@ -172,6 +172,16 @@ class History:
         return "removed", None, None
 
 
+def local_time(stored: datetime) -> datetime:
+    """A time as the index stores it (UTC, with no zone), in the local time zone."""
+    return stored.replace(tzinfo=UTC).astimezone()
+
+
+def stored_time(moment: datetime) -> datetime:
+    """A time as the index stores it: UTC, with no zone. A time with no zone is taken as local."""
+    return moment.astimezone(UTC).replace(tzinfo=None)
+
+
 def commit_strength(commit: Commit) -> str:
     """The strength a new claim gets from the commit that added it. Commits without a decision are people's own edits."""
     if not commit.decision or commit.decision.startswith("accepted by "):

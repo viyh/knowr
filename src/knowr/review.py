@@ -412,7 +412,9 @@ def _undo_page(repo: Repo, path: str, before: str, after: str, main: str, why: s
         text = edits.put_back(text, path, claim_id, *_lines(old, claim))
     if old is None and not parse_page(text, path).claims:
         return None, gone, kept
-    return text, gone, kept
+    added = {section.path for section in new.sections if section.path} if new else set()
+    added -= {section.path for section in old.sections} if old else set()
+    return edits.drop_empty_sections(text, path, added), gone, kept
 
 
 def _lines(page, claim) -> tuple[str, str | None]:

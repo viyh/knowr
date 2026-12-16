@@ -23,6 +23,12 @@ ENV = {
 OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "core.quotePath=false"]
 
 
+def _environment() -> dict[str, str]:
+    """The environment git runs in: PATH, the time zone that dates new commits, and knowr's settings."""
+    zone = {"TZ": os.environ["TZ"]} if os.environ.get("TZ") else {}
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **zone, **ENV}
+
+
 class GitError(Exception):
     """A git command that failed."""
 
@@ -44,7 +50,7 @@ class Repo:
             ["git", *OPTIONS, "-C", str(self.root), *args],
             input=input,
             capture_output=True,
-            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **ENV, **(env or {})},
+            env={**_environment(), **(env or {})},
         )
         if result.returncode != 0:
             raise GitError(f"git {args[0]} failed: {result.stderr.decode('utf-8', 'replace').strip()}")
@@ -112,7 +118,7 @@ class Repo:
         result = subprocess.run(
             ["git", *OPTIONS, "-C", str(self.root), "merge-base", "--is-ancestor", older, newer],
             capture_output=True,
-            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **ENV},
+            env=_environment(),
         )
         return result.returncode == 0
 

@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 
 from knowr import policy, proposals
 from knowr.git import Repo
-from knowr.index import Index
+from knowr.index import Index, local_time
 from knowr.instance import Space, is_page_path
 from knowr.operations import normalize, ungrounded
 from knowr.pages import Finding, Page, Source, parse_page
@@ -47,9 +47,9 @@ def lint(space: Space, index: Index, today: date | None = None) -> list[Finding]
     with index.reading() as snapshot:
         received = {row[0]: row[1] for row in snapshot.con.execute("SELECT path, received_at FROM raw_input").fetchall()}
         recorded = {
-            row[0]: row[1]
+            row[0]: local_time(row[1]).date()
             for row in snapshot.con.execute(
-                "SELECT claim_id, CAST(recorded_from AS DATE) FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL"
+                "SELECT claim_id, recorded_from FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL"
             ).fetchall()
         }
         inputs = snapshot.con.execute(

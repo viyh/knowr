@@ -7,6 +7,7 @@ import re
 import shutil
 import sys
 import textwrap
+from datetime import datetime
 from pathlib import Path
 
 from knowr import __version__
@@ -633,6 +634,11 @@ def _render(shown: dict, number: int | None, total: int | None, look: _Look, ful
     return "\n".join(lines) + "\n"
 
 
+def _when(moment: str) -> str:
+    """An ISO time as the CLI shows it: in the local time zone, to the minute."""
+    return f"{datetime.fromisoformat(moment).astimezone():%Y-%m-%d %H:%M}"
+
+
 def _plain(reason: str) -> str:
     """A policy reason as the review screen shows it, for reasons recorded in older wording."""
     return OLD_REASONS.get(reason, reason)
@@ -641,13 +647,13 @@ def _plain(reason: str) -> str:
 def _decision(shown: dict, look: _Look) -> list[str]:
     """How a merged proposal merged, the notes policy made, and the revert that undid it, if one did."""
     decision = shown["decision"] or ""
-    when = shown["merged_at"][:16].replace("T", " ")
+    when = _when(shown["merged_at"])
     how = f"Merged on its own at {when}." if decision == "auto" else f"Merged at {when}: {decision}."
     lines = ["", look.style("  HOW IT MERGED", "bold"), *look.wrap(how, "    ", "    ")]
     notes = shown["reasons"][:-1] if decision == "auto" else []
     lines += [line for note in notes for line in look.wrap(_plain(note), "    • ", "      ")]
     if shown["reverted"]:
-        undone = f"Then {shown['reverted']['decision'].rstrip('.')} ({shown['reverted']['when'][:16].replace('T', ' ')})."
+        undone = f"Then {shown['reverted']['decision'].rstrip('.')} ({_when(shown['reverted']['when'])})."
         lines += look.wrap(undone, "    ", "    ", "yellow")
     else:
         lines += look.wrap(f"To undo it: knowr revert {shown['proposal']} --reason TEXT", "    ", "    ", "dim")
@@ -767,7 +773,7 @@ def cmd_recent(args: argparse.Namespace) -> int:
     look = _Look()
     print(look.style(f"Merged in space {args.space} in the last {args.since}, newest first", "bold"))
     for item in items:
-        when = item["when"][:16].replace("T", " ")
+        when = _when(item["when"])
         how = "" if item["decision"] == "auto" else f" ({item['decision']})"
         print()
         print(look.style(f"  {item['proposal']} · {when}{how}", "bold"))

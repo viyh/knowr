@@ -7,7 +7,7 @@ docker run -d --name knowr -e TZ=America/New_York --add-host=host.docker.interna
 ```
 
 - One image, one process, and one data directory.
-- `TZ` sets the time zone for the dates knowr records, such as when an input was received and the date in its file name. Without it, they're in UTC. The vacuum takes the same time zone from the knowr container.
+- `TZ` sets the time zone for the dates and times knowr records and shows, such as when an input was received, the date in its file name, and when a commit or claim was made. Without it, they're in UTC. The vacuum takes the same time zone from the knowr container.
 - No port is published by default. Local clients reach knowr through `docker exec` (below), so a fresh instance has nothing listening outside the container.
 - `--add-host` names the host machine `host.docker.internal`, so a model backend on it, such as Ollama, can be reached (see [04-store.md](04-store.md#model-backends)). Docker Desktop names it already; Colima and Docker Engine need the flag.
 - `/data` holds everything that can't be rebuilt:

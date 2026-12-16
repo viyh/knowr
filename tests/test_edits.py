@@ -235,6 +235,17 @@ def test_retracting_a_sections_only_claim_or_the_last_footnote_leaves_no_double_
     assert retract_claim(tight, "pages/p.md", "k222222") == "# P\n\n- One.[^k111111]\n- Three.[^k333333]\n\n[^k111111]: raw/a.md#L1\n[^k333333]: raw/a.md#L3\n"
 
 
+def test_only_the_named_sections_with_nothing_under_them_lose_their_headings():
+    text = (
+        "# P\n\n## A\n\n- One.[^k111111]\n\n## B\n\n## C\n\n### D\n\n## E\n\nSome prose.\n\n## F\n\n## G\n\n"
+        "[^k111111]: raw/a.md#L1\n"
+    )
+    wanted = [("A",), ("B",), ("C",), ("C", "D"), ("E",), ("G",)]
+    after = edits.drop_empty_sections(text, "pages/p.md", wanted)
+    assert after == "# P\n\n## A\n\n- One.[^k111111]\n\n## E\n\nSome prose.\n\n## F\n\n[^k111111]: raw/a.md#L1\n"
+    assert edits.drop_empty_sections(text, "pages/p.md", [("C",)]) == text
+
+
 def test_a_missing_or_repeated_claim_is_refused():
     for edit in (
         lambda text: add_source(text, "pages/p.md", "k999999", [Source("raw/a.md", 1, 1)]),

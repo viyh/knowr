@@ -36,6 +36,16 @@ def _random(alphabet: str, length: int) -> str:
 
 
 @pytest.fixture
+def pacific(monkeypatch):
+    """Runs the test in US Pacific time, so local and UTC dates differ in the evening."""
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.fixture
 def fake():
     """Makes a new value that the named scanner rule matches, so the repo holds no secret-shaped strings."""
     return lambda rule: FAKES[rule]()

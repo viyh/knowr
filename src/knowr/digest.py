@@ -16,7 +16,7 @@ from typing import Any
 
 from knowr import edits, intake, policy, proposals, review, secrets
 from knowr.git import GitError, Repo
-from knowr.index import Index
+from knowr.index import Index, local_time
 from knowr.instance import Space, is_page_path
 from knowr.operations import Applied, Base, Problem, apply_operations, keep_passing, tidy, validate
 from knowr.pages import parse_page
@@ -30,7 +30,7 @@ AUTO_DECISION = "Knowr-Decision: auto"
 # Each current claim, with the date of its newest source: when the vacuum saw the file last modified, or else
 # when knowr received it.
 CLAIMS = """
-SELECT v.claim_id, v.strength, v.valid_from, CAST(v.recorded_from AS DATE),
+SELECT v.claim_id, v.strength, v.valid_from, v.recorded_from,
     max(coalesce(left(r.origin_modified_at, 10), left(r.received_at, 10)))
 FROM fact_claim_version v
 LEFT JOIN claim_source s ON s.claim_id = v.claim_id
@@ -67,7 +67,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             raise DigestError(409, f"proposal {sheet.proposal} changed or closed since worksheet {sheet.id}; ask for a new worksheet")
         with index.reading() as snapshot:
             config = snapshot.config
-            claims = {row[0]: ClaimInfo(row[1], row[2], row[3].isoformat(), row[4]) for row in snapshot.con.execute(CLAIMS).fetchall()}
+            claims = {row[0]: ClaimInfo(row[1], row[2], local_time(row[3]).date().isoformat(), row[4]) for row in snapshot.con.execute(CLAIMS).fetchall()}
             taken = {row[0] for row in snapshot.con.execute("SELECT DISTINCT claim_id FROM fact_claim_version").fetchall()}
         tries = config["tell"]["max_submissions"]
         if sheet.submissions >= tries:

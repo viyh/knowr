@@ -117,3 +117,8 @@ def test_the_review_screen_shows_why_where_from_and_changes_by_page(monkeypatch)
     monkeypatch.delenv("NO_COLOR")
     out = cli._render(shown, 2, 5, cli._Look())
     assert "\033[1m  PROPOSAL 2 of 5" in out and "\033[33m      ~ New." in out and "\033[31m      - Gone." in out
+
+
+def test_times_are_shown_in_the_local_time_zone(pacific):
+    assert cli._when("2026-12-16T05:09:00Z") == "2026-12-15 21:09"
+    assert cli._when("2026-12-15T21:09:30-08:00") == "2026-12-15 21:09"
