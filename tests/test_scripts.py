@@ -14,7 +14,7 @@ DECOYS = ["settings.json", ".credentials.json", "skills", "plugins", ".jsonl", "
 
 @pytest.fixture(autouse=True)
 def docker(tmp_path, monkeypatch):
-    """A fake docker on PATH that records each call's arguments, with knowr's socket on a named volume."""
+    """A fake docker on PATH that records each call's arguments, with knowr's socket on a named volume and its image named knowr."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "docker.log"
@@ -23,6 +23,7 @@ def docker(tmp_path, monkeypatch):
         "#!/bin/sh\n"
         f"printf '%s\\037' \"$@\" >> '{log}'\n"
         f"printf '\\n' >> '{log}'\n"
+        'if [ "$1" = inspect ] && [ "$3" = "{{.Image}}" ]; then [ "${FAKE_IMAGE_STATUS:-0}" != 0 ] || printf "%s\\n" "${FAKE_IMAGE-knowr}"; exit "${FAKE_IMAGE_STATUS:-0}"; fi\n'
         'if [ "$1" = inspect ]; then printf "%b\\n" "${FAKE_INSPECT-volume\\0037knowr-run\\0037/var/lib/docker/volumes/knowr-run/_data}"; exit "${FAKE_INSPECT_STATUS:-0}"; fi\n'
         'for arg do [ "$arg" != --mounts ] || { [ -z "${FAKE_MOUNTS:-}" ] || cat "$FAKE_MOUNTS"; exit "${FAKE_STATUS:-0}"; }; done\n'
     )
@@ -192,7 +193,8 @@ def test_vacuum_with_nothing_to_read(tmp_path):
 def test_vacuum_watch_replaces_a_running_watcher(claude, docker):
     result = run("knowr-vacuum", "claude-code", "--path", str(claude), "--watch")
     assert result.returncode == 0, result.stderr
-    inspect, removal, started = docker()
+    image, inspect, removal, started = docker()
+    assert image == ["inspect", "--format", "{{.Image}}", "knowr"]
     assert (inspect[0], inspect[-1]) == ("inspect", "knowr")
     assert removal == ["rm", "-f", "knowr-vacuum"]
     assert started[:6] == ["run", "-d", "--name", "knowr-vacuum", "--restart", "unless-stopped"]
@@ -203,7 +205,7 @@ def test_vacuum_watch_replaces_a_running_watcher(claude, docker):
 
 def test_vacuum_dry_run(claude, docker):
     assert run("knowr-vacuum", "claude-code", "--path", str(claude), "--dry-run").returncode == 0
-    _, started = docker()
+    _, _, started = docker()
     assert started[-2:] == ["claude-code", "--dry-run"]
 
 
@@ -265,7 +267,7 @@ def test_vacuum_mounts_what_a_sources_file_lists(claude, docker, tmp_path, monke
     monkeypatch.setenv("FAKE_MOUNTS", str(listing))
     result = run("knowr-vacuum", "--sources", str(sources), "--dry-run")
     assert result.returncode == 0, result.stderr
-    query, _, started = docker()
+    _, query, _, started = docker()
     assert query == ["run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "knowr", "knowr", "vacuum", "--sources", "-", "--mounts"]
     home = tmp_path.resolve()
     found = {}
@@ -313,7 +315,7 @@ def test_vacuum_refuses_a_sources_file_it_cant_use(claude, docker, tmp_path, mon
     result = run("knowr-vacuum", "--sources", str(sources))
     assert result.returncode == 1
     assert error in result.stderr
-    assert len(docker()) == 1
+    assert [call[0] for call in docker()] == ["inspect", "run"]
 
 
 def test_vacuum_pushes_to_a_remote_service_with_a_token_file(claude, tmp_path):
@@ -411,10 +413,29 @@ def test_digest_watcher_is_isolated_and_sees_only_what_it_needs(store, docker):
     ]
     assert args[-8:] == ["knowr", "knowr", "digest", "--model", "qwen", "--watch", "--keep-failed", "/data/failed-digests"]
     assert not (store / "failed-digests").exists()
-    listing = docker()[1]
+    listing = docker()[2]
     assert listing[:2] == ["run", "--rm"] and "--network" in listing and listing[listing.index("--network") + 1] == "none"
     assert f"type=bind,src={store}/models.yaml,dst=/data/models.yaml,readonly" in listing and listing[-4:] == ["digest", "--model", "qwen", "--mounts"]
     assert "not-a-real-key" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("env", "image"),
+    [
+        ({"FAKE_IMAGE": "sha256:0123abcd"}, "sha256:0123abcd"),
+        ({"FAKE_IMAGE": "sha256:0123abcd", "KNOWR_IMAGE": "knowr:dev"}, "knowr:dev"),
+        ({"FAKE_IMAGE_STATUS": "1"}, "viyh/knowr"),
+    ],
+)
+def test_watchers_run_the_image_the_knowr_container_runs(claude, store, monkeypatch, env, image):
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    result = run("knowr-digest", "qwen", "--print")
+    assert result.returncode == 0, result.stderr
+    assert parse_command(result.stdout)[-8] == image
+    monkeypatch.delenv("FAKE_INSPECT")
+    result = run("knowr-vacuum", "claude-code", "--path", str(claude), "--print")
+    assert parse_command(result.stdout)[-4:] == [image, "knowr", "vacuum", "claude-code"], result.stderr
 
 
 def test_digest_watcher_replaces_a_running_one_and_passes_its_options_on(store, docker):
