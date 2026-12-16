@@ -435,10 +435,32 @@ def test_the_latest_input_follows_previous_and_a_deletion_record_is_marked(serve
         answer = served.local("POST", "/v0/s/me/batch", {"inputs": [{"input": text, "origin": memory_origin(path, project="api", **fields)}]})
         inputs.append(answer.body["results"][0]["receipt"]["input"])
         assert latest_from(served, path)["input"] == inputs[-1]
-    expected = {"path": path, "input": inputs[-1], "status": "pending", "source": "auto-memory", "project": "api", "deleted": True}
+    expected = {"path": path, "input": inputs[-1], "status": "merged", "source": "auto-memory", "project": "api", "deleted": True}
     assert latest_from(served, path) | {"received_at": None, "sha256": None} == expected | {"received_at": None, "sha256": None}
     refused = served.local("POST", "/v0/s/me/batch", {"inputs": [{"input": "x\n", "origin": memory_origin(path, deleted="yes")}]})
     assert refused.status == 400
+
+
+def test_a_deletion_record_merges_with_no_digest_and_a_file_that_comes_back_is_new(served):
+    repo = served.root / "data" / "spaces" / "me"
+    path = "~/.claude/projects/api/memory/dns.md"
+    first = served.local("POST", "/v0/s/me/batch", {"inputs": [{"input": "Zones live in /srv/dns.\n", "origin": memory_origin(path, project="api")}]})
+    other = "~/.claude/projects/api/memory/ports.md"
+    batch = [
+        {"input": "No longer at its source.\n", "origin": memory_origin(path, project="api", deleted=True)},
+        {"input": "The API listens on port 9443.\n", "origin": memory_origin(other, project="api")},
+    ]
+    answer = served.local("POST", "/v0/s/me/batch", {"inputs": batch})
+    record, kept = (entry["receipt"] for entry in answer.body["results"])
+    assert record["proposal"] != kept["proposal"]
+    message = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%B", "main"], capture_output=True, text=True, check=True).stdout
+    assert f"Knowr-Proposal: {record['proposal']}\n" in message
+    assert message.rstrip().endswith("Knowr-Policy: merged (records deleted files only)\nKnowr-Decision: auto")
+    assert latest_from(served, other)["status"] == "pending"
+    assert first.body["results"][0]["receipt"]["input"] not in {row["input"] for row in served.local("GET", "/v0/s/me/origins/claude-code").body["origins"]}
+    assert record["proposal"] in served.cli("recent").stdout
+    back = served.local("POST", "/v0/s/me/batch", {"inputs": [{"input": "Zones moved to /var/dns.\n", "origin": memory_origin(path, project="api")}]})
+    assert json.loads(_envelope(served, back.body["results"][0]["receipt"]["input"]))["origin"]["previous"] is None
 
 
 def unreviewed(served) -> int:

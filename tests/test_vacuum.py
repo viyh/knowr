@@ -128,7 +128,7 @@ def stored(served) -> dict[str, list[dict]]:
     """Each proposal's envelopes, by proposal id."""
     found = {}
     for ref in git(served, "for-each-ref", "--format=%(refname)", "refs/heads/knowr/p/").split():
-        names = git(served, "diff", "--name-only", "main", ref).split()
+        names = git(served, "diff", "--name-only", f"main...{ref}").split()
         inputs = {name.rsplit(".", 1)[0]: name for name in names if not name.endswith(".json")}
         found[ref.rsplit("/", 1)[1]] = [
             json.loads(git(served, "show", f"{ref}:{name}")) | {"input": inputs[name.removesuffix(".json")]} for name in names if name.endswith(".json")
@@ -142,6 +142,14 @@ def service(serve, monkeypatch):
     monkeypatch.setenv("KNOWR_SOCKET", str(served.socket))
     monkeypatch.delenv("KNOWR_URL", raising=False)
     return served
+
+
+def merged_deletions(served) -> list[dict]:
+    """The envelopes on main that record deleted files."""
+    names = git(served, "ls-tree", "-r", "--name-only", "main", "raw/").split()
+    inputs = {name.rsplit(".", 1)[0]: name for name in names if not name.endswith(".json")}
+    envelopes = [json.loads(git(served, "show", f"main:{name}")) | {"input": inputs[name.removesuffix(".json")]} for name in names if name.endswith(".json")]
+    return [envelope for envelope in envelopes if (envelope.get("origin") or {}).get("deleted")]
 
 
 def by_path(envelopes) -> dict[str, dict]:
@@ -248,7 +256,8 @@ def test_a_deleted_file_is_hidden_until_it_comes_back(service, tree, capsys):
     assert capsys.readouterr().out.splitlines()[-1] == f"Would record as deleted: {OK}"
     assert vacuum_cli(tree) == 0
     assert capsys.readouterr().out.splitlines()[-1] == f"Recorded as deleted: {OK}"
-    (record,) = [envelope for group in stored(service).values() for envelope in group if envelope["origin"].get("deleted")]
+    assert not [envelope for group in stored(service).values() for envelope in group if envelope["origin"].get("deleted")]
+    (record,) = merged_deletions(service)
     expected = {"tool": "claude-code", "source": "auto-memory", "path": OK, "project": "beta", "deleted": True, "previous": None}
     assert {key: record["origin"].get(key) for key in expected} == expected
     assert record["media_type"] == "text/plain"

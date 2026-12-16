@@ -16,6 +16,7 @@ from knowr.pages import parse_page
 from knowr.worksheets import envelope_path
 
 REASON_LIMIT = 300
+DELETIONS = "Knowr-Policy: merged (records deleted files only)\nKnowr-Decision: auto"
 
 
 class ReviewError(Exception):
@@ -461,6 +462,29 @@ def close_superseded(space: Space, newest: frozenset[str] = frozenset()) -> list
             commit = _without_inputs(repo, head, dropped, {sha for path in dropped for sha in hashes[path]})
             repo.update_ref(proposals.PENDING_PREFIX + proposal_id, commit, head)
             done.append(f"dropped {_plural(len(dropped), 'input')} from proposal {proposal_id}: newer versions are in {newer}")
+    return done
+
+
+def merge_deletions(space: Space) -> list[str]:
+    """Merges each pending proposal whose inputs only record deleted files, with no digest, since there's nothing
+    in them to digest. Returns a line for each proposal it merged."""
+    repo = space.repo
+    done = []
+    with repo.write_lock():
+        for item in proposals.open_proposals(repo):
+            if item.status != "pending":
+                continue
+            added = proposals.added_inputs(repo, item.head)
+            names = [f"{item.head}:{envelope_path(path)}" for path in added]
+            blobs = repo.read_blobs(names)
+            if not added or any((json.loads(blobs[name]).get("origin") or {}).get("deleted") is not True for name in names):
+                continue
+            try:
+                merged = merge(space, item.id, item.head, DELETIONS)
+            except ReviewError as error:
+                done.append(f"couldn't merge proposal {item.id}, which only records deleted files: {error.message}")
+                continue
+            done.append(f"merged proposal {item.id}, which only records deleted files: main is now {merged.commit[:12]}")
     return done
 
 

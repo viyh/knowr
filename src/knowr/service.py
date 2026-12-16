@@ -127,8 +127,9 @@ class Service:
         return answer(self.index(space), query, page=page, map=map, budget=budget, min_terms=min_terms, as_of=as_of)
 
     def origins(self, space: Space, tool: str, merged: bool = False) -> dict[str, dict]:
-        """The latest input from each origin path of a tool, by origin path: the one no later input names as previous.
-        With merged, the latest of those on main."""
+        """The latest input from each origin path of a tool, by origin path: the one no later input names as previous,
+        and of two received at the same time, the one still waiting, since older waiting versions are dropped. With
+        merged, the latest of those on main."""
         with self.index(space).reading() as snapshot:
             rows = snapshot.con.execute(
                 f"""
@@ -136,7 +137,7 @@ class Service:
                 FROM raw_input r LEFT JOIN (SELECT DISTINCT origin_previous FROM raw_input) n ON n.origin_previous = r.path
                 WHERE r.origin_tool = ? AND r.origin_path IS NOT NULL {"AND r.status = 'merged'" if merged else ""}
                 QUALIFY row_number() OVER (
-                    PARTITION BY r.origin_path ORDER BY n.origin_previous IS NOT NULL, CAST(r.received_at AS TIMESTAMPTZ) DESC, r.path DESC
+                    PARTITION BY r.origin_path ORDER BY n.origin_previous IS NOT NULL, CAST(r.received_at AS TIMESTAMPTZ) DESC, r.status = 'merged', r.path DESC
                 ) = 1
                 ORDER BY r.origin_path
                 """,
@@ -151,12 +152,14 @@ class Service:
         }
 
     def batch(self, space: Space, items: list[intake.Item], client: str | None, token: str | None) -> dict:
-        """Stores a batch from the vacuum, pointing each changed file's origin at its latest version on main, then
-        drops older versions that are still waiting."""
+        """Stores a batch from the vacuum, pointing each changed file's origin at its latest version on main (none
+        when that records its deletion), drops older versions that are still waiting, then merges records of
+        deleted files."""
         latest: dict[tuple[str, str], str] = {}
         for tool in sorted({item.origin["tool"] for item in items if item.origin}):
             for path, row in self.origins(space, tool, merged=True).items():
-                latest[(tool, path)] = row["input"]
+                if not row["deleted"]:
+                    latest[(tool, path)] = row["input"]
         items = [
             intake.Item(item.text, item.media_type, item.note, {**item.origin, "previous": latest.get((item.origin["tool"], item.origin["path"]))})
             if item.origin
@@ -169,8 +172,11 @@ class Service:
         return result
 
     def close_superseded(self, space: Space, newest: frozenset[str] = frozenset()) -> None:
+        """Drops older versions that are still waiting, then merges what only records deleted files."""
         for line in review.close_superseded(space, newest):
             log.info("superseded: space %s: %s", space.name, line)
+        for line in review.merge_deletions(space):
+            log.info("deletions: space %s: %s", space.name, line)
 
     def worksheet(self, space: Space, proposal: str | None) -> dict:
         sheet = digest.worksheet(self.index(space), self.worksheets, proposal)

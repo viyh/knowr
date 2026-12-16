@@ -130,18 +130,19 @@ def test_a_vacuum_batch_lists_each_input_with_its_origin(basic):
         intake.Item("No longer at its source.\n", "text/plain", None, {"tool": "claude-code", "source": "auto-memory", "path": "~/.claude/projects/p/memory/c.md", "deleted": True, "previous": None}),
     ]
     result = intake.tell_batch(space, items, channel="vacuum", budget=6000, client="knowr-vacuum 0", now=NOW)
-    assert len(result["proposals"]) == 1, result["results"]
+    files, deletions = result["proposals"]
+    assert [entry["receipt"]["proposal"] for entry in result["results"]] == [files, files, deletions]
     sheet = worksheet(index)
+    assert sheet.proposal == files
     inputs = sheet.document["inputs"]
-    assert [entry["ref"] for entry in inputs] == ["i1", "i2", "i3"]
+    assert [entry["ref"] for entry in inputs] == ["i1", "i2"]
     assert [entry["raw"] for entry in inputs] == sorted(entry["raw"] for entry in inputs)
     origins = {entry["text"].split("\n")[0]: entry["origin"] for entry in inputs}
     assert origins == {
         "1: Second memory.": "vacuum (knowr-vacuum 0): claude-code auto-memory ~/.claude/projects/p/memory/b.md, project p",
         "1: First memory.": "vacuum (knowr-vacuum 0): claude-code user-instructions ~/.claude/CLAUDE.md",
-        "1: No longer at its source.": "vacuum (knowr-vacuum 0): claude-code auto-memory ~/.claude/projects/p/memory/c.md, deleted at its source",
     }
-    assert sorted(lines for _, lines in sheet.inputs.values()) == [1, 1, 2]
+    assert sorted(lines for _, lines in sheet.inputs.values()) == [1, 2]
     assert {sheet.inputs[entry["ref"]][0] for entry in inputs} == {entry["raw"] for entry in inputs}
 
 
@@ -206,15 +207,16 @@ def test_changes_are_against_the_newest_version_on_main(basic):
     assert (entry["earlier"], entry["changed"]) == (ATLAS_RAW, [[9, 9], [11, 11]])
 
 
-def test_a_new_file_or_a_deletion_has_no_changes(basic):
+def test_a_new_file_has_no_changes_and_a_deletion_gets_no_worksheet(basic):
     space, index = basic
     deleted = {"tool": "claude-code", "source": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW, "deleted": True}
-    intake.tell(space, "No longer at its source.\n", channel="vacuum", origin=deleted, now=NOW)
+    record = intake.tell(space, "No longer at its source.\n", channel="vacuum", origin=deleted, now=NOW)
+    assert worksheet(index) is None
+    with pytest.raises(WorksheetError, match="only records deleted files"):
+        worksheet(index, record["proposal"])
+    told = intake.tell(space, CORRECTION, channel="mcp", now=NOW.replace(hour=11))
     [entry] = worksheet(index).document["inputs"]
-    assert not {"earlier", "changed", "removed"} & set(entry)
-    intake.tell(space, CORRECTION, channel="mcp", now=NOW.replace(hour=11))
-    documents = [worksheet(index, item.id).document for item in open_proposals(space.repo)]
-    assert all(not {"earlier", "changed", "removed"} & set(entry) for document in documents for entry in document["inputs"])
+    assert entry["raw"] == told["input"] and not {"earlier", "changed", "removed"} & set(entry)
 
 
 def test_search_ranks_claims_before_pages_that_only_match_by_title_or_heading(basic):

@@ -394,7 +394,7 @@ flowchart LR
 - **Narrow mounts.** `knowr-vacuum` mounts only the files and folders on the allowlist, each read-only. Everything else in `~/.claude` doesn't exist inside the container. The container also has no network.
 - **Nothing changes at the source.** Inputs are copies; removing knowr leaves your memories as they were.
 - **Only changes are sent.** Re-running sends new and changed files, compared by SHA-256. With `--watch`, it checks every minute and sends a file once it has been unchanged for five minutes, so a memory edited several times in one session arrives once.
-- **Deleted files stop showing.** A memory deleted at the source is recorded as deleted, so `ask` and the hooks stop showing it. Its earlier versions stay in git, readable by path.
+- **Deleted files stop showing.** A memory deleted at the source is recorded as deleted, so `ask` and the hooks stop showing it. The record merges on its own, with no digest. Its earlier versions stay in git, readable by path.
 - **Secrets stay out.** A file that holds a secret is refused and named in the summary with the rule and line; the rest of its batch is stored.
 - **Digested on its own.** Vacuumed inputs are searchable at once, and claims made from them merge as your policy decides; set `vacuum_action: review` to hold them all for a person. Only the newest waiting version of a file is digested.
 

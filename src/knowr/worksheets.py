@@ -14,6 +14,8 @@ from knowr.index import Snapshot
 from knowr.proposals import ALPHABET
 
 INSTRUCTIONS = "interpret/0.3"
+# Open proposals whose inputs all record deleted files.
+DELETIONS_ONLY = "SELECT proposal FROM raw_input WHERE proposal IS NOT NULL GROUP BY proposal HAVING bool_and(origin_deleted)"
 KEPT = 500
 CURRENT_CLAIMS = """
     SELECT v.claim_id, v.page, v.section, v.text, v.strength, v.valid_from, v.valid_until,
@@ -68,10 +70,11 @@ class Worksheets:
 
 
 def build(snapshot: Snapshot, worksheet_id: str, proposal: str | None = None) -> Worksheet | None:
-    """A worksheet for a pending proposal, or the oldest one; None when nothing is pending."""
+    """A worksheet for a pending proposal, or the oldest one; None when nothing is pending. A proposal that only
+    records deleted files merges with no digest, so it gets none."""
     con = snapshot.con
     if proposal is None:
-        row = con.execute("SELECT id, head FROM proposal WHERE status = 'pending' ORDER BY updated, id LIMIT 1").fetchone()
+        row = con.execute(f"SELECT id, head FROM proposal WHERE status = 'pending' AND id NOT IN ({DELETIONS_ONLY}) ORDER BY updated, id LIMIT 1").fetchone()
         if row is None:
             return None
     else:
@@ -80,6 +83,8 @@ def build(snapshot: Snapshot, worksheet_id: str, proposal: str | None = None) ->
             raise WorksheetError(f"space {snapshot.space} has no open proposal {proposal}")
         if row[2] != "pending":
             raise WorksheetError(f"proposal {proposal} is {row[2]}: it waits for review, not for a digest")
+        if con.execute(f"SELECT count(*) FROM ({DELETIONS_ONLY}) WHERE proposal = ?", [proposal]).fetchone()[0]:
+            raise WorksheetError(f"proposal {proposal} only records deleted files: it merges with no digest")
     proposal_id, head = row[0], row[1]
     base = con.execute("SELECT value FROM meta WHERE key = 'main'").fetchone()[0]
 

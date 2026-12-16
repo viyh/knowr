@@ -111,7 +111,8 @@ def tell_batch(
     token: str | None = None,
     now: datetime | None = None,
 ) -> dict:
-    """Stores several inputs as proposals of at most `budget` tokens each, checking each input on its own.
+    """Stores several inputs as proposals of at most `budget` tokens each, checking each input on its own. Records
+    of deleted files go in proposals of their own.
 
     Checks run in order: size, duplicates, then secrets, so an input stored before isn't scanned again.
     A rejected input is reported and the others are stored. Returns one result per item, in order.
@@ -163,7 +164,9 @@ def tell_batch(
         base = repo.resolve(proposals.MAIN) if writing else None
         if writing and base is None:
             raise RuntimeError(f"space {space.name} has no main branch")
-        for group in _groups(writing, budget):
+        deletions = [entry for entry in writing if (entry[4].get("origin") or {}).get("deleted") is True]
+        others = [entry for entry in writing if entry not in deletions]
+        for group in _groups(others, budget) + _groups(deletions, budget):
             proposal = proposals.new_id(repo)
             files = {}
             trailers = ""
