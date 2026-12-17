@@ -448,3 +448,15 @@ def test_a_worksheet_that_left_claims_out_says_so_and_can_be_held(basic):
     [done] = digest.recheck(space)
     assert (done["proposal"], done["status"]) == (second["proposal"], "merged")
     assert review.summary(space.repo) == []
+
+
+def test_a_lint_input_names_claims_not_pages(basic):
+    space, index = basic
+    spread_memory(space)
+    configure(space, "worksheet_budget: 6000", "worksheet_budget: 500")
+    listed = "".join(f"- k0000{n:02d} on pages/a-widgets-{group}.md: Widget {n} runs on host h{n} with setting s{n}.\n" for group, n in ((0, 1), (1, 7), (2, 13), (3, 19)))
+    intake.tell(space, "knowr lint: claims whose findings need judgment.\n\n" + listed, channel="lint", now=NOW)
+    sheet = worksheet(index)
+    claims = [claim["id"] for claim in sheet.document["claims"]]
+    assert claims[:4] == ["k000001", "k000007", "k000013", "k000019"]
+    assert sheet.left_out == 0

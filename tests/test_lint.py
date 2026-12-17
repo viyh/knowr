@@ -284,3 +284,13 @@ def test_a_claim_that_has_ended_is_given_an_end_date_and_lint_leaves_it(space):
     page = (space.root / "pages/projects/atlas.md").read_text()
     assert "| until 2026-12-11 | supersedes kh7n3pz: The cutoff moved to 15:00." in page
     assert [item for item in findings(space) if item[0] == "source-changed"] == []
+
+
+def test_a_lint_worksheet_asks_to_retract_a_duplicate_not_end_it():
+    from knowr.lint import Finding, _worksheet_text
+
+    duplicate = Finding("duplicate", "pages/a.md", 3, "claim k111111 says the same as k222222 on pages/b.md")
+    stale = Finding("stale", "pages/a.md", 4, "claim k333333 is 400 days old")
+    texts = {"k111111": "A.", "k333333": "B."}
+    assert "retract_claim it" in _worksheet_text("2026-12-12", None, [], [duplicate, stale], texts)
+    assert "duplicate" not in _worksheet_text("2026-12-12", None, [], [stale], texts)

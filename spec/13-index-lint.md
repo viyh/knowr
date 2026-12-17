@@ -24,6 +24,7 @@ All checks are deterministic. Each finding has a code, a page or claim, and a me
 - One proposal for each file the flagged claims cite, at most 25 claims each, and one for claims with no versioned file. Claims an open lint proposal already lists are left out.
 - The input lists each claim with its text and finding. Its envelope's `refers` names the newest version of the file, unless the vacuum reported it deleted, and the worksheet shows that version as another input (`i2`), already on main, for claims to cite. Nothing is copied.
 - The agent gives a claim new sources in `i2` where it still says the same, or replaces it with what `i2` says now. A claim `i2` no longer says is retracted only if it was wrong; one that was true and has ended (an earlier setup, a past event) is superseded with the same text and a `valid_until`, which lint skips from then on. A claim left as it was is flagged again by the next lint.
+- A claim found to duplicate another is retracted, and the other kept; it isn't ended.
 - The input's first lines are knowr's task for the agent. Skipping them as instructions doesn't raise the `instruction` hold.
 - The input's trust is `channels.lint` (`agent` by default); a proposal citing `i2` also takes `i2`'s trust, the lower of the two.
 

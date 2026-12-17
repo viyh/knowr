@@ -13,7 +13,7 @@ from knowr.review import ReviewError
 from knowr.worksheets import Worksheets
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00-08:00")
-INPUT = "Rotated the build box host key today.\nKEX is now mlkem768x25519-sha256.\n"
+INPUT = "Rotated the build box host key today.\nKEX is now mlkem768x25519-sha256.\nforge still runs Ubuntu 24.04.\n"
 NEW_TEXT = "The build box uses mlkem768x25519-sha256 for key exchange."
 
 
@@ -252,7 +252,7 @@ def test_detail_lists_each_pages_claims_by_what_happens_to_them(setup):
     cited = [{"input": "i1", "from": 1, "to": 2}]
     operations = [
         {"op": "supersede_claim", "claim": "kp2r8tc", "text": NEW_TEXT, "sources": cited, "reason": "The input says the key exchange changed.", "valid_from": "2026-12-12"},
-        {"op": "add_source", "claim": "kf9a3c7", "sources": [{"input": "i1", "from": 1, "to": 1}]},
+        {"op": "add_source", "claim": "kf9a3c7", "sources": [{"input": "i1", "from": 3, "to": 3}]},
         {"op": "retract_claim", "claim": "kr8n2vd", "sources": cited, "reason": "pi4 was given away."},
         {"op": "create_page", "page": "pages/keys.md", "kind": "knowledge", "title": "Keys", "sections": ["Exchange"], "keywords": ["kex"]},
         {"op": "add_claim", "page": "pages/keys.md", "section": "Exchange", "text": "KEX is now mlkem768x25519-sha256.", "sources": cited,
@@ -271,7 +271,7 @@ def test_detail_lists_each_pages_claims_by_what_happens_to_them(setup):
     changes = {claim["change"]: claim for page in shown["changes"] for claim in page["claims"]}
     assert changes["replaced"]["text"] == NEW_TEXT and changes["replaced"]["reason"] == "The input says the key exchange changed."
     assert changes["replaced"]["was"] and changes["replaced"]["valid_from"] == "2026-12-12"
-    assert changes["sourced"]["text"].startswith("forge is the build box") and changes["sourced"]["sources"] == [{"path": raw, "from": 1, "to": 1}]
+    assert changes["sourced"]["text"].startswith("forge is the build box") and changes["sourced"]["sources"] == [{"path": raw, "from": 3, "to": 3}]
     assert changes["removed"]["text"] == "pi4 is a spare test box." and changes["removed"]["reason"] == "pi4 was given away."
     assert sorted(changes) == ["added", "removed", "replaced", "sourced"]
 
@@ -283,7 +283,7 @@ def merged_changes(space, index, proposal):
     cited = [{"input": "i1", "from": 1, "to": 2}]
     operations = [
         {"op": "supersede_claim", "claim": "kp2r8tc", "text": NEW_TEXT, "sources": cited, "reason": "The input says the key exchange changed.", "valid_from": "2026-12-12"},
-        {"op": "add_source", "claim": "kf9a3c7", "sources": [{"input": "i1", "from": 1, "to": 1}]},
+        {"op": "add_source", "claim": "kf9a3c7", "sources": [{"input": "i1", "from": 3, "to": 3}]},
         {"op": "retract_claim", "claim": "kr8n2vd", "sources": cited, "reason": "pi4 was given away."},
         {"op": "create_page", "page": "pages/keys.md", "kind": "knowledge", "title": "Keys", "sections": ["Exchange"], "keywords": ["kex"]},
         {"op": "add_claim", "page": "pages/keys.md", "section": "Exchange", "text": "KEX is now mlkem768x25519-sha256.", "sources": cited,

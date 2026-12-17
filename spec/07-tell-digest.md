@@ -85,7 +85,7 @@ Any agent can digest at any time: the one that pushed, a stronger model later, o
 
 ## Choosing context (deterministic)
 
-1. Claims the input names by ID, then pages whose paths appear in the input, with all their claims.
+1. Claims the input names by ID, then pages whose paths appear in the input, with all their claims. A `lint` input names each claim's page only to say where it is, so its pages don't count.
 2. Claims that cite an earlier version of the same origin (files the vacuum sent before), in three groups: those whose cited lines this input changes or removes, then those whose cited lines were already gone from the version before it, then the rest. Cited lines are followed from the version a claim cites to the version before the input. Within each group, claims are ranked by BM25.
 3. Claims and pages ranked by BM25: claims first, then page titles and headings.
 

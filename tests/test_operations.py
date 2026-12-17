@@ -268,6 +268,13 @@ def test_grounding_needs_names_numbers_and_versions_from_the_cited_lines(setup):
     ]
 
 
+def test_a_new_source_must_have_the_claims_names_and_numbers(setup):
+    found = messages(check(setup, submission(add_source("kp2r8tc", [source(2)]), add_source("k5h2w8e", [source(2)]))))
+    assert found == [
+        (0, "sources", "the cited lines don't have the claim's curve25519-sha256 (not in any input). Cite lines that say what the claim says, or replace the claim with supersede_claim in the input's words"),
+    ]
+
+
 def test_grounding_ignores_case_and_punctuation_and_counts_today_and_yesterday(setup):
     assert check(setup, submission(
         add_claim("Since 2026-12-12, the build box's kex is MLKEM768X25519-SHA256.", [source(2)]),

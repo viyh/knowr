@@ -161,7 +161,7 @@ def validate(
     problems += _references(submission, worksheet.inputs, base)
     secret = _secrets(submission, scan) + _secret_lines(submission, worksheet)
     flagged = {(problem.index, problem.field) for problem in secret}
-    problems += [problem for problem in _grounding(operations, worksheet) if (problem.index, problem.field) not in flagged]
+    problems += [problem for problem in _grounding(operations, worksheet, base) if (problem.index, problem.field) not in flagged]
     problems += secret
     problems += _cited_and_skipped(submission, worksheet)
     problems += _consistency(operations, base)
@@ -462,14 +462,30 @@ def _is_date(value: str) -> bool:
         return False
 
 
-def _grounding(operations: Sequence[dict], worksheet: Worksheet) -> list[Problem]:
+def _grounding(operations: Sequence[dict], worksheet: Worksheet, base: Base) -> list[Problem]:
     """Every checkable token in a claim must appear in the lines it cites, except that a word of capital letters only,
-    such as TV, may appear anywhere in the inputs."""
+    such as TV, may appear anywhere in the inputs. A new source for an existing claim must have the claim's checkable
+    tokens too, apart from dates, which often say when the claim was recorded."""
     today = date.fromisoformat(worksheet.document["today"])
     always = {today.isoformat(), (today - timedelta(days=1)).isoformat()}
     everywhere = "\n".join("\n".join(input_lines(worksheet, ref)) for ref in worksheet.inputs)
     problems = []
     for index, operation in enumerate(operations):
+        if operation["op"] == "add_source":
+            text = _claim_text(base, operation["claim"])
+            if text is None:
+                continue
+            cited = "\n".join(
+                "\n".join(input_lines(worksheet, source["input"])[source["from"] - 1 : source["to"]])
+                for source in operation["sources"]
+                if source["input"] in worksheet.inputs
+            )
+            missing = [token for token in ungrounded(text, cited, everywhere, always) if not WHEN.fullmatch(token)]
+            if missing:
+                listed = "; ".join(_where(token, worksheet) for token in dict.fromkeys(missing))
+                hint = "Cite lines that say what the claim says, or replace the claim with supersede_claim in the input's words"
+                problems.append(Problem(index, "sources", f"the cited lines don't have the claim's {listed}. {hint}"))
+            continue
         if operation["op"] not in ("add_claim", "supersede_claim"):
             continue
         cited = "\n".join(
@@ -483,6 +499,16 @@ def _grounding(operations: Sequence[dict], worksheet: Worksheet) -> list[Problem
             hint = "Use the input's exact names, numbers, and versions, and cite the lines that have them"
             problems.append(Problem(index, "text", f"not in the cited lines: {listed}. {hint}"))
     return problems
+
+
+WHEN = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _claim_text(base: Base, claim_id: str) -> str | None:
+    """An existing claim's text, or None if the base has no such claim."""
+    path = base.claims.get(claim_id)
+    page = base.pages.get(path) if path else None
+    return next((claim.text for claim in page.claims if claim.id == claim_id), None) if page else None
 
 
 def ungrounded(text: str, cited: str, everywhere: str, allowed: set[str]) -> list[str]:

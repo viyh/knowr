@@ -106,6 +106,11 @@ Steps 0, 1, 3, and 4 are done, with the spec changes below; 705 tests pass. Step
 - **Step 4, measured:** on a copy of the space, `lint --worksheet` opens a handful of proposals, most for knowr's status memory. Qwen digested the one holding setup.md's claims three times: 1 operation; 5 new sources; then 2 new sources and 2 retractions. Each merged on its own. Claims it leaves alone are flagged again by the next lint, so step 5 may take a few rounds.
 - **End dates (decision 5), measured on a fresh copy in the evening:** with the first wording Qwen still retracted setup.md's old history claim (2 of 2 runs). With the end-a-claim rule inside the task line, it ended it with `valid_until` instead (4 of 4 runs), but skipped the task lines as instructions, which held the proposal. With lint inputs exempt from that hold, 2 of 2 runs merged, retracted nothing, ended 3 setup.md claims, and gave the other 3 new sources.
 
+- **Step 5, round 1 (2026-12-17):** the lint proposals all merged on their own, and most findings cleared. It showed three problems, fixed on develop:
+  - The "budget left out" reason fired on lint proposals because a lint input names each claim's page, which counted as naming the page. A lint input's pages no longer count.
+  - A duplicate was ended with a date instead of retracted. Lint worksheets with a duplicate now say to retract it.
+  - A stale claim was given a new source on a line with a different number. A new source must now have the claim's checkable tokens, apart from dates.
+
 ## Decisions (2026-12-16)
 
 1. **Two status memories feed one project:** keep the status memory Claude Code keeps for the projects folder (`knowr.md`); the knowr folder's own `knowr-status.md` is deleted.

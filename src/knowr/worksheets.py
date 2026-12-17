@@ -163,7 +163,8 @@ def build(snapshot: Snapshot, worksheet_id: str, proposal: str | None = None) ->
         referred.add(ref)
     today = max(row[2] for row in rows)[:10]
 
-    pages, claims, truncated, left_out = _context(snapshot, [row[0] for row in rows], "\n".join(texts), "\n".join(queries), versions)
+    named_pages = any(row[3] != "lint" for row in rows)
+    pages, claims, truncated, left_out = _context(snapshot, [row[0] for row in rows], "\n".join(texts), "\n".join(queries), versions, named_pages)
     document = {
         "schema": "knowr.worksheet/0",
         "worksheet": worksheet_id,
@@ -283,7 +284,12 @@ def _changes(earlier: str, old: list[str], new: list[str]) -> dict:
 
 
 def _context(
-    snapshot: Snapshot, raw_paths: list[str], text: str, query: str, versions: dict[str, tuple[str, list[str], list[str]]]
+    snapshot: Snapshot,
+    raw_paths: list[str],
+    text: str,
+    query: str,
+    versions: dict[str, tuple[str, list[str], list[str]]],
+    named_pages: bool = True,
 ) -> tuple[list[dict], list[dict], bool, int]:
     """Pages and claims in the spec's order, up to the worksheet budget: claims the input names by ID, pages it names, claims that cite
     earlier versions of the same files (those whose cited lines the input changes or removes first, then those
@@ -314,7 +320,7 @@ def _context(
             page_scores[page] = max(page_scores.get(page, 0.0), score)
 
     candidates: list[tuple[str, str]] = [("claim", claim_id) for claim_id in dict.fromkeys(NAMED.findall(text)) if claim_id in current]
-    for path in page_rows:
+    for path in page_rows if named_pages else ():
         if path in text:
             candidates.append(("page", path))
             candidates += [("claim", claim_id) for claim_id, row in current.items() if row[1] == path]

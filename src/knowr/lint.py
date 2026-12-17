@@ -360,7 +360,13 @@ def _worksheet_text(day: str, key: tuple[str, str] | None, refers: list[str], fi
         "To end a claim (an earlier setup, a past event, an old procedure): supersede_claim with the same text, its line "
         f"in i1 as the source, and valid_until set to when it ended, or {when} if nothing says."
     )
-    lines = [head, task, history, ""]
+    lines = [head, task, history]
+    if any(item.code == "duplicate" for item in findings):
+        lines.append(
+            "A claim marked duplicate says the same as another claim: retract_claim it, citing its line in i1, "
+            "and leave the other claim as it is. Don't end a duplicate with valid_until."
+        )
+    lines.append("")
     for item in findings:
         claim_id = NAMED.match(item.message).group(1)
         lines.append(f"- {claim_id} on {item.path}: {texts.get(claim_id, '')}")
