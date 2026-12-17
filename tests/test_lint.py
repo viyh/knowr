@@ -158,3 +158,129 @@ def test_claims_from_a_memory_the_vacuum_reports_deleted(space):
         f"claim kj4b8sw cites {old}.md, and its source {source} was deleted",
         f"claim kh7n3pz cites {old}.md, and its source {source} was deleted",
     ]
+
+
+def newer_atlas(space, change, received="2027-06-01T10:00:00-07:00"):
+    """Commits a newer version of the atlas memory, with change applied to its lines."""
+    import hashlib
+    import json
+
+    old = "raw/2026/11/2026-11-26-atlas-deploy-5497a2a3"
+    lines = change((space.root / f"{old}.md").read_text().split("\n"))
+    text = "\n".join(lines)
+    envelope = json.loads((space.root / f"{old}.json").read_text())
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    envelope.update(sha256=digest, received_at=received)
+    envelope["origin"].update(previous=f"{old}.md")
+    new = f"raw/{received[:4]}/{received[5:7]}/{received[:10]}-atlas-deploy-{digest[:8]}"
+    commit(space, {f"{new}.md": text.encode(), f"{new}.json": json.dumps(envelope).encode()})
+    return f"{new}.md"
+
+
+def test_claims_whose_cited_lines_a_newer_version_changed(space):
+    def change(lines):
+        lines[7:9] = ["Deploys need a green build.", lines[7], "Deploys happen only on weekdays before 15:00."]
+        return lines
+
+    newest = newer_atlas(space, change)
+    found = [item for item in findings(space) if item[0] == "source-changed"]
+    memory = "~/.claude/projects/-Users-sam-Code-atlas/memory/atlas-deploy.md"
+    assert found == [("source-changed", "pages/projects/atlas.md", 21, f"claim kh7n3pz cites lines that the newest version of {memory} ({newest}) changed or removed")]
+
+
+def test_a_claim_citing_the_newest_version_or_an_unversioned_input_is_not_source_changed(space):
+    newer_atlas(space, lambda lines: lines[:8])
+    page_text = (space.root / "pages/projects/atlas.md").read_text()
+    assert [item[3].split()[1] for item in findings(space) if item[0] == "source-changed"] == ["kh7n3pz"]
+    also = page_text.replace("[^kh7n3pz]: raw/2026/11/2026-11-26-atlas-deploy-5497a2a3.md#L9", f"[^kh7n3pz]: raw/2026/11/2026-11-26-atlas-deploy-5497a2a3.md#L9, {SSH_NOTES}#L3")
+    commit(space, {"pages/projects/atlas.md": also.encode()})
+    assert [item for item in findings(space) if item[0] == "source-changed"] == []
+
+
+def test_lint_worksheet_hands_findings_to_a_digest_with_the_newest_version_to_cite(space):
+    from datetime import datetime
+
+    from knowr import digest, review
+    from knowr.lint import open_worksheets
+    from knowr.worksheets import REFERRED, Worksheets
+
+    def change(lines):
+        lines[8] = "Deploys happen only on weekdays before 15:00."
+        return lines
+
+    newest = newer_atlas(space, change)
+    index = Index(space)
+    now = datetime.fromisoformat("2026-12-12T10:00:00-08:00")
+    try:
+        [receipt] = open_worksheets(space, index, DAY, now)
+        assert open_worksheets(space, index, DAY, now) == []
+        sheets = Worksheets()
+        sheet = digest.worksheet(index, sheets, receipt["proposal"])
+        first, second = sheet.document["inputs"]
+        assert first["origin"].startswith("tell via lint (knowr lint ")
+        assert "- kh7n3pz on pages/projects/atlas.md: atlas deploys happen only on weekdays before 16:00." in first["text"]
+        assert f"Input i2 is the newest version of that file ({newest})" in first["text"]
+        assert (second["raw"], second["note"]) == (newest, REFERRED)
+        assert "9: Deploys happen only on weekdays before 15:00." in second["text"]
+        assert sheet.document["claims"][0]["id"] == "kh7n3pz"
+        operation = {
+            "op": "supersede_claim",
+            "claim": "kh7n3pz",
+            "text": "atlas deploys happen only on weekdays before 15:00.",
+            "sources": [{"input": "i2", "from": 9, "to": 9}],
+            "reason": "The newest version of the memory moved the cutoff to 15:00.",
+            "valid_from": None,
+        }
+        submission = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "atlas deploy cutoff", "operations": [operation], "skipped": []}
+        result = digest.submit(space, index, sheets, sheet.id, submission)
+        assert result["status"] == "held"
+        message = space.repo.run("log", "-1", "--format=%B", result["commit"])
+        assert message.count("Knowr-Input: ") == 1 and "Knowr-Channel: lint (knowr lint " in message
+        review.accept(space, receipt["proposal"], "Pat")
+    finally:
+        index.close()
+    page = (space.root / "pages/projects/atlas.md").read_text()
+    assert f"{newest}#L9" in page and "before 15:00" in page
+    assert [item for item in findings(space) if item[0] == "source-changed"] == []
+
+
+def test_a_claim_that_has_ended_is_given_an_end_date_and_lint_leaves_it(space):
+    from datetime import datetime
+
+    from knowr import digest, review
+    from knowr.lint import open_worksheets
+    from knowr.worksheets import Worksheets
+
+    def change(lines):
+        lines[8] = "Deploys happen only on weekdays before 15:00."
+        return lines
+
+    newer_atlas(space, change)
+    index = Index(space)
+    try:
+        [receipt] = open_worksheets(space, index, DAY, datetime.fromisoformat("2026-12-12T10:00:00-08:00"))
+        sheets = Worksheets()
+        sheet = digest.worksheet(index, sheets, receipt["proposal"])
+        text = sheet.document["inputs"][0]["text"].split("\n")
+        assert text[2].startswith("3: To end a claim (an earlier setup, a past event, an old procedure): supersede_claim")
+        line = next(number for number, row in enumerate(text, 1) if row.startswith(f"{number}: - kh7n3pz "))
+        operation = {
+            "op": "supersede_claim",
+            "claim": "kh7n3pz",
+            "text": "atlas deploys happened only on weekdays before 16:00.",
+            "sources": [{"input": "i1", "from": line, "to": line}],
+            "reason": "The cutoff moved to 15:00.",
+            "valid_from": None,
+            "valid_until": "2026-12-11",
+        }
+        task = {"input": "i1", "from": 1, "to": 3, "reason": "instruction", "note": "knowr's task for this worksheet"}
+        submission = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "atlas cutoff ended", "operations": [operation], "skipped": [task]}
+        result = digest.submit(space, index, sheets, sheet.id, submission)
+        assert "instructions" not in result["policy"]
+        if result["status"] == "held":
+            review.accept(space, receipt["proposal"], "Pat")
+    finally:
+        index.close()
+    page = (space.root / "pages/projects/atlas.md").read_text()
+    assert "| until 2026-12-11 | supersedes kh7n3pz: The cutoff moved to 15:00." in page
+    assert [item for item in findings(space) if item[0] == "source-changed"] == []

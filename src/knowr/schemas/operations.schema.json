@@ -106,7 +106,8 @@
         "text": {"type": "string"},
         "sources": {"$ref": "#/$defs/sources"},
         "reason": {"type": "string"},
-        "valid_from": {"$ref": "#/$defs/nullable_date"}
+        "valid_from": {"$ref": "#/$defs/nullable_date"},
+        "valid_until": {"$ref": "#/$defs/nullable_date"}
       }
     },
     "retract_claim": {

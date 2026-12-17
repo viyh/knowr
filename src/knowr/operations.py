@@ -126,7 +126,8 @@ def apply_operations(base: Base, operations: Sequence[dict], refs: dict[str, tup
                 elif op == "supersede_claim":
                     replacement = new_id()
                     texts[page] = edits.supersede_claim(
-                        texts[page], page, claim_id, replacement, operation["text"], sources, operation["reason"], operation["valid_from"]
+                        texts[page], page, claim_id, replacement, operation["text"], sources, operation["reason"], operation["valid_from"],
+                        operation.get("valid_until"),
                     )
                     del where[claim_id]
                     where[replacement] = page

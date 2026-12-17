@@ -146,6 +146,7 @@ def supersede_claim(
     sources: Sequence[Source],
     reason: str,
     valid_from: str | None = None,
+    valid_until: str | None = None,
 ) -> str:
     """Replaces a claim in place with a new one whose footnote names the claim it supersedes."""
     _one_line(claim_text)
@@ -156,7 +157,7 @@ def supersede_claim(
     match = CLAIM.match(old)
     assert match is not None
     lines[claim.line - 1] = old[: match.start("text")] + claim_text + f"[^{new_id}]"
-    footnote = Footnote(tuple(sources), valid_from, None, (claim_id,), reason)
+    footnote = Footnote(tuple(sources), valid_from, valid_until, (claim_id,), reason)
     if claim_id in page.footnote_lines:
         lines[page.footnote_lines[claim_id] - 1] = format_footnote(new_id, footnote)
         return newline.join(lines)

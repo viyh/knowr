@@ -268,6 +268,11 @@ def test_lint_reports_findings_through_the_cli(served):
     assert "broken-link" not in served.cli("lint").stdout
 
 
+def test_lint_worksheet_opens_nothing_when_nothing_needs_judgment(served):
+    result = served.cli("lint", "--worksheet")
+    assert (result.returncode, result.stdout) == (0, "Nothing needs judgment, or open lint proposals already list it.\n")
+
+
 def test_recheck_reports_what_the_current_policy_would_change(served):
     proposal = tell(served, STORAGE + "Case recheck.\n")
     sheet = worksheet(served, proposal)

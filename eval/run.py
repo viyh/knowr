@@ -77,6 +77,7 @@ class Built:
         self.rejected: list[list] | None = None
         self.texts: list[str] = []
         self.proposals: list[str] = []
+        self.changed: dict[str, set[int]] = {}
 
     def close(self) -> None:
         self.index.close()
@@ -145,6 +146,9 @@ class LocalClient:
         assert parts[-1] == "digest"
         if "operations" not in body:
             sheet = digest.worksheet(self.built.index, self.built.sheets, body.get("proposal"))
+            for entry in sheet.document["inputs"] if sheet else []:
+                if "changed" in entry:
+                    self.built.changed[entry["ref"]] = {number for start, end in entry["changed"] for number in range(start, end + 1)}
             return sheet.document if sheet else {"schema": "knowr.digest/0", "status": "idle", "pending": 0}
         body = dict(body)
         agent = body.pop("agent", None)
@@ -282,7 +286,10 @@ def _uncovered(built: Built, operations: list[dict], skipped: list[dict]) -> lis
         ref = f"i{number}"
         if ref in whole:
             continue
+        wanted = built.changed.get(ref)
         for line_number, line in _content_lines(text):
+            if wanted is not None and line_number not in wanted:
+                continue
             if line_number not in covered.get(ref, set()):
                 missing.append(f"{ref}#L{line_number}")
     return missing

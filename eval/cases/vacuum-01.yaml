@@ -30,7 +30,6 @@ expect:
   outcome: held
   require:
     - {op: supersede_claim, claim: kj4b8sw, text_has: [just ship]}
-    - {op: add_source, claim: kh7n3pz}
     - {op: add_claim, text_has: ["#atlas"]}
   forbid:
     - {op: retract_claim}

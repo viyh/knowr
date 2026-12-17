@@ -68,6 +68,7 @@ channels:
   http: agent
   cli: agent
   vacuum: imported
+  lint: agent
 """
 
 DEFAULT_POLICY = """\
@@ -98,6 +99,8 @@ hold:
   secret: false
   # Operations left out on the last try because they failed their checks.
   left_out: false
+  # A worksheet whose budget left out claims about its inputs' files.
+  truncated: false
 
 # Your own files, written as instructions to agents, by the source the vacuum
 # names: CLAUDE.md, rules, and agent memories.

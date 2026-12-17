@@ -212,6 +212,12 @@ def test_a_superseded_claim_is_replaced_in_place_with_a_new_id_and_footnote():
     assert claims(after)["kx1y2z3"][2] == Footnote((source(1, 2),), "2026-12-12", None, ("kp2r8tc",), "Changed after the host key rotation.")
 
 
+def test_a_superseded_claim_can_end_on_a_date():
+    after = supersede_claim(SSH, "pages/ssh.md", "kp2r8tc", "kx1y2z3", "The build box used curve25519-sha256.", [source(1, 1)], "Replaced.", None, "2026-12-15")
+    assert f"[^kx1y2z3]: {RAW}#L1 | until 2026-12-15 | supersedes kp2r8tc: Replaced." in after
+    assert claims(after)["kx1y2z3"][2].valid_until == "2026-12-15"
+
+
 def test_a_superseded_claim_keeps_its_list_marker_and_indent():
     text = "# P\n\n1. First.[^k111111]\n   * Nested. [^k222222]\n\n[^k111111]: raw/a.md#L1\n[^k222222]: raw/a.md#L2\n"
     after = supersede_claim(text, "pages/p.md", "k222222", "k333333", "Changed.", [Source("raw/b.md", 1, 1)], "Moved.")

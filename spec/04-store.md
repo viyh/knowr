@@ -49,6 +49,7 @@ channels:
   http: agent
   cli: agent
   vacuum: imported
+  lint: agent
 ```
 
 - `description` says what belongs in the space. Worksheets include it, so the agent can skip input that's out of scope.

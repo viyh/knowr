@@ -9,7 +9,7 @@ The JSON Schema is `src/knowr/schemas/operations.schema.json`. It uses only what
 | `create_page` | `page`, `kind`, `title`, `sections`, `keywords` | New page under `pages_root` with the given H2 sections, and `keywords` in its frontmatter if given. |
 | `add_claim` | `page`, `section`, `text`, `sources`, `valid_from`, `valid_until` | New claim at the end of the section; a missing section is created. |
 | `add_source` | `claim`, `sources` | The input confirms an existing claim; the source is added to its footnote. |
-| `supersede_claim` | `claim`, `text`, `sources`, `reason`, `valid_from` | The claim is replaced by a new claim with a new ID that links back to it. |
+| `supersede_claim` | `claim`, `text`, `sources`, `reason`, `valid_from`, optional `valid_until` | The claim is replaced by a new claim with a new ID that links back to it. `valid_until` ends a claim that was true and no longer is, and lint skips it from then on. |
 | `retract_claim` | `claim`, `sources`, `reason` | The claim is removed; the reason goes in the commit and the index. |
 | `flag_conflict` | `claims`, `text`, `sources`, `note` | No page change; the proposal is held so a person can decide. |
 

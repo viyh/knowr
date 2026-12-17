@@ -47,6 +47,6 @@ A CLI on the host, such as `claude`, answers through `scripts/knowr-runner`; its
 | M0 | The design: spec, eval set, and schemas | Done |
 | M1 | Store, `tell`, `ask` and the topic map, the socket, CLI, HTTP with tokens, MCP over stdio, the vacuum, and the image | Done |
 | M2 | `digest`: worksheets, operations, validation, review, `as_of`, and model backends | Done |
-| M3 | Policy and lint | Done, except `knowr lint --worksheet` |
+| M3 | Policy and lint | Done |
 | M4 | Unattended digests, and CLIs on the host (`claude` first; agy deferred) as backends knowr calls itself | Done |
 | M5 | Teams: group spaces, sharing, separate reviewers, and MCP over HTTP | Planned |

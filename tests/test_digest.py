@@ -296,7 +296,7 @@ def test_the_hold_section_switches_each_hold_on_or_off():
     assert (conflict.merge, conflict.reasons) == (True, ("flags a conflict for a person to decide", "pages/now.md (status) is auto"))
     secret = decide(switched, [], pages, CLAIMS, "agent", False, "review", [{"reason": "secret"}])
     assert (secret.merge, secret.reasons) == (False, ("redacts a secret",))
-    assert holds({}) == {"conflict": True, "stronger_claim": True, "late_fact": True, "instruction": True, "secret": False, "left_out": False}
+    assert holds({}) == {"conflict": True, "stronger_claim": True, "late_fact": True, "instruction": True, "secret": False, "left_out": False, "truncated": False}
 
 
 def test_late_fact_dates_a_claim_with_no_date_by_its_newest_source():

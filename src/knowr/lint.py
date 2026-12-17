@@ -3,18 +3,19 @@
 Pages and raw files are read from git; dates, sources, and open proposals come from the index.
 """
 
-import difflib
 import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import PurePosixPath
 
-from knowr import policy, proposals
+from knowr import __version__, policy, proposals
 from knowr.git import Repo
 from knowr.index import Index, local_time
 from knowr.instance import Space, is_page_path
+from knowr.intake import tell
+from knowr.lines import Blocks, carry, kept
 from knowr.operations import normalize, ungrounded
-from knowr.pages import Finding, Page, Source, parse_page
+from knowr.pages import CLAIM_ID, Claim, Finding, Page, Source, parse_page
 
 PENDING_DAYS = 14
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\)")
@@ -58,6 +59,7 @@ def lint(space: Space, index: Index, today: date | None = None) -> list[Finding]
     findings += _sources(repo, main, pages, present, received)
     findings += _stale(space.policy, pages, recorded, _refreshed(repo, main, pages, inputs), today)
     findings += _duplicates(pages)
+    findings += _source_changed(repo, main, pages, present, inputs)
     findings += _deleted_origins(pages, inputs)
     findings += _old_proposals(inputs, today)
     return sorted(findings, key=lambda finding: (finding.path, finding.line or 0, finding.code, finding.message))
@@ -183,16 +185,66 @@ def _refreshed(repo: Repo, main: str, pages: dict[str, Page], inputs: list[tuple
     paths = {source.path for _, source, _ in wanted} | {path for _, _, later in wanted for _, path in later}
     blobs = repo.read_blobs(f"{main}:{path}" for path in paths)
     lines = {path: [line.removesuffix("\r") for line in blobs[f"{main}:{path}"].decode("utf-8", "replace").split("\n")] for path in paths}
-    kept: dict[tuple[str, str], list[tuple[int, int]]] = {}
+    blocks: dict[tuple[str, str], Blocks] = {}
     found: dict[str, date] = {}
     for claim_id, source, later in wanted:
         for received, path in later:
-            if (source.path, path) not in kept:
-                matcher = difflib.SequenceMatcher(None, lines[source.path], lines[path], autojunk=False)
-                kept[(source.path, path)] = [(start, end) for tag, start, end, _, _ in matcher.get_opcodes() if tag == "equal"]
-            if any(start < source.start and source.end <= end for start, end in kept[(source.path, path)]):
+            if (source.path, path) not in blocks:
+                blocks[(source.path, path)] = kept(lines[source.path], lines[path])
+            if carry(source.start, source.end, blocks[(source.path, path)]) is not None:
                 found[claim_id] = max(found.get(claim_id, received.date()), received.date())
                 break
+    return found
+
+
+def _source_changed(repo: Repo, main: str, pages: dict[str, Page], present: set[str], inputs: list[tuple]) -> list[Finding]:
+    """Current claims none of whose cited lines are still in the newest version of their file, for files the vacuum
+    sent as versions. A claim that also cites an input with no versions, or a file whose newest version records its
+    deletion (origin-deleted covers those), isn't checked."""
+    origin_of: dict[str, tuple[str, str]] = {}
+    newest: dict[tuple[str, str], tuple[str, str, bool]] = {}
+    for path, tool, origin_path, deleted, received_at, _proposal, status in inputs:
+        if not origin_path or status != "merged":
+            continue
+        key = (tool or "", origin_path)
+        if not deleted:
+            origin_of[path] = key
+        if key not in newest or received_at > newest[key][0]:
+            newest[key] = (received_at, path, bool(deleted))
+    wanted: list[tuple[Page, Claim, str]] = []
+    for page in pages.values():
+        for claim in page.claims:
+            if claim.footnote is None or claim.footnote.valid_until is not None or not claim.footnote.sources:
+                continue
+            sources = claim.footnote.sources
+            if any(source.path not in origin_of or source.path not in present for source in sources):
+                continue
+            latest = [newest[origin_of[source.path]] for source in sources]
+            if any(deleted or path == source.path for (_, path, deleted), source in zip(latest, sources)):
+                continue
+            if any(path not in present for _, path, _ in latest):
+                continue
+            wanted.append((page, claim, latest[0][1]))
+    if not wanted:
+        return []
+    paths = {source.path for _, claim, _ in wanted for source in claim.footnote.sources}
+    paths |= {newest[origin_of[source.path]][1] for _, claim, _ in wanted for source in claim.footnote.sources}
+    data = repo.read_blobs(f"{main}:{path}" for path in paths)
+    lines = {path: [line.removesuffix("\r") for line in data[f"{main}:{path}"].decode("utf-8", "replace").split("\n")] for path in paths}
+    blocks: dict[tuple[str, str], Blocks] = {}
+    found = []
+    for page, claim, first in wanted:
+        survives = False
+        for source in claim.footnote.sources:
+            latest = newest[origin_of[source.path]][1]
+            if (source.path, latest) not in blocks:
+                blocks[(source.path, latest)] = kept(lines[source.path], lines[latest])
+            if carry(source.start, source.end, blocks[(source.path, latest)]) is not None:
+                survives = True
+                break
+        if not survives:
+            origin = origin_of[claim.footnote.sources[0].path][1]
+            found.append(Finding("source-changed", page.path, claim.line, f"claim {claim.id} cites lines that the newest version of {origin} ({first}) changed or removed"))
     return found
 
 
@@ -233,3 +285,84 @@ def _old_proposals(inputs: list[tuple], today: date) -> list[Finding]:
         if age > PENDING_DAYS:
             found.append(Finding("pending-old", f"proposal {proposal}", None, f"open for {age} days, since {when[:10]}; review it or reject it"))
     return found
+
+
+# Findings that need judgment, which lint --worksheet hands to a digest.
+JUDGED = ("source-changed", "origin-deleted", "stale", "duplicate", "grounding")
+# The most claims one lint proposal lists, so each stays reviewable and fits a worksheet.
+BATCH = 25
+NAMED = re.compile(rf"^claim ({CLAIM_ID}) ")
+
+
+def open_worksheets(space: Space, index: Index, today: date | None = None, now: datetime | None = None) -> list[dict]:
+    """Opens a pending proposal for each file whose claims have findings that need judgment, and one for claims with
+    no versioned file, on the lint channel. Each input lists its claims and findings, and refers to the newest
+    version of the file they cite, so the worksheet shows it for claims to cite. A file with more than BATCH such
+    claims gets a proposal for each BATCH. Claims an open lint proposal already lists are left out. Returns the
+    receipts."""
+    findings = [item for item in lint(space, index, today) if item.code in JUDGED and NAMED.match(item.message)]
+    if not findings:
+        return []
+    with index.reading() as snapshot:
+        con = snapshot.con
+        texts = dict(con.execute("SELECT claim_id, text FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL").fetchall())
+        cited: dict[str, list[str]] = defaultdict(list)
+        for claim_id, raw_path in con.execute("SELECT claim_id, raw_path FROM claim_source ORDER BY claim_id, raw_path").fetchall():
+            cited[claim_id].append(raw_path)
+        inputs = con.execute("SELECT path, blob, origin_tool, origin_path, origin_deleted, received_at, status, channel, proposal FROM raw_input").fetchall()
+        waiting = [blob for _path, blob, *_rest, status, channel, _proposal in inputs if status != "merged" and channel == "lint"]
+        listed = set()
+        for data in snapshot.repo.read_blobs(waiting).values():
+            listed |= set(re.findall(rf"\b{CLAIM_ID}\b", data.decode("utf-8", "replace")))
+    origin_of: dict[str, tuple[str, str]] = {}
+    newest: dict[tuple[str, str], tuple[str, str, bool]] = {}
+    for path, _blob, tool, origin_path, deleted, received_at, status, _channel, _proposal in inputs:
+        if not origin_path or status != "merged":
+            continue
+        key = (tool or "", origin_path)
+        origin_of[path] = key
+        if key not in newest or received_at > newest[key][0]:
+            newest[key] = (received_at, path, bool(deleted))
+    groups: dict[tuple[str, str] | None, list[Finding]] = defaultdict(list)
+    for item in findings:
+        claim_id = NAMED.match(item.message).group(1)
+        if claim_id in listed:
+            continue
+        keys = [origin_of[path] for path in cited.get(claim_id, []) if path in origin_of]
+        groups[keys[0] if keys else None].append(item)
+    day = (today or date.today()).isoformat()
+    receipts = []
+    for key in sorted(groups, key=lambda key: (key is None, key or ("", ""))):
+        refers = [newest[key][1]] if key is not None and not newest[key][2] else []
+        for start in range(0, len(groups[key]), BATCH):
+            text = _worksheet_text(day, key, refers, groups[key][start : start + BATCH], texts)
+            receipts.append(tell(space, text, channel="lint", client=f"knowr lint {__version__}", refers=refers, now=now))
+    return receipts
+
+
+def _worksheet_text(day: str, key: tuple[str, str] | None, refers: list[str], findings: list[Finding], texts: dict[str, str]) -> str:
+    """The lint input for one file's claims: what to do with them, then each claim's finding."""
+    if key is None:
+        head = f"knowr lint, {day}: claims with findings that need judgment and no file the vacuum sent versions of."
+        task = "For each claim below, keep it, replace it, or retract it, as its finding suggests."
+    elif refers:
+        head = f"knowr lint, {day}: claims citing {key[1]}, whose findings need judgment."
+        task = (
+            f"Input i2 is the newest version of that file ({refers[0]}). For each claim below: give it new sources in i2 "
+            "where i2 still says it, or replace it with what i2 says now. Where i2 no longer says it, retract it only if it "
+            "was wrong; if it was true and has ended, end it instead, as below."
+        )
+    else:
+        head = f"knowr lint, {day}: claims citing {key[1]}, which the vacuum reported deleted."
+        task = "For each claim below, keep it if it still holds, or retract it."
+    when = "the date in i2's file name" if refers else "today"
+    history = (
+        "To end a claim (an earlier setup, a past event, an old procedure): supersede_claim with the same text, its line "
+        f"in i1 as the source, and valid_until set to when it ended, or {when} if nothing says."
+    )
+    lines = [head, task, history, ""]
+    for item in findings:
+        claim_id = NAMED.match(item.message).group(1)
+        lines.append(f"- {claim_id} on {item.path}: {texts.get(claim_id, '')}")
+        lines.append(f"  {item.code}: {NAMED.sub('', item.message, count=1)}")
+    return "\n".join(lines) + "\n"

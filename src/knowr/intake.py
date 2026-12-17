@@ -25,7 +25,7 @@ log = logging.getLogger("knowr.intake")
 MAX_INPUT_BYTES = 1_000_000
 MAX_NOTE = 2000
 EXTENSIONS = {"text/markdown": "md", "text/plain": "txt"}
-CHANNELS = ("mcp", "http", "cli", "vacuum")
+CHANNELS = ("mcp", "http", "cli", "vacuum", "lint")
 SLUG_LENGTH = 40
 
 
@@ -58,8 +58,10 @@ def tell(
     media_type: str = "text/markdown",
     origin: Mapping | None = None,
     now: datetime | None = None,
+    refers: Sequence[str] = (),
 ) -> dict:
-    """Stores an input on a new proposal branch and returns a receipt; returns the earlier receipt for a duplicate."""
+    """Stores an input on a new proposal branch and returns a receipt; returns the earlier receipt for a duplicate.
+    refers names raw inputs on main that its worksheet shows beside it."""
     if channel not in CHANNELS:
         raise ValueError(f"unknown channel {channel!r}")
     data = _check(text, media_type, note)
@@ -81,7 +83,7 @@ def tell(
         if base is None:
             raise RuntimeError(f"space {space.name} has no main branch")
         path = input_path(text, digest, received, origin, EXTENSIONS[media_type], {item.path for item in stored})
-        envelope = _envelope(space, digest, media_type, received, channel, client, token, note, origin)
+        envelope = _envelope(space, digest, media_type, received, channel, client, token, note, origin, refers)
         proposal = proposals.new_id(repo)
         message = f"knowr: add input\n\nKnowr-Proposal: {proposal}\nKnowr-Input: sha256:{digest}\n"
         files = {path: data, _envelope_path(path): (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()}
@@ -233,22 +235,25 @@ def _check(text: str, media_type: str, note: str | None) -> bytes:
     return data
 
 
-def _envelope(space: Space, digest: str, media_type: str, received: datetime, channel: str, client, token, note, origin) -> dict:
+def _envelope(space: Space, digest: str, media_type: str, received: datetime, channel: str, client, token, note, origin, refers: Sequence[str] = ()) -> dict:
     """The envelope stored beside an input; an origin that doesn't fit the schema rejects the input."""
+    envelope = {
+        "schema": "knowr.envelope/0",
+        "sha256": digest,
+        "media_type": media_type,
+        "received_at": received.isoformat(),
+        "channel": channel,
+        "client": client[:200] if client else None,
+        "token": token,
+        "trust": space.config["channels"][channel],
+        "note": note,
+        "origin": dict(origin) if origin is not None else None,
+    }
+    if refers:
+        envelope["refers"] = list(refers)
     try:
         return check(
-            {
-                "schema": "knowr.envelope/0",
-                "sha256": digest,
-                "media_type": media_type,
-                "received_at": received.isoformat(),
-                "channel": channel,
-                "client": client[:200] if client else None,
-                "token": token,
-                "trust": space.config["channels"][channel],
-                "note": note,
-                "origin": dict(origin) if origin is not None else None,
-            },
+            envelope,
             "envelope",
             "envelope",
         )

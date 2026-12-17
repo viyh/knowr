@@ -28,7 +28,8 @@
         "late_fact": {"type": "boolean", "default": true, "description": "A fact older than the claim it replaces, dated as undated_since says when that claim has no date of its own."},
         "instruction": {"type": "boolean", "default": true, "description": "Lines skipped as instructions to an agent, but those only from the user's own files (own_instructions)."},
         "secret": {"type": "boolean", "default": false, "description": "Lines skipped as secrets, whose values never reach a page."},
-        "left_out": {"type": "boolean", "default": false, "description": "Operations left out, or skip notes cleared, on the last try because they failed their checks."}
+        "left_out": {"type": "boolean", "default": false, "description": "Operations left out, or skip notes cleared, on the last try because they failed their checks."},
+        "truncated": {"type": "boolean", "default": false, "description": "A worksheet whose budget left out claims on pages its inputs name or citing earlier versions of their files."}
       }
     },
     "own_instructions": {

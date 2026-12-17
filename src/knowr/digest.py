@@ -107,12 +107,14 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         applied = apply_operations(base, submission["operations"], refs, lambda: edits.new_claim_id(taken))
         own = {ref for ref, envelope in zip(sorted(refs, key=lambda ref: int(ref[1:])), envelopes) if policy.own(space.policy, envelope.get("origin"))}
         decision = _decide(space.policy, submission, applied, base, claims, envelopes, config, own)
-        reasons = [f"left out {_failed(len(dropped), 'operation')}"] if dropped else []
-        reasons += [f"cleared {_failed(cleared, 'skip note')}"] if cleared else []
-        if reasons and decision.merge and policy.holds(space.policy)["left_out"]:
-            decision = Decision(False, tuple(reasons))
-        elif reasons:
-            decision = Decision(decision.merge, (*reasons, *decision.reasons))
+        extra = [("left_out", f"left out {_failed(len(dropped), 'operation')}")] if dropped else []
+        extra += [("left_out", f"cleared {_failed(cleared, 'skip note')}")] if cleared else []
+        extra += [("truncated", truncation(sheet.left_out))] if sheet.left_out else []
+        hold = policy.holds(space.policy)
+        if decision.merge and any(hold[kind] for kind, _ in extra):
+            decision = Decision(False, tuple(reason for _, reason in extra))
+        elif extra:
+            decision = Decision(decision.merge, (*(reason for _, reason in extra), *decision.reasons))
         message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped)
         files = {path: text.encode("utf-8") for path, text in applied.texts.items()}
         when = datetime.now().astimezone().replace(microsecond=0).isoformat()
@@ -188,6 +190,8 @@ def _input_commit(repo: Repo, sheet: Worksheet, skipped: list[dict]) -> tuple[st
     for entry in skipped:
         if entry["reason"] != "secret":
             continue
+        if entry["input"] in sheet.referred:
+            continue
         count = sheet.inputs[entry["input"]][1]
         start, end = (entry["from"], entry["to"]) if entry["from"] is not None else (1, count)
         lines.setdefault(entry["input"], set()).update(range(start, end + 1))
@@ -216,7 +220,10 @@ def _input_commit(repo: Repo, sheet: Worksheet, skipped: list[dict]) -> tuple[st
             data[envelope_path(new_path)] = (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()
             refs[ref] = (new_path, count)
             log.info("digest: redacted %d lines of an input in proposal %s", len(numbers), sheet.proposal)
-    envelopes = [json.loads(data[envelope_path(refs[ref][0])] or b"{}") for ref in sorted(refs, key=lambda ref: int(ref[1:]))]
+    envelopes = [
+        json.loads((data[envelope_path(refs[ref][0])] if ref not in sheet.referred else repo.show(sheet.base, envelope_path(refs[ref][0]))) or b"{}")
+        for ref in sorted(refs, key=lambda ref: int(ref[1:]))
+    ]
     if parent == sheet.base and not lines:
         return head, refs, envelopes
     return repo.make_commit(sheet.base, data, message, author_date.strip(), committer_date.strip()), refs, envelopes
@@ -228,6 +235,11 @@ def _redact(text: str, numbers: set[int]) -> str:
         if 1 <= number <= len(parts):
             parts[number - 1] = REDACTED + ("\r" if parts[number - 1].endswith("\r") else "")
     return "\n".join(parts)
+
+
+def _knowr_wrote(entry: Mapping, lint: bool) -> bool:
+    """Whether a skip is of lines knowr wrote itself: a lint input's task, which reads as instructions to an agent."""
+    return lint and entry["reason"] == "instruction"
 
 
 def _decide(
@@ -245,7 +257,8 @@ def _decide(
     kinds = {path: created.get(path) or base.pages[path].kind for path in applied.texts}
     trust = min((envelope.get("trust", "imported") for envelope in envelopes), key=lambda value: RANK.get(value, 0))
     from_vacuum = any(envelope.get("channel") == "vacuum" for envelope in envelopes)
-    skipped = [{**entry, "own": entry["input"] in own} for entry in submission["skipped"]]
+    lint = {f"i{number}" for number, envelope in enumerate(envelopes, 1) if envelope.get("channel") == "lint"}
+    skipped = [{**entry, "own": entry["input"] in own} for entry in submission["skipped"] if not _knowr_wrote(entry, entry["input"] in lint)]
     return policy.decide(policy_doc, submission["operations"], kinds, claims, trust, from_vacuum, config["tell"]["vacuum_action"], skipped)
 
 
@@ -276,7 +289,8 @@ def _message(
     first = envelopes[0] if envelopes else {}
     channel = first.get("channel", "unknown") + (f" ({first['client']})" if first.get("client") else "")
     trust = min((envelope.get("trust", "imported") for envelope in envelopes), key=lambda value: RANK.get(value, 0)) if envelopes else "imported"
-    trailers = [f"Knowr-Input: sha256:{envelope['sha256']}" for envelope in envelopes]
+    own = [envelope for ref, envelope in zip(sorted(refs, key=lambda ref: int(ref[1:])), envelopes) if ref not in sheet.referred]
+    trailers = [f"Knowr-Input: sha256:{envelope['sha256']}" for envelope in own]
     trailers += [
         f"Knowr-Worksheet: {sheet.id}",
         f"Knowr-Base: {sheet.base}",
@@ -319,6 +333,11 @@ def _left_out(operation: dict, problems: list[Problem], refs: dict[str, tuple[st
     return line + "\n  " + "\n  ".join(f"{problem.field}: {_one_line(problem.message)}" for problem in problems)
 
 
+def truncation(count: int) -> str:
+    """The reason recorded when the worksheet's budget left out claims tied to its inputs."""
+    return f"{TRUNCATED}{count} claim{'' if count == 1 else 's'} tied to its inputs"
+
+
 def _failed(count: int, thing: str) -> str:
     return f"1 {thing} that failed its checks" if count == 1 else f"{count} {thing}s that failed their checks"
 
@@ -344,6 +363,7 @@ def problems_text(problems: list[Problem]) -> str:
 
 CARRIED = (("supersedes ", "stronger_claim"), ("retracts ", "stronger_claim"), (policy.LATE, "late_fact"))
 LEFT_OUT = ("left out ", "cleared ")
+TRUNCATED = "the worksheet's budget left out "
 
 
 def recheck(space: Space, dry_run: bool = False) -> list[dict]:
@@ -386,14 +406,19 @@ def _redecide(policy_doc: Mapping, config: Mapping, shown: dict) -> Decision:
     counts = next((line.removeprefix("Knowr-Ops: ") for line in stored.splitlines() if line.startswith("Knowr-Ops: ")), "")
     operations = [part.partition("=")[0] for part in counts.split(", ") if "=" in part]
     left = [("left_out", reason) for reason in shown["reasons"] if reason.startswith(LEFT_OUT)]
+    left += [("truncated", reason) for reason in shown["reasons"] if reason.startswith(TRUNCATED)]
     found = left + ([("conflict", policy.CONFLICT)] if "flag_conflict" in operations else [])
     found += [(kind, reason) for reason in shown["reasons"] for prefix, kind in CARRIED if reason.startswith(prefix)]
     origins = {entry["path"]: entry["origin"] for entry in shown["inputs"]}
+    lint = {entry["path"] for entry in shown["inputs"] if entry["channel"] == "lint"}
     skipped = []
     for note in shown["notes"]:
         if note.startswith("Skipped ") and " as " in note:
             where, _, rest = note.removeprefix("Skipped ").partition(" as ")
-            skipped.append({"reason": rest.split(":", 1)[0], "own": policy.own(policy_doc, origins.get(where.split("#", 1)[0]))})
+            path = where.split("#", 1)[0]
+            entry = {"reason": rest.split(":", 1)[0], "own": policy.own(policy_doc, origins.get(path))}
+            if not _knowr_wrote(entry, path in lint):
+                skipped.append(entry)
     found += policy.skips(skipped)
     pages = {change["page"]: change["kind"] for change in shown["changes"] if change["kind"]}
     from_vacuum = any(entry["channel"] == "vacuum" for entry in shown["inputs"])

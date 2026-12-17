@@ -22,6 +22,7 @@ hold:
   instruction: true
   secret: false
   left_out: false
+  truncated: false
 
 own_instructions: [user-instructions, user-rules, auto-memory]
 
@@ -44,9 +45,10 @@ rules:
   - `conflict`: any `flag_conflict`. On by default.
   - `stronger_claim`: any `supersede_claim` or `retract_claim` of a claim stronger than the input's trust (any agent input against a reviewed claim). On by default.
   - `late_fact`: a `supersede_claim` whose `valid_from` is earlier than the target claim's `valid_from` (an older fact arriving late). On by default. For a target claim with no `valid_from`, `undated_since` picks the date: `source`, the default, takes its newest source's, each source dated by when the file was last modified if the vacuum saw it ([11-vacuum.md](11-vacuum.md)), or else by when knowr received it, and falls back to the day the claim was recorded when no source date is known; `recorded` always takes the day it was recorded, which after a backlog merges can be much later than the fact.
-  - `instruction`: any `skipped` entry with reason `instruction`, since the input may be trying to steer an agent. On by default.
+  - `instruction`: any `skipped` entry with reason `instruction`, since the input may be trying to steer an agent. On by default. Skips in a `lint` input don't count, since knowr wrote its task lines ([13-index-lint.md](13-index-lint.md)).
   - `secret`: any `skipped` entry with reason `secret`. The value never reaches a page either way. Off by default.
   - `left_out`: operations left out, or skip notes cleared, on the last try because they failed their checks ([07-tell-digest.md](07-tell-digest.md)). Off by default.
+  - `truncated`: a worksheet whose budget left out claims on pages its inputs name or citing earlier versions of their files ([07-tell-digest.md](07-tell-digest.md#choosing-context-deterministic)). Off by default.
 - **Your own instructions:** files you write as instructions to agents, such as a CLAUDE.md or an agent's memories, read as instructions by design. When lines are skipped as instructions only from inputs whose origin source `own_instructions` lists (as the vacuum names them, [11-vacuum.md](11-vacuum.md)), the proposal merges with a note, whatever `instruction` says; no claim may cite the lines either way. The default lists `user-instructions`, `user-rules`, and `auto-memory`; an empty list holds them like any other input.
 - **Vacuum:** input from the vacuum is held while `tell.vacuum_action` is `review`; with `policy`, the default, the rules decide ([04-store.md](04-store.md)).
 - **No operations:** a submission with no operations touches no pages, so it merges (recording the raw input on main) unless a hold applies.

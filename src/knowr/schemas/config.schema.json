@@ -54,7 +54,8 @@
         "mcp": {"$ref": "#/$defs/trust", "default": "agent"},
         "http": {"$ref": "#/$defs/trust", "default": "agent"},
         "cli": {"$ref": "#/$defs/trust", "default": "agent"},
-        "vacuum": {"$ref": "#/$defs/trust", "default": "imported"}
+        "vacuum": {"$ref": "#/$defs/trust", "default": "imported"},
+        "lint": {"$ref": "#/$defs/trust", "default": "agent"}
       }
     }
   },

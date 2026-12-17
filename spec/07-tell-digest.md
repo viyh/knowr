@@ -85,9 +85,11 @@ Any agent can digest at any time: the one that pushed, a stronger model later, o
 
 ## Choosing context (deterministic)
 
-1. Pages whose paths appear in the input.
-2. Claims that cite an earlier version of the same origin (files the vacuum sent before).
-3. Claims and pages ranked by BM25 against the input text: claims first, then page titles and headings.
+1. Claims the input names by ID, then pages whose paths appear in the input, with all their claims.
+2. Claims that cite an earlier version of the same origin (files the vacuum sent before), in three groups: those whose cited lines this input changes or removes, then those whose cited lines were already gone from the version before it, then the rest. Cited lines are followed from the version a claim cites to the version before the input. Within each group, claims are ranked by BM25.
+3. Claims and pages ranked by BM25: claims first, then page titles and headings.
 
-Context is added in that order until `worksheet_budget` tokens are used, and `truncated` is set if anything was left out. A claim brings its page along. Inputs are always whole and don't count against the budget; the vacuum keeps each batch's inputs within it, and a larger input gets `parts`. Tokens are estimated as characters divided by 4.
+BM25 queries the changed and removed lines of a new version of a file, and the whole text of any other input.
+
+Context is added in that order until `worksheet_budget` tokens are used, and `truncated` is set if anything was left out. When the budget leaves out claims from steps 1 and 2, the digest records it as a reason on the proposal, "the worksheet's budget left out N claims tied to its inputs", which `review`, `show`, and `recent` show, and which the policy's `hold.truncated` can hold ([09-policy-review.md](09-policy-review.md)). A claim brings its page along. Inputs are always whole and don't count against the budget; the vacuum keeps each batch's inputs within it, and a larger input gets `parts`. Tokens are estimated as characters divided by 4.
 

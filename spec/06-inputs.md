@@ -22,11 +22,12 @@ Envelope (`<name>.json`):
 }
 ```
 
-- **`channel`:** `mcp`, `http`, `cli`, or `vacuum`.
+- **`channel`:** `mcp`, `http`, `cli`, `vacuum`, or `lint` (`knowr lint --worksheet`, [13-index-lint.md](13-index-lint.md)).
 - **`client`:** the MCP client's reported name and version, or the HTTP `User-Agent`.
 - **`token`:** the name of the network token used, or null for local channels.
 - **`trust`:** comes from the channel's setting in the space's config, never from the request. The values are `owner`, `agent`, and `imported`. In the MVP, every channel maps to `agent` or `imported`.
 - **`origin`:** set by the vacuum ([11-vacuum.md](11-vacuum.md)); null for `tell`.
+- **`refers`** (optional): raw inputs on main that the worksheet shows beside this one, for claims to cite. Only `lint` inputs set it.
 
 ## Intake
 

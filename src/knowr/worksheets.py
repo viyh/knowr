@@ -11,12 +11,16 @@ from pathlib import PurePosixPath
 
 from knowr.ask import tokens
 from knowr.index import Snapshot
+from knowr.lines import carry, kept, touched
+from knowr.pages import CLAIM_ID
 from knowr.proposals import ALPHABET
 
 INSTRUCTIONS = "interpret/0.3"
 # Open proposals whose inputs all record deleted files.
 DELETIONS_ONLY = "SELECT proposal FROM raw_input WHERE proposal IS NOT NULL GROUP BY proposal HAVING bool_and(origin_deleted)"
 KEPT = 500
+NAMED = re.compile(rf"\b{CLAIM_ID}\b")
+REFERRED = "Already on main, shown for claims to cite: write no operations for its lines."
 CURRENT_CLAIMS = """
     SELECT v.claim_id, v.page, v.section, v.text, v.strength, v.valid_from, v.valid_until,
            CAST(v.recorded_from AS DATE), coalesce(d.line_from, 0)
@@ -41,6 +45,10 @@ class Worksheet:
     inputs: dict[str, tuple[str, int]]
     document: dict
     submissions: int = 0
+    left_out: int = 0
+    """Claims on pages the inputs name, or citing earlier versions of their files, that the budget left out."""
+    referred: frozenset[str] = frozenset()
+    """The refs of inputs already on main that an input refers to, shown for claims to cite."""
 
 
 class Worksheets:
@@ -103,7 +111,8 @@ def build(snapshot: Snapshot, worksheet_id: str, proposal: str | None = None) ->
     data = snapshot.repo.read_blobs(blob for _, blob in listed.values())
     envelopes = {path: json.loads(data[blob]) for path, (_, blob) in listed.items()}
 
-    inputs, refs, texts, work = [], {}, [], []
+    inputs, refs, texts, queries, work = [], {}, [], [], []
+    versions: dict[str, tuple[str, list[str], list[str]]] = {}
     for number, (path, blob, received_at, channel, tool, source, origin_path, project, deleted, _) in enumerate(rows, start=1):
         ref = f"i{number}"
         lines = _lines(blobs[blob].decode("utf-8", "replace"))
@@ -115,17 +124,46 @@ def build(snapshot: Snapshot, worksheet_id: str, proposal: str | None = None) ->
             "note": envelope.get("note"),
             "text": "".join(f"{line_number}: {line}\n" for line_number, line in enumerate(lines, start=1)),
         }
+        query = lines
         if path in earlier:
             earlier_path, earlier_blob = earlier[path]
-            entry.update(_changes(earlier_path, _lines(blobs[earlier_blob].decode("utf-8", "replace")), lines))
+            old = _lines(blobs[earlier_blob].decode("utf-8", "replace"))
+            entry.update(_changes(earlier_path, old, lines))
+            versions[path] = (earlier_path, old, lines)
+            changed = [lines[number - 1] for start, end in entry["changed"] for number in range(start, end + 1)]
+            gone = [old[number - 1] for number in sorted(touched(old, lines))]
+            query = (changed + gone) or lines
         inputs.append(entry)
         refs[ref] = (path, len(lines))
         texts.append("\n".join(lines))
+        queries.append("\n".join(query))
         wanted = {number for start, end in entry["changed"] for number in range(start, end + 1)} if "changed" in entry else None
         work += [(ref, line_number, line) for line_number, line in enumerate(lines, start=1) if wanted is None or line_number in wanted]
+    referred = set()
+    for path in dict.fromkeys(item for envelope in envelopes.values() for item in envelope.get("refers", [])):
+        if path in {entry["raw"] for entry in inputs}:
+            continue
+        found = con.execute(
+            "SELECT blob, channel, origin_tool, origin_source, origin_path, origin_project, origin_deleted FROM raw_input WHERE path = ? AND status = 'merged'",
+            [path],
+        ).fetchone()
+        if found is None:
+            raise WorksheetError(f"proposal {proposal_id} refers to {path}, which isn't on main")
+        blob, channel, tool, source, origin_path, project, deleted = found
+        lines = _lines(snapshot.repo.read_blobs([blob])[blob].decode("utf-8", "replace"))
+        ref = f"i{len(inputs) + 1}"
+        inputs.append({
+            "ref": ref,
+            "raw": path,
+            "origin": _origin(channel, None, tool, source, origin_path, project, deleted),
+            "note": REFERRED,
+            "text": "".join(f"{line_number}: {line}\n" for line_number, line in enumerate(lines, start=1)),
+        })  # fmt: skip
+        refs[ref] = (path, len(lines))
+        referred.add(ref)
     today = max(row[2] for row in rows)[:10]
 
-    pages, claims, truncated = _context(snapshot, [row[0] for row in rows], "\n".join(texts))
+    pages, claims, truncated, left_out = _context(snapshot, [row[0] for row in rows], "\n".join(texts), "\n".join(queries), versions)
     document = {
         "schema": "knowr.worksheet/0",
         "worksheet": worksheet_id,
@@ -140,7 +178,7 @@ def build(snapshot: Snapshot, worksheet_id: str, proposal: str | None = None) ->
     parts = _parts(work, snapshot.config["tell"]["worksheet_budget"])
     if parts:
         document["parts"] = parts
-    return Worksheet(worksheet_id, snapshot.space, proposal_id, base, head, refs, document)
+    return Worksheet(worksheet_id, snapshot.space, proposal_id, base, head, refs, document, left_out=left_out, referred=frozenset(referred))
 
 
 def _parts(work: list[tuple[str, int, str]], budget: int) -> list[list[dict]]:
@@ -244,9 +282,14 @@ def _changes(earlier: str, old: list[str], new: list[str]) -> dict:
     return {"earlier": earlier, "changed": ranges, "removed": "".join(removed)}
 
 
-def _context(snapshot: Snapshot, raw_paths: list[str], text: str) -> tuple[list[dict], list[dict], bool]:
-    """Pages and claims in the spec's order, up to the worksheet budget: pages the input names,
-    claims that cite earlier versions of the same files, then claims, pages, and headings ranked by BM25."""
+def _context(
+    snapshot: Snapshot, raw_paths: list[str], text: str, query: str, versions: dict[str, tuple[str, list[str], list[str]]]
+) -> tuple[list[dict], list[dict], bool, int]:
+    """Pages and claims in the spec's order, up to the worksheet budget: claims the input names by ID, pages it names, claims that cite
+    earlier versions of the same files (those whose cited lines the input changes or removes first, then those
+    whose lines were already gone, then the rest, each ranked by BM25), then claims, pages, and headings ranked by
+    BM25. The query is the changed and removed lines of a new version of a file, and the whole of any other input.
+    Also returns how many claims of the first two kinds the budget left out."""
     con = snapshot.con
     current = {row[0]: row for row in con.execute(CURRENT_CLAIMS + " ORDER BY v.page, 9, v.claim_id").fetchall()}
     page_rows = {row[0]: row for row in con.execute("SELECT path, kind, title FROM page ORDER BY path").fetchall()}
@@ -254,31 +297,13 @@ def _context(snapshot: Snapshot, raw_paths: list[str], text: str) -> tuple[list[
     for page, path in con.execute("SELECT page, path FROM section WHERE len(path) > 0 ORDER BY page, ordinal").fetchall():
         sections.setdefault(page, []).append(" > ".join(path))
 
-    candidates: list[tuple[str, str]] = []
-    for path in page_rows:
-        if path in text:
-            candidates.append(("page", path))
-            candidates += [("claim", claim_id) for claim_id, row in current.items() if row[1] == path]
-
-    previous = dict(con.execute("SELECT path, origin_previous FROM raw_input WHERE origin_previous IS NOT NULL").fetchall())
-    earlier: list[str] = []
-    for path in raw_paths:
-        seen = {path}
-        while (path := previous.get(path)) and path not in seen:
-            seen.add(path)
-            earlier.append(path)
-    if earlier:
-        rows = con.execute("SELECT DISTINCT claim_id FROM claim_source WHERE list_contains(?, raw_path)", [earlier]).fetchall()
-        cited = {row[0] for row in rows}
-        candidates += [("claim", claim_id) for claim_id in current if claim_id in cited]
-
     ranked = con.execute(
         """
         SELECT kind, page, claim_id, score FROM (
             SELECT *, fts_main_doc.match_bm25(id, ?) AS score FROM doc WHERE kind IN ('claim', 'title', 'heading', 'keywords')
         ) WHERE score IS NOT NULL
         """,
-        [text],
+        [query],
     ).fetchall()
     claim_scores: dict[str, float] = {}
     page_scores: dict[str, float] = {}
@@ -287,12 +312,38 @@ def _context(snapshot: Snapshot, raw_paths: list[str], text: str) -> tuple[list[
             claim_scores[claim_id] = max(claim_scores.get(claim_id, 0.0), score)
         else:
             page_scores[page] = max(page_scores.get(page, 0.0), score)
-    ranked_claims = sorted(claim_scores, key=lambda key: (-claim_scores[key], key))
-    candidates += [("claim", claim_id) for claim_id in ranked_claims if claim_id in current]
+
+    candidates: list[tuple[str, str]] = [("claim", claim_id) for claim_id in dict.fromkeys(NAMED.findall(text)) if claim_id in current]
+    for path in page_rows:
+        if path in text:
+            candidates.append(("page", path))
+            candidates += [("claim", claim_id) for claim_id, row in current.items() if row[1] == path]
+
+    previous = dict(con.execute("SELECT path, origin_previous FROM raw_input WHERE origin_previous IS NOT NULL").fetchall())
+    lineage: dict[str, str] = {}
+    for path in raw_paths:
+        seen, walk = {path}, path
+        while (walk := previous.get(walk)) and walk not in seen:
+            seen.add(walk)
+            lineage.setdefault(walk, path)
+    if lineage:
+        cited: dict[str, list[tuple[str, int | None, int | None]]] = {}
+        for claim_id, raw_path, line_from, line_to in con.execute(
+            "SELECT claim_id, raw_path, line_from, line_to FROM claim_source WHERE list_contains(?, raw_path)", [list(lineage)]
+        ).fetchall():
+            if claim_id in current:
+                cited.setdefault(claim_id, []).append((raw_path, line_from, line_to))
+        tiers = _tiers(snapshot, cited, lineage, versions)
+        order = {claim_id: number for number, claim_id in enumerate(current)}
+        candidates += [("claim", claim_id) for claim_id in sorted(cited, key=lambda key: (tiers[key], -claim_scores.get(key, 0.0), order[key]))]
+    wanted = {key for kind, key in candidates if kind == "claim"}
+
+    candidates += [("claim", claim_id) for claim_id in sorted(claim_scores, key=lambda key: (-claim_scores[key], key)) if claim_id in current]
     candidates += [("page", path) for path in sorted(page_scores, key=lambda key: (-page_scores[key], key)) if path in page_rows]
 
     budget = snapshot.config["tell"]["worksheet_budget"]
     used = 0
+    truncated = False
     pages: dict[str, dict] = {}
     claims: dict[str, dict] = {}
     for kind, key in candidates:
@@ -323,11 +374,47 @@ def _context(snapshot: Snapshot, raw_paths: list[str], text: str) -> tuple[list[
             )
         cost = sum(tokens(json.dumps(entry, ensure_ascii=False)) for _, _, entry in adding)
         if used + cost > budget:
-            return list(pages.values()), list(claims.values()), True
+            truncated = True
+            break
         used += cost
         for added_kind, added_key, entry in adding:
             (claims if added_kind == "claim" else pages)[added_key] = entry
-    return list(pages.values()), list(claims.values()), False
+    return list(pages.values()), list(claims.values()), truncated, len(wanted - set(claims))
+
+
+def _tiers(
+    snapshot: Snapshot, cited: dict[str, list[tuple[str, int | None, int | None]]], lineage: dict[str, str], versions: dict[str, tuple[str, list[str], list[str]]]
+) -> dict[str, int]:
+    """For each claim citing an earlier version of an input's file: 0 when the input changes or removes a line it
+    cites, 1 when a line it cites was already gone from the version before the input, else 2. Cited lines are
+    followed from the version a claim cites to the version before the input."""
+    paths = sorted({raw_path for sources in cited.values() for raw_path, _, _ in sources})
+    stored = dict(snapshot.con.execute("SELECT path, blob FROM raw_input WHERE list_contains(?, path)", [paths]).fetchall())
+    data = snapshot.repo.read_blobs(stored.values())
+    texts = {path: _lines(data[blob].decode("utf-8", "replace")) for path, blob in stored.items()}
+    hit = {path: touched(old, new) for path, (_, old, new) in versions.items()}
+    blocks: dict[tuple[str, str], list] = {}
+    found: dict[str, int] = {}
+    for claim_id, sources in cited.items():
+        tier = 2
+        for raw_path, start, end in sources:
+            following = lineage[raw_path]
+            if following not in versions or raw_path not in texts:
+                continue
+            earlier, old, _ = versions[following]
+            start, end = (start, end) if start is not None else (1, len(texts[raw_path]))
+            if raw_path == earlier:
+                where = (start, end)
+            else:
+                if (raw_path, earlier) not in blocks:
+                    blocks[(raw_path, earlier)] = kept(texts[raw_path], old)
+                where = carry(start, end, blocks[(raw_path, earlier)])
+            if where is None:
+                tier = min(tier, 1)
+            elif any(number in hit[following] for number in range(where[0], where[1] + 1)):
+                tier = 0
+        found[claim_id] = tier
+    return found
 
 
 def envelope_path(path: str) -> str:

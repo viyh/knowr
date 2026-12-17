@@ -377,6 +377,13 @@ async def lint_space(request: Request) -> JSONResponse:
     return JSONResponse({"space": space.name, "findings": [{"code": item.code, "path": item.path, "line": item.line, "message": item.message} for item in found]})
 
 
+async def lint_worksheets(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    space = service.space(request.path_params["space"], caller)
+    receipts = await run_in_threadpool(lint.open_worksheets, space, service.index(space))
+    return JSONResponse({"space": space.name, "proposals": receipts})
+
+
 async def list_proposals(request: Request) -> JSONResponse:
     service, caller = _context(request)
     space = service.space(request.path_params["space"], caller)
@@ -676,6 +683,7 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
             Route("/v0/admin/timezone", timezone),
             Route("/v0/admin/s/{space}/rebuild", rebuild, methods=["POST"]),
             Route("/v0/admin/s/{space}/lint", lint_space),
+            Route("/v0/admin/s/{space}/lint/worksheets", lint_worksheets, methods=["POST"]),
             Route("/v0/admin/s/{space}/proposals", list_proposals),
             Route("/v0/admin/s/{space}/proposals/{proposal}", show_proposal),
             Route("/v0/admin/s/{space}/proposals/{proposal}/{action}", decide_proposal, methods=["POST"]),

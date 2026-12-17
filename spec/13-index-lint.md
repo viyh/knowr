@@ -12,13 +12,20 @@ All checks are deterministic. Each finding has a code, a page or claim, and a me
 | `source-missing` | A cited raw file isn't on main |
 | `source-range` | A cited line range is outside the file |
 | `grounding` | A claim (often after a direct edit) has checkable tokens missing from its sources |
+| `source-changed` | A claim none of whose cited lines are still in the newest version of its file, for files the vacuum sent as versions. Claims that also cite an input with no versions, or a file whose newest version records its deletion, aren't checked. |
 | `stale` | No new source for longer than `stale_after` (the page's, else the policy's) since the claim was recorded. A newer version of a cited file on main that keeps the cited lines unchanged counts as a new source. |
 | `duplicate` | Identical normalized claim text on different pages |
 | `broken-link` | A relative Markdown link to a missing file |
 | `origin-deleted` | A source file the vacuum sent is gone |
 | `pending-old` | A pending or held proposal whose oldest input arrived more than 14 days ago |
 
-Later, `knowr lint --worksheet` will turn the findings that need judgment (`stale`, `duplicate`, `grounding`) into a worksheet that an agent can work through with `digest`.
+`knowr lint --worksheet` turns the findings that need judgment (`source-changed`, `origin-deleted`, `stale`, `duplicate`, and `grounding`) into pending proposals on the `lint` channel, which a digest resolves like any other, under the same policy and review:
+
+- One proposal for each file the flagged claims cite, at most 25 claims each, and one for claims with no versioned file. Claims an open lint proposal already lists are left out.
+- The input lists each claim with its text and finding. Its envelope's `refers` names the newest version of the file, unless the vacuum reported it deleted, and the worksheet shows that version as another input (`i2`), already on main, for claims to cite. Nothing is copied.
+- The agent gives a claim new sources in `i2` where it still says the same, or replaces it with what `i2` says now. A claim `i2` no longer says is retracted only if it was wrong; one that was true and has ended (an earlier setup, a past event) is superseded with the same text and a `valid_until`, which lint skips from then on. A claim left as it was is flagged again by the next lint.
+- The input's first lines are knowr's task for the agent. Skipping them as instructions doesn't raise the `instruction` hold.
+- The input's trust is `channels.lint` (`agent` by default); a proposal citing `i2` also takes `i2`'s trust, the lower of the two.
 
 ## Index (DuckDB, rebuildable)
 

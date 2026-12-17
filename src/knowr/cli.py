@@ -126,6 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     lint = commands.add_parser("lint", help="check a space for stale claims, missing sources, duplicates, broken links, and old proposals")
     lint.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    lint.add_argument("--worksheet", action="store_true", help="open a proposal for the findings that need judgment, for a digest to resolve")
 
     schema = commands.add_parser("schema", help="print one of knowr's JSON Schemas")
     schema.add_argument("name", choices=SCHEMAS, help="a JSON Schema, or instructions for the interpretation guide")
@@ -878,6 +879,15 @@ def cmd_recheck(args: argparse.Namespace) -> int:
 
 
 def cmd_lint(args: argparse.Namespace) -> int:
+    if args.worksheet:
+        receipts = Client().post("admin", "s", args.space, "lint", "worksheets")["proposals"]
+        for receipt in receipts:
+            print(f"{receipt['proposal']}: {receipt['input']} ({receipt['status']})")
+        if receipts:
+            print(f"Opened {len(receipts)} proposal{'' if len(receipts) == 1 else 's'}. A digest resolves them: knowr digest --model NAME --all, or the digest watcher.")
+        else:
+            print("Nothing needs judgment, or open lint proposals already list it.")
+        return 0
     found = Client().get("admin", "s", args.space, "lint")["findings"]
     for item in found:
         where = f"{item['path']}:{item['line']}" if item["line"] else item["path"]

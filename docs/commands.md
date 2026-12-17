@@ -22,7 +22,8 @@ Run these with the host script `./scripts/knowr`, or inside the container with `
 | `knowr show PROPOSAL` | Show one proposal, open or merged, as review does | M4 |
 | `knowr revert PROPOSAL --reason TEXT` | Undo a merged proposal in a new commit; `--redo` digests its input again | M4 |
 | `knowr recheck [--dry-run]` | Decide held proposals again after the policy changes, merging what now passes | M4 |
-| `knowr lint` | Check for stale claims, missing or ungrounded sources, duplicates, broken links, and old proposals | M3 |
+| `knowr lint` | Check for stale claims, claims whose source has moved on, missing or ungrounded sources, duplicates, broken links, and old proposals | M3 |
+| `knowr lint --worksheet` | Open proposals for the findings that need judgment, for a digest to resolve | M3 |
 
 Commands that work on a space take `--space S`; the default is `me`. The full list is in [spec/12-interfaces.md](../spec/12-interfaces.md).
 

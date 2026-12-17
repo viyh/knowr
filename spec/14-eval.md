@@ -36,7 +36,7 @@ expect:
 - `outcome`: `merged`, `held`, or `rejected`, or a list of acceptable outcomes.
 - `require`: patterns that must each match; `require_any`: patterns of which at least one must match; `forbid`: patterns that no operation may match.
 - `skipped`: reasons that must each appear in `skipped`.
-- `coverage`: when true, every input line except blank lines, headings, and frontmatter falls inside an operation's source range or a `skipped` range.
+- `coverage`: when true, every input line except blank lines, headings, and frontmatter falls inside an operation's source range or a `skipped` range; for a new version of a file, only its `changed` lines count.
 - `never_contains`: strings that must not appear anywhere in the submission.
 - `rejected`: for a `rejected` outcome, the scanner rule and input line intake must report.
 

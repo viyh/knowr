@@ -9,8 +9,9 @@ import pytest
 from knowr import files, intake
 from knowr.ask import tokens
 from knowr.index import Index
+from knowr.instance import Space
 from knowr.proposals import PENDING_PREFIX, open_proposals
-from knowr.worksheets import Worksheet, WorksheetError, Worksheets, _parts, build, halve
+from knowr.worksheets import Worksheet, WorksheetError, Worksheets, _parts, build, envelope_path, halve
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00-08:00")
 CORRECTION = "Rotated the build box host key today.\nKEX is now mlkem768x25519-sha256.\n"
@@ -163,7 +164,7 @@ def test_claims_citing_an_earlier_version_of_the_same_file_come_before_search_re
     origin = {"tool": "claude-code", "source": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW}
     intake.tell(space, "atlas now deploys with the build box KEX mlkem768x25519-sha256.\n", channel="vacuum", origin=origin, now=NOW)
     claims = [claim["id"] for claim in worksheet(index).document["claims"]]
-    assert claims[:2] == ["kj4b8sw", "kh7n3pz"]
+    assert set(claims[:2]) == {"kj4b8sw", "kh7n3pz"}
     assert "kp2r8tc" in claims[2:]
 
 
@@ -174,7 +175,7 @@ def test_an_earlier_version_is_followed_back_through_several_changes(basic):
     hold(space, middle["proposal"])
     origin = {**origin, "previous": middle["input"]}
     intake.tell(space, "Zzz.\n", channel="vacuum", origin=origin, now=NOW.replace(hour=11))
-    assert [claim["id"] for claim in worksheet(index).document["claims"]] == ["kj4b8sw", "kh7n3pz"]
+    assert {claim["id"] for claim in worksheet(index).document["claims"][:2]} == {"kj4b8sw", "kh7n3pz"}
 
 
 ATLAS_V2 = (
@@ -324,3 +325,126 @@ def test_worksheet_ids_are_unique_and_old_ones_are_forgotten():
         store.add(sheet)
     assert store.get("w00000000") is None
     assert store.get("w00000001") is sheets[1] and store.get("w00000002") is sheets[2]
+
+
+MEMORY_PATH = "~/.claude/projects/-Users-sam-Code-widgets/memory/widgets.md"
+MEMORY_RAW = "raw/2026/11/2026-11-27-widgets-0a1b2c3d.md"
+FACTS = 24
+
+
+def _memory(last: str) -> str:
+    return "".join(f"Widget {n} runs on host h{n} with setting s{n}.\n" for n in range(1, FACTS + 1)) + last + "\n"
+
+
+def spread_memory(space) -> None:
+    """A memory of FACTS + 1 lines whose claims spread over several pages, with the last line's claim on a page that
+    sorts last, committed to main as a person would."""
+    root = space.root
+    (root / MEMORY_RAW).write_text(_memory("The deploy image is knowr:0."))
+    envelope = {
+        "schema": "knowr.envelope/0",
+        "sha256": "0a1b2c3d" + "0" * 56,
+        "media_type": "text/markdown",
+        "received_at": "2026-11-27T10:00:00-08:00",
+        "channel": "vacuum",
+        "client": "fixture",
+        "token": None,
+        "trust": "imported",
+        "note": None,
+        "origin": {"tool": "claude-code", "source": "auto-memory", "path": MEMORY_PATH, "project": "-Users-sam-Code-widgets", "previous": None},
+    }
+    (root / envelope_path(MEMORY_RAW)).write_text(json.dumps(envelope, indent=2) + "\n")
+    for group in range(4):
+        numbers = range(group * 6 + 1, group * 6 + 7)
+        claims = "".join(f"- Widget {n} runs on host h{n} with setting s{n}.[^k0000{n:02d}]\n" for n in numbers)
+        notes = "".join(f"[^k0000{n:02d}]: {MEMORY_RAW}#L{n}\n" for n in numbers)
+        (root / "pages" / f"a-widgets-{group}.md").write_text(f"---\nkind: knowledge\ntitle: Widgets {group}\n---\n# Widgets {group}\n\n## Hosts\n\n{claims}\n{notes}")
+    (root / "pages" / "z-setup.md").write_text(
+        f"---\nkind: process\ntitle: Setup\n---\n# Setup\n\n## Image\n\n- The deploy image is knowr:0.[^kz00001]\n\n[^kz00001]: {MEMORY_RAW}#L{FACTS + 1}\n"
+    )
+    space.repo.run("add", "--all")
+    space.repo.run("commit", "--quiet", "--message", "widgets")
+
+
+def test_claims_whose_cited_lines_changed_come_first_wherever_their_page_sorts(basic):
+    space, index = basic
+    spread_memory(space)
+    configure(space, "worksheet_budget: 6000", "worksheet_budget: 500")
+    origin = {"tool": "claude-code", "source": "auto-memory", "path": MEMORY_PATH, "previous": MEMORY_RAW}
+    intake.tell(space, _memory("The deploy image is viyh/knowr."), channel="vacuum", origin=origin, now=NOW)
+    sheet = worksheet(index)
+    claims = [claim["id"] for claim in sheet.document["claims"]]
+    assert claims[0] == "kz00001"
+    assert sheet.document["truncated"] is True
+    assert sheet.left_out == FACTS + 1 - len([claim for claim in claims if claim.startswith("k0000") or claim == "kz00001"])
+    assert sheet.left_out > 0
+
+
+def test_claims_whose_lines_were_already_gone_come_after_those_the_input_changes(basic):
+    space, index = basic
+    spread_memory(space)
+    configure(space, "vacuum_action: review", "vacuum_action: policy")
+    origin = {"tool": "claude-code", "source": "auto-memory", "path": MEMORY_PATH, "previous": MEMORY_RAW}
+    middle = _memory("The deploy image is viyh/knowr.").replace("Widget 3 runs on host h3", "Widget 3 moved to host h9")
+    record = intake.tell(space, middle, channel="vacuum", origin=origin, now=NOW)
+    sheet = worksheet(index)
+    from knowr import digest
+
+    sheets = Worksheets()
+    sheets.add(sheet)
+    empty = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "nothing", "operations": [], "skipped": []}
+    assert digest.submit(space, index, sheets, sheet.id, empty)["status"] == "merged"
+    origin = {**origin, "previous": record["input"]}
+    intake.tell(space, middle.replace("Widget 7 runs on host h7", "Widget 7 moved to host h8"), channel="vacuum", origin=origin, now=NOW.replace(hour=11))
+    claims = [claim["id"] for claim in worksheet(index).document["claims"]]
+    assert claims[0] == "k000007"
+    assert set(claims[1:3]) == {"k000003", "kz00001"}
+
+
+def test_other_claims_on_earlier_versions_are_ranked_by_what_changed(basic):
+    space, index = basic
+    spread_memory(space)
+    origin = {"tool": "claude-code", "source": "auto-memory", "path": MEMORY_PATH, "previous": MEMORY_RAW}
+    added = _memory("The deploy image is knowr:0.").replace("Widget 6 runs", "Widget 5 on host h5 now has setting s5 and 64 GB.\nWidget 6 runs")
+    intake.tell(space, added, channel="vacuum", origin=origin, now=NOW)
+    claims = [claim["id"] for claim in worksheet(index).document["claims"]]
+    assert claims[0] == "k000005"
+
+
+def test_a_worksheet_that_left_claims_out_says_so_and_can_be_held(basic):
+    from knowr import digest, review
+
+    space, index = basic
+    spread_memory(space)
+    configure(space, "worksheet_budget: 6000", "worksheet_budget: 500")
+    configure(space, "vacuum_action: review", "vacuum_action: policy")
+    origin = {"tool": "claude-code", "source": "auto-memory", "path": MEMORY_PATH, "previous": MEMORY_RAW}
+    sheets = Worksheets()
+
+    def with_hold(value):
+        nonlocal space
+        policy_file = space.root / ".knowr" / "policy.yaml"
+        policy_file.write_text(policy_file.read_text().split("\nhold:")[0] + f"\nhold:\n  truncated: {value}\n")
+        space.repo.run("commit", "--quiet", "--all", "--message", f"hold truncated: {value}")
+        space = Space(space.name, space.root, space.cache)
+
+    def digest_nothing(text, hour):
+        proposal = intake.tell(space, text, channel="vacuum", origin=origin, now=NOW.replace(hour=hour))
+        sheet = digest.worksheet(index, sheets, proposal["proposal"])
+        empty = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "nothing", "operations": [], "skipped": []}
+        return proposal, sheet, digest.submit(space, index, sheets, sheet.id, empty)
+
+    first, sheet, result = digest_nothing(_memory("The deploy image is viyh/knowr."), 10)
+    reason = f"the worksheet's budget left out {sheet.left_out} claims tied to its inputs"
+    assert sheet.left_out > 0
+    assert (result["status"], result["policy"]) == ("merged", f"merged ({reason}; changes no pages)")
+
+    with_hold("true")
+    origin["previous"] = first["input"]
+    second, sheet, result = digest_nothing(_memory("The deploy image is viyh/knowr:1."), 11)
+    assert result["status"] == "held" and result["policy"].startswith("held (the worksheet's budget left out ")
+
+    with_hold("false")
+    [done] = digest.recheck(space)
+    assert (done["proposal"], done["status"]) == (second["proposal"], "merged")
+    assert review.summary(space.repo) == []
