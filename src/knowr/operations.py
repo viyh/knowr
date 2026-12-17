@@ -175,12 +175,15 @@ def validate(
     return problems
 
 
+SUMMARY_LEFT_OUT = "The agent's summary failed its checks and was left out."
+
+
 def keep_passing(
     worksheet: Worksheet, submission: dict, problems: list[Problem], base: Base, config: dict, scan: Callable[[str], list[SecretFinding]]
 ) -> tuple[dict, list[tuple[dict, list[Problem]]], int] | None:
-    """The submission without the operations that have problems and with the skip notes that have problems cleared,
-    what was dropped with its problems, and how many notes were cleared; None when another problem isn't an
-    operation's or nothing would be left. Dropping one operation can break another that needs it, such as a claim on
+    """The submission without the operations that have problems, with the skip notes that have problems cleared and a
+    summary that has problems replaced, what was dropped with its problems, and how many notes were cleared; None when
+    another problem isn't an operation's or nothing would be left. Dropping one operation can break another that needs it, such as a claim on
     a page a dropped operation creates, so the rest is checked again until it passes. A new page that nothing left
     adds to is dropped with the claims it was for."""
     kept = list(submission["operations"])
@@ -193,6 +196,9 @@ def keep_passing(
             skipped = [{**entry, "note": None} if number in notes else entry for number, entry in enumerate(skipped)]
             cleared += len(notes)
             problems = [problem for problem in problems if not (problem.index is None and re.fullmatch(r"skipped\[\d+\]\.note", problem.field))]
+        if any(problem.index is None and problem.field == "summary" for problem in problems):
+            submission = {**submission, "summary": SUMMARY_LEFT_OUT}
+            problems = [problem for problem in problems if not (problem.index is None and problem.field == "summary")]
         if any(problem.index is None or not 0 <= problem.index < len(kept) for problem in problems):
             return None
         failing: dict[int, list[Problem]] = {}

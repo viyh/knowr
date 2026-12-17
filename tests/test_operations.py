@@ -6,7 +6,7 @@ import pytest
 
 from knowr import intake, secrets
 from knowr.index import Index
-from knowr.operations import Base, OperationError, Problem, apply_operations, checkable_tokens, input_lines, keep_passing, normalize, tidy, validate
+from knowr.operations import SUMMARY_LEFT_OUT, Base, OperationError, Problem, apply_operations, checkable_tokens, input_lines, keep_passing, normalize, tidy, validate
 from knowr.secrets import SecretFinding
 from knowr.worksheets import build
 
@@ -329,7 +329,8 @@ def test_keeping_what_passes_leaves_out_failing_operations_and_pages_only_they_n
     alone = submission(bad)
     assert keep_passing(sheet, alone, check(setup, alone), base, space.config, lambda text: []) is None
     whole = submission(good, bad, summary="x" * 130)
-    assert keep_passing(sheet, whole, check(setup, whole), base, space.config, lambda text: []) is None
+    kept, dropped, _ = keep_passing(sheet, whole, check(setup, whole), base, space.config, lambda text: [])
+    assert (kept["summary"], kept["operations"], [operation for operation, _ in dropped]) == (SUMMARY_LEFT_OUT, [good], [bad])
 
 
 def test_keeping_what_passes_clears_skip_notes_with_problems(setup):
@@ -341,7 +342,8 @@ def test_keeping_what_passes_clears_skip_notes_with_problems(setup):
     kept, dropped, cleared = keep_passing(sheet, payload, problems, base, space.config, lambda text: [])
     assert (kept["operations"], kept["skipped"], dropped, cleared) == ([good], [skip(2, 2, "secret"), skip()], [], 1)
     with_summary = submission(good, skipped=payload["skipped"], summary="KEX is mlkem768x25519-sha256")
-    assert keep_passing(sheet, with_summary, check(setup, with_summary), base, space.config, lambda text: []) is None
+    kept, dropped, cleared = keep_passing(sheet, with_summary, check(setup, with_summary), base, space.config, lambda text: [])
+    assert (kept["summary"], kept["operations"], dropped, cleared) == (SUMMARY_LEFT_OUT, [good], [], 1)
 
 
 def test_a_schema_failure_still_reports_too_many_operations(setup):
