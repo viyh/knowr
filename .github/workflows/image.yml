@@ -1,24 +1,28 @@
 # Builds the image on a native runner for each platform, tests it, and
-# publishes both platforms as one image, viyh/knowr:latest. Run it by hand
-# from the Actions tab. Needs the repository secret DOCKERHUB_TOKEN, a Docker
-# Hub access token that can read and write.
+# publishes both platforms as one image: main as viyh/knowr:latest, develop
+# as viyh/knowr:develop. Runs on each push to either branch, or by hand from
+# the Actions tab. Needs the repository secret DOCKERHUB_TOKEN, a Docker Hub
+# access token that can read and write.
 name: image
 
 on:
+  push:
+    branches: [main, develop]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency: image
+concurrency: image-${{ github.ref_name }}
 
 env:
   IMAGE: viyh/knowr
   DOCKERHUB_USERNAME: viyh
+  TAG: ${{ github.ref_name == 'main' && 'latest' || 'develop' }}
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
     strategy:
       matrix:
         include:
@@ -100,8 +104,8 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Joins the platform images into one multi-platform image under the tag.
-      - name: Tag latest
+      - name: Tag
         working-directory: ${{ runner.temp }}/digests
         run: |
-          docker buildx imagetools create -t "$IMAGE:latest" $(printf "$IMAGE@sha256:%s " *)
-          docker buildx imagetools inspect "$IMAGE:latest"
+          docker buildx imagetools create -t "$IMAGE:$TAG" $(printf "$IMAGE@sha256:%s " *)
+          docker buildx imagetools inspect "$IMAGE:$TAG"
