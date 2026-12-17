@@ -12,7 +12,7 @@ from pathlib import PurePosixPath
 STRICTNESS = {"auto": 0, "auto-if-additive": 1, "review": 2}
 ADDITIVE = ("create_page", "add_claim", "add_source")
 RANK = {"imported": 0, "agent": 1, "reviewed": 2, "owner": 2}
-HOLDS = {"conflict": True, "stronger_claim": True, "late_fact": True, "instruction": True, "secret": False, "left_out": False, "truncated": False}
+HOLDS = {"conflict": True, "stronger_claim": False, "retraction": False, "late_fact": True, "instruction": True, "secret": False, "left_out": False, "truncated": False}
 OWN_INSTRUCTIONS = ("user-instructions", "user-rules", "auto-memory")
 UNDATED_SINCE = "source"
 CONFLICT = "flags a conflict for a person to decide"
@@ -57,7 +57,8 @@ def decide(
 ) -> Decision:
     """The decision for a submission. pages maps each page it changes to the page's kind; a skipped entry marked own
     is from one of the user's own files (see own); files maps each input's ref to the file it's a version of. A claim
-    replaced from a newer version of a file it came from isn't held as stronger: the file's author updated it."""
+    replaced from a newer version of a file it came from isn't counted as stronger: the file's author updated it.
+    Each retraction from input weaker than reviewed is counted, so it's held or noted."""
     found: list[tuple[str | None, str]] = []
     if any(operation["op"] == "flag_conflict" for operation in operations):
         found.append(("conflict", CONFLICT))
@@ -68,13 +69,14 @@ def decide(
         info = claims.get(claim_id)
         if info is None:
             continue
-        verb = "supersedes" if operation["op"] == "supersede_claim" else "retracts"
-        same_file = operation["op"] == "supersede_claim" and any(
-            (files or {}).get(source["input"]) in info.files for source in operation.get("sources") or []
-        )
+        if operation["op"] == "retract_claim":
+            if RANK.get(trust, 0) < RANK["reviewed"]:
+                found.append(("retraction", f"retracts {claim_id} ({info.strength}) with {trust} input"))
+            continue
+        same_file = any((files or {}).get(source["input"]) in info.files for source in operation.get("sources") or [])
         if RANK.get(info.strength, 0) > RANK.get(trust, 0) and not same_file:
-            found.append(("stronger_claim", f"{verb} {claim_id} ({info.strength}) with {trust} input"))
-        if operation["op"] == "supersede_claim" and operation.get("valid_from"):
+            found.append(("stronger_claim", f"supersedes {claim_id} ({info.strength}) with {trust} input"))
+        if operation.get("valid_from"):
             since, held = _since(policy, info)
             if operation["valid_from"] < since:
                 found.append(("late_fact", f"{LATE} {claim_id} {held} {since}, the new claim from {operation['valid_from']}"))

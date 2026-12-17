@@ -278,10 +278,9 @@ def test_policy_holds_some_changes_whatever_the_rules_say():
     pages = {"pages/now.md": "status"}
     assert policy_reasons([{"op": "flag_conflict"}], pages) == (False, ("flags a conflict for a person to decide",))
     retract = [{"op": "retract_claim", "claim": "kreview"}]
-    assert policy_reasons(retract, pages) == (False, ("retracts kreview (reviewed) with agent input",))
-    assert policy_reasons(retract, pages, trust="reviewed")[0] is True
+    assert policy_reasons(retract, pages) == (True, ("retracts kreview (reviewed) with agent input", "pages/now.md (status) is auto"))
     weaker = [{"op": "supersede_claim", "claim": "kagent1", "valid_from": "2026-11-02"}]
-    assert policy_reasons(weaker, pages, trust="imported") == (False, ("supersedes kagent1 (agent) with imported input",))
+    assert policy_reasons(weaker, pages, trust="imported") == (True, ("supersedes kagent1 (agent) with imported input", "pages/now.md (status) is auto"))
     late = [{"op": "supersede_claim", "claim": "kagent1", "valid_from": "2026-10-01"}]
     assert policy_reasons(late, pages) == (False, ("an older fact arriving late: kagent1 holds from 2026-11-01, the new claim from 2026-10-01",))
     assert policy_reasons([], pages, skipped=[{"reason": "instruction"}]) == (False, ("skipped lines that read as instructions to an agent",))
@@ -289,7 +288,7 @@ def test_policy_holds_some_changes_whatever_the_rules_say():
     assert policy_reasons([], pages, vacuum=True) == (False, ("the config holds vacuum input for review (tell.vacuum_action)",))
 
 
-def test_a_newer_version_of_the_same_file_may_replace_a_reviewed_claim_but_not_retract_it():
+def test_held_replacements_and_retractions():
     claims = {"kmemory": ClaimInfo("reviewed", None, "2026-11-01", None, frozenset({"~/memory/atlas.md"}))}
     files = {"i1": "~/memory/atlas.md", "i2": "~/memory/other.md"}
     pages = {"pages/now.md": "status"}
@@ -298,13 +297,15 @@ def test_a_newer_version_of_the_same_file_may_replace_a_reviewed_claim_but_not_r
         extra = {"text": "atlas deploys before 15:00.", "valid_from": None} if op == "supersede_claim" else {}
         return [{"op": op, "claim": "kmemory", "sources": [{"input": ref, "from": 1, "to": 1}], "reason": "Changed.", **extra}]
 
-    def reasons(operations):
-        decision = decide(POLICY, operations, pages, claims, "imported", False, "review", [], files)
+    def reasons(operations, trust="imported"):
+        held = {**POLICY, "hold": {"stronger_claim": True, "retraction": True}}
+        decision = decide(held, operations, pages, claims, trust, False, "review", [], files)
         return decision.merge, decision.reasons
 
     assert reasons(operation("supersede_claim", "i1")) == (True, ("pages/now.md (status) is auto",))
     assert reasons(operation("supersede_claim", "i2")) == (False, ("supersedes kmemory (reviewed) with imported input",))
     assert reasons(operation("retract_claim", "i1")) == (False, ("retracts kmemory (reviewed) with imported input",))
+    assert reasons(operation("retract_claim", "i1"), trust="reviewed") == (True, ("pages/now.md (status) is auto",))
 
 
 def test_the_hold_section_switches_each_hold_on_or_off():
@@ -314,7 +315,7 @@ def test_the_hold_section_switches_each_hold_on_or_off():
     assert (conflict.merge, conflict.reasons) == (True, ("flags a conflict for a person to decide", "pages/now.md (status) is auto"))
     secret = decide(switched, [], pages, CLAIMS, "agent", False, "review", [{"reason": "secret"}])
     assert (secret.merge, secret.reasons) == (False, ("redacts a secret",))
-    assert holds({}) == {"conflict": True, "stronger_claim": True, "late_fact": True, "instruction": True, "secret": False, "left_out": False, "truncated": False}
+    assert holds({}) == {"conflict": True, "stronger_claim": False, "retraction": False, "late_fact": True, "instruction": True, "secret": False, "left_out": False, "truncated": False}
 
 
 def test_late_fact_dates_a_claim_with_no_date_by_its_newest_source():

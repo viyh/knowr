@@ -363,7 +363,7 @@ def problems_text(problems: list[Problem]) -> str:
     return "\n".join(f"operation {p.index}, {p.field}: {p.message}" if p.index is not None else f"{p.field}: {p.message}" for p in problems)
 
 
-CARRIED = (("supersedes ", "stronger_claim"), ("retracts ", "stronger_claim"), (policy.LATE, "late_fact"))
+CARRIED = (("supersedes ", "stronger_claim"), ("retracts ", "retraction"), (policy.LATE, "late_fact"))
 LEFT_OUT = ("left out ", "cleared ")
 TRUNCATED = "the worksheet's budget left out "
 

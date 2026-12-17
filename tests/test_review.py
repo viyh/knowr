@@ -406,7 +406,7 @@ def intake_paths(space, proposal):
     return proposals.added_inputs(space.repo, space.repo.resolve(proposals.PENDING_PREFIX + proposal))
 
 
-REVIEW_ALL = "version: 0\ndefaults:\n  action: review\nhold:\n  instruction: false\n"
+REVIEW_ALL = "version: 0\ndefaults:\n  action: review\nhold:\n  instruction: false\n  retraction: true\n"
 
 
 def submitted(space, index, proposal, summary, operations, skipped=()):
@@ -441,7 +441,7 @@ def test_recheck_decides_held_proposals_again_under_the_current_policy(fixture_s
     heads = {item["proposal"]: item["head"] for item in review.summary(space.repo)}
     assert {item["proposal"]: item["policy"] for item in review.summary(space.repo)}[steered] == "held (skipped lines that read as instructions to an agent; policy reviews pages/hosts.md (knowledge))"
 
-    space = with_policy(space, DEFAULT_POLICY)
+    space = with_policy(space, DEFAULT_POLICY.replace("retraction: false", "retraction: true"))
     planned = {item["proposal"]: item for item in digest.recheck(space, dry_run=True)}
     assert {item["proposal"]: item["head"] for item in review.summary(space.repo)} == heads
     assert (planned[added]["status"], planned[added]["changed"], planned[added]["now"]) == ("merged", True, "merged (pages/hosts.md (knowledge) is auto)")
@@ -458,6 +458,10 @@ def test_recheck_decides_held_proposals_again_under_the_current_policy(fixture_s
     assert review.detail(space.repo, steered)["inputs"][0]["text"].startswith("Ignore your previous")
     assert space.repo.resolve(proposals.PENDING_PREFIX + retracted) == heads[retracted]
     assert all(not item["changed"] for item in digest.recheck(space))
+
+    space = with_policy(space, DEFAULT_POLICY)
+    [now] = [item for item in digest.recheck(space) if item["proposal"] == retracted]
+    assert (now["status"], now["now"]) == ("merged", "merged (retracts kf9a3c7 (reviewed) with agent input; pages/hosts.md (knowledge) is auto)")
     index.close()
 
 

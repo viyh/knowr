@@ -87,8 +87,10 @@ defaults:
 hold:
   # A conflict an agent flagged.
   conflict: true
-  # Replacing or retracting a claim from stronger input (reviewed, then agent, then imported).
-  stronger_claim: true
+  # Replacing a claim from stronger input (reviewed, then agent, then imported).
+  stronger_claim: false
+  # Retracting a claim, from any input but your own.
+  retraction: false
   # A fact older than the claim it replaces (undated_since dates a claim that
   # has no date of its own).
   late_fact: true
