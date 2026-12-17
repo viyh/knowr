@@ -49,4 +49,4 @@ A CLI on the host, such as `claude`, answers through `scripts/knowr-runner`; its
 | M2 | `digest`: worksheets, operations, validation, review, `as_of`, and model backends | Done |
 | M3 | Policy and lint | Done |
 | M4 | Unattended digests, and CLIs on the host (`claude` first; agy deferred) as backends knowr calls itself | Done |
-| M5 | Teams: group spaces, sharing, separate reviewers, and MCP over HTTP | Planned |
+| M5 | Adoption (MCP over HTTP, connecting agents, Codex) and teams (group spaces, sharing, separate reviewers) | In progress |

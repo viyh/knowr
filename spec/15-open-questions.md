@@ -21,7 +21,7 @@ The M1 spikes (2026-12-12) confirmed the rest: the socket through `--volumes-fro
 
 ## To confirm later
 
-- With MCP over HTTP (M5): the output format Claude Code's `headersHelper` expects, and that it runs for user-scoped servers.
+- Claude Desktop's own config (`claude_desktop_config.json`) with an HTTP server and custom headers: Claude Code's docs don't cover it.
 
 ## Decided (2026-12-12)
 

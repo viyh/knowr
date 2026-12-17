@@ -2,7 +2,7 @@
 
 ## Commands
 
-Run these with the host script `./scripts/knowr`, or inside the container with `docker exec -it knowr knowr`. MCP clients get `ask`, `tell`, and `digest` as tools.
+Run these with the host script `./scripts/knowr`, or inside the container with `docker exec -it knowr knowr`. MCP clients get `ask`, `tell`, and `digest` as tools, over stdio or at `/mcp` on the port.
 
 | Command | Does | From |
 |---|---|---|
@@ -10,6 +10,7 @@ Run these with the host script `./scripts/knowr`, or inside the container with `
 | `knowr tell [FILE\|-] [--note TEXT]` | Push an input and print its receipt | M1 |
 | `knowr token create\|list\|revoke\|generate` | Manage network tokens | M1 |
 | `knowr mcp` | MCP over stdio, for local clients | M1 |
+| `knowr connect CLIENT [--http]` | Print the commands or config that connect Claude Code, Claude Desktop, Codex, or agy | M5 |
 | `knowr hook claude-code` | Print context for a Claude Code hook: the topic map at session start, and the notes that match each prompt | M1 |
 | `knowr space list` | List spaces and their descriptions | M1 |
 | `knowr index --rebuild` | Rebuild the index from git | M1 |

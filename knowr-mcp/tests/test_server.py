@@ -1,9 +1,11 @@
-"""The adapter end to end: an MCP client talks to knowr-mcp over stdio, and knowr-mcp to a real `knowr serve`.
+"""The adapter end to end: an MCP client talks to knowr-mcp over stdio, and knowr-mcp to a real `knowr serve`; or
+over HTTP to the adapter that `knowr serve` hosts on its port.
 
 These tests use only knowr's public interface: its executable and its API.
 """
 
 import asyncio
+import http.client
 import json
 import os
 import secrets
@@ -16,6 +18,7 @@ from pathlib import Path
 import pytest
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
+from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
 from knowr_mcp import cli
 
@@ -23,7 +26,8 @@ BIN = Path(sys.executable).parent
 
 
 @pytest.fixture(scope="module")
-def socket_path(tmp_path_factory):
+def service(tmp_path_factory):
+    """A running `knowr serve`: its socket and its port."""
     root = tmp_path_factory.mktemp("adapter")
     path = root / "run" / "knowr.sock"
     with socket.socket() as probe:
@@ -36,9 +40,14 @@ def socket_path(tmp_path_factory):
     while not path.exists():
         assert process.poll() is None and time.monotonic() < deadline, (root / "service.log").read_text()
         time.sleep(0.05)
-    yield path
+    yield path, port
     process.terminate()
     assert process.wait(timeout=20) == 0
+
+
+@pytest.fixture(scope="module")
+def socket_path(service):
+    return service[0]
 
 
 def session(socket_path: Path, calls):
@@ -168,3 +177,79 @@ def test_digest_hands_out_a_worksheet_and_takes_operations(socket_path):
     trailers = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%(trailers:key=Knowr-Agent,valueonly)", "main"],
                               capture_output=True, text=True, check=True).stdout  # fmt: skip
     assert trailers.strip()
+
+
+def token(socket_path: Path, name: str, scope: str) -> str:
+    """A new token for the default space, made with knowr's own command."""
+    result = subprocess.run(
+        [str(BIN / "knowr"), "token", "create", name, "--scope", scope],
+        env={**os.environ, "KNOWR_SOCKET": str(socket_path)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
+
+
+def over_http(port: int, secret: str | None, calls):
+    """Runs calls(client) against the MCP endpoint on the port, with the token if one is given."""
+    headers = {"Authorization": f"Bearer {secret}"} if secret else {}
+
+    async def run():
+        transport = streamable_http_client(f"http://127.0.0.1:{port}/mcp", http_client=create_mcp_http_client(headers=headers))
+        async with Client(transport, read_timeout_seconds=60) as client:
+            return await calls(client)
+
+    return asyncio.run(run())
+
+
+def post(port: int, headers: dict[str, str]) -> tuple[int, dict[str, str]]:
+    """The status and headers of a bare POST to the MCP endpoint."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        connection.request("POST", "/mcp", body=b"{}", headers={"Content-Type": "application/json", **headers})
+        response = connection.getresponse()
+        response.read()
+        return response.status, {key.lower(): value for key, value in response.getheaders()}
+    finally:
+        connection.close()
+
+
+def test_mcp_over_http_needs_a_token_and_a_local_host(service):
+    socket_path, port = service
+    status, headers = post(port, {})
+    assert status == 401 and headers.get("www-authenticate") == "Bearer"
+    assert post(port, {"Authorization": "Bearer knowr_" + "a" * 52})[0] == 401
+    good = token(socket_path, "http-host-check", "read")
+    assert post(port, {"Authorization": f"Bearer {good}", "Host": "attacker.example"})[0] == 403
+    assert post(port, {"Authorization": f"Bearer {good}", "Origin": "https://attacker.example"})[0] == 403
+
+
+def test_mcp_over_http_acts_with_the_callers_token(service):
+    socket_path, port = service
+    reader, writer = token(socket_path, "http-reader", "read"), token(socket_path, "http-writer", "write")
+
+    async def as_reader(client):
+        tools = {tool.name for tool in (await client.list_tools()).tools}
+        found = await client.call_tool("ask", {})
+        refused = await client.call_tool("tell", {"input": "The http test box runs Debian 13."})
+        return client.instructions, tools, found, refused
+
+    instructions, tools, found, refused = over_http(port, reader, as_reader)
+    assert instructions.startswith("knowr is the knowledge base for this space.") and tools == {"ask", "tell", "digest"}
+    assert "\nme: " not in instructions
+    assert not found.is_error
+    assert refused.is_error and "this token can only read space me" in text(refused)
+
+    async def as_writer(client):
+        return await client.call_tool("tell", {"input": "The http test box runs Debian 13.", "note": "over HTTP"})
+
+    receipt = over_http(port, writer, as_writer)
+    assert not receipt.is_error
+    stored = json.loads(text(receipt))
+    repo = socket_path.parent.parent / "data" / "spaces" / "me"
+    envelope_path = stored["input"].rsplit(".", 1)[0] + ".json"
+    shown = subprocess.run(["git", "-C", str(repo), "show", f"knowr/p/{stored['proposal']}:{envelope_path}"], capture_output=True, text=True, check=True)
+    envelope = json.loads(shown.stdout)
+    assert (envelope["channel"], envelope["token"], envelope["note"]) == ("mcp", "http-writer", "over HTTP")
+    assert envelope["client"]

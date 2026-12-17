@@ -131,10 +131,10 @@ def test_a_write_token_tells_over_http(served):
     assert answer.status == 200
     envelope = json.loads(_envelope(served, answer.body["input"]))
     assert (envelope["channel"], envelope["client"], envelope["token"], envelope["trust"]) == ("http", "curl/8.17", "ci", "agent")
-    for channel in ("cli", "mcp"):
+    for channel in ("cli",):
         refused = served.http("POST", "/v0/s/me/tell", {"input": "x", "channel": channel}, token=token)
         assert refused.status == 400
-        assert refused.body == {"error": "channel must be one of http, vacuum"}
+        assert refused.body == {"error": "channel must be one of http, mcp, vacuum"}
     assert "closet box" not in served.logged()
 
 
@@ -266,6 +266,8 @@ def test_instructions_end_with_a_line_per_space(served):
     instructions = served.local("GET", "/v0/instructions").body["instructions"]
     assert instructions.startswith(INSTRUCTIONS + "\n\n")
     assert "\nme: Personal knowledge: facts, decisions, preferences, procedures, and status." in instructions
+    assert served.local("GET", "/v0/instructions?spaces=none").body["instructions"] == INSTRUCTIONS
+    assert served.local("GET", "/v0/instructions?spaces=some").status == 400
 
 
 def test_schemas_are_served(served):

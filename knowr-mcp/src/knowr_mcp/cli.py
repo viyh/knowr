@@ -1,11 +1,13 @@
 """The knowr-mcp command line."""
 
 import argparse
+import os
 import sys
 
 from knowr_mcp import __version__
 
 WAIT = 10.0
+PORT = 8765
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -14,16 +16,28 @@ def main(argv: list[str] | None = None) -> int:
         description="Serves knowr's API to MCP clients over stdio, through the service's local socket (KNOWR_SOCKET).",
     )
     parser.add_argument("--version", action="version", version=f"knowr-mcp {__version__}")
-    parser.parse_args(argv)
+    parser.add_argument(
+        "--http",
+        metavar="SOCKET",
+        help="serve MCP over HTTP on this Unix socket instead, for knowr serve to pass /mcp to; tools call the port (KNOWR_PORT) with each request's token",
+    )
+    args = parser.parse_args(argv)
 
     from knowr_mcp.client import Client, ServiceError, Unreachable
-    from knowr_mcp.server import build, connect
+    from knowr_mcp.server import build, connect, http_app
 
     client = Client()
     try:
-        setup = connect(client, WAIT)
+        setup = connect(client, WAIT, spaces=args.http is None)
     except (Unreachable, ServiceError) as error:
         print(f"knowr-mcp: {error}", file=sys.stderr)
         return 1
-    build(client, setup).run("stdio")
+    if args.http is None:
+        build(client, setup).run("stdio")
+        return 0
+    import uvicorn
+
+    port = int(os.environ.get("KNOWR_PORT", PORT))
+    app = http_app(Client(port=("127.0.0.1", port)), setup)
+    uvicorn.run(app, uds=args.http, log_level="warning", access_log=False, proxy_headers=False, server_header=False, ws="none")
     return 0

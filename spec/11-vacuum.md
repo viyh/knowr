@@ -107,5 +107,5 @@ knowr-vacuum claude-code --watch
 ## Later presets
 
 - **agy:** right after Claude Code. Its paths need checking on disk first; NOTES.md has the candidates.
-- **Codex:** M5.
+- **Codex:** waits until Codex keeps memories worth reading. It keeps them in a SQLite database (`~/.codex/memories_1.sqlite`), not in files, so its preset would read rows, not files.
 - **Repo instruction files** (CLAUDE.md and AGENTS.md in repos): read in place as external docs, not copied; also later.

@@ -29,6 +29,11 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     commands.add_parser("serve", help="run the service")
     commands.add_parser("mcp", help="MCP over stdio, for local clients")
+    connect = commands.add_parser("connect", help="print the commands or config that connect an agent to knowr")
+    connect.add_argument("client", choices=["claude-code", "claude-desktop", "codex", "agy"], help="the agent to connect")
+    connect.add_argument("--http", action="store_true", help="connect over HTTP with a token from the macOS Keychain, not docker exec")
+    connect.add_argument("--container", default="knowr", help="the knowr container's name (default: knowr)")
+    connect.add_argument("--port", type=int, default=8765, help="the port knowr is published on, for --http (default: 8765)")
 
     ask = commands.add_parser("ask", help="search a space, fetch a page, or show the topic map")
     ask.add_argument("query", nargs="*", help="what to look for; leave it out for the topic map")
@@ -191,6 +196,16 @@ def _service_timezone(client: Client) -> None:
         return
     if isinstance(zone, str):
         adopt_timezone(zone)
+
+
+def cmd_connect(args: argparse.Namespace) -> int:
+    from knowr.connect import ConnectError, snippet
+
+    try:
+        print(snippet(args.client, http=args.http, container=args.container, port=args.port), end="")
+    except ConnectError as error:
+        raise UsageError(str(error)) from None
+    return 0
 
 
 def cmd_ask(args: argparse.Namespace) -> int:
@@ -897,6 +912,7 @@ def cmd_lint(args: argparse.Namespace) -> int:
 
 COMMANDS = {
     "ask": cmd_ask,
+    "connect": cmd_connect,
     "tell": cmd_tell,
     "token": cmd_token,
     "space": cmd_space,

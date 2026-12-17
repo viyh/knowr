@@ -1,4 +1,4 @@
-"""A small client for knowr's API on its local socket, using only the standard library."""
+"""A small client for knowr's API, on its local socket or its port, using only the standard library."""
 
 import http.client
 import json
@@ -41,14 +41,15 @@ class _UnixConnection(http.client.HTTPConnection):
 
 
 class Client:
-    """Sends JSON requests to the service over its Unix socket."""
+    """Sends JSON requests to the service: over its Unix socket, or to a port when given a host and port."""
 
-    def __init__(self, path: str | None = None, timeout: float = TIMEOUT):
+    def __init__(self, path: str | None = None, timeout: float = TIMEOUT, *, port: tuple[str, int] | None = None):
         self.path = path or os.environ.get("KNOWR_SOCKET", SOCKET)
+        self.port = port
         self.timeout = timeout
 
-    def get(self, *parts: str) -> Any:
-        return self.request("GET", parts)
+    def get(self, *parts: str, query: str = "") -> Any:
+        return self.request("GET", parts, query=query)
 
     def post(self, *parts: str, body: dict | None = None) -> Any:
         return self.request("POST", parts, body or {})
@@ -56,17 +57,23 @@ class Client:
     def delete(self, *parts: str) -> Any:
         return self.request("DELETE", parts)
 
-    def request(self, method: str, parts: tuple[str, ...], body: dict | None = None) -> Any:
-        url = "/v0/" + "/".join(quote(part, safe="") for part in parts)
+    def request(
+        self, method: str, parts: tuple[str, ...], body: dict | None = None, headers: dict[str, str] | None = None, query: str = ""
+    ) -> Any:
+        url = "/v0/" + "/".join(quote(part, safe="") for part in parts) + (f"?{query}" if query else "")
         payload = None if body is None else json.dumps(body).encode()
-        headers = {"Content-Type": "application/json"} if payload is not None else {}
-        connection = _UnixConnection(self.path, self.timeout)
+        headers = {**(headers or {}), **({"Content-Type": "application/json"} if payload is not None else {})}
+        if self.port:
+            connection: http.client.HTTPConnection = http.client.HTTPConnection(*self.port, timeout=self.timeout)
+        else:
+            connection = _UnixConnection(self.path, self.timeout)
+        where = f"{self.port[0]}:{self.port[1]}" if self.port else self.path
         try:
             connection.request(method, url, body=payload, headers=headers)
             response = connection.getresponse()
             data = response.read()
         except (FileNotFoundError, ConnectionRefusedError):
-            raise Unreachable(f"can't reach the knowr service at {self.path}; is it running?") from None
+            raise Unreachable(f"can't reach the knowr service at {where}; is it running?") from None
         except PermissionError:
             raise Unreachable(f"no permission to use {self.path}; run as the knowr user") from None
         finally:

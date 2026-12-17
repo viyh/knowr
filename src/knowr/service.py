@@ -1,19 +1,25 @@
 """The knowr service: one HTTP API on two listeners.
 
 The local socket needs no token and also serves administration. The port checks Host, then Origin,
-then a token on every request except /v0/health, and serves no administration at all.
+then a token on every request except /v0/health, and serves no administration at all. When the knowr-mcp
+package is installed, the port also serves MCP at /mcp, behind the same checks, by passing each request to the
+adapter, which runs as a child process on its own socket.
 """
 
 import asyncio
 import contextlib
 import json
 import logging
+import http.client
 import os
 import re
+import shutil
 import signal
 import socket
 import stat
+import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -26,7 +32,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -46,7 +52,7 @@ MAX_BODY = 8 * 1024 * 1024
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "worksheet", "instructions")
 LOCAL_CHANNELS = ("cli", "mcp", "vacuum")
-NETWORK_CHANNELS = ("http", "vacuum")
+NETWORK_CHANNELS = ("http", "mcp", "vacuum")
 MAX_BATCH = 500
 ORIGIN_FIELDS = {
     "tool": (str,),
@@ -210,10 +216,11 @@ class Service:
                 log.exception("dropping superseded inputs in space %s failed", space.name)
             self.refresh(space)
 
-    def instructions(self, caller: Caller) -> str:
-        """The MCP server instructions, then one summary line for each space the caller can read."""
+    def instructions(self, caller: Caller, spaces: bool = True) -> str:
+        """The MCP server instructions, then one summary line for each space the caller can read, unless `spaces` is
+        off."""
         lines = []
-        for name in self.instance.space_names():
+        for name in self.instance.space_names() if spaces else ():
             if not caller.can_read(name):
                 continue
             try:
@@ -257,7 +264,10 @@ async def schema(request: Request) -> JSONResponse:
 
 async def instructions(request: Request) -> JSONResponse:
     service, caller = _context(request)
-    return JSONResponse({"instructions": await run_in_threadpool(service.instructions, caller)})
+    spaces = request.query_params.get("spaces", "all")
+    if spaces not in ("all", "none"):
+        raise ApiError(400, "spaces must be all or none")
+    return JSONResponse({"instructions": await run_in_threadpool(service.instructions, caller, spaces == "all")})
 
 
 async def ask_endpoint(request: Request) -> JSONResponse:
@@ -468,6 +478,25 @@ async def revoke_token(request: Request) -> JSONResponse:
     return JSONResponse({"name": name, "revoked": True})
 
 
+MCP_REQUEST_HEADERS = ("authorization", "content-type", "accept", "user-agent", "mcp-session-id", "mcp-protocol-version", "last-event-id")
+MCP_RESPONSE_HEADERS = ("content-type", "mcp-session-id", "mcp-protocol-version", "allow")
+
+
+async def mcp_endpoint(request: Request) -> Response:
+    adapter: Adapter | None = request.app.state.adapter
+    if adapter is None:
+        raise ApiError(404, "MCP over HTTP is off: the knowr-mcp package isn't installed")
+    body = await _raw_body(request)
+    headers = {name: value for name in MCP_REQUEST_HEADERS if (value := request.headers.get(name)) is not None}
+    try:
+        status, answer_headers, data = await run_in_threadpool(adapter.forward, request.method, headers, body)
+    except OSError:
+        log.exception("passing a request to the MCP adapter failed")
+        raise ApiError(502, "the MCP adapter isn't answering; the service log has the details") from None
+    kept = {name: value for name, value in answer_headers if name.lower() in MCP_RESPONSE_HEADERS}
+    return Response(data, status, headers=kept)
+
+
 def _context(request: Request) -> tuple[Service, Caller]:
     caller = request.state.caller
     if not isinstance(caller, Caller):
@@ -479,6 +508,13 @@ async def _body(request: Request) -> Any:
     media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if media_type != "application/json":
         raise ApiError(415, "send the request body as application/json")
+    try:
+        return json.loads(await _raw_body(request), parse_constant=_no_constant)
+    except (ValueError, RecursionError):
+        raise ApiError(400, "the request body isn't valid JSON") from None
+
+
+async def _raw_body(request: Request) -> bytes:
     length = request.headers.get("content-length")
     if length is not None and (not length.isdigit() or int(length) > MAX_BODY):
         raise ApiError(413, f"the request body is larger than {MAX_BODY:,} bytes")
@@ -488,10 +524,7 @@ async def _body(request: Request) -> Any:
         if size > MAX_BODY:
             raise ApiError(413, f"the request body is larger than {MAX_BODY:,} bytes")
         chunks.append(chunk)
-    try:
-        return json.loads(b"".join(chunks), parse_constant=_no_constant)
-    except (ValueError, RecursionError):
-        raise ApiError(400, "the request body isn't valid JSON") from None
+    return b"".join(chunks)
 
 
 def _no_constant(name: str) -> None:
@@ -665,8 +698,8 @@ class AccessLog:
             log.info("%s %s %s %d %s", self.listener, scope["method"], repr(scope["path"])[1:-1], status, name)
 
 
-def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_HOSTS) -> ASGIApp:
-    """The API for one listener. Administration routes exist only on the socket's app."""
+def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_HOSTS, adapter: "Adapter | None" = None) -> ASGIApp:
+    """The API for one listener. Administration routes exist only on the socket's app, and /mcp only on the port's."""
     routes = [
         Route("/v0/health", health),
         Route("/v0/schema/{name}", schema),
@@ -693,10 +726,93 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
             Route("/v0/admin/tokens", create_token, methods=["POST"]),
             Route("/v0/admin/tokens/{name}", revoke_token, methods=["DELETE"]),
         ]
+    else:
+        routes.append(Route("/mcp", mcp_endpoint, methods=["GET", "POST", "DELETE"]))
     app = Starlette(routes=routes, exception_handlers=EXCEPTION_HANDLERS)
     app.state.service = service
+    app.state.adapter = adapter
     inner: ASGIApp = LocalCaller(app) if local else Guard(app, service.tokens, hosts)
     return AccessLog(inner, "socket" if local else "port")
+
+
+# The MCP adapter
+
+
+class _UnixConnection(http.client.HTTPConnection):
+    def __init__(self, path: Path, timeout: float):
+        super().__init__("localhost", timeout=timeout)
+        self.socket_path = path
+
+    def connect(self) -> None:
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        connection.settimeout(self.timeout)
+        try:
+            connection.connect(str(self.socket_path))
+        except BaseException:
+            connection.close()
+            raise
+        self.sock = connection
+
+
+class Adapter:
+    """knowr-mcp serving MCP over HTTP on its own socket, as a child process. The port passes /mcp to it after its
+    checks, and the adapter's tools call the port with the caller's token. A request that finds it stopped starts it
+    again."""
+
+    WAIT = 15.0
+    TIMEOUT = 600.0
+
+    def __init__(self, command: str, path: Path, api_socket: Path, port: int):
+        self.command = command
+        self.path = path
+        self.env = {**os.environ, "KNOWR_SOCKET": str(api_socket), "KNOWR_PORT": str(port)}
+        self.process: subprocess.Popen | None = None
+        self.lock = threading.Lock()
+
+    @classmethod
+    def find(cls, path: Path, api_socket: Path, port: int) -> "Adapter | None":
+        command = shutil.which("knowr-mcp")
+        if command is None:
+            log.info("MCP over HTTP is off: the knowr-mcp package isn't installed")
+            return None
+        return cls(command, path, api_socket, port)
+
+    def start(self) -> None:
+        with self.lock:
+            if self.process is not None and self.process.poll() is None:
+                return
+            if self.process is not None:
+                log.warning("the MCP adapter stopped with status %s; starting it again", self.process.returncode)
+            with contextlib.suppress(FileNotFoundError):
+                self.path.unlink()
+            self.process = subprocess.Popen([self.command, "--http", str(self.path)], env=self.env, stdin=subprocess.DEVNULL)
+
+    def stop(self) -> None:
+        with self.lock:
+            if self.process is None or self.process.poll() is not None:
+                return
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+
+    def forward(self, method: str, headers: dict[str, str], body: bytes) -> tuple[int, list[tuple[str, str]], bytes]:
+        """Passes one request to the adapter and returns its status, headers, and body."""
+        self.start()
+        deadline = time.monotonic() + self.WAIT
+        while not self.path.exists():
+            if time.monotonic() >= deadline or (self.process is not None and self.process.poll() is not None):
+                raise ConnectionRefusedError(f"the MCP adapter didn't open {self.path}")
+            time.sleep(0.05)
+        connection = _UnixConnection(self.path, self.TIMEOUT)
+        try:
+            connection.request(method, "/mcp", body=body or None, headers=headers)
+            response = connection.getresponse()
+            return response.status, response.getheaders(), response.read()
+        finally:
+            connection.close()
 
 
 # Running
@@ -820,9 +936,10 @@ async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts:
         "ws": "none",
         "timeout_graceful_shutdown": 10,
     }
+    adapter = Adapter.find(Path(unix.getsockname()).parent / "mcp.sock", Path(unix.getsockname()), tcp.getsockname()[1])
     servers = [
         _Server(uvicorn.Config(build_app(service, local=True), **options)),
-        _Server(uvicorn.Config(build_app(service, local=False, hosts=hosts), **options)),
+        _Server(uvicorn.Config(build_app(service, local=False, hosts=hosts, adapter=adapter), **options)),
     ]
 
     def stop() -> None:
@@ -836,4 +953,10 @@ async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts:
         loop.add_signal_handler(number, stop)
     threading.Thread(target=service.warm, name="warm", daemon=True).start()
     log.info("knowr %s serving on %s and port %d", __version__, unix.getsockname(), tcp.getsockname()[1])
-    await asyncio.gather(servers[0].serve([unix]), servers[1].serve([tcp]))
+    if adapter:
+        adapter.start()
+    try:
+        await asyncio.gather(servers[0].serve([unix]), servers[1].serve([tcp]))
+    finally:
+        if adapter:
+            adapter.stop()

@@ -11,7 +11,7 @@
 
 **Not in the MVP:**
 - model backends (M4);
-- group spaces, sharing between spaces, team review, and MCP over HTTP (M5);
+- group spaces, sharing between spaces, and team review (M5);
 - embeddings and exporters;
 - parsers beyond Markdown and plain text;
 - built-in TLS and encryption inside knowr.

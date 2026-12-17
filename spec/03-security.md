@@ -31,7 +31,7 @@ Spaces are the only access boundary; there are no per-page or per-claim permissi
 ## Delivering tokens to clients
 
 Tokens never go in command lines, config files, or logs. Each client reads its token from a secret store:
-- **Claude Code over HTTP (M5):** a `headersHelper` command reads the token from the macOS Keychain and prints the `Authorization` header. It runs at every connection, and nothing is cached in Claude's config. Alternatively, `${KNOWR_TOKEN}` in `headers` expands from the environment.
+- **Claude Code over HTTP:** a `headersHelper` command reads the token from the macOS Keychain and prints the headers as a JSON object, `{"Authorization": "Bearer ..."}`. Claude Code runs it at each connection and again after a 401 or 403, and caches nothing in its config. Alternatively, `${KNOWR_TOKEN}` in `headers` expands from the environment, which keeps the token in the shell's environment.
 - **Containers:** `KNOWR_TOKEN_FILE` points at a Docker or Kubernetes secret.
 - **Scripts:** the macOS Keychain (`security find-generic-password -w`) or the platform's equivalent.
 

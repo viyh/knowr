@@ -1,4 +1,5 @@
-"""The MCP server: ask, tell, and digest over stdio, each one call to knowr's API on the local socket."""
+"""The MCP server: ask, tell, and digest, each one call to knowr's API. Over stdio it calls the local socket. Over
+HTTP it listens on a socket of its own, behind the service's port, and calls the port with each request's token."""
 
 import json
 import time
@@ -8,6 +9,7 @@ from typing import Annotated, Any
 import anyio
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
@@ -57,6 +59,7 @@ def build(client: Client, setup: Setup) -> MCPServer:
 
     @server.tool(description=ASK, annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False), structured_output=False)
     async def ask(
+        ctx: Context,
         query: Annotated[str | None, Field(description="what to look for; leave it out for the topic map")] = None,
         page: Annotated[str | None, Field(description="a page or raw input to return whole, such as pages/ssh.md")] = None,
         map: Annotated[bool, Field(description="with a query, return only the topic map entries that match")] = False,
@@ -65,7 +68,7 @@ def build(client: Client, setup: Setup) -> MCPServer:
         space: Space = DEFAULT_SPACE,
     ) -> str:
         body = {"query": query, "page": page, "map": map or None, "budget": budget, "as_of": as_of}
-        result = await _call(client, ("s", space, "ask"), {key: value for key, value in body.items() if value is not None})
+        result = await _call(client, ("s", space, "ask"), {key: value for key, value in body.items() if value is not None}, ctx)
         return result["text"]
 
     @server.tool(
@@ -85,7 +88,7 @@ def build(client: Client, setup: Setup) -> MCPServer:
         name = client_name(ctx)
         if name:
             body["client"] = name
-        return json.dumps(await _call(client, ("s", space, "tell"), body), indent=2)
+        return json.dumps(await _call(client, ("s", space, "tell"), body, ctx), indent=2)
 
     @server.tool(
         description=DIGEST + setup.guide,
@@ -124,18 +127,30 @@ def build(client: Client, setup: Setup) -> MCPServer:
             name = client_name(ctx)
             if name:
                 body["agent"] = name
-        return json.dumps(await _call(client, ("s", space, "digest"), body), indent=2, ensure_ascii=False)
+        return json.dumps(await _call(client, ("s", space, "digest"), body, ctx), indent=2, ensure_ascii=False)
 
     return server
 
 
-def connect(client: Client, wait: float) -> Setup:
-    """Fetches the server instructions, the interpretation guide, and the operations schema, waiting up to `wait`
-    seconds for the service to start."""
+def http_app(client: Client, setup: Setup) -> Any:
+    """MCP over HTTP at /mcp, stateless and answering in JSON. The service's port checks Host, Origin, and the token
+    before passing a request on; the tools pass the request's token on to the API, which decides what it may do."""
+    server = build(client, setup)
+    return server.streamable_http_app(
+        streamable_http_path="/mcp",
+        stateless_http=True,
+        json_response=True,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+
+
+def connect(client: Client, wait: float, spaces: bool = True) -> Setup:
+    """Fetches the server instructions, with a line for each space unless `spaces` is off, the interpretation guide,
+    and the operations schema, waiting up to `wait` seconds for the service to start."""
     deadline = time.monotonic() + wait
     while True:
         try:
-            instructions = client.get("instructions")["instructions"]
+            instructions = client.get("instructions", query="" if spaces else "spaces=none")["instructions"]
             return Setup(instructions, client.get("schema", "instructions")["text"], client.get("schema", "operations"))
         except Unreachable:
             if time.monotonic() >= deadline:
@@ -164,8 +179,20 @@ def _inline(schema: Any, defs: dict) -> Any:
     return schema
 
 
-async def _call(client: Client, parts: tuple[str, ...], body: dict) -> Any:
+def forwarded(ctx: Context) -> dict[str, str]:
+    """The headers to pass on to the API: over HTTP, the request's token and the client's User-Agent; over stdio,
+    none."""
     try:
-        return await anyio.to_thread.run_sync(lambda: client.request("POST", parts, body))
+        headers = ctx.headers or {}
+    except (AttributeError, LookupError, ValueError):
+        return {}
+    kept = {"Authorization": headers.get("authorization"), "User-Agent": headers.get("user-agent")}
+    return {name: value for name, value in kept.items() if value}
+
+
+async def _call(client: Client, parts: tuple[str, ...], body: dict, ctx: Context) -> Any:
+    headers = forwarded(ctx)
+    try:
+        return await anyio.to_thread.run_sync(lambda: client.request("POST", parts, body, headers))
     except (ServiceError, Unreachable) as error:
         raise ToolError(str(error)) from None
