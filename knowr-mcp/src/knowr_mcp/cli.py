@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import socket
 import sys
 
 from knowr_mcp import __version__
@@ -39,5 +40,11 @@ def main(argv: list[str] | None = None) -> int:
 
     port = int(os.environ.get("KNOWR_PORT", PORT))
     app = http_app(Client(port=("127.0.0.1", port)), setup)
-    uvicorn.run(app, uds=args.http, log_level="warning", access_log=False, proxy_headers=False, server_header=False, ws="none")
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    old = os.umask(0o177)
+    try:
+        listener.bind(args.http)
+    finally:
+        os.umask(old)
+    uvicorn.run(app, fd=listener.fileno(), log_level="warning", access_log=False, proxy_headers=False, server_header=False, ws="none")
     return 0

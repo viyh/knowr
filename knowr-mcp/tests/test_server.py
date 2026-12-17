@@ -223,6 +223,7 @@ def test_mcp_over_http_needs_a_token_and_a_local_host(service):
     good = token(socket_path, "http-host-check", "read")
     assert post(port, {"Authorization": f"Bearer {good}", "Host": "attacker.example"})[0] == 403
     assert post(port, {"Authorization": f"Bearer {good}", "Origin": "https://attacker.example"})[0] == 403
+    assert (socket_path.parent / "mcp.sock").stat().st_mode & 0o777 == 0o600
 
 
 def test_mcp_over_http_acts_with_the_callers_token(service):

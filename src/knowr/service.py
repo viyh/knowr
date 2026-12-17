@@ -797,6 +797,8 @@ class Adapter:
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait()
+            with contextlib.suppress(FileNotFoundError):
+                self.path.unlink()
 
     def forward(self, method: str, headers: dict[str, str], body: bytes) -> tuple[int, list[tuple[str, str]], bytes]:
         """Passes one request to the adapter and returns its status, headers, and body."""
