@@ -59,7 +59,7 @@ A fixture space where one file's claims spread over pages that sort before and a
 
 ### 2. Ship it
 
-Commit, push, run the image workflow, pull `viyh/knowr`, and recreate the three containers. These are your steps. The docs don't describe updating a running install yet; a short "Updating" section in docs/ belongs in this step.
+Commit, push, run the image workflow, pull `viyh/knowr`, and recreate the three containers. These are your steps. No "Updating" doc: knowr is pre-MVP with no users yet (decision 2026-12-17).
 
 ### 3. `source-changed`
 
