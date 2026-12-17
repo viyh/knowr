@@ -30,6 +30,8 @@ class ClaimInfo:
     recorded: str
     sourced: str | None = None
     """The date of its newest source, if knowr knows one."""
+    files: frozenset[str] = frozenset()
+    """The files its sources are versions of, as the vacuum names them."""
 
 
 @dataclass(frozen=True)
@@ -51,9 +53,11 @@ def decide(
     from_vacuum: bool,
     vacuum_action: str,
     skipped: Sequence[Mapping],
+    files: Mapping[str, str | None] | None = None,
 ) -> Decision:
     """The decision for a submission. pages maps each page it changes to the page's kind; a skipped entry marked own
-    is from one of the user's own files (see own)."""
+    is from one of the user's own files (see own); files maps each input's ref to the file it's a version of. A claim
+    replaced from a newer version of a file it came from isn't held as stronger: the file's author updated it."""
     found: list[tuple[str | None, str]] = []
     if any(operation["op"] == "flag_conflict" for operation in operations):
         found.append(("conflict", CONFLICT))
@@ -65,7 +69,10 @@ def decide(
         if info is None:
             continue
         verb = "supersedes" if operation["op"] == "supersede_claim" else "retracts"
-        if RANK.get(info.strength, 0) > RANK.get(trust, 0):
+        same_file = operation["op"] == "supersede_claim" and any(
+            (files or {}).get(source["input"]) in info.files for source in operation.get("sources") or []
+        )
+        if RANK.get(info.strength, 0) > RANK.get(trust, 0) and not same_file:
             found.append(("stronger_claim", f"{verb} {claim_id} ({info.strength}) with {trust} input"))
         if operation["op"] == "supersede_claim" and operation.get("valid_from"):
             since, held = _since(policy, info)

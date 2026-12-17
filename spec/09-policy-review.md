@@ -43,7 +43,7 @@ rules:
 - **`review`:** hold for a person.
 - **Holds, whatever the rules say:** each is on (`true`, the proposal waits for a person) or off (`false`, it merges with a note):
   - `conflict`: any `flag_conflict`. On by default.
-  - `stronger_claim`: any `supersede_claim` or `retract_claim` of a claim stronger than the input's trust (any agent input against a reviewed claim). On by default.
+  - `stronger_claim`: any `supersede_claim` or `retract_claim` of a claim stronger than the input's trust (any agent input against a reviewed claim). A `supersede_claim` that cites a newer version of a file the claim came from isn't held, since the file's author updated it; retracting still is. On by default.
   - `late_fact`: a `supersede_claim` whose `valid_from` is earlier than the target claim's `valid_from` (an older fact arriving late). On by default. For a target claim with no `valid_from`, `undated_since` picks the date: `source`, the default, takes its newest source's, each source dated by when the file was last modified if the vacuum saw it ([11-vacuum.md](11-vacuum.md)), or else by when knowr received it, and falls back to the day the claim was recorded when no source date is known; `recorded` always takes the day it was recorded, which after a backlog merges can be much later than the fact.
   - `instruction`: any `skipped` entry with reason `instruction`, since the input may be trying to steer an agent. On by default. Skips in a `lint` input don't count, since knowr wrote its task lines ([13-index-lint.md](13-index-lint.md)).
   - `secret`: any `skipped` entry with reason `secret`. The value never reaches a page either way. Off by default.
