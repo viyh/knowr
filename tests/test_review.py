@@ -460,7 +460,7 @@ def test_recheck_decides_held_proposals_again_under_the_current_policy(fixture_s
     assert space.repo.resolve(proposals.PENDING_PREFIX + retracted) == heads[retracted]
     assert all(not item["changed"] for item in digest.recheck(space))
 
-    space = with_policy(space, DEFAULT_POLICY)
+    space = with_policy(space, HOLD_INSTRUCTIONS)
     [now] = [item for item in digest.recheck(space) if item["proposal"] == retracted]
     assert (now["status"], now["now"]) == ("merged", "merged (retracts kf9a3c7 (reviewed) with agent input; pages/hosts.md (knowledge) is auto)")
     index.close()
