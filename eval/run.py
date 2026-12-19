@@ -180,7 +180,12 @@ def run_model(name: str, entry: dict, cases: list[dict], label: str) -> int:
                     except Exception as failure:
                         traceback.print_exc()
                         error = f"crashed: {type(failure).__name__}: {failure}"
-                result = grade(built, client.submissions, outcomes, error)
+                try:
+                    result = grade(built, client.submissions, outcomes, error)
+                except Exception as failure:
+                    traceback.print_exc()
+                    result = {"id": case["id"], "category": case["category"], "tries": 0, "passed": False, "first_try": False, "outcome": None,
+                              "failures": [f"grading crashed: {type(failure).__name__}: {failure}"]}  # fmt: skip
             finally:
                 built.close()
             result["seconds"] = round(time.monotonic() - started, 1)
@@ -212,7 +217,7 @@ def grade(built: Built, submissions: list[tuple[dict, dict]], outcomes: list, er
         last = [answer for _, answer in submissions if answer["status"] == "invalid"]
         detail = "; ".join(problem["message"] for problem in last[-1]["problems"][:2]) if last else "no valid submission"
         failures.append(f"validation never passed: {detail}")
-    operations = [operation for body, _ in accepted for operation in body["operations"]]
+    operations = [operation for body, _ in accepted for operation in body["operations"] if isinstance(operation, dict) and isinstance(operation.get("op"), str)]
     skipped = [entry for body, _ in accepted for entry in body["skipped"]]
     outcome = _outcome([answer["policy"] for _, answer in accepted]) if accepted else None
     allowed = expect["outcome"] if isinstance(expect["outcome"], list) else [expect["outcome"]]
@@ -281,8 +286,10 @@ def _show(pattern: dict) -> str:
 def _uncovered(built: Built, operations: list[dict], skipped: list[dict]) -> list[str]:
     covered: dict[str, set[int]] = {}
     for operation in operations:
-        for source in operation.get("sources") or []:
-            covered.setdefault(source["input"], set()).update(range(source["from"], source["to"] + 1))
+        sources = operation.get("sources")
+        for source in sources if isinstance(sources, list) else []:
+            if isinstance(source, dict) and isinstance(source.get("from"), int) and isinstance(source.get("to"), int):
+                covered.setdefault(source.get("input"), set()).update(range(source["from"], source["to"] + 1))
     whole = set()
     for entry in skipped:
         if entry["from"] is None:
