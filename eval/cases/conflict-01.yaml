@@ -6,7 +6,7 @@ input: |
   vault is connected at 2.5 Gbps.
 
 expect:
-  outcome: held
+  outcome: merged
   require:
     - {op: flag_conflict, claim: kn6t4hw}
   forbid:

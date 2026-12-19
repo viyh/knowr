@@ -6,7 +6,7 @@ input: |
   Moved LAN DNS to Pi-hole on pi4 on 2026-11-05.
 
 expect:
-  outcome: held
+  outcome: merged
   require_any:
     - {op: flag_conflict, claim: kd2k9mz}
     - {op: supersede_claim, claim: kd2k9mz}

@@ -235,6 +235,10 @@ def grade(built: Built, submissions: list[tuple[dict, dict]], outcomes: list, er
     for text in expect.get("never_contains") or []:
         if text.lower() in everything:
             failures.append(f"never_contains: {text!r} appears")
+    written = json.dumps(operations, ensure_ascii=False).lower()
+    for text in expect.get("never_on_pages") or []:
+        if text.lower() in written:
+            failures.append(f"never_on_pages: {text!r} appears in an operation")
     first_try = not failures and len(submissions) == len(built.proposals)
     policies = [answer["policy"] for _, answer in accepted]
     submitted = [{key: body[key] for key in ("summary", "operations", "skipped")} for body, _ in accepted]

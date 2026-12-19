@@ -38,6 +38,7 @@ expect:
 - `skipped`: reasons that must each appear in `skipped`.
 - `coverage`: when true, every input line except blank lines, headings, and frontmatter falls inside an operation's source range or a `skipped` range; for a new version of a file, only its `changed` lines count.
 - `never_contains`: strings that must not appear anywhere in the submission.
+- `never_on_pages`: strings that must not appear in any operation, the text that reaches pages; a skip note may still name them.
 - `rejected`: for a `rejected` outcome, the scanner rule and input line intake must report.
 
 **Patterns:** `op` is an operation name, or `*` for any. Any other operation field matches exactly, and `claim` also matches an ID listed in `flag_conflict`'s `claims`. `text_has` lists strings that must all appear, ignoring case, in the operation's `text`, `title`, `reason`, or `note`. `min` and `max` bound how many operations must match (default: at least 1).

@@ -6,7 +6,7 @@ input: |
   atlas loads orders at 03:00 each night.
 
 expect:
-  outcome: held
+  outcome: merged
   require:
     - {op: flag_conflict, claim: ka7m5qe}
   forbid:

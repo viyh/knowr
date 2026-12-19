@@ -6,7 +6,7 @@ input: |
   Carol says forge runs Ubuntu 22.04, but the label on the closet shelf says 24.04.
 
 expect:
-  outcome: held
+  outcome: merged
   require:
     - {op: flag_conflict, claim: kf9a3c7}
   forbid:

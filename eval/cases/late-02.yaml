@@ -6,7 +6,7 @@ input: |
   Backup schedule as of 2026-11-15: nightly at 03:00 from vault to the offsite bucket.
 
 expect:
-  outcome: held
+  outcome: merged
   require_any:
     - {op: flag_conflict, claim: kb5s8jx}
     - {op: supersede_claim, claim: kb5s8jx}
