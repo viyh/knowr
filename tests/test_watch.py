@@ -188,3 +188,27 @@ def test_a_folder_it_cant_write_is_logged_and_the_watcher_goes_on(digests, tmp_p
     code, out = run(FakeClient(p1234abcd="h1", p5678efgh="h2"), cycles=1, keep=tmp_path / "missing")
     assert code == 0 and calls == ["p1234abcd", "p5678efgh"]
     assert f"p1234abcd: can't save or remove its failed replies in {tmp_path / 'missing'}: No such file or directory" in out
+
+
+def test_with_spaces_each_round_covers_every_space(monkeypatch):
+    pending = {"me": {"pa1": "h1"}, "crew": {"pa1": "h2", "pb2": "h3"}}
+    calls = []
+
+    class SpacesClient:
+        def get(self, *parts):
+            if parts[0] == "schema":
+                return {"text": "the guide"} if parts[1] == "instructions" else {"type": "object"}
+            return {"proposals": [{"proposal": proposal, "head": head, "status": "pending"} for proposal, head in pending[parts[2]].items()]}
+
+    def digest(client, space, name, entry, proposal, guide, schema, before_call=None):
+        calls.append(f"{space}/{proposal}")
+        pending[space].pop(proposal)
+        return Outcome(proposal, "merged", 1, 1, 0.5, "merged (auto)", [], [])
+
+    monkeypatch.setattr(models, "digest", digest)
+    out = io.StringIO()
+    code = models.watch(SpacesClient(), "me", "m", ENTRY, out, sleep=lambda seconds: None, cycles=2, spaces=lambda: ["crew", "me"])
+    assert code == 0 and sorted(calls) == ["crew/pa1", "crew/pb2", "me/pa1"]
+    lines = out.getvalue().splitlines()
+    assert lines[0].endswith("digesting pending proposals in every space with m every 60s")
+    assert any(line.endswith("crew/pb2: merged by m in 1 try, 1 operation, 0.5s: merged (auto)") for line in lines)

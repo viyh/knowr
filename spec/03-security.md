@@ -25,7 +25,7 @@ Spaces are the only access boundary; there are no per-page or per-claim permissi
 - **Creating:** `knowr token create <name> --space <space> --scope read|write` prints the token once, to the terminal that ran it. Tokens are never logged.
 - **Scopes:** `read` allows `ask`; `write` adds `tell` and `digest`. Administration (review, tokens, and spaces) is local only.
 - **Storage:** `/data/tokens.yaml` keeps each token's SHA-256 hash with its name, spaces, scope, and creation date, and knowr compares hashes in constant time. Tokens are 256-bit random values, so a slow password hash such as Argon2id isn't needed.
-- **Managing:** `knowr token list` shows names, spaces, scopes, and last use (recorded at most once an hour), never values. `knowr token revoke <name>` revokes one. knowr reads `tokens.yaml` again whenever it changes, so editing the file by hand takes effect at once.
+- **Managing:** `knowr token list` shows names, members, spaces, scopes, and last use (recorded at most once an hour), never values. `knowr token revoke <name>` revokes one. knowr reads `tokens.yaml` again whenever it changes, so editing the file by hand takes effect at once.
 - **Bootstrap without exec:** `knowr token generate`, run in any copy of the image, prints a new random token without registering it. Store it in a secret manager, mount it as a file, and set `KNOWR_BOOTSTRAP_TOKEN_FILE`. On start, knowr registers its hash as a `write` token named `bootstrap` for the default space, replacing the previous one, so changing the secret and restarting rotates it. Revoking `bootstrap` lasts only until the next start while the variable is set. A file that's missing or doesn't hold a token stops the start.
 
 ## Delivering tokens to clients
@@ -55,11 +55,24 @@ Local clients need none of this.
 
 Encryption at rest is the storage layer's job: FileVault, LUKS, or an encrypted cloud volume. knowr doesn't encrypt inside the app (decided 2026-12-12). Doing so would make the store unreadable as Markdown, add key management, and complicate deciding what a group can read.
 
+## Members
+
+- A member is a person; each of their clients gets its own token, named `member.client`, such as `alice.claude-code`. The part of a token's name before the first dot names its member, and a name with no dot is its own member.
+- The envelope records the token's name, so each input says which member's agent sent it.
+- `knowr token revoke --member <name>` revokes every token of a member. What their agents added stays, attributed to them.
+- There are no passwords and no user records beyond `tokens.yaml`.
+
+## Personal data
+
+A deterministic check finds likely personal data: email addresses (but those at `example.com`, `.test`, and the other reserved names), phone numbers, IP addresses (but loopback, unspecified, and documentation ranges), home paths such as `/Users/<name>` and `/home/<name>`, and hostnames ending in `.local`. It catches likely leaks into a shared space; it can't show there are none.
+- **In a digest,** with the `personal_data` hold on, it checks the inputs and the text the operations and summary would add; a hit holds the proposal, and the reason names the kinds found, never the values ([09-policy-review.md](09-policy-review.md)). The hold is on in a team space and off in a personal one.
+- **In a share,** it runs where the share starts, before anything is sent.
+
 ## Sharing between spaces (M5)
 
-- A share is a `tell` into the target space with only the text the person chose. The source input never travels.
-- The target space's policy holds every share for its reviewers.
-- Before review, a deterministic check flags likely personal data: email addresses, phone numbers, IP addresses, home paths such as `/Users/<name>`, and hostnames ending in `.local`.
+- A share is a `tell` on channel `share` into the target space, with only the text the person chose: claims' current text, or text they wrote. The source input never travels.
+- The target can be a space on the same instance or on another, reached over HTTPS with a token the target's administrator made.
+- At the target, a share is input like any other: the `personal_data` hold catches what got through, and the `share` hold, off by default, holds every share for review.
 
 ## Limits
 

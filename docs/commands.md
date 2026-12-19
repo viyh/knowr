@@ -8,15 +8,19 @@ Run these with the host script `./scripts/knowr`, or inside the container with `
 |---|---|---|
 | `knowr ask [QUERY] [--map] [--page P] [--budget N] [--as-of DATE]` | Search, fetch a page or raw input, or show the topic map; with `--as-of`, the claims as they stood on a date | M1, M2 |
 | `knowr tell [FILE\|-] [--note TEXT]` | Push an input and print its receipt | M1 |
-| `knowr token create\|list\|revoke\|generate` | Manage network tokens | M1 |
+| `knowr token create\|list\|revoke\|generate` | Manage network tokens; `revoke --member NAME` revokes every token of a member | M1, M5 |
 | `knowr mcp` | MCP over stdio, for local clients | M1 |
 | `knowr connect CLIENT [--http]` | Print the commands or config that connect Claude Code, Claude Desktop, Codex, or agy | M5 |
+| `knowr connect CLIENT --url URL --member NAME` | Print the setup that connects a member's client to a team's knowr | M5 |
 | `knowr hook claude-code` | Print context for a Claude Code hook: the topic map at session start, and the notes that match each prompt | M1 |
 | `knowr space list` | List spaces and their descriptions | M1 |
+| `knowr space create NAME [--description TEXT] [--team]` | Make a space; a team space holds what looks like personal data for review | M5 |
+| `knowr share (CLAIM... \| --text TEXT) --to SPACE [--from SPACE] [--url URL]` | Send chosen claims or text to another space, here or on another knowr, after a personal-data check | M5 |
 | `knowr index --rebuild` | Rebuild the index from git | M1 |
 | `knowr schema NAME` | Print a JSON Schema (`envelope`, `operations`, `receipt`, `vacuum`, or `worksheet`), or `instructions`, the interpretation guide | M1 |
 | `knowr digest [--proposal ID]` | Print a worksheet, or submit operations with `--worksheet ID --ops FILE` | M2 |
 | `knowr digest --model NAME [--proposal ID \| --all]` | Digest pending proposals with a model backend from `models.yaml` | M2 |
+| `knowr digest --model NAME --watch [--every-space]` | Keep digesting as proposals arrive, in one space or every space | M4, M5 |
 | `knowr model list` | List the model backends in `models.yaml` | M2 |
 | `knowr review [--as NAME]` | Accept, reject, or send back pending and held proposals, in an interactive terminal | M2 |
 | `knowr recent [--since 7d]` | List what merged lately, with counts and anything worth a look | M4 |
@@ -26,7 +30,7 @@ Run these with the host script `./scripts/knowr`, or inside the container with `
 | `knowr lint` | Check for stale claims, claims whose source has moved on, missing or ungrounded sources, duplicates, broken links, and old proposals | M3 |
 | `knowr lint --worksheet` | Open proposals for the findings that need judgment, for a digest to resolve | M3 |
 
-Commands that work on a space take `--space S`; the default is `me`. The full list is in [spec/12-interfaces.md](../spec/12-interfaces.md).
+Commands that work on a space take `--space S`; the default is `me`. Over HTTP and MCP, a request that names no space uses the token's own: its only space, or `me` if it can read it. The full list is in [spec/12-interfaces.md](../spec/12-interfaces.md).
 
 ## Settings
 

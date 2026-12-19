@@ -55,7 +55,8 @@
         "http": {"$ref": "#/$defs/trust", "default": "agent"},
         "cli": {"$ref": "#/$defs/trust", "default": "agent"},
         "vacuum": {"$ref": "#/$defs/trust", "default": "imported"},
-        "lint": {"$ref": "#/$defs/trust", "default": "agent"}
+        "lint": {"$ref": "#/$defs/trust", "default": "agent"},
+        "share": {"$ref": "#/$defs/trust", "default": "agent"}
       }
     }
   },

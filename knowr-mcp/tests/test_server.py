@@ -179,10 +179,33 @@ def test_digest_hands_out_a_worksheet_and_takes_operations(socket_path):
     assert trailers.strip()
 
 
-def token(socket_path: Path, name: str, scope: str) -> str:
-    """A new token for the default space, made with knowr's own command."""
+def test_over_http_a_team_token_sees_its_own_space(service):
+    socket_path, port = service
+    knowr(socket_path, "space", "create", "crew", "--team")
+    alice = token(socket_path, "alice.claude-code", "write", "crew")
+
+    async def as_alice(client):
+        told = await client.call_tool("tell", {"input": "The crew deploys on Thursdays."})
+        found = await client.call_tool("ask", {"query": "crew deploys thursdays"})
+        return client.instructions, told, found
+
+    instructions, told, found = over_http(port, alice, as_alice)
+    assert "\ncrew: Team knowledge" in instructions and "\nme: " not in instructions
+    assert not told.is_error and "Thursdays" in text(found)
+
+
+def knowr(socket_path: Path, *args: str) -> str:
+    """Runs knowr's own command against the service."""
     result = subprocess.run(
-        [str(BIN / "knowr"), "token", "create", name, "--scope", scope],
+        [str(BIN / "knowr"), *args], env={**os.environ, "KNOWR_SOCKET": str(socket_path)}, capture_output=True, text=True, check=True
+    )
+    return result.stdout
+
+
+def token(socket_path: Path, name: str, scope: str, *spaces: str) -> str:
+    """A new token, for the default space unless spaces are given, made with knowr's own command."""
+    result = subprocess.run(
+        [str(BIN / "knowr"), "token", "create", name, "--scope", scope, *[arg for space in spaces for arg in ("--space", space)]],
         env={**os.environ, "KNOWR_SOCKET": str(socket_path)},
         capture_output=True,
         text=True,
@@ -238,7 +261,7 @@ def test_mcp_over_http_acts_with_the_callers_token(service):
 
     instructions, tools, found, refused = over_http(port, reader, as_reader)
     assert instructions.startswith("knowr is the knowledge base for this space.") and tools == {"ask", "tell", "digest"}
-    assert "\nme: " not in instructions
+    assert "\nme: Personal knowledge" in instructions
     assert not found.is_error
     assert refused.is_error and "this token can only read space me" in text(refused)
 

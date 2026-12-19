@@ -84,6 +84,7 @@ docker build -t viyh/knowr .
 - [Claude Code hooks](docs/claude-code-hooks.md)
 - [Chatting with a local model](docs/chat.md)
 - [Security and network access](docs/security.md)
+- [Teams](docs/teams.md)
 - [Development and roadmap](docs/development.md)
 - [Design spec](spec/README.md)
 

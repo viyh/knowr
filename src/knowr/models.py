@@ -468,8 +468,10 @@ def watch(
     cycles: int | None = None,
     stop: threading.Event | None = None,
     keep: Path | None = None,
+    spaces: Callable[[], list[str]] | None = None,
 ) -> int:
-    """Digests each pending proposal in turn with a backend, every interval, until stop is set.
+    """Digests each pending proposal in turn with a backend, every interval, until stop is set. With spaces, each
+    round covers every space it lists, and a proposal is named with its space.
 
     A proposal whose tries run out isn't tried again until it changes. That's kept in memory, so after a restart it
     gets one more go. A backend that fails ends the round, and the proposal it failed on goes last in the next, so
@@ -502,7 +504,8 @@ def watch(
             raise LimitReached(f"{name} has had its {limit} requests for today; the rest wait until tomorrow")
         used += 1
 
-    _say(out, f"digesting pending proposals in space {space} with {name} every {interval:g}s" + (f", at most {limit} requests a day" if limit else ""))
+    where = "every space" if spaces is not None else f"space {space}"
+    _say(out, f"digesting pending proposals in {where} with {name} every {interval:g}s" + (f", at most {limit} requests a day" if limit else ""))
     cycle = 0
     while (cycles is None or cycle < cycles) and not stop.is_set():
         if changed():
@@ -511,24 +514,26 @@ def watch(
         today = datetime.fromtimestamp(clock()).date()
         if today != day:
             day, used = today, 0
+        heads: dict[tuple[str, str], str] = {}
         try:
-            listing = client.get("admin", "s", space, "proposals")["proposals"]
+            names = spaces() if spaces is not None else [space]
+            for current in names:
+                listing = client.get("admin", "s", current, "proposals")["proposals"]
+                heads |= {(current, item["proposal"]): item["head"] for item in listing if item["status"] == "pending"}
         except (Unreachable, ServiceError) as error:
             problem(f"can't list the proposals: {error}")
-            listing = None
-        heads: dict[str, str] = {}
-        if listing is None:
             queue = []
         else:
             if said is not None and said.startswith("can't list"):
                 said = None
-            heads = {item["proposal"]: item["head"] for item in listing if item["status"] == "pending"}
-            given_up = {proposal: head for proposal, head in given_up.items() if proposal in heads}
+            given_up = {key: head for key, head in given_up.items() if key in heads}
             failed &= set(heads)
-            queue = sorted((proposal for proposal in heads if given_up.get(proposal) != heads[proposal]), key=lambda proposal: proposal in failed)
+            queue = sorted((key for key in heads if given_up.get(key) != heads[key]), key=lambda key: key in failed)
         guide: str | None = None
         schema: dict = {}
-        for proposal in queue:
+        for key in queue:
+            current, proposal = key
+            label = f"{current}/{proposal}" if spaces is not None else proposal
             if stop.is_set():
                 break
             if limit is not None and used >= limit:
@@ -537,35 +542,35 @@ def watch(
             try:
                 if guide is None:
                     guide, schema = client.get("schema", "instructions")["text"], client.get("schema", "operations")
-                outcome = digest(client, space, name, entry, proposal, guide, schema, before_call=spend)
+                outcome = digest(client, current, name, entry, proposal, guide, schema, before_call=spend)
             except LimitReached as error:
                 problem(str(error))
                 break
             except (ModelError, Unreachable) as error:
-                failed.add(proposal)
-                problem(f"{proposal}: still pending: {error}")
+                failed.add(key)
+                problem(f"{label}: still pending: {error}")
                 break
             except ServiceError as error:
-                failed.add(proposal)
-                problem(f"{proposal}: still pending: {error}")
+                failed.add(key)
+                problem(f"{label}: still pending: {error}")
                 continue
             said = None
-            failed.discard(proposal)
+            failed.discard(key)
             tries = f"{outcome.tries} {'try' if outcome.tries == 1 else 'tries'}"
             if outcome.status == "pending":
-                given_up[proposal] = heads[proposal]
-                _say(out, f"{proposal}: still pending after {tries} by {name}, {outcome.seconds:.1f}s; it waits until it changes: {outcome.detail}")
+                given_up[key] = heads[key]
+                _say(out, f"{label}: still pending after {tries} by {name}, {outcome.seconds:.1f}s; it waits until it changes: {outcome.detail}")
             else:
                 count = f"{outcome.operations} {'operation' if outcome.operations == 1 else 'operations'}"
-                _say(out, f"{proposal}: {outcome.status} by {name} in {tries}, {count}, {outcome.seconds:.1f}s: {outcome.detail}")
+                _say(out, f"{label}: {outcome.status} by {name} in {tries}, {count}, {outcome.seconds:.1f}s: {outcome.detail}")
             if keep is not None:
                 try:
                     if outcome.status == "pending":
-                        save_failed(keep, space, name, outcome, datetime.fromtimestamp(clock()).astimezone())
+                        save_failed(keep, current, name, outcome, datetime.fromtimestamp(clock()).astimezone())
                     else:
                         forget_failed(keep, proposal)
                 except OSError as error:
-                    problem(f"{proposal}: can't save or remove its failed replies in {keep}: {error.strerror}")
+                    problem(f"{label}: can't save or remove its failed replies in {keep}: {error.strerror}")
         cycle += 1
         if cycles is None or cycle < cycles:
             sleep(interval)

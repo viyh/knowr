@@ -9,7 +9,7 @@
 5. **Review UI:** terminal only, or also a local web page later.
 6. **Default port:** 8765 is a placeholder.
 7. **Model wrappers in M4 (decided 2026-12-13):** a small host-side runner. Backends are whatever CLIs and logins the host already has, named in `models.yaml` as commands; the image carries none, so adding one never needs an image change.
-8. **Team review in M5:** branch protection on a git host with separate identities, or tokens with a review scope.
+8. **Team review in M5:** branch protection on a git host with separate identities, or tokens with a review scope. Reopened 2026-12-17: [plans/m5b.md](../plans/m5b.md) recommends a review scope, with no self-approval.
 9. **Embeddings (after the MVP):** a local embedding model and DuckDB's vector index, as a plugin, for matching by meaning and grouping topics automatically. The index is rebuildable, so nothing in the MVP blocks adding them.
 10. **Redaction at rest (decided 2026-12-13):** purge. After redacting, knowr deletes the unredacted original from git and rebuilds the index ([08-operations.md](08-operations.md)). Before a digest it's stored like any input and `ask` shows it; copies already in backups are out of reach.
 

@@ -387,8 +387,8 @@ def test_digest_with_a_model_checks_its_arguments(served, models):
         (["nothing"], "models.yaml has no model named 'nothing'; it has down, failing, fake, hanging, script"),
         (["fake", "--all", "--proposal", "p00000000"], "give one of --proposal, --all, --watch, or --mounts"),
         (["fake", "--watch", "--all"], "give one of --proposal, --all, --watch, or --mounts"),
-        (["fake", "--interval", "5m"], "--interval and --keep-failed go with --watch"),
-        (["fake", "--keep-failed", "/tmp"], "--interval and --keep-failed go with --watch"),
+        (["fake", "--interval", "5m"], "--interval, --keep-failed, and --every-space go with --watch"),
+        (["fake", "--keep-failed", "/tmp"], "--interval, --keep-failed, and --every-space go with --watch"),
         (["fake", "--watch", "--keep-failed", "/nowhere/at/all"], "--keep-failed needs a folder that exists: /nowhere/at/all"),
         (["fake", "--watch", "--interval", "soon"], "isn't a duration such as 90s, 5m, or 1h"),
         (["fake", "--watch", "--interval", "0"], "--interval must be more than 0"),
@@ -397,7 +397,7 @@ def test_digest_with_a_model_checks_its_arguments(served, models):
         result = digest(served, *args)
         assert result.returncode == 1 and error in result.stderr, (args, result.stderr)
     assert "--all needs --model" in served.cli("digest", "--all").stderr
-    assert "--watch, --interval, --keep-failed, and --mounts need --model" in served.cli("digest", "--watch").stderr
+    assert "--watch, --interval, --keep-failed, --every-space, and --mounts need --model" in served.cli("digest", "--watch").stderr
     assert digest(served, "fake").stdout == "Nothing is pending in space me.\n"
 
 

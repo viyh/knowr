@@ -25,7 +25,7 @@ log = logging.getLogger("knowr.intake")
 MAX_INPUT_BYTES = 1_000_000
 MAX_NOTE = 2000
 EXTENSIONS = {"text/markdown": "md", "text/plain": "txt"}
-CHANNELS = ("mcp", "http", "cli", "vacuum", "lint")
+CHANNELS = ("mcp", "http", "cli", "vacuum", "lint", "share")
 SLUG_LENGTH = 40
 
 

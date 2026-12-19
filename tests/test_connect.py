@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 from knowr.cli import main
-from knowr.connect import CLIENTS, ConnectError, snippet
+from knowr.connect import CLIENTS, ConnectError, snippet, team_snippet
 
 TOKEN = "knowr_" + "a" * 52
 
@@ -71,3 +71,44 @@ def test_the_command_prints_a_snippet_and_refuses_a_bad_port(capsys):
     assert capsys.readouterr().out == snippet("agy")
     assert main(["connect", "codex", "--http", "--port", "0"]) == 1
     assert "the port must be from 1 to 65535" in capsys.readouterr().err
+
+
+def test_a_member_connects_to_a_team_knowr_next_to_their_own(tmp_path):
+    text = team_snippet("claude-code", "https://knowr.crew.example/", "alice")
+    assert "knowr token create alice.claude-code --scope write --space SPACE" in text
+    assert "security add-generic-password -s knowr -a alice.claude-code@knowr.crew.example -w" in text
+    bin_folder = tmp_path / "bin"
+    bin_folder.mkdir()
+    stub(bin_folder, "security", f'[ "$*" = "find-generic-password -s knowr -a alice.claude-code@knowr.crew.example -w" ] && echo {TOKEN}')
+    stub(bin_folder, "claude", 'for word in "$@"; do printf "%s\\n" "$word"; done')
+    env = {**os.environ, "PATH": f"{bin_folder}:{os.environ['PATH']}"}
+    words = subprocess.run(["sh", "-c", text[text.index("claude mcp add-json") :]], env=env, capture_output=True, text=True, check=True).stdout.split("\n", 5)
+    assert words[:5] == ["mcp", "add-json", "--scope", "user", "knowr-team"]
+    server = json.loads(words[5])
+    assert server["url"] == "https://knowr.crew.example/mcp"
+    printed = subprocess.run(["sh", "-c", server["headersHelper"]], env=env, capture_output=True, text=True, check=True).stdout
+    assert json.loads(printed) == {"Authorization": f"Bearer {TOKEN}"}
+
+    codex = team_snippet("codex", "https://knowr.crew.example", "alice")
+    assert ["codex", "mcp", "add", "knowr-team", "--url", "https://knowr.crew.example/mcp", "--bearer-token-env-var", "KNOWR_TEAM_TOKEN"] in commands(codex)
+
+
+@pytest.mark.parametrize(
+    "client, url, member, message",
+    [
+        ("claude-code", "http://knowr.crew.example", "alice", "use https for a knowr beyond loopback"),
+        ("claude-code", "https://knowr.crew.example", "alice.smith", "without dots"),
+        ("claude-code", "ftp://knowr.crew.example", "alice", "isn't a plain http or https URL"),
+        ("agy", "https://knowr.crew.example", "alice", "agy connects over stdio, so it can't reach another knowr"),
+    ],
+)
+def test_team_snippets_refuse_mistakes(client, url, member, message):
+    with pytest.raises(ConnectError, match=message):
+        team_snippet(client, url, member)
+
+
+def test_url_and_member_go_together(capsys):
+    assert main(["connect", "codex", "--url", "https://knowr.crew.example"]) == 1
+    assert "--url and --member go together" in capsys.readouterr().err
+    assert main(["connect", "codex", "--url", "http://127.0.0.1:9000", "--member", "bob"]) == 0
+    assert "bob.codex@127.0.0.1" in capsys.readouterr().out

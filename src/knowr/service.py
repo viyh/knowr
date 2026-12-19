@@ -51,8 +51,9 @@ SINCE = re.compile(r"([1-9][0-9]{0,4})([hdw])")
 MAX_BODY = 8 * 1024 * 1024
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "worksheet", "instructions")
-LOCAL_CHANNELS = ("cli", "mcp", "vacuum")
-NETWORK_CHANNELS = ("http", "mcp", "vacuum")
+LOCAL_CHANNELS = ("cli", "mcp", "vacuum", "share")
+NETWORK_CHANNELS = ("http", "mcp", "vacuum", "share")
+DEFAULT_PATH_SPACE = "_"
 MAX_BATCH = 500
 ORIGIN_FIELDS = {
     "tool": (str,),
@@ -113,12 +114,38 @@ class Service:
         self.worksheets = Worksheets()
 
     def space(self, name: str, caller: Caller, *, write: bool = False) -> Space:
-        """The named space, if the caller may use it; a space a token can't read looks like one that doesn't exist."""
+        """The named space, if the caller may use it; a space a token can't read looks like one that doesn't exist.
+        _ names the caller's default space."""
+        if name == DEFAULT_PATH_SPACE:
+            name = self.default_space(caller)
         if not caller.can_read(name):
             raise SpaceError(f"there's no space named {name!r}")
         if write and not caller.can_write(name):
             raise ApiError(403, f"this token can only read space {name}")
         return self.instance.space(name)
+
+    def claims(self, space: Space, ids: list[str]) -> list[dict]:
+        """The current text of each claim named that the space has, in the order asked."""
+        with self.index(space).reading() as snapshot:
+            rows = snapshot.con.execute(
+                "SELECT claim_id, page, text FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL AND list_contains(?, claim_id)",
+                [ids],
+            ).fetchall()
+        found = {row[0]: {"claim": row[0], "page": row[1], "text": row[2]} for row in rows}
+        return [found[claim] for claim in ids if claim in found]
+
+    def default_space(self, caller: Caller) -> str:
+        """The space a request that names none uses: over the socket, me; for a token, its only space, or me if it
+        can read it."""
+        if caller.token is None or DEFAULT_SPACE in caller.token.spaces:
+            return DEFAULT_SPACE
+        if len(caller.token.spaces) == 1:
+            return caller.token.spaces[0]
+        raise ApiError(400, f"name a space: this token can use {', '.join(caller.token.spaces)}")
+
+    def create_space(self, name: str, description: str | None, team: bool) -> Space:
+        with self._lock:
+            return self.instance.create_space(name, description, team)
 
     def index(self, space: Space) -> Index:
         with self._lock:
@@ -354,6 +381,18 @@ async def digest_endpoint(request: Request) -> JSONResponse:
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 
 
+async def claims_endpoint(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    body = _fields(await _body(request), {"ids": (list,)})
+    ids = body.get("ids")
+    if not ids or len(ids) > 100 or not all(isinstance(claim, str) for claim in ids):
+        raise ApiError(400, "ids must be a list of 1 to 100 claim IDs")
+    space = service.space(request.path_params["space"], caller)
+    found = await run_in_threadpool(service.claims, space, ids)
+    have = {claim["claim"] for claim in found}
+    return JSONResponse({"claims": found, "missing": [claim for claim in ids if claim not in have]})
+
+
 async def origins_endpoint(request: Request) -> JSONResponse:
     service, caller = _context(request)
     space = service.space(request.path_params["space"], caller)
@@ -371,6 +410,21 @@ async def timezone(request: Request) -> JSONResponse:
 async def list_spaces(request: Request) -> JSONResponse:
     service, _ = _context(request)
     return JSONResponse({"spaces": await run_in_threadpool(service.spaces)})
+
+
+async def new_space(request: Request) -> JSONResponse:
+    service, _ = _context(request)
+    body = _fields(await _body(request), {"name": (str,), "description": (str,), "team": (bool,)})
+    if body.get("name") is None:
+        raise ApiError(400, "name is required")
+    description = body.get("description")
+    if description is not None and not 0 < len(description.strip()) <= 500:
+        raise ApiError(400, "description must be 1 to 500 characters")
+    try:
+        space = await run_in_threadpool(service.create_space, body["name"], description, bool(body.get("team")))
+    except SpaceError as error:
+        raise ApiError(409 if "already" in str(error) else 400, str(error)) from None
+    return JSONResponse({"name": space.name, "description": " ".join(space.config["description"].split()), "team": bool(body.get("team"))})
 
 
 async def rebuild(request: Request) -> JSONResponse:
@@ -469,6 +523,13 @@ async def create_token(request: Request) -> JSONResponse:
         service.space(space, caller)
     token = await run_in_threadpool(service.tokens.create, name, spaces, scope)
     return JSONResponse({"name": name, "token": token, "spaces": sorted(set(spaces)), "scope": scope})
+
+
+async def revoke_member(request: Request) -> JSONResponse:
+    service, _ = _context(request)
+    member = request.path_params["member"]
+    revoked = await run_in_threadpool(service.tokens.revoke_member, member)
+    return JSONResponse({"member": member, "revoked": revoked})
 
 
 async def revoke_token(request: Request) -> JSONResponse:
@@ -708,11 +769,13 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
         Route("/v0/s/{space}/tell", tell_endpoint, methods=["POST"]),
         Route("/v0/s/{space}/batch", batch_endpoint, methods=["POST"]),
         Route("/v0/s/{space}/origins/{tool}", origins_endpoint),
+        Route("/v0/s/{space}/claims", claims_endpoint, methods=["POST"]),
         Route("/v0/s/{space}/digest", digest_endpoint, methods=["POST"]),
     ]
     if local:
         routes += [
             Route("/v0/admin/spaces", list_spaces),
+            Route("/v0/admin/spaces", new_space, methods=["POST"]),
             Route("/v0/admin/timezone", timezone),
             Route("/v0/admin/s/{space}/rebuild", rebuild, methods=["POST"]),
             Route("/v0/admin/s/{space}/lint", lint_space),
@@ -725,6 +788,7 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
             Route("/v0/admin/tokens", list_tokens),
             Route("/v0/admin/tokens", create_token, methods=["POST"]),
             Route("/v0/admin/tokens/{name}", revoke_token, methods=["DELETE"]),
+            Route("/v0/admin/members/{member}", revoke_member, methods=["DELETE"]),
         ]
     else:
         routes.append(Route("/mcp", mcp_endpoint, methods=["GET", "POST", "DELETE"]))

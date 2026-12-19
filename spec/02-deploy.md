@@ -73,7 +73,7 @@ The same image runs under compose or Kubernetes:
 - `knowr` commands run with `kubectl exec`.
 - A first token can come from a mounted secret, so no one has to exec in ([03-security.md](03-security.md)).
 
-Group spaces and sharing arrive in M5.
+Team spaces, members' tokens, sharing, and a compose file with a TLS 1.3 proxy are in [docs/teams.md](../docs/teams.md).
 
 ## Leaving
 

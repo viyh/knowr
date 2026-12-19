@@ -2,10 +2,14 @@
 config; those files are the user's."""
 
 import json
+import re
 import shlex
+from urllib.parse import urlsplit
 
 CLIENTS = ("claude-code", "claude-desktop", "codex", "agy")
 KEYCHAIN_SERVICE = "knowr"
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+MEMBER = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 
 
 class ConnectError(Exception):
@@ -61,6 +65,55 @@ def snippet(client: str, *, http: bool = False, container: str = "knowr", port: 
     if http:
         raise ConnectError("agy connects over stdio; leave out --http")
     return _lines("agy, in every project:", _command("agy", "mcp", "add", "knowr", "--", *stdio))
+
+
+def team_snippet(client: str, url: str, member: str) -> str:
+    """The lines that connect one member's client to a team's knowr: a token the team's administrator makes, named
+    member.client, kept in the Keychain, and an MCP server named knowr-team."""
+    if client not in CLIENTS:
+        raise ConnectError(f"there's no client named {client!r}; there are {', '.join(CLIENTS)}")
+    if client in ("claude-desktop", "agy"):
+        raise ConnectError(f"{'Claude Desktop' if client == 'claude-desktop' else 'agy'} connects over stdio, so it can't reach another knowr")
+    if not MEMBER.fullmatch(member):
+        raise ConnectError("the member name must be lowercase letters, digits, and dashes, without dots")
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.query or parts.fragment or parts.username:
+        raise ConnectError(f"{url!r} isn't a plain http or https URL")
+    if parts.scheme == "http" and parts.hostname not in LOOPBACK:
+        raise ConnectError("use https for a knowr beyond loopback")
+    endpoint = url.rstrip("/") + "/mcp"
+    name = f"{member}.{client}"
+    account = f"{name}@{parts.hostname}"
+    steps = [
+        "# 1. The team's administrator makes your token, naming the team's space, and sends it to you safely:",
+        f"#    knowr token create {name} --scope write --space SPACE",
+        "# 2. Keep it in the Keychain; paste the token at the prompt:",
+        _command("security", "add-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"),
+    ]
+    if client == "claude-code":
+        server = {"type": "http", "url": endpoint, "headersHelper": headers_helper(account)}
+        return "\n".join(
+            [
+                *steps,
+                "# 3. Add the team's knowr to Claude Code in every project, next to your own:",
+                "claude mcp add-json --scope user knowr-team \"$(cat <<'JSON'",
+                json.dumps(server),
+                "JSON",
+                ')"',
+                "",
+            ]
+        )
+    lookup = f"security find-generic-password -s {KEYCHAIN_SERVICE} -a {shlex.quote(account)} -w"
+    return "\n".join(
+        [
+            *steps,
+            "# 3. Add the team's knowr to Codex, which reads the token from KNOWR_TEAM_TOKEN:",
+            _command("codex", "mcp", "add", "knowr-team", "--url", endpoint, "--bearer-token-env-var", "KNOWR_TEAM_TOKEN"),
+            "# 4. Start Codex with the token from the Keychain:",
+            f'KNOWR_TEAM_TOKEN="$({lookup})" codex',
+            "",
+        ]
+    )
 
 
 def headers_helper(account: str) -> str:

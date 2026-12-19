@@ -42,11 +42,20 @@ class Token:
     spaces: tuple[str, ...]
     scope: str
 
+    @property
+    def member(self) -> str:
+        return member(self.name)
+
     def can_read(self, space: str) -> bool:
         return space in self.spaces
 
     def can_write(self, space: str) -> bool:
         return self.scope == "write" and space in self.spaces
+
+
+def member(name: str) -> str:
+    """The person a token belongs to: its name up to the first dot, as alice in alice.claude-code."""
+    return name.split(".", 1)[0]
 
 
 def generate() -> str:
@@ -138,10 +147,21 @@ class TokenStore:
             self._save(kept)
         log.info("token %s revoked", name)
 
-    def list(self) -> list[dict]:
-        """Every token's name, spaces, scope, and dates; never its hash."""
+    def revoke_member(self, person: str) -> list[str]:
+        """Revokes every token of a member and returns their names."""
         with self._lock:
-            return [{key: value for key, value in entry.items() if key != "sha256"} for entry in self._load()]
+            entries = self._load()
+            gone = [entry["name"] for entry in entries if member(entry["name"]) == person]
+            if not gone:
+                raise TokenError(f"member {person!r} has no tokens")
+            self._save([entry for entry in entries if member(entry["name"]) != person])
+        log.info("member %s's tokens revoked: %s", person, ", ".join(gone))
+        return gone
+
+    def list(self) -> list[dict]:
+        """Every token's name, member, spaces, scope, and dates; never its hash."""
+        with self._lock:
+            return [{key: value for key, value in entry.items() if key != "sha256"} | {"member": member(entry["name"])} for entry in self._load()]
 
     def _load(self) -> list[dict]:
         """A copy of the entries, so a failed save leaves the loaded ones as they were."""

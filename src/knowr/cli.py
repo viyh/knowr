@@ -29,11 +29,22 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     commands.add_parser("serve", help="run the service")
     commands.add_parser("mcp", help="MCP over stdio, for local clients")
+    share = commands.add_parser("share", help="send chosen claims or text to another space, here or on another knowr")
+    share.add_argument("claims", nargs="*", metavar="CLAIM", help="claim IDs whose current text to send")
+    share.add_argument("--text", help="text to send instead of claims; - reads standard input")
+    share.add_argument("--to", required=True, metavar="SPACE", help="the space to send to")
+    share.add_argument("--from", dest="source", default=DEFAULT_SPACE, metavar="SPACE", help=f"the space the claims are in (default: {DEFAULT_SPACE})")
+    share.add_argument("--url", help="another knowr's URL, such as https://knowr.example.com; the token comes from KNOWR_SHARE_TOKEN")
+    share.add_argument("--note", help="a note to send with it")
+    share.add_argument("--yes", action="store_true", help="send it even if it looks like it holds personal data")
+
     connect = commands.add_parser("connect", help="print the commands or config that connect an agent to knowr")
     connect.add_argument("client", choices=["claude-code", "claude-desktop", "codex", "agy"], help="the agent to connect")
     connect.add_argument("--http", action="store_true", help="connect over HTTP with a token from the macOS Keychain, not docker exec")
     connect.add_argument("--container", default="knowr", help="the knowr container's name (default: knowr)")
     connect.add_argument("--port", type=int, default=8765, help="the port knowr is published on, for --http (default: 8765)")
+    connect.add_argument("--url", help="connect to a team's knowr at this URL instead, over HTTPS; needs --member")
+    connect.add_argument("--member", help="with --url, your name on the team; your token is named MEMBER.CLIENT")
 
     ask = commands.add_parser("ask", help="search a space, fetch a page, or show the topic map")
     ask.add_argument("query", nargs="*", help="what to look for; leave it out for the topic map")
@@ -55,13 +66,18 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("--space", action="append", dest="spaces", help=f"a space it can use; repeat for more (default: {DEFAULT_SPACE})")
     create.add_argument("--scope", choices=SCOPES, required=True, help="read can ask; write can also tell")
     actions.add_parser("list", help="list tokens, never their values")
-    revoke = actions.add_parser("revoke", help="revoke a token")
-    revoke.add_argument("name")
+    revoke = actions.add_parser("revoke", help="revoke a token, or every token of a member")
+    revoke.add_argument("name", nargs="?", help="the token")
+    revoke.add_argument("--member", help="revoke every token of this member: the part of a token's name before the first dot")
     actions.add_parser("generate", help="print a new random token without registering it")
 
-    space = commands.add_parser("space", help="list spaces")
+    space = commands.add_parser("space", help="list or create spaces")
     space_actions = space.add_subparsers(dest="action", metavar="ACTION", required=True)
     space_actions.add_parser("list", help="list spaces and their descriptions")
+    space_create = space_actions.add_parser("create", help="create a space")
+    space_create.add_argument("name", help="lowercase letters, digits, and dashes, at most 32")
+    space_create.add_argument("--description", help="what belongs in the space; agents see it")
+    space_create.add_argument("--team", action="store_true", help="a team's space: text that looks like personal data waits for review")
 
     index = commands.add_parser("index", help="rebuild the index from git")
     index.add_argument("--rebuild", action="store_true", required=True, help="delete the index and build it again")
@@ -97,6 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
     digest.add_argument("--model", metavar="NAME", help="digest with a model backend named in models.yaml")
     digest.add_argument("--all", action="store_true", help="with --model, digest every pending proposal, one at a time")
     digest.add_argument("--watch", action="store_true", help="with --model, keep digesting pending proposals as they arrive")
+    digest.add_argument("--every-space", action="store_true", help="with --watch, digest pending proposals in every space, not only --space")
     digest.add_argument("--interval", help="with --watch, how often to check, such as 60s (default: 60s)")
     digest.add_argument("--keep-failed", metavar="DIR", help="with --watch, save each failed digest's replies and problems in DIR")
     digest.add_argument("--mounts", action="store_true", help="with --model, print the files knowr-digest mounts from the data folder")
@@ -199,10 +216,15 @@ def _service_timezone(client: Client) -> None:
 
 
 def cmd_connect(args: argparse.Namespace) -> int:
-    from knowr.connect import ConnectError, snippet
+    from knowr.connect import ConnectError, snippet, team_snippet
 
+    if (args.url is None) != (args.member is None):
+        raise UsageError("--url and --member go together")
     try:
-        print(snippet(args.client, http=args.http, container=args.container, port=args.port), end="")
+        if args.url is not None:
+            print(team_snippet(args.client, args.url, args.member), end="")
+        else:
+            print(snippet(args.client, http=args.http, container=args.container, port=args.port), end="")
     except ConnectError as error:
         raise UsageError(str(error)) from None
     return 0
@@ -248,6 +270,48 @@ def cmd_tell(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_share(args: argparse.Namespace) -> int:
+    from knowr import personal
+    from knowr.client import RemoteClient
+
+    if bool(args.claims) == (args.text is not None):
+        raise UsageError("give claim IDs or --text")
+    local = Client()
+    if args.claims:
+        got = local.post("s", args.source, "claims", body={"ids": args.claims})
+        if got["missing"]:
+            raise UsageError(f"space {args.source} has no current claim {', '.join(got['missing'])}")
+        text = "".join(f"- {claim['text']}\n" for claim in got["claims"])
+        note = f"shared from space {args.source}: {', '.join(args.claims)}"
+    else:
+        text = sys.stdin.read() if args.text == "-" else args.text
+        if not text.strip():
+            raise UsageError("there's no text to send")
+        text = text if text.endswith("\n") else text + "\n"
+        note = f"shared from space {args.source}"
+    hits = personal.find(text)
+    if hits and not args.yes:
+        for hit in hits:
+            print(f"line {hit.line}: {personal.KINDS[hit.kind]} ({hit.value})", file=sys.stderr)
+        if not sys.stdin.isatty() or args.text == "-":
+            raise UsageError("that looks like it holds personal data; check it, then pass --yes to send it anyway")
+        if input("Send it anyway? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Not sent.")
+            return 1
+    target = local
+    if args.url:
+        token = os.environ.get("KNOWR_SHARE_TOKEN", "").strip()
+        if not token:
+            raise UsageError("--url needs KNOWR_SHARE_TOKEN, a token for the other knowr")
+        try:
+            target = RemoteClient(args.url, token)
+        except ValueError as error:
+            raise UsageError(str(error)) from None
+    body = {"input": text, "channel": "share", "note": args.note or note}
+    print(json.dumps(target.post("s", args.to, "tell", body=body), indent=2))
+    return 0
+
+
 def cmd_token(args: argparse.Namespace) -> int:
     if args.action == "generate":
         from knowr.tokens import generate
@@ -264,19 +328,30 @@ def cmd_token(args: argparse.Namespace) -> int:
         tokens = client.get("admin", "tokens")["tokens"]
         if not tokens:
             print("No tokens.")
-        rows = [("NAME", "SCOPE", "SPACES", "CREATED", "LAST USED")]
-        rows += [(t["name"], t["scope"], ",".join(t["spaces"]), t["created"], t["last_used"] or "never") for t in tokens]
+        rows = [("NAME", "MEMBER", "SCOPE", "SPACES", "CREATED", "LAST USED")]
+        rows += [(t["name"], t["member"], t["scope"], ",".join(t["spaces"]), t["created"], t["last_used"] or "never") for t in tokens]
         if tokens:
             widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
             for row in rows:
                 print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
     elif args.action == "revoke":
-        client.delete("admin", "tokens", args.name)
-        print(f"Revoked token {args.name}.")
+        if (args.name is None) == (args.member is None):
+            raise UsageError("give a token's name or --member")
+        if args.member is not None:
+            revoked = client.delete("admin", "members", args.member)["revoked"]
+            print(f"Revoked {args.member}'s tokens: {', '.join(revoked)}.")
+        else:
+            client.delete("admin", "tokens", args.name)
+            print(f"Revoked token {args.name}.")
     return 0
 
 
 def cmd_space(args: argparse.Namespace) -> int:
+    if args.action == "create":
+        body = {"name": args.name, "team": args.team, **({"description": args.description} if args.description else {})}
+        created = Client().post("admin", "spaces", body=body)
+        print(f"Created {'team ' if created['team'] else ''}space {created['name']}: {created['description']}")
+        return 0
     for space in Client().get("admin", "spaces")["spaces"]:
         print(f"{space['name']}: {space['description']}" if space["description"] else space["name"])
     return 0
@@ -371,15 +446,15 @@ def cmd_digest(args: argparse.Namespace) -> int:
             raise UsageError("--model fills in worksheets itself; leave out --worksheet and --ops")
         if sum([bool(args.proposal), args.all, args.watch, args.mounts]) > 1:
             raise UsageError("give one of --proposal, --all, --watch, or --mounts")
-        if (args.interval is not None or args.keep_failed is not None) and not args.watch:
-            raise UsageError("--interval and --keep-failed go with --watch")
+        if (args.interval is not None or args.keep_failed is not None or args.every_space) and not args.watch:
+            raise UsageError("--interval, --keep-failed, and --every-space go with --watch")
         if args.mounts:
             return _watch_mounts(args.model)
         if args.watch:
             return _watch(args, client)
         return _digest_with_model(args, client)
-    if args.watch or args.mounts or args.interval is not None or args.keep_failed is not None:
-        raise UsageError("--watch, --interval, --keep-failed, and --mounts need --model")
+    if args.watch or args.mounts or args.interval is not None or args.keep_failed is not None or args.every_space:
+        raise UsageError("--watch, --interval, --keep-failed, --every-space, and --mounts need --model")
     if args.all:
         raise UsageError("--all needs --model")
     if args.worksheet is None:
@@ -470,7 +545,10 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
         raise UsageError(f"--keep-failed needs a folder that exists: {keep}")
     path = Instance.from_env().root / FILE
     started = _signature(path)
-    return watch(client, args.space, args.model, entry, sys.stdout, interval=interval, changed=lambda: _signature(path) != started, stop=stop_on_signals(), keep=keep)
+    every = (lambda: [space["name"] for space in client.get("admin", "spaces")["spaces"]]) if args.every_space else None
+    return watch(
+        client, args.space, args.model, entry, sys.stdout, interval=interval, changed=lambda: _signature(path) != started, stop=stop_on_signals(), keep=keep, spaces=every
+    )
 
 
 def _signature(path: Path) -> tuple | None:
@@ -914,6 +992,7 @@ COMMANDS = {
     "ask": cmd_ask,
     "connect": cmd_connect,
     "tell": cmd_tell,
+    "share": cmd_share,
     "token": cmd_token,
     "space": cmd_space,
     "index": cmd_index,

@@ -11,7 +11,7 @@
 
 **Not in the MVP:**
 - model backends (M4);
-- group spaces, sharing between spaces, and team review (M5);
+- team spaces, members, sharing between spaces, and team review (M5; see [plans/m5b.md](../plans/m5b.md));
 - embeddings and exporters;
 - parsers beyond Markdown and plain text;
 - built-in TLS and encryption inside knowr.

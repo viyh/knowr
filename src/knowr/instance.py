@@ -1,5 +1,6 @@
 """An instance's data folder: its spaces, its token file, and first start."""
 
+import json
 import os
 import re
 import shutil
@@ -15,6 +16,7 @@ from knowr.pages import Finding, Page, parse_page
 
 SPACE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 DEFAULT_SPACE = "me"
+TEAM_DESCRIPTION = "Team knowledge: facts, decisions, procedures, and status the team shares."
 SKIPPED_DIRS = {".git", ".knowr", "raw"}
 # A time zone name such as America/Los_Angeles, or a POSIX rule such as PST8PDT,M3.2.0,M11.1.0.
 TIMEZONE = re.compile(r"(?!.*\.\.)[A-Za-z<][A-Za-z0-9_+\-/<>,.:]{0,63}")
@@ -27,12 +29,12 @@ def is_page_path(path: str) -> bool:
     return path.endswith(".md") and parts[0] not in SKIPPED_DIRS and ".git" not in parts
 
 
-DEFAULT_CONFIG = """\
+CONFIG_TEMPLATE = """\
 # How knowr treats this space. Missing keys take their defaults.
 version: 0
 
 # What belongs in this space. Agents see it, so they can skip input that doesn't fit.
-description: "Personal knowledge: facts, decisions, preferences, procedures, and status."
+description: {description}
 
 # Where new pages go, and the kind a page gets when its frontmatter doesn't say.
 pages_root: pages
@@ -69,9 +71,11 @@ channels:
   cli: agent
   vacuum: imported
   lint: agent
+  share: agent
 """
+PERSONAL_DESCRIPTION = "Personal knowledge: facts, decisions, preferences, procedures, and status."
 
-DEFAULT_POLICY = """\
+POLICY_TEMPLATE = """\
 # What merges on its own and what waits for a person. For each page, the last
 # matching rule wins; across pages, the strictest action wins.
 version: 0
@@ -103,6 +107,16 @@ hold:
   left_out: false
   # A worksheet whose budget left out claims about its inputs' files.
   truncated: false
+  # Text that looks like personal data: email addresses, phone numbers, IP
+  # addresses, home paths, and .local names. On in team spaces.
+  personal_data: {personal_data}
+  # Text shared from another space with knowr share.
+  share: false
+
+# Matches the personal-data check lets through, as regular expressions, such
+# as your team's own email domain: '.*@example\\.com'.
+personal_data:
+  allow: []
 
 # Your own files, written as instructions to agents, by the source the vacuum
 # names: CLAUDE.md, rules, and agent memories.
@@ -198,11 +212,17 @@ class Instance:
         )
 
     def space(self, name: str) -> "Space":
-        if not SPACE_NAME.fullmatch(name):
-            raise SpaceError(f"{name!r} isn't a space name: lowercase letters, digits, and dashes, at most 32")
-        root = self.spaces_dir / name
+        root = self.spaces_dir / _space_name(name)
         if not root.is_dir() or root.is_symlink():
             raise SpaceError(f"there's no space named {name!r}")
+        return Space(name, root, self.cache)
+
+    def create_space(self, name: str, description: str | None = None, team: bool = False) -> "Space":
+        """Makes a new space; a team space holds text that looks like personal data for review."""
+        root = self.spaces_dir / _space_name(name)
+        if root.exists():
+            raise SpaceError(f"there's already a space named {name!r}")
+        create_space(root, description, team)
         return Space(name, root, self.cache)
 
     def tokens(self) -> dict:
@@ -329,7 +349,24 @@ def duplicate_claims(pages: list[Page]) -> list[Finding]:
     return findings
 
 
-def create_space(root: Path) -> None:
+def _space_name(name: str) -> str:
+    if not SPACE_NAME.fullmatch(name):
+        raise SpaceError(f"{name!r} isn't a space name: lowercase letters, digits, and dashes, at most 32")
+    return name
+
+
+def default_config(description: str | None = None, team: bool = False) -> str:
+    """A new space's config.yaml, with its description."""
+    text = description if description is not None else TEAM_DESCRIPTION if team else PERSONAL_DESCRIPTION
+    return CONFIG_TEMPLATE.replace("{description}", json.dumps(" ".join(text.split()), ensure_ascii=False))
+
+
+def default_policy(team: bool = False) -> str:
+    """A new space's policy.yaml: a team space holds text that looks like personal data."""
+    return POLICY_TEMPLATE.replace("{personal_data}", "true" if team else "false")
+
+
+def create_space(root: Path, description: str | None = None, team: bool = False) -> None:
     """Creates a space with default config and policy, in one commit. Builds it aside, then moves it in place."""
     staging = root.parent / f".{root.name}.creating"
     if staging.exists():
@@ -337,9 +374,12 @@ def create_space(root: Path) -> None:
     repo = Repo(staging)
     repo.init()
     (staging / ".knowr").mkdir()
-    (staging / ".knowr" / "config.yaml").write_text(DEFAULT_CONFIG)
-    (staging / ".knowr" / "policy.yaml").write_text(DEFAULT_POLICY)
+    (staging / ".knowr" / "config.yaml").write_text(default_config(description, team))
+    (staging / ".knowr" / "policy.yaml").write_text(default_policy(team))
     with repo.write_lock():
         repo.commit_all(f"knowr: create space {root.name}")
     staging.rename(root)
 
+
+DEFAULT_CONFIG = default_config()
+DEFAULT_POLICY = default_policy()

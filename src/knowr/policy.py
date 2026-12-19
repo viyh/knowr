@@ -12,11 +12,13 @@ from pathlib import PurePosixPath
 STRICTNESS = {"auto": 0, "auto-if-additive": 1, "review": 2}
 ADDITIVE = ("create_page", "add_claim", "add_source")
 RANK = {"imported": 0, "agent": 1, "reviewed": 2, "owner": 2}
-HOLDS = {"conflict": True, "stronger_claim": False, "retraction": False, "late_fact": True, "instruction": True, "secret": False, "left_out": False, "truncated": False}
+HOLDS = {"conflict": True, "stronger_claim": False, "retraction": False, "late_fact": True, "instruction": True, "secret": False, "left_out": False, "truncated": False, "personal_data": False, "share": False}
 OWN_INSTRUCTIONS = ("user-instructions", "user-rules", "auto-memory")
 UNDATED_SINCE = "source"
 CONFLICT = "flags a conflict for a person to decide"
 LATE = "an older fact arriving late:"
+PERSONAL = "may hold personal data:"
+SHARE = "shares text from another space"
 INSTRUCTION = "skipped lines that read as instructions to an agent"
 OWN_INSTRUCTION = "skipped lines that read as instructions to an agent, in your own files"
 

@@ -44,7 +44,7 @@ def test_create_stores_only_a_hash(store):
     assert text.startswith("# Network tokens")
     assert stat.S_IMODE(os.stat(store.path).st_mode) == 0o600
     assert files.load_yaml(store.path, "tokens")["tokens"][0]["name"] == "laptop"
-    assert store.list() == [{"name": "laptop", "spaces": ["me"], "scope": "read", "created": "2026-12-12T15:00:00+00:00", "last_used": None}]
+    assert store.list() == [{"name": "laptop", "spaces": ["me"], "scope": "read", "created": "2026-12-12T15:00:00+00:00", "last_used": None, "member": "laptop"}]
 
 
 def test_verify_returns_the_grant(store):

@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any
 
-from knowr import edits, intake, policy, proposals, review, secrets
+from knowr import edits, intake, personal, policy, proposals, review, secrets
 from knowr.git import GitError, Repo
 from knowr.index import Index, local_time
 from knowr.instance import Space, is_page_path
@@ -108,10 +108,14 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         applied = apply_operations(base, submission["operations"], refs, lambda: edits.new_claim_id(taken))
         own = {ref for ref, envelope in zip(sorted(refs, key=lambda ref: int(ref[1:])), envelopes) if policy.own(space.policy, envelope.get("origin"))}
         decision = _decide(space.policy, submission, applied, base, claims, envelopes, config, own)
+        hold = policy.holds(space.policy)
         extra = [("left_out", f"left out {_failed(len(dropped), 'operation')}")] if dropped else []
         extra += [("left_out", f"cleared {_failed(cleared, 'skip note')}")] if cleared else []
         extra += [("truncated", truncation(sheet.left_out))] if sheet.left_out else []
-        hold = policy.holds(space.policy)
+        if hold["personal_data"] and (hits := _personal(repo, input_commit, refs, envelopes, submission, space.policy)):
+            extra.append(("personal_data", f"{policy.PERSONAL} {personal.describe(hits)}"))
+        if any(envelope.get("channel") == "share" for envelope in envelopes):
+            extra.append(("share", policy.SHARE))
         if decision.merge and any(hold[kind] for kind, _ in extra):
             decision = Decision(False, tuple(reason for _, reason in extra))
         elif extra:
@@ -228,6 +232,29 @@ def _input_commit(repo: Repo, sheet: Worksheet, skipped: list[dict]) -> tuple[st
     if parent == sheet.base and not lines:
         return head, refs, envelopes
     return repo.make_commit(sheet.base, data, message, author_date.strip(), committer_date.strip()), refs, envelopes
+
+
+def _personal(repo: Repo, commit: str, refs: Mapping[str, tuple[str, int]], envelopes: list[dict], submission: dict, policy_doc: Mapping) -> list[personal.Hit]:
+    """What looks like personal data in the inputs (but lint's, which quote claims already in the space) and in the
+    text the operations and summary would add."""
+    allow = (policy_doc.get("personal_data") or {}).get("allow") or []
+    texts = []
+    for (_, (path, _)), envelope in zip(sorted(refs.items(), key=lambda item: int(item[0][1:])), envelopes):
+        if envelope.get("channel") != "lint" and (data := repo.show(commit, path)) is not None:
+            texts.append(data.decode("utf-8", "replace"))
+    texts += [submission.get("summary") or "", *_strings(submission["operations"])]
+    return [hit for text in texts for hit in personal.find(text, allow)]
+
+
+def _strings(value: Any) -> list[str]:
+    """Every string an operation would write: its text, title, sections, keywords, and reason."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [text for key, item in value.items() if key not in ("op", "claim", "page", "input", "kind") for text in _strings(item)]
+    if isinstance(value, list):
+        return [text for item in value for text in _strings(item)]
+    return []
 
 
 def _redact(text: str, numbers: set[int]) -> str:
@@ -363,7 +390,13 @@ def problems_text(problems: list[Problem]) -> str:
     return "\n".join(f"operation {p.index}, {p.field}: {p.message}" if p.index is not None else f"{p.field}: {p.message}" for p in problems)
 
 
-CARRIED = (("supersedes ", "stronger_claim"), ("retracts ", "retraction"), (policy.LATE, "late_fact"))
+CARRIED = (
+    ("supersedes ", "stronger_claim"),
+    ("retracts ", "retraction"),
+    (policy.LATE, "late_fact"),
+    (policy.PERSONAL, "personal_data"),
+    (policy.SHARE, "share"),
+)
 LEFT_OUT = ("left out ", "cleared ")
 TRUNCATED = "the worksheet's budget left out "
 

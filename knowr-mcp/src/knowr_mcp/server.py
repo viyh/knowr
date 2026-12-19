@@ -16,7 +16,7 @@ from pydantic import Field
 from knowr_mcp import __version__
 from knowr_mcp.client import Client, ServiceError, Unreachable
 
-DEFAULT_SPACE = "me"
+DEFAULT_SPACE = "_"
 
 ASK = (
     "Search the knowledge base. With a query, returns the best-matching claims, page text, and unreviewed inputs, "
@@ -38,7 +38,7 @@ DIGEST = (
     "to fix and resubmit, or commits them to the proposal for a person to review.\n\nThe guide:\n\n"
 )
 
-Space = Annotated[str, Field(description="the space to use")]
+Space = Annotated[str, Field(description="the space to use; leave it out for your default space")]
 
 
 @dataclass(frozen=True)
@@ -136,12 +136,80 @@ def http_app(client: Client, setup: Setup) -> Any:
     """MCP over HTTP at /mcp, stateless and answering in JSON. The service's port checks Host, Origin, and the token
     before passing a request on; the tools pass the request's token on to the API, which decides what it may do."""
     server = build(client, setup)
-    return server.streamable_http_app(
+    app = server.streamable_http_app(
         streamable_http_path="/mcp",
         stateless_http=True,
         json_response=True,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
+    return TokenInstructions(app, client)
+
+
+class TokenInstructions:
+    """Gives a client that initializes over HTTP the instructions for its own token: the base text, then a line for
+    each space the token can read. If they can't be fetched, the client gets the base text."""
+
+    def __init__(self, app: Any, client: Client):
+        self.app = app
+        self.client = client
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] != "http" or scope["method"] != "POST":
+            await self.app(scope, receive, send)
+            return
+        body = b""
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                break
+            body += message.get("body", b"")
+            if not message.get("more_body"):
+                break
+        delivered = False
+
+        async def replay() -> dict:
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        if not _initializes(body):
+            await self.app(scope, replay, send)
+            return
+        held: list[dict] = []
+
+        async def capture(message: dict) -> None:
+            held.append(message)
+
+        await self.app(scope, replay, capture)
+        start = next(message for message in held if message["type"] == "http.response.start")
+        data = b"".join(message.get("body", b"") for message in held if message["type"] == "http.response.body")
+        if start["status"] == 200:
+            authorization = next((value.decode("latin-1") for name, value in scope["headers"] if name.lower() == b"authorization"), None)
+            data = await anyio.to_thread.run_sync(lambda: self._rewrite(data, authorization))
+        headers = [(name, value) for name, value in start.get("headers", []) if name.lower() != b"content-length"]
+        await send({**start, "headers": headers + [(b"content-length", str(len(data)).encode())]})
+        await send({"type": "http.response.body", "body": data, "more_body": False})
+
+    def _rewrite(self, data: bytes, authorization: str | None) -> bytes:
+        try:
+            answer = json.loads(data)
+            result = answer["result"]
+            if authorization is None or not isinstance(result, dict):
+                return data
+            result["instructions"] = self.client.request("GET", ("instructions",), headers={"Authorization": authorization})["instructions"]
+        except (ValueError, KeyError, TypeError, ServiceError, Unreachable, OSError):
+            return data
+        return json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _initializes(body: bytes) -> bool:
+    try:
+        message = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(message, dict) and message.get("method") == "initialize"
 
 
 def connect(client: Client, wait: float, spaces: bool = True) -> Setup:

@@ -19,6 +19,8 @@ hold:
   conflict: true
   stronger_claim: false
   retraction: false
+  personal_data: false
+  share: false
   late_fact: true
   instruction: true
   secret: false
@@ -26,6 +28,9 @@ hold:
   truncated: false
 
 own_instructions: [user-instructions, user-rules, auto-memory]
+
+personal_data:
+  allow: []
 
 undated_since: source
 
@@ -51,6 +56,9 @@ rules:
   - `secret`: any `skipped` entry with reason `secret`. The value never reaches a page either way. Off by default.
   - `left_out`: operations left out, or skip notes cleared, on the last try because they failed their checks ([07-tell-digest.md](07-tell-digest.md)). Off by default.
   - `truncated`: a worksheet whose budget left out claims on pages its inputs name or citing earlier versions of their files ([07-tell-digest.md](07-tell-digest.md#choosing-context-deterministic)). Off by default.
+  - `personal_data`: an input, or text the operations or summary would add, that looks like personal data ([03-security.md](03-security.md#personal-data)); lint inputs don't count. The reason names the kinds found, never the values. The check runs only while the hold is on. Off by default, and on in a space made with `--team`.
+  - `share`: any input that came on channel `share`. Off by default.
+- **`personal_data.allow`:** regular expressions; a match one of them matches in full doesn't count, such as a team's own email domain (`'.*@crew\.example'`).
 - **Your own instructions:** files you write as instructions to agents, such as a CLAUDE.md or an agent's memories, read as instructions by design. When lines are skipped as instructions only from inputs whose origin source `own_instructions` lists (as the vacuum names them, [11-vacuum.md](11-vacuum.md)), the proposal merges with a note, whatever `instruction` says; no claim may cite the lines either way. The default lists `user-instructions`, `user-rules`, and `auto-memory`; an empty list holds them like any other input.
 - **Vacuum:** input from the vacuum is held while `tell.vacuum_action` is `review`; with `policy`, the default, the rules decide ([04-store.md](04-store.md)).
 - **No operations:** a submission with no operations touches no pages, so it merges (recording the raw input on main) unless a hold applies.

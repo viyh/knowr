@@ -60,4 +60,4 @@ flowchart LR
 
 ## Teams
 
-The same image runs under Docker Compose or Kubernetes: `/data` on a persistent volume, the port behind your TLS ingress, and `knowr` commands through `kubectl exec`. A first token can come from a mounted secret, so no one has to exec in. Group spaces, sharing between spaces, and review by separate identities arrive in M5.
+The same image runs under Docker Compose or Kubernetes: `/data` on a persistent volume, the port behind your TLS ingress, and `knowr` commands through `kubectl exec`. A first token can come from a mounted secret, so no one has to exec in. Team spaces, members' tokens, and sharing are in [teams.md](teams.md). Review by separate identities is still being designed.

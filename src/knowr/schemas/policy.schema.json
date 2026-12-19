@@ -30,7 +30,18 @@
         "instruction": {"type": "boolean", "default": true, "description": "Lines skipped as instructions to an agent, but those only from the user's own files (own_instructions)."},
         "secret": {"type": "boolean", "default": false, "description": "Lines skipped as secrets, whose values never reach a page."},
         "left_out": {"type": "boolean", "default": false, "description": "Operations left out, or skip notes cleared, on the last try because they failed their checks."},
-        "truncated": {"type": "boolean", "default": false, "description": "A worksheet whose budget left out claims on pages its inputs name or citing earlier versions of their files."}
+        "truncated": {"type": "boolean", "default": false, "description": "A worksheet whose budget left out claims on pages its inputs name or citing earlier versions of their files."},
+        "personal_data": {"type": "boolean", "default": false, "description": "Text in an input or a claim that looks like personal data: email addresses, phone numbers, IP addresses, home paths, and .local names."},
+        "share": {"type": "boolean", "default": false, "description": "Text shared from another space."}
+      }
+    },
+    "personal_data": {
+      "type": "object",
+      "description": "How the personal-data check works in this space.",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "allow": {"type": "array", "default": [], "description": "Regular expressions; a match that one of them matches in full doesn't count.", "items": {"type": "string", "minLength": 1}}
       }
     },
     "own_instructions": {

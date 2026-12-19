@@ -107,7 +107,7 @@ def test_a_read_token_asks_and_can_be_revoked(served):
 
     listed = served.cli("token", "list")
     row = next(line for line in listed.stdout.splitlines() if line.startswith("laptop "))
-    assert row.split()[:3] == ["laptop", "read", "me"]
+    assert row.split()[:4] == ["laptop", "laptop", "read", "me"]
     assert "never" not in row
 
     assert served.cli("token", "revoke", "laptop").stdout == "Revoked token laptop.\n"
@@ -134,7 +134,7 @@ def test_a_write_token_tells_over_http(served):
     for channel in ("cli",):
         refused = served.http("POST", "/v0/s/me/tell", {"input": "x", "channel": channel}, token=token)
         assert refused.status == 400
-        assert refused.body == {"error": "channel must be one of http, mcp, vacuum"}
+        assert refused.body == {"error": "channel must be one of http, mcp, vacuum, share"}
     assert "closet box" not in served.logged()
 
 
@@ -241,7 +241,7 @@ def test_ask_requests_are_checked(served, body, headers, status, error):
 
 def test_tell_requests_are_checked(served):
     assert served.local("POST", "/v0/s/me/tell", {}).body == {"error": "input is required"}
-    assert served.local("POST", "/v0/s/me/tell", {"input": "x", "channel": "http"}).body == {"error": "channel must be one of cli, mcp, vacuum"}
+    assert served.local("POST", "/v0/s/me/tell", {"input": "x", "channel": "http"}).body == {"error": "channel must be one of cli, mcp, vacuum, share"}
     assert served.local("POST", "/v0/s/me/tell", {"input": "x", "origin": {}}).body == {"error": "unknown field 'origin'"}
     empty = served.local("POST", "/v0/s/me/tell", {"input": "  \n"})
     assert (empty.status, empty.body["reason"]) == (422, "empty")
@@ -349,7 +349,7 @@ def test_the_bootstrap_token_is_registered_and_rotated(serve, tmp_path):
     secret_file.write_text(first + "\n")
     service = serve(KNOWR_BOOTSTRAP_TOKEN_FILE=str(secret_file)).start()
     assert service.http("POST", "/v0/s/me/ask", {"query": "x"}, token=first).status == 200
-    assert service.cli("token", "list").stdout.splitlines()[1].split()[:3] == ["bootstrap", "write", "me"]
+    assert service.cli("token", "list").stdout.splitlines()[1].split()[:4] == ["bootstrap", "bootstrap", "write", "me"]
     assert service.stop() == 0
 
     second = generate()
