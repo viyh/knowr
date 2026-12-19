@@ -66,7 +66,7 @@ Encryption at rest is the storage layer's job: FileVault, LUKS, or an encrypted 
 
 ## Personal data
 
-A deterministic check finds likely personal data: email addresses (but those at `example.com`, `.test`, and the other reserved names), phone numbers, IP addresses (but loopback, unspecified, and documentation ranges), home paths such as `/Users/<name>` and `/home/<name>`, and hostnames ending in `.local`. It catches likely leaks into a shared space; it can't show there are none.
+A deterministic check finds likely personal data: email addresses, phone numbers, IP addresses (but loopback, unspecified, and documentation ranges), home paths such as `/Users/<name>` and `/home/<name>`, and hostnames ending in `.local`. It catches likely leaks into a shared space; it can't show there are none.
 - **At intake,** it checks each input and its note, and the space's `personal_data` mode for the kind decides, so nothing it catches is stored as sent ([09-policy-review.md](09-policy-review.md)):
   - `redact`: the value becomes a marker naming its kind, such as `[redacted email address]`, and the envelope lists the kinds redacted. The default in a team space.
   - `approve`: the tell is refused (422, reason `personal_data`, with each kind and line) until it's sent again with `confirm_personal_data`, which an agent sets only after the person it's about agrees. Vacuum input has no one to ask, so it's redacted. The envelope lists the kinds confirmed.

@@ -23,7 +23,6 @@ IPV6 = re.compile(r"(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:]
 HOME_PATH = re.compile(r"(?<![\w/])/(?:Users|home)/(?!Shared\b)[A-Za-z0-9._-]+|(?<!\w)[A-Za-z]:\\Users\\[A-Za-z0-9._-]+")
 LOCAL_NAME = re.compile(r"(?<![\w/.-])(?:[A-Za-z0-9-]+\.)+local(?![\w-]|\.\w)", re.IGNORECASE)
 
-EXAMPLE_DOMAINS = re.compile(r"(?:^|\.)(?:example\.(?:com|net|org)|example|test|invalid|localhost)$", re.IGNORECASE)
 DOCUMENTATION = tuple(
     ipaddress.ip_network(network) for network in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")
 )
@@ -88,8 +87,7 @@ def describe(hits: Iterable[Hit]) -> str:
 
 def _matches(line: str) -> Iterable[tuple[str, re.Match]]:
     for match in EMAIL.finditer(line):
-        if not EXAMPLE_DOMAINS.search(match.group(1)):
-            yield "email", match
+        yield "email", match
     for match in PHONE.finditer(line):
         yield "phone", match
     for pattern in (IPV4, IPV6):

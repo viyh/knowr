@@ -111,11 +111,11 @@ def test_share_sends_claims_and_checks_text_for_personal_data(serve, fixture_spa
     neither = served.cli("share", "--to", "crew")
     assert neither.returncode == 1 and "give claim IDs or --text" in neither.stderr
 
-    personal = served.cli("share", "--to", "crew", "--text", "Alice runs forge; mail alice@gmail.com.")
+    personal = served.cli("share", "--to", "crew", "--text", "Alice runs forge; mail alice@example.com.")
     assert personal.returncode == 1
-    assert personal.stderr == ("line 1: an email address (alice@gmail.com)\n"
+    assert personal.stderr == ("line 1: an email address (alice@example.com)\n"
                                "knowr: that looks like it holds personal data; check it, then pass --yes to send it anyway\n")  # fmt: skip
-    sent = served.cli("share", "--to", "crew", "--text", "Alice runs forge; mail alice@gmail.com.", "--yes")
+    sent = served.cli("share", "--to", "crew", "--text", "Alice runs forge; mail alice@example.com.", "--yes")
     assert sent.returncode == 0 and json.loads(sent.stdout)["status"] == "pending"
 
 

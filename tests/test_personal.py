@@ -17,7 +17,7 @@ NOW = datetime.fromisoformat("2026-12-17T10:00:00-08:00")
 @pytest.mark.parametrize(
     "text, kind, value",
     [
-        ("Write to alice@acme.io first.", "email", "alice@acme.io"),
+        ("Write to alice@example.com first.", "email", "alice@example.com"),
         ("Call 555-555-0142 after six.", "phone", "555-555-0142"),
         ("Call (555) 555-0142.", "phone", "(555) 555-0142"),
         ("Call +1 555 555 0142.", "phone", "+1 555 555 0142"),
@@ -36,7 +36,6 @@ def test_finds_each_kind(text, kind, value):
 @pytest.mark.parametrize(
     "text",
     [
-        "Mail someone@example.com or a@b.test.",
         "It listens on 127.0.0.1:8765 and ::1, and binds 0.0.0.0.",
         "The docs use 192.0.2.10 and 2001:db8::1.",
         "The meeting is at 12:30:45; the MAC is aa:bb:cc:dd:ee:ff.",
@@ -49,8 +48,8 @@ def test_leaves_alone_what_isnt_personal(text):
 
 
 def test_allow_patterns_and_description():
-    text = "Ask ops@crew.dev or alice@gmail.com.\nThe box is 10.0.0.5 in /home/alice.\n"
-    hits = find(text, allow=[r".*@crew\.dev"])
+    text = "Ask ops@crew.example or alice@example.com.\nThe box is 10.0.0.5 in /home/alice.\n"
+    hits = find(text, allow=[r".*@crew\.example"])
     assert [(hit.kind, hit.line) for hit in hits] == [("email", 1), ("ip", 2), ("home_path", 2)]
     assert describe(hits) == "an email address, an IP address, and a home path"
     assert describe(hits[:1]) == "an email address"
@@ -77,7 +76,7 @@ def digested(space, text: str, claim: str, channel: str = "mcp", summary: str = 
 
 
 def test_redact_replaces_each_value_with_a_marker():
-    text = "Mail alice@gmail.com or call 555-555-0142.\nssh bob@nas.local\n"
+    text = "Mail alice@example.com or call 555-555-0142.\nssh bob@nas.local\n"
     assert redact(text, find(text)) == "Mail [redacted email address] or call [redacted phone number].\nssh [redacted email address]\n"
 
 
@@ -90,13 +89,13 @@ def text_of(space, receipt) -> str:
     return space.repo.show(f"refs/heads/knowr/p/{receipt['proposal']}", receipt["input"]).decode()
 
 
-MODES = "version: 0\npersonal_data:\n  mode: redact\n  kinds: {ip: allow, phone: approve}\n  allow: ['.*@crew\\.dev']\n"
+MODES = "version: 0\npersonal_data:\n  mode: redact\n  kinds: {ip: allow, phone: approve}\n  allow: ['.*@crew\\.example']\n"
 
 
 def test_modes_apply_at_intake_per_kind(fixture_space):
     space = with_policy(fixture_space("basic"), MODES)
-    told = intake.tell(space, "Alice is alice@gmail.com; alerts go to ops@crew.dev.\nThe NAS is 192.168.1.20.\n", channel="mcp", now=NOW, note="from /Users/alice/notes")
-    assert text_of(space, told) == "Alice is [redacted email address]; alerts go to ops@crew.dev.\nThe NAS is 192.168.1.20.\n"
+    told = intake.tell(space, "Alice is alice@example.com; alerts go to ops@crew.example.\nThe NAS is 192.168.1.20.\n", channel="mcp", now=NOW, note="from /Users/alice/notes")
+    assert text_of(space, told) == "Alice is [redacted email address]; alerts go to ops@crew.example.\nThe NAS is 192.168.1.20.\n"
     envelope = envelope_of(space, told)
     assert (envelope["note"], envelope["personal_data"]) == ("from [redacted home path]/notes", {"redacted": ["email", "home_path"]})
 
@@ -115,13 +114,13 @@ def test_modes_apply_at_intake_per_kind(fixture_space):
 
 def test_a_personal_space_keeps_what_it_is_told(fixture_space):
     space = with_policy(fixture_space("basic"), "version: 0\n")
-    told = intake.tell(space, "My email is alice@gmail.com.\n", channel="mcp", now=NOW)
-    assert text_of(space, told) == "My email is alice@gmail.com.\n" and "personal_data" not in envelope_of(space, told)
+    told = intake.tell(space, "My email is alice@example.com.\n", channel="mcp", now=NOW)
+    assert text_of(space, told) == "My email is alice@example.com.\n" and "personal_data" not in envelope_of(space, told)
 
 
 def test_a_batch_redacts_what_it_would_ask_about(fixture_space):
     space = with_policy(fixture_space("basic"), "version: 0\npersonal_data:\n  mode: approve\n")
-    result = intake.tell_batch(space, [intake.Item("Ask alice@gmail.com.\n")], channel="vacuum", budget=6000, now=NOW)
+    result = intake.tell_batch(space, [intake.Item("Ask alice@example.com.\n")], channel="vacuum", budget=6000, now=NOW)
     receipt = result["results"][0]["receipt"]
     assert text_of(space, receipt) == "Ask [redacted email address].\n"
 
