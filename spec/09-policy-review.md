@@ -2,7 +2,7 @@
 
 ## Policy
 
-After each digest, knowr decides, records the decision in the page commit (`Knowr-Policy`), and merges at once what policy allows, adding `Knowr-Decision: auto`. Everything else is held for review. By default nearly everything merges, including changes to claims a person approved: knowr keeps its best current version of the truth on its own. A person reads what merged with `knowr recent` and undoes a mistake with `knowr revert`, and review is for the few changes an agent can't settle, such as a conflict it flagged.
+After each digest, knowr decides, records the decision in the page commit (`Knowr-Policy`), and merges at once what policy allows, adding `Knowr-Decision: auto`. By default nothing waits for a person, in any space: knowr keeps its best current version of the truth on its own, and each case that once waited resolves itself ([Resolving on its own](#resolving-on-its-own)). A person reads what merged with `knowr recent` and undoes a mistake with `knowr revert`. A space can still make changes wait by turning holds or `review` rules on; anything held resolves itself after `hold_expires`.
 
 The trailer is `merged (<reasons>)` when policy merges a proposal and `held (<reasons>)` when it holds one. If the merge itself fails, such as on a conflict with main, the proposal is held as `held (the automatic merge failed: <why>)`. Reasons name the page, its kind, and the rule's action, or the hold, such as `supersedes kp2r8tc (reviewed) with agent input`. A merged proposal's reasons start with the notes policy made, such as `redacts a secret`, and end with the rule that let it merge.
 
@@ -16,21 +16,30 @@ defaults:
   stale_after: 180d
 
 hold:
-  conflict: true
+  conflict: false
   stronger_claim: false
   retraction: false
-  personal_data: false
-  share: false
-  late_fact: true
-  instruction: true
+  late_fact: false
+  instruction: false
   secret: false
   left_out: false
   truncated: false
+  share: false
 
-own_instructions: [user-instructions, user-rules, auto-memory]
+hold_expires: 1d
+
+disputes:
+  settle_after: 1d
+  lower_priority: dispute
+
+late_facts: history
 
 personal_data:
+  mode: allow
+  kinds: {}
   allow: []
+
+own_instructions: [user-instructions, user-rules, auto-memory]
 
 undated_since: source
 
@@ -47,18 +56,30 @@ rules:
 - **`auto`:** merge if validation passes.
 - **`auto-if-additive`:** merge only if every operation is `create_page`, `add_claim`, or `add_source`.
 - **`review`:** hold for a person.
-- **Holds, whatever the rules say:** each is on (`true`, the proposal waits for a person) or off (`false`, it merges with a note):
-  - `conflict`: any `flag_conflict`. On by default.
+- **Holds, whatever the rules say:** each is off (`false`, the default: the case resolves on its own, with a note) or on (`true`: the proposal waits for a person, until `hold_expires`):
+  - `conflict`: any `flag_conflict`. Off, it becomes a dispute.
   - `stronger_claim`: any `supersede_claim` of a claim stronger than the input's trust (any agent input against a reviewed claim). One that cites a newer version of a file the claim came from doesn't count, since the file's author updated it. Off by default.
   - `retraction`: any `retract_claim` from input weaker than `reviewed`. Off by default.
-  - `late_fact`: a `supersede_claim` whose `valid_from` is earlier than the target claim's `valid_from` (an older fact arriving late). On by default. For a target claim with no `valid_from`, `undated_since` picks the date: `source`, the default, takes its newest source's, each source dated by when the file was last modified if the vacuum saw it ([11-vacuum.md](11-vacuum.md)), or else by when knowr received it, and falls back to the day the claim was recorded when no source date is known; `recorded` always takes the day it was recorded, which after a backlog merges can be much later than the fact.
-  - `instruction`: any `skipped` entry with reason `instruction`, since the input may be trying to steer an agent. On by default. Skips in a `lint` input don't count, since knowr wrote its task lines ([13-index-lint.md](13-index-lint.md)).
+  - `late_fact`: a `supersede_claim` whose `valid_from` is earlier than the target claim's `valid_from` (an older fact arriving late). Off, `late_facts` decides. For a target claim with no `valid_from`, `undated_since` picks the date: `source`, the default, takes its newest source's, each source dated by when the file was last modified if the vacuum saw it ([11-vacuum.md](11-vacuum.md)), or else by when knowr received it, and falls back to the day the claim was recorded when no source date is known; `recorded` always takes the day it was recorded, which after a backlog merges can be much later than the fact.
+  - `instruction`: any `skipped` entry with reason `instruction`, since the input may be trying to steer an agent. Off, the lines are skipped and the rest merges with a note. Skips in a `lint` input don't count, since knowr wrote its task lines ([13-index-lint.md](13-index-lint.md)).
   - `secret`: any `skipped` entry with reason `secret`. The value never reaches a page either way. Off by default.
   - `left_out`: operations left out, or skip notes cleared, on the last try because they failed their checks ([07-tell-digest.md](07-tell-digest.md)). Off by default.
   - `truncated`: a worksheet whose budget left out claims on pages its inputs name or citing earlier versions of their files ([07-tell-digest.md](07-tell-digest.md#choosing-context-deterministic)). Off by default.
-  - `personal_data`: an input, or text the operations or summary would add, that looks like personal data ([03-security.md](03-security.md#personal-data)); lint inputs don't count. The reason names the kinds found, never the values. The check runs only while the hold is on. Off by default, and on in a space made with `--team`.
   - `share`: any input that came on channel `share`. Off by default.
-- **`personal_data.allow`:** regular expressions; a match one of them matches in full doesn't count, such as a team's own email domain (`'.*@crew\.example'`).
+- **`hold_expires`:** how long a held proposal waits, as `30m`, `6h`, or `1d` (the default). Upkeep then merges it whatever held it, its reasons kept as notes, under `waited past hold_expires`; one whose merge fails goes back to be digested again.
+- **`personal_data`:** what happens at intake to text that looks like personal data ([03-security.md](03-security.md#personal-data)). `mode` is `redact`, `approve`, or `allow` (the default; a space made with `--team` gets `redact`), `kinds` sets a mode for `email`, `phone`, `ip`, `home_path`, or `local_name`, and `allow` lists regular expressions whose full matches don't count, such as a team's own email domain (`'.*@crew\.example'`).
+
+## Resolving on its own
+
+Before the operations are applied, knowr rewrites the ones whose case would wait for a person, unless that case's hold is on:
+- **A conflict becomes a dispute.** A `flag_conflict` with text is added next to the claim it names, marked `disputes <id>` in its footnote ([05-claims.md](05-claims.md)); both stand, and `ask` and worksheets show them as disputed. One that names two claims and no text marks the newer as disputing the other. One that names a claim and no text, so there's nothing to weigh, merges as a note.
+- **Member priority settles it at once.** Each claim's priority is the highest among the members who sent its sources, from the instance's `members.yaml` ([03-security.md](03-security.md#members)); input's priority is its sender's. If one side is higher, it wins: the input replaces the claim, or it's left out, or, between two claims, the lower is retracted.
+- **A lower-priority member changing a higher-priority member's claim:** `disputes.lower_priority` decides: `dispute` (the default) adds the change as a claim disputing the one it would replace, `replace` lets it replace it, and `note` leaves it out with a note.
+- **A late fact:** `late_facts` decides: `history` (the default) adds the older fact as a past version, ending (`until`) the day the current claim began, and leaves the current claim as it is; `dispute` adds it as a claim disputing the current one.
+- **A third source settles a dispute.** An `add_source` for one side, citing an input from somewhere neither side's sources came from (a different file, or a different told input), keeps that side and retracts the others. When more than one member is involved, the input must also come from a member behind neither side, so no one settles their own dispute by telling knowr again.
+- **Time settles the rest.** Upkeep, every 5 minutes (`KNOWR_UPKEEP_INTERVAL` seconds), settles each dispute older than `disputes.settle_after` (default `1d`): the claim recorded later stays and the other is retracted, in a commit on main, `knowr: settle disputes`.
+
+Each rewrite adds a note to the proposal's reasons, such as `a new claim disputes kp2r8tc` or `kept an older fact about kp2r8tc as history, until 2026-11-02`.
 - **Your own instructions:** files you write as instructions to agents, such as a CLAUDE.md or an agent's memories, read as instructions by design. When lines are skipped as instructions only from inputs whose origin source `own_instructions` lists (as the vacuum names them, [11-vacuum.md](11-vacuum.md)), the proposal merges with a note, whatever `instruction` says; no claim may cite the lines either way. The default lists `user-instructions`, `user-rules`, and `auto-memory`; an empty list holds them like any other input.
 - **Vacuum:** input from the vacuum is held while `tell.vacuum_action` is `review`; with `policy`, the default, the rules decide ([04-store.md](04-store.md)).
 - **No operations:** a submission with no operations touches no pages, so it merges (recording the raw input on main) unless a hold applies.

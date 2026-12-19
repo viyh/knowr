@@ -146,14 +146,14 @@ def test_claims_from_a_memory_the_vacuum_reports_deleted(space):
 
     old = "raw/2026/11/2026-11-26-atlas-deploy-5497a2a3"
     envelope = json.loads((space.root / f"{old}.json").read_text())
-    text = "Deleted: ~/.claude/projects/-Users-sam-Code-atlas/memory/atlas-deploy.md\n"
+    text = "Deleted: ~/.claude/projects/-Users-alice-Code-atlas/memory/atlas-deploy.md\n"
     digest = hashlib.sha256(text.encode()).hexdigest()
     envelope.update(sha256=digest, received_at="2026-12-10T10:00:00-08:00")
     envelope["origin"].update(deleted=True, previous=f"{old}.md", modified_at=None)
     new = f"raw/2026/12/2026-12-10-atlas-deploy-{digest[:8]}"
     commit(space, {f"{new}.md": text.encode(), f"{new}.json": json.dumps(envelope).encode()})
     found = [item for item in findings(space) if item[0] == "origin-deleted"]
-    source = "~/.claude/projects/-Users-sam-Code-atlas/memory/atlas-deploy.md"
+    source = "~/.claude/projects/-Users-alice-Code-atlas/memory/atlas-deploy.md"
     assert [item[3] for item in found] == [
         f"claim kj4b8sw cites {old}.md, and its source {source} was deleted",
         f"claim kh7n3pz cites {old}.md, and its source {source} was deleted",
@@ -184,7 +184,7 @@ def test_claims_whose_cited_lines_a_newer_version_changed(space):
 
     newest = newer_atlas(space, change)
     found = [item for item in findings(space) if item[0] == "source-changed"]
-    memory = "~/.claude/projects/-Users-sam-Code-atlas/memory/atlas-deploy.md"
+    memory = "~/.claude/projects/-Users-alice-Code-atlas/memory/atlas-deploy.md"
     assert found == [("source-changed", "pages/projects/atlas.md", 21, f"claim kh7n3pz cites lines that the newest version of {memory} ({newest}) changed or removed")]
 
 

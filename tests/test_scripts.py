@@ -93,14 +93,14 @@ def test_knowr_container_name_can_change_and_the_reviewer_comes_from_git(docker,
     monkeypatch.setenv("KNOWR_CONTAINER", "knowr-test")
     monkeypatch.delenv("KNOWR_REVIEWER", raising=False)
     config = tmp_path / "gitconfig"
-    config.write_text("[user]\n\tname = Sam Example\n")
+    config.write_text("[user]\n\tname = Judy Example\n")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     run("knowr", "--version", stdin=subprocess.DEVNULL, cwd=tmp_path)
     config.write_text("")
     run("knowr", "--version", stdin=subprocess.DEVNULL, cwd=tmp_path)
     assert docker() == [
-        ["exec", "-i", "--env", "KNOWR_REVIEWER=Sam Example", "knowr-test", "knowr", "--version"],
+        ["exec", "-i", "--env", "KNOWR_REVIEWER=Judy Example", "knowr-test", "knowr", "--version"],
         ["exec", "-i", "--env", "KNOWR_REVIEWER=", "knowr-test", "knowr", "--version"],
     ]
 

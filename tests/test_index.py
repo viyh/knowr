@@ -97,7 +97,7 @@ def test_claims_keep_their_history_through_edits(space):
     }, day="2026-12-03")  # fmt: skip
     commit(space, {"pages/more.md": page(
         ("A", "k777777", "Accepted by a person.", None),
-    )}, message="ops\n\nKnowr-Decision: accepted by Sam", day="2026-12-04")  # fmt: skip
+    )}, message="ops\n\nKnowr-Decision: accepted by Judy", day="2026-12-04")  # fmt: skip
     commit(space, {"pages/imported.md": page(("A", "k888888", "Imported memory.", None))},
            message="ops\n\nKnowr-Decision: auto\nKnowr-Trust: imported", day="2026-12-05")  # fmt: skip
     commit(space, {"pages/owner.md": page(("A", "k999999", "Sent by the owner.", None))},

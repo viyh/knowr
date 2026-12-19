@@ -2,7 +2,7 @@
 
 A team shares one knowr, on a host the team controls, and each member keeps their own knowr for personal context. A member's agents use both: their own as `knowr`, and the team's as `knowr-team`.
 
-Team review is still being designed. Until it lands, held proposals in a team space are reviewed with `knowr review` on the team's host.
+Nothing waits for anyone to approve it. Members are trusted, and what used to wait for a person settles itself: contradictions become disputes that settle on their own, and you see what merged with `knowr recent` and undo a mistake with `knowr revert`.
 
 ## Running the team's knowr
 
@@ -47,10 +47,13 @@ knowr's port stays inside the compose network; only Caddy is published. `KNOWR_A
 docker compose exec knowr knowr space create crew --team --description "The crew's services, decisions, and how we run things."
 ```
 
-A team space holds anything that looks like personal data for review: email addresses, phone numbers, IP addresses, home paths, and `.local` names. If the team's knowledge is full of addresses that aren't personal, such as its servers' or its own email domain, list them in the space's `.knowr/policy.yaml`:
+A team space redacts anything that looks like personal data when it arrives: email addresses, phone numbers, IP addresses, home paths, and `.local` names become a marker such as `[redacted email address]`. Set it per kind in the space's `.knowr/policy.yaml`: `redact`, `approve` (the sender's agent has to confirm it, after asking them), or `allow`. Addresses that aren't personal, such as the team's servers or its own email domain, go in `allow`:
 
 ```yaml
 personal_data:
+  mode: redact
+  kinds:
+    phone: approve
   allow:
     - '.*@crew\.example'
     - '10\.20\.\d+\.\d+'
@@ -70,8 +73,28 @@ docker compose exec knowr knowr token list
 Send each token to its member over a channel you'd trust with a password. When someone leaves, revoke all of their tokens at once; what their agents added stays, attributed to them:
 
 ```bash
-docker compose exec knowr knowr token revoke --member alice
+docker compose exec knowr knowr token revoke --member bob
 ```
+
+If a member's agent goes wrong, undo what it merged lately, newest first:
+
+```bash
+docker compose exec knowr knowr revert --member mallory --since 7d --reason "a misconfigured agent"
+```
+
+## When members disagree
+
+When an agent's input contradicts a claim, knowr keeps both, marked as disputed, and agents see both when they ask. A dispute settles itself:
+- **By priority,** at once: the member with the higher priority wins. A team lead might have 10 and everyone else the default 0:
+
+  ```bash
+  docker compose exec knowr knowr member set judy --priority 10
+  ```
+
+- **By a third source** that backs one side, from a member who isn't behind either one.
+- **By time:** after a day (`disputes.settle_after` in the policy), the newer claim stays.
+
+The losing claim is retracted, and git keeps it. A lower-priority member's change to a higher-priority member's claim becomes a dispute too; `disputes.lower_priority` can make it a plain replacement (`replace`) or leave it out (`note`) instead.
 
 ## Connecting a member's agents
 

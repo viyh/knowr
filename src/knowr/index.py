@@ -21,7 +21,7 @@ from knowr.pages import Page, parse_page
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 FILE_MODES = ("100644", "100755")
 TRUST_STRENGTH = {"owner": "reviewed", "agent": "agent", "imported": "imported"}
 FTS = (
@@ -37,12 +37,12 @@ CREATE TABLE section (page VARCHAR, ordinal INTEGER, path VARCHAR[], heading_lin
 CREATE TABLE keyword (page VARCHAR, section INTEGER, term VARCHAR, weight DOUBLE, source VARCHAR, rank INTEGER);
 CREATE TABLE fact_claim_version (claim_id VARCHAR, page VARCHAR, section VARCHAR[], text VARCHAR,
     valid_from VARCHAR, valid_until VARCHAR, recorded_from TIMESTAMP, recorded_to TIMESTAMP, status VARCHAR,
-    superseded_by VARCHAR, reason VARCHAR, strength VARCHAR, commit VARCHAR);
+    superseded_by VARCHAR, reason VARCHAR, strength VARCHAR, commit VARCHAR, disputes VARCHAR[]);
 CREATE TABLE claim_source (claim_id VARCHAR, raw_path VARCHAR, line_from INTEGER, line_to INTEGER);
 CREATE TABLE raw_input (path VARCHAR, blob VARCHAR, sha256 VARCHAR, received_at VARCHAR, channel VARCHAR,
     trust VARCHAR, origin_tool VARCHAR, origin_source VARCHAR, origin_path VARCHAR, origin_previous VARCHAR, origin_project VARCHAR,
     origin_modified_at VARCHAR,
-    origin_deleted BOOLEAN, proposal VARCHAR, status VARCHAR);
+    origin_deleted BOOLEAN, proposal VARCHAR, status VARCHAR, token VARCHAR);
 CREATE TABLE proposal (id VARCHAR, head VARCHAR, status VARCHAR, updated TIMESTAMP);
 CREATE TABLE doc (id BIGINT NOT NULL, kind VARCHAR, page VARCHAR, section INTEGER, claim_id VARCHAR,
     raw_path VARCHAR, line_from INTEGER, line_to INTEGER, text VARCHAR);
@@ -65,6 +65,7 @@ class ClaimState:
     supersedes: tuple[str, ...]
     reason: str | None
     sources: tuple[tuple[str, int, int], ...]
+    disputes: tuple[str, ...] = ()
 
 
 @dataclass
@@ -88,6 +89,7 @@ class Version:
         return (
             self.claim_id, self.page, list(self.section), self.text, self.valid_from, self.valid_until,
             self.recorded_from, self.recorded_to, self.status, self.superseded_by, self.reason, self.strength, self.commit,
+            list(self.state.disputes) if self.state else [],
         )  # fmt: skip
 
 
@@ -213,6 +215,7 @@ def claim_states(page: Page) -> dict[str, ClaimState]:
             note.supersedes if note else (),
             note.reason if note else None,
             tuple((source.path, source.start, source.end) for source in note.sources) if note else (),
+            note.disputes if note else (),
         )
     return states
 
@@ -339,7 +342,7 @@ class Index:
         con.execute("DELETE FROM fact_claim_version WHERE recorded_to IS NULL")
         rows = [version.row() for version in history.closed] + [history.open[key].row() for key in sorted(history.open)]
         if rows:
-            con.executemany("INSERT INTO fact_claim_version VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+            _insert(con, "fact_claim_version", rows)
         con.execute("DELETE FROM claim_source")
         sources = [
             (claim_id, path, start, end)
@@ -622,5 +625,5 @@ def _input_row(path: str, blob: str, envelope: bytes | None, proposal: str | Non
     return (
         path, blob, fields.get("sha256"), fields.get("received_at"), fields.get("channel"), fields.get("trust"),
         origin.get("tool"), origin.get("source"), origin.get("path"), origin.get("previous"), origin.get("project"), origin.get("modified_at"),
-        origin.get("deleted") is True, proposal, status,
+        origin.get("deleted") is True, proposal, status, fields.get("token"),
     )  # fmt: skip

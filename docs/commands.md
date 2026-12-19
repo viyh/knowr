@@ -7,7 +7,7 @@ Run these with the host script `./scripts/knowr`, or inside the container with `
 | Command | Does | From |
 |---|---|---|
 | `knowr ask [QUERY] [--map] [--page P] [--budget N] [--as-of DATE]` | Search, fetch a page or raw input, or show the topic map; with `--as-of`, the claims as they stood on a date | M1, M2 |
-| `knowr tell [FILE\|-] [--note TEXT]` | Push an input and print its receipt | M1 |
+| `knowr tell [FILE\|-] [--note TEXT] [--confirm-personal-data]` | Push an input and print its receipt | M1 |
 | `knowr token create\|list\|revoke\|generate` | Manage network tokens; `revoke --member NAME` revokes every token of a member | M1, M5 |
 | `knowr mcp` | MCP over stdio, for local clients | M1 |
 | `knowr connect CLIENT [--http]` | Print the commands or config that connect Claude Code, Claude Desktop, Codex, or agy | M5 |
@@ -26,6 +26,8 @@ Run these with the host script `./scripts/knowr`, or inside the container with `
 | `knowr recent [--since 7d]` | List what merged lately, with counts and anything worth a look | M4 |
 | `knowr show PROPOSAL` | Show one proposal, open or merged, as review does | M4 |
 | `knowr revert PROPOSAL --reason TEXT` | Undo a merged proposal in a new commit; `--redo` digests its input again | M4 |
+| `knowr revert --member NAME [--since 7d] --reason TEXT` | Undo what one member's agents merged lately, newest first | M5 |
+| `knowr member list\|set NAME --priority N\|remove NAME` | Members' priorities in disputes | M5 |
 | `knowr recheck [--dry-run]` | Decide held proposals again after the policy changes, merging what now passes | M4 |
 | `knowr lint` | Check for stale claims, claims whose source has moved on, missing or ungrounded sources, duplicates, broken links, and old proposals | M3 |
 | `knowr lint --worksheet` | Open proposals for the findings that need judgment, for a digest to resolve | M3 |

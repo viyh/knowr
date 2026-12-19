@@ -77,7 +77,7 @@ def test_tools_and_instructions(socket_path):
     assert "call digest, fill in the worksheet" in instructions
     assert set(by_name["ask"].input_schema["properties"]) == {"query", "page", "map", "budget", "as_of", "space"}
     assert by_name["ask"].input_schema.get("required", []) == []
-    assert set(by_name["tell"].input_schema["properties"]) == {"input", "note", "space"}
+    assert set(by_name["tell"].input_schema["properties"]) == {"input", "note", "space", "confirm_personal_data"}
     assert by_name["tell"].input_schema["required"] == ["input"]
     assert by_name["ask"].annotations.read_only_hint is True
     assert by_name["tell"].annotations.read_only_hint is False
@@ -244,8 +244,8 @@ def test_mcp_over_http_needs_a_token_and_a_local_host(service):
     assert status == 401 and headers.get("www-authenticate") == "Bearer"
     assert post(port, {"Authorization": "Bearer knowr_" + "a" * 52})[0] == 401
     good = token(socket_path, "http-host-check", "read")
-    assert post(port, {"Authorization": f"Bearer {good}", "Host": "attacker.example"})[0] == 403
-    assert post(port, {"Authorization": f"Bearer {good}", "Origin": "https://attacker.example"})[0] == 403
+    assert post(port, {"Authorization": f"Bearer {good}", "Host": "eve.example"})[0] == 403
+    assert post(port, {"Authorization": f"Bearer {good}", "Origin": "https://eve.example"})[0] == 403
     assert (socket_path.parent / "mcp.sock").stat().st_mode & 0o777 == 0o600
 
 

@@ -81,10 +81,16 @@ def build(client: Client, setup: Setup) -> MCPServer:
         ctx: Context,
         note: Annotated[str | None, Field(description="a short note on where the text came from")] = None,
         space: Space = DEFAULT_SPACE,
+        confirm_personal_data: Annotated[
+            bool,
+            Field(description="keep personal data the space asks about; set it only after the person it's about agrees"),
+        ] = False,
     ) -> str:
         body: dict[str, Any] = {"input": input, "channel": "mcp"}
         if note is not None:
             body["note"] = note
+        if confirm_personal_data:
+            body["confirm_personal_data"] = True
         name = client_name(ctx)
         if name:
             body["client"] = name

@@ -7,8 +7,8 @@ inputs:
   - origin:
       tool: claude-code
       source: auto-memory
-      path: "~/.claude/projects/-Users-sam-Code-atlas/memory/atlas-deploy.md"
-      project: "-Users-sam-Code-atlas"
+      path: "~/.claude/projects/-Users-alice-Code-atlas/memory/atlas-deploy.md"
+      project: "-Users-alice-Code-atlas"
       modified_at: "2026-12-11T17:40:00-08:00"
       memory:
         name: atlas-deploy

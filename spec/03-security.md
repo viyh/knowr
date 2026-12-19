@@ -60,19 +60,25 @@ Encryption at rest is the storage layer's job: FileVault, LUKS, or an encrypted 
 - A member is a person; each of their clients gets its own token, named `member.client`, such as `alice.claude-code`. The part of a token's name before the first dot names its member, and a name with no dot is its own member.
 - The envelope records the token's name, so each input says which member's agent sent it.
 - `knowr token revoke --member <name>` revokes every token of a member. What their agents added stays, attributed to them.
-- There are no passwords and no user records beyond `tokens.yaml`.
+- **Priority:** `/data/members.yaml` gives a member a `priority` from -1000 to 1000 (default 0); in a dispute, the side backed by the higher priority wins. `knowr member list`, `knowr member set NAME --priority N`, and `knowr member remove NAME` manage it. Input sent with no token belongs to member `local`.
+- **Undo:** `knowr revert --member NAME --since 7d` reverts, newest first, each proposal merged in the window whose inputs all came from that member.
+- There are no passwords and no user records beyond `tokens.yaml` and `members.yaml`.
 
 ## Personal data
 
 A deterministic check finds likely personal data: email addresses (but those at `example.com`, `.test`, and the other reserved names), phone numbers, IP addresses (but loopback, unspecified, and documentation ranges), home paths such as `/Users/<name>` and `/home/<name>`, and hostnames ending in `.local`. It catches likely leaks into a shared space; it can't show there are none.
-- **In a digest,** with the `personal_data` hold on, it checks the inputs and the text the operations and summary would add; a hit holds the proposal, and the reason names the kinds found, never the values ([09-policy-review.md](09-policy-review.md)). The hold is on in a team space and off in a personal one.
-- **In a share,** it runs where the share starts, before anything is sent.
+- **At intake,** it checks each input and its note, and the space's `personal_data` mode for the kind decides, so nothing it catches is stored as sent ([09-policy-review.md](09-policy-review.md)):
+  - `redact`: the value becomes a marker naming its kind, such as `[redacted email address]`, and the envelope lists the kinds redacted. The default in a team space.
+  - `approve`: the tell is refused (422, reason `personal_data`, with each kind and line) until it's sent again with `confirm_personal_data`, which an agent sets only after the person it's about agrees. Vacuum input has no one to ask, so it's redacted. The envelope lists the kinds confirmed.
+  - `allow`: stored as sent. The default in a personal space.
+  - Lint inputs quote claims already in the space and aren't checked.
+- **In a share,** it runs where the share starts, before anything is sent; a share the person confirms is sent with `confirm_personal_data`.
 
 ## Sharing between spaces (M5)
 
 - A share is a `tell` on channel `share` into the target space, with only the text the person chose: claims' current text, or text they wrote. The source input never travels.
 - The target can be a space on the same instance or on another, reached over HTTPS with a token the target's administrator made.
-- At the target, a share is input like any other: the `personal_data` hold catches what got through, and the `share` hold, off by default, holds every share for review.
+- At the target, a share is input like any other: the target's `personal_data` modes apply, and the `share` hold, off by default, holds every share for review.
 
 ## Limits
 

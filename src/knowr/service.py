@@ -36,7 +36,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from knowr import __version__, digest, files, intake, lint, review
+from knowr import __version__, digest, files, intake, lint, members, review, settle
 from knowr.ask import Answer, AskError, answer, summary
 from knowr.index import Index, IndexBuildError
 from knowr.instance import DEFAULT_SPACE, Instance, Space, SpaceError, current_timezone, use_timezone
@@ -54,6 +54,7 @@ SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "worksheet", "instruct
 LOCAL_CHANNELS = ("cli", "mcp", "vacuum", "share")
 NETWORK_CHANNELS = ("http", "mcp", "vacuum", "share")
 DEFAULT_PATH_SPACE = "_"
+UPKEEP_INTERVAL = 300.0
 MAX_BATCH = 500
 ORIGIN_FIELDS = {
     "tool": (str,),
@@ -266,6 +267,23 @@ class Service:
             result.append({"name": name, "description": " ".join(config["description"].split())})
         return result
 
+    def upkeep(self) -> None:
+        """One round of upkeep in every space: disputes settled by time, and held proposals past hold_expires."""
+        for name in self.instance.space_names():
+            try:
+                space = self.instance.space(name)
+                done = settle.upkeep(space, self.index(space))
+            except Exception:
+                log.exception("upkeep in space %s failed", name)
+                continue
+            if done["settled"] or done["expired"]:
+                self.refresh(space)
+
+    def keep_up(self, stop: threading.Event, interval: float) -> None:
+        """Runs upkeep every interval until stop is set."""
+        while not stop.wait(interval):
+            self.upkeep()
+
     def close(self) -> None:
         with self._lock:
             for index in self._indexes.values():
@@ -310,7 +328,7 @@ async def ask_endpoint(request: Request) -> JSONResponse:
 
 async def tell_endpoint(request: Request) -> JSONResponse:
     service, caller = _context(request)
-    fields = {"input": (str,), "note": (str,), "media_type": (str,), "channel": (str,), "client": (str,)}
+    fields = {"input": (str,), "note": (str,), "media_type": (str,), "channel": (str,), "client": (str,), "confirm_personal_data": (bool,)}
     body = _fields(await _body(request), fields)
     if body.get("input") is None:
         raise ApiError(400, "input is required")
@@ -329,6 +347,7 @@ async def tell_endpoint(request: Request) -> JSONResponse:
             token=caller.token.name if caller.token else None,
             note=body.get("note"),
             media_type=body.get("media_type") or "text/markdown",
+            confirm_personal_data=bool(body.get("confirm_personal_data")),
         )
     )
     return JSONResponse(receipt, background=BackgroundTask(service.refresh, space))
@@ -523,6 +542,28 @@ async def create_token(request: Request) -> JSONResponse:
         service.space(space, caller)
     token = await run_in_threadpool(service.tokens.create, name, spaces, scope)
     return JSONResponse({"name": name, "token": token, "spaces": sorted(set(spaces)), "scope": scope})
+
+
+async def list_members(request: Request) -> JSONResponse:
+    service, _ = _context(request)
+    table = await run_in_threadpool(members.load, service.instance.members_file)
+    tokens = await run_in_threadpool(service.tokens.list)
+    names = sorted(set(table) | {token["member"] for token in tokens})
+    listed = [{"member": name, "priority": table.get(name, 0), "tokens": sorted(t["name"] for t in tokens if t["member"] == name)} for name in names]
+    return JSONResponse({"members": listed})
+
+
+async def set_member(request: Request) -> JSONResponse:
+    service, _ = _context(request)
+    body = _fields(await _body(request), {"priority": (int, type(None))})
+    if "priority" not in body or isinstance(body["priority"], bool):
+        raise ApiError(400, "priority is required: a number, or null to remove the member from members.yaml")
+    name = request.path_params["member"]
+    try:
+        await run_in_threadpool(members.set_priority, service.instance.members_file, name, body["priority"])
+    except members.MemberError as error:
+        raise ApiError(400, str(error)) from None
+    return JSONResponse({"member": name, "priority": body["priority"] or 0})
 
 
 async def revoke_member(request: Request) -> JSONResponse:
@@ -788,6 +829,8 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
             Route("/v0/admin/tokens", list_tokens),
             Route("/v0/admin/tokens", create_token, methods=["POST"]),
             Route("/v0/admin/tokens/{name}", revoke_token, methods=["DELETE"]),
+            Route("/v0/admin/members", list_members),
+            Route("/v0/admin/members/{member}", set_member, methods=["POST"]),
             Route("/v0/admin/members/{member}", revoke_member, methods=["DELETE"]),
         ]
     else:
@@ -992,6 +1035,15 @@ def bind_unix(path: Path) -> socket.socket:
     return unix
 
 
+def _upkeep_interval() -> float:
+    """Seconds between rounds of upkeep: KNOWR_UPKEEP_INTERVAL, or 5 minutes."""
+    try:
+        value = float(os.environ.get("KNOWR_UPKEEP_INTERVAL", UPKEEP_INTERVAL))
+    except ValueError:
+        value = UPKEEP_INTERVAL
+    return value if value > 0 else UPKEEP_INTERVAL
+
+
 async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts: tuple[str, ...]) -> None:
     options: dict[str, Any] = {
         "lifespan": "off",
@@ -1018,11 +1070,14 @@ async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts:
     for number in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(number, stop)
     threading.Thread(target=service.warm, name="warm", daemon=True).start()
+    stopping = threading.Event()
+    threading.Thread(target=service.keep_up, args=(stopping, _upkeep_interval()), name="upkeep", daemon=True).start()
     log.info("knowr %s serving on %s and port %d", __version__, unix.getsockname(), tcp.getsockname()[1])
     if adapter:
         adapter.start()
     try:
         await asyncio.gather(servers[0].serve([unix]), servers[1].serve([tcp]))
     finally:
+        stopping.set()
         if adapter:
             adapter.stop()

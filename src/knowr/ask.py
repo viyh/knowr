@@ -355,12 +355,18 @@ class _PassageView:
             row[0]: row[1:]
             for row in con.execute(
                 """
-                SELECT claim_id, strength, valid_from, valid_until, recorded_from FROM fact_claim_version
+                SELECT claim_id, strength, valid_from, valid_until, recorded_from, disputes FROM fact_claim_version
                 WHERE status = 'current' AND recorded_to IS NULL AND list_contains(?, claim_id)
                 """,
                 [claim_ids],
             ).fetchall()
         }
+        self.disputed: dict[str, list[str]] = {}
+        for claim_id, disputes in con.execute(
+            "SELECT claim_id, disputes FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL AND len(disputes) > 0"
+        ).fetchall():
+            for other in disputes:
+                self.disputed.setdefault(other, []).append(claim_id)
         pages = sorted({item.page for item in candidates if item.page})
         self.pages = {
             row[0]: row[1:] for row in con.execute("SELECT path, title, kind FROM page WHERE list_contains(?, path)", [pages]).fetchall()
@@ -423,7 +429,7 @@ class _PassageView:
         found = self.claims.get(claim_id)
         if found is None:
             return f"[{claim_id}]"
-        strength, valid_from, valid_until, recorded = found
+        strength, valid_from, valid_until, recorded, disputes = found
         parts = [claim_id, strength]
         if valid_from:
             parts.append(f"from {valid_from}")
@@ -431,6 +437,9 @@ class _PassageView:
             parts.append(f"until {valid_until}")
         if not valid_from:
             parts.append(f"recorded {local_time(recorded):%Y-%m-%d}")
+        rivals = sorted({*(disputes or ()), *self.disputed.get(claim_id, ())})
+        if rivals:
+            parts.append(f"disputed with {', '.join(rivals)}")
         return f"[{', '.join(parts)}]"
 
     def _more(self, rest: list[Item], shown: set[str]) -> str:

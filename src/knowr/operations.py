@@ -110,10 +110,17 @@ def apply_operations(base: Base, operations: Sequence[dict], refs: dict[str, tup
                 claim_id = new_id()
                 texts[page] = edits.add_claim(
                     texts[page], page, operation["section"], claim_id, operation["text"], _sources(operation["sources"], refs),
-                    operation["valid_from"], operation["valid_until"],
+                    operation["valid_from"], operation["valid_until"], operation.get("disputes", ()),
                 )  # fmt: skip
                 where[claim_id] = page
                 applied.added.append(claim_id)
+                changed.add(page)
+            elif op == "dispute_claim":
+                claim_id = operation["claim"]
+                page = where.get(claim_id)
+                if page is None:
+                    raise OperationError(Problem(index, "claim", f"there's no current claim {claim_id}"))
+                texts[page] = edits.set_disputes(texts[page], page, claim_id, operation["disputes"])
                 changed.add(page)
             elif op in ("add_source", "supersede_claim", "retract_claim"):
                 claim_id = operation["claim"]
@@ -492,7 +499,7 @@ def _grounding(operations: Sequence[dict], worksheet: Worksheet, base: Base) -> 
                 hint = "Cite lines that say what the claim says, or replace the claim with supersede_claim in the input's words"
                 problems.append(Problem(index, "sources", f"the cited lines don't have the claim's {listed}. {hint}"))
             continue
-        if operation["op"] not in ("add_claim", "supersede_claim"):
+        if operation["op"] not in ("add_claim", "supersede_claim", "flag_conflict") or operation.get("text") is None:
             continue
         cited = "\n".join(
             "\n".join(input_lines(worksheet, source["input"])[source["from"] - 1 : source["to"]])

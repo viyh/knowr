@@ -20,7 +20,7 @@ from knowr.cli import main
 from knowr.client import Client, RemoteClient, ServiceError, Unreachable, from_env
 
 MARKER = "DECOY-" + secrets.token_hex(8)
-ALPHA = "-Users-sam-Code-alpha"
+ALPHA = "-Users-alice-Code-alpha"
 WATCHED: list[tuple[str, str]] | None = None
 
 

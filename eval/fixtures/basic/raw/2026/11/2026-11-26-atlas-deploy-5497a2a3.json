@@ -11,8 +11,8 @@
   "origin": {
     "tool": "claude-code",
     "source": "auto-memory",
-    "path": "~/.claude/projects/-Users-sam-Code-atlas/memory/atlas-deploy.md",
-    "project": "-Users-sam-Code-atlas",
+    "path": "~/.claude/projects/-Users-alice-Code-atlas/memory/atlas-deploy.md",
+    "project": "-Users-alice-Code-atlas",
     "memory": {"name": "atlas-deploy", "description": "How atlas is deployed and when deploys are allowed", "type": "project"},
     "modified_at": "2026-11-26T09:58:00-08:00",
     "previous": null

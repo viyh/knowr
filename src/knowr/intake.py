@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePosixPath
 
-from knowr import proposals, secrets
+from knowr import personal, proposals, secrets
 from knowr.files import FileError, check
 from knowr.instance import Space
 
@@ -59,11 +59,15 @@ def tell(
     origin: Mapping | None = None,
     now: datetime | None = None,
     refers: Sequence[str] = (),
+    confirm_personal_data: bool = False,
 ) -> dict:
     """Stores an input on a new proposal branch and returns a receipt; returns the earlier receipt for a duplicate.
-    refers names raw inputs on main that its worksheet shows beside it."""
+    refers names raw inputs on main that its worksheet shows beside it. Text that looks like personal data is kept,
+    redacted, or refused until the sender confirms it, as the space's personal_data settings say; lint inputs quote
+    claims already in the space and aren't checked."""
     if channel not in CHANNELS:
         raise ValueError(f"unknown channel {channel!r}")
+    text, note, marks = (text, note, {}) if channel == "lint" else _personal(space, text, note, confirm_personal_data, can_ask=channel != "vacuum")
     data = _check(text, media_type, note)
     _scan(space, text, note)
 
@@ -83,7 +87,7 @@ def tell(
         if base is None:
             raise RuntimeError(f"space {space.name} has no main branch")
         path = input_path(text, digest, received, origin, EXTENSIONS[media_type], {item.path for item in stored})
-        envelope = _envelope(space, digest, media_type, received, channel, client, token, note, origin, refers)
+        envelope = _envelope(space, digest, media_type, received, channel, client, token, note, origin, refers, marks)
         proposal = proposals.new_id(repo)
         message = f"knowr: add input\n\nKnowr-Proposal: {proposal}\nKnowr-Input: sha256:{digest}\n"
         files = {path: data, _envelope_path(path): (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()}
@@ -124,6 +128,7 @@ def tell_batch(
     received = (now or datetime.now().astimezone()).replace(microsecond=0)
     if received.tzinfo is None:
         raise ValueError("now must include a time zone")
+    items = list(items)
     results: list[dict | None] = [None] * len(items)
     repeats: dict[int, int] = {}
     first: dict[str, int] = {}
@@ -132,6 +137,8 @@ def tell_batch(
     stored = proposals.stored_inputs(repo)
     for position, item in enumerate(items):
         try:
+            text, note, marks = _personal(space, item.text, item.note, False, can_ask=False)
+            item = items[position] = Item(text, item.media_type, note, item.origin)
             data = _check(item.text, item.media_type, item.note)
             digest = hashlib.sha256(data).hexdigest()
             if digest in first:
@@ -142,7 +149,7 @@ def tell_batch(
             if earlier is not None:
                 results[position] = {"status": "duplicate", "receipt": _receipt(repo, earlier)}
                 continue
-            envelope = _envelope(space, digest, item.media_type, received, channel, client, token, item.note, item.origin)
+            envelope = _envelope(space, digest, item.media_type, received, channel, client, token, item.note, item.origin, marks=marks)
             _scan(space, item.text, item.note)
         except InputRejected as error:
             results[position] = _rejection(error)
@@ -235,7 +242,9 @@ def _check(text: str, media_type: str, note: str | None) -> bytes:
     return data
 
 
-def _envelope(space: Space, digest: str, media_type: str, received: datetime, channel: str, client, token, note, origin, refers: Sequence[str] = ()) -> dict:
+def _envelope(
+    space: Space, digest: str, media_type: str, received: datetime, channel: str, client, token, note, origin, refers: Sequence[str] = (), marks: Mapping | None = None
+) -> dict:
     """The envelope stored beside an input; an origin that doesn't fit the schema rejects the input."""
     envelope = {
         "schema": "knowr.envelope/0",
@@ -251,6 +260,8 @@ def _envelope(space: Space, digest: str, media_type: str, received: datetime, ch
     }
     if refers:
         envelope["refers"] = list(refers)
+    if marks:
+        envelope["personal_data"] = dict(marks)
     try:
         return check(
             envelope,
@@ -276,6 +287,46 @@ def _encode(text: str, field: str) -> bytes:
         return text.encode("utf-8")
     except UnicodeEncodeError:
         raise InputRejected("not-text", f"the {field} isn't valid Unicode text") from None
+
+
+def _personal(space: Space, text: str, note: str | None, confirmed: bool, can_ask: bool) -> tuple[str, str | None, dict[str, list[str]]]:
+    """Applies the space's personal_data settings to an input and its note: returns them as they're to be stored,
+    and the kinds redacted and confirmed. A kind in approve mode refuses the input unless the sender confirmed it;
+    with nobody to ask, it's redacted."""
+    settings = space.policy.get("personal_data") or {}
+    allow = settings.get("allow") or []
+    marks: dict[str, set[str]] = {"redacted": set(), "confirmed": set()}
+    asking: list[Problem] = []
+    kept: list[str | None] = []
+    for field, value in (("input", text), ("note", note)):
+        if not value:
+            kept.append(value)
+            continue
+        hits = personal.find(value, allow)
+        hidden = []
+        for hit in hits:
+            chosen = personal.mode(settings, hit.kind)
+            if chosen == "approve" and confirmed:
+                marks["confirmed"].add(hit.kind)
+            elif chosen == "approve" and can_ask:
+                asking.append(Problem(hit.kind, hit.line if field == "input" else None, field))
+            elif chosen in ("approve", "redact"):
+                hidden.append(hit)
+                marks["redacted"].add(hit.kind)
+        kept.append(personal.redact(value, hidden) if hidden else value)
+    if asking:
+        where = ", ".join(f"{personal.KINDS[p.rule]} on line {p.line}" if p.line else f"{personal.KINDS[p.rule]} in the note" for p in asking)
+        log.info("tell: refused an input in space %s until its sender confirms personal data (%s)", space.name, where)
+        message = (
+            f"the input looks like it holds personal data ({where}), and this space asks first, so nothing was stored. "
+            "If the person it's about agrees to share it here, send it again with confirm_personal_data; otherwise send it without."
+        )
+        raise InputRejected("personal_data", message, tuple(asking))
+    order = list(personal.KINDS)
+    found = {name: sorted(kinds, key=order.index) for name, kinds in marks.items() if kinds}
+    if found.get("redacted"):
+        log.info("tell: redacted personal data in space %s (%s)", space.name, ", ".join(found["redacted"]))
+    return kept[0] or "", kept[1], found
 
 
 def _scan(space: Space, text: str, note: str | None) -> None:

@@ -12,12 +12,12 @@ from pathlib import PurePosixPath
 STRICTNESS = {"auto": 0, "auto-if-additive": 1, "review": 2}
 ADDITIVE = ("create_page", "add_claim", "add_source")
 RANK = {"imported": 0, "agent": 1, "reviewed": 2, "owner": 2}
-HOLDS = {"conflict": True, "stronger_claim": False, "retraction": False, "late_fact": True, "instruction": True, "secret": False, "left_out": False, "truncated": False, "personal_data": False, "share": False}
+HOLDS = {"conflict": False, "stronger_claim": False, "retraction": False, "late_fact": False, "instruction": False, "secret": False, "left_out": False, "truncated": False, "share": False}
 OWN_INSTRUCTIONS = ("user-instructions", "user-rules", "auto-memory")
 UNDATED_SINCE = "source"
 CONFLICT = "flags a conflict for a person to decide"
 LATE = "an older fact arriving late:"
-PERSONAL = "may hold personal data:"
+CONFLICT_NOTE = "flags a conflict with no claim to weigh against it"
 SHARE = "shares text from another space"
 INSTRUCTION = "skipped lines that read as instructions to an agent"
 OWN_INSTRUCTION = "skipped lines that read as instructions to an agent, in your own files"
@@ -34,6 +34,10 @@ class ClaimInfo:
     """The date of its newest source, if knowr knows one."""
     files: frozenset[str] = frozenset()
     """The files its sources are versions of, as the vacuum names them."""
+    origins: frozenset[str] = frozenset()
+    """Where each of its sources came from: the file it's a version of, or else the input."""
+    tokens: frozenset[str] = frozenset()
+    """The tokens that sent its sources; an empty string for input sent with none."""
 
 
 @dataclass(frozen=True)
@@ -63,7 +67,7 @@ def decide(
     Each retraction from input weaker than reviewed is counted, so it's held or noted."""
     found: list[tuple[str | None, str]] = []
     if any(operation["op"] == "flag_conflict" for operation in operations):
-        found.append(("conflict", CONFLICT))
+        found.append(("conflict", CONFLICT if holds(policy)["conflict"] else CONFLICT_NOTE))
     for operation in operations:
         if operation["op"] not in ("supersede_claim", "retract_claim"):
             continue
@@ -147,6 +151,11 @@ def conclude(
     if strictest == "auto-if-additive" and any(operation not in ADDITIVE for operation in operations):
         return Decision(False, (*noted, f"policy merges only additions to {path} ({kind})"))
     return Decision(True, (*noted, f"{path} ({kind}) is {strictest}"))
+
+
+def wait_seconds(text: str) -> float:
+    """Seconds from a wait such as 30m, 6h, or 1d."""
+    return float(text[:-1]) * {"m": 60, "h": 3600, "d": 86400}[text[-1]]
 
 
 def holds(policy: Mapping) -> dict[str, bool]:

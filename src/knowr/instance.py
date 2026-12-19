@@ -86,36 +86,55 @@ defaults:
   # How long a claim stays fresh without a new source.
   stale_after: 180d
 
-# Changes that wait for a person whatever the rules say. true holds the
-# proposal; false merges it, with a note in knowr recent.
+# Changes that wait for a person whatever the rules say. false, the default,
+# resolves each on its own, with a note in knowr recent; true holds it until
+# hold_expires.
 hold:
-  # A conflict an agent flagged.
-  conflict: true
+  # A claim that contradicts another; on its own it becomes a dispute.
+  conflict: false
   # Replacing a claim from stronger input (reviewed, then agent, then imported).
   stronger_claim: false
   # Retracting a claim, from any input but your own.
   retraction: false
   # A fact older than the claim it replaces (undated_since dates a claim that
   # has no date of its own).
-  late_fact: true
-  # Lines skipped as instructions to an agent, but those only from your own
-  # files (own_instructions), which merge with a note.
-  instruction: true
+  late_fact: false
+  # Lines skipped as instructions to an agent.
+  instruction: false
   # Lines skipped as secrets; their values never reach a page.
   secret: false
   # Operations left out on the last try because they failed their checks.
   left_out: false
   # A worksheet whose budget left out claims about its inputs' files.
   truncated: false
-  # Text that looks like personal data: email addresses, phone numbers, IP
-  # addresses, home paths, and .local names. On in team spaces.
-  personal_data: {personal_data}
   # Text shared from another space with knowr share.
   share: false
 
-# Matches the personal-data check lets through, as regular expressions, such
-# as your team's own email domain: '.*@example\\.com'.
+# How long a held proposal waits for a person before it resolves on its own.
+hold_expires: 1d
+
+# A claim that contradicts another is kept next to it, marked as disputing it,
+# until the member with the higher priority, a third source, or time settles it.
+disputes:
+  # After this long, the newer claim wins.
+  settle_after: 1d
+  # A lower-priority member replacing a higher-priority member's claim:
+  # dispute, replace, or note (left out, with a note).
+  lower_priority: dispute
+
+# A fact older than the claim it would replace: history keeps it as a past
+# version, and dispute treats it as a dispute.
+late_facts: history
+
+# Text that looks like personal data when it arrives: email addresses, phone
+# numbers, IP addresses, home paths, and .local names. redact replaces the
+# value, approve asks the sender to confirm it, and allow keeps it.
 personal_data:
+  mode: {personal_data}
+  # Modes for some kinds only: email, phone, ip, home_path, or local_name.
+  kinds: {}
+  # Matches that don't count, as regular expressions, such as your team's own
+  # email domain: '.*@example\\.com'.
   allow: []
 
 # Your own files, written as instructions to agents, by the source the vacuum
@@ -175,6 +194,10 @@ class Instance:
         return self.root / "tokens.yaml"
 
     @property
+    def members_file(self) -> Path:
+        return self.root / "members.yaml"
+
+    @property
     def config_file(self) -> Path:
         return self.root / "config.yaml"
 
@@ -218,7 +241,7 @@ class Instance:
         return Space(name, root, self.cache)
 
     def create_space(self, name: str, description: str | None = None, team: bool = False) -> "Space":
-        """Makes a new space; a team space holds text that looks like personal data for review."""
+        """Makes a new space; a team space redacts text that looks like personal data."""
         root = self.spaces_dir / _space_name(name)
         if root.exists():
             raise SpaceError(f"there's already a space named {name!r}")
@@ -240,6 +263,13 @@ class Space:
     @cached_property
     def repo(self) -> Repo:
         return Repo(self.root)
+
+    @property
+    def members(self) -> dict[str, int]:
+        """Each listed member's priority, from the instance's members.yaml, read each time."""
+        from knowr import members
+
+        return members.load(self.root.parent.parent / "members.yaml")
 
     @cached_property
     def config(self) -> dict:
@@ -362,8 +392,8 @@ def default_config(description: str | None = None, team: bool = False) -> str:
 
 
 def default_policy(team: bool = False) -> str:
-    """A new space's policy.yaml: a team space holds text that looks like personal data."""
-    return POLICY_TEMPLATE.replace("{personal_data}", "true" if team else "false")
+    """A new space's policy.yaml: a team space redacts text that looks like personal data."""
+    return POLICY_TEMPLATE.replace("{personal_data}", "redact" if team else "allow")
 
 
 def create_space(root: Path, description: str | None = None, team: bool = False) -> None:

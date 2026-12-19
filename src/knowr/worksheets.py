@@ -15,7 +15,7 @@ from knowr.lines import carry, kept, touched
 from knowr.pages import CLAIM_ID
 from knowr.proposals import ALPHABET
 
-INSTRUCTIONS = "interpret/0.3"
+INSTRUCTIONS = "interpret/0.4"
 # Open proposals whose inputs all record deleted files.
 DELETIONS_ONLY = "SELECT proposal FROM raw_input WHERE proposal IS NOT NULL GROUP BY proposal HAVING bool_and(origin_deleted)"
 KEPT = 500
@@ -23,7 +23,7 @@ NAMED = re.compile(rf"\b{CLAIM_ID}\b")
 REFERRED = "Already on main, shown for claims to cite: write no operations for its lines."
 CURRENT_CLAIMS = """
     SELECT v.claim_id, v.page, v.section, v.text, v.strength, v.valid_from, v.valid_until,
-           CAST(v.recorded_from AS DATE), coalesce(d.line_from, 0)
+           CAST(v.recorded_from AS DATE), coalesce(d.line_from, 0), v.disputes
     FROM fact_claim_version v LEFT JOIN doc d ON d.kind = 'claim' AND d.claim_id = v.claim_id AND d.page = v.page
     WHERE v.status = 'current' AND v.recorded_to IS NULL
 """
@@ -361,7 +361,7 @@ def _context(
             page_kind, title = page_rows[page][1], page_rows[page][2]
             adding.append(("page", page, {"path": page, "kind": page_kind, "title": title, "sections": sections.get(page, [])}))
         if kind == "claim":
-            claim_id, page, section, claim_text, strength, valid_from, valid_until, recorded, _ = current[key]
+            claim_id, page, section, claim_text, strength, valid_from, valid_until, recorded, _, disputes = current[key]
             adding.append(
                 (
                     "claim",
@@ -375,6 +375,7 @@ def _context(
                         "from": valid_from,
                         "until": valid_until,
                         "recorded": recorded.isoformat(),
+                        **({"disputes": list(disputes)} if disputes else {}),
                     },
                 )
             )

@@ -61,7 +61,7 @@ def test_local_host_names_pass_the_host_check(served, host):
 
 @pytest.mark.parametrize(
     "host",
-    ["", "evil.example", "evil.example:8765", "localhost.evil.example", "localhost:", "localhost:x", "127.0.0.2", "[::1", "[::1]x", "::1"],
+    ["", "eve.example", "eve.example:8765", "localhost.eve.example", "localhost:", "localhost:x", "127.0.0.2", "[::1", "[::1]x", "::1"],
 )
 def test_other_hosts_are_refused_before_the_token_check(served, host):
     token = make_token(served, None, "read")
@@ -71,12 +71,12 @@ def test_other_hosts_are_refused_before_the_token_check(served, host):
     assert served.http("GET", "/v0/health", host=host).status == 403
 
 
-@pytest.mark.parametrize("host", [None, ["localhost", "localhost"], ["localhost", "evil.example"]])
+@pytest.mark.parametrize("host", [None, ["localhost", "localhost"], ["localhost", "eve.example"]])
 def test_a_missing_or_repeated_host_is_refused_by_the_http_layer(served, host):
     assert served.http("POST", "/v0/s/me/ask", {}, host=host).status == 400
 
 
-@pytest.mark.parametrize("origin", ["http://localhost:8765", "https://evil.example", "null"])
+@pytest.mark.parametrize("origin", ["http://localhost:8765", "https://eve.example", "null"])
 def test_browser_requests_are_refused(served, origin):
     token = make_token(served, None, "read")
     answer = served.http("POST", "/v0/s/me/ask", {"query": "x"}, token=token, headers={"Origin": origin})

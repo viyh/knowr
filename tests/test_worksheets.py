@@ -16,7 +16,7 @@ from knowr.worksheets import Worksheet, WorksheetError, Worksheets, _parts, buil
 NOW = datetime.fromisoformat("2026-12-12T09:30:00-08:00")
 CORRECTION = "Rotated the build box host key today.\nKEX is now mlkem768x25519-sha256.\n"
 ATLAS_RAW = "raw/2026/11/2026-11-26-atlas-deploy-5497a2a3.md"
-ATLAS_PATH = "~/.claude/projects/-Users-sam-Code-atlas/memory/atlas-deploy.md"
+ATLAS_PATH = "~/.claude/projects/-Users-alice-Code-atlas/memory/atlas-deploy.md"
 
 
 @pytest.fixture
@@ -52,7 +52,7 @@ def test_the_correction_example_matches_the_spec(basic):
     assert document["schema"] == "knowr.worksheet/0"
     assert document["worksheet"] == "w00000000"
     assert document["space"] == "basic: Personal knowledge: home systems, projects, and how I work."
-    assert document["instructions"] == "interpret/0.3"
+    assert document["instructions"] == "interpret/0.4"
     assert document["today"] == "2026-12-12"
     assert document["inputs"] == [
         {
@@ -327,7 +327,7 @@ def test_worksheet_ids_are_unique_and_old_ones_are_forgotten():
     assert store.get("w00000001") is sheets[1] and store.get("w00000002") is sheets[2]
 
 
-MEMORY_PATH = "~/.claude/projects/-Users-sam-Code-widgets/memory/widgets.md"
+MEMORY_PATH = "~/.claude/projects/-Users-alice-Code-widgets/memory/widgets.md"
 MEMORY_RAW = "raw/2026/11/2026-11-27-widgets-0a1b2c3d.md"
 FACTS = 24
 
@@ -351,7 +351,7 @@ def spread_memory(space) -> None:
         "token": None,
         "trust": "imported",
         "note": None,
-        "origin": {"tool": "claude-code", "source": "auto-memory", "path": MEMORY_PATH, "project": "-Users-sam-Code-widgets", "previous": None},
+        "origin": {"tool": "claude-code", "source": "auto-memory", "path": MEMORY_PATH, "project": "-Users-alice-Code-widgets", "previous": None},
     }
     (root / envelope_path(MEMORY_RAW)).write_text(json.dumps(envelope, indent=2) + "\n")
     for group in range(4):

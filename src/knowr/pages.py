@@ -42,13 +42,14 @@ class Source:
 
 @dataclass(frozen=True)
 class Footnote:
-    """A claim's footnote: its sources and valid time, and what it superseded."""
+    """A claim's footnote: its sources and valid time, the claims it disputes, and what it superseded."""
 
     sources: tuple[Source, ...]
     valid_from: str | None = None
     valid_until: str | None = None
     supersedes: tuple[str, ...] = ()
     reason: str | None = None
+    disputes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -201,9 +202,10 @@ def parse_footnote(body: str) -> tuple[Footnote | None, str | None]:
 
     fields: dict[str, str] = {}
     supersedes: tuple[str, ...] = ()
+    disputes: tuple[str, ...] = ()
     reason: str | None = None
     for part in parts[1:]:
-        if reason is not None and not re.match(r"(from|until|supersedes) ", part):
+        if reason is not None and not re.match(r"(from|until|supersedes|disputes) ", part):
             reason += " | " + part
             continue
         if match := re.fullmatch(rf"(from|until) ({DATE})", part):
@@ -215,14 +217,18 @@ def parse_footnote(body: str) -> tuple[Footnote | None, str | None]:
             except ValueError:
                 return None, f"{value!r} isn't a valid date"
             fields[name] = value
+        elif match := re.fullmatch(rf"disputes ({CLAIM_ID}(?:,{CLAIM_ID})*)", part):
+            if disputes:
+                return None, "'disputes' appears more than once"
+            disputes = tuple(match.group(1).split(","))
         elif match := re.fullmatch(rf"supersedes ({CLAIM_ID}(?:,{CLAIM_ID})*): (.+)", part):
             if supersedes:
                 return None, "'supersedes' appears more than once"
             supersedes = tuple(match.group(1).split(","))
             reason = match.group(2)
         else:
-            return None, f"{part!r} isn't from DATE, until DATE, or supersedes ID: reason"
-    return Footnote(tuple(sources), fields.get("from"), fields.get("until"), supersedes, reason), None
+            return None, f"{part!r} isn't from DATE, until DATE, disputes ID, or supersedes ID: reason"
+    return Footnote(tuple(sources), fields.get("from"), fields.get("until"), supersedes, reason, disputes), None
 
 
 def _frontmatter(lines: list[str], path: str, findings: list[Finding]) -> tuple[dict, int]:

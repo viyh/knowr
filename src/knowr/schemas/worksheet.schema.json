@@ -63,7 +63,8 @@
           "strength": {"enum": ["reviewed", "agent", "imported"]},
           "from": {"type": ["string", "null"]},
           "until": {"type": ["string", "null"]},
-          "recorded": {"type": "string"}
+          "recorded": {"type": "string"},
+          "disputes": {"type": "array", "items": {"type": "string"}, "description": "The claims this one disputes: both stand until one is settled. A new source for one side, from somewhere neither cites, settles it."}
         }
       }
     },

@@ -14,11 +14,11 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any
 
-from knowr import edits, intake, personal, policy, proposals, review, secrets
+from knowr import edits, intake, policy, proposals, resolve, review, secrets
 from knowr.git import GitError, Repo
 from knowr.index import Index, local_time
 from knowr.instance import Space, is_page_path
-from knowr.operations import Applied, Base, Problem, apply_operations, keep_passing, tidy, validate
+from knowr.operations import Applied, Base, OperationError, Problem, apply_operations, keep_passing, tidy, validate
 from knowr.pages import parse_page
 from knowr.policy import RANK, ClaimInfo, Decision
 from knowr.worksheets import INSTRUCTIONS, Worksheet, Worksheets, build, envelope_path
@@ -28,11 +28,14 @@ log = logging.getLogger("knowr.digest")
 REDACTED = "[redacted: secret]"
 AUTO_DECISION = "Knowr-Decision: auto"
 # Each current claim, with the date of its newest source (when the vacuum saw the file last modified, or else
-# when knowr received it) and the files its sources are versions of.
+# when knowr received it), the files its sources are versions of, where each source came from (its file, or else
+# the input), and the tokens that sent them ('' for none).
 CLAIMS = """
 SELECT v.claim_id, v.strength, v.valid_from, v.recorded_from,
     max(coalesce(left(r.origin_modified_at, 10), left(r.received_at, 10))),
-    list(DISTINCT r.origin_path) FILTER (WHERE r.origin_path IS NOT NULL)
+    list(DISTINCT r.origin_path) FILTER (WHERE r.origin_path IS NOT NULL),
+    list(DISTINCT coalesce(r.origin_path, s.raw_path)) FILTER (WHERE s.raw_path IS NOT NULL),
+    list(DISTINCT coalesce(r.token, '')) FILTER (WHERE s.raw_path IS NOT NULL)
 FROM fact_claim_version v
 LEFT JOIN claim_source s ON s.claim_id = v.claim_id
 LEFT JOIN raw_input r ON r.path = s.raw_path
@@ -68,7 +71,10 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             raise DigestError(409, f"proposal {sheet.proposal} changed or closed since worksheet {sheet.id}; ask for a new worksheet")
         with index.reading() as snapshot:
             config = snapshot.config
-            claims = {row[0]: ClaimInfo(row[1], row[2], local_time(row[3]).date().isoformat(), row[4], frozenset(row[5] or ())) for row in snapshot.con.execute(CLAIMS).fetchall()}
+            claims = {
+                row[0]: ClaimInfo(row[1], row[2], local_time(row[3]).date().isoformat(), row[4], frozenset(row[5] or ()), frozenset(row[6] or ()), frozenset(row[7] or ()))
+                for row in snapshot.con.execute(CLAIMS).fetchall()
+            }
             taken = {row[0] for row in snapshot.con.execute("SELECT DISTINCT claim_id FROM fact_claim_version").fetchall()}
         tries = config["tell"]["max_submissions"]
         if sheet.submissions >= tries:
@@ -105,21 +111,31 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             }
         taken |= set(base.claims) | _claims_on_open_branches(repo, sheet.proposal)
         input_commit, refs, envelopes = _input_commit(repo, sheet, submission["skipped"])
-        applied = apply_operations(base, submission["operations"], refs, lambda: edits.new_claim_id(taken))
+        ordered = sorted(refs.items(), key=lambda item: int(item[0][1:]))
+        origins = {ref: (envelope.get("origin") or {}).get("path") or path for (ref, (path, _)), envelope in zip(ordered, envelopes)}
+        senders = {ref: envelope.get("token") for (ref, _), envelope in zip(ordered, envelopes)}
+        resolved = resolve.resolve(submission["operations"], base, claims, space.policy, space.members, senders, origins)
+        try:
+            applied = apply_operations(base, resolved.operations, refs, lambda: edits.new_claim_id(taken))
+        except OperationError:
+            log.warning("digest: proposal %s: the settled operations didn't apply, so they're applied as the agent sent them", sheet.proposal)
+            resolved = resolve.Resolved(list(submission["operations"]))
+            applied = apply_operations(base, resolved.operations, refs, lambda: edits.new_claim_id(taken))
+        submission = {**submission, "operations": resolved.operations}
         own = {ref for ref, envelope in zip(sorted(refs, key=lambda ref: int(ref[1:])), envelopes) if policy.own(space.policy, envelope.get("origin"))}
         decision = _decide(space.policy, submission, applied, base, claims, envelopes, config, own)
         hold = policy.holds(space.policy)
         extra = [("left_out", f"left out {_failed(len(dropped), 'operation')}")] if dropped else []
         extra += [("left_out", f"cleared {_failed(cleared, 'skip note')}")] if cleared else []
         extra += [("truncated", truncation(sheet.left_out))] if sheet.left_out else []
-        if hold["personal_data"] and (hits := _personal(repo, input_commit, refs, envelopes, submission, space.policy)):
-            extra.append(("personal_data", f"{policy.PERSONAL} {personal.describe(hits)}"))
         if any(envelope.get("channel") == "share" for envelope in envelopes):
             extra.append(("share", policy.SHARE))
         if decision.merge and any(hold[kind] for kind, _ in extra):
             decision = Decision(False, tuple(reason for _, reason in extra))
         elif extra:
             decision = Decision(decision.merge, (*(reason for _, reason in extra), *decision.reasons))
+        if resolved.notes:
+            decision = Decision(decision.merge, (*resolved.notes, *decision.reasons))
         message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped)
         files = {path: text.encode("utf-8") for path, text in applied.texts.items()}
         when = datetime.now().astimezone().replace(microsecond=0).isoformat()
@@ -232,29 +248,6 @@ def _input_commit(repo: Repo, sheet: Worksheet, skipped: list[dict]) -> tuple[st
     if parent == sheet.base and not lines:
         return head, refs, envelopes
     return repo.make_commit(sheet.base, data, message, author_date.strip(), committer_date.strip()), refs, envelopes
-
-
-def _personal(repo: Repo, commit: str, refs: Mapping[str, tuple[str, int]], envelopes: list[dict], submission: dict, policy_doc: Mapping) -> list[personal.Hit]:
-    """What looks like personal data in the inputs (but lint's, which quote claims already in the space) and in the
-    text the operations and summary would add."""
-    allow = (policy_doc.get("personal_data") or {}).get("allow") or []
-    texts = []
-    for (_, (path, _)), envelope in zip(sorted(refs.items(), key=lambda item: int(item[0][1:])), envelopes):
-        if envelope.get("channel") != "lint" and (data := repo.show(commit, path)) is not None:
-            texts.append(data.decode("utf-8", "replace"))
-    texts += [submission.get("summary") or "", *_strings(submission["operations"])]
-    return [hit for text in texts for hit in personal.find(text, allow)]
-
-
-def _strings(value: Any) -> list[str]:
-    """Every string an operation would write: its text, title, sections, keywords, and reason."""
-    if isinstance(value, str):
-        return [value]
-    if isinstance(value, dict):
-        return [text for key, item in value.items() if key not in ("op", "claim", "page", "input", "kind") for text in _strings(item)]
-    if isinstance(value, list):
-        return [text for item in value for text in _strings(item)]
-    return []
 
 
 def _redact(text: str, numbers: set[int]) -> str:
@@ -394,7 +387,6 @@ CARRIED = (
     ("supersedes ", "stronger_claim"),
     ("retracts ", "retraction"),
     (policy.LATE, "late_fact"),
-    (policy.PERSONAL, "personal_data"),
     (policy.SHARE, "share"),
 )
 LEFT_OUT = ("left out ", "cleared ")
@@ -435,6 +427,38 @@ def recheck(space: Space, dry_run: bool = False) -> list[dict]:
     return results
 
 
+def expire(space: Space, now: datetime | None = None) -> list[dict]:
+    """Merges each held proposal that has waited longer than hold_expires, whatever held it, with its reasons kept as
+    notes. One whose merge failed, or fails now, goes back to be digested again."""
+    setting = space.policy.get("hold_expires", "1d")
+    wait = policy.wait_seconds(setting)
+    now = now or datetime.now().astimezone()
+    repo = space.repo
+    results = []
+    with repo.write_lock():
+        for item in review.summary(repo):
+            if item["status"] != "held" or (now - datetime.fromisoformat(item["updated"])).total_seconds() < wait:
+                continue
+            shown = review.detail(repo, item["proposal"])
+            result = {"proposal": item["proposal"], "summary": shown["summary"], "was": item["policy"]}
+            if not any(reason.startswith("the automatic merge failed") for reason in shown["reasons"]):
+                decision = Decision(True, (f"waited past hold_expires ({setting})", *shown["reasons"]))
+                head = _restamp(repo, item["proposal"], shown["head"], decision)
+                try:
+                    review.merge(space, item["proposal"], head, AUTO_DECISION)
+                    results.append({**result, "status": "merged", "now": decision.trailer()})
+                    log.info("expire: proposal %s merged after waiting past hold_expires (was %s)", item["proposal"], item["policy"])
+                    continue
+                except review.ReviewError:
+                    shown = review.detail(repo, item["proposal"])
+            digested = review._page_commit(repo, shown["head"])
+            if digested is not None:
+                repo.update_ref(proposals.PENDING_PREFIX + item["proposal"], repo.run("rev-parse", f"{digested}^").strip(), shown["head"])
+            results.append({**result, "status": "pending", "now": "pending (waited past hold_expires and couldn't merge, so it's digested again)"})
+            log.info("expire: proposal %s waited past hold_expires and couldn't merge; it's pending again", item["proposal"])
+    return results
+
+
 def _redecide(policy_doc: Mapping, config: Mapping, shown: dict) -> Decision:
     """The decision for a digested proposal under the given policy and config, from what its page commit records."""
     stored = shown["message"] or ""
@@ -442,7 +466,8 @@ def _redecide(policy_doc: Mapping, config: Mapping, shown: dict) -> Decision:
     operations = [part.partition("=")[0] for part in counts.split(", ") if "=" in part]
     left = [("left_out", reason) for reason in shown["reasons"] if reason.startswith(LEFT_OUT)]
     left += [("truncated", reason) for reason in shown["reasons"] if reason.startswith(TRUNCATED)]
-    found = left + ([("conflict", policy.CONFLICT)] if "flag_conflict" in operations else [])
+    conflict = policy.CONFLICT if policy.holds(policy_doc)["conflict"] else policy.CONFLICT_NOTE
+    found = left + ([("conflict", conflict)] if "flag_conflict" in operations else [])
     found += [(kind, reason) for reason in shown["reasons"] for prefix, kind in CARRIED if reason.startswith(prefix)]
     origins = {entry["path"]: entry["origin"] for entry in shown["inputs"]}
     lint = {entry["path"] for entry in shown["inputs"] if entry["channel"] == "lint"}

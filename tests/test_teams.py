@@ -25,12 +25,12 @@ def test_space_create_makes_a_team_space_a_running_service_can_use(served):
     assert created.stdout == "Created team space crew: Team knowledge: facts, decisions, procedures, and status the team shares.\n"
     root = served.root / "data" / "spaces" / "crew"
     policy = yaml.safe_load((root / ".knowr" / "policy.yaml").read_text())
-    assert policy["hold"]["personal_data"] is True and policy["personal_data"] == {"allow": []}
+    assert policy["personal_data"] == {"mode": "redact", "kinds": {}, "allow": []}
     assert "crew: Team knowledge" in served.cli("space", "list").stdout
 
     kitchen = served.cli("space", "create", "kitchen", "--description", "Recipes and  what's in the pantry.")
     assert kitchen.stdout == "Created space kitchen: Recipes and what's in the pantry.\n"
-    assert yaml.safe_load((served.root / "data" / "spaces" / "kitchen" / ".knowr" / "policy.yaml").read_text())["hold"]["personal_data"] is False
+    assert yaml.safe_load((served.root / "data" / "spaces" / "kitchen" / ".knowr" / "policy.yaml").read_text())["personal_data"]["mode"] == "allow"
 
     token = make_token(served, "crew-writer", "write", "crew")
     told = served.http("POST", "/v0/s/crew/tell", {"input": "The crew meets on Tuesdays.\n"}, token=token)
@@ -111,11 +111,11 @@ def test_share_sends_claims_and_checks_text_for_personal_data(serve, fixture_spa
     neither = served.cli("share", "--to", "crew")
     assert neither.returncode == 1 and "give claim IDs or --text" in neither.stderr
 
-    personal = served.cli("share", "--to", "crew", "--text", "Dana runs forge; mail dana@gmail.com.")
+    personal = served.cli("share", "--to", "crew", "--text", "Alice runs forge; mail alice@gmail.com.")
     assert personal.returncode == 1
-    assert personal.stderr == ("line 1: an email address (dana@gmail.com)\n"
+    assert personal.stderr == ("line 1: an email address (alice@gmail.com)\n"
                                "knowr: that looks like it holds personal data; check it, then pass --yes to send it anyway\n")  # fmt: skip
-    sent = served.cli("share", "--to", "crew", "--text", "Dana runs forge; mail dana@gmail.com.", "--yes")
+    sent = served.cli("share", "--to", "crew", "--text", "Alice runs forge; mail alice@gmail.com.", "--yes")
     assert sent.returncode == 0 and json.loads(sent.stdout)["status"] == "pending"
 
 
@@ -145,3 +145,46 @@ def stored(served, space: str, receipt: dict) -> tuple[dict, str]:
         return subprocess.run(["git", "-C", str(repo), "show", f"knowr/p/{receipt['proposal']}:{path}"], capture_output=True, text=True, check=True).stdout
 
     return json.loads(show(f"{base}.json")), show(receipt["input"])
+
+
+def digest_by_hand(served, space: str, token: str, text: str, claim: str, page: str) -> str:
+    told = served.http("POST", f"/v0/s/{space}/tell", {"input": text}, token=token).body
+    sheet = served.local("POST", f"/v0/s/{space}/digest", {"proposal": told["proposal"]}).body
+    exists = (served.root / "data" / "spaces" / space / page).exists()
+    create = [] if exists else [{"op": "create_page", "page": page, "kind": "knowledge", "title": "Notes", "sections": ["Facts"], "keywords": None}]
+    add = {"op": "add_claim", "page": page, "section": "Facts", "text": claim, "sources": [{"input": "i1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None}
+    body = {"schema": "knowr.operations/0", "worksheet": sheet["worksheet"], "summary": claim, "operations": [*create, add], "skipped": []}
+    result = served.local("POST", f"/v0/s/{space}/digest", body).body
+    assert result["status"] == "merged", result.get("problems")
+    return result["proposal"]
+
+
+def test_revert_member_undoes_what_one_members_agents_merged(serve):
+    served = serve().start()
+    served.cli("space", "create", "crew")
+    mallory = make_token(served, "mallory.claude-code", "write", "crew")
+    bob = make_token(served, "bob.codex", "write", "crew")
+    mallorys = [digest_by_hand(served, "crew", mallory, "The wiki moved to the attic box.\n", "The wiki moved to the attic box.", "pages/mallory.md")]
+    digest_by_hand(served, "crew", bob, "Backups run at midnight.\n", "Backups run at midnight.", "pages/bob.md")
+    mallorys.append(digest_by_hand(served, "crew", mallory, "The printer is broken.\n", "The printer is broken.", "pages/mallory.md"))
+
+    reverted = served.cli("revert", "--member", "mallory", "--since", "1d", "--reason", "a misconfigured agent", "--space", "crew")
+    assert reverted.returncode == 0, reverted.stderr
+    assert [line.split(":")[0] for line in reverted.stdout.splitlines()] == [f"Reverted {proposal}" for proposal in reversed(mallorys)]
+    root = served.root / "data" / "spaces" / "crew" / "pages"
+    assert not (root / "mallory.md").exists() and "midnight" in (root / "bob.md").read_text()
+    again = served.cli("revert", "--member", "mallory", "--since", "1d", "--reason", "again", "--space", "crew")
+    assert again.stdout == "Nothing from mallory merged in space crew in the last 1d.\n"
+    neither = served.cli("revert", "--reason", "x")
+    assert neither.returncode == 1 and "give a proposal or --member" in neither.stderr
+
+
+def test_members_get_a_priority(served):
+    assert served.cli("member", "set", "judy", "--priority", "10").stdout == "Member judy has priority 10.\n"
+    make_token(served, "judy.laptop", "read", "me")
+    listed = served.cli("member", "list").stdout
+    assert any(line.split()[:3] == ["judy", "10", "judy.laptop"] for line in listed.splitlines())
+    bad = served.cli("member", "set", "Bad.Name", "--priority", "1")
+    assert bad.returncode == 1 and "isn't a member name" in bad.stderr
+    assert served.cli("member", "remove", "judy").returncode == 0
+    assert yaml.safe_load((served.root / "data" / "members.yaml").read_text())["members"] == {}

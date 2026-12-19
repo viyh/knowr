@@ -7,6 +7,7 @@ the same text.
 import re
 import secrets
 from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import replace
 
 import yaml
 
@@ -52,6 +53,8 @@ def format_footnote(claim_id: str, footnote: Footnote) -> str:
         fields.append(f"from {footnote.valid_from}")
     if footnote.valid_until:
         fields.append(f"until {footnote.valid_until}")
+    if footnote.disputes:
+        fields.append(f"disputes {','.join(footnote.disputes)}")
     if footnote.supersedes:
         fields.append(f"supersedes {','.join(footnote.supersedes)}: {footnote.reason}")
     return f"[^{claim_id}]: " + " | ".join(fields)
@@ -77,6 +80,7 @@ def add_claim(
     sources: Sequence[Source],
     valid_from: str | None = None,
     valid_until: str | None = None,
+    disputes: Sequence[str] = (),
 ) -> str:
     """Adds a claim after the section's last list item, creating the section if it's missing."""
     _one_line(claim_text)
@@ -110,7 +114,7 @@ def add_claim(
             block += ["#" * min(level + offset, 6) + " " + name, ""]
         _insert(lines, after, block + [item])
 
-    footnote = Footnote(tuple(sources), valid_from, valid_until)
+    footnote = Footnote(tuple(sources), valid_from, valid_until, disputes=tuple(disputes))
     return _add_definition(newline.join(lines), path, claim_id, footnote)
 
 
@@ -162,6 +166,16 @@ def supersede_claim(
         lines[page.footnote_lines[claim_id] - 1] = format_footnote(new_id, footnote)
         return newline.join(lines)
     return _add_definition(newline.join(lines), path, new_id, footnote)
+
+
+def set_disputes(text: str, path: str, claim_id: str, disputes: Sequence[str]) -> str:
+    """Sets the claims a claim disputes, rewriting its footnote; an empty list ends its dispute."""
+    page, lines, newline = _open(text, path)
+    claim = _claim(page, path, claim_id)
+    if claim.footnote is None or claim_id not in page.footnote_lines:
+        raise EditError(f"claim {claim_id} in {path} has no footnote to mark")
+    lines[page.footnote_lines[claim_id] - 1] = format_footnote(claim_id, replace(claim.footnote, disputes=tuple(disputes)))
+    return newline.join(lines)
 
 
 def retract_claim(text: str, path: str, claim_id: str) -> str:

@@ -18,7 +18,7 @@ Each space is a git repo at `/data/spaces/<name>/`:
   docs/                  existing docs anywhere in the repo are pages too
 ```
 
-- Space names are lowercase `a-z0-9-`, at most 32 characters. The first start creates `me`; `knowr space create <name> [--description TEXT] [--team]` adds others, and a running service uses a new space at once. A team space's policy turns on the `personal_data` hold, and its description says it holds what the team shares ([09-policy-review.md](09-policy-review.md)).
+- Space names are lowercase `a-z0-9-`, at most 32 characters. The first start creates `me`; `knowr space create <name> [--description TEXT] [--team]` adds others, and a running service uses a new space at once. A team space's policy redacts personal data (`personal_data.mode: redact`), and its description says it holds what the team shares ([09-policy-review.md](09-policy-review.md)).
 - API paths and tokens name the space, so adding spaces later changes nothing for existing clients ([12-interfaces.md](12-interfaces.md)).
 
 `.knowr/config.yaml`:
@@ -107,7 +107,7 @@ Frontmatter is optional, and knowr reads only the fields below:
 ---
 kind: knowledge
 title: SSH
-owner: sam
+owner: alice
 stale_after: 365d
 keywords: [cryptography, remote access]
 ---

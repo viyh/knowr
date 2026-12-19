@@ -126,8 +126,8 @@ def test_a_footnote_body_must_parse():
         ("raw/a.md#L0", "the line range in 'raw/a.md#L0' is backwards or starts below 1"),
         ("raw/a.md#L1 | from 2026-02-30", "'2026-02-30' isn't a valid date"),
         ("raw/a.md#L1 | from 2026-01-01 | from 2026-02-01", "'from' appears more than once"),
-        ("raw/a.md#L1 | since 2026-01-01", "'since 2026-01-01' isn't from DATE, until DATE, or supersedes ID: reason"),
-        ("raw/a.md#L1 | supersedes k2b4c6d", "'supersedes k2b4c6d' isn't from DATE, until DATE, or supersedes ID: reason"),
+        ("raw/a.md#L1 | since 2026-01-01", "'since 2026-01-01' isn't from DATE, until DATE, disputes ID, or supersedes ID: reason"),
+        ("raw/a.md#L1 | supersedes k2b4c6d", "'supersedes k2b4c6d' isn't from DATE, until DATE, disputes ID, or supersedes ID: reason"),
     ]:
         assert parse_footnote(body) == (None, problem)
 
@@ -186,3 +186,11 @@ def test_uncited_text_lines_leave_out_structure():
         "# not a heading",
         "```",
     ]
+
+
+def test_a_footnote_names_the_claims_it_disputes():
+    note, error = parse_footnote("raw/a.md#L1 | from 2026-12-01 | disputes k2b4c6d,k3c5d7e")
+    assert error is None and note.disputes == ("k2b4c6d", "k3c5d7e") and note.valid_from == "2026-12-01"
+    assert parse_footnote("raw/a.md#L1 | disputes k2b4c6d | disputes k3c5d7e") == (None, "'disputes' appears more than once")
+    with_reason, _ = parse_footnote("raw/a.md#L1 | supersedes k2b4c6d: moved | disputes k3c5d7e")
+    assert (with_reason.reason, with_reason.disputes) == ("moved", ("k3c5d7e",))

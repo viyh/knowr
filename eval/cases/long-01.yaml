@@ -10,7 +10,7 @@ input: |
   ## Where things run
 
   atlas runs as a container on vault now, not on forge.
-  The container image is ghcr.io/sam/atlas:2026.12 and is rebuilt on every merge to main.
+  The container image is ghcr.io/alice/atlas:2026.12 and is rebuilt on every merge to main.
   The warehouse file lives at /mnt/tank/atlas/warehouse.duckdb.
   Raw order exports land in /mnt/tank/atlas/inbox as CSV, one file per day.
 

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:members:0",
+  "title": "knowr members",
+  "description": "/data/members.yaml. Each member's priority in disputes; a member who isn't listed has priority 0.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {"type": "integer", "const": 0},
+    "members": {
+      "type": "object",
+      "default": {},
+      "propertyNames": {"pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["priority"],
+        "properties": {
+          "priority": {"type": "integer", "minimum": -1000, "maximum": 1000, "description": "In a dispute, the claim backed by the member with the higher priority wins."}
+        }
+      }
+    }
+  }
+}

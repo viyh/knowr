@@ -20,12 +20,14 @@ sources  = source *( ", " source )
 source   = raw-path "#L" line [ "-" line ]
 field    = "from " date
          / "until " date
+         / "disputes " claim-id *( "," claim-id )
          / "supersedes " claim-id *( "," claim-id ) ": " reason
 date     = YYYY-MM-DD
 ```
 
 - `from` and `until` give valid time: when the claim is true in the world. Leaving them out means "since it was recorded, until superseded."
 - `supersedes` names only the claim that this one directly replaced, with the reason.
+- `disputes` names claims this one contradicts. Both stand until the dispute is settled; then the loser is retracted and the winner's `disputes` goes ([09-policy-review.md](09-policy-review.md#resolving-on-its-own)).
 - Recorded time, status, strength, and the commit that made a change come from git and the index. They're never written into the page.
 
 **Rules:**

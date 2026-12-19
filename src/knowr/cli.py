@@ -58,6 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     tell.add_argument("file", nargs="?", help="a file to read, or - for standard input")
     tell.add_argument("--space", default=DEFAULT_SPACE, help=f"the space to tell (default: {DEFAULT_SPACE})")
     tell.add_argument("--note", help="a short note to keep with the input")
+    tell.add_argument("--confirm-personal-data", action="store_true", help="keep personal data the space would otherwise ask about")
 
     token = commands.add_parser("token", help="manage network tokens")
     actions = token.add_subparsers(dest="action", metavar="ACTION", required=True)
@@ -70,6 +71,15 @@ def build_parser() -> argparse.ArgumentParser:
     revoke.add_argument("name", nargs="?", help="the token")
     revoke.add_argument("--member", help="revoke every token of this member: the part of a token's name before the first dot")
     actions.add_parser("generate", help="print a new random token without registering it")
+
+    member = commands.add_parser("member", help="list members and set their priority in disputes")
+    member_actions = member.add_subparsers(dest="action", metavar="ACTION", required=True)
+    member_actions.add_parser("list", help="list members, their priority, and their tokens")
+    member_set = member_actions.add_parser("set", help="set a member's priority; the higher one wins a dispute")
+    member_set.add_argument("name", help="the member: a token's name up to the first dot")
+    member_set.add_argument("--priority", type=int, required=True, help="from -1000 to 1000; members not listed have 0")
+    member_remove = member_actions.add_parser("remove", help="remove a member from members.yaml, so their priority is 0")
+    member_remove.add_argument("name")
 
     space = commands.add_parser("space", help="list or create spaces")
     space_actions = space.add_subparsers(dest="action", metavar="ACTION", required=True)
@@ -135,8 +145,10 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
     show.add_argument("--input", action="store_true", help="show every line of its inputs")
 
-    revert = commands.add_parser("revert", help="undo a merged proposal in a new commit on main")
-    revert.add_argument("proposal", help="the proposal's ID, such as p7c2m9q4h")
+    revert = commands.add_parser("revert", help="undo a merged proposal, or what one member's agents merged lately, in new commits on main")
+    revert.add_argument("proposal", nargs="?", help="the proposal's ID, such as p7c2m9q4h")
+    revert.add_argument("--member", help="instead, undo every proposal whose inputs all came from this member's tokens, newest first")
+    revert.add_argument("--since", default="7d", help="with --member, how far back, such as 12h, 7d, or 2w (default: 7d)")
     revert.add_argument("--reason", required=True, help="why, recorded in the commit")
     revert.add_argument("--redo", action="store_true", help="also send its inputs back to be digested again")
     revert.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
@@ -266,6 +278,8 @@ def cmd_tell(args: argparse.Namespace) -> int:
     body = {"input": text, "channel": "cli", "media_type": media_type}
     if args.note is not None:
         body["note"] = args.note
+    if args.confirm_personal_data:
+        body["confirm_personal_data"] = True
     print(json.dumps(Client().post("s", args.space, "tell", body=body), indent=2))
     return 0
 
@@ -307,7 +321,7 @@ def cmd_share(args: argparse.Namespace) -> int:
             target = RemoteClient(args.url, token)
         except ValueError as error:
             raise UsageError(str(error)) from None
-    body = {"input": text, "channel": "share", "note": args.note or note}
+    body = {"input": text, "channel": "share", "note": args.note or note, **({"confirm_personal_data": True} if hits else {})}
     print(json.dumps(target.post("s", args.to, "tell", body=body), indent=2))
     return 0
 
@@ -343,6 +357,27 @@ def cmd_token(args: argparse.Namespace) -> int:
         else:
             client.delete("admin", "tokens", args.name)
             print(f"Revoked token {args.name}.")
+    return 0
+
+
+def cmd_member(args: argparse.Namespace) -> int:
+    client = Client()
+    if args.action == "set":
+        set_to = client.post("admin", "members", args.name, body={"priority": args.priority})
+        print(f"Member {set_to['member']} has priority {set_to['priority']}.")
+        return 0
+    if args.action == "remove":
+        client.request("POST", ("admin", "members", args.name), {"priority": None})
+        print(f"Removed {args.name} from members.yaml; their priority is 0.")
+        return 0
+    listed = client.get("admin", "members")["members"]
+    if not listed:
+        print("No members.")
+        return 0
+    rows = [("MEMBER", "PRIORITY", "TOKENS")] + [(m["member"], str(m["priority"]), ",".join(m["tokens"]) or "-") for m in listed]
+    widths = [max(len(row[column]) for row in rows) for column in range(3)]
+    for row in rows:
+        print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
     return 0
 
 
@@ -933,7 +968,28 @@ def cmd_show(args: argparse.Namespace) -> int:
 def cmd_revert(args: argparse.Namespace) -> int:
     name = args.reviewer or os.environ.get("KNOWR_REVIEWER") or "owner"
     body = {"by": name, "reason": args.reason, "redo": args.redo}
-    result = Client().post("admin", "s", args.space, "proposals", args.proposal, "revert", body=body)
+    if (args.proposal is None) == (args.member is None):
+        raise UsageError("give a proposal or --member")
+    client = Client()
+    if args.member is not None:
+        items = client.get("admin", "s", args.space, "recent", query={"since": args.since})["proposals"]
+        theirs = [item for item in items if item["members"] == [args.member] and not item["reverted"]]
+        if not theirs:
+            print(f"Nothing from {args.member} merged in space {args.space} in the last {args.since}.")
+            return 0
+        failed = 0
+        for item in theirs:
+            try:
+                result = client.post("admin", "s", args.space, "proposals", item["proposal"], "revert", body=body)
+            except ServiceError as error:
+                failed += 1
+                print(f"Couldn't revert {item['proposal']}: {error}")
+                continue
+            print(f"Reverted {item['proposal']}: {item['summary'] or 'no page changes'}.")
+            for line in result["kept"]:
+                print(f"  Left as it is: {line}")
+        return 1 if failed else 0
+    result = client.post("admin", "s", args.space, "proposals", args.proposal, "revert", body=body)
     print(f"Reverted {args.proposal}: main is now {result['commit'][:12]}.")
     if result["pages"]:
         print("Pages changed: " + ", ".join(result["pages"]) + ".")
@@ -993,6 +1049,7 @@ COMMANDS = {
     "connect": cmd_connect,
     "tell": cmd_tell,
     "share": cmd_share,
+    "member": cmd_member,
     "token": cmd_token,
     "space": cmd_space,
     "index": cmd_index,

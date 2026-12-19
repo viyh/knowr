@@ -93,8 +93,8 @@ knowr-vacuum claude-code --watch
   "origin": {
     "tool": "claude-code",
     "source": "auto-memory",
-    "path": "~/.claude/projects/-Users-sam-Code-projects/memory/home-network.md",
-    "project": "-Users-sam-Code-projects",
+    "path": "~/.claude/projects/-Users-alice-Code-projects/memory/home-network.md",
+    "project": "-Users-alice-Code-projects",
     "memory": {"name": "home-network", "description": "...", "type": "project"},
     "modified_at": "2026-12-07T10:12:00-08:00",
     "previous": null

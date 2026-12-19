@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
-from knowr import edits, proposals
+from knowr import edits, members, proposals
 from knowr.git import GitError, Repo
 from knowr.instance import Space, is_page_path
 from knowr.pages import parse_page
@@ -286,10 +286,12 @@ def recent(repo: Repo, since: datetime) -> list[dict]:
     found = []
     for entry in reversed(entries):
         origins = []
+        senders = set()
         for path in added[entry["proposal"]]:
             envelope = json.loads(blobs[f"{entry['last']}:{envelope_path(path)}"])
             origin = envelope.get("origin") or {}
             origins.append(origin.get("path") or f"told via {envelope['channel']}")
+            senders.add(members.member(envelope.get("token")))
         counts = {}
         for part in entry["ops"].split(", "):
             op, _, count = part.partition("=")
@@ -301,6 +303,7 @@ def recent(repo: Repo, since: datetime) -> list[dict]:
             "when": entry["when"],
             "summary": entry["summary"],
             "sources": origins,
+            "members": sorted(senders),
             "counts": counts,
             "decision": entry["decision"],
             "notes": reasons[:-1] if entry["decision"] == "auto" else [],

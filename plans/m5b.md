@@ -1,12 +1,12 @@
 # M5b plan: teams
 
-Drafted 2026-12-17; the decisions below are open. Where this plan and the spec differ, the spec wins, and the difference is a bug in one of them. M5a (adoption) is in [m5.md](m5.md).
+Drafted 2026-12-17; decisions made 2026-12-18 (below). Where this plan and the spec differ, the spec wins, and the difference is a bug in one of them. M5a (adoption) is in [m5.md](m5.md).
 
 ## Goal
 
 - **A team shares a space** that only its members' tokens can read, and each member's agents use it alongside their own personal space.
 - **Moving knowledge from a personal space to a team space is deliberate,** and a check catches personal data on its way in.
-- **It stays hands-off:** the team space keeps its own best version of the truth the way a personal space does, and only what an agent can't settle waits for a person.
+- **It runs itself:** nothing waits for a person by default. Members are trusted; every case that used to wait resolves on its own, and attribution, `knowr recent`, and undo are the safety net. The same defaults apply in every space, personal ones included.
 
 ## Who runs what
 
@@ -44,16 +44,32 @@ Drafted 2026-12-17; the decisions below are open. Where this plan and the spec d
 
 ### Personal data
 
-- **A deterministic check** looks for email addresses, phone numbers, IP addresses, home paths such as `/Users/<name>`, and hostnames ending in `.local`, in the input and in the claims a digest would add.
-- **Hold `personal_data`:** off in a personal space, on in a team space. A held proposal's reasons name the kinds found, never the values.
-- **`personal_data.allow`** in the policy lists patterns that don't count, such as the team's own email domain or its servers' addresses, so a team space with legitimate addresses doesn't pile up holds.
+- **A deterministic check** looks for email addresses, phone numbers, IP addresses, home paths such as `/Users/<name>`, and hostnames ending in `.local`. It runs at intake, so nothing it catches is ever stored as sent.
+- **Modes, per kind:** `personal_data.mode` sets the default and `personal_data.kinds` overrides it for `email`, `phone`, `ip`, `home_path`, or `local_name`.
+  - `redact`: the value is replaced with a marker naming its kind, and the rest is stored. The default in a team space.
+  - `approve`: the tell is refused, naming the kinds and lines, until the sender sends it again with `confirm_personal_data`. The sending member's agent asks them first. Input with nobody to ask, from the vacuum, is redacted.
+  - `allow`: stored as sent. The default in a personal space.
+- **`personal_data.allow`** lists patterns that don't count, such as the team's own email domain or its servers' addresses.
+
+### Resolving on its own
+
+Each case that used to wait for a person has an automatic outcome. `hold.<case>: true` makes it wait instead, until `hold_expires` (default `1d`), when it gets the outcome anyway.
+- **Conflicts become disputes.** A claim that contradicts another is added next to it, marked as disputing it; `ask` shows both, with who said each and when.
+  - **Member priority settles it at once:** each member has a `priority` (default 0) in the instance's `members.yaml`, and the claim from the higher priority wins.
+  - **Otherwise a third source settles it:** a later input that backs one side, from a different source than either claim, and on a team from a member behind neither side, so no one settles their own dispute by telling knowr again.
+  - **Otherwise time does:** after `disputes.settle_after` (default `1d`), the newer claim wins.
+  - The losing claim is retracted, with a reason naming the winner.
+- **A lower-priority member replacing a higher-priority member's claim:** `disputes.lower_priority` decides: `dispute` (the default), `replace`, or `note` (the change is left out, with a note).
+- **Late facts:** `late_fact` decides: `history` (the default) keeps the older fact as a past version that ended when the current claim began, and the current claim stays; `dispute` treats it as a dispute.
+- **Lines that read as instructions** are skipped as before and the rest merges with a note.
+- **Undo by member:** `knowr revert --member NAME --since 7d` reverts what that member's agents merged in the window, newest first.
 
 ### Sharing
 
 - **`knowr share --to SPACE [--from SPACE] (CLAIM... | --text TEXT)`** sends chosen text, never the source input, as a `tell` on channel `share`. Shared claims go as their text only.
 - **Across instances:** `--url URL` sends it to a team instance's API with a token from `KNOWR_SHARE_TOKEN`.
 - **Before it leaves,** the same personal-data check runs where the share starts, and an interactive share shows what it found and asks before sending; `--yes` skips the question.
-- **At the target,** a share is input like any other: the personal-data hold catches what slipped through, and hold `share` (off by default) holds every share for review.
+- **At the target,** a share is input like any other: the target's personal-data modes apply, and hold `share` (off by default) makes shares wait.
 
 ### Digests across spaces
 
@@ -69,9 +85,7 @@ Drafted 2026-12-17; the decisions below are open. Where this plan and the spec d
 
 ### Team review
 
-Not in the first draft; it needs a decision (below). Whichever way it goes:
-- **No self-approval:** a member can't approve a proposal their own tokens sent.
-- **The decision records who:** `Knowr-Decision: accepted by alice`.
+None by default. A space that wants people to approve changes turns holds on, and `hold_expires` keeps them from piling up. Review by separate identities over the network (a `review` token scope, with no self-approval) waits until a team asks for it. Review through a git host is set aside.
 
 ## Steps
 
@@ -86,22 +100,28 @@ Each step ends with something that runs and has tests, run in Docker through `sc
 7. **Connecting and deployment:** `knowr connect --url --member`, docs/teams.md, and spec updates.
 8. **Acceptance:** a throwaway instance with a personal and a team space, two members' tokens, an agent telling each space over MCP, a share that passes, and one held for personal data.
 
-**After the draft:** team review, once decided; a team instance mirrored to a git remote for backup and audit; the vacuum sending a project's memories to a team space.
+9. **Resolving on its own:** the defaults and settings, `members.yaml` and priorities, personal-data modes at intake, late facts as history, disputes and how they settle, `hold_expires`, and `revert --member`.
 
-## Decisions for you
+**Later:** review by separate identities, if a team asks; agent feedback on claims (helpful or wrong) feeding ranking and retiring wrong claims; a team instance mirrored to a git remote; the vacuum sending a project's memories to a team space.
 
-1. **Team review.** The approved plan (m5.md, decision 4) picks branch protection on a git host. Having worked through it, I'd now pick **tokens with a `review` scope** instead:
-   - **The git host:** knowr pushes held proposals as branches, people open and merge pull requests, and knowr takes what the host merged. knowr's own merges need a deploy key that can bypass branch protection, races between the two need replaying, a host merge has to be turned into reviewed claims, and reviewers see a Markdown diff instead of knowr's review screen. It also puts a private key in the instance and differs per host.
-   - **A `review` scope:** the review endpoints, which today exist only on the socket, open on the port to tokens with that scope, with no self-approval. `knowr review --url` reviews a team instance from a member's machine. Tokens are already named identities, so this adds a capability, not an identity system.
-   - Either way, a person who hands their credential to an agent lets the agent approve; the boundary is the same.
-2. **Shares at the target:** spec 03 holds every share for review. With hands-off as the goal, I made hold `share` off by default and rely on the personal-data check. Keep?
-3. **The personal-data check on what knowr already stores:** an input held for personal data is on the team instance already, in its proposal branch. Rejecting it doesn't remove it from git history yet; the one-time purge from M4 would.
-4. **Which model digests a team space** is the team's choice, since it sees everything members send. Nothing in the draft picks one.
+## Decisions (2026-12-18)
+
+1. **Nothing waits for a person by default,** in any space. Review through a git host is set aside; review by separate identities only if a team asks.
+2. **Personal data:** modes `redact`, `approve`, and `allow`, per kind; `redact` by default in team spaces.
+3. **Conflicts:** disputed until member priority, a third source, or `disputes.settle_after` (default `1d`) settles them.
+4. **Lower priority replacing higher:** `dispute` by default; `replace` and `note` selectable.
+5. **Late facts:** `history` by default; `dispute` selectable.
+6. **Instruction lines:** merge with a note by default; holding selectable.
+7. **`hold_expires`:** `1d`.
+8. **`revert --member`:** yes.
+9. **The same defaults in every space.**
+10. **Shares at the target** aren't held by default. **The team's digest model** is the team's choice.
 
 ## Risks
 
 - **A member's agent tells the team what belongs in the personal space.** The instructions per server and the personal-data hold reduce it; they can't stop an agent that holds both tokens from copying between them ([03-security.md](../spec/03-security.md), Limits).
-- **False positives from the personal-data check** pile up holds in a team space whose knowledge is full of addresses. The allow list is the control, and the hold's reasons say what to allow.
+- **A wrong fact spreads with nothing to stop it** until someone notices. Attribution, undo by member, and member priority are the controls.
+- **False positives from the personal-data check** redact values that weren't personal. The allow list and the per-kind modes are the controls, and the redaction marker names the kind.
 - **The team instance is reachable beyond loopback.** TLS, the host allow list, tokens, and the Origin check are the controls; the draft turns none of them off.
 
 ## Spec changes this plan needs

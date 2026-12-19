@@ -1,5 +1,6 @@
-"""The personal-data check, and the holds it and sharing raise in a digest."""
+"""The personal-data check, its modes at intake, and the hold sharing raises in a digest."""
 
+import json
 from datetime import datetime
 
 import pytest
@@ -7,7 +8,7 @@ import pytest
 from knowr import digest, intake
 from knowr.index import Index
 from knowr.instance import Space
-from knowr.personal import describe, find
+from knowr.personal import describe, find, redact
 from knowr.worksheets import Worksheets
 
 NOW = datetime.fromisoformat("2026-12-17T10:00:00-08:00")
@@ -16,15 +17,15 @@ NOW = datetime.fromisoformat("2026-12-17T10:00:00-08:00")
 @pytest.mark.parametrize(
     "text, kind, value",
     [
-        ("Write to dana@acme.io first.", "email", "dana@acme.io"),
+        ("Write to alice@acme.io first.", "email", "alice@acme.io"),
         ("Call 555-555-0142 after six.", "phone", "555-555-0142"),
         ("Call (555) 555-0142.", "phone", "(555) 555-0142"),
         ("Call +1 555 555 0142.", "phone", "+1 555 555 0142"),
         ("The NAS is at 192.168.1.20.", "ip", "192.168.1.20"),
         ("Its address is fd12:3456::20.", "ip", "fd12:3456::20"),
-        ("The repo is in /Users/sam/Code/atlas.", "home_path", "/Users/sam"),
+        ("The repo is in /Users/bob/Code/atlas.", "home_path", "/Users/bob"),
         ("Logs go to /home/carol/logs.", "home_path", "/home/carol"),
-        (r"Saved in C:\Users\sam\Documents.", "home_path", r"C:\Users\sam"),
+        (r"Saved in C:\Users\bob\Documents.", "home_path", r"C:\Users\bob"),
         ("ssh into nas.local to fix it.", "local_name", "nas.local"),
     ],
 )
@@ -48,7 +49,7 @@ def test_leaves_alone_what_isnt_personal(text):
 
 
 def test_allow_patterns_and_description():
-    text = "Ask ops@crew.dev or dana@gmail.com.\nThe box is 10.0.0.5 in /home/dana.\n"
+    text = "Ask ops@crew.dev or alice@gmail.com.\nThe box is 10.0.0.5 in /home/alice.\n"
     hits = find(text, allow=[r".*@crew\.dev"])
     assert [(hit.kind, hit.line) for hit in hits] == [("email", 1), ("ip", 2), ("home_path", 2)]
     assert describe(hits) == "an email address, an IP address, and a home path"
@@ -60,9 +61,6 @@ def with_policy(space, text: str) -> Space:
     (space.root / ".knowr" / "policy.yaml").write_text(text)
     space.repo.run("commit", "--quiet", "-am", "a new policy")
     return Space(space.name, space.root, space.cache)
-
-
-TEAM = "version: 0\ndefaults:\n  action: auto\nhold:\n  personal_data: true\npersonal_data:\n  allow: ['.*@crew\\.dev']\n"
 
 
 def digested(space, text: str, claim: str, channel: str = "mcp", summary: str = "About forge") -> dict:
@@ -78,20 +76,54 @@ def digested(space, text: str, claim: str, channel: str = "mcp", summary: str = 
         index.close()
 
 
-def test_a_team_space_holds_what_looks_like_personal_data(fixture_space):
-    space = with_policy(fixture_space("basic"), TEAM)
-    held = digested(space, "forge's admin is dana@gmail.com.\n", "forge's admin is Dana.")
-    assert (held["status"], held["policy"]) == ("held", "held (may hold personal data: an email address)")
-    allowed = digested(space, "forge's alerts go to ops@crew.dev.\n", "forge's alerts go to ops@crew.dev.")
-    assert allowed["status"] == "merged", allowed["policy"]
-    summarized = digested(space, "forge moved to the closet.\n", "forge moved to the closet.", summary="forge moved, per /Users/dana/notes")
-    assert summarized["policy"] == "held (may hold personal data: a home path)"
+def test_redact_replaces_each_value_with_a_marker():
+    text = "Mail alice@gmail.com or call 555-555-0142.\nssh bob@nas.local\n"
+    assert redact(text, find(text)) == "Mail [redacted email address] or call [redacted phone number].\nssh [redacted email address]\n"
 
 
-def test_the_check_runs_only_where_the_hold_is_on(fixture_space):
-    space = with_policy(fixture_space("basic"), "version: 0\ndefaults:\n  action: auto\n")
-    result = digested(space, "forge's admin is dana@gmail.com.\n", "forge's admin is Dana.")
-    assert result["status"] == "merged" and "personal data" not in result["policy"]
+def envelope_of(space, receipt) -> dict:
+    base = receipt["input"].rsplit(".", 1)[0]
+    return json.loads(space.repo.show(f"refs/heads/knowr/p/{receipt['proposal']}", f"{base}.json"))
+
+
+def text_of(space, receipt) -> str:
+    return space.repo.show(f"refs/heads/knowr/p/{receipt['proposal']}", receipt["input"]).decode()
+
+
+MODES = "version: 0\npersonal_data:\n  mode: redact\n  kinds: {ip: allow, phone: approve}\n  allow: ['.*@crew\\.dev']\n"
+
+
+def test_modes_apply_at_intake_per_kind(fixture_space):
+    space = with_policy(fixture_space("basic"), MODES)
+    told = intake.tell(space, "Alice is alice@gmail.com; alerts go to ops@crew.dev.\nThe NAS is 192.168.1.20.\n", channel="mcp", now=NOW, note="from /Users/alice/notes")
+    assert text_of(space, told) == "Alice is [redacted email address]; alerts go to ops@crew.dev.\nThe NAS is 192.168.1.20.\n"
+    envelope = envelope_of(space, told)
+    assert (envelope["note"], envelope["personal_data"]) == ("from [redacted home path]/notes", {"redacted": ["email", "home_path"]})
+
+    with pytest.raises(intake.InputRejected) as refused:
+        intake.tell(space, "Call Alice at 555-555-0142.\n", channel="mcp", now=NOW)
+    assert refused.value.reason == "personal_data"
+    assert str(refused.value).startswith("the input looks like it holds personal data (a phone number on line 1), and this space asks first")
+    assert [(p.rule, p.line, p.field) for p in refused.value.problems] == [("phone", 1, "input")]
+    confirmed = intake.tell(space, "Call Alice at 555-555-0142.\n", channel="mcp", now=NOW, confirm_personal_data=True)
+    assert text_of(space, confirmed) == "Call Alice at 555-555-0142.\n"
+    assert envelope_of(space, confirmed)["personal_data"] == {"confirmed": ["phone"]}
+
+    vacuumed = intake.tell(space, "Call Bob at 555-555-0199.\n", channel="vacuum", now=NOW)
+    assert text_of(space, vacuumed) == "Call Bob at [redacted phone number].\n"
+
+
+def test_a_personal_space_keeps_what_it_is_told(fixture_space):
+    space = with_policy(fixture_space("basic"), "version: 0\n")
+    told = intake.tell(space, "My email is alice@gmail.com.\n", channel="mcp", now=NOW)
+    assert text_of(space, told) == "My email is alice@gmail.com.\n" and "personal_data" not in envelope_of(space, told)
+
+
+def test_a_batch_redacts_what_it_would_ask_about(fixture_space):
+    space = with_policy(fixture_space("basic"), "version: 0\npersonal_data:\n  mode: approve\n")
+    result = intake.tell_batch(space, [intake.Item("Ask alice@gmail.com.\n")], channel="vacuum", budget=6000, now=NOW)
+    receipt = result["results"][0]["receipt"]
+    assert text_of(space, receipt) == "Ask [redacted email address].\n"
 
 
 def test_a_share_merges_with_a_note_unless_the_share_hold_is_on(fixture_space):

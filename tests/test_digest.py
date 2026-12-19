@@ -61,7 +61,7 @@ def test_a_valid_submission_adds_a_page_commit_and_holds_the_proposal(setup):
     assert found["Knowr-Channel"] == "mcp (tester)"
     assert found["Knowr-Trust"] == "agent"
     assert found["Knowr-Agent"] == "gemma4:26b"
-    assert found["Knowr-Instructions"] == "interpret/0.3"
+    assert found["Knowr-Instructions"] == "interpret/0.4"
     assert found["Knowr-Ops"] == "supersede_claim=1"
     assert found["Knowr-Policy"] == "held (policy merges only additions to pages/ssh.md (knowledge))"
     assert "Knowr-Proposal" not in found
@@ -244,12 +244,12 @@ def test_conflicts_and_skipped_lines_are_described_for_the_reviewer(setup):
     path = sheet.inputs["i1"][0]
     assert message.startswith("Build box key exchange changed\n\nConflict with kp2r8tc: Says the KEX changed, but not when.\n")
     assert f"Skipped {path}#L1-1 as not_durable: a one-off\n" in message
-    assert trailers(space.repo, result["commit"])["Knowr-Policy"] == "held (flags a conflict for a person to decide)"
+    assert trailers(space.repo, result["commit"])["Knowr-Policy"] == "merged (flags a conflict with no claim to weigh against it; changes no pages)"
     assert result["added"] == []
 
 
 CLAIMS = {"kreview": ClaimInfo("reviewed", None, "2026-11-02"), "kagent1": ClaimInfo("agent", "2026-11-01", "2026-11-05")}
-POLICY = {"version": 0, "defaults": {"action": "review"}, "rules": [
+POLICY = {"version": 0, "defaults": {"action": "review"}, "hold": {"conflict": True, "late_fact": True, "instruction": True}, "rules": [
     {"kind": "status", "action": "auto"},
     {"kind": "knowledge", "action": "auto-if-additive"},
     {"path": "pages/locked/**", "action": "review"},
@@ -312,10 +312,10 @@ def test_the_hold_section_switches_each_hold_on_or_off():
     pages = {"pages/now.md": "status"}
     switched = {**POLICY, "hold": {"conflict": False, "secret": True}}
     conflict = decide(switched, [{"op": "flag_conflict"}], pages, CLAIMS, "agent", False, "review", [])
-    assert (conflict.merge, conflict.reasons) == (True, ("flags a conflict for a person to decide", "pages/now.md (status) is auto"))
+    assert (conflict.merge, conflict.reasons) == (True, ("flags a conflict with no claim to weigh against it", "pages/now.md (status) is auto"))
     secret = decide(switched, [], pages, CLAIMS, "agent", False, "review", [{"reason": "secret"}])
     assert (secret.merge, secret.reasons) == (False, ("redacts a secret",))
-    assert holds({}) == {"conflict": True, "stronger_claim": False, "retraction": False, "late_fact": True, "instruction": True, "secret": False, "left_out": False, "truncated": False, "personal_data": False, "share": False}
+    assert holds({}) == {"conflict": False, "stronger_claim": False, "retraction": False, "late_fact": False, "instruction": False, "secret": False, "left_out": False, "truncated": False, "share": False}
 
 
 def test_late_fact_dates_a_claim_with_no_date_by_its_newest_source():

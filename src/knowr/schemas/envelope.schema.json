@@ -18,6 +18,15 @@
     "token": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
     "trust": {"enum": ["owner", "agent", "imported"]},
     "note": {"type": ["string", "null"], "maxLength": 2000},
+    "personal_data": {
+      "type": "object",
+      "description": "The kinds of personal data knowr redacted in the input or note, and those its sender confirmed.",
+      "additionalProperties": false,
+      "properties": {
+        "redacted": {"type": "array", "items": {"enum": ["email", "phone", "ip", "home_path", "local_name"]}},
+        "confirmed": {"type": "array", "items": {"enum": ["email", "phone", "ip", "home_path", "local_name"]}}
+      }
+    },
     "origin": {
       "anyOf": [
         {"type": "null"},
