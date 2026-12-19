@@ -212,3 +212,17 @@ def test_with_spaces_each_round_covers_every_space(monkeypatch):
     lines = out.getvalue().splitlines()
     assert lines[0].endswith("digesting pending proposals in every space with m every 60s")
     assert any(line.endswith("crew/pb2: merged by m in 1 try, 1 operation, 0.5s: merged (auto)") for line in lines)
+
+
+def test_an_unexpected_error_fails_one_proposal_and_the_watcher_goes_on(digests):
+    calls, table = digests
+    client = FakeClient(pa1="h1", pb2="h2")
+
+    def broken():
+        raise KeyError("status")
+
+    table["pa1"] = {"then": broken}
+    code, out = run(client, cycles=1)
+    assert code == 0 and "pb2" in calls and "pb2" not in client.pending
+    assert "pa1: still pending after an unexpected error, KeyError: 'status'; the watcher goes on" in out
+    assert "Traceback" in out

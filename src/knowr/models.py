@@ -12,6 +12,7 @@ import socket
 import subprocess
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -269,23 +270,27 @@ def digest(
     tries = 0
     while True:
         submission = dict(answers[0]) if len(parts) == 1 else _join(answers)
+        submission.setdefault("operations", None)
         submission["schema"] = "knowr.operations/0"
         submission["worksheet"] = sheet["worksheet"]
         tries += 1
         result = client.post("s", space, "digest", body={**submission, "agent": agent})
         operations = submission.get("operations")
         submitted.append({"operations": len(operations) if isinstance(operations, list) else None, "problems": result.get("problems") or []})
-        if result["status"] != "invalid":
+        status = result.get("status") if isinstance(result, dict) else None
+        if status not in ("invalid", "held", "merged"):
+            return outcome("pending", tries, 0, f"knowr didn't take the answer as a submission (status {status!r})")
+        if status != "invalid":
             kept = len(operations if isinstance(operations, list) else []) - len(result.get("dropped") or [])
-            return outcome(result["status"], tries, kept, result["policy"])
-        last = "; ".join(_problem_line(item) for item in result["problems"][:3])
-        if result["tries_left"] <= 0:
+            return outcome(status, tries, kept, result.get("policy") or "")
+        last = "; ".join(_problem_line(item) for item in result.get("problems", [])[:3])
+        if result.get("tries_left", 0) <= 0:
             return outcome("pending", tries, 0, last)
-        grouped = {0: result["problems"]} if len(parts) == 1 else _by_part(result["problems"], answers)
+        grouped = {0: result.get("problems", [])} if len(parts) == 1 else _by_part(result.get("problems", []), answers)
         for number, problems in grouped.items():
             feedback = "knowr checked that answer and found these problems:\n" + json.dumps(problems, indent=1, ensure_ascii=False)
             feedback += "\n" + FIXES
-            if result["tries_left"] == 1:
+            if result.get("tries_left") == 1:
                 feedback += " This is the last try: operations that still have problems are left out, and the rest is kept."
             messages = [*bases[number], {"role": "assistant", "content": shown[number]}, {"role": "user", "content": feedback}]
             answer, text = asking.ask(number, messages, answers[number])
@@ -360,10 +365,12 @@ def _shape(answer: dict) -> str:
 def _join(answers: list[dict]) -> dict:
     """One submission from the parts' answers: the first summary given, and every part's operations and skips."""
     summaries = [answer["summary"] for answer in answers if isinstance(answer.get("summary"), str) and answer["summary"].strip()]
+    listed = [answer.get("operations") for answer in answers]
+    skipped = [answer.get("skipped", []) for answer in answers]
     return {
         "summary": summaries[0] if summaries else "",
-        "operations": [operation for answer in answers for operation in answer["operations"]],
-        "skipped": [entry for answer in answers for entry in answer.get("skipped", [])],
+        "operations": [operation for part in listed for operation in part] if all(isinstance(part, list) for part in listed) else None,
+        "skipped": [entry for part in skipped for entry in part] if all(isinstance(part, list) for part in skipped) else None,
     }
 
 
@@ -376,14 +383,21 @@ def _by_part(problems: list[dict], answers: list[dict]) -> dict[int, list[dict]]
         index, field = problem.get("index"), problem.get("field") or ""
         skip = re.match(r"skipped\[(\d+)\]", field)
         if isinstance(index, int):
-            number, local["index"] = _locate(index, [len(answer["operations"]) for answer in answers])
+            number, local["index"] = _locate(index, [_size(answer, "operations") for answer in answers])
         elif skip:
-            number, position = _locate(int(skip.group(1)), [len(answer.get("skipped", [])) for answer in answers])
+            number, position = _locate(int(skip.group(1)), [_size(answer, "skipped") for answer in answers])
             local["field"] = f"skipped[{position}]{field[skip.end():]}"
-        elif field == "operations":
-            number = max(range(len(answers)), key=lambda part: len(answers[part]["operations"]))
+        elif field in ("operations", "skipped"):
+            broken = [part for part, answer in enumerate(answers) if not isinstance(answer.get(field, []), list)]
+            number = broken[0] if broken else max(range(len(answers)), key=lambda part: _size(answers[part], field))
         grouped.setdefault(number, []).append(local)
     return grouped
+
+
+def _size(answer: dict, key: str) -> int:
+    """How many entries an answer's list has, or 0 when it isn't a list."""
+    value = answer.get(key)
+    return len(value) if isinstance(value, list) else 0
 
 
 def _locate(position: int, sizes: list[int]) -> tuple[int, int]:
@@ -553,6 +567,11 @@ def watch(
             except ServiceError as error:
                 failed.add(key)
                 problem(f"{label}: still pending: {error}")
+                continue
+            except Exception as error:
+                failed.add(key)
+                out.write(traceback.format_exc())
+                problem(f"{label}: still pending after an unexpected error, {type(error).__name__}: {error}; the watcher goes on")
                 continue
             said = None
             failed.discard(key)

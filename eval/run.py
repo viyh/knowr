@@ -16,6 +16,7 @@ import shutil
 import sys
 import tempfile
 import time
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -144,7 +145,7 @@ class LocalClient:
 
     def post(self, *parts: str, body: dict) -> dict:
         assert parts[-1] == "digest"
-        if "operations" not in body:
+        if "operations" not in body and "worksheet" not in body:
             sheet = digest.worksheet(self.built.index, self.built.sheets, body.get("proposal"))
             for entry in sheet.document["inputs"] if sheet else []:
                 if "changed" in entry:
@@ -176,6 +177,9 @@ def run_model(name: str, entry: dict, cases: list[dict], label: str) -> int:
                         outcomes.append(models.digest(client, built.space.name, name, entry, proposal, guide, schema))
                     except models.ModelError as failure:
                         error = str(failure)
+                    except Exception as failure:
+                        traceback.print_exc()
+                        error = f"crashed: {type(failure).__name__}: {failure}"
                 result = grade(built, client.submissions, outcomes, error)
             finally:
                 built.close()

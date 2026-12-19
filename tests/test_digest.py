@@ -474,3 +474,48 @@ def test_vacuumed_input_is_digested_with_imported_trust(fixture_space):
     found = trailers(space.repo, result["commit"])
     assert found["Knowr-Trust"] == "imported" and found["Knowr-Channel"] == "vacuum"
     assert "supersedes kp2r8tc (agent) with imported input" in found["Knowr-Policy"]
+
+
+MALFORMED = [
+    ["just a string"],
+    [42],
+    [None],
+    [{"text": "an operation with no op"}],
+    [{"op": 7}],
+    [{"op": "add_claim", "page": 3, "sources": 5, "text": ["not", "text"]}],
+    [{"op": "supersede_claim", "claim": ["kp2r8tc"], "sources": "i1"}],
+    [{"op": "retract_claim", "claim": "kp2r8tc", "sources": [None, "i1", {"input": 1}]}],
+]
+
+
+@pytest.mark.parametrize("operations", MALFORMED)
+def test_a_malformed_submission_is_refused_on_every_try_never_raised(setup, operations):
+    space, index, sheets, proposal = setup
+    sheet = digest.worksheet(index, sheets, proposal)
+    for _ in range(3):
+        result = digest.submit(space, index, sheets, sheet.id, {**submission(sheet), "operations": operations})
+        assert result["status"] == "invalid", result
+    with pytest.raises(DigestError):
+        digest.submit(space, index, sheets, sheet.id, {**submission(sheet), "operations": operations})
+
+
+@pytest.mark.parametrize("payload", ["text", [], None, 17, {"schema": "knowr.operations/0"}, {"operations": "x", "skipped": ["y"], "summary": 5}, {"schema": "knowr.operations/0", "summary": "x", "operations": None}])
+def test_a_payload_that_isnt_a_submission_is_refused_on_every_try(setup, payload):
+    space, index, sheets, proposal = setup
+    sheet = digest.worksheet(index, sheets, proposal)
+    for _ in range(3):
+        result = digest.submit(space, index, sheets, sheet.id, payload)
+        assert result["status"] == "invalid" and result["problems"]
+
+
+def test_the_last_try_keeps_what_passes_beside_garbage(setup):
+    space, index, sheets, proposal = setup
+    sheet = digest.worksheet(index, sheets, proposal)
+    mixed = [supersede(), "just a string", {"op": 7}]
+    for _ in range(2):
+        assert digest.submit(space, index, sheets, sheet.id, {**submission(sheet), "operations": mixed})["status"] == "invalid"
+    result = digest.submit(space, index, sheets, sheet.id, {**submission(sheet), "operations": mixed})
+    assert result["status"] in ("held", "merged") and len(result["superseded"]) == 1
+    assert [entry["op"] for entry in result["dropped"]] == [None, None]
+    message = space.repo.run("log", "-1", "--format=%B", result["commit"])
+    assert "Left out an operation that isn't a JSON object" in message and "Left out an operation with no op" in message

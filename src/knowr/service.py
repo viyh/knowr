@@ -391,7 +391,7 @@ async def digest_endpoint(request: Request) -> JSONResponse:
         raise ApiError(400, "agent must be a string")
     if not caller.local:
         agent = " ".join(part for part in (caller.token.name if caller.token else None, agent) if part) or None
-    if "operations" not in body:
+    if "operations" not in body and "worksheet" not in body:
         body = _fields(body, {"proposal": (str,)})
         space = service.space(request.path_params["space"], caller, write=True)
         return JSONResponse(await run_in_threadpool(service.worksheet, space, body.get("proposal")))

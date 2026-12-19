@@ -192,7 +192,9 @@ def keep_passing(
     summary that has problems replaced, what was dropped with its problems, and how many notes were cleared; None when
     another problem isn't an operation's or nothing would be left. Dropping one operation can break another that needs it, such as a claim on
     a page a dropped operation creates, so the rest is checked again until it passes. A new page that nothing left
-    adds to is dropped with the claims it was for."""
+    adds to is dropped with the claims it was for. A submission that isn't shaped like one keeps nothing."""
+    if not isinstance(submission, dict) or not isinstance(submission.get("operations"), list) or not isinstance(submission.get("skipped"), list):
+        return None
     kept = list(submission["operations"])
     skipped = list(submission["skipped"])
     dropped: list[tuple[dict, list[Problem]]] = []

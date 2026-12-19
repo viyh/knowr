@@ -172,14 +172,28 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
     }
 
 
-def _dropped(operation: dict, problems: list[Problem]) -> dict:
-    """An operation left out on the last try, for the agent: what it was and why."""
+def _dropped(operation: Any, problems: list[Problem]) -> dict:
+    """An operation left out on the last try, for the agent: what it was and why. It may be any shape the agent sent."""
+    fields = operation if isinstance(operation, dict) else {}
     return {
-        "op": operation["op"],
-        "page": operation.get("page"),
-        "claim": operation.get("claim"),
+        "op": _text_or_none(fields.get("op")),
+        "page": _text_or_none(fields.get("page")),
+        "claim": _text_or_none(fields.get("claim")),
         "problems": [{"field": problem.field, "message": problem.message} for problem in problems],
     }
+
+
+def _text_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _named(operation: Any) -> str:
+    """How to name an operation in a message, whatever shape the agent sent it in."""
+    if not isinstance(operation, dict):
+        return "an operation that isn't a JSON object"
+    op = _text_or_none(operation.get("op")) or "an operation with no op"
+    target = _text_or_none(operation.get("claim")) or _text_or_none(operation.get("page")) or ""
+    return f"{op} {target}".rstrip()
 
 
 def _claims_on_open_branches(repo: Repo, skip: str) -> set[str]:
@@ -334,20 +348,21 @@ def _message(
     return "\n\n".join(parts) + "\n"
 
 
-def _left_out(operation: dict, problems: list[Problem], refs: dict[str, tuple[str, int]]) -> str:
-    """A line for an operation left out on the last try. Its text and problems are withheld when one of them is
-    about a secret, so a secret value never reaches the message."""
-    target = operation.get("claim") or operation.get("page") or ""
-    line = f"Left out {operation['op']} {target}".rstrip()
+def _left_out(operation: Any, problems: list[Problem], refs: dict[str, tuple[str, int]]) -> str:
+    """A line for an operation left out on the last try, whatever shape the agent sent it in. Its text and problems
+    are withheld when one of them is about a secret, so a secret value never reaches the message."""
+    line = f"Left out {_named(operation)}"
     if not problems:
         return line + ": nothing left adds to this page"
     if any(problem.secret for problem in problems):
         return line + f": withheld, it touched a secret ({', '.join(dict.fromkeys(problem.field for problem in problems))})"
-    if isinstance(operation.get("text"), str):
-        line += f": {_one_line(operation['text'])}"
+    fields = operation if isinstance(operation, dict) else {}
+    if isinstance(fields.get("text"), str):
+        line += f": {_one_line(fields['text'])}"
+    listed = fields.get("sources")
     sources = [
         source
-        for source in operation.get("sources") or []
+        for source in (listed if isinstance(listed, list) else [])
         if isinstance(source, dict) and source.get("input") in refs and isinstance(source.get("from"), int) and isinstance(source.get("to"), int)
     ]
     if sources:

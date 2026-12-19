@@ -553,3 +553,25 @@ def test_a_backend_on_this_computer_that_cant_be_found_says_how_to_reach_it(tmp_
     with pytest.raises(backends.ModelError) as raised:
         backends._openai("remote", entries["remote"], [])
     assert "--add-host" not in str(raised.value)
+
+
+@pytest.mark.parametrize("answer", [{"summary": "no operations here"}, {"summary": "s", "operations": "not a list", "skipped": "nor this"}])
+def test_answers_without_operations_leave_the_proposal_pending_without_crashing(served, fake, models, answer):
+    proposal = tell(served, STORAGE + f"Model case shapes {len(answer)}.\n")
+    fake.answers += [json.dumps(answer)] * 12
+    served.env["FAKE_MODEL_KEY"] = "x"
+    try:
+        result = digest(served, "fake")
+    finally:
+        del served.env["FAKE_MODEL_KEY"]
+    assert result.returncode == 1 and "Traceback" not in result.stderr, result.stderr
+    assert result.stdout.startswith(f"{proposal}: still pending")
+    assert [item["status"] for item in served.local("GET", "/v0/admin/s/me/proposals").body["proposals"]] == ["pending"]
+
+
+def test_a_body_with_a_worksheet_is_a_submission_even_without_operations(served):
+    proposal = tell(served, STORAGE + "Model case no operations.\n")
+    sheet = served.local("POST", "/v0/s/me/digest", {"proposal": proposal}).body
+    answer = served.local("POST", "/v0/s/me/digest", {"worksheet": sheet["worksheet"], "summary": "x", "skipped": []})
+    assert answer.status == 200 and answer.body["status"] == "invalid"
+    assert any("operations" in problem["message"] or problem["field"] == "operations" for problem in answer.body["problems"])
