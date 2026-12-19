@@ -55,9 +55,8 @@ Drafted 2026-12-17; decisions made 2026-12-18 (below). Where this plan and the s
 
 Each case that used to wait for a person has an automatic outcome. `hold.<case>: true` makes it wait instead, until `hold_expires` (default `1d`), when it gets the outcome anyway.
 - **Conflicts become disputes.** A claim that contradicts another is added next to it, marked as disputing it; `ask` shows both, with who said each and when.
-  - **Member priority settles it at once:** each member has a `priority` (default 0) in the instance's `members.yaml`, and the claim from the higher priority wins.
-  - **Otherwise a third source settles it:** a later input that backs one side, from a different source than either claim, and on a team from a member behind neither side, so no one settles their own dispute by telling knowr again.
-  - **Otherwise time does:** after `disputes.settle_after` (default `1d`), the newer claim wins.
+  - **Weighted support settles it:** each side's support is the weight of the members behind it, each counted once, a member's weight being their `priority` in the instance's `members.yaml` (default 0) plus 1. A side wins once it's `disputes.lead` (default 1) ahead, when the dispute starts or as new sources back a side. A member already behind a side adds nothing, so no one settles their own dispute by telling knowr again. In a space with one member, support counts the places sources came from instead.
+  - **Otherwise time does:** after `disputes.settle_after` (default `1d`), the side with more support wins, or on a tie the newer claim.
   - The losing claim is retracted, with a reason naming the winner.
 - **A lower-priority member replacing a higher-priority member's claim:** `disputes.lower_priority` decides: `dispute` (the default), `replace`, or `note` (the change is left out, with a note).
 - **Late facts:** `late_fact` decides: `history` (the default) keeps the older fact as a past version that ended when the current claim began, and the current claim stays; `dispute` treats it as a dispute.

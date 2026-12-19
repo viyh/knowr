@@ -1,6 +1,6 @@
 """Rewrites a digest's operations so that what would wait for a person settles on its own, before they're applied:
-a conflict becomes a dispute, member priority settles one at once, a late fact becomes history, and a third source
-settles a dispute. A case whose hold is on is left alone, so its proposal waits as before."""
+a conflict becomes a dispute, weighted support settles one, and a late fact becomes history. A case whose hold is on
+is left alone, so its proposal waits as before."""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -16,6 +16,39 @@ class Resolved:
 
     operations: list[dict]
     notes: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Side:
+    """Who and what backs one side of a dispute: the members who sent its sources, and where those came from."""
+
+    members: frozenset[str] = frozenset()
+    origins: frozenset[str] = frozenset()
+
+    def __or__(self, other: "Side") -> "Side":
+        return Side(self.members | other.members, self.origins | other.origins)
+
+
+def side_of(info: ClaimInfo | None) -> Side:
+    """The side an existing claim stands for."""
+    if info is None:
+        return Side()
+    return Side(frozenset(members.member(token or None) for token in info.tokens), frozenset(info.origins))
+
+
+def weigh(sides: Sequence[Side], table: Mapping[str, int]) -> list[int]:
+    """Each side's support: the summed weight of the members behind it, each counted once, where a member's weight is
+    their priority plus 1, and never below 0. When one member is behind every side, as in a personal space, a side's
+    support is instead how many different places its sources came from."""
+    everyone: set[str] = set().union(*(side.members for side in sides))
+    if len(everyone) <= 1:
+        return [len(side.origins) for side in sides]
+    return [sum(max(table.get(name, 0) + 1, 0) for name in side.members) for side in sides]
+
+
+def lead(policy_doc: Mapping) -> int:
+    """How far ahead one side's support must be to settle a dispute."""
+    return int((policy_doc.get("disputes") or {}).get("lead", 1))
 
 
 def resolve(
@@ -44,6 +77,7 @@ class _Resolver:
         self.hold = policy.holds(policy_doc)
         self.lower = (policy_doc.get("disputes") or {}).get("lower_priority", "dispute")
         self.late = policy_doc.get("late_facts", "history")
+        self.lead = lead(policy_doc)
         self.sender = min((table.get(members.member(token), 0) for token in senders.values()), default=0)
         self.disputed: dict[str, set[str]] = {}
         self.marks: dict[str, tuple[str, ...]] = {}
@@ -60,6 +94,14 @@ class _Resolver:
         info = self.claims.get(claim_id)
         return members.priority(self.table, [token or None for token in info.tokens]) if info and info.tokens else 0
 
+    def side(self, claim_id: str) -> Side:
+        return side_of(self.claims.get(claim_id))
+
+    def new(self, operation: dict) -> Side:
+        """The side the operation's own inputs stand for."""
+        refs = [source["input"] for source in operation["sources"]]
+        return Side(frozenset(members.member(self.senders.get(ref)) for ref in refs), frozenset(filter(None, (self.origins.get(ref) for ref in refs))))
+
     def one(self, operation: dict) -> tuple[list[dict], list[str]]:
         op = operation["op"]
         if op == "flag_conflict" and not self.hold["conflict"]:
@@ -70,32 +112,34 @@ class _Resolver:
             return self.backs(operation)
         return [operation], []
 
+    def contest(self, operation: dict, named: list[str], reason: str) -> tuple[list[dict], list[str]]:
+        """New text against existing claims: the side with enough more support wins at once; otherwise a dispute."""
+        mine, theirs = weigh([self.new(operation), _union([self.side(claim_id) for claim_id in named])], self.table)
+        target = named[0]
+        if mine - theirs >= self.lead:
+            replace = {"op": "supersede_claim", "claim": target, "text": operation["text"], "sources": operation["sources"],
+                       "reason": reason, "valid_from": operation.get("valid_from"), "valid_until": None}  # fmt: skip
+            return [replace], [f"replaced {target}: the new claim has more support ({mine} to {theirs})"]
+        if theirs - mine >= self.lead:
+            return [], [f"left out a claim disputing {target}, which has more support ({theirs} to {mine})"]
+        return [self.added(operation, target, disputes=named)], [f"a new claim disputes {', '.join(named)} ({mine} to {theirs})"]
+
     def conflict(self, operation: dict) -> tuple[list[dict], list[str]]:
         named = [claim_id for claim_id in operation["claims"] if claim_id in self.base.claims]
         reason = " ".join((operation.get("note") or "").split())[:300] or "an input says otherwise"
         if operation.get("text") is not None and named:
-            target = named[0]
-            theirs = max(self.priority(claim_id) for claim_id in named)
-            if self.sender > theirs:
-                replace = {"op": "supersede_claim", "claim": target, "text": operation["text"], "sources": operation["sources"],
-                           "reason": reason, "valid_from": None, "valid_until": None}  # fmt: skip
-                return [replace], [f"replaced {target}: a member with higher priority says otherwise"]
-            if self.sender < theirs:
-                return [], [f"left out a claim disputing {target}, which a member with higher priority backs"]
-            return [self.added(operation, target, disputes=named)], [f"a new claim disputes {', '.join(named)}"]
+            return self.contest(operation, named, reason)
         if operation.get("text") is None and len(named) >= 2:
-            top = max(self.priority(claim_id) for claim_id in named)
-            winners = [claim_id for claim_id in named if self.priority(claim_id) == top]
-            losers = [claim_id for claim_id in named if claim_id not in winners]
-            made = [{"op": "retract_claim", "claim": claim_id, "sources": operation["sources"],
-                     "reason": f"a member with higher priority backs {', '.join(winners)}"} for claim_id in losers]  # fmt: skip
-            notes = [f"retracted {', '.join(losers)}: a member with higher priority backs {', '.join(winners)}"] if losers else []
-            if len(winners) >= 2:
-                newest = max(winners, key=lambda claim_id: (self.claims[claim_id].recorded if claim_id in self.claims else "", claim_id))
-                others = [claim_id for claim_id in winners if claim_id != newest]
-                made.append({"op": "dispute_claim", "claim": newest, "disputes": sorted({*self.marks.get(newest, ()), *others})})
-                notes.append(f"{newest} disputes {', '.join(others)}")
-            return made, notes
+            support = dict(zip(named, weigh([self.side(claim_id) for claim_id in named], self.table)))
+            best = max(named, key=lambda claim_id: support[claim_id])
+            rest = [claim_id for claim_id in named if claim_id != best]
+            if support[best] - max(support[claim_id] for claim_id in rest) >= self.lead:
+                made = [{"op": "retract_claim", "claim": claim_id, "sources": operation["sources"],
+                         "reason": f"{best} has more support ({support[best]} to {support[claim_id]})"} for claim_id in rest]  # fmt: skip
+                return made, [f"retracted {', '.join(rest)}: {best} has more support"]
+            newest = max(named, key=lambda claim_id: (self.claims[claim_id].recorded if claim_id in self.claims else "", claim_id))
+            others = [claim_id for claim_id in named if claim_id != newest]
+            return [{"op": "dispute_claim", "claim": newest, "disputes": sorted({*self.marks.get(newest, ()), *others})}], [f"{newest} disputes {', '.join(others)}"]
         return [operation], []
 
     def supersede(self, operation: dict) -> tuple[list[dict], list[str]]:
@@ -107,36 +151,28 @@ class _Resolver:
                 if self.late == "history":
                     kept = self.added(operation, target, valid_from=operation["valid_from"], valid_until=since)
                     return [kept], [f"kept an older fact about {target} as history, until {since}"]
-                return [self.added(operation, target, disputes=[target])], [f"an older fact disputes {target}"]
+                return self.contest(operation, [target], operation["reason"])
         if self.priority(target) > self.sender and self.lower != "replace":
             if self.lower == "note":
                 return [], [f"left out a change to {target}, which a member with higher priority backs"]
-            return [self.added(operation, target, disputes=[target])], [f"a change from a member with lower priority disputes {target}"]
+            return self.contest(operation, [target], operation["reason"])
         return [operation], []
 
     def backs(self, operation: dict) -> tuple[list[dict], list[str]]:
-        """A new source for one side of a dispute settles it when it comes from somewhere neither side cites. When
-        more than one member is involved, it must also come from a member behind neither side, so a member can't
-        settle their own dispute by telling knowr again."""
+        """A new source for one side of a dispute adds its members and origins to that side; the side settles the
+        dispute once its support is far enough ahead of every rival's. A member already behind the side adds nothing."""
         winner = operation["claim"]
         rivals = sorted(self.disputed[winner])
-        cited: set[str] = set()
-        behind: set[str] = set()
-        for claim_id in [winner, *rivals]:
-            if claim_id in self.claims:
-                cited |= self.claims[claim_id].origins
-                behind |= {members.member(token or None) for token in self.claims[claim_id].tokens}
-        refs = [source["input"] for source in operation["sources"]]
-        fresh = {self.origins.get(ref) for ref in refs} - cited - {None}
-        senders = {members.member(self.senders.get(ref)) for ref in refs}
-        if not fresh or (len(behind | senders) > 1 and not senders - behind):
+        sides = [self.side(winner) | self.new(operation), *(self.side(rival) for rival in rivals)]
+        support = weigh(sides, self.table)
+        if support[0] - max(support[1:]) < self.lead:
             return [operation], []
         made = [operation]
         made += [{"op": "retract_claim", "claim": rival, "sources": operation["sources"],
-                  "reason": f"lost a dispute with {winner}: a third source backs it"} for rival in rivals]  # fmt: skip
+                  "reason": f"lost a dispute with {winner}, which has more support ({support[0]} to {count})"} for rival, count in zip(rivals, support[1:])]  # fmt: skip
         if winner in self.marks:
             made.append({"op": "dispute_claim", "claim": winner, "disputes": [claim_id for claim_id in self.marks[winner] if claim_id not in rivals]})
-        return made, [f"a third source settled a dispute: {winner} stays, {', '.join(rivals)} retracted"]
+        return made, [f"settled a dispute: {winner} stays with more support, {', '.join(rivals)} retracted"]
 
     def added(self, operation: dict, target: str, *, disputes: Sequence[str] = (), valid_from=None, valid_until=None) -> dict:
         page = self.base.claims[target]
@@ -151,3 +187,10 @@ class _Resolver:
             "valid_until": valid_until,
             "disputes": list(disputes),
         }
+
+
+def _union(sides: Sequence[Side]) -> Side:
+    found = Side()
+    for side in sides:
+        found = found | side
+    return found

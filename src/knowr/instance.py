@@ -114,9 +114,13 @@ hold:
 hold_expires: 1d
 
 # A claim that contradicts another is kept next to it, marked as disputing it,
-# until the member with the higher priority, a third source, or time settles it.
+# until one side's support is far enough ahead. A side's support is the
+# priority plus 1 of each member behind it, each counted once; in a space
+# with one member, the number of places its sources came from.
 disputes:
-  # After this long, the newer claim wins.
+  # How far ahead a side's support must be to win.
+  lead: 1
+  # After this long, the side with more support wins, or on a tie the newer.
   settle_after: 1d
   # A lower-priority member replacing a higher-priority member's claim:
   # dispute, replace, or note (left out, with a note).

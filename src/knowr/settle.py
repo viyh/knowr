@@ -8,25 +8,37 @@ from knowr import digest, edits, policy, proposals, review
 from knowr.edits import EditError
 from knowr.index import Index, local_time
 from knowr.instance import Space
+from knowr.policy import ClaimInfo
+from knowr.resolve import side_of, weigh
 
 log = logging.getLogger("knowr.settle")
 
+# Each current claim, with the members' tokens ('' for none) and the places its sources came from.
 DISPUTED = """
-SELECT claim_id, page, disputes, recorded_from FROM fact_claim_version
-WHERE status = 'current' AND recorded_to IS NULL
+SELECT v.claim_id, v.page, v.disputes, v.recorded_from,
+    list(DISTINCT coalesce(r.token, '')) FILTER (WHERE s.raw_path IS NOT NULL),
+    list(DISTINCT coalesce(r.origin_path, s.raw_path)) FILTER (WHERE s.raw_path IS NOT NULL)
+FROM fact_claim_version v
+LEFT JOIN claim_source s ON s.claim_id = v.claim_id
+LEFT JOIN raw_input r ON r.path = s.raw_path
+WHERE v.status = 'current' AND v.recorded_to IS NULL
+GROUP BY ALL
 """
 
 
 def settle_disputes(space: Space, index: Index, now: datetime | None = None) -> list[dict]:
-    """Settles each dispute that has lasted longer than disputes.settle_after: the claim recorded later wins and the
-    other is retracted, in one commit on main. A dispute with a claim that's gone ends with nothing retracted."""
+    """Settles each dispute that has lasted longer than disputes.settle_after: the side with more support wins, or on
+    a tie the claim recorded later, and the other is retracted, in one commit on main. A dispute with a claim that's
+    gone ends with nothing retracted."""
     setting = (space.policy.get("disputes") or {}).get("settle_after", "1d")
     wait = policy.wait_seconds(setting)
     now = now or datetime.now().astimezone()
     with index.reading() as snapshot:
         rows = snapshot.con.execute(DISPUTED).fetchall()
-    current = {claim_id: (page, local_time(recorded)) for claim_id, page, _, recorded in rows}
-    due = [(claim_id, page, list(disputes)) for claim_id, page, disputes, recorded in rows if disputes and (now - local_time(recorded)).total_seconds() >= wait]
+    current = {row[0]: (row[1], local_time(row[3])) for row in rows}
+    sides = {row[0]: side_of(ClaimInfo("", None, "", tokens=frozenset(row[4] or ()), origins=frozenset(row[5] or ()))) for row in rows}
+    table = space.members
+    due = [(row[0], row[1], list(row[2])) for row in rows if row[2] and (now - local_time(row[3])).total_seconds() >= wait]
     if not due:
         return []
     repo = space.repo
@@ -49,10 +61,13 @@ def settle_disputes(space: Space, index: Index, now: datetime | None = None) -> 
                 for other in disputes:
                     if other in retracts or other not in current:
                         continue
-                    winner, loser = (claim_id, other) if current[claim_id][1] >= current[other][1] else (other, claim_id)
+                    mine, theirs = weigh([sides[claim_id], sides[other]], table)
+                    newer = current[claim_id][1] >= current[other][1]
+                    winner, loser = (claim_id, other) if mine > theirs or (mine == theirs and newer) else (other, claim_id)
+                    why = "the newer claim stays" if mine == theirs else "the claim with more support stays"
                     where = current[loser][0]
                     texts[where] = edits.retract_claim(text(where), where, loser)
-                    retracts[loser] = f"lost a dispute with {winner}: nothing settled it within {setting}, so the newer claim stays"
+                    retracts[loser] = f"lost a dispute with {winner}: nothing settled it within {setting}, so {why}"
                     settled.append({"winner": winner, "loser": loser})
                     if loser == claim_id:
                         break

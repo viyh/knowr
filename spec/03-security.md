@@ -60,7 +60,7 @@ Encryption at rest is the storage layer's job: FileVault, LUKS, or an encrypted 
 - A member is a person; each of their clients gets its own token, named `member.client`, such as `alice.claude-code`. The part of a token's name before the first dot names its member, and a name with no dot is its own member.
 - The envelope records the token's name, so each input says which member's agent sent it.
 - `knowr token revoke --member <name>` revokes every token of a member. What their agents added stays, attributed to them.
-- **Priority:** `/data/members.yaml` gives a member a `priority` from -1000 to 1000 (default 0); in a dispute, the side backed by the higher priority wins. `knowr member list`, `knowr member set NAME --priority N`, and `knowr member remove NAME` manage it. Input sent with no token belongs to member `local`.
+- **Priority:** `/data/members.yaml` gives a member a `priority` from -1000 to 1000 (default 0); in a dispute, each member behind a side adds their priority plus 1 to its support ([09-policy-review.md](09-policy-review.md#resolving-on-its-own)). `knowr member list`, `knowr member set NAME --priority N`, and `knowr member remove NAME` manage it. Input sent with no token belongs to member `local`.
 - **Undo:** `knowr revert --member NAME --since 7d` reverts, newest first, each proposal merged in the window whose inputs all came from that member.
 - There are no passwords and no user records beyond `tokens.yaml` and `members.yaml`.
 

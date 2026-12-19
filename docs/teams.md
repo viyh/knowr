@@ -84,15 +84,17 @@ docker compose exec knowr knowr revert --member mallory --since 7d --reason "a m
 
 ## When members disagree
 
-When an agent's input contradicts a claim, knowr keeps both, marked as disputed, and agents see both when they ask. A dispute settles itself:
-- **By priority,** at once: the member with the higher priority wins. A team lead might have 10 and everyone else the default 0:
+When an agent's input contradicts a claim, knowr weighs each side's support: every member behind it counts once, with the weight of their priority plus 1. A side that's ahead by `disputes.lead` (1 by default) wins at once. Otherwise knowr keeps both, marked as disputed, and agents see both when they ask, until:
+- **More support** tips it: another member's input backs one side. A member already behind a side adds nothing by telling knowr again.
+- **Time** settles it: after a day (`disputes.settle_after`), the side with more support stays, or on a tie the newer claim.
 
-  ```bash
-  docker compose exec knowr knowr member set judy --priority 10
-  ```
+A team lead's priority makes their claims win. With 10, Judy's side counts 11, against 1 for everyone else at the default 0:
 
-- **By a third source** that backs one side, from a member who isn't behind either one.
-- **By time:** after a day (`disputes.settle_after` in the policy), the newer claim stays.
+```bash
+docker compose exec knowr knowr member set judy --priority 10
+```
+
+Raise `disputes.lead` for a team that wants more agreement before a dispute settles.
 
 The losing claim is retracted, and git keeps it. A lower-priority member's change to a higher-priority member's claim becomes a dispute too; `disputes.lower_priority` can make it a plain replacement (`replace`) or leave it out (`note`) instead.
 

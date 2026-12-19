@@ -55,7 +55,7 @@ def ranks(space, **priorities: int) -> None:
 def test_a_conflict_becomes_a_dispute_that_keeps_both_claims(space):
     result = digested(space, KEX, conflict())
     assert result["status"] == "merged"
-    assert result["policy"].startswith("merged (a new claim disputes kp2r8tc; ")
+    assert result["policy"].startswith("merged (a new claim disputes kp2r8tc (1 to 1); ")
     [added] = result["added"]
     now = claims(space)
     assert "kp2r8tc" in now and now[added].footnote.disputes == ("kp2r8tc",)
@@ -65,7 +65,7 @@ def test_a_conflict_becomes_a_dispute_that_keeps_both_claims(space):
 def test_the_member_with_the_higher_priority_wins_a_conflict_at_once(space):
     ranks(space, judy=10, bob=-5)
     won = digested(space, KEX, conflict(), token="judy.claude-code")
-    assert won["superseded"] == {"kp2r8tc": won["added"][0]} and won["policy"].startswith("merged (replaced kp2r8tc: a member with higher priority")
+    assert won["superseded"] == {"kp2r8tc": won["added"][0]} and won["policy"].startswith("merged (replaced kp2r8tc: the new claim has more support (11 to 1)")
     lost = digested(space, KEX.replace("sntrup761x25519-sha512", "diffie-hellman-group14-sha256"), conflict(won["added"][0], CLAIM.replace("sntrup761x25519-sha512", "diffie-hellman-group14-sha256")), token="bob.codex")
     assert lost["added"] == [] and lost["policy"].startswith("merged (left out a claim disputing ")
 
@@ -73,7 +73,7 @@ def test_the_member_with_the_higher_priority_wins_a_conflict_at_once(space):
 @pytest.mark.parametrize("setting, outcome", [("dispute", "disputed"), ("note", "left out"), ("replace", "replaced")])
 def test_a_lower_priority_change_follows_the_setting(space, setting, outcome):
     ranks(space, local=10)
-    (space.root / ".knowr" / "policy.yaml").write_text(f"version: 0\ndefaults:\n  action: auto\ndisputes:\n  lower_priority: {setting}\n")
+    (space.root / ".knowr" / "policy.yaml").write_text(f"version: 0\ndefaults:\n  action: auto\ndisputes:\n  lower_priority: {setting}\n  lead: 20\n")
     space.repo.run("commit", "--quiet", "-am", "lower priority setting")
     change = {"op": "supersede_claim", "claim": "kp2r8tc", "text": CLAIM, "sources": LINE, "reason": "It changed.", "valid_from": None}
     result = digested(space, KEX, change, token="bob.codex")
@@ -93,7 +93,7 @@ def test_a_third_source_settles_a_dispute(space):
     now = claims(space)
     assert "kp2r8tc" not in now and now[disputed].footnote.disputes == ()
     assert result["retracted"] == ["kp2r8tc"]
-    assert "a third source settled a dispute" in result["policy"]
+    assert "settled a dispute" in result["policy"]
 
 
 def test_a_late_fact_is_kept_as_history(space):
@@ -150,6 +150,8 @@ def test_a_member_cant_settle_their_own_dispute_by_telling_again(space):
 
 
 def test_someone_already_behind_a_side_cant_settle_it(space):
+    (space.root / ".knowr" / "policy.yaml").write_text("version: 0\ndefaults:\n  action: auto\ndisputes:\n  lead: 2\n")
+    space.repo.run("commit", "--quiet", "-am", "a lead of 2")
     old = {"op": "add_source", "claim": "kp2r8tc", "sources": LINE}
     digested(space, "Carol checked: the build box uses curve25519-sha256 for key exchange.\n", old, token="carol.claude-code")
     disputed = digested(space, KEX, conflict(), token="bob.codex")["added"][0]
@@ -157,4 +159,21 @@ def test_someone_already_behind_a_side_cant_settle_it(space):
     carol = digested(space, "Carol again: " + KEX, backed, token="carol.laptop")
     assert carol["retracted"] == [] and {"kp2r8tc", disputed} <= set(claims(space))
     dave = digested(space, "Dave confirms: " + KEX, backed, token="dave.codex")
-    assert dave["retracted"] == ["kp2r8tc"]
+    assert dave["retracted"] == []
+    erin = digested(space, "Erin confirms: " + KEX, backed, token="erin.codex")
+    assert erin["retracted"] == ["kp2r8tc"]
+
+
+def test_support_decides_a_dispute_that_time_settles(space):
+    (space.root / ".knowr" / "policy.yaml").write_text("version: 0\ndefaults:\n  action: auto\ndisputes:\n  lead: 5\n")
+    space.repo.run("commit", "--quiet", "-am", "a lead of 5")
+    old = {"op": "add_source", "claim": "kp2r8tc", "sources": LINE}
+    digested(space, "Carol checked: the build box uses curve25519-sha256 for key exchange.\n", old, token="carol.claude-code")
+    disputed = digested(space, KEX, conflict(), token="bob.codex")["added"][0]
+    index = Index(space)
+    try:
+        assert settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(days=2)) == [{"winner": "kp2r8tc", "loser": disputed}]
+    finally:
+        index.close()
+    message = space.repo.run("log", "-1", "--format=%B", "main")
+    assert f"Knowr-Retract: {disputed}: lost a dispute with kp2r8tc: nothing settled it within 1d, so the claim with more support stays\n" in message

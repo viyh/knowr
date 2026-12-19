@@ -29,6 +29,7 @@ hold:
 hold_expires: 1d
 
 disputes:
+  lead: 1
   settle_after: 1d
   lower_priority: dispute
 
@@ -69,21 +70,24 @@ rules:
 - **`hold_expires`:** how long a held proposal waits, as `30m`, `6h`, or `1d` (the default). Upkeep then merges it whatever held it, its reasons kept as notes, under `waited past hold_expires`; one whose merge fails goes back to be digested again.
 - **`personal_data`:** what happens at intake to text that looks like personal data ([03-security.md](03-security.md#personal-data)). `mode` is `redact`, `approve`, or `allow` (the default; a space made with `--team` gets `redact`), `kinds` sets a mode for `email`, `phone`, `ip`, `home_path`, or `local_name`, and `allow` lists regular expressions whose full matches don't count, such as a team's own email domain (`'.*@crew\.example'`).
 
-## Resolving on its own
-
-Before the operations are applied, knowr rewrites the ones whose case would wait for a person, unless that case's hold is on:
-- **A conflict becomes a dispute.** A `flag_conflict` with text is added next to the claim it names, marked `disputes <id>` in its footnote ([05-claims.md](05-claims.md)); both stand, and `ask` and worksheets show them as disputed. One that names two claims and no text marks the newer as disputing the other. One that names a claim and no text, so there's nothing to weigh, merges as a note.
-- **Member priority settles it at once.** Each claim's priority is the highest among the members who sent its sources, from the instance's `members.yaml` ([03-security.md](03-security.md#members)); input's priority is its sender's. If one side is higher, it wins: the input replaces the claim, or it's left out, or, between two claims, the lower is retracted.
-- **A lower-priority member changing a higher-priority member's claim:** `disputes.lower_priority` decides: `dispute` (the default) adds the change as a claim disputing the one it would replace, `replace` lets it replace it, and `note` leaves it out with a note.
-- **A late fact:** `late_facts` decides: `history` (the default) adds the older fact as a past version, ending (`until`) the day the current claim began, and leaves the current claim as it is; `dispute` adds it as a claim disputing the current one.
-- **A third source settles a dispute.** An `add_source` for one side, citing an input from somewhere neither side's sources came from (a different file, or a different told input), keeps that side and retracts the others. When more than one member is involved, the input must also come from a member behind neither side, so no one settles their own dispute by telling knowr again.
-- **Time settles the rest.** Upkeep, every 5 minutes (`KNOWR_UPKEEP_INTERVAL` seconds), settles each dispute older than `disputes.settle_after` (default `1d`): the claim recorded later stays and the other is retracted, in a commit on main, `knowr: settle disputes`.
-
-Each rewrite adds a note to the proposal's reasons, such as `a new claim disputes kp2r8tc` or `kept an older fact about kp2r8tc as history, until 2026-11-02`.
 - **Your own instructions:** files you write as instructions to agents, such as a CLAUDE.md or an agent's memories, read as instructions by design. When lines are skipped as instructions only from inputs whose origin source `own_instructions` lists (as the vacuum names them, [11-vacuum.md](11-vacuum.md)), the proposal merges with a note, whatever `instruction` says; no claim may cite the lines either way. The default lists `user-instructions`, `user-rules`, and `auto-memory`; an empty list holds them like any other input.
 - **Vacuum:** input from the vacuum is held while `tell.vacuum_action` is `review`; with `policy`, the default, the rules decide ([04-store.md](04-store.md)).
 - **No operations:** a submission with no operations touches no pages, so it merges (recording the raw input on main) unless a hold applies.
 - **Strength:** a claim merged after a person approves it is `reviewed`. A claim merged automatically takes its input's trust (`agent` or `imported`; `owner` gives `reviewed`), so a person's reviewed claims always outrank it. A claim a person adds by editing main directly is `reviewed`. Later changes to a claim, such as an edit or a new source, keep its strength, and so does a claim a revert puts back.
+
+## Resolving on its own
+
+Before the operations are applied, knowr rewrites the ones whose case would wait for a person, unless that case's hold is on.
+
+**Support.** Each side of a dispute has support: the weight of each member behind it, counted once, where a member is behind a claim if one of their tokens sent one of its sources, and a member's weight is their `priority` in the instance's `members.yaml` plus 1, never below 0 ([03-security.md](03-security.md#members)). When one member is behind every side, as in a personal space, a side's support is instead the number of different places its sources came from (a file, or a told input). A side wins once its support is `disputes.lead` (default 1) ahead of every other's.
+
+- **A conflict becomes a dispute.** A `flag_conflict` with text is weighed against the claims it names: the input's side is its senders and inputs. If either side wins, the input replaces the claim or is left out; otherwise it's added next to the claim, marked `disputes <id>` in its footnote ([05-claims.md](05-claims.md)), and `ask` and worksheets show both as disputed. One that names two claims and no text retracts the losers if one claim wins, or else marks the newer as disputing the others. One that names a claim and no text, so there's nothing to weigh, merges as a note.
+- **New support settles a dispute.** An `add_source` for one side adds its senders and inputs to that side, and the side wins once it's far enough ahead: the others are retracted and its `disputes` goes. A member already behind the side adds nothing, so no one settles their own dispute by telling knowr again.
+- **A lower-priority member changing a higher-priority member's claim:** `disputes.lower_priority` decides: `dispute` (the default) weighs the change as a conflict, `replace` lets it replace the claim, and `note` leaves it out with a note.
+- **A late fact:** `late_facts` decides: `history` (the default) adds the older fact as a past version, ending (`until`) the day the current claim began, and leaves the current claim as it is; `dispute` weighs it as a conflict.
+- **Time settles the rest.** Upkeep, every 5 minutes (`KNOWR_UPKEEP_INTERVAL` seconds), settles each dispute older than `disputes.settle_after` (default `1d`): the side with more support stays, or on a tie the claim recorded later, and the other is retracted, in a commit on main, `knowr: settle disputes`.
+
+Each rewrite adds a note to the proposal's reasons, such as `a new claim disputes kp2r8tc (1 to 1)` or `kept an older fact about kp2r8tc as history, until 2026-11-02`.
 
 ## What merged, and undoing it
 
