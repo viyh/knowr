@@ -5,7 +5,7 @@ import { link, refresh, state } from "./app.js";
 import { connecting, copyable, docs } from "./connect.js";
 import { count, fill, h, icon, script } from "./dom.js";
 import { openAdd } from "./drawer.js";
-import { follow, read, replaced, since, standing } from "./health.js";
+import { follow, read, since, statuses, tiles, troubles } from "./health.js";
 import { info } from "./help.js";
 import { applies, arrived, event, heading, title } from "./views.js";
 
@@ -29,9 +29,10 @@ function failed(health) {
 function needs(health) {
   const [decide, stuck, disputes] = [waiting(), failed(health), state.overview.disputes];
   const broken = health.problems.length - running(health, "process").filter((part) => part.state.given_up).length;
+  const wrong = troubles(health);
   const more = (items, href, words) => items.length > FEW && h("li", null, h("a", { href }, words));
   const tasks = [
-    broken > 0 && task(link("health"), "alert", "bad", `${count(broken, "problem")} with knowr itself`, "Health says what's wrong."),
+    (wrong.length || broken <= 0 ? wrong : [[count(broken, "problem")]]).map(([name, ...box]) => task(link("health", ...box), "alert", "bad", name, "Check the Health dashboard for details.")),
     decide.slice(0, FEW).map((item) => task(link("review", item.change), "review", "wait", title(item), applies(item))),
     more(decide, link("review"), `See all ${decide.length} in Review`),
     disputes > 0 && task(link("disputes"), "dispute", "", count(disputes, "open dispute"), "Claims that contradict each other. Choose one, or knowr settles it automatically."),
@@ -41,7 +42,7 @@ function needs(health) {
   return tasks.length ? h("ul", { class: "tasks" }, tasks) : h("p", { class: "none with-info" }, icon("check"), "You're all caught up. Nothing needs a decision from you.");
 }
 
-const line = (name, text, sign) => h("div", { class: "doing" }, h("strong", null, h("a", { href: link("health") }, name)), h("p", null, text), sign);
+const line = (name, text) => h("div", { class: "doing" }, h("strong", null, name), h("p", null, text));
 
 function processing(health) {
   const parts = health.parts.filter((part) => part.part === "process");
@@ -51,7 +52,7 @@ function processing(health) {
     const text = part.status !== "running" ? ["Last reported ", since(part.seen, " ago"), "."]
       : working ? [`${name}, for `, since(working.since), ": ", working.space === state.space ? h("a", { href: link("change", working.change) }, named(working.change)) : "a change in another space"]
       : part.paused ? `${name} is paused. New sources wait until you resume it.` : `${name} has nothing to do.`;
-    return line("Processing", text, standing(part, working, replaced(health, part)));
+    return line("Processing", text);
   });
 }
 
@@ -67,7 +68,7 @@ function vacuum(health) {
     const sum = (key) => part.state.folders.reduce((total, folder) => total + folder[key], 0);
     const last = part.state.folders.map((folder) => folder.last_sent).filter(Boolean).sort((a, b) => b.when.localeCompare(a.when))[0];
     return line("Vacuum", part.paused ? "Paused. New and changed files wait until you resume it."
-      : [`Watching ${count(sum("files"), "file")}. `, last ? [`Last sent ${count(last.files, "file")} `, since(last.when, " ago"), "."] : "Nothing sent yet."], standing(part, false));
+      : [`Watching ${count(sum("files"), "file")}. `, last ? [`Last sent ${count(last.files, "file")} `, since(last.when, " ago"), "."] : "Nothing sent yet."]);
   });
 }
 
@@ -100,11 +101,12 @@ export async function homeView() {
   let [health, changes, agents] = await Promise.all([read(), api.recent(state.space, "7d"), api.setups()]);
   all = false;
   const boxes = [
-    [h("div"), needs, () => [waiting(), failed(health), state.overview.disputes, health.problems, Math.floor(Date.now() / 60000)]],
+    [h("div"), needs, () => [waiting(), failed(health), state.overview.disputes, health.problems, troubles(health), Math.floor(Date.now() / 60000)]],
     [h("div"), () => [processing(health), vacuum(health)], () => [state.open, health.processing.model, health.parts.filter((part) => part.part !== "mcp").map(({ id, status, paused, restarting, again, state: { working, folders, problem } }) => [id, status, paused, restarting, again, working, problem, folders?.map((folder) => [folder.files, folder.last_sent])])]],
     [h("div"), () => (changes.length ? changes.slice(0, FEW).map((item) => event(item, true)) : h("p", { class: "none" }, "No changes in the last week.")), () => changes.slice(0, FEW)],
     [h("div"), (now) => welcome(now, agents), () => health.parts.map((part) => [part.part, part.status])],
     [h("div"), () => queued(health, () => draw(true)), () => [queue(health), all, running(health, "process").length]],
+    [h("div", { class: "tiles", role: "group", "aria-label": "Status" }), tiles, () => statuses(health)],
   ];
   const drawn = [];
   const draw = (force) => boxes.forEach(([box, build, uses], index) => {
@@ -114,13 +116,13 @@ export async function homeView() {
     fill(box, build(health));
   });
   draw();
-  const [need, doing, last, first, rest] = boxes.map(([box]) => box);
+  const [need, doing, last, first, rest, status] = boxes.map(([box]) => box);
   const { pages, claims, description } = state.overview;
   const section = (name, box, ...rest) => h("section", { class: "box" }, h("h2", null, name, rest), box);
   const page = h("div", { class: "column home" },
-    isNew() ? [heading("Welcome to knowr", "It remembers what you and your agents learn. This space is empty, so start with these."), first, section("Happening now", doing)]
+    isNew() ? [heading("Welcome to knowr", "It remembers what you and your agents learn. This space is empty, so start with these."), first, status, section("Happening now", doing)]
       : [heading("Home", [description && [description, h("br")], h("span", { class: "faint" }, `${count(pages.length, "page")} and ${count(claims, "claim")}`)]),
-        section("Needs you", need), section("Happening now", doing), rest, section("Latest changes", last, h("a", { class: "all", href: link("recent") }, "See all"))]);
+        status, section("Needs you", need), section("Happening now", doing), rest, section("Latest changes", last, h("a", { class: "all", href: link("recent") }, "See all"))]);
   let latest = health.events[0]?.when;
   const fresh = isNew();
   follow(page, async () => {

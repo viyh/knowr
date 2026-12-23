@@ -14,6 +14,8 @@ const WIDTH = 300;
 const HEIGHT = 46;
 const MANY = 10;
 const RESTARTING = 60;
+const LOW_DISK = 1024 ** 3;
+const RANKS = ["bad", "wait", "", "good"];
 const SVG = "http://www.w3.org/2000/svg";
 const SIGNS = {
   source: ["plus", "in"], applied: ["check", "good"], waiting: ["review", "wait"], unprocessed: ["redo", ""], rejected: ["close", ""], undone: ["undo", "bad"],
@@ -62,22 +64,27 @@ const tick = (node) => {
 
 // Pieces
 
+/** Text with a capital first and a period last. */
+const sentence = (text) => `${text.replace(/^./, (letter) => letter.toUpperCase()).replace(/[.\s]+$/, "")}.`;
 const facts = (rows, look = "") => h("dl", { class: `facts-list ${look}` }, rows.filter(Boolean).map(([name, ...value]) => h("div", null, h("dt", null, name), h("dd", null, value))));
 const none = (...text) => h("p", { class: "none" }, text);
 const changeLink = (space, change) => h("a", { href: `#/${encodeURIComponent(space)}/change/${encodeURIComponent(change)}`, class: "path" }, change);
 
-export function standing(part, busy, next) {
-  const [sign, look, text] = next && part.status === "running" ? ["restart", "wait", "Switching"]
+/** A part's status: its icon, its look, and its words. */
+function judge(part, busy, next) {
+  return next && part.status === "running" ? ["restart", "wait", "Switching"]
     : part.restarting && elapsed(part.seen) < RESTARTING ? ["restart", "wait", "Restarting"]
     : part.status === "lost" ? ["alert", "bad", "Not reporting"]
-    : part.status === "stopped" ? ["close", "", "Stopped"]
+    : part.status === "stopped" ? (part.restarting ? ["alert", "bad", "Didn't restart"] : ["close", "", "Stopped"])
     : part.state.problem ? ["alert", "bad", "Has a problem"]
     : part.paused ? ["pause", "wait", busy ? "Pausing" : "Paused"]
     : busy ? ["health", "good", "Working"] : ["check", "good", "Ready"];
-  return h("span", { class: `standing ${look}` }, icon(sign), text);
 }
+const sign = ([name, look, text]) => h("span", { class: `standing ${look}` }, icon(name), text);
+const standing = (...about) => sign(judge(...about));
+const worst = (all) => all.reduce((one, other) => (RANKS.indexOf(other[1]) < RANKS.indexOf(one[1]) ? other : one));
 
-const LOOKS = { pause: "hold", resume: "tinted", restart: "again" };
+const LOOKS = { pause: "mark-hold", resume: "mark-go", restart: "mark-again" };
 
 /** Pause or Resume, and Restart, for a watcher, or without Restart, for one folder of the vacuum. */
 function controls(part, body, name, update, restarts = true) {
@@ -103,10 +110,54 @@ function controls(part, body, name, update, restarts = true) {
 }
 
 const watchers = (health) => health.parts.filter((part) => part.part === "process");
-export const replaced = (health, part) => health.processing.model !== null && part.state.name !== health.processing.model;
+const replaced = (health, part) => health.processing.model !== null && part.state.name !== health.processing.model;
+
+const OFF = ["off", "", "Off"];
+const vacuums = (health) => health.parts.filter((part) => part.part === "vacuum");
+const heldFolders = (part) => part.state.folders.filter((folder) => part.held.includes(folder.name));
+
+/** The status of each component, as one icon, look, and words. */
+const STATUS = {
+  processing: (health) => watchers(health).length ? worst(watchers(health).map((part) => judge(part, part.state.working, replaced(health, part)))) : OFF,
+  searching: (health) => FINDING[health.search.status],
+  vacuum: (health) => vacuums(health).length ? worst(vacuums(health).map((part) => {
+    const [status, held, all] = [judge(part, false), heldFolders(part).length, part.state.folders.length];
+    return !held || status[1] !== "good" ? status : ["pause", "wait", held === all ? "Paused" : `${held} of ${all} paused`];
+  })) : OFF,
+  connections: (health) => health.services.some((service) => !service.running) ? ["alert", "bad", "Stopped"]
+    : sessions(health).length ? worst(sessions(health).map((part) => judge(part, false)))
+    : health.services.some((service) => service.name.startsWith("MCP")) ? ["check", "good", "Ready"] : OFF,
+};
+
+const TILES = { processing: "Processing", searching: "Search", vacuum: "Vacuum", connections: "MCP" };
+/** The status of each component, in a tile that leads to its box on the Health page. */
+export const tiles = (health) => Object.entries(TILES).map(([box, name]) => {
+  const [picture, look, words] = STATUS[box](health);
+  return h("a", { class: `tile ${look}`, href: link("health", box) }, icon(picture), h("div", null, h("strong", null, name), h("span", null, words)));
+});
+/** What's wrong, in a few words each, with the box on the Health page that says more. */
+export const troubles = (health) => [
+  ...Object.entries(TILES).map(([box, name]) => [STATUS[box](health), box, name]).filter(([[, look]]) => look === "bad").map(([[, , words], box, name]) => [`${name}: ${words.toLowerCase()}`, box]),
+  ...(health.storage.free < LOW_DISK ? [["Low disk space"]] : []),
+];
+export const statuses = (health) => Object.values(STATUS).map((status) => status(health));
+
+/** Whether processing, the vacuum, or one of its folders is paused. */
+export const holding = (health) => health.parts.some((part) => part.paused || (part.part === "vacuum" && heldFolders(part).length > 0));
+
+/** The status of processing, and its buttons. */
+export function processingStatus(health, update) {
+  const parts = watchers(health);
+  return [sign(STATUS.processing(health)), parts.length > 0 && controls(parts.find((part) => part.status === "running") ?? parts[0], { part: "process" }, "processing", update)];
+}
+
+function vacuumStatus(health, update) {
+  const parts = vacuums(health);
+  return [sign(STATUS.vacuum(health)), parts.length > 0 && controls(parts.find((part) => part.status === "running") ?? parts[0], { part: "vacuum" }, "the vacuum", update)];
+}
 
 /** The model that processes, in a list to choose another from, and what a switch means before it's made. */
-export function chooser(health, redraw, update, reasons = true) {
+export function chooser(health, redraw, update, { reasons = true, beside } = {}) {
   const { model: chosen, models } = health.processing;
   if (!models.length) return [];
   const parts = watchers(health);
@@ -135,7 +186,7 @@ export function chooser(health, redraw, update, reasons = true) {
         chosen === null && h("option", { value: "", selected: !wanted, disabled: true }, "Choose a model"),
         models.map(({ name, model, problem }) => h("option", { value: name, selected: name === (wanted?.name ?? chosen), disabled: Boolean(problem) && name !== chosen },
           name === model ? name : `${name} (${model})`)))),
-      parts.length === 1 && [standing(parts[0], parts[0].state.working, replaced(health, parts[0])), controls(parts[0], { part: "process" }, "processing", update)]),
+      beside),
     reasons && models.filter((item) => item.problem && item.name !== chosen).map((item) => h("p", { class: "why" }, `${item.name} can't be chosen yet: ${item.problem}.`)),
     wanted && h("div", { class: "switch", role: "group", "aria-label": `Switch to ${wanted.name}` },
       h("div", null,
@@ -153,7 +204,7 @@ export function chooser(health, redraw, update, reasons = true) {
   ];
 }
 
-function processing(health, update) {
+function processing(health) {
   const { model: chosen, models } = health.processing;
   const parts = watchers(health);
   if (!parts.length) return none("No model is running. New sources are searchable right away, and agents can turn them into claims. To do that automatically, start a model with ", h("code", null, script("knowr-process")), ".");
@@ -162,9 +213,9 @@ function processing(health, update) {
     const next = replaced(health, part);
     const done = totals.applied + totals.waiting + totals.unprocessed;
     return h("div", { class: "part-now" },
-      (parts.length > 1 || !models.length) && h("header", null, h("h3", null, name), model !== name && h("code", null, model), standing(part, working, next), controls(part, { part: "process" }, "processing", update)),
+      (parts.length > 1 || !models.length) && h("header", null, h("h3", null, name), model !== name && h("code", null, model), parts.length > 1 && standing(part, working, next)),
       next && part.status === "running" && h("p", { class: "now" }, working ? `${chosen} takes over once this change is done.` : `${chosen} takes over in a few seconds.`),
-      problem && h("p", { class: "problem" }, problem),
+      problem && h("p", { class: "problem" }, sentence(problem)),
       part.status === "running" ? h("p", { class: "now" }, working
         ? ["Working on ", changeLink(working.space, working.change), " for ", since(working.since), working.requests > 1 && `, on request ${working.requests} to the model`]
         : part.paused ? "New sources stay unprocessed until you resume it."
@@ -190,12 +241,11 @@ function processing(health, update) {
 }
 
 const FINDING = {
-  ready: ["check", "good", "Ready"], connecting: ["restart", "wait", "Connecting"], reading: ["health", "good", "Reading claims"], problem: ["alert", "bad", "Has a problem"], off: ["pause", "", "Off"], missing: ["close", "", "Not included"],
+  ready: ["check", "good", "Ready"], connecting: ["restart", "wait", "Connecting"], reading: ["health", "good", "Reading claims"], problem: ["alert", "bad", "Has a problem"], off: OFF, missing: ["close", "", "Not included"],
 };
-const sentence = (text) => `${text.replace(/^./, (letter) => letter.toUpperCase())}`;
 
 /** What's wrong with the search model, without its name, which is next to it. */
-export const searchProblem = ({ model, problem }) => problem && h("p", { class: "problem" }, `${sentence(problem.startsWith(`${model}: `) ? problem.slice(model.length + 2) : problem)}.`);
+export const searchProblem = ({ model, problem }) => problem && h("p", { class: "problem" }, sentence(problem.startsWith(`${model}: `) ? problem.slice(model.length + 2) : problem));
 
 /** Has every claim read again. It asks first when that sends them beyond this computer. */
 function reindexing({ search }, redraw, update) {
@@ -219,7 +269,7 @@ function reindexing({ search }, redraw, update) {
     redraw();
   };
   return {
-    button: h("button", { "data-act": "reindex", disabled: status === "reading" || resending, onclick: used?.leaves ? () => ask(true) : start }, "Reindex"),
+    button: h("button", { "data-act": "reindex", disabled: status === "reading" || resending, class: "mark-again", onclick: used?.leaves ? () => ask(true) : start }, icon("restart"), "Reindex"),
     question: resending && used?.leaves && h("div", { class: "switch", role: "group", "aria-label": "Reindex" },
       h("div", null, h("strong", null, "Reindex every claim?"),
         h("p", null, `All ${claims.toLocaleString()} are sent to ${used.host} again, which may cost money. Until it's done, searches match words, and the claims it has read.`)),
@@ -229,9 +279,11 @@ function reindexing({ search }, redraw, update) {
   };
 }
 
+export const searchStatus = (health) => sign(STATUS.searching(health));
+
 /** The model that searches, in a list to choose another from, and what a switch means before it's made. */
-export function searchChooser(health, redraw, update, { button, question } = {}) {
-  const { model: chosen, models, enabled, status } = health.search;
+export function searchChooser(health, redraw, update, { beside, question } = {}) {
+  const { model: chosen, models, enabled } = health.search;
   const wanted = models.find((item) => item.name === finding && item.name !== chosen);
   const known = models.some((item) => item.name === chosen);
   const pick = (name) => {
@@ -251,14 +303,13 @@ export function searchChooser(health, redraw, update, { button, question } = {})
     await update();
     redraw();
   };
-  const [sign, look, text] = FINDING[status];
   return [
     h("div", { class: "chooser" }, h("label", null, h("span", null, "Model"),
       h("select", { "data-act": "choose a search model", onchange: (event) => pick(event.target.value) },
         !known && h("option", { value: chosen, selected: !wanted, disabled: true }, chosen),
         models.map((item) => h("option", { value: item.name, selected: item.name === (wanted?.name ?? chosen), disabled: Boolean(item.problem) && item.name !== chosen },
           `${item.name === "built-in" ? "Built in" : item.name} (${item.model})`)))),
-      h("span", { class: `standing ${look}` }, icon(sign), text), button),
+      beside),
     question,
     models.filter((item) => item.problem && item.name !== chosen).map((item) => h("p", { class: "why" }, `${item.name} can't be chosen yet: ${item.problem}.`)),
     wanted && h("div", { class: "switch", role: "group", "aria-label": `Switch to ${wanted.name}` },
@@ -295,7 +346,7 @@ function searching(health) {
 }
 
 function vacuum(health, update) {
-  const parts = health.parts.filter((part) => part.part === "vacuum");
+  const parts = vacuums(health);
   if (!parts.length) return none("No vacuum is reporting. Start one with ", h("code", null, script("knowr-vacuum")), " to collect your agents' memory files.");
   return parts.map((part) => {
     const { folders, checked, interval, settle, problem } = part.state;
@@ -305,8 +356,8 @@ function vacuum(health, update) {
     const several = folders.length > 1;
     const alone = !several && part.held.includes(folders[0].name);
     return h("div", { class: "part-now" },
-      h("header", null, h("h3", null, several ? count(folders.length, "folder") : folders[0].name), standing(part, false), controls(part, { part: "vacuum" }, "the vacuum", update)),
-      problem && h("p", { class: "problem" }, problem),
+      (parts.length > 1 || !several) && h("header", null, h("h3", null, several ? count(folders.length, "folder") : folders[0].name), parts.length > 1 && standing(part, false)),
+      problem && h("p", { class: "problem" }, sentence(problem)),
       h("p", { class: "now" }, part.paused ? "New and changed files aren't sent until you resume it." : checked ? ["Checked ", since(part.status === "running" ? checked : part.seen, " ago"), `, and checks every ${seconds(interval)}.`] : "Starting."),
       facts([
         ["Files watched", files.toLocaleString()],
@@ -316,8 +367,8 @@ function vacuum(health, update) {
         skipped > 0 && [["Skipped", info("unread")], count(skipped, "file")],
         part.status === "running" && ["Running for", since(part.started)],
       ]),
-      (several || alone) && h("table", null,
-        h("thead", null, h("tr", null, ["Folder", "Files", "Not sent yet", "Last sent", "Sent in all"].map((title) => h("th", { scope: "col" }, title)), h("th", { scope: "col", "aria-label": "Actions" }))),
+      (several || alone) && h("table", { class: "folders" },
+        h("thead", null, h("tr", null, ["Folder", "Status", "Files", "Not sent yet", "Last sent", "Sent in all"].map((title) => h("th", { scope: "col" }, title)), h("th", { scope: "col", "aria-label": "Actions" }))),
         h("tbody", null, folders.map((folder) => folderRow(part, folder, update)))));
   });
 }
@@ -328,11 +379,12 @@ function folderRow(part, folder, update) {
   const shown = { ...part, state: folder, paused: own || part.paused, restarting: false };
   return h("tr", null,
     h("td", null, h("strong", null, folder.name)),
+    h("td", null, standing(shown, false)),
     h("td", null, folder.files.toLocaleString()),
     h("td", null, folder.settling.toLocaleString()),
     h("td", null, folder.last_sent ? [count(folder.last_sent.files, "file"), ", ", since(folder.last_sent.when, " ago")] : "Nothing yet"),
     h("td", null, folder.sent.toLocaleString()),
-    h("td", null, h("div", { class: "controls" }, standing(shown, false), controls({ ...shown, paused: own }, { part: "vacuum", folder: folder.name }, `vacuuming ${folder.name}`, update, false))));
+    h("td", null, controls({ ...shown, paused: own }, { part: "vacuum", folder: folder.name }, `vacuuming ${folder.name}`, update, false)));
 }
 
 /** Rows up to a limit, and a button that shows the rest. */
@@ -364,8 +416,8 @@ function connections(health, redraw, update) {
     redraw();
   };
   const leave = (part) => part.leaving ? h("span", { class: "faint" }, "Disconnecting")
-    : h("button", { class: "hold", "data-act": `disconnect ${part.id}`, onclick: (event) => act(event, () => api.disconnect(part.id), "It ends within a few seconds. Its agent can connect again.") }, "Disconnect");
-  const revoke = ({ token }) => revoking !== token ? h("button", { class: "danger", "data-act": `revoke ${token}`, onclick: () => ask(token) }, "Revoke")
+    : h("button", { class: "mark-hold", "data-act": `disconnect ${part.id}`, onclick: (event) => act(event, () => api.disconnect(part.id), "It ends within a few seconds. Its agent can connect again.") }, icon("out"), "Disconnect");
+  const revoke = ({ token }) => revoking !== token ? h("button", { class: "mark-remove", "data-act": `revoke ${token}`, onclick: () => ask(token) }, icon("close"), "Revoke")
     : [h("span", null, "Revoke it for good?"), h("button", { class: "danger", "data-act": `revoke ${token}`, "aria-label": `Revoke ${token} for good`, onclick: (event) => act(event, () => api.revoke(token), `Revoked ${token}`) }, "Revoke"), h("button", { onclick: () => ask(null) }, "Cancel")];
   const rows = [
     ...sessions(health).map((part) => [part.state.client ?? "An MCP client", "Open session", part.started, since(part.started), part.state.calls, leave(part)]),
@@ -484,7 +536,7 @@ function metrics(health) {
       cell("Unprocessed", info("unprocessed"), unprocessed.toLocaleString(), unprocessed === 1 ? "source" : "sources", "home"),
       cell("Waiting", info("waiting"), waiting.toLocaleString(), "for you", "review"),
       cell("Disputes", info("dispute"), disputes.toLocaleString(), "open", "disputes"),
-      cell("Data", info("data"), size(storage.used), `${size(storage.free)} free`)),
+      cell("Data", info("data"), size(storage.used), storage.free < LOW_DISK ? h("span", { class: "problem" }, `Only ${size(storage.free)} free`) : `${size(storage.free)} free`)),
     h("h3", null, "How it's doing"),
     h("dl", null,
       cell("Searches", info("searches"), searches.hour.toLocaleString(), "in the last hour"),
@@ -494,16 +546,6 @@ function metrics(health) {
       cell("Vacuumed", info("vacuumed"), count(vacuumed.hour, "file"), "in the last hour"),
       cell("Connections", info("connections"), (open + recent).toLocaleString(), recent ? `${open} open, ${count(recent, "token")}` : "open now")),
   ];
-}
-
-function summary(health) {
-  const { problems } = health;
-  const paused = health.parts.flatMap((part) => (part.paused ? [part.part === "vacuum" ? "the vacuum" : "processing"]
-    : part.part === "vacuum" ? part.state.folders.filter((folder) => part.held.includes(folder.name)).map((folder) => `vacuuming ${folder.name}`) : []));
-  return problems.length
-    ? h("div", { class: "overall bad", role: "alert" }, icon("alert"), h("div", null, h("strong", null, count(problems.length, "problem")), h("ul", null, problems.map((problem) => h("li", null, problem)))))
-    : paused.length ? h("div", { class: "overall held" }, icon("pause"), h("strong", null, `${paused.join(" and ").replace(/^./, (letter) => letter.toUpperCase())} ${paused.length === 1 ? "is" : "are"} paused`), h("span", null, "Everything else is working"))
-    : h("div", { class: "overall" }, icon("check"), h("strong", null, "Everything is working"));
 }
 
 // The page
@@ -539,24 +581,37 @@ export function follow(page, update, failed) {
   }, 1000);
 }
 
-export async function healthView() {
+/** The page, scrolled to one of its boxes if the address names it. */
+export async function healthView(wanted) {
   let [health, agents] = await Promise.all([read(), api.setups()]);
   const live = h("p", { class: "live" });
   const boxes = {
-    summary: [h("div"), summary, (now) => [now.problems, now.parts.map((part) => [part.id, part.paused, part.held])]],
     metrics: [h("div", { class: "metrics" }), metrics, (now) => [now.storage, now.searches, now.vacuumed, now.tokens, now.parts.map((part) => [part.part, part.state.totals]), state.overview, state.open]],
-    model: [h("div"), (now) => chooser(now, () => draw("model"), update), (now) => [now.processing, watchers(now).map((part) => [part.id, part.status, part.paused, part.restarting, Boolean(part.state.problem), Boolean(part.state.working), switching && part.state.queue])]],
-    processing: [h("div"), (now) => processing(now, update), (now) => [now.processing, watchers(now)]],
-    finder: [h("div"), (now) => searchChooser(now, () => draw("finder"), update, reindexing(now, () => draw("finder"), update)), (now) => [now.search.model, now.search.models, now.search.enabled, now.search.status]],
+    model: [h("div"), (now) => chooser(now, () => draw("model"), update), (now) => [now.processing, watchers(now).map((part) => [part.id, part.status, part.paused, part.state.name, Boolean(part.state.working), switching && part.state.queue])]],
+    processing: [h("div"), processing, (now) => [now.processing, watchers(now)]],
+    finder: [h("div"), (now) => searchChooser(now, () => draw("finder"), update, { question: reindexing(now, redrawSearch, update).question }), (now) => [now.search.model, now.search.models, now.search.enabled, now.search.status]],
     searching: [h("div"), searching, (now) => now.search],
-    vacuum: [h("div"), (now) => vacuum(now, update), (now) => now.parts.filter((part) => part.part === "vacuum")],
+    vacuum: [h("div"), (now) => vacuum(now, update), vacuums],
     connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.tokens, now.services, now.refused]],
     resources: [h("div"), resources, (now) => now.resources],
     activity: [h("div"), (now) => activity(now, () => draw("activity")), (now) => now.events],
   };
+  const heads = {
+    processing: [h("div", { class: "status-row" }), (now) => processingStatus(now, update), (now) => [STATUS.processing(now), now.processing.model, watchers(now).map((part) => [part.id, part.status, part.paused, part.restarting, part.state.name, Boolean(part.state.problem), Boolean(part.state.working)])]],
+    searching: [h("div", { class: "status-row" }), (now) => [searchStatus(now), h("div", { class: "controls" }, reindexing(now, redrawSearch, update).button)], (now) => [now.search.model, now.search.models, now.search.status]],
+    vacuum: [h("div", { class: "status-row" }), (now) => vacuumStatus(now, update), (now) => [STATUS.vacuum(now), ...vacuums(now).map((part) => [part.id, part.status, part.paused, part.held, part.restarting, Boolean(part.state.problem)])]],
+    connections: [h("div", { class: "status-row" }), (now) => sign(STATUS.connections(now)), (now) => STATUS.connections(now)],
+  };
+  for (const [name, head] of Object.entries(heads)) boxes[`${name} status`] = head;
+  const redrawSearch = () => {
+    draw("finder");
+    draw("searching status");
+  };
   const drawn = {};
   const update = async () => {
     health = await read();
+    if (health.events[0]?.when !== drawn.latest) await refresh();
+    drawn.latest = health.events[0]?.when;
     draw();
   };
   const draw = (only) => {
@@ -571,19 +626,15 @@ export async function healthView() {
     fill(live, h("span", { class: "dot" }), h("span", null, `Live. knowr ${health.version}, running for `, since(health.started)));
     live.classList.remove("stale");
   };
-  const box = (name, title) => h("section", { class: "box" }, h("h2", null, title, " ", info(name), name === "resources" && period), name === "processing" && boxes.model[0], name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)),
+  const title = (name, words) => h("h2", null, words, " ", info(name), name === "resources" && period);
+  const box = (name, words) => h("section", { class: "box", "data-reveal": name === wanted ? "start" : null }, heads[name] ? h("div", { class: "box-head" }, title(name, words), heads[name][0]) : title(name, words), name === "processing" && boxes.model[0], name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)),
     name === "vacuum" && docs("vacuum.md", "How the vacuum works, and what it can collect"));
   draw();
   const page = h("div", { class: "column wide health" },
     h("header", { class: "heading" }, h("div", null, h("h1", null, "Health"), live)),
-    boxes.summary[0], h("section", { class: "box", "aria-label": "Metrics" }, boxes.metrics[0]),
+    h("section", { class: "box", "aria-label": "Metrics" }, boxes.metrics[0]),
     box("processing", "Processing"), box("searching", "Search"), box("vacuum", "Vacuum"), box("connections", "Connections"), box("resources", "Resources"), box("activity", "Activity"));
-  follow(page, async () => {
-    health = await read();
-    if (health.events[0]?.when !== drawn.latest) await refresh();
-    drawn.latest = health.events[0]?.when;
-    draw();
-  }, (error) => {
+  follow(page, update, (error) => {
     fill(live, h("span", { class: "dot" }), "Not updating: ", error.message);
     live.classList.add("stale");
   });

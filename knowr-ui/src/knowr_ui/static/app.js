@@ -4,7 +4,7 @@ import * as api from "./api.js";
 import { CONTAINER, copier, count, fill, h, icon } from "./dom.js";
 import { configurationView } from "./configure.js";
 import { closeDrawer, openAdd } from "./drawer.js";
-import { healthView } from "./health.js";
+import { healthView, holding } from "./health.js";
 import { grouped, guide } from "./help.js";
 import { homeView } from "./home.js";
 import { pagesView } from "./pages.js";
@@ -37,7 +37,7 @@ const NAV = [
   ["guide", "How it works", "guide"],
 ];
 
-export const state = { space: null, spaces: [], overview: null, open: [], problems: 0, view: null, args: [], keys: null };
+export const state = { space: null, spaces: [], overview: null, open: [], problems: 0, paused: false, view: null, args: [], keys: null };
 let frame = null;
 let shown = 0;
 
@@ -63,8 +63,9 @@ export function toast(message, { action, run, bad } = {}) {
 export async function refresh() {
   const [overview, open, health] = await Promise.all([api.overview(state.space), api.changes(state.space), api.health()]);
   const problems = health.problems.length;
-  const changed = JSON.stringify([overview, open, problems]) !== JSON.stringify([state.overview, state.open, state.problems]);
-  Object.assign(state, { overview, open, problems, version: health.version });
+  const paused = holding(health);
+  const changed = JSON.stringify([overview, open, problems, paused]) !== JSON.stringify([state.overview, state.open, state.problems, state.paused]);
+  Object.assign(state, { overview, open, problems, paused, version: health.version });
   if (changed) drawSidebar();
   return changed;
 }
@@ -169,6 +170,7 @@ function drawSidebar() {
       state.spaces.map((space) => h("option", { value: space.name, selected: space.name === state.space }, space.name))),
     h("div", { class: "nav" }, NAV.map(([view, name, sign]) =>
       h("a", { href: link(view), class: view === "guide" ? `in-menu ${here(view) ?? ""}` : here(view), "aria-current": state.view === view ? "page" : null }, icon(sign), h("span", null, name),
+        view === "health" && state.paused && h("span", { class: "paused", role: "img", "aria-label": "Something is paused", title: "Something is paused" }, icon("pause")),
         badges[view] > 0 && h("span", { class: `badge ${view}`, "aria-label": count(badges[view], "item") }, badges[view])))),
     h("div", { class: "filter" }, field),
     tree,
@@ -214,7 +216,8 @@ export async function draw() {
     if (turn !== shown || !frame) return;
     fill(frame.main, content);
     if (view !== "search" && !(stayed && view === "configuration")) frame.main.scrollTo(0, 0);
-    content.querySelector?.("[data-reveal]")?.scrollIntoView({ block: "center" });
+    const target = content.querySelector?.("[data-reveal]");
+    target?.scrollIntoView({ block: target.dataset.reveal || "center" });
   } catch (error) {
     if (turn === shown) failed(error);
   }

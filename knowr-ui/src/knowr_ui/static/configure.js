@@ -5,7 +5,7 @@ import * as api from "./api.js";
 import { link, refresh, state, toast } from "./app.js";
 import { copyable, docs } from "./connect.js";
 import { count, fill, h, icon, script } from "./dom.js";
-import { chooser, follow, read, searchChooser, searchProblem, since } from "./health.js";
+import { chooser, follow, processingStatus, read, searchChooser, searchProblem, searchStatus, since } from "./health.js";
 import { info } from "./help.js";
 import { heading } from "./views.js";
 
@@ -434,7 +434,7 @@ async function modelsTab() {
     const key = JSON.stringify([health.processing, health.parts.filter((item) => item.part === "process").map((item) => [item.status, item.paused, item.restarting, Boolean(item.state.working)])]);
     if (!force && key === drawn) return;
     drawn = key;
-    fill(choosing, health.processing.models.length ? chooser(health, () => drawChoice(true), update, false) : h("p", { class: "none" }, "No model processes yet, so agents do. To have a model do it without them, add one below."));
+    fill(choosing, health.processing.models.length ? chooser(health, () => drawChoice(true), update, { reasons: false, beside: processingStatus(health, update) }) : h("p", { class: "none" }, "No model processes yet, so agents do. To have a model do it without them, add one below."));
   };
   const finding = h("div");
   let shown = null;
@@ -443,7 +443,7 @@ async function modelsTab() {
     if (!force && key === shown) return;
     shown = key;
     const { status } = health.search;
-    fill(finding, searchChooser(health, () => drawFinder(true), update),
+    fill(finding, searchChooser(health, () => drawFinder(true), update, { beside: searchStatus(health) }),
       status === "off" && h("p", { class: "now" }, "Search doesn't use a model now, so this choice waits until you turn on ", h("a", { href: link("configuration", "search") }, "Use a search model"), "."),
       searchProblem(health.search));
   };
