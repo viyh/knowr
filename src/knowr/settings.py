@@ -388,7 +388,7 @@ def _sends(name: str, old: dict | None, new: dict) -> list[str]:
     found = []
     if moved and outside:
         text = "While it searches, every claim and what's searched for" if new["adapter"] in models.SEARCH else f"The text {name} processes"
-        found.append(f"{text} may leave this computer, through {host}.")
+        found.append(f"{text} may be sent remotely, {'by' if models.on_runner(new) else 'to'} {host}.")
         if new.get("url", "").startswith("http://"):
             found.append(f"It goes to {host} without encryption.")
     if new.get("api_key_file") and (moved or old.get("api_key_file") != new["api_key_file"]):
@@ -399,9 +399,9 @@ def _sends(name: str, old: dict | None, new: dict) -> list[str]:
 
 
 def _read_away(instance: Instance) -> list[str]:
-    """Where the search model sends claims, if they may leave this computer."""
+    """Where the search model sends claims, if they may be sent remotely."""
     found = searching.Search(instance).listing()
-    return [f"Every claim, and what's searched for, may leave this computer, through {item['host']}." for item in found["models"] if item["name"] == found["model"] and item["leaves"]]
+    return [f"Every claim, and what's searched for, may be sent remotely, to {item['host']}." for item in found["models"] if item["name"] == found["model"] and item["leaves"]]
 
 
 # The vacuum

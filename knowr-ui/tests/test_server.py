@@ -319,7 +319,7 @@ def test_models_are_added_changed_and_removed(own):
     assert [model["name"] for model in found["models"]] == ["built-in"] and found["keys"] == ["api.key"]
     entry = {"adapter": "openai", "url": "https://api.example/v1", "model": "big-1", "api_key_file": "api.key"}
     status, answer = ask("POST", "/cloud", {"entry": entry, "version": found["version"]})
-    assert status == 409 and any("may leave this computer" in reason for reason in answer["confirm"])
+    assert status == 409 and any("may be sent remotely" in reason for reason in answer["confirm"])
     status, added = ask("POST", "/cloud", {"entry": entry, "version": found["version"], "confirm": True})
     assert status == 200 and [model["name"] for model in added["models"]] == ["built-in", "cloud"] and "made-up-value" not in json.dumps(added)
     assert ask("POST", "/cloud", {"entry": {"daily_limit": 5}, "version": found["version"]})[0] == 409

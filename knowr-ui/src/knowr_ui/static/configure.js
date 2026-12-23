@@ -465,7 +465,7 @@ async function modelsTab() {
   };
   const draw = () => fill(list,
     found.models.map((item) => editing === item.name ? modelForm(found, item, close, done, item.name === health.search.model ? health.search.automatic : null) : h("div", { class: "entry" },
-      h("div", null, h("strong", null, item.name === BUILT_IN ? "Built in" : item.name), item.name === found.chosen && h("span", { class: "pill on" }, "Processes"), item.name === found.searches && h("span", { class: "pill on" }, health.search.enabled ? "Searches" : "Searches, when on"), item.leaves && h("span", { class: "pill" }, "May send text away"),
+      h("div", null, h("strong", null, item.name === BUILT_IN ? "Built in" : item.name), item.name === found.chosen && h("span", { class: "pill on" }, "Processes"), item.name === found.searches && h("span", { class: "pill on" }, health.search.enabled ? "Searches" : "Searches, when on"), item.leaves && h("span", { class: "pill" }, "May send data remotely"),
         h("p", null, item.name === BUILT_IN ? [h("code", null, health.search.models.find((one) => one.name === BUILT_IN)?.model), ", for search"] : item.entry.adapter === "command" ? `Runs ${item.entry.command[0]}` : [h("code", null, item.entry.model), item.entry.url ? `, for ${item.use === "search" ? "search" : "processing"}` : `, through ${TOOLS[item.entry.adapter] ?? item.entry.adapter}`],
           item.entry.daily_limit && `, at most ${count(item.entry.daily_limit, "request")} a day`),
         item.entry.description && h("p", null, item.entry.description), item.problem && h("p", { class: "problem" }, `Can't ${item.use} yet: ${item.problem}.`)),

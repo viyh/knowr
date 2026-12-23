@@ -178,13 +178,13 @@ def test_a_model_that_sends_text_away_needs_confirming(modeled):
     keep(modeled, "near", {"adapter": "openai", "url": "http://localhost:9/v1", "model": "n"})
     error = refused(409, keep, modeled, "cloud", {"adapter": "openai", "url": "http://api.example/v1", "model": "c", "api_key_file": "far.key"})
     assert [re.sub(r"\s+", " ", line) for line in error.confirm] == [
-        "The text cloud processes may leave this computer, through api.example.",
+        "The text cloud processes may be sent remotely, to api.example.",
         "It goes to api.example without encryption.",
         "The key in far.key is sent to api.example.",
     ]
     assert "The key in far.key is sent to other.example." in refused(409, keep, modeled, "far", {"url": "https://other.example/v1"}).confirm
     assert "more requests" in refused(409, keep, modeled, "far", {"daily_limit": None}).confirm[0]
-    assert "claude-code" in refused(409, keep, modeled, "sonnet", {"adapter": "claude-code", "model": "s"}).confirm[0]
+    assert refused(409, keep, modeled, "sonnet", {"adapter": "claude-code", "model": "s"}).confirm[0] == "The text sonnet processes may be sent remotely, by claude-code."
     keep(modeled, "far", {"daily_limit": 20})
     keep(modeled, "far", {"daily_limit": 90}, confirmed=True)
 

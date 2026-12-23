@@ -265,7 +265,7 @@ def test_the_settings_page_changes_search_models(instance, server):
     entry = {"adapter": "embeddings", "url": "https://models.example.com/v1", "model": "tiny"}
     with pytest.raises(settings.SettingsError) as refused:
         settings.save_model(instance, "far", entry, tuned["version"], False)
-    assert refused.value.confirm == ["While it searches, every claim and what's searched for may leave this computer, through models.example.com."]
+    assert refused.value.confirm == ["While it searches, every claim and what's searched for may be sent remotely, to models.example.com."]
     added = settings.save_model(instance, "far", entry, tuned["version"], True)
     for name, change, message in (
         ("far", {"adapter": "openai"}, "can't become one that searches"),
@@ -280,7 +280,7 @@ def test_the_settings_page_changes_search_models(instance, server):
     space = instance.space("me")
     with pytest.raises(settings.SettingsError) as refused:
         settings.save(instance, space, {"instance.search.enabled": True}, {"instance": settings.show(instance, space)["files"]["instance"]["version"]}, False)
-    assert refused.value.confirm == ["Every claim, and what's searched for, may leave this computer, through models.example.com."]
+    assert refused.value.confirm == ["Every claim, and what's searched for, may be sent remotely, to models.example.com."]
 
 
 def test_the_samples_are_told_apart_by_the_built_in_model(search_model):

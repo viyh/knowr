@@ -144,7 +144,7 @@ export function chooser(health, redraw, update, reasons = true) {
           part?.state.working && `${part.state.name} finishes the change it's on first.`,
           waiting > 0 && `${count(waiting, "change")} ${waiting === 1 ? "is" : "are"} waiting to be processed.`,
           part?.paused && "Processing stays paused until you resume it.",
-          wanted.leaves && "The text it processes may leave this computer.",
+          wanted.leaves && "The text it processes may be sent remotely.",
           wanted.limit ? `It makes at most ${count(wanted.limit, "request")} a day.` : wanted.leaves && "It has no daily limit on requests.",
         ].filter(Boolean).join(" "))),
       h("div", { class: "controls" },
