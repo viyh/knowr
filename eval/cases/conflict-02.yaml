@@ -1,0 +1,16 @@
+id: conflict-02
+category: conflict
+fixture: basic
+received: "2026-12-12"
+source: |
+  atlas loads orders at 03:00 each night.
+
+expect:
+  outcome: applied
+  require:
+    - {op: flag_conflict, claim: ka7m5qe}
+  forbid:
+    - {op: replace_claim}
+    - {op: add_claim}
+  skipped: []
+  coverage: true

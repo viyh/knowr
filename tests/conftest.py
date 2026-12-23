@@ -1,0 +1,301 @@
+"""Shared helpers: spaces to write to, fake secrets generated at run time, and real services to call."""
+
+import functools
+import http.client
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import socket
+import string
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+import yaml
+
+from knowr.git import Repo
+from knowr.instance import Instance, Space, is_page_path
+from knowr.pages import CLAIM, DEFINITION
+from knowr.secrets import Rules
+
+FIXTURES = Path(__file__).resolve().parent.parent / "eval" / "fixtures"
+
+FAKES = {
+    "betterleaks.github-pat": lambda: "ghp_" + _random(string.ascii_letters + string.digits, 36),
+    "knowr.token": lambda: "knowr_" + _random("abcdefghijklmnopqrstuvwxyz234567", 52),
+}
+
+
+def _random(alphabet: str, length: int) -> str:
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+@pytest.fixture
+def pacific(monkeypatch):
+    """Runs the test in US Pacific time, so local and UTC dates differ in the evening."""
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.fixture
+def fake():
+    """Makes a new value that the named scanner rule matches, so the repo holds no secret-shaped strings."""
+    return lambda rule: FAKES[rule]()
+
+
+@pytest.fixture
+def fill_fakes():
+    """Replaces each {{fake:<rule>}} in eval text with a generated value."""
+    return lambda text: re.sub(r"\{\{fake:([^}]+)\}\}", lambda match: FAKES[match.group(1)](), text)
+
+
+@pytest.fixture
+def instance(tmp_path) -> Instance:
+    instance = Instance(tmp_path / "data", tmp_path / "cache")
+    instance.init()
+    return instance
+
+
+@pytest.fixture
+def space(instance) -> Space:
+    return instance.space("me")
+
+
+@pytest.fixture
+def fixture_space(tmp_path):
+    """Returns a function that copies an eval fixture into a new git repo, with the history its YAML file describes."""
+
+    def make(name: str) -> Space:
+        root = tmp_path / "data" / "spaces" / name
+        shutil.copytree(FIXTURES / name, root)
+        history = yaml.safe_load((FIXTURES / f"{name}.yaml").read_bytes()) or {}
+        build_history(Repo(root), history.get("claims") or {})
+        return Space(name, root, tmp_path / "cache")
+
+    return make
+
+
+DECISIONS = {
+    "reviewed": "Knowr-Decision: approved by owner",
+    "agent": "Knowr-Decision: auto\nKnowr-Trust: agent",
+    "imported": "Knowr-Decision: auto\nKnowr-Trust: imported",
+}
+
+
+def build_history(repo: Repo, claims: dict[str, dict]) -> None:
+    """Commits the space's files, then adds its claims a day and a strength at a time, as applies would have."""
+    pages = {path: path.read_bytes().decode() for path in repo.root.rglob("*.md") if is_page_path(path.relative_to(repo.root).as_posix())}
+    groups = sorted({(meta["recorded"], meta["strength"]) for meta in claims.values()}, key=lambda group: (group[0], list(DECISIONS).index(group[1])))
+    first = (date.fromisoformat(groups[0][0]) - timedelta(days=1)).isoformat() if groups else "2026-11-01"
+    repo.init()
+    added: set[str] = set()
+    steps = [(first, None, set())] + [(day, strength, {key for key, meta in claims.items() if (meta["recorded"], meta["strength"]) == (day, strength)}) for day, strength in groups]
+    for day, strength, ids in steps:
+        added |= ids
+        for path, text in pages.items():
+            path.write_bytes(_with_claims(text, added, set(claims)).encode())
+        message = f"fixture: {day}" + (f"\n\n{DECISIONS[strength]}" if strength else "")
+        stamp = f"{day}T12:00:00Z"
+        repo.run("add", "--all")
+        repo.run("commit", "--quiet", "--allow-empty", "--message", message, env={"GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp})
+
+
+def _with_claims(text: str, added: set[str], known: set[str]) -> str:
+    """The page without the claims (and footnotes) that aren't added yet. Claims the YAML doesn't list are always there."""
+    kept = []
+    for line in text.split("\n"):
+        found = CLAIM.match(line) or DEFINITION.match(line)
+        if found and found.group("id") in known and found.group("id") not in added:
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
+KNOWR = str(Path(sys.executable).with_name("knowr"))
+
+
+@functools.cache
+def compiled_rules() -> tempfile.TemporaryDirectory:
+    """Kingfisher's compiled rules, made once per run and copied to each service's cache, since compiling takes seconds."""
+    folder = tempfile.TemporaryDirectory()
+    Rules([], cache_dir=Path(folder.name) / "kingfisher")
+    return folder
+
+
+class Served:
+    """A real `knowr serve` process with its own data, cache, socket, and port, and ways to call it."""
+
+    def __init__(self, root: Path, **env: str):
+        self.root = root
+        self.socket = root / "run" / "knowr.sock"
+        self.log = root / "service.log"
+        self.port = free_port()
+        self.env = {
+            **os.environ,
+            "KNOWR_DATA": str(root / "data"),
+            "KNOWR_CACHE": str(root / "cache"),
+            "KNOWR_SOCKET": str(self.socket),
+            "KNOWR_PORT": str(self.port),
+            **env,
+        }
+        self.process: subprocess.Popen | None = None
+        shutil.copytree(Path(compiled_rules().name) / "kingfisher", root / "cache" / "kingfisher", dirs_exist_ok=True)
+
+    def start(self) -> "Served":
+        with open(self.log, "ab") as log:
+            self.process = subprocess.Popen([KNOWR, "serve"], env=self.env, stdout=log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 30
+        while not (self._approves(socket.AF_UNIX, str(self.socket)) and self._approves(socket.AF_INET, ("127.0.0.1", self.port))):
+            if self.process.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError(f"knowr serve didn't start:\n{self.log.read_text()}")
+            time.sleep(0.05)
+        return self
+
+    def run(self) -> int:
+        """Runs `knowr serve` and returns its exit code, for starts that should fail."""
+        with open(self.log, "ab") as log:
+            return subprocess.run([KNOWR, "serve"], env=self.env, stdout=log, stderr=subprocess.STDOUT, timeout=30).returncode
+
+    def stop(self) -> int:
+        assert self.process is not None
+        if self.process.poll() is None:
+            self.process.send_signal(signal.SIGTERM)
+        return self.process.wait(timeout=20)
+
+    def cli(self, *args: str, input: str | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run([KNOWR, *args], env=self.env, input=input, capture_output=True, text=True, timeout=60)
+
+    def local(self, method: str, path: str, body=None, headers: dict | None = None) -> "Answer":
+        connection = UnixConnection(str(self.socket))
+        return _exchange(connection, method, path, body, {"Host": "localhost", **(headers or {})})
+
+    def http(self, method: str, path: str, body=None, *, token: str | None = None, host: str | None = "localhost", headers: dict | None = None) -> "Answer":
+        sent = {} if host is None else {"Host": host}
+        if token is not None:
+            sent["Authorization"] = f"Bearer {token}"
+        sent.update(headers or {})
+        return _exchange(http.client.HTTPConnection("127.0.0.1", self.port, timeout=30), method, path, body, sent)
+
+    def logged(self) -> str:
+        return self.log.read_text()
+
+    @staticmethod
+    def _approves(family: int, address) -> bool:
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
+            try:
+                probe.connect(address)
+            except OSError:
+                return False
+            return True
+
+
+class UnixConnection(http.client.HTTPConnection):
+    def __init__(self, path: str):
+        super().__init__("localhost", timeout=30)
+        self.path = path
+
+    def connect(self) -> None:
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.path)
+
+
+@dataclass
+class Answer:
+    status: int
+    body: object
+    headers: dict
+
+
+def _exchange(connection: http.client.HTTPConnection, method: str, path: str, body, headers: dict) -> Answer:
+    """Sends a request with exactly the given headers (JSON bodies get a content type unless one is given)."""
+    if body is None:
+        data = b""
+    elif isinstance(body, bytes):
+        data = body
+    else:
+        data = json.dumps(body).encode()
+        headers = {"Content-Type": "application/json", **headers}
+    connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+    for name, value in headers.items():
+        for item in value if isinstance(value, list) else [value]:
+            connection.putheader(name, item)
+    if (method != "GET" or data) and not any(name.lower() == "content-length" for name in headers):
+        connection.putheader("Content-Length", str(len(data)))
+    connection.endheaders(data or None)
+    response = connection.getresponse()
+    raw = response.read()
+    connection.close()
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        parsed = raw
+    return Answer(response.status, parsed, {key.lower(): value for key, value in response.getheaders()})
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.fixture
+def serve(tmp_path_factory):
+    """Returns a function that starts a service; every service started is stopped after the test."""
+    started = []
+
+    def make(**env: str) -> Served:
+        served = Served(tmp_path_factory.mktemp("serve"), **env)
+        started.append(served)
+        return served
+
+    yield make
+    for served in started:
+        if served.process is not None and served.process.poll() is None:
+            served.stop()
+
+
+@pytest.fixture(scope="module")
+def served(tmp_path_factory):
+    """One service shared by a test module."""
+    service = Served(tmp_path_factory.mktemp("served")).start()
+    yield service
+    assert service.stop() == 0
+
+
+REVIEW_APPROVALS = """\
+version: 0
+defaults:
+  action: review
+rules:
+  - kind: status
+    action: auto
+  - kind: reference
+    action: auto-if-additive
+  - kind: [procedure, policy]
+    action: review
+"""
+
+
+def hold_for_review(root: Path) -> None:
+    """Gives a space a policy that makes changes to procedure and policy pages wait, and changes to reference pages, for a person."""
+    (root / ".knowr" / "approvals.yaml").write_text(REVIEW_APPROVALS)
+    Repo(root).commit_all("test: makes changes to procedure and policy pages wait for review")
+
+
+@pytest.fixture(scope="module")
+def reviewing(served):
+    """The shared service's space, holding procedure and policy pages, and changes to reference pages, for review."""
+    hold_for_review(served.root / "data" / "spaces" / "me")
+    return served

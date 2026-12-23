@@ -1,0 +1,5 @@
+id: noise-03
+category: noise
+fixture: library
+prompts: [rename this variable to count]
+expect: {nothing: true}

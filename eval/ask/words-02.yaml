@@ -1,0 +1,8 @@
+# kkxtk67: forge is the build server, an Ubuntu 24.04 box in the hall closet.
+id: words-02
+category: words
+fixture: library
+prompts: ['What Ubuntu version runs on forge?']
+expect:
+  found: [kkxtk67]
+  within: 2

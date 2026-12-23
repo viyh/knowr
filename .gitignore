@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+.pytest_cache/
+dist/
+.DS_Store
+# Local scratch, eval output, and your own eval cases.
+tmp/
+eval/results/
+eval/private/

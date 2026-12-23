@@ -1,0 +1,7 @@
+# kek8q8c: Compost and yard waste go out Friday morning.
+id: words-04
+category: words
+fixture: library
+prompts: ['What chores are on the schedule?']
+expect:
+  found: [kek8q8c]

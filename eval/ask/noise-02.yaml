@@ -1,0 +1,5 @@
+id: noise-02
+category: noise
+fixture: library
+prompts: ['thanks, that looks right']
+expect: {nothing: true}

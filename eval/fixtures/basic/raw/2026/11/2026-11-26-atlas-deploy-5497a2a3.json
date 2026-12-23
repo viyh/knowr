@@ -1,0 +1,20 @@
+{
+  "schema": "knowr.envelope/0",
+  "sha256": "5497a2a3e0aa4291518eb56a2961846a4ab8efe8a635dd79bad94de4e4ade9ba",
+  "media_type": "text/markdown",
+  "received_at": "2026-11-26T10:00:00-08:00",
+  "channel": "vacuum",
+  "client": "fixture",
+  "token": null,
+  "trust": "imported",
+  "note": null,
+  "origin": {
+    "tool": "claude-code",
+    "label": "auto-memory",
+    "path": "~/.claude/projects/-Users-alice-Code-atlas/memory/atlas-deploy.md",
+    "project": "-Users-alice-Code-atlas",
+    "memory": {"name": "atlas-deploy", "description": "How atlas is deployed and when deploys are allowed", "type": "project"},
+    "modified_at": "2026-11-26T09:58:00-08:00",
+    "previous": null
+  }
+}

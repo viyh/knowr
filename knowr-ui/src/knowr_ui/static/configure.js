@@ -1,0 +1,566 @@
+// The Configuration page: every setting, by what it's about. The settings of a space are kept as they're changed until
+// Save sends them together. Models and the vacuum's folders are saved one at a time.
+
+import * as api from "./api.js";
+import { link, refresh, state, toast } from "./app.js";
+import { copyable, docs } from "./connect.js";
+import { count, fill, h, icon, script } from "./dom.js";
+import { chooser, follow, read, since } from "./health.js";
+import { info } from "./help.js";
+import { heading } from "./views.js";
+
+const TABS = { general: "General", search: "Search", processing: "Processing", approvals: "Approvals", privacy: "Privacy", models: "Models", vacuum: "Vacuum" };
+
+const TRUST = { imported: "Imported (least)", agent: "Agent", owner: "Owner (most)" };
+const MODES = { allow: "Keep it", approve: "Ask the sender first", redact: "Remove it" };
+const RULE_ACTIONS = { "": "As set above", auto: "Apply", "auto-if-additive": "Apply if it only adds", review: "Wait for me" };
+const PAGE_KINDS = { policy: "Policy", procedure: "Procedure", status: "Status", reference: "Reference" };
+const WAIT_UNITS = { m: "minutes", h: "hours", d: "days" };
+const LONG_UNITS = { d: "days", w: "weeks", y: "years" };
+const TIME_UNITS = { s: "seconds", m: "minutes", h: "hours" };
+
+/** What each tab shows: groups of settings, each with its label, what it does, and how it's edited. */
+const SETTINGS = {
+  general: [
+    ["This space", [
+      ["config.description", "Description", "What belongs here. Agents and the model that processes both see it.", { long: true }],
+    ]],
+    ["knowr", [
+      ["instance.timezone", "Time zone", "For the dates and times knowr records and shows. It changes when knowr restarts. If the container sets TZ, that's used instead.", { zones: true }],
+    ]],
+  ],
+  search: [
+    ["Answers", [
+      ["config.ask.default_budget", "Answer size", "The most an agent gets back from one search, when it doesn't ask for a size.", { unit: "tokens" }],
+      ["config.ask.include_unprocessed", "Include unprocessed sources", "Searches also show matching lines from sources that aren't claims yet."],
+    ]],
+    ["Topic map", [
+      ["config.map.enabled", "Topic map", "What an agent gets when it asks knowr without a question: your policy pages, and what the other pages cover."],
+      ["config.map.keywords", "Automatic keywords", "How many keywords knowr works out for each page and section, besides the page's own. 0 turns them off.", { unit: "for each" }],
+      ["config.map.summary", "Tell agents what's here", "Adds a line about this space to what every connected agent sees."],
+    ]],
+  ],
+  processing: [
+    ["Limits", [
+      ["config.tell.worksheet_budget", "Worksheet size", "How much text a model or an agent gets at once: the source, and the claims it could change. A larger one shows more, but needs a model that can handle it.", { unit: "tokens" }],
+      ["config.tell.max_operations", "Most operations", "The most operations one answer can have.", { unit: "operations" }],
+      ["config.tell.max_submissions", "Tries", "How often a model or an agent can correct an answer that fails its checks.", { unit: "tries" }],
+    ]],
+  ],
+  approvals: [
+    ["What applies on its own", [
+      ["approvals.defaults.action", "Changes to pages", "What happens to a change when no rule below says otherwise.", { choices: { auto: "Apply", "auto-if-additive": "Apply if it only adds", review: "Wait for me" } }],
+      ["config.tell.vacuum_action", "What the vacuum collects", "Whether it follows the same rules, or always waits.", { choices: { rules: "Same rules", review: "Wait for me" } }],
+      ["approvals.apply_after", "Stop waiting after", "A change that has waited this long is settled without you.", { units: WAIT_UNITS }],
+    ]],
+    ["Always wait for me", [
+      ["approvals.wait.conflict", "Claims that contradict another", "Otherwise the two become a dispute."],
+      ["approvals.wait.stronger_claim", "Replacing a claim from a stronger source", "Reviewed is strongest, then Agent, then Imported."],
+      ["approvals.wait.removal", "Removing a claim", "Unless it comes from you."],
+      ["approvals.wait.late_fact", "Facts older than the claim they replace", "Otherwise they're kept as an earlier version."],
+      ["approvals.wait.instruction", "Lines skipped as instructions", "Text that tells an agent what to do, which isn't a fact."],
+      ["approvals.wait.secret", "Lines skipped as secrets", "The secret itself never reaches a page either way."],
+      ["approvals.wait.left_out", "Operations left out after the last try", "Parts of an answer that never passed their checks."],
+      ["approvals.wait.truncated", "Worksheets that were too long", "When some related claims didn't fit, so the model didn't see them."],
+      ["approvals.wait.share", "Sources shared from another space", "Text sent here with knowr share."],
+    ]],
+    ["Rules", [
+      ["approvals.rules", "Rules for some pages", "The last rule that matches a page decides for it.", { rows: "rule" }],
+    ]],
+    ["Disputes and dates", [
+      ["approvals.disputes.lead", "Lead that settles a dispute", "How many more sources one side needs to win on its own.", { unit: "ahead" }],
+      ["approvals.disputes.settle_after", "Settle a dispute after", "Then the side with more sources wins, or on a tie the one with the newer source.", { units: WAIT_UNITS }],
+      ["approvals.disputes.lower_priority", "When a lower-priority member disagrees", "Only matters when the space has several members.", { choices: { dispute: "Make it a dispute", replace: "Replace the claim", note: "Leave it out, with a note" } }],
+      ["approvals.late_facts", "Older facts that arrive late", "What to do with a fact older than the claim it would replace.", { choices: { history: "Keep as an earlier version", dispute: "Make it a dispute" } }],
+      ["approvals.undated_since", "Date of a claim without one", "What an older fact is compared with.", { choices: { source: "Its newest source's date", recorded: "The day it was recorded" } }],
+      ["approvals.defaults.stale_after", "Claims go stale after", "How long without a new source before knowr lint lists a claim to check again. Rules can set their own.", { units: LONG_UNITS }],
+    ]],
+    ["How far sources are trusted", [
+      ["config.channels.ui", "What you add here", "Text from Add in this web UI.", { choices: TRUST }],
+      ["config.channels.mcp", "Agents", "What connected agents tell knowr.", { choices: TRUST }],
+      ["config.channels.http", "Requests over the network", "Anything sent to the API with a token.", { choices: TRUST }],
+      ["config.channels.cli", "The command line", "Text from knowr tell.", { choices: TRUST }],
+      ["config.channels.vacuum", "The vacuum", "Files it collects.", { choices: TRUST }],
+      ["config.channels.lint", "Lint", "Fixes from knowr lint.", { choices: TRUST }],
+      ["config.channels.share", "Other spaces", "Text sent with knowr share.", { choices: TRUST }],
+      ["approvals.own_instructions", "Your own instruction files", "Labels of collected files that you wrote for your agents. One on each line.", { lines: true }],
+    ]],
+  ],
+  privacy: [
+    ["Personal data", [
+      ["approvals.personal_data.mode", "When text looks personal", "Email addresses, phone numbers, IP addresses, home folder paths, and .local names.", { choices: MODES }],
+      ["approvals.personal_data.kinds.email", "Email addresses", null, { choices: MODES, unset: "Same as above" }],
+      ["approvals.personal_data.kinds.phone", "Phone numbers", null, { choices: MODES, unset: "Same as above" }],
+      ["approvals.personal_data.kinds.ip", "IP addresses", null, { choices: MODES, unset: "Same as above" }],
+      ["approvals.personal_data.kinds.home_path", "Home folder paths", null, { choices: MODES, unset: "Same as above" }],
+      ["approvals.personal_data.kinds.local_name", ".local names", null, { choices: MODES, unset: "Same as above" }],
+      ["approvals.personal_data.allow", "Exceptions", "Text that doesn't count as personal, such as .*@example\\.com. One regular expression on each line.", { lines: true }],
+    ]],
+    ["Secrets", [
+      ["secrets.rules", "Extra rules", "knowr already finds common keys, tokens, and passwords. Add your own formats here.", { rows: "secret" }],
+      ["secrets.allow", "Exceptions", "Values that look like secrets but aren't. One regular expression on each line.", { lines: true }],
+    ]],
+  ],
+};
+
+let drafts = new Map();
+let drafted = null;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const split = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean);
+const options = (choices, value) => Object.entries(choices).map(([key, name]) => h("option", { value: key, selected: key === value }, name));
+
+window.addEventListener("beforeunload", (event) => { if (drafts.size) event.preventDefault(); });
+
+// Fields
+
+/** A number and its unit, such as 30 minutes, written as 30m. */
+function duration(value, units, change, label) {
+  const [, number, unit] = value?.match(/^([\d.]+)([a-z]?)$/) ?? [null, "", ""];
+  const amount = h("input", { type: "number", min: "1", value: number, "aria-label": `${label}, how many` });
+  const which = h("select", { "aria-label": `${label}, in` }, options(units, unit || Object.keys(units)[0]));
+  const tell = () => change(amount.value === "" ? null : `${amount.value}${which.value}`);
+  amount.addEventListener("input", tell);
+  which.addEventListener("change", tell);
+  return h("div", { class: "quantity" }, amount, which);
+}
+
+const RULES = {
+  rule: {
+    add: "Add a rule",
+    fresh: { kind: "status", action: "review" },
+    draw: (rule, change) => {
+      const set = (key, value) => change(Object.fromEntries(Object.entries({ ...rule, [key]: value }).filter(([, item]) => item !== "" && item !== null && item.length !== 0)));
+      const one = (value) => (Array.isArray(value) && value.length === 1 ? value[0] : value);
+      const kinds = [rule.kind ?? []].flat();
+      return [
+        h("div", { class: "cell" }, h("span", null, "Pages for"), h("div", { class: "filter-chips" }, Object.entries(PAGE_KINDS).map(([kind, name]) =>
+          h("button", { type: "button", class: "filter-chip", "aria-pressed": String(kinds.includes(kind)), onclick: () => set("kind", one(kinds.includes(kind) ? kinds.filter((item) => item !== kind) : [...kinds, kind])) }, name)))),
+        h("label", { class: "cell" }, h("span", null, "Paths"), h("input", { value: [rule.path ?? []].flat().join(", "), placeholder: "Any, or pages/status/**", onchange: (event) => set("path", one(event.target.value.split(",").map((item) => item.trim()).filter(Boolean))) })),
+        h("label", { class: "cell" }, h("span", null, "Changes"), h("select", { onchange: (event) => set("action", event.target.value) }, options(RULE_ACTIONS, rule.action ?? ""))),
+        h("div", { class: "cell" }, h("span", null, "Go stale after"), duration(rule.stale_after, LONG_UNITS, (value) => set("stale_after", value), "Go stale after")),
+      ];
+    },
+  },
+  secret: {
+    add: "Add a rule",
+    fresh: { id: "", name: "", pattern: "" },
+    draw: (rule, change) => {
+      const set = (key, value) => change(Object.fromEntries(Object.entries({ ...rule, [key]: value }).filter(([item, held]) => ["id", "name", "pattern"].includes(item) || (held !== "" && held !== null && held.length !== 0))));
+      const text = (key, name, note, long) => h("label", { class: long ? "cell long" : "cell" }, h("span", null, name), h("input", { value: rule[key] ?? "", placeholder: note, spellcheck: "false", onchange: (event) => set(key, event.target.value.trim()) }));
+      const list = (key, name, note) => h("label", { class: "cell" }, h("span", null, name), h("input", { value: (rule[key] ?? []).join(", "), placeholder: note, spellcheck: "false", onchange: (event) => set(key, event.target.value.split(",").map((item) => item.trim()).filter(Boolean)) }));
+      return [
+        text("id", "ID", "acme.build-token"), text("name", "Name", "Acme build token"), text("pattern", "Pattern", "acme_[a-z0-9]{32}", true),
+        list("keywords", "Only near words", "Optional"), list("examples", "Examples", "Optional"),
+        h("label", { class: "cell" }, h("span", null, "Confidence"), h("select", { onchange: (event) => set("confidence", event.target.value) }, options({ "": "Default", low: "Low", medium: "Medium", high: "High" }, rule.confidence ?? ""))),
+        h("label", { class: "cell" }, h("span", null, "Least randomness"), h("input", { type: "number", min: "0", max: "8", step: "0.1", value: rule.min_entropy ?? "", placeholder: "0 to 8, optional", onchange: (event) => set("min_entropy", event.target.value === "" ? null : Number(event.target.value)) })),
+      ];
+    },
+  },
+};
+
+/** A list of rules, each edited in place, moved, or removed. */
+function rows(kind, value, change) {
+  const { add, fresh, draw } = RULES[kind];
+  const box = h("div", { class: "rules" });
+  const show = (list) => {
+    const update = (next) => {
+      change(next);
+      show(next);
+    };
+    fill(box,
+      list.map((rule, index) => h("div", { class: "rule" },
+        h("div", { class: "parts" }, draw(rule, (next) => update(list.with(index, next)))),
+        h("div", { class: "controls" },
+          kind === "rule" && index > 0 && h("button", { type: "button", onclick: () => update(list.with(index, list[index - 1]).with(index - 1, rule)) }, "Move up"),
+          h("button", { type: "button", class: "danger", onclick: () => update(list.toSpliced(index, 1)) }, "Remove")))),
+      h("button", { type: "button", class: "tinted", onclick: () => {
+        update([...list, structuredClone(fresh)]);
+        [...box.querySelectorAll(".rule")].at(-1).querySelector("input").focus();
+      } }, icon("plus"), add));
+  };
+  show(value);
+  return box;
+}
+
+/** The field for one setting. */
+function field(key, label, setting, extra, value, change) {
+  const named = { id: key, "aria-describedby": `${key}-note` };
+  if (extra.rows) return rows(extra.rows, value, change);
+  if (extra.units) return duration(value, extra.units, change, label);
+  if (extra.lines) return h("textarea", { ...named, rows: Math.max(2, value.length + 1), spellcheck: "false", oninput: (event) => change(split(event.target.value)) }, value.join("\n"));
+  if (extra.long) return h("textarea", { ...named, rows: 3, oninput: (event) => change(event.target.value.replace(/\s+/g, " ").trim()) }, value);
+  if (setting.type === "boolean") return h("input", { ...named, type: "checkbox", role: "switch", checked: value, onchange: (event) => change(event.target.checked) });
+  if (setting.type === "choice") {
+    return h("select", { ...named, onchange: (event) => change(event.target.value || null) },
+      extra.unset && h("option", { value: "", selected: value === null }, extra.unset),
+      setting.choices.map((choice) => h("option", { value: choice, selected: choice === value }, extra.choices[choice])));
+  }
+  if (setting.type === "integer") {
+    return h("div", { class: "quantity" }, h("input", { ...named, type: "number", min: setting.minimum, max: setting.maximum, value, oninput: (event) => change(event.target.value === "" ? null : Number(event.target.value)) }), h("span", null, extra.unit));
+  }
+  return h("input", { ...named, value: value ?? "", list: extra.zones ? "zones" : null, placeholder: extra.zones ? "UTC" : null, spellcheck: "false", oninput: (event) => change(event.target.value.trim() || null) });
+}
+
+function shownDefault(setting, extra) {
+  const { default: value } = setting;
+  if (value === null || value === undefined || extra.rows || extra.long || Array.isArray(value)) return null;
+  if (typeof value === "boolean") return value ? "on" : "off";
+  if (extra.choices) return extra.choices[value];
+  if (extra.units) return `${parseInt(value, 10)} ${extra.units[value.at(-1)]}`.replace(/^(1 .*)s$/, "$1");
+  return value.toLocaleString();
+}
+
+/** One setting: its name, what it does, its field, and a way back to the default. */
+function row(found, [key, label, text, extra = {}], changed) {
+  const setting = found.settings[key];
+  const box = h("div", { class: `setting${extra.rows || extra.long || extra.lines ? " tall" : ""}` });
+  const draw = () => {
+    const value = drafts.has(key) ? drafts.get(key) : setting.value;
+    const note = h("p", { id: `${key}-note` });
+    const mark = () => {
+      const now = drafts.has(key) ? drafts.get(key) : setting.value;
+      const usual = shownDefault(setting, extra);
+      box.classList.toggle("changed", drafts.has(key));
+      fill(note, text, text && usual !== null && !same(now, setting.default) && " ",
+        usual !== null && !same(now, setting.default) && h("span", { class: "usual" }, `Default: ${usual}. `, h("button", { type: "button", class: "link", onclick: () => { put(setting.default); draw(); } }, "Use it")));
+    };
+    const put = (next) => {
+      if (same(next, setting.value)) drafts.delete(key);
+      else drafts.set(key, next);
+      mark();
+      changed();
+    };
+    fill(box, h("div", null, h(extra.rows || extra.units ? "strong" : "label", { for: extra.rows || extra.units ? null : key, title: key.replace(/^\w+\./, "") }, label), note), field(key, label, setting, extra, value, put));
+    mark();
+  };
+  draw();
+  return box;
+}
+
+const group = (title, ...content) => h("section", { class: "box" }, h("h2", null, title), content);
+
+/** Where unsaved changes wait, what a save would loosen, and what went wrong with it. */
+function saving(found, reload) {
+  const bar = h("div", { class: "saving", role: "region", "aria-label": "Unsaved changes", hidden: true });
+  const draw = (confirm, problem) => {
+    bar.hidden = drafts.size === 0;
+    if (bar.hidden) return;
+    const save = async (event) => {
+      event.currentTarget.disabled = true;
+      try {
+        const versions = Object.fromEntries(Object.entries(found.files).map(([name, file]) => [name, file.version]));
+        const zone = drafts.has("instance.timezone");
+        await api.saveSettings(state.space, { settings: Object.fromEntries(drafts), versions, confirm: Boolean(confirm) });
+        drafts.clear();
+        toast(zone ? "Saved. The time zone changes when knowr restarts." : "Saved");
+        await refresh();
+        await reload();
+      } catch (error) {
+        draw(error.data?.confirm, error.data?.confirm ? null : error.message);
+      }
+    };
+    fill(bar, h("div", { class: "saving-box" },
+      h("div", null, h("strong", null, confirm ? "This loosens a check" : count(drafts.size, "unsaved change")),
+        confirm && h("ul", null, confirm.map((line) => h("li", null, line))), problem && h("p", { class: "problem", role: "alert" }, problem)),
+      h("div", { class: "controls" },
+        h("button", { onclick: async () => { drafts.clear(); await reload(); } }, "Discard"),
+        h("button", { class: "primary", onclick: save }, confirm ? "Save anyway" : "Save"))));
+  };
+  draw();
+  return [bar, () => draw()];
+}
+
+// The server
+
+/** A button that asks once more before it does something. */
+function asking(name, look, question, yes, run) {
+  const box = h("div", { class: "controls" });
+  const first = () => fill(box, h("button", { class: look, onclick: () => { fill(box, h("span", null, question), h("button", { class: look, onclick: go }, yes), h("button", { onclick: first }, "Cancel")); box.querySelector("button").focus(); } }, name));
+  const go = async (event) => {
+    event.currentTarget.disabled = true;
+    try {
+      await run(box);
+    } catch (error) {
+      toast(error.message, { bad: true });
+    }
+    if (box.isConnected) first();
+  };
+  first();
+  return box;
+}
+
+/** Restarts knowr, and waits until it answers again. */
+async function restart(box) {
+  const { started } = await api.health();
+  await api.restart();
+  fill(box, h("span", { role: "status" }, "Restarting..."));
+  for (const until = Date.now() + 60000; Date.now() < until;) {
+    await new Promise((done) => setTimeout(done, 500));
+    const now = await api.health().catch((error) => { if (error.status === 401) throw error; });
+    if (now && now.started !== started) {
+      toast("knowr restarted");
+      return dispatchEvent(new HashChangeEvent("hashchange"));
+    }
+  }
+  throw new Error("knowr hasn't answered for a minute. Check its container's log.");
+}
+
+const server = (health) => group("Server",
+  h("div", { class: "setting" }, h("div", null, h("strong", null, "Restart knowr"), h("p", null, `Version ${health.version}, running for `, since(health.started), ". A restart takes a few seconds. Agents can't use knowr until it's back.")),
+    asking("Restart", "again", "Restart now?", "Restart", restart)),
+  h("div", { class: "setting" }, h("div", null, h("strong", null, "Signed-in browsers"), h("p", null, "A browser stays signed in for 30 days, even when knowr restarts. This signs out every one, including this one.")),
+    asking("Sign out all browsers", "danger", "Sign out everywhere?", "Sign out", async () => { await api.signOutAll(); location.reload(); })));
+
+// Models
+
+const LOCAL_ADDRESS = "http://host.docker.internal:11434/v1";
+const TOOLS = { "claude-code": "Claude Code" };
+const written = (settings) => Object.entries(settings ?? {}).map(([key, value]) => `${key}: ${value}`).join("\n");
+const typed = (text) => ({ true: true, false: false, null: null })[text] ?? (text === "null" ? null : /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : text);
+
+/** The end of a form: what a save would mean, what went wrong, and its buttons. */
+function submitting(close, send) {
+  const said = h("div", { role: "alert" });
+  const save = h("button", { type: "button", class: "primary" }, "Save");
+  let confirm = false;
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    try {
+      await send(confirm);
+      close();
+    } catch (error) {
+      confirm = Boolean(error.data?.confirm);
+      fill(said, confirm ? h("ul", { class: "warned" }, error.data.confirm.map((line) => h("li", null, line))) : h("p", { class: "problem" }, error.message));
+      save.textContent = confirm ? "Save anyway" : "Save";
+    }
+    save.disabled = false;
+  });
+  const reset = () => {
+    if (!confirm) return;
+    confirm = false;
+    fill(said);
+    save.textContent = "Save";
+  };
+  return [h("div", { class: "ending" }, said, h("div", { class: "controls" }, h("button", { type: "button", onclick: close }, "Cancel"), save)), reset];
+}
+
+const part = (label, note, input, long) => h("label", { class: long ? "cell long" : "cell" }, h("span", null, label), input, note && h("small", null, note));
+
+function modelForm(found, item, close, done) {
+  const entry = item?.entry ?? { adapter: "openai", url: LOCAL_ADDRESS };
+  const program = entry.adapter === "command";
+  const field = (props) => h("input", { spellcheck: "false", autocomplete: "off", ...props });
+  const name = field({ value: item?.name ?? "", placeholder: "glimmer", disabled: Boolean(item) });
+  const adapter = h("select", null, options({ openai: "A server: Ollama, LM Studio, or a hosted API", ...Object.fromEntries(found.tools.map((tool) => [tool, `${TOOLS[tool] ?? tool}, through the runner`])) }, entry.adapter));
+  const url = field({ value: entry.url ?? LOCAL_ADDRESS, placeholder: LOCAL_ADDRESS });
+  const model = field({ value: entry.model ?? "", placeholder: "muse-glimmer-1.5:30b" });
+  const key = h("select", null, h("option", { value: "" }, "None"), [...new Set([...found.keys, entry.api_key_file].filter(Boolean))].map((file) => h("option", { value: file, selected: file === entry.api_key_file }, file)));
+  const limit = field({ type: "number", min: "1", value: entry.daily_limit ?? "", placeholder: "No limit" });
+  const timeout = field({ type: "number", min: "1", value: entry.timeout ?? "", placeholder: "Default" });
+  const tokens = field({ type: "number", min: "256", value: entry.max_tokens ?? "", placeholder: "16384" });
+  const description = field({ value: entry.description ?? "", placeholder: "Optional" });
+  const settings = h("textarea", { rows: 4, spellcheck: "false", placeholder: "temperature: 0\nkeep_alive: 10m" }, item ? written(entry.settings) : "temperature: 0");
+  const number = (input) => (input.value === "" ? null : Number(input.value));
+  const parts = h("div", { class: "parts" });
+  const draw = () => {
+    const api = !program && adapter.value === "openai";
+    fill(parts, part("Name", "Lowercase letters, digits, dots, and dashes.", name), !program && part("Runs on", null, adapter),
+      api && part("Address", "host.docker.internal is this computer, seen from the container.", url), !program && part("Model", null, model),
+      api && part("Key", "A file in the data folder whose name ends in .key.", key),
+      part("Most requests a day", null, limit), part("Seconds to wait for an answer", null, timeout), (api || program) && part("Longest answer, in tokens", null, tokens),
+      part("Description", null, description), api && part("Request settings", "Sent with every request. One on each line.", settings, true));
+  };
+  adapter.addEventListener("change", draw);
+  draw();
+  const [ending, reset] = submitting(close, async (confirm) => {
+    const common = { timeout: number(timeout), daily_limit: number(limit), description: description.value.trim() || null };
+    const lines = split(settings.value).map((line) => line.split(/:\s*(.*)/s));
+    if (lines.some(([, value]) => value === undefined)) throw new Error("Write each request setting as name: value.");
+    const server = { url: url.value.trim(), api_key_file: key.value || null, max_tokens: number(tokens), settings: lines.length ? Object.fromEntries(lines.map(([setting, value]) => [setting.trim(), typed(value.trim())])) : null };
+    const cleared = item ? { url: null, api_key_file: null, max_tokens: null, settings: null } : {};
+    const values = program ? { ...common, max_tokens: number(tokens) } : { adapter: adapter.value, model: model.value.trim(), ...common, ...(adapter.value === "openai" ? server : cleared) };
+    if (!name.value.trim()) throw new Error("Give the model a name.");
+    await done(await api.saveModel(name.value.trim(), { entry: values, version: found.version, confirm }), `Saved ${name.value.trim()}`);
+  });
+  const form = h("form", { class: "editor", onsubmit: (event) => event.preventDefault(), oninput: reset }, h("h3", null, item ? `Change ${item.name}` : "Add a model"),
+    program && h("p", { class: "none" }, "This model runs a program, which can only be changed in models.yaml."), parts, ending);
+  return form;
+}
+
+async function modelsTab() {
+  let [found, health] = await Promise.all([api.models(), read()]);
+  let editing = null;
+  const choosing = h("div");
+  const list = h("div");
+  let drawn = null;
+  const drawChoice = (force) => {
+    const key = JSON.stringify([health.processing, health.parts.filter((item) => item.part === "process").map((item) => [item.status, item.paused, item.restarting, Boolean(item.state.working)])]);
+    if (!force && key === drawn) return;
+    drawn = key;
+    fill(choosing, health.processing.models.length ? chooser(health, () => drawChoice(true), update, false) : h("p", { class: "none" }, "Add a model below first."));
+  };
+  const update = async () => {
+    health = await read();
+    drawChoice();
+  };
+  const done = async (next, message) => {
+    found = next;
+    editing = null;
+    toast(message);
+    draw();
+    await update();
+  };
+  const close = () => {
+    editing = null;
+    draw();
+  };
+  const draw = () => fill(list,
+    found.models.map((item) => editing === item.name ? modelForm(found, item, close, done) : h("div", { class: "entry" },
+      h("div", null, h("strong", null, item.name), item.name === found.chosen && h("span", { class: "pill on" }, "Processes"), item.leaves && h("span", { class: "pill" }, "May send text away"),
+        h("p", null, item.entry.adapter === "command" ? `Runs ${item.entry.command[0]}` : [h("code", null, item.entry.model), item.entry.url ? ` at ${item.entry.url.replace(/^https?:\/\//, "").replace(/\/.*$/, "")}` : `, through ${TOOLS[item.entry.adapter] ?? item.entry.adapter}`],
+          item.entry.daily_limit && `, at most ${count(item.entry.daily_limit, "request")} a day`),
+        item.entry.description && h("p", null, item.entry.description), item.problem && h("p", { class: "problem" }, `Can't process yet: ${item.problem}.`)),
+      h("div", { class: "controls" }, h("button", { "aria-label": `Edit ${item.name}`, onclick: () => { editing = item.name; draw(); } }, "Edit"),
+        item.name !== found.chosen && asking("Remove", "danger", `Remove ${item.name}?`, "Remove", async () => done(await api.removeModel(item.name, found.version), `Removed ${item.name}`))))),
+    found.models.length === 0 && editing !== "" && h("p", { class: "none" }, "No models yet. Agents can still process. A model does it without them."),
+    editing === "" ? modelForm(found, null, close, done) : h("button", { class: "tinted", onclick: () => { editing = ""; draw(); } }, icon("plus"), "Add a model"));
+  draw();
+  drawChoice();
+  return [[
+    h("section", { class: "box" }, h("h2", null, "Processing ", info("processing")), choosing),
+    group("Models", list, docs("processing.md", "How models process, and setting one up")),
+  ], update];
+}
+
+// The vacuum
+
+const PRESETS = { "claude-code": "Claude Code", codex: "Codex", agy: "agy" };
+const ORDER = Object.keys(PRESETS);
+const OPTIONS = { rollout_summaries: "Session summaries" };
+
+function folderForm(found, item, index, close, save) {
+  const known = [...found.presets].sort((a, b) => ORDER.indexOf(a.name) - ORDER.indexOf(b.name));
+  const entry = item ?? { preset: known[0].name };
+  const field = (props) => h("input", { spellcheck: "false", autocomplete: "off", ...props });
+  const name = field({ value: entry.name ?? "", placeholder: "notes" });
+  const preset = h("select", null, options({ ...Object.fromEntries(known.map((one) => [one.name, `${PRESETS[one.name] ?? one.name}'s memory`])), "": "Other files" }, entry.preset ?? ""));
+  const path = field({ value: entry.path ?? "" });
+  const include = field({ value: (entry.include ?? []).join(", "), placeholder: "**/*.md" });
+  const exclude = field({ value: (entry.exclude ?? []).join(", "), placeholder: "Optional" });
+  const kind = field({ value: entry.kind ?? "", placeholder: "Optional, such as reference" });
+  const workspaces = h("textarea", { rows: 3, spellcheck: "false", placeholder: "~/Code/orchard" }, (entry.workspaces ?? []).join("\n"));
+  const enabled = new Set(entry.enable ?? []);
+  const parts = h("div", { class: "parts" });
+  const draw = () => {
+    const chosen = found.presets.find((one) => one.name === preset.value);
+    path.placeholder = chosen?.path ?? "~/notes";
+    name.placeholder = chosen?.name ?? "notes";
+    fill(parts, part("Collects", null, preset), part("Name", "Lowercase letters, digits, and dashes.", name), part("Folder", chosen ? "Leave it empty for the usual place." : "A folder on this computer, in full or starting with ~/.", path),
+      !chosen && part("Files", "Patterns, separated by commas.", include), part("Leave out", "Patterns, separated by commas.", exclude), !chosen && part("What they're for", "A hint for the model.", kind),
+      chosen?.options.map((option) => h("label", { class: "cell check" }, h("input", { type: "checkbox", role: "switch", checked: enabled.has(option), onchange: (event) => enabled[event.target.checked ? "add" : "delete"](option) }), h("span", null, OPTIONS[option] ?? option))),
+      chosen?.workspaces && part("Projects", "Folders whose agent files it also reads. One on each line.", workspaces, true));
+  };
+  preset.addEventListener("change", draw);
+  draw();
+  const list = (input) => input.value.split(",").map((one) => one.trim()).filter(Boolean);
+  const [ending] = submitting(close, async () => {
+    const chosen = found.presets.find((one) => one.name === preset.value);
+    const wanted = {
+      name: name.value.trim() || chosen?.name, preset: chosen?.name, path: path.value.trim().replace(/(.)\/+$/, "$1"), enable: chosen ? [...enabled].filter((option) => chosen.options.includes(option)) : [],
+      workspaces: chosen?.workspaces ? split(workspaces.value) : [], include: chosen ? [] : list(include).length ? list(include) : ["**/*.md"], exclude: list(exclude), kind: chosen ? "" : kind.value.trim(),
+    };
+    if (!wanted.name) throw new Error("Give the folder a name.");
+    const folder = Object.fromEntries(Object.entries(wanted).filter(([, value]) => value?.length));
+    await save({ folders: item ? found.folders.with(index, folder) : [...found.folders, folder] }, `Saved ${folder.name}`);
+  });
+  return h("form", { class: "editor", onsubmit: (event) => event.preventDefault() }, h("h3", null, item ? `Change ${item.name}` : "Add a folder"), parts, ending);
+}
+
+async function vacuumTab() {
+  let [found, health] = await Promise.all([api.vacuum(), read()]);
+  let editing = null;
+  const list = h("div");
+  const times = h("div");
+  const command = h("div");
+  const running = () => health.parts.find((item) => item.part === "vacuum" && item.status === "running" && item.state.file);
+  let told = null;
+  const drawCommand = () => {
+    const now = running();
+    const missing = now?.state.folders.filter((folder) => folder.problem?.endsWith("isn't mounted yet")).map((folder) => folder.name) ?? [];
+    const settling = now && now.state.file !== found.version;
+    const key = JSON.stringify([Boolean(now), missing, settling, found.folders.length]);
+    if (key === told) return;
+    told = key;
+    fill(command, found.folders.length === 0 ? null : !now ? [h("p", null, "The vacuum isn't running from this list. Start it in a copy of knowr's repository:"), copyable(script("knowr-vacuum --watch"))]
+      : settling ? h("p", { role: "status" }, "The vacuum is restarting with these changes.")
+      : missing.length ? [h("p", null, `The vacuum can't see ${missing.join(" and ")} yet. Docker lets it read a new folder only when it starts, so run this in a copy of knowr's repository:`), copyable(script("knowr-vacuum --watch"))]
+      : h("p", { class: "good" }, icon("check"), "The vacuum is running with these settings."));
+  };
+  const save = async (values, message) => {
+    found = await api.saveVacuum({ ...values, version: found.version });
+    editing = null;
+    toast(message);
+    draw();
+    drawCommand();
+  };
+  const close = () => {
+    editing = null;
+    draw();
+  };
+  const watch = (key, label, text) => {
+    const box = h("div", { class: "setting" });
+    let value = found.watch[key] ?? found.defaults[key].replace(/^(\d+)s$/, (all, number) => (number % 60 ? all : `${number / 60}m`));
+    const button = h("button", { class: "primary", hidden: true, onclick: () => save({ watch: { ...found.watch, [key]: value } }, "Saved").catch((error) => toast(error.message, { bad: true })) }, "Save");
+    return fill(box, h("div", null, h("strong", null, label), h("p", null, text)), h("div", { class: "controls" }, duration(value, TIME_UNITS, (next) => { value = next; button.hidden = !next; }, label), button));
+  };
+  const draw = () => {
+    fill(list,
+      found.folders.map((item, index) => editing === index ? folderForm(found, item, index, close, save) : h("div", { class: "entry" },
+        h("div", null, h("strong", null, item.name), item.preset && h("span", { class: "pill" }, PRESETS[item.preset] ?? item.preset),
+          h("p", null, h("code", null, item.path ?? found.presets.find((one) => one.name === item.preset)?.path), item.include && `, ${item.include.join(", ")}`, item.exclude && `, except ${item.exclude.join(", ")}`,
+            item.enable && `, with ${item.enable.map((option) => (OPTIONS[option] ?? option).toLowerCase()).join(", ")}`, item.workspaces && `, and ${count(item.workspaces.length, "project")}`)),
+        h("div", { class: "controls" }, h("button", { "aria-label": `Edit ${item.name}`, onclick: () => { editing = index; draw(); } }, "Edit"),
+          asking("Remove", "danger", `Stop collecting ${item.name}?`, "Remove", () => save({ folders: found.folders.toSpliced(index, 1) }, `Removed ${item.name}`))))),
+      found.folders.length === 0 && editing !== "" && h("p", { class: "none" }, "No folders yet. Add the agents whose memory knowr should collect."),
+      editing === "" ? folderForm(found, null, null, close, save) : h("button", { class: "tinted", onclick: () => { editing = ""; draw(); } }, icon("plus"), "Add a folder"));
+    fill(times, found.folders.length > 0 && group("Timing",
+      watch("interval", "Check every", "How often it looks for new and changed files."),
+      watch("settle", "Wait until unchanged for", "So a file you're still editing isn't sent halfway."),
+      state.spaces.length > 1 && h("div", { class: "setting" }, h("div", null, h("label", { for: "vacuum-space" }, "Space"), h("p", null, "Where it sends what it collects.")),
+        h("select", { id: "vacuum-space", onchange: (event) => save({ space: event.target.value }, "Saved").catch((error) => toast(error.message, { bad: true })) }, state.spaces.map((space) => h("option", { value: space.name, selected: space.name === found.space }, space.name))))));
+  };
+  draw();
+  drawCommand();
+  return [[
+    h("section", { class: "box" }, h("h2", null, "Folders ", info("vacuum")), list, h("div", { class: "vacuum-now" }, command), docs("vacuum.md", "How the vacuum works, and what it can collect")),
+    times,
+  ], async () => {
+    health = await read();
+    drawCommand();
+  }];
+}
+
+// The page
+
+const zones = () => h("datalist", { id: "zones" }, Intl.supportedValuesOf("timeZone").map((zone) => h("option", { value: zone })));
+
+export async function configurationView(tab = "general") {
+  if (!(tab in TABS)) tab = "general";
+  if (drafted !== state.space) {
+    drafts = new Map();
+    drafted = state.space;
+  }
+  const own = tab in SETTINGS;
+  const reload = () => dispatchEvent(new HashChangeEvent("hashchange"));
+  const [found, health, [content, update]] = await Promise.all([
+    api.settings(state.space), tab === "general" ? read() : null, tab === "models" ? modelsTab() : tab === "vacuum" ? vacuumTab() : [[], null],
+  ]);
+  const [bar, changed] = saving(found, reload);
+  const page = h("div", { class: "column wide configuration" },
+    heading("Configuration", state.spaces.length > 1 ? `Settings for the ${state.space} space, and for knowr itself.` : null),
+    h("nav", { class: "tabs", "aria-label": "Settings" }, Object.entries(TABS).map(([name, title]) => h("a", { href: link("configuration", name), class: name === tab ? "here" : null, "aria-current": name === tab ? "page" : null }, title))),
+    own && SETTINGS[tab].map(([title, list]) => group(title, list.map((item) => row(found, item, changed)))),
+    tab === "general" && [server(health), zones()], tab === "processing" && docs("processing.md", "How processing works"), content, bar);
+  if (update) follow(page, update);
+  return page;
+}

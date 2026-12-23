@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 216 64" width="216" height="64" role="img" aria-label="knowr">
+  <rect width="64" height="64" rx="14" fill="#10202b"/>
+  <g transform="translate(2.9 0)" fill="none" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M18 12V52" stroke="#6cb2ff"/>
+    <path d="M26.5 20V28L42.5 12" stroke="#ffd25a"/>
+    <path d="M26.5 36L42.5 52" stroke="#6cb2ff"/>
+  </g>
+  <text x="84" y="48" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif" font-size="44" font-weight="700" letter-spacing="-1.2" fill="#1f2328">knowr</text>
+</svg>

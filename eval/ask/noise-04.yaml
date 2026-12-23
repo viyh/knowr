@@ -1,0 +1,5 @@
+id: noise-04
+category: noise
+fixture: library
+prompts: ['why is this flaky?']
+expect: {nothing: true}

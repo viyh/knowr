@@ -1,0 +1,8 @@
+# kfy9g7n: Restic backs up vault to Backblaze B2 every night at 02:00.
+id: words-03
+category: words
+fixture: library
+prompts: ['Does Restic still back up to Backblaze?']
+expect:
+  found: [kfy9g7n]
+  within: 1

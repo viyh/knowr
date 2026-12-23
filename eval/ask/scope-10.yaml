@@ -1,0 +1,9 @@
+# k55gk5z: beacon pins its dependencies in package-lock.json, and Renovate updates them weekly.
+id: scope-10
+category: scope
+fixture: library
+folder: /home/alice/src/beacon
+prompts: ['How often do the pinned dependencies get updates?']
+expect:
+  found: [k55gk5z]
+  within: 1

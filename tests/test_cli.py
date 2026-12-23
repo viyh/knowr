@@ -1,0 +1,159 @@
+import os
+import time
+
+import pytest
+
+from knowr import __version__, cli
+from knowr.client import Unreachable
+
+
+def test_version(capsys):
+    with pytest.raises(SystemExit) as exited:
+        cli.main(["--version"])
+    assert exited.value.code == 0
+    assert capsys.readouterr().out == f"knowr {__version__}\n"
+
+
+def test_no_command_prints_help(capsys):
+    assert cli.main([]) == 2
+    assert "usage: knowr" in capsys.readouterr().err
+
+
+def test_mcp_runs_the_adapter_with_its_arguments(monkeypatch):
+    calls = []
+
+    def fake_execvp(file, args):
+        calls.append((file, args))
+        raise SystemExit(0)
+
+    monkeypatch.setattr(cli.os, "execvp", fake_execvp)
+    with pytest.raises(SystemExit):
+        cli.main(["mcp", "--version"])
+    assert calls == [("knowr-mcp", ["knowr-mcp", "--version"])]
+
+
+def test_mcp_without_the_adapter(monkeypatch, capsys):
+    def missing(file, args):
+        raise FileNotFoundError(file)
+
+    monkeypatch.setattr(cli.os, "execvp", missing)
+    assert cli.main(["mcp"]) == 1
+    assert "knowr-mcp" in capsys.readouterr().err
+
+
+def test_cli_constants_match_the_core():
+    from knowr import instance, service, tokens
+
+    assert cli.DEFAULT_SPACE == instance.DEFAULT_SPACE
+    assert cli.SCOPES == tokens.SCOPES
+    assert cli.SCHEMAS == service.SCHEMAS
+
+
+def test_token_generate_needs_no_service(monkeypatch, tmp_path, capsys):
+    from knowr.tokens import TOKEN
+
+    monkeypatch.setenv("KNOWR_SOCKET", str(tmp_path / "missing.sock"))
+    assert cli.main(["token", "generate"]) == 0
+    assert TOKEN.fullmatch(capsys.readouterr().out.strip())
+
+
+def test_an_unreachable_service(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "missing.sock"
+    monkeypatch.setenv("KNOWR_SOCKET", str(path))
+    assert cli.main(["ask", "anything"]) == 1
+    assert capsys.readouterr().err == f"knowr: can't reach the knowr service at {path}; is it running?\n"
+
+
+def test_tell_reads_only_utf8_files(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("KNOWR_SOCKET", str(tmp_path / "missing.sock"))
+    binary = tmp_path / "source.md"
+    binary.write_bytes(b"caf\xe9\n")
+    assert cli.main(["tell", str(binary)]) == 1
+    assert capsys.readouterr().err == "knowr: the source isn't UTF-8 text\n"
+    assert cli.main(["tell", str(tmp_path / "none.md")]) == 1
+    assert capsys.readouterr().err == f"knowr: can't read {tmp_path / 'none.md'}: No such file or directory\n"
+
+
+def test_tell_wont_wait_on_a_terminal(monkeypatch, capsys):
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True, raising=False)
+    assert cli.main(["tell"]) == 1
+    assert capsys.readouterr().err == "knowr: give a file, or - to read standard input\n"
+
+
+def test_index_needs_rebuild(capsys):
+    with pytest.raises(SystemExit) as exited:
+        cli.main(["index"])
+    assert exited.value.code == 2
+    assert "--rebuild" in capsys.readouterr().err
+
+
+def test_the_review_screen_shows_why_where_from_and_changes_by_page(monkeypatch):
+    def entry(path, text, origin=None, redacted=False):
+        return {"path": path, "channel": "vacuum" if origin else "cli", "client": None, "trust": "imported", "note": None, "origin": origin,
+                "redacted": redacted, "previous": (origin or {}).get("previous"), "text": text}  # fmt: skip
+
+    long = "".join(f"line {number}\n" for number in range(1, 21))
+    origin = {"tool": "claude-code", "path": "~/.claude/CLAUDE.md", "previous": "raw/old.md"}
+    claims = [
+        {"change": "replaced", "section": "Steps", "text": "New.", "sources": [{"path": "raw/a.md", "from": 2, "to": 3}, {"path": "raw/b.md", "from": 1, "to": 1}],
+         "was": ["Old."], "reason": "Changed.", "valid_from": "2026-12-12", "valid_until": None},
+        {"change": "removed", "section": "Steps", "text": "Gone.", "sources": [], "was": [], "reason": "No longer.", "valid_from": None, "valid_until": None},
+    ]  # fmt: skip
+    shown = {
+        "change": "c1", "status": "waiting", "behind": 2, "message": "Two sources", "summary": "Two sources",
+        "sources": [entry("raw/a.md", long, origin, redacted=True), entry("raw/b.md", "one\n")],
+        "reasons": ["the config sends what the vacuum collects to review (tell.vacuum_action)", "the rules review pages/procedure/x.md (procedure)"],
+        "notes": ["Skipped raw/a.md#L3-3 as secret", "Skipped raw/a.md#L1-2 as not_durable: Heading.", "Skipped raw/b.md#L1-1 as not_durable: Blank.", "Left out add_claim pages/procedure/x.md"],
+        "pages": [{"page": "pages/procedure/x.md", "status": "changed", "kind": "procedure", "title": "X", "keywords": [], "notes": [], "claims": claims}],
+    }  # fmt: skip
+    monkeypatch.setenv("NO_COLOR", "1")
+    out = cli._render(shown, 2, 5, cli._Look())
+    assert "CHANGE 2 of 5 · c1 · waiting" in out and "    • the config sends what the vacuum collects to review (tell.vacuum_action)" in out and "Main has 2 newer commits" in out
+    assert "    Source 1: ~/.claude/CLAUDE.md (claude-code, vacuum)" in out and "secret lines hidden" in out and "newer version of raw/old.md" in out
+    assert "    1 changed page, 1 replaced, 1 removed.\n" in out and "    • Skipped source 1 line 3 as a secret\n" in out
+    assert "    • Skipped as not durable: lines 1:1-2, 2:1\n" in out and "    • Left out add_claim pages/procedure/x.md\n" in out
+    assert "Main has 1 newer commit;" in cli._render({**shown, "behind": 1}, 2, 5, cli._Look())
+    assert "  SOURCE 1 (claims cite these line numbers)" in out and "  15  line 15" in out and "line 16" not in out
+    assert "  … 5 more lines: type f to see them all" in out and "  SOURCE 2 (claims" in out and "  1  one" in out
+    assert "  pages/procedure/x.md  (changed)\n    Steps\n      ~ New. [1:2-3, 2:1] (from 2026-12-12)\n        was: Old.\n        why: Changed.\n      - Gone.\n" in out
+    assert cli._folded(shown) and "  20  line 20" in "\n".join(cli._sources(shown, cli._Look(), full=True))
+    monkeypatch.delenv("NO_COLOR")
+    out = cli._render(shown, 2, 5, cli._Look())
+    assert "\033[1m  CHANGE 2 of 5" in out and "\033[33m      ~ New." in out and "\033[31m      - Gone." in out
+
+
+def test_times_are_shown_in_the_local_time_zone(pacific):
+    assert cli._when("2026-12-16T05:09:00Z") == "2026-12-15 21:09"
+    assert cli._when("2026-12-15T21:09:30-08:00") == "2026-12-15 21:09"
+
+
+class Answers:
+    """A client whose service gives one answer to every GET."""
+
+    def __init__(self, answer):
+        self.answer = answer
+
+    def get(self, *path):
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+def test_a_watcher_takes_the_services_time_zone_unless_tz_is_set(monkeypatch):
+    monkeypatch.setenv("TZ", "")
+    try:
+        cli._service_timezone(Answers(Unreachable("knowr isn't running")))
+        assert os.environ["TZ"] == ""
+        cli._service_timezone(Answers({"timezone": "America/Los_Angeles"}))
+        assert os.environ["TZ"] == "America/Los_Angeles"
+        assert cli._when("2026-12-16T05:09:00Z") == "2026-12-15 21:09"
+        cli._service_timezone(Answers({"timezone": "Europe/Berlin"}))
+        assert os.environ["TZ"] == "America/Los_Angeles"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_a_citation_says_when_it_is_for_something_kept():
+    sources = [{"path": "raw/new.md", "from": 1, "to": 2, "kept": False}, {"path": "raw/old.md", "from": 3, "to": 3, "kept": True}]
+    assert cli._cite(sources, {"raw/new.md": 1}, False) == " [1-2, kept from raw/old.md#L3]"

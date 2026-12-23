@@ -1,0 +1,7 @@
+# kfy9g7n: Restic backs up vault to Backblaze B2 every night at 02:00.
+id: paraphrase-09
+category: paraphrase
+fixture: library
+prompts: ['Where do offsite copies of the NAS go?']
+expect:
+  found: [kfy9g7n]

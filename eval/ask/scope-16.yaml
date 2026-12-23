@@ -1,0 +1,9 @@
+# k6y0n58: the prompt names beacon, so it wins in a session about atlas.
+id: scope-16
+category: scope
+fixture: library
+folder: /home/alice/src/atlas
+prompts: ['Does beacon run its CI on Actions?']
+expect:
+  found: [k6y0n58]
+  within: 1

@@ -1,0 +1,7 @@
+# k7e6edx: Unbound on the router serves DNS for the LAN.
+id: paraphrase-07
+category: paraphrase
+fixture: library
+prompts: ['What does name lookup for local devices?']
+expect:
+  found: [k7e6edx]

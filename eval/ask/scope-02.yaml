@@ -1,0 +1,9 @@
+# kyw54ya: beacon deploys when a version tag is pushed; CI builds the image and ships it.
+id: scope-02
+category: scope
+fixture: library
+folder: /home/alice/src/beacon
+prompts: ['How does the deploy build the image?']
+expect:
+  found: [kyw54ya]
+  within: 1

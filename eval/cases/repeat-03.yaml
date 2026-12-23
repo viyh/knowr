@@ -1,0 +1,16 @@
+id: repeat-03
+category: repeat
+fixture: basic
+received: "2026-12-12"
+source: |
+  Reminder to self: releases only get cut from main, as vX.Y.Z tags.
+
+expect:
+  outcome: waiting
+  require:
+    - {op: add_source, claim: kr2g6hb}
+  forbid:
+    - {op: add_claim}
+    - {op: replace_claim}
+  skipped: []
+  coverage: true

@@ -1,0 +1,717 @@
+"""The host scripts, run with sh against a fake docker and a fake ~/.claude."""
+
+import json
+import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from knowr.cli import build_parser
+from knowr.vacuum import FOLDERS_ROOT
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+DECOYS = ["settings.json", ".credentials.json", "skills", "plugins", ".jsonl", "outside"]
+
+
+@pytest.fixture(autouse=True)
+def docker(tmp_path, monkeypatch):
+    """A fake docker on PATH that records each call's arguments, with knowr's socket on a named volume and its image named knowr."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "docker.log"
+    fake = bin_dir / "docker"
+    fake.write_text(
+        "#!/bin/sh\n"
+        f"printf '%s\\037' \"$@\" >> '{log}'\n"
+        f"printf '\\n' >> '{log}'\n"
+        'if [ "$1" = inspect ] && [ "$3" = "{{.Image}}" ]; then [ "${FAKE_IMAGE_STATUS:-0}" != 0 ] || printf "%s\\n" "${FAKE_IMAGE-knowr}"; exit "${FAKE_IMAGE_STATUS:-0}"; fi\n'
+        'if [ "$1" = inspect ]; then printf "%b\\n" "${FAKE_INSPECT-volume\\0037knowr-run\\0037/var/lib/docker/volumes/knowr-run/_data}"; exit "${FAKE_INSPECT_STATUS:-0}"; fi\n'
+        'for arg do [ "$arg" != --mounts ] || { [ -z "${FAKE_MOUNTS:-}" ] || { cat "$FAKE_MOUNTS"; exit "${FAKE_STATUS:-0}"; }; '
+        # Without FAKE_MOUNTS, knowr vacuum's --mounts runs the real command line, so presets come from the package.
+        'for word do [ "$word" != vacuum ] || { while [ "$1" != vacuum ]; do shift; done; '
+        f'exec "{sys.executable}" -c "import sys; from knowr.cli import main; sys.exit(main())" "$@"; }}; done; '
+        'exit "${FAKE_STATUS:-0}"; }; done\n'
+        '[ "$1" != exec ] || exit "${FAKE_EXEC_STATUS:-0}"\n'
+        'for arg do [ "$arg" != --check ] || exit "${FAKE_CHECK_STATUS:-0}"; done\n'
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    def calls():
+        if not log.exists():
+            return []
+        return [line.split("\x1f")[:-1] for line in log.read_text().splitlines()]
+
+    return calls
+
+
+@pytest.fixture
+def claude(tmp_path, monkeypatch):
+    """A fake ~/.claude in a fake home folder: memories to read, and decoys that must never be mounted."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    root = tmp_path / ".claude"
+    files = {
+        "CLAUDE.md": "# Preferences\n",
+        "rules/style.md": "Use sentence case.\n",
+        "projects/alpha/memory/MEMORY.md": "- [Hosts](hosts.md)\n",
+        "projects/alpha/memory/hosts.md": "The build box is an arm64 machine.\n",
+        "projects/alpha/session.jsonl": "{}\n",
+        "projects/beta/memory/notes.md": "Backups run nightly.\n",
+        "projects/gamma/session.jsonl": "{}\n",
+        "projects/we,ird/memory/x.md": "A path Docker can't mount.\n",
+        "settings.json": "{}\n",
+        ".credentials.json": '{"token": "not-a-real-token"}\n',
+        "skills/demo/SKILL.md": "a skill\n",
+        "plugins/demo.json": "{}\n",
+    }
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    outside = tmp_path / "outside"
+    (outside / "memory").mkdir(parents=True)
+    (outside / "memory" / "private.md").write_text("Not for knowr.\n")
+    (root / "projects" / "delta").mkdir()
+    (root / "projects" / "delta" / "memory").symlink_to(outside / "memory")
+    (root / "projects" / "linked").symlink_to(outside)
+    return root
+
+
+def run(script, *args, **kwargs):
+    return subprocess.run(["sh", str(SCRIPTS / script), *args], capture_output=True, text=True, **kwargs)
+
+
+def parse_command(text):
+    return shlex.split(text.replace("\\\n", " "))
+
+
+def mounts(args):
+    return [args[i + 1] for i, arg in enumerate(args) if arg == "--mount"]
+
+
+def test_knowr_runs_the_cli_in_the_container(docker, monkeypatch):
+    monkeypatch.setenv("KNOWR_REVIEWER", "Pat Example")
+    result = run("knowr", "ask", "ssh key exchange", stdin=subprocess.DEVNULL)
+    assert result.returncode == 0, result.stderr
+    assert docker() == [["exec", "-i", "--env", "KNOWR_REVIEWER=Pat Example", "knowr", "knowr", "ask", "ssh key exchange"]]
+
+
+def test_knowr_container_name_can_change_and_the_reviewer_comes_from_git(docker, monkeypatch, tmp_path):
+    monkeypatch.setenv("KNOWR_CONTAINER", "knowr-test")
+    monkeypatch.delenv("KNOWR_REVIEWER", raising=False)
+    config = tmp_path / "gitconfig"
+    config.write_text("[user]\n\tname = Judy Example\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    run("knowr", "--version", stdin=subprocess.DEVNULL, cwd=tmp_path)
+    config.write_text("")
+    run("knowr", "--version", stdin=subprocess.DEVNULL, cwd=tmp_path)
+    assert docker() == [
+        ["exec", "-i", "--env", "KNOWR_REVIEWER=Judy Example", "knowr-test", "knowr", "--version"],
+        ["exec", "-i", "--env", "KNOWR_REVIEWER=", "knowr-test", "knowr", "--version"],
+    ]
+
+
+def test_vacuum_mounts_only_the_allowlist_read_only(claude):
+    result = run("knowr-vacuum", "claude-code", "--path", str(claude), "--print")
+    assert result.returncode == 0, result.stderr
+    args = parse_command(result.stdout)
+    assert args[:3] == ["docker", "run", "--rm"]
+    assert "-v" not in args and "--volume" not in args
+    root = claude.resolve()
+    expected = {
+        f"{root}/CLAUDE.md": "/folders/claude-code/CLAUDE.md",
+        f"{root}/rules": "/folders/claude-code/rules",
+        f"{root}/projects/alpha/memory": "/folders/claude-code/projects/alpha/memory",
+        f"{root}/projects/beta/memory": "/folders/claude-code/projects/beta/memory",
+    }
+    found = {}
+    for spec in mounts(args):
+        fields = dict(field.partition("=")[::2] for field in spec.split(","))
+        assert "readonly" in spec.split(",")
+        found[fields.get("src", fields["type"])] = fields["dst"]
+    assert found == expected | {"knowr-run": "/run/knowr", "tmpfs": "/var/cache/knowr"}
+    assert mounts(args).count("type=tmpfs,dst=/data,readonly") == 1
+
+
+def test_vacuum_never_mentions_a_decoy(claude):
+    result = run("knowr-vacuum", "claude-code", "--path", str(claude), "--print")
+    for decoy in DECOYS:
+        assert decoy not in result.stdout
+
+
+def test_vacuum_reports_what_it_skips(claude):
+    result = run("knowr-vacuum", "claude-code", "--path", str(claude), "--print")
+    assert "projects/delta/memory (symbolic link)" in result.stderr
+    assert "projects/linked/memory (symbolic link)" in result.stderr
+    assert "we,ird" in result.stderr
+
+
+def test_vacuum_is_isolated(claude):
+    args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(claude), "--print").stdout)
+    assert args[args.index("--network") + 1] == "none"
+    assert args[args.index("--cap-drop") + 1] == "ALL"
+    assert "--volumes-from" not in args
+    assert "type=volume,src=knowr-run,dst=/run/knowr,readonly" in mounts(args)
+    assert "--read-only" in args
+    assert args[-4:] == ["knowr", "knowr", "vacuum", "claude-code"]
+
+
+def test_the_claude_code_hooks_file_runs_the_hook_and_never_blocks():
+    settings = json.loads((SCRIPTS / "claude-code-hooks.json").read_text())
+    assert set(settings) == {"hooks"} and set(settings["hooks"]) == {"SessionStart", "UserPromptSubmit"}
+    assert settings["hooks"]["SessionStart"][0]["matcher"] == "startup|clear|compact"
+    assert "matcher" not in settings["hooks"]["UserPromptSubmit"][0]
+    for groups in settings["hooks"].values():
+        (hook,) = groups[0]["hooks"]
+        assert hook == {"type": "command", "command": "docker exec -i knowr knowr hook claude-code 2>/dev/null || true", "timeout": 10}
+
+
+def test_the_claude_code_files_match_the_docs():
+    settings = json.loads((SCRIPTS / "claude-code-mcp.json").read_text())
+    assert settings == {"mcpServers": {"knowr": {"command": "docker", "args": ["exec", "-i", "knowr", "knowr", "mcp"]}}}
+    readme = (SCRIPTS.parent / "README.md").read_text()
+    assert "claude mcp add --scope user knowr -- docker exec -i knowr knowr mcp" in readme
+    hooks = (SCRIPTS.parent / "docs" / "hooks.md").read_text()
+    assert "--settings ~/knowr-repo/scripts/claude-code-hooks.json --mcp-config ~/knowr-repo/scripts/claude-code-mcp.json" in hooks
+
+
+def test_vacuum_takes_knowrs_time_zone(claude, monkeypatch):
+    args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(claude), "--print").stdout)
+    assert not any(arg.startswith("TZ=") for arg in args)
+    monkeypatch.setenv("FAKE_INSPECT", "volume\\0037knowr-run\\0037/var/lib/docker/volumes/knowr-run/_data\\0037TZ=Europe/Berlin")
+    args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(claude), "--print").stdout)
+    assert args[args.index("TZ=Europe/Berlin") - 1] == "-e"
+    assert args.index("TZ=Europe/Berlin") < args.index("knowr")
+
+
+@pytest.mark.parametrize("user", ["knowr", "1000:1000"])
+def test_vacuum_runs_as_knowrs_user(claude, monkeypatch, user):
+    monkeypatch.setenv("FAKE_INSPECT", f"volume\\0037knowr-run\\0037/var/lib/docker/volumes/knowr-run/_data\\0037\\0037{user}")
+    args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(claude), "--print").stdout)
+    assert args[args.index("--user") + 1] == user and args.index("--user") < args.index("knowr")
+
+
+def test_vacuum_mounts_only_what_exists(tmp_path):
+    root = tmp_path / "claude"
+    (root / "projects" / "alpha" / "memory").mkdir(parents=True)
+    args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(root), "--print").stdout)
+    assert [spec.split(",")[1] for spec in mounts(args) if spec.startswith("type=bind")] == [f"src={root.resolve()}/projects/alpha/memory"]
+
+
+def test_vacuum_with_nothing_to_read(tmp_path):
+    result = run("knowr-vacuum", "claude-code", "--path", str(tmp_path), "--print")
+    assert result.returncode == 1
+    assert "found nothing to read" in result.stderr
+
+
+def test_vacuum_watch_replaces_a_running_watcher(claude, docker):
+    result = run("knowr-vacuum", "claude-code", "--path", str(claude), "--watch")
+    assert result.returncode == 0, result.stderr
+    image, query, inspect, removal, started = docker()
+    assert image == ["inspect", "--format", "{{.Image}}", "knowr"]
+    assert query[-4:] == ["knowr", "vacuum", "claude-code", "--mounts"]
+    assert (inspect[0], inspect[-1]) == ("inspect", "knowr")
+    assert removal == ["rm", "-f", "knowr-vacuum"]
+    assert started[:6] == ["run", "-d", "--name", "knowr-vacuum", "--restart", "unless-stopped"]
+    assert "--rm" not in started
+    assert started[-1] == "--watch"
+    assert "docker run -d --name knowr-vacuum" in result.stderr
+
+
+def test_vacuum_dry_run(claude, docker):
+    assert run("knowr-vacuum", "claude-code", "--path", str(claude), "--dry-run").returncode == 0
+    started = docker()[-1]
+    assert started[-2:] == ["claude-code", "--dry-run"]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["claude-code", "claude-code"], ["claude-code", "--path"], ["--folders"], ["claude-code", "--interval"], ["Other"], ["other_one"]],
+)
+def test_vacuum_usage_errors(args):
+    result = run("knowr-vacuum", *args)
+    assert result.returncode == 2
+    assert "Usage: knowr-vacuum" in result.stderr
+
+
+def test_vacuum_reads_its_folders_from_knowr(claude, docker, monkeypatch, tmp_path):
+    listing = tmp_path / "listed"
+    listing.write_text(f"mounted\tclaude=abc123\nfolder\tclaude\t-\t{claude}/rules\t-\t\n")
+    monkeypatch.setenv("FAKE_MOUNTS", str(listing))
+    result = run("knowr-vacuum", "--watch")
+    assert result.returncode == 0, result.stderr
+    calls = docker()
+    assert calls[1] == ["exec", "knowr", "knowr", "vacuum", "--mounts"]
+    assert calls[-1][-5:] == ["knowr", "vacuum", "--mounted", "claude=abc123", "--watch"]
+    assert bind_mounts(calls[-1]) == {f"{claude}/rules": "/folders/claude"}
+    assert run("knowr-vacuum", "--remote", "https://knowr.example", "--token-file", "x").returncode == 1
+
+
+def test_vacuum_refuses_a_preset_the_image_doesnt_have(claude):
+    result = run("knowr-vacuum", "other", "--print")
+    assert result.returncode == 1
+    assert "can't use the preset other" in result.stderr
+
+
+def test_vacuum_rejects_dry_run_with_watch(claude):
+    result = run("knowr-vacuum", "claude-code", "--path", str(claude), "--dry-run", "--watch")
+    assert result.returncode == 1
+    assert "can't be combined" in result.stderr
+
+
+def test_vacuum_names_a_folder_outside_home_by_its_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    root = tmp_path / "elsewhere"
+    (root / "rules").mkdir(parents=True)
+    args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(root), "--print").stdout)
+    assert args[-6:] == ["knowr", "knowr", "vacuum", "claude-code", "--host-path", str(root.resolve())]
+    monkeypatch.setenv("HOME", str(tmp_path))
+    args = parse_command(run("knowr-vacuum", "claude-code", "--path", str(root), "--print").stdout)
+    assert args[-2:] == ["--host-path", "~/elsewhere"]
+
+
+@pytest.fixture
+def codex(tmp_path, monkeypatch):
+    """A fake Codex home named by CODEX_HOME: memories to read, and decoys that must never be mounted."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    root = tmp_path / "codex-home"
+    monkeypatch.setenv("CODEX_HOME", str(root))
+    for name in (
+        "AGENTS.md",
+        "memories_v2/MEMORY.md",
+        "memories_v2/extensions/ad_hoc/instructions.md",
+        "memories_v2/extensions/ad_hoc/database.md",
+        "memories_v2/rollout_summaries/2026-01-02T03-04-05-abcd-deploys.md",
+        "memories_v2/memory_summary.md",
+        "memories_v2/.git/config",
+        "auth.json",
+        "config.toml",
+        "state_5.sqlite",
+        "sessions/2026/01/02/rollout.jsonl",
+    ):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(f"{name}\n")
+    return root
+
+
+def bind_mounts(args):
+    found = {}
+    for spec in mounts(args):
+        fields = dict(field.partition("=")[::2] for field in spec.split(","))
+        assert "readonly" in spec.split(",")
+        if fields["type"] == "bind":
+            found[fields["src"]] = fields["dst"]
+    return found
+
+
+def test_vacuum_codex_mounts_only_the_allowlist_from_codex_home(codex, docker):
+    result = run("knowr-vacuum", "codex", "--print")
+    assert result.returncode == 0, result.stderr
+    args = parse_command(result.stdout)
+    root = codex.resolve()
+    assert bind_mounts(args) == {
+        f"{root}/AGENTS.md": "/folders/codex/AGENTS.md",
+        f"{root}/memories_v2/MEMORY.md": "/folders/codex/memories_v2/MEMORY.md",
+        f"{root}/memories_v2/extensions/ad_hoc": "/folders/codex/memories_v2/extensions/ad_hoc",
+    }
+    assert args[-6:] == ["knowr", "knowr", "vacuum", "codex", "--host-path", "~/codex-home"]
+    assert ["knowr", "vacuum", "codex", "--mounts"] in [call[-4:] for call in docker()]
+
+
+def test_vacuum_codex_path_wins_over_codex_home(codex, tmp_path):
+    other = tmp_path / "other"
+    (other / "AGENTS.md").parent.mkdir()
+    (other / "AGENTS.md").write_text("# Instructions\n")
+    args = parse_command(run("knowr-vacuum", "codex", "--path", str(other), "--print").stdout)
+    assert bind_mounts(args) == {f"{other.resolve()}/AGENTS.md": "/folders/codex/AGENTS.md"}
+
+
+def test_vacuum_codex_session_summaries_need_the_option(codex, docker, tmp_path):
+    listing_file = tmp_path / "vacuum.yaml"
+    listing_file.write_text("version: 0\nfolders:\n  - name: codex\n    preset: codex\n    path: ~/codex-home\n    enable: [rollout_summaries]\n")
+    result = run("knowr-vacuum", "--folders", str(listing_file), "--print")
+    assert result.returncode == 0, result.stderr
+    root = codex.resolve()
+    assert bind_mounts(parse_command(result.stdout)) == {
+        f"{root}/AGENTS.md": "/folders/codex/AGENTS.md",
+        f"{root}/memories_v2/MEMORY.md": "/folders/codex/memories_v2/MEMORY.md",
+        f"{root}/memories_v2/extensions/ad_hoc": "/folders/codex/memories_v2/extensions/ad_hoc",
+        f"{root}/memories_v2/rollout_summaries": "/folders/codex/memories_v2/rollout_summaries",
+        f"{tmp_path.resolve()}/vacuum.yaml": "/etc/knowr/vacuum.yaml",
+    }
+
+
+@pytest.fixture
+def gemini(tmp_path, monkeypatch):
+    """A fake ~/.gemini and a workspace in a fake home folder, with decoys that must never be mounted."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for name in (
+        ".gemini/GEMINI.md",
+        ".gemini/config/rules/style.md",
+        ".gemini/oauth_creds.json",
+        ".gemini/settings.json",
+        ".gemini/antigravity-cli/history.jsonl",
+        ".gemini/extensions/demo/GEMINI.md",
+        "Code/orchard/AGENTS.md",
+        "Code/orchard/.agents/rules/imports.md",
+        "Code/orchard/.agents/workflows/deploy.md",
+        "Code/orchard/README.md",
+        "Code/orchard/.git/config",
+    ):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(f"{name}\n")
+    return tmp_path
+
+
+def test_vacuum_agy_mounts_only_the_global_files(gemini):
+    result = run("knowr-vacuum", "agy", "--print")
+    assert result.returncode == 0, result.stderr
+    home = gemini.resolve()
+    assert bind_mounts(parse_command(result.stdout)) == {
+        f"{home}/.gemini/GEMINI.md": "/folders/agy/GEMINI.md",
+        f"{home}/.gemini/config/rules": "/folders/agy/config/rules",
+    }
+
+
+def test_vacuum_agy_mounts_the_workspaces_a_folder_lists(gemini):
+    listing_file = gemini / "vacuum.yaml"
+    listing_file.write_text("version: 0\nfolders:\n  - name: agy\n    preset: agy\n    workspaces: [~/Code/orchard]\n")
+    result = run("knowr-vacuum", "--folders", str(listing_file), "--print")
+    assert result.returncode == 0, result.stderr
+    home = gemini.resolve()
+    assert bind_mounts(parse_command(result.stdout)) == {
+        f"{home}/.gemini/GEMINI.md": "/folders/agy/GEMINI.md",
+        f"{home}/.gemini/config/rules": "/folders/agy/config/rules",
+        f"{home}/Code/orchard/AGENTS.md": "/folders/agy/workspaces/0/AGENTS.md",
+        f"{home}/Code/orchard/.agents/rules": "/folders/agy/workspaces/0/.agents/rules",
+        f"{home}/vacuum.yaml": "/etc/knowr/vacuum.yaml",
+    }
+
+
+def test_vacuum_agy_stops_on_a_missing_workspace(gemini):
+    listing_file = gemini / "vacuum.yaml"
+    listing_file.write_text("version: 0\nfolders:\n  - name: agy\n    preset: agy\n    workspaces: [~/Code/orchard, ~/Code/gone]\n")
+    result = run("knowr-vacuum", "--folders", str(listing_file), "--print")
+    assert result.returncode == 1
+    assert "folder agy: workspace ~/Code/gone isn't a folder" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "base, place",
+    [(".", "workspaces/0"), ("~/Code/orchard", "."), ("~/Code/orchard", "workspaces/x"), ("~/Code/orchard", "workspaces/"), ("Code/orchard", "workspaces/0"), ("~/Code/orchard", "other/0")],
+)
+def test_vacuum_refuses_a_mount_line_it_doesnt_know(gemini, monkeypatch, base, place):
+    listing = gemini / "listing"
+    listing.write_text(f"folder\tagy\tagy\t~/.gemini\t-\t\nmount\tagy\t{base}\t{place}\tfile\tAGENTS.md\n")
+    monkeypatch.setenv("FAKE_MOUNTS", str(listing))
+    listing_file = gemini / "vacuum.yaml"
+    listing_file.write_text("version: 0\n")
+    result = run("knowr-vacuum", "--folders", str(listing_file), "--print")
+    assert result.returncode == 1
+    assert "the image listed a mount knowr-vacuum doesn't know" in result.stderr
+
+
+def test_vacuum_skips_a_linked_claude_md(claude, tmp_path):
+    (claude / "CLAUDE.md").unlink()
+    (claude / "CLAUDE.md").symlink_to(tmp_path / "outside" / "memory" / "private.md")
+    result = run("knowr-vacuum", "claude-code", "--print")
+    assert result.returncode == 0, result.stderr
+    assert "CLAUDE.md (symbolic link)" in result.stderr
+    assert not any("CLAUDE.md" in spec for spec in mounts(parse_command(result.stdout)))
+
+
+def test_vacuum_passes_its_options_on(claude, docker):
+    result = run("knowr-vacuum", "claude-code", "--space", "work", "--watch", "--interval", "30s", "--settle", "2m")
+    assert result.returncode == 0, result.stderr
+    started = docker()[-1]
+    assert started[started.index("knowr") :] == ["knowr", "knowr", "vacuum", "claude-code", "--space", "work", "--watch", "--interval", "30s", "--settle", "2m"]
+
+
+CLAUDE_LISTING = "mount\tclaude\t.\t.\tfile\tCLAUDE.md\nmount\tclaude\t.\t.\tfolder\trules\nmount\tclaude\t.\t.\tfolder\tprojects/*/memory\n"
+
+
+def vacuum_setup(tmp_path, claude, text=f"folder\tclaude\tclaude-code\t~/.claude\t-\n{CLAUDE_LISTING}folder\tnotes\t-\t~/notes\t-\n"):
+    (tmp_path / "notes").mkdir()
+    listing = tmp_path / "listing"
+    listing.write_text(text)
+    listing_file = tmp_path / "vacuum.yaml"
+    listing_file.write_text("version: 0\n")
+    return listing_file, listing
+
+
+def test_vacuum_mounts_what_a_vacuum_file_lists(claude, docker, tmp_path, monkeypatch):
+    listing_file, listing = vacuum_setup(tmp_path, claude)
+    monkeypatch.setenv("FAKE_MOUNTS", str(listing))
+    result = run("knowr-vacuum", "--folders", str(listing_file), "--dry-run")
+    assert result.returncode == 0, result.stderr
+    _, query, _, started = docker()
+    assert query == ["run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "knowr", "knowr", "vacuum", "--folders", "-", "--mounts"]
+    home = tmp_path.resolve()
+    found = {}
+    for spec in mounts(started):
+        fields = dict(field.partition("=")[::2] for field in spec.split(","))
+        assert "readonly" in spec.split(",")
+        if fields["type"] == "bind":
+            found[fields["src"]] = fields["dst"]
+    assert found == {
+        f"{home}/.claude/CLAUDE.md": "/folders/claude/CLAUDE.md",
+        f"{home}/.claude/rules": "/folders/claude/rules",
+        f"{home}/.claude/projects/alpha/memory": "/folders/claude/projects/alpha/memory",
+        f"{home}/.claude/projects/beta/memory": "/folders/claude/projects/beta/memory",
+        f"{home}/notes": "/folders/notes",
+        f"{home}/vacuum.yaml": "/etc/knowr/vacuum.yaml",
+    }
+    assert started[started.index("knowr") :] == ["knowr", "knowr", "vacuum", "--folders", "/etc/knowr/vacuum.yaml", "--dry-run"]
+    assert started[started.index("--network") + 1] == "none"
+
+
+def test_vacuum_never_mounts_an_excluded_folder(claude, docker, tmp_path, monkeypatch):
+    excluded = "\x1f".join(["projects/beta", "rules", "projects/alph"])
+    listing_file, listing = vacuum_setup(tmp_path, claude, f"folder\tclaude\tclaude-code\t~/.claude\t-\t{excluded}\n{CLAUDE_LISTING}folder\tnotes\t-\t~/notes\t-\t\n")
+    monkeypatch.setenv("FAKE_MOUNTS", str(listing))
+    result = run("knowr-vacuum", "--folders", str(listing_file), "--dry-run")
+    assert result.returncode == 0, result.stderr
+    home = tmp_path.resolve()
+    folders_mounted = sorted(
+        dict(field.partition("=")[::2] for field in spec.split(","))["src"] for spec in mounts(docker()[-1]) if spec.startswith("type=bind")
+    )
+    assert folders_mounted == [f"{home}/.claude/CLAUDE.md", f"{home}/.claude/projects/alpha/memory", f"{home}/notes", f"{home}/vacuum.yaml"]
+
+
+@pytest.mark.parametrize(
+    "listing, status, error",
+    [
+        ("folder\tnotes\t-\t~/missing\t-\n", 0, "folder notes: "),
+        ("", 1, "can't use "),
+    ],
+)
+def test_vacuum_refuses_a_vacuum_file_it_cant_use(claude, docker, tmp_path, monkeypatch, listing, status, error):
+    listing_file, listed = vacuum_setup(tmp_path, claude, listing)
+    monkeypatch.setenv("FAKE_MOUNTS", str(listed))
+    monkeypatch.setenv("FAKE_STATUS", str(status))
+    result = run("knowr-vacuum", "--folders", str(listing_file))
+    assert result.returncode == 1
+    assert error in result.stderr
+    assert [call[0] for call in docker()] == ["inspect", "run"]
+
+
+def test_vacuum_pushes_to_a_remote_service_with_a_token_file(claude, tmp_path):
+    token = tmp_path / "token"
+    token.write_text("not read by the script\n")
+    args = parse_command(run("knowr-vacuum", "claude-code", "--remote", "https://knowr.example", "--token-file", str(token), "--print").stdout)
+    assert "--network" not in args and "--volumes-from" not in args
+    assert not any("/run/knowr" in spec for spec in mounts(args))
+    assert {"type=tmpfs,dst=/data,readonly", "type=tmpfs,dst=/var/cache/knowr,readonly"} <= set(mounts(args))
+    assert args[args.index("-e") : args.index("-e") + 4] == ["-e", "KNOWR_URL=https://knowr.example", "-e", "KNOWR_TOKEN_FILE=/run/secrets/knowr-token"]
+    assert f"type=bind,src={token.resolve()},dst=/run/secrets/knowr-token,readonly" in mounts(args)
+    assert "not read by the script" not in " ".join(args)
+
+
+@pytest.mark.parametrize(
+    "args, error",
+    [
+        (["claude-code", "--folders", "vacuum.yaml"], "give a preset or --folders, not both"),
+        (["--folders", "vacuum.yaml", "--path", "."], "--path goes with a preset"),
+        (["claude-code", "--interval", "30s"], "--interval and --settle go with --watch"),
+        (["claude-code", "--watch", "--interval", "soon"], "--interval needs a time such as 60s"),
+        (["claude-code", "--watch", "--interval", "0s"], "--interval must be more than 0"),
+        (["claude-code", "--remote", "https://knowr.example"], "--remote needs --token-file"),
+        (["claude-code", "--token-file", "token"], "--token-file goes with --remote"),
+        (["claude-code", "--remote", "http://knowr.example", "--token-file", "token"], "--remote needs an https:// URL"),
+        (["--folders", "missing.yaml"], "missing.yaml isn't a file"),
+    ],
+)
+def test_vacuum_option_mistakes(claude, args, error):
+    result = run("knowr-vacuum", *args)
+    assert result.returncode == 1
+    assert error in result.stderr
+
+
+def test_vacuum_mounts_a_bind_mounted_socket_folder_read_only(claude, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_INSPECT", f"bind\\0037\\0037{tmp_path}/run")
+    args = parse_command(run("knowr-vacuum", "claude-code", "--print").stdout)
+    assert f"type=bind,src={tmp_path}/run,dst=/run/knowr,readonly" in mounts(args)
+
+
+@pytest.mark.parametrize(
+    "inspect, status, error",
+    [
+        ("", "0", "the container knowr has no volume at /run/knowr"),
+        ("", "1", "can't find the container knowr; is knowr running?"),
+    ],
+)
+def test_vacuum_needs_the_socket_folder(claude, monkeypatch, inspect, status, error):
+    monkeypatch.setenv("FAKE_INSPECT", inspect)
+    monkeypatch.setenv("FAKE_INSPECT_STATUS", status)
+    result = run("knowr-vacuum", "claude-code")
+    assert result.returncode == 1
+    assert error in result.stderr
+
+
+def test_vacuum_covers_every_volume_the_image_declares(claude):
+    dockerfile = (SCRIPTS.parent / "Dockerfile").read_text()
+    (line,) = [line for line in dockerfile.splitlines() if line.startswith("VOLUME ")]
+    declared = set(json.loads(line.removeprefix("VOLUME ")))
+    args = parse_command(run("knowr-vacuum", "claude-code", "--print").stdout)
+    covered = {dict(field.partition("=")[::2] for field in spec.split(","))["dst"] for spec in mounts(args) if not spec.startswith("type=bind")}
+    assert covered == declared
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    """knowr's data folder with models.yaml and a key file, bound at /data in the fake knowr container."""
+    data = tmp_path / "store"
+    data.mkdir()
+    (data / "models.yaml").write_text("version: 0\n")
+    (data / "runner.key").write_text("not-a-real-key\n")
+    needed = tmp_path / "needed.txt"
+    needed.write_text("models.yaml\nrunner.key\n")
+    monkeypatch.setenv("FAKE_MOUNTS", str(needed))
+    socket = "volume\\0037knowr-run\\0037/var/lib/docker/volumes/knowr-run/_data"
+    monkeypatch.setenv("FAKE_INSPECT", f"{socket}\\0037TZ=America/Los_Angeles\\0037bind\\0037{data}")
+    return data
+
+
+def test_process_watcher_and_its_checks_run_as_knowrs_user(store, docker, monkeypatch):
+    monkeypatch.setenv("FAKE_INSPECT", os.environ["FAKE_INSPECT"] + "\\00371000:1000")
+    assert run("knowr-process", "qwen").returncode == 0
+    runs = [call for call in docker() if call[0] == "run"]
+    assert len(runs) == 3 and all(call[call.index("--user") + 1] == "1000:1000" for call in runs)
+
+
+def test_process_watcher_is_isolated_and_sees_only_what_it_needs(store, docker):
+    result = run("knowr-process", "--print")
+    assert result.returncode == 0, result.stderr
+    args = parse_command(result.stdout)
+    assert args[:7] == ["docker", "run", "-d", "--name", "knowr-process", "--restart", "unless-stopped"]
+    for option in (["--read-only"], ["--cap-drop", "ALL"], ["--security-opt", "no-new-privileges"], ["-e", "TZ=America/Los_Angeles"]):
+        assert any(args[i : i + len(option)] == option for i in range(len(args))), option
+    assert "--add-host=host.docker.internal:host-gateway" in args and "--network" not in args
+    assert mounts(args) == [
+        "type=volume,src=knowr-run,dst=/run/knowr,readonly",
+        "type=tmpfs,dst=/data,tmpfs-mode=0755",
+        f"type=bind,src={store}/models.yaml,dst=/data/models.yaml,readonly",
+        f"type=bind,src={store}/runner.key,dst=/data/runner.key,readonly",
+        f"type=bind,src={store}/failed-processes,dst=/data/failed-processes",
+        "type=tmpfs,dst=/var/cache/knowr,readonly",
+    ]
+    assert args[-6:] == ["knowr", "knowr", "process", "--watch", "--keep-failed", "/data/failed-processes"]
+    assert not (store / "failed-processes").exists()
+    listing = docker()[2]
+    assert listing[:2] == ["run", "--rm"] and "--network" in listing and listing[listing.index("--network") + 1] == "none"
+    assert f"type=bind,src={store}/models.yaml,dst=/data/models.yaml,readonly" in listing and listing[-2:] == ["process", "--mounts"]
+    assert "not-a-real-key" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("env", "image"),
+    [
+        ({"FAKE_IMAGE": "sha256:0123abcd"}, "sha256:0123abcd"),
+        ({"FAKE_IMAGE": "sha256:0123abcd", "KNOWR_IMAGE": "knowr:dev"}, "knowr:dev"),
+        ({"FAKE_IMAGE_STATUS": "1"}, "viyh/knowr"),
+    ],
+)
+def test_watchers_run_the_image_the_knowr_container_runs(claude, store, monkeypatch, env, image):
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    result = run("knowr-process", "--print")
+    assert result.returncode == 0, result.stderr
+    assert parse_command(result.stdout)[-6] == image
+    monkeypatch.delenv("FAKE_INSPECT")
+    monkeypatch.delenv("FAKE_MOUNTS", raising=False)
+    result = run("knowr-vacuum", "claude-code", "--path", str(claude), "--print")
+    assert parse_command(result.stdout)[-4:] == [image, "knowr", "vacuum", "claude-code"], result.stderr
+
+
+def test_process_watcher_replaces_a_running_one_and_passes_its_options_on(store, docker):
+    result = run("knowr-process", "claude", "--space", "work", "--interval", "2m")
+    assert result.returncode == 0, result.stderr
+    *_, chosen, check, removal, started = docker()
+    assert chosen == ["exec", "knowr", "knowr", "model", "use", "claude"] and check[-1] == "--check"
+    assert removal == ["rm", "-f", "knowr-process"]
+    assert started[-8:] == ["process", "--watch", "--keep-failed", "/data/failed-processes", "--space", "work", "--interval", "2m"] and started[:2] == ["run", "-d"]
+    assert (store / "failed-processes").stat().st_mode & 0o777 == 0o700
+    assert "docker run -d --name knowr-process" in result.stderr
+
+
+def test_process_watcher_refuses_what_it_shouldnt_mount(store, tmp_path, monkeypatch):
+    needed = tmp_path / "needed.txt"
+    for listed, error in (
+        ("models.yaml\n../secrets\n", "the image named a file outside the data folder: ../secrets"),
+        ("models.yaml\n/etc/passwd\n", "the image named a file outside the data folder: /etc/passwd"),
+    ):
+        needed.write_text(listed)
+        result = run("knowr-process", "qwen", "--print")
+        assert result.returncode == 1 and error in result.stderr, (listed, result.stderr)
+    (store / "linked.key").symlink_to(store / "runner.key")
+    needed.write_text("models.yaml\nlinked.key\n")
+    assert "linked.key isn't a file" in run("knowr-process", "qwen", "--print").stderr
+    needed.write_text("models.yaml\n")
+    (store / "failed-processes").symlink_to(store)
+    assert "failed-processes is a link" in run("knowr-process", "qwen", "--print").stderr
+    monkeypatch.setenv("FAKE_STATUS", "1")
+    assert run("knowr-process", "qwen", "--print").returncode == 1
+
+
+def test_process_watcher_checks_the_model_and_starts_anyway(store, docker, monkeypatch):
+    result = run("knowr-process", "sonnet")
+    assert result.returncode == 0 and "starting the watcher anyway" not in result.stderr
+    check = next(call for call in docker() if call[-1] == "--check")
+    assert check[:2] == ["run", "--rm"] and "--network" not in check and f"type=bind,src={store}/runner.key,dst=/data/runner.key,readonly" in check
+    monkeypatch.setenv("FAKE_CHECK_STATUS", "1")
+    result = run("knowr-process", "sonnet")
+    assert result.returncode == 0 and "knowr-process: starting the watcher anyway; it keeps trying" in result.stderr
+    assert docker()[-1][:2] == ["run", "-d"]
+
+
+def test_process_watcher_uses_the_model_chosen_before(store, docker, monkeypatch):
+    assert run("knowr-process").returncode == 0
+    assert ["exec", "knowr", "knowr", "model", "use"] in docker()
+    monkeypatch.setenv("FAKE_EXEC_STATUS", "1")
+    started = len(docker())
+    assert run("knowr-process").returncode == 1
+    assert not any(call[0] == "rm" or call[:2] == ["run", "-d"] for call in docker()[started:])
+
+
+def test_printing_the_process_command_chooses_nothing(store, docker):
+    result = run("knowr-process", "sonnet", "--print")
+    assert result.stdout.startswith("docker exec knowr knowr model use sonnet\ndocker run -d ")
+    assert not any(call[0] == "exec" for call in docker())
+
+
+def test_process_watcher_starts_without_a_missing_key_and_says_so(store):
+    (store / "runner.key").unlink()
+    result = run("knowr-process", "--print")
+    assert result.returncode == 0 and "runner.key" not in result.stdout
+    assert f"there is no runner.key in {store}, so models that need it cannot process" in result.stderr
+
+
+def test_process_watcher_needs_knowrs_data_in_a_host_folder(store, monkeypatch):
+    socket = "volume\\0037knowr-run\\0037/var/lib/docker/volumes/knowr-run/_data"
+    monkeypatch.setenv("FAKE_INSPECT", f"{socket}\\0037\\0037volume\\0037/var/lib/docker/volumes/knowr-data/_data")
+    assert "needs knowr's data folder on this computer, for models.yaml: start knowr with -v ~/knowr:/data" in run("knowr-process", "qwen", "--print").stderr
+    monkeypatch.setenv("FAKE_INSPECT", f"{socket}\\0037\\0037bind\\0037{store / 'nowhere'}")
+    assert "there's no models.yaml in" in run("knowr-process", "qwen", "--print").stderr
+
+
+@pytest.mark.parametrize("args", [["qwen", "claude"], ["qwen", "--bogus"], ["qwen", "--space"]])
+def test_process_watcher_usage_errors(store, args):
+    result = run("knowr-process", *args)
+    assert result.returncode == 2 and "Usage: knowr-process" in result.stderr
+
+
+@pytest.mark.parametrize("interval, error", [("soon", "--interval needs a time"), ("0s", "--interval must be more than 0")])
+def test_process_watcher_checks_the_interval(store, interval, error):
+    result = run("knowr-process", "qwen", "--interval", interval, "--print")
+    assert result.returncode == 1 and error in result.stderr
+
+
+def test_the_vacuum_reads_where_the_script_mounts():
+    root = build_parser().parse_args(["vacuum", "claude-code"]).root
+    assert root == str(FOLDERS_ROOT)
+    assert f"dst={root}/$name," in (SCRIPTS / "knowr-vacuum").read_text()

@@ -1,0 +1,18 @@
+# Claude Code: user instructions, user rules, and each project's auto-memory.
+version: 0
+tool: claude-code
+path: ~/.claude
+mount:
+  - file: CLAUDE.md
+  - folder: rules
+  - folder: projects/*/memory
+read:
+  - glob: CLAUDE.md
+    label: user-instructions
+  - glob: rules/**/*.md
+    label: user-rules
+  - glob: projects/{project}/memory/**/*.md
+    label: auto-memory
+    parse: claude-memory
+never:
+  - projects/*/memory/MEMORY.md

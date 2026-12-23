@@ -1,0 +1,136 @@
+// The first page: what needs a decision, what knowr is doing now, and what changed last.
+
+import * as api from "./api.js";
+import { link, refresh, state } from "./app.js";
+import { connecting, copyable, docs } from "./connect.js";
+import { count, fill, h, icon, script } from "./dom.js";
+import { openAdd } from "./drawer.js";
+import { follow, read, replaced, since, standing } from "./health.js";
+import { info } from "./help.js";
+import { applies, arrived, event, heading, title } from "./views.js";
+
+const FEW = 5;
+let all = false;
+
+/** One thing to open: a sign, what it is, and a note. */
+const task = (href, sign, look, title, note) => h("li", null, h("a", { class: "task", href },
+  h("span", { class: `sign ${look}` }, icon(sign)), h("div", null, h("strong", null, title), h("p", { class: "faint" }, note)), icon("chevron")));
+
+const running = (health, kind) => health.parts.filter((part) => part.part === kind && part.status === "running");
+const waiting = () => state.open.filter((item) => item.status === "waiting");
+
+/** This space's changes that a model gave up on and won't try again by itself. */
+function failed(health) {
+  const given = new Set(running(health, "process").flatMap((part) => (part.state.failures ?? [])
+    .filter((item) => item.space === state.space && !part.again.some(([space, change]) => space === item.space && change === item.change)).map((item) => item.change)));
+  return state.open.filter((item) => item.status !== "waiting" && given.has(item.change));
+}
+
+function needs(health) {
+  const [decide, stuck, disputes] = [waiting(), failed(health), state.overview.disputes];
+  const broken = health.problems.length - running(health, "process").filter((part) => part.state.given_up).length;
+  const more = (items, href, words) => items.length > FEW && h("li", null, h("a", { href }, words));
+  const tasks = [
+    broken > 0 && task(link("health"), "alert", "bad", `${count(broken, "problem")} with knowr itself`, "Health says what's wrong."),
+    decide.slice(0, FEW).map((item) => task(link("review", item.change), "review", "wait", title(item), applies(item))),
+    more(decide, link("review"), `See all ${decide.length} in Review`),
+    disputes > 0 && task(link("disputes"), "dispute", "", count(disputes, "open dispute"), "Claims that contradict each other. Choose one, or knowr settles it automatically."),
+    stuck.slice(0, FEW).map((item) => task(link("change", item.change), "redo", "wait", title(item), "The model couldn't finish this. Try again, keep it without claims, or reject it.")),
+    stuck.length > FEW && h("li", { class: "faint" }, `And ${count(stuck.length - FEW, "more change")} it couldn't finish.`),
+  ].flat().filter(Boolean);
+  return tasks.length ? h("ul", { class: "tasks" }, tasks) : h("p", { class: "none with-info" }, icon("check"), "You're all caught up. Nothing needs a decision from you.");
+}
+
+const line = (name, text, sign) => h("div", { class: "doing" }, h("strong", null, h("a", { href: link("health") }, name)), h("p", null, text), sign);
+
+function processing(health) {
+  const parts = health.parts.filter((part) => part.part === "process");
+  if (!parts.length) return line("Processing", "No model is running. New sources are searchable right away, and agents can turn them into claims.");
+  return parts.map((part) => {
+    const { name, working } = part.state;
+    const text = part.status !== "running" ? ["Last reported ", since(part.seen, " ago"), "."]
+      : working ? [`${name}, for `, since(working.since), ": ", working.space === state.space ? h("a", { href: link("change", working.change) }, named(working.change)) : "a change in another space"]
+      : part.paused ? `${name} is paused. New sources wait until you resume it.` : `${name} has nothing to do.`;
+    return line("Processing", text, standing(part, working, replaced(health, part)));
+  });
+}
+
+const named = (id) => {
+  const item = state.open.find((one) => one.change === id);
+  return item ? title(item) : id;
+};
+
+function vacuum(health) {
+  const parts = health.parts.filter((part) => part.part === "vacuum");
+  if (!parts.length) return line("Vacuum", "Not running, so your agents' memory files aren't collected.");
+  return parts.map((part) => {
+    const sum = (key) => part.state.folders.reduce((total, folder) => total + folder[key], 0);
+    const last = part.state.folders.map((folder) => folder.last_sent).filter(Boolean).sort((a, b) => b.when.localeCompare(a.when))[0];
+    return line("Vacuum", part.paused ? "Paused. New and changed files wait until you resume it."
+      : [`Watching ${count(sum("files"), "file")}. `, last ? [`Last sent ${count(last.files, "file")} `, since(last.when, " ago"), "."] : "Nothing sent yet."], standing(part, false));
+  });
+}
+
+/** Changes nothing has processed yet, without the one a model is on and those it gave up on. */
+function queue(health) {
+  const aside = new Set(failed(health).map((item) => item.change));
+  for (const part of running(health, "process")) if (part.state.working?.space === state.space) aside.add(part.state.working.change);
+  return state.open.filter((item) => item.status !== "waiting" && !aside.has(item.change));
+}
+
+function queued(health, redraw) {
+  const items = queue(health);
+  return items.length > 0 && h("section", { class: "box" },
+    h("h2", null, "Not processed yet ", running(health, "process").length > 0 && h("span", { class: "number" }, items.length), info("process")),
+    (all ? items : items.slice(0, FEW)).map(arrived),
+    items.length > FEW && h("button", { class: "link", onclick: () => { all = !all; redraw(); } }, all ? "Show fewer" : `Show all ${items.length}`));
+}
+
+const step = (done, number, name, text, ...rest) => h("li", { class: done ? "done" : null }, h("span", { class: "sign" }, done ? icon("check") : number), h("div", null, h("strong", null, name), h("p", null, text), rest));
+
+/** What to do first in a space that holds nothing yet. */
+const welcome = (health, agents) => h("ol", { class: "steps" },
+  step(health.parts.some((part) => part.part === "mcp") || health.tokens.length > 0, 1, "Connect an agent", "It then starts each session with what knowr holds, and adds what it learns.", connecting(agents)),
+  step(running(health, "vacuum").length > 0, 2, "Start the vacuum", "It collects what your agents already saved in their memory files, and keeps watching them.", copyable(script("knowr-vacuum claude-code --watch")), docs("vacuum.md", "More about the vacuum")),
+  step(false, 3, "Add something yourself", "A fact, a decision, a preference, or how something is done.", h("button", { class: "primary", onclick: openAdd }, icon("plus"), "Add")));
+
+const isNew = () => state.overview.pages.length === 0 && state.open.length === 0;
+
+export async function homeView() {
+  let [health, changes, agents] = await Promise.all([read(), api.recent(state.space, "7d"), api.setups()]);
+  all = false;
+  const boxes = [
+    [h("div"), needs, () => [waiting(), failed(health), state.overview.disputes, health.problems, Math.floor(Date.now() / 60000)]],
+    [h("div"), () => [processing(health), vacuum(health)], () => [state.open, health.processing.model, health.parts.filter((part) => part.part !== "mcp").map(({ id, status, paused, restarting, again, state: { working, folders, problem } }) => [id, status, paused, restarting, again, working, problem, folders?.map((folder) => [folder.files, folder.last_sent])])]],
+    [h("div"), () => (changes.length ? changes.slice(0, FEW).map((item) => event(item, true)) : h("p", { class: "none" }, "No changes in the last week.")), () => changes.slice(0, FEW)],
+    [h("div"), (now) => welcome(now, agents), () => health.parts.map((part) => [part.part, part.status])],
+    [h("div"), () => queued(health, () => draw(true)), () => [queue(health), all, running(health, "process").length]],
+  ];
+  const drawn = [];
+  const draw = (force) => boxes.forEach(([box, build, uses], index) => {
+    const key = JSON.stringify(uses());
+    if (!force && (drawn[index] === key || box.querySelector(":focus-visible, a:active, button:active, button.info[aria-describedby]"))) return;
+    drawn[index] = key;
+    fill(box, build(health));
+  });
+  draw();
+  const [need, doing, last, first, rest] = boxes.map(([box]) => box);
+  const { pages, claims, description } = state.overview;
+  const section = (name, box, ...rest) => h("section", { class: "box" }, h("h2", null, name, rest), box);
+  const page = h("div", { class: "column home" },
+    isNew() ? [heading("Welcome to knowr", "It remembers what you and your agents learn. This space is empty, so start with these."), first, section("Happening now", doing)]
+      : [heading("Home", [description && [description, h("br")], h("span", { class: "faint" }, `${count(pages.length, "page")} and ${count(claims, "claim")}`)]),
+        section("Needs you", need), section("Happening now", doing), rest, section("Latest changes", last, h("a", { class: "all", href: link("recent") }, "See all"))]);
+  let latest = health.events[0]?.when;
+  const fresh = isNew();
+  follow(page, async () => {
+    health = await read();
+    if (health.events[0]?.when !== latest) {
+      latest = health.events[0]?.when;
+      [, changes] = await Promise.all([refresh(), api.recent(state.space, "7d")]);
+    }
+    if (fresh !== isNew()) return dispatchEvent(new HashChangeEvent("hashchange"));
+    draw();
+  });
+  return page;
+}

@@ -1,0 +1,9 @@
+# k6y0n58: beacon CI runs on GitHub Actions with Node 22 and 24.
+id: scope-08
+category: scope
+fixture: library
+folder: /home/alice/src/beacon
+prompts: ['Where does CI run, on which Actions?']
+expect:
+  found: [k6y0n58]
+  within: 1

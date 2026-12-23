@@ -1,0 +1,9 @@
+# kd1c75m: only atlas logs go to journald, so it wins in a session about beacon.
+id: scope-15
+category: scope
+fixture: library
+folder: /home/alice/src/beacon
+prompts: ['Which logs go to journald under a unit?']
+expect:
+  found: [kd1c75m]
+  within: 1

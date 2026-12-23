@@ -1,0 +1,9 @@
+# k56jrje: Prose never uses exclamation marks; a period takes their place.
+# k12gz4c: Python packages are installed with Poetry, never pip or conda.
+# kp6ap92: Pushes to main need a passing build.
+id: rules-01
+category: standing-rule
+fixture: library
+prompts: []
+expect:
+  found: [k56jrje, k12gz4c, kp6ap92]

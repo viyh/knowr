@@ -1,0 +1,8 @@
+# k56jrje: Prose never uses exclamation marks; a period takes their place.
+# kp0a1kf: Lists of three or more go in bullets.
+id: rules-02
+category: standing-rule
+fixture: library
+prompts: [Write a README for the backup scripts]
+expect:
+  found: [k56jrje, kp0a1kf]

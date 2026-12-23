@@ -1,0 +1,89 @@
+"""Changes: each source waits on its own branch, knowr/c/<id>, until it applies or is rejected."""
+
+import re
+import secrets
+from dataclasses import dataclass
+
+from knowr.git import Repo
+
+MAIN = "refs/heads/main"
+UNPROCESSED_PREFIX = "refs/heads/knowr/c/"
+REJECTED_PREFIX = "refs/heads/knowr/rejected/"
+ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
+CHANGE_ID = re.compile(r"c[0-9a-hjkmnp-tv-z]{8}")
+
+
+@dataclass(frozen=True)
+class Change:
+    id: str
+    status: str
+    head: str
+    updated: int
+
+
+@dataclass(frozen=True)
+class StoredSource:
+    """A raw source in git: on main once applied, or on its change's branch."""
+
+    path: str
+    change: str | None
+    ref: str
+
+
+def new_id(repo: Repo) -> str:
+    """Returns an unused change ID: c and 8 Crockford base32 characters."""
+    while True:
+        candidate = "c" + "".join(secrets.choice(ALPHABET) for _ in range(8))
+        if not repo.resolve(UNPROCESSED_PREFIX + candidate) and not repo.resolve(REJECTED_PREFIX + candidate):
+            return candidate
+
+
+def open_changes(repo: Repo) -> list[Change]:
+    """Unprocessed and waiting changes, oldest first. A change is waiting once approval rules have said so."""
+    fields = "%(refname)%00%(objectname)%00%(committerdate:unix)%00%(trailers:key=Knowr-Approvals,valueonly,separator=%x2C)"
+    found = []
+    for line in repo.run("for-each-ref", f"--format={fields}", UNPROCESSED_PREFIX).splitlines():
+        ref, head, updated, approvals = line.split("\0")
+        change_id = ref.removeprefix(UNPROCESSED_PREFIX)
+        if CHANGE_ID.fullmatch(change_id):
+            status = "waiting" if approvals.strip().startswith("waiting") else "unprocessed"
+            found.append(Change(change_id, status, head, int(updated)))
+    return sorted(found, key=lambda change: (change.updated, change.id))
+
+
+def stored_sources(repo: Repo) -> list[StoredSource]:
+    """Every raw source on main or on an open change's branch (envelopes aside)."""
+    found = [
+        StoredSource(path, None, MAIN)
+        for path in repo.run("ls-tree", "-r", "--name-only", MAIN, "--", "raw/").splitlines()
+        if not path.endswith(".json")
+    ]
+    for change in open_changes(repo):
+        found += [StoredSource(path, change.id, UNPROCESSED_PREFIX + change.id) for path in added_sources(repo, change.head)]
+    return found
+
+
+def added_sources(repo: Repo, head: str) -> list[str]:
+    """The raw sources a change's branch adds, compared with where it left main (envelopes aside)."""
+    added = repo.run("diff", "--name-only", "--diff-filter=A", f"{MAIN}...{head}", "--", "raw/")
+    return [path for path in added.splitlines() if not path.endswith(".json")]
+
+
+def first_line(lines: list[str]) -> str:
+    """What a source starts with: a frontmatter description if there is one, or else its first line of text."""
+    if lines and lines[0].strip() == "---":
+        end = next((index for index, line in enumerate(lines[1:], start=1) if line.strip() == "---"), None)
+        if end is not None:
+            for line in lines[1:end]:
+                key, _, value = line.strip().partition(":")
+                if key == "description" and value.strip() and value.strip()[0] not in "|>":
+                    return value.strip().strip("\"'")
+            lines = lines[end + 1 :]
+    return next((line.strip() for line in lines if line.strip()), "")
+
+
+def applied_from(repo: Repo, path: str) -> str | None:
+    """The change that brought a raw source onto main, from its commit's trailer."""
+    out = repo.run("log", "-1", "--diff-filter=A", "--format=%(trailers:key=Knowr-Change,valueonly)", MAIN, "--", path)
+    value = out.strip()
+    return value if CHANGE_ID.fullmatch(value) else None

@@ -1,0 +1,7 @@
+# k8x6bk7: New SSH keys live on hardware tokens and are replaced every two years.
+id: rules-09
+category: standing-rule
+fixture: library
+prompts: [Set up a login for the new server]
+expect:
+  found: [k8x6bk7]

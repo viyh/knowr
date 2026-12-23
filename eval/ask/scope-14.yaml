@@ -1,0 +1,9 @@
+# k8cr24d: only beacon tests against Postgres, so it wins in a session about atlas.
+id: scope-14
+category: scope
+fixture: library
+folder: /home/alice/src/atlas
+prompts: ['Which tests run against a throwaway Postgres container?']
+expect:
+  found: [k8cr24d]
+  within: 1

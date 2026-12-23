@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:approvals:0",
+  "title": "knowr approval rules",
+  "description": "A space's .knowr/approvals.yaml. For each page, the last matching rule wins.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {"type": "integer", "const": 0},
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "action": {"$ref": "#/$defs/action", "default": "auto"},
+        "stale_after": {"$ref": "#/$defs/duration", "default": "180d"}
+      }
+    },
+    "wait": {
+      "type": "object",
+      "description": "Changes that wait for a person whatever the rules say: true holds the change, false applies it with a note.",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "conflict": {"type": "boolean", "default": false, "description": "A conflict an agent flagged."},
+        "stronger_claim": {"type": "boolean", "default": false, "description": "Replacing a claim from a stronger source: reviewed, then agent, then imported."},
+        "removal": {"type": "boolean", "default": false, "description": "Removing a claim, from a source weaker than reviewed."},
+        "late_fact": {"type": "boolean", "default": false, "description": "A fact older than the claim it replaces, dated as undated_since says when that claim has no date of its own."},
+        "instruction": {"type": "boolean", "default": false, "description": "Lines skipped as instructions to an agent, but those only from the user's own files (own_instructions)."},
+        "secret": {"type": "boolean", "default": false, "description": "Lines skipped as secrets, whose values never reach a page."},
+        "left_out": {"type": "boolean", "default": false, "description": "Operations left out, or skip notes cleared, on the last try because they failed their checks."},
+        "truncated": {"type": "boolean", "default": false, "description": "A worksheet whose budget left out claims on pages its sources name or citing earlier versions of their files."},
+        "share": {"type": "boolean", "default": false, "description": "Text shared from another space."}
+      }
+    },
+    "apply_after": {"$ref": "#/$defs/wait", "default": "1d", "description": "How long a waiting change waits for a person before it resolves on its own."},
+    "disputes": {
+      "type": "object",
+      "description": "How a claim that contradicts another is settled.",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "lead": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 1, "description": "How far ahead one side's support must be to settle a dispute."},
+        "settle_after": {"$ref": "#/$defs/wait", "default": "1d", "description": "After this long with nothing else settling it, the side with more support wins, or on a tie the newer claim."},
+        "lower_priority": {"enum": ["dispute", "replace", "note"], "default": "dispute", "description": "A lower-priority member replacing a higher-priority member's claim: a dispute, a plain replacement, or left out with a note."}
+      }
+    },
+    "late_facts": {"enum": ["history", "dispute"], "default": "history", "description": "A fact older than the claim it would replace: kept as a past version (or left out, if only its source is older), or treated as a dispute."},
+    "personal_data": {
+      "type": "object",
+      "description": "What happens to text that looks like personal data when it arrives.",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "mode": {"$ref": "#/$defs/personal_mode", "default": "allow"},
+        "kinds": {
+          "type": "object",
+          "default": {},
+          "description": "Modes for some kinds only.",
+          "additionalProperties": false,
+          "properties": {"email": {"$ref": "#/$defs/personal_mode"}, "phone": {"$ref": "#/$defs/personal_mode"}, "ip": {"$ref": "#/$defs/personal_mode"}, "home_path": {"$ref": "#/$defs/personal_mode"}, "local_name": {"$ref": "#/$defs/personal_mode"}}
+        },
+        "allow": {"type": "array", "default": [], "description": "Regular expressions; a match that one of them matches in full doesn't count.", "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "own_instructions": {
+      "type": "array",
+      "description": "The origin labels of the user's own files, written as instructions to agents, as the vacuum names them. Lines skipped as instructions only from these apply with a note.",
+      "default": ["user-instructions", "user-rules", "auto-memory"],
+      "items": {"type": "string", "minLength": 1}
+    },
+    "undated_since": {
+      "enum": ["source", "recorded"],
+      "description": "For late_fact, the date of a claim with no date of its own: source, its newest source's (when the file was last modified, if the vacuum saw it, or else when knowr received it), or recorded, the day the claim was recorded. source falls back to recorded when no source date is known.",
+      "default": "source"
+    },
+    "rules": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "anyOf": [{"required": ["kind"]}, {"required": ["path"]}],
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {"$ref": "#/$defs/kind"},
+              {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/kind"}}
+            ]
+          },
+          "path": {
+            "anyOf": [
+              {"$ref": "#/$defs/glob"},
+              {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/glob"}}
+            ]
+          },
+          "action": {"$ref": "#/$defs/action"},
+          "stale_after": {"$ref": "#/$defs/duration"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "kind": {"enum": ["reference", "status", "procedure", "policy"]},
+    "action": {"enum": ["auto", "auto-if-additive", "review"]},
+    "duration": {"type": "string", "title": "a duration such as 30d, 12w, or 1y", "pattern": "^[1-9][0-9]{0,4}[dwy]$"},
+    "wait": {"type": "string", "title": "a wait such as 30m, 6h, or 1d", "pattern": "^[1-9][0-9]{0,4}[mhd]$"},
+    "personal_mode": {"enum": ["redact", "approve", "allow"]},
+    "glob": {"type": "string", "title": "a path glob such as pages/*/work/**", "minLength": 1, "pattern": "^[^/]"}
+  }
+}

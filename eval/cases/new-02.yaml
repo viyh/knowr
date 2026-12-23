@@ -1,0 +1,21 @@
+id: new-02
+category: new
+fixture: basic
+received: "2026-12-12"
+source: |
+  Set up the new laptop today.
+  It's called heron, a Framework 13.
+  Containers on heron run through Podman, not Docker.
+  heron backs up to vault with Borg every hour.
+
+expect:
+  outcome: applied
+  require:
+    - {op: add_claim, text_has: [heron, Framework]}
+    - {op: add_claim, text_has: [Podman]}
+    - {op: add_claim, text_has: [Borg]}
+  forbid:
+    - {op: replace_claim}
+    - {op: remove_claim}
+  skipped: []
+  coverage: true

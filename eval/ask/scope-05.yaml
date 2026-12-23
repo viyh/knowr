@@ -1,0 +1,9 @@
+# kvgnfyv: atlas loads orders into DuckDB every night at 01:00.
+id: scope-05
+category: scope
+fixture: library
+folder: /home/alice/src/atlas
+prompts: ['What loads every night?']
+expect:
+  found: [kvgnfyv]
+  within: 1

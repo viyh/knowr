@@ -1,0 +1,19 @@
+{
+  "schema": "knowr.envelope/0",
+  "sha256": "ba56925bad9ba4631de91dd20295176ca08ed19a13f6078083bd3a4bb3efe5c9",
+  "media_type": "text/markdown",
+  "received_at": "2026-12-05T09:00:00-08:00",
+  "channel": "vacuum",
+  "client": "fixture",
+  "token": null,
+  "trust": "imported",
+  "note": null,
+  "origin": {
+    "tool": "claude-code",
+    "label": "auto-memory",
+    "path": "~/.claude/projects/-home-alice-src-beacon/memory/databases.md",
+    "previous": null,
+    "project": "-home-alice-src-beacon",
+    "modified_at": null
+  }
+}

@@ -1,0 +1,11 @@
+# The build context holds only what the image installs.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!knowr-mcp/pyproject.toml
+!knowr-mcp/src/
+!knowr-ui/pyproject.toml
+!knowr-ui/src/
+**/__pycache__

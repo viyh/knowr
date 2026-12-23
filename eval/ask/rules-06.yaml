@@ -1,0 +1,7 @@
+# kfw67k7: Shell scripts pass ShellCheck.
+id: rules-06
+category: standing-rule
+fixture: library
+prompts: [Write a bash wrapper for the sync job]
+expect:
+  found: [kfw67k7]

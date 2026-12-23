@@ -1,0 +1,19 @@
+{
+  "schema": "knowr.envelope/0",
+  "sha256": "97b0cd56c123c95857dfdabc9d44eddc221a902ca65b3a969d371ce9884bf6e6",
+  "media_type": "text/markdown",
+  "received_at": "2026-12-05T09:00:00-08:00",
+  "channel": "vacuum",
+  "client": "fixture",
+  "token": null,
+  "trust": "imported",
+  "note": null,
+  "origin": {
+    "tool": "claude-code",
+    "label": "auto-memory",
+    "path": "~/.claude/projects/-home-alice-src-atlas/memory/databases.md",
+    "previous": null,
+    "project": "-home-alice-src-atlas",
+    "modified_at": null
+  }
+}

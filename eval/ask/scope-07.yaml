@@ -1,0 +1,9 @@
+# kgj8t6f: atlas CI runs on Forgejo Actions on forge.
+id: scope-07
+category: scope
+fixture: library
+folder: /home/alice/src/atlas
+prompts: ['Where does CI run, on which Actions?']
+expect:
+  found: [kgj8t6f]
+  within: 1

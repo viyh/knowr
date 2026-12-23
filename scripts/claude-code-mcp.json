@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "knowr": {"command": "docker", "args": ["exec", "-i", "knowr", "knowr", "mcp"]}
+  }
+}

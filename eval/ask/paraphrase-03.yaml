@@ -1,0 +1,7 @@
+# kkxtk67: forge is the build server, an Ubuntu 24.04 box in the hall closet.
+id: paraphrase-03
+category: paraphrase
+fixture: library
+prompts: ['Which machine compiles the software?']
+expect:
+  found: [kkxtk67]

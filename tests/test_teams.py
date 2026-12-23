@@ -1,0 +1,192 @@
+"""Teams: spaces made at run time, members' tokens, the default space, and sharing."""
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+from knowr.tokens import TOKEN
+
+KNOWR = str(Path(sys.executable).with_name("knowr"))
+
+def make_token(served, name: str, scope: str, *spaces: str) -> str:
+    result = served.cli("token", "create", name, "--scope", scope, *[arg for space in spaces for arg in ("--space", space)])
+    assert result.returncode == 0, result.stderr
+    token = result.stdout.strip()
+    assert TOKEN.fullmatch(token)
+    return token
+
+
+def test_space_create_makes_a_team_space_a_running_service_can_use(served):
+    created = served.cli("space", "create", "crew", "--team")
+    assert created.stdout == "Created team space crew: Team knowledge: facts, decisions, procedures, and status the team shares.\n"
+    root = served.root / "data" / "spaces" / "crew"
+    approvals = yaml.safe_load((root / ".knowr" / "approvals.yaml").read_text())
+    assert approvals["personal_data"] == {"mode": "redact", "kinds": {}, "allow": []}
+    assert "crew: Team knowledge" in served.cli("space", "list").stdout
+
+    kitchen = served.cli("space", "create", "kitchen", "--description", "Recipes and  what's in the pantry.")
+    assert kitchen.stdout == "Created space kitchen: Recipes and what's in the pantry.\n"
+    assert yaml.safe_load((served.root / "data" / "spaces" / "kitchen" / ".knowr" / "approvals.yaml").read_text())["personal_data"]["mode"] == "allow"
+
+    token = make_token(served, "crew-writer", "write", "crew")
+    told = served.http("POST", "/v0/s/crew/tell", {"source": "The crew meets on Tuesdays.\n"}, token=token)
+    assert told.status == 200, told.body
+    assert served.http("POST", "/v0/s/crew/ask", {"query": "tuesdays"}, token=token).body["found"] > 0
+
+
+def test_space_create_refuses_mistakes(served):
+    served.cli("space", "create", "twice")
+    again = served.cli("space", "create", "twice")
+    assert (again.returncode, again.stderr) == (1, "knowr: there's already a space named 'twice'\n")
+    bad = served.cli("space", "create", "Not-OK")
+    assert bad.returncode == 1 and "isn't a space name" in bad.stderr
+    assert served.local("POST", "/v0/admin/spaces", {"name": "long", "description": "x" * 501}).status == 400
+    token = make_token(served, "no-admin", "write", "me")
+    assert served.http("POST", "/v0/admin/spaces", {"name": "sneaky"}, token=token).status == 404
+    assert not (served.root / "data" / "spaces" / "sneaky").exists()
+
+
+def test_members_have_tokens_named_member_dot_client(served):
+    served.cli("space", "create", "band")
+    claude = make_token(served, "alice.claude-code", "write", "band")
+    codex = make_token(served, "alice.codex", "read", "band")
+    bob = make_token(served, "bob.laptop", "write", "band")
+    own = make_token(served, "laptop", "read", "band")
+    rows = {line.split()[0]: line.split()[1] for line in served.cli("token", "list").stdout.splitlines()[1:]}
+    assert (rows["alice.claude-code"], rows["alice.codex"], rows["bob.laptop"], rows["laptop"]) == ("alice", "alice", "bob", "local")
+
+    told = served.http("POST", "/v0/s/band/tell", {"source": "The band rehearses in the garage.\n"}, token=claude)
+    assert told.status == 200
+    repo = served.root / "data" / "spaces" / "band"
+    shown = subprocess.run(["git", "-C", str(repo), "show", f"knowr/c/{told.body['change']}:{told.body['source'].rsplit('.', 1)[0]}.json"], capture_output=True, text=True, check=True)
+    envelope = json.loads(shown.stdout)
+    assert envelope["token"] == "alice.claude-code"
+
+    revoked = served.cli("token", "revoke", "--member", "alice")
+    assert revoked.stdout == "Revoked alice's tokens: alice.claude-code, alice.codex.\n"
+    for token in (claude, codex):
+        assert served.http("POST", "/v0/s/band/ask", {"query": "garage"}, token=token).status == 401
+    for token in (bob, own):
+        assert served.http("POST", "/v0/s/band/ask", {"query": "garage"}, token=token).status == 200
+    nobody = served.cli("token", "revoke", "--member", "alice")
+    assert (nobody.returncode, nobody.stderr) == (1, "knowr: member 'alice' has no tokens\n")
+    neither = served.cli("token", "revoke")
+    assert neither.returncode != 0 and "give a token's name or --member" in neither.stderr
+
+
+def test_underscore_names_the_callers_default_space(served):
+    served.cli("space", "create", "studio")
+    served.cli("space", "create", "garden")
+    only = make_token(served, "studio-only", "write", "studio")
+    both = make_token(served, "studio-and-me", "write", "studio", "me")
+    two = make_token(served, "two-teams", "read", "studio", "garden")
+
+    told = served.http("POST", "/v0/s/_/tell", {"source": "The studio key is with the landlord.\n"}, token=only)
+    assert told.status == 200
+    assert served.http("POST", "/v0/s/studio/ask", {"query": "landlord"}, token=only).body["found"] > 0
+    assert served.http("POST", "/v0/s/_/ask", {"query": "landlord"}, token=both).body["found"] == 0
+    refused = served.http("POST", "/v0/s/_/ask", {"query": "landlord"}, token=two)
+    assert (refused.status, refused.body) == (400, {"error": "name a space: this token can use garden, studio"})
+    assert served.local("POST", "/v0/s/_/ask", {"query": "landlord"}).status == 200
+
+
+def test_share_sends_claims_and_checks_text_for_personal_data(serve, fixture_space):
+    served = serve()
+    shutil.copytree(fixture_space("basic").root, served.root / "data" / "spaces" / "basic")
+    served.start()
+    served.cli("space", "create", "crew", "--team")
+
+    shared = served.cli("share", "--from", "basic", "--to", "crew", "kf9a3c7", "k5h2w8e")
+    assert shared.returncode == 0, shared.stderr
+    receipt = json.loads(shared.stdout)
+    envelope, text = stored(served, "crew", receipt)
+    assert text == ("- forge is the build box, an Ubuntu 24.04 server in the hall closet.\n"
+                    "- All other hosts prefer mlkem768x25519-sha256 when the server supports it.\n")  # fmt: skip
+    assert (envelope["channel"], envelope["note"]) == ("share", "shared from space basic: kf9a3c7, k5h2w8e")
+
+    missing = served.cli("share", "--from", "basic", "--to", "crew", "kf9a3c7", "kzzzzzz")
+    assert (missing.returncode, missing.stderr) == (1, "knowr: space basic has no current claim kzzzzzz\n")
+    neither = served.cli("share", "--to", "crew")
+    assert neither.returncode == 1 and "give claim IDs or --text" in neither.stderr
+
+    personal = served.cli("share", "--to", "crew", "--text", "Alice runs forge; mail alice@example.com.")
+    assert personal.returncode == 1
+    assert personal.stderr == ("line 1: an email address (alice@example.com)\n"
+                               "knowr: that looks like it holds personal data; check it, then pass --yes to send it anyway\n")  # fmt: skip
+    sent = served.cli("share", "--to", "crew", "--text", "Alice runs forge; mail alice@example.com.", "--yes")
+    assert sent.returncode == 0 and json.loads(sent.stdout)["status"] == "unprocessed"
+
+
+def test_share_reaches_another_knowr_with_its_token(serve):
+    team = serve().start()
+    team.cli("space", "create", "crew", "--team")
+    token = make_token(team, "alice.share", "write", "crew")
+    home = serve().start()
+    args = ["share", "--to", "crew", "--url", f"http://127.0.0.1:{team.port}", "--text", "The crew's build box is forge."]
+    without = subprocess.run([KNOWR, *args], env=home.env, capture_output=True, text=True, timeout=60)
+    assert without.returncode == 1 and "--url needs KNOWR_SHARE_TOKEN" in without.stderr
+    shared = subprocess.run([KNOWR, *args], env={**home.env, "KNOWR_SHARE_TOKEN": token}, capture_output=True, text=True, timeout=60)
+    assert shared.returncode == 0, shared.stderr
+    envelope, text = stored(team, "crew", json.loads(shared.stdout))
+    assert (envelope["channel"], envelope["token"], text) == ("share", "alice.share", "The crew's build box is forge.\n")
+    plain = subprocess.run([KNOWR, *args[:3], "--url", "http://knowr.example.com", *args[5:]], env={**home.env, "KNOWR_SHARE_TOKEN": token},
+                           capture_output=True, text=True, timeout=60)  # fmt: skip
+    assert plain.returncode == 1 and "use https for a knowr service beyond loopback" in plain.stderr
+
+
+def stored(served, space: str, receipt: dict) -> tuple[dict, str]:
+    """The envelope and text of a source still on its change branch."""
+    repo = served.root / "data" / "spaces" / space
+    base = receipt["source"].rsplit(".", 1)[0]
+
+    def show(path: str) -> str:
+        return subprocess.run(["git", "-C", str(repo), "show", f"knowr/c/{receipt['change']}:{path}"], capture_output=True, text=True, check=True).stdout
+
+    return json.loads(show(f"{base}.json")), show(receipt["source"])
+
+
+def process_by_hand(served, space: str, token: str, text: str, claim: str, page: str) -> str:
+    told = served.http("POST", f"/v0/s/{space}/tell", {"source": text}, token=token).body
+    sheet = served.local("POST", f"/v0/s/{space}/process", {"change": told["change"]}).body
+    exists = (served.root / "data" / "spaces" / space / page).exists()
+    create = [] if exists else [{"op": "create_page", "page": page, "kind": "reference", "title": "Notes", "sections": ["Facts"], "keywords": None}]
+    add = {"op": "add_claim", "page": page, "section": "Facts", "text": claim, "sources": [{"source": "s1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None}
+    body = {"schema": "knowr.operations/0", "worksheet": sheet["worksheet"], "summary": claim, "operations": [*create, add], "skipped": []}
+    result = served.local("POST", f"/v0/s/{space}/process", body).body
+    assert result["status"] == "applied", result.get("problems")
+    return result["change"]
+
+
+def test_undo_member_undoes_what_one_members_agents_applied(serve):
+    served = serve().start()
+    served.cli("space", "create", "crew")
+    mallory = make_token(served, "mallory.claude-code", "write", "crew")
+    bob = make_token(served, "bob.codex", "write", "crew")
+    mallorys = [process_by_hand(served, "crew", mallory, "The wiki moved to the attic box.\n", "The wiki moved to the attic box.", "pages/reference/mallory.md")]
+    process_by_hand(served, "crew", bob, "Backups run at midnight.\n", "Backups run at midnight.", "pages/reference/bob.md")
+    mallorys.append(process_by_hand(served, "crew", mallory, "The printer is broken.\n", "The printer is broken.", "pages/reference/mallory.md"))
+
+    undone = served.cli("undo", "--member", "mallory", "--since", "1d", "--reason", "a misconfigured agent", "--space", "crew")
+    assert undone.returncode == 0, undone.stderr
+    assert [line.split(":")[0] for line in undone.stdout.splitlines()] == [f"Undone {change}" for change in reversed(mallorys)]
+    root = served.root / "data" / "spaces" / "crew" / "pages" / "reference"
+    assert not (root / "mallory.md").exists() and "midnight" in (root / "bob.md").read_text()
+    again = served.cli("undo", "--member", "mallory", "--since", "1d", "--reason", "again", "--space", "crew")
+    assert again.stdout == "Nothing from mallory applied in space crew in the last 1d.\n"
+    neither = served.cli("undo", "--reason", "x")
+    assert neither.returncode == 1 and "give a change or --member" in neither.stderr
+
+
+def test_members_get_a_priority(served):
+    assert served.cli("member", "set", "judy", "--priority", "10").stdout == "Member judy has priority 10.\n"
+    make_token(served, "judy.laptop", "read", "me")
+    listed = served.cli("member", "list").stdout
+    assert any(line.split()[:3] == ["judy", "10", "judy.laptop"] for line in listed.splitlines())
+    bad = served.cli("member", "set", "Bad.Name", "--priority", "1")
+    assert bad.returncode == 1 and "isn't a member name" in bad.stderr
+    assert served.cli("member", "remove", "judy").returncode == 0
+    assert yaml.safe_load((served.root / "data" / "members.yaml").read_text())["members"] == {}

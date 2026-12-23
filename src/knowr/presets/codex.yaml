@@ -1,0 +1,35 @@
+# Codex: user instructions, applied memories, ad hoc notes, and optionally session summaries.
+version: 0
+tool: codex
+path: ~/.codex
+env: CODEX_HOME
+mount:
+  - file: AGENTS.md
+  - file: memories_v2/MEMORY.md
+  - folder: memories_v2/extensions/ad_hoc
+  - folder: memories_v2/rollout_summaries
+    option: rollout_summaries
+  - file: memories/MEMORY.md
+  - folder: memories/extensions/ad_hoc
+  - folder: memories/rollout_summaries
+    option: rollout_summaries
+read:
+  - glob: AGENTS.md
+    label: user-instructions
+  - glob: memories_v2/MEMORY.md
+    label: memory
+  - glob: memories_v2/extensions/ad_hoc/**/*.md
+    label: ad-hoc-note
+  - glob: memories_v2/rollout_summaries/*.md
+    label: session-summary
+    option: rollout_summaries
+  - glob: memories/MEMORY.md
+    label: memory
+  - glob: memories/extensions/ad_hoc/**/*.md
+    label: ad-hoc-note
+  - glob: memories/rollout_summaries/*.md
+    label: session-summary
+    option: rollout_summaries
+never:
+  - memories_v2/extensions/ad_hoc/instructions.md
+  - memories/extensions/ad_hoc/instructions.md

@@ -1,0 +1,9 @@
+# kv2wq2k: atlas deploys with `just deploy`, which builds the image and restarts its timer.
+id: scope-01
+category: scope
+fixture: library
+folder: /home/alice/src/atlas
+prompts: ['How does the deploy build the image?']
+expect:
+  found: [kv2wq2k]
+  within: 1

@@ -1,0 +1,1149 @@
+"""The vacuum against a generated fake ~/.claude: what it reads, sends, and skips, and that it changes nothing."""
+
+import hashlib
+import io
+import json
+import os
+import secrets
+import signal
+import ssl
+import subprocess
+import sys
+import threading
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from knowr import vacuum
+from knowr.cli import main
+from knowr.client import Client, RemoteClient, ServiceError, Unreachable, from_env
+
+MARKER = "DECOY-" + secrets.token_hex(8)
+ALPHA = "-Users-alice-Code-alpha"
+CLAUDE_MOUNTS = "mount\tclaude\t.\t.\tfile\tCLAUDE.md\nmount\tclaude\t.\t.\tfolder\trules\nmount\tclaude\t.\t.\tfolder\tprojects/*/memory\n"
+WATCHED: list[tuple[str, str]] | None = None
+
+
+def _audit(event: str, args: tuple) -> None:
+    if WATCHED is not None and event in ("open", "os.scandir", "os.listdir"):
+        path = args[0]
+        if isinstance(path, (str, bytes, os.PathLike)):
+            WATCHED.append((event, os.fsdecode(path)))
+
+
+sys.addaudithook(_audit)
+
+
+@pytest.fixture
+def watched():
+    """What the test opens and lists while the fixture is active."""
+    global WATCHED
+    WATCHED = []
+    yield WATCHED
+    WATCHED = None
+
+
+@pytest.fixture
+def tree(tmp_path, fake):
+    """A fake ~/.claude mounted as the vacuum would see it, and decoys that must never be read."""
+    root = tmp_path / "folders" / "claude-code"
+    token = fake("betterleaks.github-pat")
+    files = {
+        "CLAUDE.md": "# Preferences\n\n- Be concise.\n",
+        "rules/style.md": "- Use sentence case.\n",
+        "rules/hosts/debian.md": "- Servers run Debian 13.\n",
+        f"projects/{ALPHA}/memory/hosts.md": "---\nname: hosts\ndescription: Build hosts\nmetadata:\n  type: project\n---\n\nThe build box is an arm64 machine.\n",
+        f"projects/{ALPHA}/memory/backup.md": "---\nname: backup\ntype: reference\n---\n\nBackups run nightly at 02:00.\n",
+        "projects/beta/memory/ok.md": "The beta API listens on port 8443.\n",
+        "projects/beta/memory/leak.md": f"Deploy notes.\nUse {token} for the registry.\n",
+    }
+    decoys = [
+        "settings.json",
+        ".credentials.json",
+        "CLAUDE.md.bak",
+        "skills/demo/SKILL.md",
+        "plugins/demo/plugin.md",
+        "rules/readme.txt",
+        f"projects/{ALPHA}/session.jsonl",
+        f"projects/{ALPHA}/notes.md",
+        f"projects/{ALPHA}/memory/MEMORY.md",
+        f"projects/{ALPHA}/memory/draft.txt",
+        "projects/gamma/session.jsonl",
+    ]
+    for name in files:
+        _write(root / name, files[name])
+    for name in decoys:
+        _write(root / name, f"{MARKER} {name}\n")
+    outside = tmp_path / "outside"
+    _write(outside / "private.md", f"{MARKER} outside\n")
+    _write(outside / "memory" / "private.md", f"{MARKER} outside memory\n")
+    (root / f"projects/{ALPHA}/memory/link.md").symlink_to(outside / "private.md")
+    (root / "projects" / "delta").mkdir()
+    (root / "projects" / "delta" / "memory").symlink_to(outside / "memory")
+    (root / "projects" / "linked").symlink_to(outside)
+    (root / "rules" / "outside.md").symlink_to(outside / "private.md")
+    return Tree(root, outside, token, files)
+
+
+class Tree:
+    def __init__(self, root: Path, outside: Path, token: str, files: dict[str, str]):
+        self.root = root
+        self.outside = outside
+        self.token = token
+        self.files = files
+
+    @property
+    def mounts(self) -> Path:
+        return self.root.parent
+
+    def hashes(self) -> dict[str, tuple]:
+        """Every file and link under the tree and outside it, with its hash, mode, and modification time."""
+        found = {}
+        for top in (self.root, self.outside):
+            for folder, names, file_names in os.walk(top):
+                for name in names + file_names:
+                    path = Path(folder) / name
+                    status = path.lstat()
+                    if not (path.is_symlink() or path.is_file()):
+                        continue
+                    data = os.readlink(path).encode() if path.is_symlink() else path.read_bytes()
+                    found[str(path)] = (hashlib.sha256(data).hexdigest(), status.st_mode, status.st_mtime_ns)
+        return found
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def vacuum_cli(tree: Tree, *args: str) -> int:
+    return main(["vacuum", "claude-code", "--root", str(tree.mounts), *args])
+
+
+def git(served, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(served.root / "data" / "spaces" / "me"), *args], capture_output=True, text=True, check=True).stdout
+
+
+def stored(served) -> dict[str, list[dict]]:
+    """Each change's envelopes, by change id."""
+    found = {}
+    for ref in git(served, "for-each-ref", "--format=%(refname)", "refs/heads/knowr/c/").split():
+        names = git(served, "diff", "--name-only", f"main...{ref}").split()
+        sources = {name.rsplit(".", 1)[0]: name for name in names if not name.endswith(".json")}
+        found[ref.rsplit("/", 1)[1]] = [
+            json.loads(git(served, "show", f"{ref}:{name}")) | {"source": sources[name.removesuffix(".json")]} for name in names if name.endswith(".json")
+        ]
+    return found
+
+
+@pytest.fixture
+def service(serve, monkeypatch):
+    served = serve().start()
+    monkeypatch.setenv("KNOWR_SOCKET", str(served.socket))
+    monkeypatch.delenv("KNOWR_URL", raising=False)
+    return served
+
+
+def applied_deletions(served) -> list[dict]:
+    """The envelopes on main that record deleted files."""
+    names = git(served, "ls-tree", "-r", "--name-only", "main", "raw/").split()
+    sources = {name.rsplit(".", 1)[0]: name for name in names if not name.endswith(".json")}
+    envelopes = [json.loads(git(served, "show", f"main:{name}")) | {"source": sources[name.removesuffix(".json")]} for name in names if name.endswith(".json")]
+    return [envelope for envelope in envelopes if (envelope.get("origin") or {}).get("deleted")]
+
+
+def by_path(envelopes) -> dict[str, dict]:
+    return {envelope["origin"]["path"]: envelope for envelope in envelopes}
+
+
+def test_a_run_sends_the_allowlist_in_batches_and_reads_nothing_else(service, tree, watched, capsys):
+    before = tree.hashes()
+    watched.clear()
+    assert vacuum_cli(tree) == 0
+    seen = list(watched)
+    lines = capsys.readouterr().out.splitlines()
+    changes = stored(service)
+
+    assert lines[0] == "vacuum: 7 files in claude-code: 7 new, 0 changed, 0 unchanged"
+    batches = {line.split(":")[0]: line for line in lines if line.startswith("Sent ")}
+    assert set(batches) == {"Sent user files", f"Sent project {ALPHA}", "Sent project beta"}
+    assert "3 sources in change" in batches["Sent user files"] and "1 source in change" in batches["Sent project beta"]
+    (rejected,) = [line for line in lines if line.startswith("Rejected ")]
+    assert rejected.startswith("Rejected ~/.claude/projects/beta/memory/leak.md: the source looks like it contains a secret (")
+    assert "betterleaks.github-pat" in rejected and "line 2" in rejected
+    assert lines[-1] == f"Skipped ~/.claude/projects/{ALPHA}/memory/link.md: symbolic link"
+    assert len(changes) == 3
+    groups = sorted(sorted(by_path(envelopes)) for envelopes in changes.values())
+    assert groups == sorted([
+        [f"~/.claude/projects/{ALPHA}/memory/backup.md", f"~/.claude/projects/{ALPHA}/memory/hosts.md"],
+        ["~/.claude/CLAUDE.md", "~/.claude/rules/hosts/debian.md", "~/.claude/rules/style.md"],
+        ["~/.claude/projects/beta/memory/ok.md"],
+    ])
+    envelopes = by_path(envelope for group in changes.values() for envelope in group)
+    hosts = envelopes[f"~/.claude/projects/{ALPHA}/memory/hosts.md"]
+    modified = datetime.fromtimestamp(os.stat(tree.root / f"projects/{ALPHA}/memory/hosts.md").st_mtime).astimezone().replace(microsecond=0)
+    assert hosts["origin"] == {
+        "tool": "claude-code",
+        "label": "auto-memory",
+        "path": f"~/.claude/projects/{ALPHA}/memory/hosts.md",
+        "project": ALPHA,
+        "memory": {"name": "hosts", "description": "Build hosts", "type": "project"},
+        "modified_at": modified.isoformat(),
+        "previous": None,
+    }
+    assert (hosts["channel"], hosts["trust"], hosts["client"]) == ("vacuum", "imported", vacuum.CLIENT)
+    assert envelopes[f"~/.claude/projects/{ALPHA}/memory/backup.md"]["origin"]["memory"] == {"name": "backup", "type": "reference"}
+    claude = envelopes["~/.claude/CLAUDE.md"]["origin"]
+    assert (claude["label"], claude["project"], claude["memory"]) == ("user-instructions", None, None)
+    assert envelopes["~/.claude/rules/style.md"]["origin"]["label"] == "user-rules"
+    for path, envelope in envelopes.items():
+        relative = path.removeprefix("~/.claude/")
+        assert git(service, "show", f"knowr/c/{_change(changes, path)}:{envelope['source']}") == tree.files[relative]
+
+    history = git(service, "log", "--all", "-p")
+    assert MARKER not in history and tree.token not in history
+    assert MARKER not in service.logged() and tree.token not in service.logged()
+    assert tree.token not in "\n".join(lines)
+
+    top = str(tree.root.parent.parent)
+    opened = {path for event, path in seen if event == "open" and path.startswith(top)}
+    assert opened == {str(tree.root / name) for name in tree.files}
+    listed = {path for event, path in seen if event != "open" and path.startswith(top)}
+    assert listed == {str(tree.root / name) for name in ("rules", "rules/hosts", "projects", f"projects/{ALPHA}/memory", "projects/beta/memory")}
+    assert tree.hashes() == before
+
+
+def _change(changes: dict[str, list[dict]], path: str) -> str:
+    return next(change for change, envelopes in changes.items() if path in by_path(envelopes))
+
+
+def test_a_second_run_sends_only_changes_and_reports_deletions(service, tree, capsys):
+    vacuum_cli(tree)
+    first = by_path(envelope for group in stored(service).values() for envelope in group)
+    (tree.root / f"projects/{ALPHA}/memory/hosts.md").write_text("The build box is now an amd64 machine.\n")
+    (tree.root / "projects/beta/memory/ok.md").unlink()
+    _write(tree.root / "projects/beta/memory/new.md", "The beta API moved to port 9443.\n")
+    capsys.readouterr()
+    assert vacuum_cli(tree) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "vacuum: 7 files in claude-code: 2 new, 1 changed, 4 unchanged"
+    assert "Recorded as deleted: ~/.claude/projects/beta/memory/ok.md" in lines
+    assert any(line.startswith("Rejected ~/.claude/projects/beta/memory/leak.md") for line in lines)
+    second = [envelope for group in stored(service).values() for envelope in group if envelope["source"] not in {e["source"] for e in first.values()}]
+    changed = by_path(envelope for envelope in second if not envelope["origin"].get("deleted"))
+    assert sorted(changed) == [f"~/.claude/projects/{ALPHA}/memory/hosts.md", "~/.claude/projects/beta/memory/new.md"]
+    assert changed[f"~/.claude/projects/{ALPHA}/memory/hosts.md"]["origin"]["previous"] is None
+    waiting = {envelope["source"] for group in stored(service).values() for envelope in group}
+    assert first[f"~/.claude/projects/{ALPHA}/memory/hosts.md"]["source"] not in waiting and first[OK]["source"] not in waiting
+    assert changed["~/.claude/projects/beta/memory/new.md"]["origin"]["previous"] is None
+    assert changed[f"~/.claude/projects/{ALPHA}/memory/hosts.md"]["origin"]["memory"] is None
+
+
+OK = "~/.claude/projects/beta/memory/ok.md"
+
+
+def asked(query: str | None = None) -> str:
+    return Client().post("s", "me", "ask", body={"query": query} if query else {})["text"]
+
+
+def test_a_deleted_file_is_hidden_until_it_comes_back(service, tree, capsys):
+    vacuum_cli(tree)
+    first = by_path(envelope for group in stored(service).values() for envelope in group)[OK]
+    assert "8443" in asked("beta API port") and "8443" in asked()
+    (tree.root / "projects/beta/memory/ok.md").unlink()
+    capsys.readouterr()
+    assert vacuum_cli(tree, "--dry-run") == 0
+    assert capsys.readouterr().out.splitlines()[-1] == f"Would record as deleted: {OK}"
+    assert vacuum_cli(tree) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == f"Recorded as deleted: {OK}"
+    assert not [envelope for group in stored(service).values() for envelope in group if envelope["origin"].get("deleted")]
+    (record,) = applied_deletions(service)
+    expected = {"tool": "claude-code", "label": "auto-memory", "path": OK, "project": "beta", "deleted": True, "previous": None}
+    assert {key: record["origin"].get(key) for key in expected} == expected
+    assert record["media_type"] == "text/plain"
+    assert "8443" not in asked("beta API port") and "8443" not in asked() and "No longer at its folder" not in asked("folder beta")
+    assert vacuum_cli(tree) == 0
+    third = capsys.readouterr().out.splitlines()
+    assert not any("deleted" in line for line in third), third
+    _write(tree.root / "projects/beta/memory/ok.md", "The beta API listens on port 8443 again.\n")
+    assert vacuum_cli(tree) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "vacuum: 7 files in claude-code: 2 new, 0 changed, 5 unchanged"
+    later = [envelope for group in stored(service).values() for envelope in group if envelope["origin"]["path"] == OK]
+    (back,) = [envelope for envelope in later if envelope["source"] not in (first["source"], record["source"])]
+    assert back["origin"]["previous"] is None and record["source"] not in {envelope["source"] for envelope in later}
+    assert "8443 again" in asked("beta API port")
+    (tree.root / "projects/beta/memory/ok.md").unlink()
+    assert vacuum_cli(tree) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == f"Recorded as deleted: {OK}"
+    assert "8443" not in asked("beta API port")
+
+
+def test_a_deletion_record_names_the_last_version():
+    when = datetime(2026, 12, 13, 8, 54, 9).astimezone()
+    origin = {"tool": "claude-code", "label": "auto-memory", "path": OK, "project": "beta", "source": "raw/a.md", "status": "unprocessed"}
+    record = vacuum.deletion(origin, when)
+    assert record == {
+        "source": f"No longer in its folder: {OK}\nLast version: raw/a.md\nNoticed: {when.isoformat()}\n",
+        "media_type": "text/plain",
+        "origin": {"tool": "claude-code", "label": "auto-memory", "path": OK, "deleted": True, "project": "beta"},
+    }
+    assert vacuum.deletion(origin | {"source": "raw/b.md"}, when)["source"] != record["source"]
+
+
+def test_a_dry_run_sends_nothing(service, tree, capsys):
+    before = tree.hashes()
+    assert vacuum_cli(tree, "--dry-run") == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "vacuum (dry run): 7 files in claude-code: 7 new, 0 changed, 0 unchanged"
+    assert lines[1] == "Would send user files: ~/.claude/CLAUDE.md (new, 29 bytes), ~/.claude/rules/hosts/debian.md (new, 25 bytes), ~/.claude/rules/style.md (new, 21 bytes)"
+    assert stored(service) == {}
+    assert tree.hashes() == before
+
+
+def test_the_host_path_names_the_origin(service, tree, capsys):
+    assert vacuum_cli(tree, "--host-path", "/home/pat/.claude/", "--dry-run") == 0
+    assert "/home/pat/.claude/CLAUDE.md (new, 29 bytes)" in capsys.readouterr().out
+
+
+# Watching
+
+
+class Recorder(Client):
+    """The socket client, recording each batch it sends, and failing on request."""
+
+    def __init__(self):
+        super().__init__()
+        self.sent: list[list[str]] = []
+        self.fail = 0
+
+    def post(self, *parts, body=None):
+        if parts[-1] == "batch":
+            if self.fail:
+                self.fail -= 1
+                raise Unreachable("can't reach the knowr service at the test socket; is it running?")
+            self.sent.append([item["origin"]["path"].rsplit("/", 1)[1] for item in body["sources"]])
+        return super().post(*parts, body=body)
+
+
+class Clock:
+    """A clock that a step function moves along at each sleep, so cycles take no real time."""
+
+    def __init__(self, steps):
+        self.now = datetime.now().timestamp()
+        self.steps = steps
+        self.cycle = 0
+
+    def time(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        self.cycle += 1
+        self.steps(self.cycle, self.now)
+
+
+def watch(service, tree, steps, cycles, client=None, **options):
+    clock = Clock(steps)
+    out = Output()
+    folder = vacuum.preset_folder("claude-code", tree.root, None)
+    client = client or Recorder()
+    code = vacuum.watch(client, "me", [folder], out, interval=60, settle=300, clock=clock.time, sleep=clock.sleep, cycles=cycles, **options)
+    return code, client, out
+
+
+class Output:
+    def __init__(self):
+        self.lines: list[str] = []
+
+    def write(self, text: str) -> None:
+        self.lines += [line.split(" ", 1)[1] for line in text.splitlines() if line]
+
+    def flush(self) -> None:
+        pass
+
+
+def test_watching_sends_each_change_once_after_it_settles(service, tree):
+    memory = tree.root / f"projects/{ALPHA}/memory"
+    before_others = {path: value for path, value in tree.hashes().items() if "memory/hosts.md" not in path and "memory/fresh.md" not in path}
+
+    def steps(cycle, now):
+        if cycle == 6:
+            (memory / "hosts.md").write_text("Edit one.\n")
+        if cycle == 8:
+            (memory / "hosts.md").write_text("Edit two, longer.\n")
+        if cycle == 14:
+            replacement = memory / ".hosts.md.tmp"
+            replacement.write_text("Replaced by rename.\n")
+            os.replace(replacement, memory / "hosts.md")
+        if cycle == 15:
+            _write(memory / "fresh.md", "A memory written during the watch.\n")
+            os.utime(memory / "fresh.md", (now, now))
+
+    code, client, out = watch(service, tree, steps, cycles=26)
+    assert code == 0
+    assert client.sent[:3] == [["CLAUDE.md", "debian.md", "style.md"], ["backup.md", "hosts.md"], ["leak.md", "ok.md"]]
+    assert client.sent[3:] == [["hosts.md"], ["hosts.md"], ["fresh.md"]]
+    changes = stored(service)
+    texts = sorted(git(service, "show", f"knowr/c/{change}:{e['source']}") for change, group in changes.items() for e in group if e["origin"]["path"].endswith("hosts.md"))
+    assert texts == ["Replaced by rename.\n"]
+    assert any(line.startswith("Rejected ~/.claude/projects/beta/memory/leak.md") for line in out.lines)
+    after = {path: value for path, value in tree.hashes().items() if path in before_others}
+    assert after == before_others
+
+
+def test_watching_catches_an_edit_that_keeps_size_inode_and_time(service, tree):
+    hosts = tree.root / f"projects/{ALPHA}/memory/hosts.md"
+    kept = {}
+
+    def steps(cycle, now):
+        if cycle == 6:
+            hosts.write_text("Edit one.\n")
+            kept["mtime"] = hosts.stat().st_mtime_ns
+        if cycle == 7:
+            with open(hosts, "r+") as handle:
+                handle.write("Edit two.\n")
+            os.utime(hosts, ns=(kept["mtime"], kept["mtime"]))
+
+    code, client, _ = watch(service, tree, steps, cycles=13)
+    assert client.sent[3:] == [["hosts.md"]]
+    texts = [git(service, "show", f"knowr/c/{p}:{e['source']}") for p, group in stored(service).items() for e in group if e["origin"]["path"].endswith("hosts.md")]
+    assert "Edit two.\n" in texts and "Edit one.\n" not in texts
+
+
+def test_watching_starts_from_what_knowr_already_has(service, tree, capsys):
+    """Only the rejected file goes again, since knowr keeps no record of a rejection."""
+    vacuum_cli(tree)
+    code, client, _ = watch(service, tree, lambda cycle, now: None, cycles=7)
+    assert client.sent == [["leak.md"]]
+
+
+def test_watching_tries_again_when_knowr_is_unreachable(service, tree):
+    client = Recorder()
+    client.fail = 1
+    code, client, out = watch(service, tree, lambda cycle, now: None, cycles=8, client=client)
+    assert client.sent == [["CLAUDE.md", "debian.md", "style.md"], ["backup.md", "hosts.md"], ["leak.md", "ok.md"]]
+    assert any(line.startswith("couldn't send 7 files, will try again") for line in out.lines)
+
+
+def test_watching_reports_what_it_sent_and_what_went_wrong(service, tree):
+    client = Recorder()
+    client.fail = 1
+    state, problems = {}, []
+
+    def report(**values):
+        state.update(values)
+        if values.get("problem"):
+            problems.append(values["problem"])
+
+    watch(service, tree, lambda cycle, now: None, cycles=8, client=client, report=report)
+    assert problems and problems[0].startswith("couldn't send 7 files, will try again")
+    [folder] = state["folders"]
+    assert state["problem"] is None and folder["problem"] is None and folder["sent"] == 7 and folder["last_sent"]["files"] == 7
+    assert (folder["name"], folder["files"], folder["skipped"], folder["settling"]) == ("claude-code", 7, 2, 0)
+
+
+def test_watching_reports_a_folder_that_isnt_mounted_and_watches_the_rest(service, tree):
+    state = {}
+    code, client, out = watch(service, tree, lambda cycle, now: None, cycles=8, report=lambda **values: state.update(values), unmounted=["notes"], about={"file": "one"})
+    assert "notes isn't mounted; start the vacuum again with scripts/knowr-vacuum --watch" in out.lines
+    assert [(folder["name"], folder["sent"], folder["problem"]) for folder in state["folders"]] == [("claude-code", 7, None), ("notes", 0, "notes isn't mounted yet")]
+    assert state["file"] == "one" and state["problem"] == "notes isn't mounted yet"
+
+
+def test_a_paused_vacuum_sends_nothing_until_its_resumed(service, tree):
+    client = Recorder()
+    state = {"paused": True}
+    sent = []
+
+    def steps(cycle, now):
+        sent.append(len(client.sent))
+        state["paused"] = cycle < 8
+
+    code, client, out = watch(service, tree, steps, cycles=10, client=client, paused=lambda: state["paused"])
+    assert code == 0 and sent[:8] == [0] * 8 and len(client.sent) == 3
+    assert [line for line in out.lines if line in ("paused", "resumed")] == ["paused", "resumed"]
+
+
+def test_one_folder_waits_while_the_rest_are_sent(service, tree, tmp_path):
+    """A paused folder is still checked, records no deletion, and catches up; each folder has its own counts."""
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    (notes / "wells.md").write_text("The well pump is on circuit 9.\n")
+    (notes / "old.md").write_text("The gate code changes in May.\n")
+    folders = [vacuum.preset_folder("claude-code", tree.root, None), vacuum.Folder("notes", notes, "~/notes", include=("*.md",))]
+    client, out, held, seen = Recorder(), Output(), {"notes"}, {}
+
+    def steps(cycle, now):
+        if cycle == 8:
+            seen["paused"] = {row["name"]: (row["files"], row["settling"], row["sent"]) for row in state["folders"]}
+            seen["sent"] = [name for batch in client.sent for name in batch]
+            held.clear()
+        if cycle == 10:
+            held.add("notes")
+            (notes / "old.md").unlink()
+        if cycle == 18:
+            seen["deleted"] = len(client.sent)
+            held.clear()
+
+    state = {}
+    clock = Clock(steps)
+    code = vacuum.watch(client, "me", folders, out, clock=clock.time, sleep=clock.sleep, cycles=20, held=lambda: held, report=lambda **values: state.update(values))
+    assert code == 0 and seen["paused"] == {"claude-code": (7, 0, 7), "notes": (2, 2, 0)} and "wells.md" not in seen["sent"]
+    assert [line for line in out.lines if line.startswith(("paused", "resumed"))] == ["paused notes", "resumed notes", "paused notes", "resumed notes"]
+    assert {row["name"]: (row["files"], row["settling"], row["sent"]) for row in state["folders"]} == {"claude-code": (7, 0, 7), "notes": (1, 0, 2)}
+    assert ["old.md", "wells.md"] in client.sent and any("~/notes/old.md" in line and "deleted" in line for line in out.lines)
+
+
+def test_a_vacuum_told_to_restart_stops_for_docker(service, tree):
+    code, client, _ = watch(service, tree, lambda cycle, now: None, cycles=5, client=Recorder(), restart=lambda: True)
+    assert code == vacuum.STALE_EXIT and client.sent == []
+
+
+class Refusing(Recorder):
+    """A client whose batches get an error status from the service."""
+
+    def __init__(self, status: int):
+        super().__init__()
+        self.status = status
+        self.refused = 0
+
+    def post(self, *parts, body=None):
+        if parts[-1] == "batch" and self.refused < 2:
+            self.refused += 1
+            raise ServiceError(self.status, f"refused with {self.status}")
+        return super().post(*parts, body=body)
+
+
+def test_watching_retries_a_server_error_but_stops_on_a_refusal(service, tree):
+    code, client, out = watch(service, tree, lambda cycle, now: None, cycles=9, client=Refusing(503))
+    assert out.lines.count("couldn't send 7 files, will try again: refused with 503") == 2
+    assert len(client.sent) == 3
+    with pytest.raises(ServiceError, match="refused with 403"):
+        watch(service, tree, lambda cycle, now: None, cycles=9, client=Refusing(403))
+
+
+def test_watching_stops_when_a_file_mounted_alone_goes_stale(service, tree):
+    code, _, out = watch(service, tree, lambda cycle, now: cycle == 2 and (tree.root / "CLAUDE.md").unlink(), cycles=10)
+    assert code == vacuum.STALE_EXIT
+    assert out.lines[-1] == "CLAUDE.md was replaced or removed; stopping so Docker mounts it again"
+
+
+def test_watching_stops_after_the_check_in_progress_when_asked(service, tree):
+    stop = threading.Event()
+    clock = Clock(lambda cycle, now: cycle == 3 and stop.set())
+    code = vacuum.watch(Recorder(), "me", [vacuum.preset_folder("claude-code", tree.root, None)], Output(), clock=clock.time, sleep=clock.sleep, cycles=50, stop=stop)
+    assert code == 0 and clock.cycle == 3
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT], ids=["SIGTERM", "SIGINT"])
+def test_a_stop_signal_sets_the_watchers_stop_event(number):
+    previous = {each: signal.getsignal(each) for each in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        stop = vacuum.stop_on_signals()
+        assert not stop.is_set()
+        signal.raise_signal(number)
+        assert stop.wait(1)
+    finally:
+        for each, handler in previous.items():
+            signal.signal(each, handler)
+
+
+def test_watching_records_a_deletion_once_it_settles_and_skips_once(service, tree):
+    shown = {}
+
+    def steps(cycle, now):
+        if cycle == 6:
+            (tree.root / "projects/beta/memory/ok.md").unlink()
+            (tree.root / "rules/style.md").write_bytes(b"\xff\xfe not text\n")
+        if cycle == 11:
+            shown["while settling"] = "8443" in asked("beta API port")
+
+    code, client, out = watch(service, tree, steps, cycles=20)
+    assert shown["while settling"]
+    assert out.lines.count(f"Recorded as deleted: {OK}") == 1
+    assert out.lines.count("Skipped ~/.claude/rules/style.md: not UTF-8 text") == 1
+    assert client.sent[-1] == ["ok.md"] and "8443" not in asked("beta API port")
+
+
+def test_watching_leaves_a_file_that_comes_back_before_it_settles(service, tree):
+    ok = tree.root / "projects/beta/memory/ok.md"
+    text = ok.read_text()
+
+    def steps(cycle, now):
+        if cycle == 6:
+            ok.unlink()
+        if cycle == 9:
+            ok.write_text(text)
+
+    code, client, out = watch(service, tree, steps, cycles=16)
+    assert not any("deleted" in line for line in out.lines)
+    assert sum(batch.count("ok.md") for batch in client.sent) == 1
+
+
+def test_watching_records_what_was_deleted_while_it_was_stopped(service, tree, capsys):
+    vacuum_cli(tree)
+    (tree.root / "projects/beta/memory/ok.md").unlink()
+    client = Recorder()
+    client.fail = 1
+    code, client, out = watch(service, tree, lambda cycle, now: None, cycles=2, client=client)
+    assert [line for line in out.lines if "delet" in line] == [
+        "couldn't record 1 deletion, will try again: can't reach the knowr service at the test socket; is it running?",
+        f"Recorded as deleted: {OK}",
+    ]
+    assert client.sent == [["ok.md"]]
+
+
+# Reading
+
+
+def test_reading_refuses_links_and_files_that_are_not_text(tmp_path):
+    folder = vacuum.Folder("t", tmp_path, "~/t")
+    target = tmp_path / "target.md"
+    target.write_text("text\n")
+    (tmp_path / "link.md").symlink_to(target)
+    os.mkfifo(tmp_path / "pipe.md")
+    (tmp_path / "big.md").write_text("x" * (vacuum.MAX_BYTES + 1))
+    (tmp_path / "binary.md").write_bytes(b"\x80\x81\n")
+    (tmp_path / "empty.md").write_text(" \n")
+
+    def read(name):
+        return vacuum.read(vacuum.Candidate(folder, name, "t", "t"))
+
+    assert read("link.md").reason.startswith("can't open it")
+    assert read("pipe.md").reason == "not a regular file"
+    assert read("big.md").reason == "larger than 1,000,000 bytes"
+    assert read("binary.md").reason == "not UTF-8 text"
+    assert read("empty.md").reason == "empty"
+    assert read("gone.md") is None
+    assert read("target.md").text == "text\n"
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("---\nname: a\ndescription: b\ntype: user\n---\nbody\n", {"name": "a", "description": "b", "type": "user"}),
+        ("---\nname: a\nmetadata:\n  type: feedback\n---\nbody\n", {"name": "a", "type": "feedback"}),
+        ("---\nname: [a, b]\ntype: x\n---\n", {"type": "x"}),
+        ("---\nname: a\n", None),
+        ("---\n: [\n---\n", None),
+        ("---\n- a\n---\n", None),
+        ("no frontmatter\n", None),
+        ("---\nname: !!python/object x\n---\n", {"name": "x"}),
+    ],
+)
+def test_memory_frontmatter(text, expected):
+    assert vacuum.memory(text) == expected
+
+
+# Vacuum files
+
+FOLDERS = """\
+version: 0
+space: notes
+folders:
+  - name: claude
+    preset: claude-code
+  - name: notes
+    path: ~/notes
+    include: ["**/*.md"]
+    exclude: ["drafts/**"]
+    kind: reference
+watch: {interval: 90s, settle: 2m}
+"""
+
+
+def test_a_vacuum_file_lists_its_folders_and_mounts(tmp_path):
+    loaded = vacuum.parse_folders(FOLDERS, tmp_path)
+    assert (loaded.space, loaded.interval, loaded.settle) == ("notes", 90, 120)
+    claude, notes = loaded.folders
+    assert (claude.root, claude.display, claude.tool) == (tmp_path / "claude", "~/.claude", "claude-code")
+    assert (notes.display, notes.tool, notes.include, notes.exclude, notes.kind) == ("~/notes", "files", ("**/*.md",), ("drafts/**",), "reference")
+    assert vacuum.mounts(loaded.folders) == f"folder\tclaude\tclaude-code\t~/.claude\t-\t\n{CLAUDE_MOUNTS}folder\tnotes\t-\t~/notes\t-\t\n"
+
+
+def test_a_preset_folder_leaves_out_what_it_excludes(tree, tmp_path):
+    excludes = ["projects/beta/**", f"projects/{ALPHA}/memory/backup.md", "rules/**/*.md", "projects/x*/**", "CLAUDE.md"]
+    loaded = vacuum.parse_folders(f"version: 0\nfolders:\n  - name: claude\n    preset: claude-code\n    exclude: {json.dumps(excludes)}\n", tmp_path)
+    assert vacuum.mounts(loaded.folders) == f"folder\tclaude\tclaude-code\t~/.claude\t-\tprojects/beta\n{CLAUDE_MOUNTS}"
+    folder = vacuum.Folder("claude", tree.root, "~/.claude", "claude-code", (), tuple(excludes))
+    assert [candidate.relative for candidate in vacuum.candidates(folder)] == [f"projects/{ALPHA}/memory/hosts.md", f"projects/{ALPHA}/memory/link.md"]
+    whole = vacuum.Folder("claude", tree.root, "~/.claude", "claude-code", (), ("projects/**", "rules/**"))
+    assert vacuum.unmounted(whole) == ["projects", "rules"]
+    assert [candidate.relative for candidate in vacuum.candidates(whole)] == ["CLAUDE.md"]
+    assert vacuum.unmounted(vacuum.Folder("notes", tmp_path, "~/notes", None, ("*.md",), ("drafts/**",))) == []
+
+
+def test_a_memory_folders_subfolders_are_read_and_links_reported(service, tmp_path, capsys):
+    memory = tmp_path / "claude" / "projects" / "p" / "memory"
+    _write(memory / "a.md", "The NAS scrubs monthly.\n")
+    _write(memory / "finance" / "b.md", "The budget is reviewed in January.\n")
+    _write(memory / "finance" / "MEMORY.md", "A nested index is a memory like any other.\n")
+    _write(memory / "notes.txt", "Not a memory.\n")
+    _write(tmp_path / "elsewhere" / "c.md", "Outside the memory folder.\n")
+    (memory / "link.md").symlink_to(memory / "a.md")
+    (memory / "finance" / "deep-link.md").symlink_to(memory / "a.md")
+    (memory / "linked").symlink_to(tmp_path / "elsewhere")
+    folder = vacuum.Folder("claude-code", tmp_path / "claude", "~/.claude", "claude-code")
+    assert [candidate.relative for candidate in vacuum.candidates(folder) if not candidate.skip] == [
+        "projects/p/memory/a.md",
+        "projects/p/memory/finance/MEMORY.md",
+        "projects/p/memory/finance/b.md",
+    ]
+    assert vacuum.run(Client(), "me", [folder], sys.stdout, dry_run=True) == 0
+    out = capsys.readouterr().out
+    assert "~/.claude/projects/p/memory/a.md (new" in out
+    assert "~/.claude/projects/p/memory/finance/b.md (new" in out
+    assert "Skipped ~/.claude/projects/p/memory/link.md: symbolic link" in out
+    assert "Skipped ~/.claude/projects/p/memory/finance/deep-link.md: symbolic link" in out
+    assert "Skipped ~/.claude/projects/p/memory/linked: symbolic link" in out
+    assert "notes.txt" not in out and "c.md" not in out
+
+
+def test_a_folder_without_a_preset_matches_its_globs(service, tmp_path, capsys):
+    root = tmp_path / "notes"
+    for name in ("top.md", "deep/a/b.md", "drafts/wip.md", "image.png", "deep/c.txt"):
+        _write(root / name, f"Note {name}.\n")
+    folder = vacuum.Folder("notes", root, "~/notes", None, ("**/*.md", "**/*.txt"), ("drafts/**",), "reference")
+    assert [candidate.relative for candidate in vacuum.candidates(folder)] == ["deep/a/b.md", "deep/c.txt", "top.md"]
+    assert vacuum.run(Client(), "me", [folder], sys.stdout) == 0
+    assert "Sent notes: 3 sources in change" in capsys.readouterr().out
+    envelopes = by_path(next(iter(stored(service).values())))
+    assert envelopes["~/notes/deep/c.txt"]["media_type"] == "text/plain"
+    assert envelopes["~/notes/top.md"]["origin"] == {
+        "tool": "files",
+        "label": "notes",
+        "path": "~/notes/top.md",
+        "project": None,
+        "memory": None,
+        "modified_at": envelopes["~/notes/top.md"]["origin"]["modified_at"],
+        "kind": "reference",
+        "previous": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "text, error",
+    [
+        ("version: 0\nfolders: []\n", "folders"),
+        ("version: 0\nfolders:\n  - name: a\n    path: ~/a\n", "folder 'a' needs include, or a preset"),
+        ("version: 0\nfolders:\n  - name: a\n    include: ['*.md']\n", "folder 'a' needs a path"),
+        ("version: 0\nfolders:\n  - {name: a, preset: claude-code}\n  - {name: a, preset: claude-code}\n", "two folders are named 'a'"),
+        ("version: 0\nfolders:\n  - {name: a, path: ~/a, include: ['../*.md']}\n", "include"),
+        ("version: 0\nfolders:\n  - {name: a, path: relative, include: ['*.md']}\n", "path"),
+        ("version: 0\nfolders:\n  - {name: a, preset: other}\n", "preset"),
+        ("version: 0\nfolders:\n  - {name: A, preset: claude-code}\n", "name"),
+        ("version: 0\nfolders:\n  - {name: a, preset: claude-code, extra: 1}\n", "extra"),
+        ("version: 0\nfolders:\n  - {name: a, preset: claude-code, include: ['*.md']}\n", "folder 'a' has a preset, which decides what to read; use exclude"),
+        ("version: 0\nfolders:\n  - {name: a, preset: claude-code}\nwatch: {interval: soon}\n", "interval"),
+    ],
+)
+def test_vacuum_file_mistakes(text, error):
+    with pytest.raises((vacuum.VacuumError, vacuum.files.FileError), match=error):
+        vacuum.parse_folders(text)
+
+
+@pytest.mark.parametrize("text, seconds", [("90", 90), ("90s", 90), ("1.5m", 90), ("2h", 7200)])
+def test_durations(text, seconds):
+    assert vacuum.duration(text) == seconds
+
+
+def test_the_cli_reads_a_vacuum_file(service, tree, tmp_path, monkeypatch, capsys):
+    path = tmp_path / "vacuum.yaml"
+    path.write_text("version: 0\nfolders:\n  - name: claude-code\n    preset: claude-code\n    path: /home/pat/.claude\n")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(path.read_text()))
+    assert main(["vacuum", "--folders", "-", "--mounts"]) == 0
+    assert capsys.readouterr().out == "folder\tclaude-code\tclaude-code\t/home/pat/.claude\t-\t\n" + CLAUDE_MOUNTS.replace("\tclaude\t", "\tclaude-code\t")
+    assert main(["vacuum", "claude-code", "--mounts"]) == 0
+    assert capsys.readouterr().out == "folder\tclaude-code\tclaude-code\t~/.claude\t-\t\n" + CLAUDE_MOUNTS.replace("\tclaude\t", "\tclaude-code\t")
+    assert main(["vacuum", "--folders", str(path), "--root", str(tree.mounts), "--dry-run"]) == 0
+    assert "/home/pat/.claude/CLAUDE.md (new, 29 bytes)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "args, error",
+    [
+        (["vacuum"], "can't reach the knowr service"),
+        (["vacuum", "claude-code", "--folders", "x.yaml"], "give a preset or --folders, not both"),
+        (["vacuum", "claude-code", "--interval", "5s"], "--interval and --settle go with --watch"),
+        (["vacuum", "claude-code", "--watch", "--interval", "0"], "the interval must be more than 0"),
+        (["vacuum", "claude-code", "--watch", "--settle", "soon"], "isn't a duration"),
+        (["vacuum", "claude-code", "--root", "/nonexistent"], "nothing is mounted at /nonexistent/claude-code"),
+        (["vacuum", "--folders", "/nonexistent/vacuum.yaml"], "vacuum.yaml"),
+    ],
+)
+def test_vacuum_command_mistakes(args, error, capsys):
+    assert main(args) == 1
+    assert error in capsys.readouterr().err
+
+
+# Codex
+
+SUMMARY = "memories_v2/rollout_summaries/2026-01-02T03-04-05-abcd-orchard_deploys.md"
+CODEX_MOUNTS = (
+    "mount\tcodex\t.\t.\tfile\tAGENTS.md\n"
+    "mount\tcodex\t.\t.\tfile\tmemories_v2/MEMORY.md\n"
+    "mount\tcodex\t.\t.\tfolder\tmemories_v2/extensions/ad_hoc\n"
+    "mount\tcodex\t.\t.\tfile\tmemories/MEMORY.md\n"
+    "mount\tcodex\t.\t.\tfolder\tmemories/extensions/ad_hoc\n"
+)
+CODEX_SUMMARY_MOUNTS = "mount\tcodex\t.\t.\tfolder\tmemories_v2/rollout_summaries\nmount\tcodex\t.\t.\tfolder\tmemories/rollout_summaries\n"
+
+
+@pytest.fixture
+def codex(tmp_path):
+    """A fake ~/.codex mounted as the vacuum would see it, and decoys that must never be read."""
+    root = tmp_path / "folders" / "codex"
+    files = {
+        "AGENTS.md": "# Instructions\n\n- Sign every commit.\n",
+        "memories_v2/MEMORY.md": "# Memory\n\n- The orchard service deploys with Docker Compose on press-02.\n",
+        "memories_v2/extensions/ad_hoc/database.md": "The orchard service uses PostgreSQL 17.\n",
+        "memories_v2/extensions/ad_hoc/team/owners.md": "Bob owns the nightly imports.\n",
+        "memories/MEMORY.md": "# Memory\n\n- Nightly imports run from systemd timers.\n",
+        SUMMARY: "thread_id: 11111111-2222-3333-4444-555555555555\nupdated_at: 2026-01-02T03:04:06+00:00\ncwd: /home/alice/orchard\n\nThe user deploys the orchard service on press-02.\n",
+    }
+    decoys = [
+        "auth.json",
+        "config.toml",
+        "history.jsonl",
+        "session_index.jsonl",
+        "state_5.sqlite",
+        "memories_v2_1.sqlite",
+        "sessions/2026/01/02/rollout-2026-01-02T03-04-05-11111111.jsonl",
+        "memories_v2/memory_summary.md",
+        "memories_v2/raw_memories.md",
+        "memories_v2/phase2_workspace_diff.md",
+        "memories_v2/.git/config",
+        "memories_v2/extensions/ad_hoc/instructions.md",
+        "memories_v2/extensions/ad_hoc/notes.txt",
+        "memories_v2/extensions/other/notes.md",
+        "memories_v2/rollout_summaries/deeper/old.md",
+        "memories/extensions/ad_hoc/instructions.md",
+        "skills/demo/SKILL.md",
+    ]
+    for name in files:
+        _write(root / name, files[name])
+    for name in decoys:
+        _write(root / name, f"{MARKER} {name}\n")
+    outside = tmp_path / "outside"
+    _write(outside / "private.md", f"{MARKER} outside\n")
+    (root / "memories_v2/extensions/ad_hoc/link.md").symlink_to(outside / "private.md")
+    return Tree(root, outside, "", files)
+
+
+def test_codex_sends_its_memories_and_reads_nothing_else(service, codex, watched, capsys):
+    before = codex.hashes()
+    watched.clear()
+    assert main(["vacuum", "codex", "--root", str(codex.mounts)]) == 0
+    seen = list(watched)
+    lines = capsys.readouterr().out.splitlines()
+
+    sent = sorted(name for name in codex.files if name != SUMMARY)
+    assert lines[0] == f"vacuum: {len(sent)} files in codex: {len(sent)} new, 0 changed, 0 unchanged"
+    assert [line.split(":")[0] for line in lines if line.startswith("Sent ")] == ["Sent user files"]
+    assert lines[-1] == "Skipped ~/.codex/memories_v2/extensions/ad_hoc/link.md: symbolic link"
+    (envelopes,) = stored(service).values()
+    envelopes = by_path(envelopes)
+    assert sorted(envelopes) == [f"~/.codex/{name}" for name in sent]
+    folders = {path.removeprefix("~/.codex/"): envelope["origin"]["label"] for path, envelope in envelopes.items()}
+    assert folders == {
+        "AGENTS.md": "user-instructions",
+        "memories/MEMORY.md": "memory",
+        "memories_v2/MEMORY.md": "memory",
+        "memories_v2/extensions/ad_hoc/database.md": "ad-hoc-note",
+        "memories_v2/extensions/ad_hoc/team/owners.md": "ad-hoc-note",
+    }
+    origin = envelopes["~/.codex/memories_v2/MEMORY.md"]["origin"]
+    assert (origin["tool"], origin["project"], origin["memory"]) == ("codex", None, None)
+
+    history = git(service, "log", "--all", "-p")
+    assert MARKER not in history and MARKER not in service.logged()
+    top = str(codex.root.parent.parent)
+    opened = {path for event, path in seen if event == "open" and path.startswith(top)}
+    assert opened == {str(codex.root / name) for name in sent}
+    listed = {path for event, path in seen if event != "open" and path.startswith(top)}
+    assert listed == {str(codex.root / name) for name in ("memories_v2/extensions/ad_hoc", "memories_v2/extensions/ad_hoc/team", "memories/extensions/ad_hoc")}
+    assert codex.hashes() == before
+
+
+def test_codex_session_summaries_are_an_option(codex, tmp_path):
+    text = "version: 0\nfolders:\n  - name: codex\n    preset: codex\n"
+    (plain,) = vacuum.parse_folders(text, codex.mounts).folders
+    assert vacuum.mounts([plain]) == "folder\tcodex\tcodex\t~/.codex\t-\t\n" + CODEX_MOUNTS
+    assert SUMMARY not in [candidate.relative for candidate in vacuum.candidates(plain)]
+
+    (summaries,) = vacuum.parse_folders(text + "    enable: [rollout_summaries]\n", codex.mounts).folders
+    listed = vacuum.mounts([summaries])
+    assert listed.startswith("folder\tcodex\tcodex\t~/.codex\t-\t\n")
+    assert sorted(listed.splitlines()[1:]) == sorted((CODEX_MOUNTS + CODEX_SUMMARY_MOUNTS).splitlines())
+    found = {candidate.relative: candidate for candidate in vacuum.candidates(summaries) if not candidate.skip}
+    assert found[SUMMARY].origin_label == "session-summary"
+    assert "memories_v2/rollout_summaries/deeper/old.md" not in found
+
+
+def test_codex_host_variable_is_listed_for_the_script(capsys):
+    assert main(["vacuum", "codex", "--mounts"]) == 0
+    assert capsys.readouterr().out == "folder\tcodex\tcodex\t~/.codex\tCODEX_HOME\t\n" + CODEX_MOUNTS
+
+
+@pytest.mark.parametrize(
+    "folder, error",
+    [
+        ("{name: a, preset: codex, enable: [summaries]}", "folder 'a': preset codex has no option named summaries"),
+        ("{name: a, preset: claude-code, enable: [rollout_summaries]}", "preset claude-code has no option named rollout_summaries"),
+        ("{name: a, path: ~/a, include: ['*.md'], enable: [rollout_summaries]}", "folder 'a' turns on options, which only a preset has"),
+    ],
+)
+def test_option_mistakes(folder, error):
+    with pytest.raises(vacuum.VacuumError, match=error):
+        vacuum.parse_folders(f"version: 0\nfolders:\n  - {folder}\n")
+
+
+# agy
+
+ORCHARD = "~/Code/orchard"
+PRESS = "/srv/press"
+AGY_FOLDERS = f"version: 0\nfolders:\n  - name: agy\n    preset: agy\n    workspaces: [{ORCHARD}, {PRESS}]\n"
+
+
+@pytest.fixture
+def agy(tmp_path):
+    """A fake ~/.gemini and two workspaces, mounted as the vacuum would see them, and decoys that must never be read."""
+    root = tmp_path / "folders" / "agy"
+    files = {
+        "GEMINI.md": "# Preferences\n\n- Answer in British English.\n",
+        "config/AGENTS.md": "- Prefer PostgreSQL over SQLite.\n",
+        "config/rules/style.md": "- No emoji in commit messages.\n",
+        "workspaces/0/AGENTS.md": "# Orchard\n\n- Deploy with Docker Compose on press-02.\n",
+        "workspaces/0/.agents/rules/imports.md": "- Nightly imports run from systemd timers.\n",
+        "workspaces/1/GEMINI.md": "# Press\n\n- press-01 is retired.\n",
+    }
+    decoys = [
+        "oauth_creds.json",
+        "google_accounts.json",
+        "settings.json",
+        "antigravity-cli/brain/aaaaaaaa/transcript.md",
+        "antigravity-cli/conversations/aaaaaaaa.db",
+        "antigravity-cli/history.jsonl",
+        "extensions/demo/GEMINI.md",
+        "skills/demo/SKILL.md",
+        "config/rules/readme.txt",
+        "config/plugins/demo/rules/x.md",
+        "workspaces/0/README.md",
+        "workspaces/0/src/main.md",
+        "workspaces/0/.agents/workflows/deploy.md",
+        "workspaces/0/.git/config",
+        "workspaces/1/notes/GEMINI.md",
+    ]
+    for name in files:
+        _write(root / name, files[name])
+    for name in decoys:
+        _write(root / name, f"{MARKER} {name}\n")
+    outside = tmp_path / "outside"
+    _write(outside / "private.md", f"{MARKER} outside\n")
+    (root / "workspaces/0/.agents/rules/link.md").symlink_to(outside / "private.md")
+    return Tree(root, outside, "", files)
+
+
+def _agy_path(relative: str) -> str:
+    if relative.startswith("workspaces/0/"):
+        return f"{ORCHARD}/{relative.removeprefix('workspaces/0/')}"
+    if relative.startswith("workspaces/1/"):
+        return f"{PRESS}/{relative.removeprefix('workspaces/1/')}"
+    return f"~/.gemini/{relative}"
+
+
+def test_agy_sends_global_and_workspace_files_and_reads_nothing_else(service, agy, watched, capsys, monkeypatch):
+    monkeypatch.setattr(sys, "stdin", io.StringIO(AGY_FOLDERS))
+    before = agy.hashes()
+    watched.clear()
+    assert main(["vacuum", "--folders", "-", "--root", str(agy.mounts)]) == 0
+    seen = list(watched)
+    lines = capsys.readouterr().out.splitlines()
+
+    assert lines[0] == "vacuum: 6 files in agy: 6 new, 0 changed, 0 unchanged"
+    batches = sorted(line.split(":")[0] for line in lines if line.startswith("Sent "))
+    assert batches == [f"Sent project {PRESS}", f"Sent project {ORCHARD}", "Sent user files"]
+    assert lines[-1] == f"Skipped {ORCHARD}/.agents/rules/link.md: symbolic link"
+    envelopes = by_path(envelope for group in stored(service).values() for envelope in group)
+    assert sorted(envelopes) == sorted(_agy_path(name) for name in agy.files)
+    origins = {path: (e["origin"]["tool"], e["origin"]["label"], e["origin"]["project"]) for path, e in envelopes.items()}
+    assert origins == {
+        "~/.gemini/GEMINI.md": ("agy", "user-instructions", None),
+        "~/.gemini/config/AGENTS.md": ("agy", "user-instructions", None),
+        "~/.gemini/config/rules/style.md": ("agy", "user-rules", None),
+        f"{ORCHARD}/AGENTS.md": ("agy", "workspace-instructions", ORCHARD),
+        f"{ORCHARD}/.agents/rules/imports.md": ("agy", "workspace-rules", ORCHARD),
+        f"{PRESS}/GEMINI.md": ("agy", "workspace-instructions", PRESS),
+    }
+
+    history = git(service, "log", "--all", "-p")
+    assert MARKER not in history and MARKER not in service.logged()
+    top = str(agy.root.parent.parent)
+    opened = {path for event, path in seen if event == "open" and path.startswith(top)}
+    assert opened == {str(agy.root / name) for name in agy.files}
+    listed = {path for event, path in seen if event != "open" and path.startswith(top)}
+    assert listed == {str(agy.root / name) for name in ("config/rules", "workspaces/0/.agents/rules")}
+    assert agy.hashes() == before
+
+
+def test_agy_reads_no_workspace_a_folder_doesnt_list(agy):
+    (plain,) = vacuum.parse_folders("version: 0\nfolders:\n  - {name: agy, preset: agy}\n", agy.mounts).folders
+    assert [candidate.relative for candidate in vacuum.candidates(plain)] == ["GEMINI.md", "config/AGENTS.md", "config/rules/style.md"]
+    assert vacuum.mounts([plain]) == (
+        "folder\tagy\tagy\t~/.gemini\t-\t\n"
+        "mount\tagy\t.\t.\tfile\tAGENTS.md\n"
+        "mount\tagy\t.\t.\tfile\tGEMINI.md\n"
+        "mount\tagy\t.\t.\tfile\tconfig/AGENTS.md\n"
+        "mount\tagy\t.\t.\tfile\tconfig/GEMINI.md\n"
+        "mount\tagy\t.\t.\tfolder\tconfig/rules\n"
+    )
+    (listed,) = vacuum.parse_folders(AGY_FOLDERS, agy.mounts).folders
+    assert vacuum.mounts([listed]).endswith(
+        f"mount\tagy\t{ORCHARD}\tworkspaces/0\tfile\tAGENTS.md\n"
+        f"mount\tagy\t{ORCHARD}\tworkspaces/0\tfile\tGEMINI.md\n"
+        f"mount\tagy\t{ORCHARD}\tworkspaces/0\tfolder\t.agents/rules\n"
+        f"mount\tagy\t{PRESS}\tworkspaces/1\tfile\tAGENTS.md\n"
+        f"mount\tagy\t{PRESS}\tworkspaces/1\tfile\tGEMINI.md\n"
+        f"mount\tagy\t{PRESS}\tworkspaces/1\tfolder\t.agents/rules\n"
+    )
+    assert vacuum.single_files(listed) == [agy.root / name for name in ("GEMINI.md", "config/AGENTS.md", "workspaces/0/AGENTS.md", "workspaces/1/GEMINI.md")]
+    excluded = vacuum.Folder("agy", agy.root, "~/.gemini", "agy", exclude=("**/AGENTS.md",), workspaces=(ORCHARD,))
+    assert [candidate.display for candidate in vacuum.candidates(excluded) if not candidate.skip] == [
+        "~/.gemini/GEMINI.md",
+        "~/.gemini/config/rules/style.md",
+        f"{ORCHARD}/AGENTS.md",
+        f"{ORCHARD}/.agents/rules/imports.md",
+    ]
+
+
+def test_agy_records_a_deleted_workspace_file(service, agy, capsys):
+    (folder,) = vacuum.parse_folders(AGY_FOLDERS, agy.mounts).folders
+    assert vacuum.run(Client(), "me", [folder], sys.stdout) == 0
+    (agy.root / "workspaces/0/AGENTS.md").unlink()
+    capsys.readouterr()
+    assert vacuum.run(Client(), "me", [folder], sys.stdout, dry_run=True) == 0
+    out = capsys.readouterr().out
+    assert f"Would record as deleted: {ORCHARD}/AGENTS.md" in out
+    assert out.count("Would record as deleted") == 1
+
+
+def test_each_folder_is_its_own_batch_in_a_run_with_several(service, codex, agy, capsys):
+    loaded = vacuum.parse_folders(f"{AGY_FOLDERS}  - name: codex\n    preset: codex\n", agy.mounts)
+    assert vacuum.run(Client(), "me", loaded.folders, sys.stdout, dry_run=True) == 0
+    assert [line.split(":")[0] for line in capsys.readouterr().out.splitlines() if line.startswith("Would send ")] == [
+        "Would send agy user files",
+        f"Would send agy project {PRESS}",
+        f"Would send agy project {ORCHARD}",
+        "Would send codex user files",
+    ]
+    assert vacuum.run(Client(), "me", loaded.folders, sys.stdout) == 0
+    assert [line.split(":")[0] for line in capsys.readouterr().out.splitlines() if line.startswith("Sent ")] == [
+        "Sent agy user files",
+        f"Sent agy project {PRESS}",
+        f"Sent agy project {ORCHARD}",
+        "Sent codex user files",
+    ]
+    tools = sorted(tuple(sorted({envelope["origin"]["tool"] for envelope in group})) for group in stored(service).values())
+    assert tools == [("agy",), ("agy",), ("agy",), ("codex",)]
+
+
+def test_watching_several_folders_names_each_batch(service, codex, agy):
+    loaded = vacuum.parse_folders(f"{AGY_FOLDERS}  - name: codex\n    preset: codex\n", agy.mounts)
+    clock = Clock(lambda cycle, now: None)
+    out = Output()
+    assert vacuum.watch(Recorder(), "me", loaded.folders, out, interval=60, settle=300, clock=clock.time, sleep=clock.sleep, cycles=8) == 0
+    assert sorted(line.split(":")[0] for line in out.lines if line.startswith("Sent ")) == [
+        f"Sent agy project {PRESS}",
+        f"Sent agy project {ORCHARD}",
+        "Sent agy user files",
+        "Sent codex user files",
+    ]
+
+
+@pytest.mark.parametrize(
+    "folder, error",
+    [
+        ("{name: a, preset: claude-code, workspaces: [~/x]}", "folder 'a' lists workspaces, which only a preset that reads them takes"),
+        ("{name: a, path: ~/a, include: ['*.md'], workspaces: [~/x]}", "folder 'a' lists workspaces"),
+        ("{name: a, preset: agy, workspaces: [x]}", "workspaces"),
+        ("{name: a, preset: agy, workspaces: [~/x/]}", "workspaces"),
+        ("{name: a, preset: agy, workspaces: [~/x, ~/x]}", "workspaces"),
+    ],
+)
+def test_workspace_mistakes(folder, error):
+    with pytest.raises((vacuum.VacuumError, vacuum.files.FileError), match=error):
+        vacuum.parse_folders(f"version: 0\nfolders:\n  - {folder}\n")
+
+
+@pytest.mark.parametrize(
+    "top, workspace, error",
+    [
+        ("workspaces", "{mount: [{file: AGENTS.md}], read: [{glob: AGENTS.md, label: x}]}", "can't mount workspaces/ or \\* at the top"),
+        ("notes", "{mount: [{folder: '*'}], read: [{glob: '{project}/AGENTS.md', label: x}]}", "can't use \\{project\\}"),
+    ],
+)
+def test_preset_workspace_mistakes(monkeypatch, top, workspace, error):
+    text = f"version: 0\ntool: demo\npath: ~/.demo\nmount: [{{folder: {top}}}]\nread: [{{glob: 'x.md', label: x}}]\nworkspace: {workspace}\n"
+    monkeypatch.setattr(vacuum.files, "preset_names", lambda: ("demo",))
+    monkeypatch.setattr(vacuum.files, "preset_text", lambda name: text)
+    vacuum.load_preset.cache_clear()
+    try:
+        with pytest.raises(vacuum.VacuumError, match=error):
+            vacuum.load_preset("demo")
+    finally:
+        vacuum.load_preset.cache_clear()
+
+
+# Remote
+
+
+def test_the_vacuum_pushes_over_http_with_a_token(service, tree, tmp_path, monkeypatch, capsys):
+    created = service.cli("token", "create", "laptop", "--scope", "write")
+    token_file = tmp_path / "token"
+    token_file.write_text(created.stdout)
+    token_file.chmod(0o600)
+    monkeypatch.setenv("KNOWR_URL", f"http://127.0.0.1:{service.port}")
+    monkeypatch.setenv("KNOWR_TOKEN_FILE", str(token_file))
+    monkeypatch.setenv("KNOWR_SOCKET", str(tmp_path / "no-socket"))
+    assert vacuum_cli(tree) == 0
+    envelopes = [envelope for group in stored(service).values() for envelope in group]
+    assert len(envelopes) == 6
+    assert {(e["token"], e["channel"], e["client"]) for e in envelopes} == {("laptop", "vacuum", vacuum.CLIENT)}
+    assert created.stdout.strip() not in capsys.readouterr().out + service.logged()
+
+
+def test_a_read_token_cant_push(service, tree, tmp_path, monkeypatch, capsys):
+    token_file = tmp_path / "token"
+    token_file.write_text(service.cli("token", "create", "reader", "--scope", "read").stdout)
+    monkeypatch.setenv("KNOWR_URL", f"http://localhost:{service.port}/")
+    monkeypatch.setenv("KNOWR_TOKEN_FILE", str(token_file))
+    assert vacuum_cli(tree) == 1
+    assert capsys.readouterr().err == "knowr: this token can only read space me\n"
+
+
+def test_remote_addresses_and_token_files(tmp_path, monkeypatch):
+    with pytest.raises(ValueError, match="use https"):
+        RemoteClient("http://knowr.example:8765", "knowr_x")
+    with pytest.raises(ValueError, match="isn't an http or https URL"):
+        RemoteClient("ftp://knowr.example", "knowr_x")
+    with pytest.raises(ValueError, match="query"):
+        RemoteClient("https://knowr.example/?a=b", "knowr_x")
+    connection = RemoteClient("https://knowr.example:8443/knowr", "knowr_x")._connection()
+    assert connection._context.minimum_version == ssl.TLSVersion.TLSv1_3
+    assert connection._context.verify_mode == ssl.CERT_REQUIRED and connection._context.check_hostname
+    monkeypatch.setenv("KNOWR_URL", "https://knowr.example")
+    monkeypatch.delenv("KNOWR_TOKEN_FILE", raising=False)
+    with pytest.raises(ValueError, match="needs KNOWR_TOKEN_FILE"):
+        from_env()
+    secret = tmp_path / "token"
+    secret.write_text("password123 not a token\n")
+    monkeypatch.setenv("KNOWR_TOKEN_FILE", str(secret))
+    with pytest.raises(ValueError, match="doesn't hold a knowr token") as raised:
+        from_env()
+    assert "password123" not in str(raised.value)
+    monkeypatch.setenv("KNOWR_TOKEN_FILE", str(tmp_path / "missing"))
+    with pytest.raises(ValueError, match="can't read KNOWR_TOKEN_FILE"):
+        from_env()
+    monkeypatch.delenv("KNOWR_URL")
+    assert type(from_env()) is Client

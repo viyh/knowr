@@ -1,0 +1,701 @@
+"""The service end to end: a real `knowr serve`, called over its socket, its port, and the CLI."""
+
+import itertools
+import json
+import os
+import re
+import socket
+import stat
+import subprocess
+import time
+
+import jsonschema
+import pytest
+
+from knowr import __version__, files
+from knowr.instance import create_space
+from knowr import service as service_module
+from knowr.service import INSTRUCTIONS, MAX_BODY, SignIns, host_name
+from knowr.tokens import TOKEN, process, generate
+
+
+NAMES = itertools.count(1)
+
+
+def make_token(served, name: str | None, scope: str, *spaces: str) -> str:
+    name = name or f"token-{next(NAMES)}"
+    result = served.cli("token", "create", name, "--scope", scope, *[arg for space in spaces for arg in ("--space", space)])
+    assert result.returncode == 0, result.stderr
+    token = result.stdout.strip()
+    assert TOKEN.fullmatch(token)
+    return token
+
+
+def tell(served, text: str, **fields) -> dict:
+    answer = served.local("POST", "/v0/s/me/tell", {"source": text, **fields})
+    assert answer.status == 200, answer.body
+    return answer.body
+
+
+def test_health_needs_no_token_and_says_little(served):
+    answer = served.http("GET", "/v0/health")
+    assert answer.status == 200
+    assert answer.body == {"status": "ok", "version": __version__}
+    assert "server" not in answer.headers
+
+
+@pytest.mark.parametrize(
+    "authorization",
+    [None, "Bearer", "Bearer ", "Basic dXNlcjpwYXNz", "Bearer knowr_notatoken", "bearer " + "knowr_" + "a" * 52],
+)
+def test_the_port_needs_a_valid_token(served, authorization):
+    headers = {} if authorization is None else {"Authorization": authorization}
+    answer = served.http("POST", "/v0/s/me/ask", {"query": "anything"}, headers=headers)
+    assert answer.status == 401
+    assert answer.body == {"error": "a valid token is required"}
+    assert answer.headers["www-authenticate"] == "Bearer"
+
+
+@pytest.mark.parametrize("host", ["localhost", "LOCALHOST:8765", "127.0.0.1:1", "[::1]:8765", "[::1]"])
+def test_local_host_names_pass_the_host_check(served, host):
+    assert served.http("POST", "/v0/s/me/ask", {}, host=host).status == 401
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["", "eve.example", "eve.example:8765", "localhost.eve.example", "localhost:", "localhost:x", "127.0.0.2", "[::1", "[::1]x", "::1"],
+)
+def test_other_hosts_are_refused_before_the_token_check(served, host):
+    token = make_token(served, None, "read")
+    for presented in (None, token):
+        answer = served.http("POST", "/v0/s/me/ask", {}, token=presented, host=host)
+        assert (answer.status, answer.body) == (403, {"error": "this Host isn't allowed"})
+    assert served.http("GET", "/v0/health", host=host).status == 403
+
+
+@pytest.mark.parametrize("host", [None, ["localhost", "localhost"], ["localhost", "eve.example"]])
+def test_a_missing_or_repeated_host_is_refused_by_the_http_layer(served, host):
+    assert served.http("POST", "/v0/s/me/ask", {}, host=host).status == 400
+
+
+@pytest.mark.parametrize("origin", ["http://localhost:8765", "https://eve.example", "null"])
+def test_browser_requests_are_refused(served, origin):
+    token = make_token(served, None, "read")
+    answer = served.http("POST", "/v0/s/me/ask", {"query": "x"}, token=token, headers={"Origin": origin})
+    assert answer.status == 403
+    assert answer.body == {"error": "requests from browsers aren't allowed"}
+
+
+def test_host_name():
+    assert host_name("LocalHost:8765") == "localhost"
+    assert host_name("[::1]:80") == "::1"
+    assert host_name("example.com") == "example.com"
+    for bad in ("localhost:", "localhost:80x", "[::1", "[::1]:", "[::1]80"):
+        assert host_name(bad) == ""
+
+
+def test_a_read_token_asks_and_can_be_revoked(served):
+    token = make_token(served, "laptop", "read")
+    text = (served.root / "data" / "tokens.yaml").read_text()
+    assert token not in text and process(token) in text
+    assert stat.S_IMODE((served.root / "data" / "tokens.yaml").stat().st_mode) == 0o600
+
+    answer = served.http("POST", "/v0/s/me/ask", {"query": "anything"}, token=token)
+    assert answer.status == 200
+    assert answer.body["text"].startswith('ask "anything" (budget 2000, used ')
+    refused = served.http("POST", "/v0/s/me/tell", {"source": "a fact"}, token=token)
+    assert refused.status == 403
+    assert refused.body == {"error": "this token can only read space me"}
+
+    listed = served.cli("token", "list")
+    row = next(line for line in listed.stdout.splitlines() if line.startswith("laptop "))
+    assert row.split()[:4] == ["laptop", "local", "read", "me"]
+    assert "never" not in row
+
+    assert served.cli("token", "revoke", "laptop").stdout == "Revoked token laptop.\n"
+    assert served.http("POST", "/v0/s/me/ask", {"query": "anything"}, token=token).status == 401
+    assert token not in served.logged()
+
+
+def test_token_commands_refuse_mistakes(served):
+    make_token(served, "twice", "read")
+    again = served.cli("token", "create", "twice", "--scope", "read")
+    assert (again.returncode, again.stderr) == (1, "knowr: there's already a token named 'twice'\n")
+    missing = served.cli("token", "create", "elsewhere", "--scope", "read", "--space", "nowhere")
+    assert (missing.returncode, missing.stderr) == (1, "knowr: there's no space named 'nowhere'\n")
+    unknown = served.cli("token", "revoke", "ghost")
+    assert (unknown.returncode, unknown.stderr) == (1, "knowr: there's no token named 'ghost'\n")
+
+
+def test_a_write_token_tells_over_http(served):
+    token = make_token(served, "ci", "write")
+    answer = served.http("POST", "/v0/s/me/tell", {"source": "The CI runner moved to the closet box."}, token=token, headers={"User-Agent": "curl/8.17"})
+    assert answer.status == 200
+    envelope = json.loads(_envelope(served, answer.body["source"]))
+    assert (envelope["channel"], envelope["client"], envelope["token"], envelope["trust"]) == ("http", "curl/8.17", "ci", "agent")
+    for channel in ("cli",):
+        refused = served.http("POST", "/v0/s/me/tell", {"source": "x", "channel": channel}, token=token)
+        assert refused.status == 400
+        assert refused.body == {"error": "channel must be one of http, mcp, vacuum, share"}
+    assert "closet box" not in served.logged()
+
+
+def _envelope(served, raw_path: str) -> str:
+    repo = served.root / "data" / "spaces" / "me"
+    branches = subprocess.run(["git", "-C", str(repo), "branch", "--list", "knowr/c/*", "--format=%(refname)"], capture_output=True, text=True, check=True)
+    for ref in branches.stdout.split():
+        shown = subprocess.run(["git", "-C", str(repo), "show", f"{ref}:{raw_path.rsplit('.', 1)[0]}.json"], capture_output=True, text=True)
+        if shown.returncode == 0:
+            return shown.stdout
+    raise AssertionError(f"no envelope for {raw_path}")
+
+
+def test_tokens_reach_only_their_spaces(served):
+    create_space(served.root / "data" / "spaces" / "work")
+    token = make_token(served, "home", "write", "me")
+    for path, body in (("/v0/s/work/ask", {"query": "x"}), ("/v0/s/work/tell", {"source": "x"})):
+        answer = served.http("POST", path, body, token=token)
+        assert answer.status == 404
+        assert answer.body == {"error": "there's no space named 'work'"}
+    assert served.local("POST", "/v0/s/work/ask", {"query": "x"}).status == 200
+    instructions = served.http("GET", "/v0/instructions", token=token).body["instructions"]
+    assert "\nme: " in instructions and "\nwork: " not in instructions
+    assert "\nwork: " in served.local("GET", "/v0/instructions").body["instructions"]
+
+
+def test_administration_is_only_on_the_socket(served):
+    token = make_token(served, "admin-try", "write")
+    for method, path in (("GET", "/v0/admin/tokens"), ("POST", "/v0/admin/tokens"), ("DELETE", "/v0/admin/tokens/admin-try"), ("GET", "/v0/admin/spaces"), ("GET", "/v0/admin/health"), ("POST", "/v0/admin/health/reports"), ("POST", "/v0/admin/health/pause"), ("POST", "/v0/admin/s/me/rebuild")):
+        answer = served.http(method, path, {} if method == "POST" else None, token=token)
+        assert answer.status == 404, (method, path)
+    assert served.local("GET", "/v0/admin/spaces").status == 200
+
+
+def test_the_cli_tells_and_asks(served):
+    text = "Rotated the build box host key today.\nKEX is now mlkem768x25519-sha256.\n"
+    told = served.cli("tell", "-", "--note", "from a terminal", input=text)
+    assert told.returncode == 0, told.stderr
+    receipt = json.loads(told.stdout)
+    assert receipt["status"] == "unprocessed"
+    assert json.loads(served.cli("tell", input=text).stdout) == receipt
+
+    answer = served.cli("ask", "build", "box", "kex").stdout
+    assert answer.startswith('ask "build box kex" (budget 2000, used ')
+    assert f"- {receipt['source']} (cli, unprocessed, received " in answer
+    page = served.cli("ask", "--page", receipt["source"]).stdout
+    assert page.startswith(f"ask --page {receipt['source']} (budget 2000, used ")
+    assert "KEX is now mlkem768x25519-sha256." in page
+    assert "unprocessed source" in served.cli("ask").stdout
+    assert served.cli("ask", "--map", "kex").stdout.startswith('ask --map "kex"')
+    assert served.cli("ask", "kex", "--budget", "1").returncode == 0
+
+    note = served.root / "plain.txt"
+    note.write_text("A plain text fact about the NAS.\n")
+    plain = json.loads(served.cli("tell", str(note)).stdout)
+    assert plain["source"].endswith(".txt")
+
+
+def test_the_cli_reports_refusals(served, fake):
+    secret = fake("knowr.token")
+    result = served.cli("tell", "-", input=f"line one\ntoken {secret}\n")
+    assert result.returncode == 1
+    assert result.stderr.startswith("knowr: the source looks like it contains a secret (knowr.token on line 2), so nothing was stored.")
+    assert secret not in result.stderr + result.stdout + served.logged()
+    bad = served.cli("ask", "x", "--page", "pages/reference/x.md")
+    assert (bad.returncode, bad.stderr) == (1, "knowr: ask takes a page or a query, not both\n")
+    assert served.cli("ask", "--budget", "0").stderr == "knowr: budget must be a whole number from 1 to 100000\n"
+    assert served.cli("ask", "--space", "nowhere").stderr == "knowr: there's no space named 'nowhere'\n"
+
+
+def test_secrets_are_refused_with_their_rule_and_line(served, fake):
+    secret = fake("knowr.token")
+    answer = served.local("POST", "/v0/s/me/tell", {"source": f"first line\nthe token is {secret}\n"})
+    assert answer.status == 422
+    assert answer.body["reason"] == "secret"
+    assert answer.body["problems"] == [{"rule": "knowr.token", "line": 2, "field": "source"}]
+    assert secret not in json.dumps(answer.body) + served.logged()
+
+
+@pytest.mark.parametrize(
+    ("body", "headers", "status", "error"),
+    [
+        (b"{}", {"Content-Type": "text/plain"}, 415, "send the request body as application/json"),
+        (b"{}", {}, 415, "send the request body as application/json"),
+        (b"{not json", {"Content-Type": "application/json"}, 400, "the request body isn't valid JSON"),
+        (b'{"budget": NaN}', {"Content-Type": "application/json"}, 400, "the request body isn't valid JSON"),
+        ([1, 2], {}, 400, "the request body must be a JSON object"),
+        ({"question": "x"}, {}, 400, "unknown field 'question'"),
+        ({"since": "2026-12-01"}, {}, 400, "unknown field 'since'"),
+        ({"as_of": "2026-12-01", "page": "pages/reference/a.md"}, {}, 400, "as_of works with a query, or alone for every claim then; not with page or map"),
+        ({"budget": "100"}, {}, 400, "budget must be a whole number"),
+        ({"budget": True}, {}, 400, "budget must be a whole number"),
+        ({"budget": 0}, {}, 400, "budget must be a whole number from 1 to 100000"),
+        ({"map": "yes"}, {}, 400, "map must be true or false"),
+        ({"query": 5}, {}, 400, "query must be a string"),
+        ({"query": "x", "page": "pages/reference/a.md"}, {}, 400, "ask takes a page or a query, not both"),
+        ({"page": "pages/reference/none.md"}, {}, 400, "space me has no page or source pages/reference/none.md"),
+    ],
+)
+def test_ask_requests_are_checked(served, body, headers, status, error):
+    answer = served.local("POST", "/v0/s/me/ask", body, headers=headers)
+    assert (answer.status, answer.body) == (status, {"error": error})
+
+
+def test_tell_requests_are_checked(served):
+    assert served.local("POST", "/v0/s/me/tell", {}).body == {"error": "source is required"}
+    assert served.local("POST", "/v0/s/me/tell", {"source": "x", "channel": "http"}).body == {"error": "channel must be one of cli, mcp, vacuum, share"}
+    assert served.local("POST", "/v0/s/me/tell", {"source": "x", "origin": {}}).body == {"error": "unknown field 'origin'"}
+    empty = served.local("POST", "/v0/s/me/tell", {"source": "  \n"})
+    assert (empty.status, empty.body["reason"]) == (422, "empty")
+    media = served.local("POST", "/v0/s/me/tell", {"source": "x", "media_type": "text/html"})
+    assert (media.status, media.body["reason"]) == (422, "media-type")
+
+
+def test_large_bodies_are_refused(served):
+    declared = served.local("POST", "/v0/s/me/tell", b"{}", headers={"Content-Type": "application/json", "Content-Length": str(MAX_BODY + 1)})
+    assert (declared.status, declared.body) == (413, {"error": f"the request body is larger than {MAX_BODY:,} bytes"})
+    too_big = served.local("POST", "/v0/s/me/tell", {"source": "x" * (1_000_001)})
+    assert (too_big.status, too_big.body["reason"]) == (422, "too-large")
+
+
+def test_unknown_routes_and_methods(served):
+    assert served.local("GET", "/v0/nothing").body == {"error": "there's nothing here"}
+    assert served.local("GET", "/v0/s/me/ask").status == 405
+    assert served.local("GET", "/v0/s/me/ask").body == {"error": "this method isn't allowed here"}
+
+
+def test_instructions_end_with_a_line_per_space(served):
+    instructions = served.local("GET", "/v0/instructions").body["instructions"]
+    assert instructions.startswith(INSTRUCTIONS + "\n\n")
+    assert "\nme: Personal knowledge: facts, decisions, preferences, procedures, and status." in instructions
+    assert served.local("GET", "/v0/instructions?spaces=none").body["instructions"] == INSTRUCTIONS
+    assert served.local("GET", "/v0/instructions?spaces=some").status == 400
+
+
+def test_schemas_are_served(served):
+    receipt_schema = served.local("GET", "/v0/schema/receipt").body
+    assert receipt_schema == files.schema("receipt")
+    receipt = tell(served, "A fact for the schema test.")
+    jsonschema.validate(receipt, receipt_schema)
+    assert served.local("GET", "/v0/schema/config").status == 404
+    assert json.loads(served.cli("schema", "envelope").stdout) == files.schema("envelope")
+
+
+def test_the_socket_is_private(served):
+    assert stat.S_ISSOCK(served.socket.stat().st_mode)
+    assert stat.S_IMODE(served.socket.stat().st_mode) == 0o600
+
+
+def test_space_list_and_rebuild(served):
+    assert "me: Personal knowledge" in served.cli("space", "list").stdout
+    assert served.cli("index", "--rebuild", "--space", "me").stdout == "Rebuilt the index for space me.\n"
+    before = served.cli("ask", "kex").stdout
+    (served.root / "cache" / "index" / "me.duckdb").unlink()
+    assert served.cli("index", "--rebuild").returncode == 0
+    assert served.cli("ask", "kex").stdout == before
+
+
+def test_requests_are_logged_without_secrets(served):
+    token = make_token(served, "logged", "read")
+    served.http("POST", "/v0/s/me/ask", {"query": "kex"}, token=token)
+    wanted = ["knowr.service: port POST /v0/s/me/ask 200 logged", "knowr.service: socket POST /v0/admin/tokens 200 -"]
+    deadline = time.monotonic() + 10
+    while (missing := [end for end in wanted if not any(line.endswith(end) for line in served.logged().splitlines())]) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert missing == []
+    assert token not in served.logged()
+    assert "Authorization" not in served.logged()
+
+
+def test_health_shows_reports_requests_and_activity_without_any_text(served):
+    token = make_token(served, "health-try", "write")
+    served.http("POST", "/v0/s/me/ask", {"query": "kex"}, token=token)
+    change = tell(served, "The cellar door sticks when it rains.\n")["change"]
+    state = {"name": "qwen", "model": "qwen4", "queue": 1}
+    body = {"id": "0123456789abcdef", "part": "process", "every": 5, "state": state, "usage": None}
+    assert served.local("POST", "/v0/admin/health/reports", body).status == 200
+    assert served.local("POST", "/v0/admin/health/reports", body | {"part": "other"}).status == 400
+    assert served.local("POST", "/v0/admin/health/reports", body | {"extra": 1}).status == 400
+    found = served.local("GET", "/v0/admin/health").body
+    assert [part["state"] for part in found["parts"] if part["part"] == "process"] == [state]
+    assert "health-try" in [item["token"] for item in found["tokens"]]
+    assert found["searches"]["hour"] >= 1 and found["storage"]["used"] > 0
+    assert any(event["kind"] == "source" and event["change"] == change for event in found["events"])
+    assert "cellar" not in json.dumps(found) and token not in json.dumps(found)
+    assert "/v0/admin/health 200" not in served.logged()
+
+
+def test_a_change_a_model_gave_up_on_can_be_tried_again(served):
+    state = {"name": "qwen", "failures": [{"space": "me", "change": "c0000000a"}]}
+    body = {"id": "00000000000000aa", "part": "process", "every": 5, "state": state, "usage": None}
+    assert served.local("POST", "/v0/admin/health/reports", body).status == 200
+    asked = served.local("POST", "/v0/admin/health/again", {"space": "me", "change": "c0000000a"})
+    assert (asked.status, asked.body) == (200, {"names": ["qwen"]})
+    assert served.local("POST", "/v0/admin/health/reports", body).body["again"] == [["me", "c0000000a"]]
+    assert served.local("POST", "/v0/admin/health/again", {"space": "me", "change": "c0000000b"}).status == 400
+    served.local("POST", "/v0/admin/health/reports", body | {"ending": True})
+
+
+def test_a_revoked_token_leaves_the_health_page(served):
+    token = make_token(served, "leaving-try", "read")
+    served.http("POST", "/v0/s/me/ask", {"query": "kex"}, token=token)
+    shown = lambda: [item["token"] for item in served.local("GET", "/v0/admin/health").body["tokens"]]
+    assert "leaving-try" in shown()
+    assert served.local("DELETE", "/v0/admin/tokens/leaving-try").status == 200
+    assert "leaving-try" not in shown()
+    assert served.http("POST", "/v0/s/me/ask", {"query": "kex"}, token=token).status == 401
+    assert "leaving-try" not in shown()
+
+
+def test_the_cli_pauses_one_folder_of_the_vacuum(served):
+    body = {"id": "fedcba9876543211", "part": "vacuum", "every": 5, "state": {"folders": [{"name": "notes"}]}}
+    served.local("POST", "/v0/admin/health/reports", body)
+    assert served.cli("pause", "vacuum", "--folder", "notes").stdout.startswith("Paused vacuuming notes.")
+    assert served.local("POST", "/v0/admin/health/reports", body).body == {"folders": ["notes"], "paused": False, "restart": False, "again": []}
+    assert served.cli("resume", "vacuum", "--folder", "notes").stdout == "Resumed vacuuming notes.\n"
+    assert "unrecognized arguments: --folder" in served.cli("restart", "vacuum", "--folder", "notes").stderr
+    served.local("POST", "/v0/admin/health/reports", body | {"ending": True})
+
+
+def test_the_cli_pauses_resumes_and_restarts(served):
+    body = {"id": "fedcba9876543210", "part": "process", "every": 5, "state": {"name": "pausing"}}
+    served.local("POST", "/v0/admin/health/reports", body)
+    paused = served.cli("pause", "process")
+    assert paused.returncode == 0 and paused.stdout.startswith("Paused processing.")
+    assert served.local("POST", "/v0/admin/health/reports", body).body == {"paused": True, "restart": False, "again": []}
+    assert served.cli("resume", "process").stdout == "Resumed processing.\n"
+    assert served.cli("restart", "process").returncode == 0
+    assert served.local("POST", "/v0/admin/health/reports", body).body == {"paused": False, "restart": True, "again": []}
+    refused = served.cli("resume", "vacuum")
+    assert refused.returncode != 0 and "the vacuum isn't paused" in refused.stderr
+    served.local("POST", "/v0/admin/health/reports", body | {"ending": True})
+
+
+# Starting and stopping
+
+
+def test_a_second_service_refuses_a_live_socket(served, serve):
+    second = serve(KNOWR_SOCKET=str(served.socket))
+    assert second.run() == 1
+    assert f"another knowr is already serving on {served.socket}" in second.logged()
+    assert served.local("GET", "/v0/health").status == 200
+
+
+def test_a_stale_socket_is_replaced_and_removed_at_stop(serve):
+    service = serve()
+    service.socket.parent.mkdir(parents=True)
+    stale = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    stale.bind(str(service.socket))
+    stale.close()
+    service.start()
+    assert service.local("GET", "/v0/health").status == 200
+    assert service.stop() == 0
+    assert not service.socket.exists()
+    assert "stopped" in service.logged()
+
+
+def test_a_file_in_the_sockets_place_is_left_alone(serve):
+    service = serve()
+    service.socket.parent.mkdir(parents=True)
+    service.socket.write_text("keep me")
+    assert service.run() == 1
+    assert service.socket.read_text() == "keep me"
+    assert "exists and isn't a socket" in service.logged()
+
+
+def test_a_busy_port_stops_the_start(serve):
+    service = serve()
+    with socket.create_server(("0.0.0.0", service.port)):
+        assert service.run() == 1
+    assert f"can't listen on port {service.port}" in service.logged()
+    assert not service.socket.exists()
+
+
+def test_the_bootstrap_token_is_registered_and_rotated(serve, tmp_path):
+    secret_file = tmp_path / "token"
+    first = generate()
+    secret_file.write_text(first + "\n")
+    service = serve(KNOWR_BOOTSTRAP_TOKEN_FILE=str(secret_file)).start()
+    assert service.http("POST", "/v0/s/me/ask", {"query": "x"}, token=first).status == 200
+    assert service.cli("token", "list").stdout.splitlines()[1].split()[:4] == ["bootstrap", "local", "write", "me"]
+    assert service.stop() == 0
+
+    second = generate()
+    secret_file.write_text(second)
+    service.start()
+    assert service.http("POST", "/v0/s/me/ask", {"query": "x"}, token=first).status == 401
+    assert service.http("POST", "/v0/s/me/ask", {"query": "x"}, token=second).status == 200
+    assert first not in service.logged() and second not in service.logged()
+
+
+@pytest.mark.parametrize(("content", "message"), [("not a token", "doesn't hold a knowr token"), (None, "can't read KNOWR_BOOTSTRAP_TOKEN_FILE")])
+def test_a_bad_bootstrap_file_stops_the_start(serve, tmp_path, content, message):
+    secret_file = tmp_path / "token"
+    if content is not None:
+        secret_file.write_text(content)
+    service = serve(KNOWR_BOOTSTRAP_TOKEN_FILE=str(secret_file))
+    assert service.run() == 1
+    assert message in service.logged()
+    assert "not a token" not in service.logged()
+
+
+def test_a_broken_tokens_file_stops_the_start(serve):
+    service = serve()
+    (service.root / "data").mkdir()
+    (service.root / "data" / "tokens.yaml").write_text("version: 0\ntokens: [{name: x}]\n")
+    assert service.run() == 1
+    assert "tokens.yaml" in service.logged()
+
+
+def test_a_broken_paused_file_stops_the_start(serve):
+    service = serve()
+    (service.root / "data").mkdir()
+    (service.root / "data" / "paused.yaml").write_text("version: 0\nvacuum: maybe\n")
+    assert service.run() == 1
+    assert "paused.yaml" in service.logged()
+
+
+def test_the_service_says_which_time_zone_it_uses(serve):
+    service = serve(TZ="").start()
+    assert "created config.yaml" in service.logged()
+    assert "time zone UTC; set timezone in config.yaml in the data folder to use another" in service.logged()
+    service.stop()
+    (service.root / "data" / "config.yaml").write_text("version: 0\ntimezone: America/Los_Angeles\n")
+    service.start()
+    assert "time zone America/Los_Angeles\n" in service.logged()
+    assert service.local("GET", "/v0/admin/timezone").body == {"timezone": "America/Los_Angeles"}
+    assert service.http("GET", "/v0/admin/timezone", token=make_token(service, None, "write", "me")).status == 404
+
+
+def test_tz_comes_before_the_time_zone_in_config_yaml(serve):
+    service = serve(TZ="Europe/Berlin")
+    (service.root / "data").mkdir()
+    (service.root / "data" / "config.yaml").write_text("version: 0\ntimezone: America/Los_Angeles\n")
+    service.start()
+    assert service.local("GET", "/v0/admin/timezone").body == {"timezone": "Europe/Berlin"}
+    assert service.cli("recent").returncode == 0
+
+
+def test_a_time_zone_that_doesnt_exist_stops_the_start(serve):
+    service = serve(TZ="")
+    (service.root / "data").mkdir()
+    (service.root / "data" / "config.yaml").write_text("version: 0\ntimezone: Mars/Olympus\n")
+    assert service.run() == 1
+    assert "config.yaml, timezone: 'Mars/Olympus' isn't a time zone such as America/Los_Angeles" in service.logged()
+    assert "knowr: config.yaml" in service.cli("recent").stderr
+
+
+def test_the_service_creates_a_private_socket_folder(serve):
+    service = serve().start()
+    assert stat.S_IMODE(os.stat(service.socket.parent).st_mode) == 0o700
+
+
+# Batches and origins, for the vacuum
+
+
+def memory_origin(path: str, **fields) -> dict:
+    return {"tool": "claude-code", "label": "auto-memory", "path": path, **fields}
+
+
+def test_a_batch_stores_sources_and_a_change_replaces_the_version_still_waiting(served):
+    path = "~/.claude/projects/api/memory/hosts.md"
+    first = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "The API box runs Debian 13.\n", "origin": memory_origin(path, project="api")}], "client": "test"})
+    assert first.status == 200, first.body
+    assert first.body["schema"] == "knowr.batch/0"
+    (result,) = first.body["results"]
+    assert result["status"] == "stored" and result["receipt"]["change"] == first.body["changes"][0]
+    envelope = json.loads(_envelope(served, result["receipt"]["source"]))
+    assert envelope["origin"] == memory_origin(path, project="api", previous=None)
+    assert (envelope["channel"], envelope["trust"], envelope["client"]) == ("vacuum", "imported", "test")
+    origins = served.local("GET", "/v0/s/me/origins/claude-code").body["origins"]
+    (listed,) = [row for row in origins if row["path"] == path]
+    assert listed["source"] == result["receipt"]["source"] and listed["status"] == "unprocessed"
+    assert listed["sha256"] == envelope["sha256"]
+
+    second = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "The API box runs Debian 14.\n", "origin": memory_origin(path)}]})
+    receipt = second.body["results"][0]["receipt"]
+    changed = json.loads(_envelope(served, receipt["source"]))
+    assert changed["origin"]["previous"] is None
+    (latest,) = [row for row in served.local("GET", "/v0/s/me/origins/claude-code").body["origins"] if row["path"] == path]
+    assert latest["source"] == receipt["source"]
+    waiting = [item["change"] for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"]]
+    assert receipt["change"] in waiting and first.body["changes"][0] not in waiting
+    assert "closed change " + first.body["changes"][0] in served.logged()
+
+    approved = served.local("POST", f"/v0/admin/s/me/changes/{receipt['change']}/approve", {"by": "test"})
+    assert approved.status == 200, approved.body
+    third = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "The API box runs Debian 15.\n", "origin": memory_origin(path)}]})
+    newest = json.loads(_envelope(served, third.body["results"][0]["receipt"]["source"]))
+    assert newest["origin"]["previous"] == receipt["source"]
+    assert served.local("GET", "/v0/s/me/origins/nothing").body == {"tool": "nothing", "origins": []}
+
+
+def latest_from(served, path: str) -> dict:
+    (row,) = [row for row in served.local("GET", "/v0/s/me/origins/claude-code").body["origins"] if row["path"] == path]
+    return row
+
+
+def test_the_latest_source_follows_previous_and_a_deletion_record_is_marked(served):
+    path = "~/.claude/projects/api/memory/zones.md"
+    sources = []
+    versions = [("The zone file lives in /etc/bind.\n", {}), ("A newer note: zones live in /srv/dns.\n", {}), ("A deleted file.\n", {"deleted": True})]
+    for text, fields in versions:
+        answer = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": text, "origin": memory_origin(path, project="api", **fields)}]})
+        sources.append(answer.body["results"][0]["receipt"]["source"])
+        assert latest_from(served, path)["source"] == sources[-1]
+    expected = {"path": path, "source": sources[-1], "status": "applied", "label": "auto-memory", "project": "api", "deleted": True}
+    assert latest_from(served, path) | {"received_at": None, "sha256": None} == expected | {"received_at": None, "sha256": None}
+    refused = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "x\n", "origin": memory_origin(path, deleted="yes")}]})
+    assert refused.status == 400
+
+
+def test_a_deletion_record_applies_with_no_process_and_a_file_that_comes_back_is_new(served):
+    repo = served.root / "data" / "spaces" / "me"
+    path = "~/.claude/projects/api/memory/dns.md"
+    first = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "Zones live in /srv/dns.\n", "origin": memory_origin(path, project="api")}]})
+    other = "~/.claude/projects/api/memory/ports.md"
+    batch = [
+        {"source": "No longer at its source.\n", "origin": memory_origin(path, project="api", deleted=True)},
+        {"source": "The API listens on port 9443.\n", "origin": memory_origin(other, project="api")},
+    ]
+    answer = served.local("POST", "/v0/s/me/batch", {"sources": batch})
+    record, kept = (entry["receipt"] for entry in answer.body["results"])
+    assert record["change"] != kept["change"]
+    message = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%B", "main"], capture_output=True, text=True, check=True).stdout
+    assert f"Knowr-Change: {record['change']}\n" in message
+    assert message.rstrip().endswith("Knowr-Approvals: applied (records deleted files only)\nKnowr-Decision: auto")
+    assert latest_from(served, other)["status"] == "unprocessed"
+    assert first.body["results"][0]["receipt"]["source"] not in {row["source"] for row in served.local("GET", "/v0/s/me/origins/claude-code").body["origins"]}
+    assert record["change"] in served.cli("recent").stdout
+    back = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "Zones moved to /var/dns.\n", "origin": memory_origin(path, project="api")}]})
+    assert json.loads(_envelope(served, back.body["results"][0]["receipt"]["source"]))["origin"]["previous"] is None
+
+
+def unprocessed(served) -> int:
+    found = re.search(r"(\d+) unprocessed sources?\b", served.cli("ask").stdout)
+    return int(found.group(1)) if found else 0
+
+
+def test_ask_shows_only_the_newest_version_of_a_file(served):
+    path = "~/.claude/projects/gateway/memory/ports.md"
+    before = unprocessed(served)
+    first = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "The gateway listens on port 8443.\n", "origin": memory_origin(path)}]})
+    old = first.body["results"][0]["receipt"]["source"]
+    served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "The gateway moved to port 9443.\n", "origin": memory_origin(path)}]})
+    answer = served.cli("ask", "gateway", "port").stdout
+    assert "port 9443" in answer and "port 8443" not in answer
+    assert unprocessed(served) == before + 1
+    assert "no page or source" in served.cli("ask", "--page", old).stderr
+    told = served.cli("tell", "-", input="The gateway's port 8443 is closed now.\n")
+    assert told.returncode == 0, told.stderr
+    assert "port 8443 is closed" in served.cli("ask", "gateway", "port").stdout
+
+
+def test_a_batch_reports_each_rejection_and_stores_the_rest(served, fake):
+    token = fake("knowr.token")
+    sources = [{"source": f"key: {token}\n"}, {"source": "A harmless batch memory.\n"}]
+    answer = served.local("POST", "/v0/s/me/batch", {"sources": sources})
+    assert answer.status == 200
+    rejected, stored = answer.body["results"]
+    assert (rejected["status"], rejected["reason"], rejected["problems"]) == ("rejected", "secret", [{"rule": "knowr.token", "line": 1, "field": "source"}])
+    assert stored["status"] == "stored"
+    assert token not in json.dumps(answer.body) and token not in served.logged()
+
+
+@pytest.mark.parametrize(
+    "body, error",
+    [
+        ({}, "sources must be a list of at least one source"),
+        ({"sources": []}, "sources must be a list of at least one source"),
+        ({"sources": "x"}, "sources must be a list"),
+        ({"sources": ["x"]}, "source 1: must be a JSON object"),
+        ({"sources": [{"text": "x"}]}, "source 1: unknown field 'text'"),
+        ({"sources": [{"source": "x"}, {"note": "y"}]}, "source 2: source is required"),
+        ({"sources": [{"source": "x", "origin": "~/.claude"}]}, "source 1: origin must be a JSON object"),
+        ({"sources": [{"source": "x", "origin": {"tool": "t", "label": "s"}}]}, "source 1: origin: path is required"),
+        ({"sources": [{"source": "x", "origin": {"tool": "t", "label": "s", "path": "p", "previous": "raw/x"}}]}, "source 1: origin: unknown field 'previous'"),
+        ({"sources": [{"source": "x", "origin": {"tool": "t", "label": "s", "path": "p", "project": 3}}]}, "source 1: origin: project must be a string"),
+        ({"sources": [{"source": "x"}], "channel": "cli"}, "unknown field 'channel'"),
+        ({"sources": [{"source": "x"}] * 501}, "a batch holds at most 500 sources"),
+    ],
+)
+def test_batch_requests_are_checked(served, body, error):
+    answer = served.local("POST", "/v0/s/me/batch", body)
+    assert (answer.status, answer.body) == (400, {"error": error})
+
+
+def test_batches_over_the_port_need_a_write_token(served):
+    reader, writer = make_token(served, None, "read"), make_token(served, "vacuum-box", "write")
+    body = {"sources": [{"source": "Sent from another machine's vacuum.\n", "origin": memory_origin("~/.claude/CLAUDE.md", kind=None)}]}
+    assert served.http("POST", "/v0/s/me/batch", body).status == 401
+    assert served.http("POST", "/v0/s/me/batch", body, token=reader).status == 403
+    assert served.http("GET", "/v0/s/me/origins/claude-code", token=reader).status == 200
+    answer = served.http("POST", "/v0/s/me/batch", body, token=writer, headers={"User-Agent": "knowr vacuum 0"})
+    assert answer.status == 200, answer.body
+    envelope = json.loads(_envelope(served, answer.body["results"][0]["receipt"]["source"]))
+    assert (envelope["token"], envelope["client"], envelope["channel"]) == ("vacuum-box", "knowr vacuum 0", "vacuum")
+
+
+def test_the_web_ui_is_off_unless_its_port_is_set(served):
+    result = served.cli("ui")
+    assert result.returncode != 0 and result.stdout == ""
+    assert "KNOWR_UI_PORT" in result.stderr
+
+
+@pytest.mark.parametrize("port", ["web", "0", "70000", "same"])
+def test_a_bad_web_ui_port_stops_the_start(serve, port):
+    service = serve()
+    service.env["KNOWR_UI_PORT"] = str(service.port) if port == "same" else port
+    assert service.run() == 1
+    assert "KNOWR_UI_PORT must be a port number other than KNOWR_PORT" in service.logged()
+
+
+def test_a_sign_in_code_works_once_and_expires(monkeypatch):
+    codes = SignIns()
+    code = codes.create()
+    assert codes.redeem(code) and not codes.redeem(code) and not codes.redeem("")
+    late = codes.create()
+    now = service_module.time.monotonic()
+    monkeypatch.setattr(service_module.time, "monotonic", lambda: now + service_module.SIGN_IN_WAIT + 1)
+    assert not codes.redeem(late)
+
+
+def test_only_the_web_ui_can_add_as_the_owner(served):
+    token = make_token(served, None, "write")
+    assert served.local("POST", "/v0/s/me/tell", {"source": "x", "channel": "ui"}).status == 400
+    assert served.http("POST", "/v0/s/me/tell", {"source": "x", "channel": "ui"}, token=token).status == 400
+    assert served.http("POST", "/v0/admin/s/me/tell", {"source": "x"}, token=token).status == 404
+
+
+def test_browsing_and_web_ui_sign_in_are_only_on_the_socket(served):
+    token = make_token(served, None, "write")
+    for method, path in (("GET", "/v0/admin/s/me/browse"), ("GET", "/v0/admin/s/me/browse/search?q=x"), ("POST", "/v0/admin/ui/link"), ("POST", "/v0/admin/ui/sign-in")):
+        assert served.http(method, path, {} if method == "POST" else None, token=token).status == 404
+    assert served.local("GET", "/v0/admin/s/me/browse").body["space"] == "me"
+    assert served.local("GET", "/v0/admin/s/me/browse/page?path=pages/reference/none.md").status == 404
+    assert served.local("GET", "/v0/admin/s/none/browse").status == 404
+
+
+def test_knowr_does_not_start_as_root(monkeypatch):
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    with pytest.raises(service_module.StartError, match="doesn't run as root"):
+        service_module._start()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+def test_a_data_folder_knowr_cannot_write_to_stops_the_start(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir(mode=0o500)
+    monkeypatch.setenv("KNOWR_DATA", str(data))
+    monkeypatch.setenv("KNOWR_CACHE", str(tmp_path / "cache"))
+    with pytest.raises(service_module.StartError, match=f"user {os.geteuid()} can't write to {data}"):
+        service_module._start()
+
+
+def test_a_space_someone_else_owns_stops_the_start(tmp_path, monkeypatch):
+    create_space(tmp_path / "data" / "spaces" / "me")
+    monkeypatch.setenv("KNOWR_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("KNOWR_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(os, "geteuid", lambda: 12345)
+    with pytest.raises(service_module.StartError, match="spaces/me belongs to user .*, not 12345"):
+        service_module._start()

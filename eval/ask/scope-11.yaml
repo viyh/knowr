@@ -1,0 +1,9 @@
+# k7x4ep7: atlas tests run with poetry run pytest -q. The session is in a folder inside atlas.
+id: scope-11
+category: scope
+fixture: library
+folder: /home/alice/src/atlas/loader/sql
+prompts: ['Run the tests against a throwaway database']
+expect:
+  found: [k7x4ep7]
+  within: 1

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:paused:0",
+  "title": "knowr paused",
+  "description": "/data/paused.yaml. The watchers that wait until someone resumes them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {"type": "integer", "const": 0},
+    "vacuum": {"type": "boolean", "default": false, "description": "Whether the whole vacuum is paused."},
+    "vacuum_folders": {"type": "array", "default": [], "items": {"type": "string", "minLength": 1}, "description": "The vacuum folders paused on their own, by name."},
+    "process": {"type": "boolean", "default": false, "description": "Whether processing is paused, whichever model does it."}
+  }
+}

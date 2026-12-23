@@ -1,0 +1,9 @@
+# kv2wq2k: only atlas has a timer, so it wins in a session about beacon.
+id: scope-13
+category: scope
+fixture: library
+folder: /home/alice/src/beacon
+prompts: ['Does the deploy build the image and restart the timer?']
+expect:
+  found: [kv2wq2k]
+  within: 1

@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:envelope:0",
+  "title": "knowr envelope",
+  "description": "The JSON file stored beside each raw source. Every field is required; null means not set.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "sha256", "media_type", "received_at", "channel", "client", "token", "trust", "note", "origin"],
+  "properties": {
+    "schema": {"const": "knowr.envelope/0"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "redacted_from": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the source as it arrived, before lines skipped as secret were redacted."},
+    "media_type": {"enum": ["text/markdown", "text/plain"]},
+    "received_at": {"$ref": "#/$defs/timestamp"},
+    "channel": {"enum": ["mcp", "http", "cli", "ui", "vacuum", "lint", "share"]},
+    "refers": {"type": "array", "description": "Raw sources on main that the worksheet shows beside this one, for claims to cite.", "items": {"type": "string", "pattern": "^raw/"}},
+    "client": {"type": ["string", "null"], "maxLength": 200},
+    "token": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
+    "trust": {"enum": ["owner", "agent", "imported"]},
+    "note": {"type": ["string", "null"], "maxLength": 2000},
+    "personal_data": {
+      "type": "object",
+      "description": "The kinds of personal data knowr redacted in the source or note, and those its sender confirmed.",
+      "additionalProperties": false,
+      "properties": {
+        "redacted": {"type": "array", "items": {"enum": ["email", "phone", "ip", "home_path", "local_name"]}},
+        "confirmed": {"type": "array", "items": {"enum": ["email", "phone", "ip", "home_path", "local_name"]}}
+      }
+    },
+    "origin": {
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["tool", "label", "path", "previous"],
+          "properties": {
+            "tool": {"type": "string", "minLength": 1},
+            "label": {"type": "string", "minLength": 1},
+            "path": {"type": "string", "minLength": 1},
+            "project": {"type": ["string", "null"]},
+            "memory": {"type": ["object", "null"]},
+            "kind": {"type": ["string", "null"]},
+            "modified_at": {"anyOf": [{"$ref": "#/$defs/timestamp"}, {"type": "null"}]},
+            "deleted": {"type": "boolean"},
+            "previous": {"type": ["string", "null"], "pattern": "^raw/"}
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "timestamp": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"}
+  }
+}

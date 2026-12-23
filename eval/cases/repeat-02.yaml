@@ -1,0 +1,16 @@
+id: repeat-02
+category: repeat
+fixture: basic
+received: "2026-12-12"
+source: |
+  Backups kick off every night at 2am, from vault to the offsite bucket.
+
+expect:
+  outcome: applied
+  require:
+    - {op: add_source, claim: kb5s8jx}
+  forbid:
+    - {op: add_claim}
+    - {op: replace_claim}
+  skipped: []
+  coverage: true

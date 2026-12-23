@@ -1,0 +1,282 @@
+// The web UI: signing in, the frame around every view, and moving between views.
+
+import * as api from "./api.js";
+import { CONTAINER, copier, count, fill, h, icon } from "./dom.js";
+import { configurationView } from "./configure.js";
+import { closeDrawer, openAdd } from "./drawer.js";
+import { healthView } from "./health.js";
+import { grouped, guide } from "./help.js";
+import { homeView } from "./home.js";
+import { pagesView } from "./pages.js";
+import { disputesView, sourceView, pageView, changeView, recentView, reviewView, searchView } from "./views.js";
+
+const POLL = 20000;
+const root = document.getElementById("app");
+const VIEWS = {
+  home: homeView,
+  review: reviewView,
+  recent: recentView,
+  disputes: disputesView,
+  health: healthView,
+  configuration: configurationView,
+  guide: () => guide(link),
+  pages: pagesView,
+  page: pageView,
+  source: sourceView,
+  change: changeView,
+  search: searchView,
+};
+const NAV = [
+  ["home", "Home", "home"],
+  ["review", "Review", "review"],
+  ["recent", "Recent", "recent"],
+  ["disputes", "Disputes", "dispute"],
+  ["pages", "Pages", "pages"],
+  ["health", "Health", "health"],
+  ["configuration", "Configuration", "sliders"],
+  ["guide", "How it works", "guide"],
+];
+
+export const state = { space: null, spaces: [], overview: null, open: [], problems: 0, view: null, args: [], keys: null };
+let frame = null;
+let shown = 0;
+
+export const link = (view, ...args) => "#/" + [state.space, view, ...args].map(encodeURIComponent).join("/");
+export const go = (view, ...args) => {
+  location.hash = link(view, ...args);
+};
+export const titleOf = (path) => state.overview?.pages.find((page) => page.path === path)?.title ?? path;
+
+export function toast(message, { action, run, bad } = {}) {
+  const box = h("div", { class: bad ? "toast bad" : "toast" }, h("span", null, message));
+  const end = () => box.remove();
+  if (action) {
+    box.append(
+      h("button", { class: "link", onclick: () => { end(); run(); } }, action),
+    );
+  }
+  document.getElementById("toasts").append(box);
+  setTimeout(end, bad ? 9000 : 6000);
+}
+
+/** Reloads the counts and the queue, and redraws the sidebar if they changed. */
+export async function refresh() {
+  const [overview, open, health] = await Promise.all([api.overview(state.space), api.changes(state.space), api.health()]);
+  const problems = health.problems.length;
+  const changed = JSON.stringify([overview, open, problems]) !== JSON.stringify([state.overview, state.open, state.problems]);
+  Object.assign(state, { overview, open, problems, version: health.version });
+  if (changed) drawSidebar();
+  return changed;
+}
+
+function failed(error) {
+  if (error.status === 401) {
+    api.forget();
+    welcome();
+    return;
+  }
+  if (!frame) fill(root, h("div", { class: "welcome" }, h("h1", null, "knowr isn't available"), h("p", null, error.message), h("button", { class: "primary", onclick: start }, "Try again")));
+  else fill(frame.main, h("div", { class: "empty" }, h("h2", null, "That didn't load"), h("p", null, error.message)));
+}
+
+function welcome(message) {
+  frame = null;
+  closeDrawer();
+  const command = `docker exec ${CONTAINER} knowr ui`;
+  fill(
+    root,
+    h("div", { class: "welcome" },
+      h("img", { src: "/static/icon.svg", alt: "", width: "52", height: "52" }),
+      h("h1", null, "Sign in to knowr"),
+      h("p", null, "Run this command, then open the link it prints. This browser stays signed in for 30 days."),
+      h("div", { class: "command" }, h("code", null, command), copier(command)),
+      message && h("p", { class: "problem" }, message),
+    ),
+  );
+}
+
+function drawFrame() {
+  const search = h("input", { type: "search", placeholder: "Search everything knowr holds", "aria-label": "Search", autocomplete: "off", spellcheck: "false" });
+  let timer;
+  search.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const text = search.value.trim();
+      if (!text) return;
+      const target = link("search", text);
+      if (state.view === "search") {
+        history.replaceState(null, "", target);
+        draw();
+      } else location.hash = target;
+    }, 220);
+  });
+  const theme = h("button", { class: "quiet", "aria-label": "Switch between light and dark", title: "Switch between light and dark", onclick: () => {
+    const next = dark() ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("knowr-theme", next);
+    fill(theme, icon(next === "dark" ? "sun" : "moon"));
+  } }, icon(dark() ? "sun" : "moon"));
+  const sidebar = h("nav", { class: "sidebar", id: "sidebar", "aria-label": "Main" });
+  const main = h("main", { id: "main", tabindex: "-1" });
+  const top = h("header", { class: "topbar" },
+    h("button", { class: "quiet menu", "aria-label": "Menu", onclick: () => document.body.classList.toggle("menu-open") }, icon("menu")),
+    h("label", { class: "search" }, icon("search"), search, h("kbd", null, "/")),
+    h("button", { class: "tinted add-button", title: "Add something (n)", "aria-label": "Add something", onclick: openAdd }, icon("plus"), h("span", null, "Add")),
+    h("button", { class: "quiet guide-button", "aria-label": "How it works", title: "How it works", onclick: () => go("guide") }, icon("guide")),
+    theme,
+    h("button", { class: "quiet", "aria-label": "Sign out", title: "Sign out", onclick: async () => { await api.signOut(); welcome(); } }, icon("out")),
+  );
+  frame = { sidebar, main, search };
+  fill(root, h("div", { class: "frame" }, sidebar, h("div", { class: "stage" }, top, main)));
+}
+
+const dark = () => {
+  const chosen = document.documentElement.dataset.theme;
+  return chosen ? chosen === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+};
+
+let filter = "";
+const folded = new Set(JSON.parse(localStorage.getItem("knowr-folded") ?? "[]"));
+
+function drawSidebar() {
+  if (!frame || !state.overview) return;
+  const waiting = state.open.filter((item) => item.status === "waiting").length;
+  const badges = { review: waiting, disputes: state.overview.disputes, health: state.problems };
+  const tree = h("div", { class: "tree" });
+  const drawTree = () => {
+    const wanted = filter.toLowerCase();
+    const groups = grouped(state.overview.pages.filter((page) => !wanted || `${page.title} ${page.path} ${page.keywords.join(" ")}`.toLowerCase().includes(wanted)));
+    fill(tree, groups.map(({ kind, name, pages }) => {
+      const box = h("details", { open: wanted !== "" || !folded.has(kind) },
+        h("summary", null, icon("chevron"), h("span", null, name), h("span", { class: "number" }, pages.length)),
+        pages.map((page) => h("a", { href: link("page", page.path), class: here("page", page.path), title: page.path }, page.title)));
+      box.addEventListener("toggle", () => {
+        if (filter) return;
+        folded[box.open ? "delete" : "add"](kind);
+        localStorage.setItem("knowr-folded", JSON.stringify([...folded]));
+      });
+      return box;
+    }), groups.length === 0 && h("p", { class: "faint" }, wanted ? "No page matches." : "No pages yet."));
+  };
+  const field = h("input", { type: "search", placeholder: "Find a page", "aria-label": "Find a page", autocomplete: "off", spellcheck: "false", oninput: () => { filter = field.value.trim(); drawTree(); } });
+  field.value = filter;
+  drawTree();
+  const scrolled = frame.sidebar.querySelector(".tree")?.scrollTop ?? 0;
+  const typing = document.activeElement?.closest?.(".filter") !== null && document.activeElement?.closest?.(".filter") !== undefined;
+  fill(frame.sidebar,
+    h("a", { class: "brand", href: link("home") }, h("img", { src: "/static/icon.svg", alt: "", width: "30", height: "30" }), "knowr"),
+    state.spaces.length > 1 && h("select", { "aria-label": "Space", onchange: (event) => { location.hash = `#/${encodeURIComponent(event.target.value)}/home`; } },
+      state.spaces.map((space) => h("option", { value: space.name, selected: space.name === state.space }, space.name))),
+    h("div", { class: "nav" }, NAV.map(([view, name, sign]) =>
+      h("a", { href: link(view), class: view === "guide" ? `in-menu ${here(view) ?? ""}` : here(view), "aria-current": state.view === view ? "page" : null }, icon(sign), h("span", null, name),
+        badges[view] > 0 && h("span", { class: `badge ${view}`, "aria-label": count(badges[view], "item") }, badges[view])))),
+    h("div", { class: "filter" }, field),
+    tree,
+    about());
+  tree.scrollTop = scrolled;
+  if (typing) field.focus();
+  document.title = waiting ? `(${waiting}) knowr` : "knowr";
+}
+
+export const REPOSITORY = "https://github.com/viyh/knowr";
+const outside = (href, ...content) => h("a", { href, target: "_blank", rel: "noopener noreferrer" }, content);
+
+/** The version, where the code is, and whose it is. */
+function about() {
+  return h("footer", { class: "about" },
+    h("div", null, h("span", null, `knowr ${state.version}`), outside(REPOSITORY, icon("github"), "GitHub")),
+    h("div", null, h("span", null, "\u00a9 2026 Joe Richards"), outside(`${REPOSITORY}/blob/main/LICENSE`, "MIT License")));
+}
+
+const here = (view, path) => (state.view === view && (path === undefined || state.args[0] === path) ? "here" : null);
+
+/** Draws the view the address names. */
+export async function draw() {
+  const [space, view, ...args] = location.hash.replace(/^#\//, "").split("/").map(decodeURIComponent);
+  if (!state.spaces.some((item) => item.name === space) || !(view in VIEWS)) {
+    const target = state.spaces.some((item) => item.name === space) ? space : (state.space ?? state.spaces[0].name);
+    history.replaceState(null, "", `#/${encodeURIComponent(target)}/home`);
+    return draw();
+  }
+  const turn = ++shown;
+  const moved = space !== state.space;
+  const stayed = !moved && view === state.view && String(args) === String(state.args);
+  Object.assign(state, { space, view, args, keys: null });
+  document.body.classList.remove("menu-open");
+  closeDrawer();
+  if (view === "search") {
+    if (document.activeElement !== frame.search) frame.search.value = args[0] ?? "";
+  } else frame.search.value = "";
+  try {
+    if (moved || !state.overview) await refresh();
+    drawSidebar();
+    const content = await VIEWS[view](...args);
+    if (turn !== shown || !frame) return;
+    fill(frame.main, content);
+    if (view !== "search" && !(stayed && view === "configuration")) frame.main.scrollTo(0, 0);
+    content.querySelector?.("[data-reveal]")?.scrollIntoView({ block: "center" });
+  } catch (error) {
+    if (turn === shown) failed(error);
+  }
+}
+
+async function start() {
+  const code = location.hash.match(/^#code=(.+)$/)?.[1];
+  if (code) {
+    history.replaceState(null, "", location.pathname);
+    try {
+      await api.signIn(code);
+    } catch (error) {
+      if (!api.signedIn()) return welcome(error.message);
+    }
+  }
+  if (!api.signedIn()) return welcome();
+  try {
+    state.spaces = await api.spaces();
+  } catch (error) {
+    return failed(error);
+  }
+  drawFrame();
+  await draw();
+}
+
+window.addEventListener("hashchange", () => {
+  if (location.hash.startsWith("#code=")) location.reload();
+  else if (frame) draw();
+});
+
+window.addEventListener("keydown", (event) => {
+  if (!frame || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.key === "Escape") {
+    closeDrawer();
+    if (document.activeElement === frame.search) frame.search.blur();
+    return;
+  }
+  if (event.target.closest("input, textarea, select")) return;
+  if (event.key === "/") {
+    event.preventDefault();
+    frame.search.focus();
+    frame.search.select();
+  } else if (event.key === "n") {
+    event.preventDefault();
+    openAdd();
+  } else if (state.keys?.[event.key]) {
+    event.preventDefault();
+    state.keys[event.key]();
+  }
+});
+
+setInterval(async () => {
+  if (!frame || document.hidden || !state.overview) return;
+  const before = state.open.map((item) => item.change + item.head).join();
+  try {
+    await refresh();
+  } catch (error) {
+    if (error.status === 401) failed(error);
+    return;
+  }
+  const writing = document.querySelector("textarea");
+  if (state.view === "review" && !writing && before !== state.open.map((item) => item.change + item.head).join()) draw();
+}, POLL);
+
+start();

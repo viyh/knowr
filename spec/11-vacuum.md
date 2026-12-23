@@ -1,0 +1,168 @@
+# Vacuum
+
+The vacuum pulls existing memories and docs into a space. It's optional: pushing through `tell` works without it.
+
+## How it runs
+
+- It runs as a one-off container from the same image, started by the `knowr-vacuum` host script (in the repo's `scripts/` folder):
+
+  ```bash
+  knowr-vacuum claude-code
+  ```
+
+  The argument names a preset: `claude-code`, `codex`, or `agy` (see Presets).
+- **Narrow mounts:** the script mounts only what the preset's `mount` list allows, each one read-only, at the same relative path under `/folders/<name>`. For `claude-code` that means `~/.claude/CLAUDE.md`, `~/.claude/rules`, and each `~/.claude/projects/*/memory` folder. Transcripts, settings, credentials, skills, and plugins are never mounted, so the container can't see them. The allowlist inside the vacuum checks again.
+- The script knows no tool by name: it asks the image for the mount list (`knowr vacuum --mounts`, in a container with no network) and checks each entry on the host.
+- The script mounts only paths that exist, and always with `--mount`, never `-v`. Given a missing path, `-v` creates a folder there on the host; `--mount` refuses.
+- A file or folder reached through a symbolic link is skipped and reported, so a link can't widen what's mounted. So is a path that `--mount` can't express (one with a comma, quote, or newline).
+- Inside a mounted folder, subfolders are read too. A symbolic link, to a file or a folder, is reported as skipped, not read.
+- Inside the container, the vacuum lists folders and opens files without following links, read-only, and reads only what the allowlist names.
+- The vacuum runs as the same user as the service, which is the only user that can reach its socket. That user must be able to read the mounted files: on Linux, a file only its owner can read isn't readable from the container.
+- Of knowr's own volumes, it mounts only the folder that holds the socket, read-only; the script finds it with `docker inspect`. The image's other volumes (`/data` and the cache) get empty, read-only tmpfs mounts, so the vacuum can't see knowr's data and Docker creates no volumes for it.
+- Locally, its container has no network, a read-only root filesystem, and no Linux capabilities. It reaches knowr only through the socket.
+- The script prints the `docker run` command it runs; `--print` prints it without running it.
+- It's a client like any other. It pushes through the local socket, or through the HTTP API with a `write` token for a remote instance. Its channel is `vacuum`, so its sources get trust `imported`.
+- **Remote:** `knowr-vacuum claude-code --remote https://knowr.example --token-file FILE` gives the container network instead of the knowr container's volumes, and mounts the token file read-only at `/run/secrets/knowr-token`. It needs HTTPS with TLS 1.3. Inside the container, `KNOWR_URL` and `KNOWR_TOKEN_FILE` select this mode.
+- The service container never mounts folders.
+- **Changes:** re-running sends only new or changed files, compared by SHA-256 with the latest source from the same origin path, which the service lists: the one no later source names as `previous`. A changed file becomes a new raw source whose origin's `previous` points to the file's latest version on main (the service fills it in), and claims that cite that version are included in its worksheet.
+- **Only the newest version waits:** when a new version of a file arrives, an older version still waiting to be processed is dropped from its change, which is processed again without it, and a change left with no sources is closed as replaced (`knowr/rejected/<id>`, with `Knowr-Decision: replaced by <change>`). The service also does this when it starts.
+- A file that was refused, for example because it holds a secret, is sent again on each run until it changes, since knowr keeps no record of refusals. Each run's summary names it with the rule and line.
+- **Deletions:** a file sent before that the folders no longer have, because it was deleted or is now excluded, is recorded as deleted: the vacuum sends a short source whose origin has `deleted: true`, and the service points its `previous` at the file's last version on main, so `ask` shows neither ([10-ask.md](10-ask.md)); a version still waiting is dropped as above. Records of deleted files go in a change of their own, which applies once the older versions are dropped, without processing, since there's nothing in it to process. What's on main stays in git, readable by path. If the file comes back, it's sent as new, with no `previous`. A dry run lists what it would record. Claims that cite the file stay as they are, and `knowr lint` reports them (`origin-deleted`).
+- **Batches:** for each folder, one change per project for presets that have projects, plus one for user-level files; a folder without a preset gets one. Each is split where it would exceed `worksheet_budget` (estimated at 4 characters per token); a file larger than the budget gets a change of its own, and its worksheet is split into parts ([07-tell-process.md](07-tell-process.md#worksheet)).
+- `--dry-run` lists what would be sent, batch by batch, and sends nothing.
+- **No pages are created at vacuum time.** The sources are searchable through `ask` as unprocessed sources right away. Turning them into claims is a normal `process`, which the space's approval rules decide, or a person reviews per batch while `vacuum_action` is `review` ([09-review.md](09-review.md)).
+
+## Vacuum file
+
+`vacuum.yaml` in knowr's data folder lists what `knowr-vacuum` collects when it's given no preset. The web UI's Configuration page edits it ([04-store.md](04-store.md#changing-settings)). `--folders FILE` uses a file on the host instead, and `--remote` needs that or a preset:
+
+```yaml
+version: 0
+space: me
+folders:
+  - name: claude-code
+    preset: claude-code
+    path: ~/.claude
+  - name: codex
+    preset: codex
+    enable: [rollout_summaries]
+  - name: agy
+    preset: agy
+    workspaces: [~/src/orchard]
+  - name: notes
+    path: ~/notes
+    include: ["**/*.md"]
+    exclude: ["drafts/**"]
+    kind: reference
+```
+
+- `path` is on the host, absolute or starting with `~/`. The script mounts each folder read-only at `/folders/<name>`: only what its preset's `mount` list allows, or the whole `path` for a folder without a preset. It also mounts a file given with `--folders`, read-only; the vacuum asks the service for the one in the data folder. A preset folder without `path` uses the preset's.
+- The script can't parse YAML, so it asks the image what to mount (`knowr vacuum --folders - --mounts`, in a container with no network, or `knowr vacuum --mounts` in the knowr container for the file in the data folder). That also checks the file before anything is mounted. `knowr schema vacuum` prints its schema.
+- `preset` decides what to read and fills in origin details for a known tool. A preset folder takes `exclude` to leave files out, but not `include`. Without a preset, `include` is required.
+- `enable` turns on a preset's options by name; naming an option the preset doesn't have is an error.
+- `workspaces` lists host folders, absolute or starting with `~/`, for a preset with a `workspace` section (`agy`). Each is mounted at `/folders/<name>/workspaces/<n>`, only what that section allows, and its origins name it by its host path. A listed folder that doesn't exist stops the script. The folder's `exclude` doesn't apply to workspaces.
+- **Excluded folders aren't mounted:** for a preset folder, an exclude written as a folder's literal path followed by `/**`, such as `projects/-Users-alice-src-atlas/**`, keeps that folder out of the container. Other patterns leave out matching files when the vacuum reads them. A folder without a preset mounts its whole `path`, and its excludes apply when reading.
+- `include` and `exclude` are globs relative to `path`, where `**` matches any number of folders.
+- A folder without a preset gets origin `tool: files` and `folder: <name>`. Files ending in `.txt` are sent as plain text.
+- `kind` is a hint for the worksheet, kept in the origin. The agent decides.
+- `knowr-vacuum <preset>` with no vacuum file uses the preset's default path (`~/.claude` for `claude-code`), the folder in its `env` variable if that's set, or the folder given with `--path`. Options and workspaces need a vacuum file.
+
+## Watching
+
+`--watch` keeps the vacuum running, so what agents write to their own memories reaches knowr without anyone running it by hand:
+
+```bash
+knowr-vacuum claude-code --watch
+```
+
+- The script starts a detached container named `knowr-vacuum` that restarts with Docker, replacing one that's already running.
+- On SIGTERM or SIGINT the watcher finishes the check in progress and exits, so `docker stop` doesn't have to kill it.
+- **When `vacuum.yaml` in the data folder changes,** the service tells the watcher to restart with its next report, and it starts again with the new list. The script passes the container a mark for each folder it mounted, made from that folder's mounts. A folder whose mark is missing or different isn't watched, and shows as a problem, until the script runs again.
+- Mounts are fixed when the container starts, so a project, or a file mounted on its own, created later is picked up the next time the script runs.
+- A file mounted on its own (such as `CLAUDE.md` or Codex's `MEMORY.md`) disappears inside the container when it's replaced by rename, which is how many editors and agents save. When that happens the watcher exits, and Docker restarts it with the new file mounted. Folder mounts see such changes directly.
+- If a file mounted on its own is deleted, the watcher stops the same way, and Docker can't start it again without the file. Run `knowr-vacuum` again.
+- Every `interval` (default 60 seconds) it checks modification times, then SHA-256 for files that look changed. A file modified in the 2 seconds before it was read is hashed again on the next check, since a quick edit can keep its size and timestamp.
+- A changed file is sent only once it has stayed unchanged for `settle` (default 5 minutes), so a memory edited several times in one session arrives once. A file seen for the first time counts from its modification time.
+- A file knowr shows that's gone from its folder is recorded as deleted once it has stayed gone for `settle`, so one that's briefly missing while it's saved isn't. Files that went missing while the watcher was stopped are recorded on its first check.
+- While it's paused (`knowr pause vacuum`), it keeps checking but sends nothing and records no deletions, and catches up once it's resumed. `knowr pause vacuum --folder NAME` does the same for one folder, by its name in the vacuum file, or the preset's name without one. The two are separate: resuming the vacuum leaves a folder paused on its own paused. `knowr restart vacuum` has it exit with 75 so Docker starts it again. Neither reaches a watcher that uses `--remote`.
+- When knowr is unreachable or answers with a server error, the watcher logs it and tries again on the next check. A refusal, such as a token that can only read, stops it.
+- Each cycle's changes go out as one change per batch, as in a normal run.
+- It polls rather than waiting for file events, which works the same on every platform and through Docker's file sharing.
+- A memory file is the record of what an agent chose to remember, so watching the files captures exactly that, for every tool that keeps memories as files, with nothing installed on the host.
+
+`--interval` and `--settle` set both, as do `watch: {interval: 60s, settle: 5m}` in a vacuum file.
+
+## Presets
+
+A preset is a YAML file in the image, `presets/<name>.yaml`, checked against `knowr schema preset`. It says where a tool keeps what it chose to remember, what the script may mount, what the vacuum may read, and how origins name each file. Only the presets in the image exist; a folder can't supply its own, since a preset decides what's mounted from the host. A folder no preset covers is a folder with `include` and `exclude`.
+
+```yaml
+version: 0
+tool: codex
+path: ~/.codex
+env: CODEX_HOME
+mount:
+  - file: AGENTS.md
+  - file: memories_v2/MEMORY.md
+  - folder: memories_v2/extensions/ad_hoc
+  - folder: memories_v2/rollout_summaries
+    option: rollout_summaries
+read:
+  - glob: AGENTS.md
+    label: user-instructions
+  - glob: memories_v2/MEMORY.md
+    label: memory
+  - glob: memories_v2/extensions/ad_hoc/**/*.md
+    label: ad-hoc-note
+  - glob: memories_v2/rollout_summaries/*.md
+    label: session-summary
+    option: rollout_summaries
+never:
+  - memories_v2/extensions/ad_hoc/instructions.md
+```
+
+- `path` is the default folder on the host. `env` names a host variable that replaces it when set, for `knowr-vacuum <preset>`; in a vacuum file, a folder without `path` uses the preset's `path`.
+- **`mount`** lists what the script may mount, read-only, each as a `file` or a `folder` relative to the folder's path. A `*` stands for one folder name and matches only on the host, never deeper. Nothing else is mounted.
+- **`read`** is the allowlist inside the container: each `glob` (where `**` matches any number of folders) with the origin `label` its files get. `{project}` in a glob matches one folder name and becomes the origin's `project`. `parse: claude-memory` adds the file's frontmatter as `origin.memory`.
+- **`never`** lists globs that are never read, even when a `read` glob matches them.
+- **`workspace`** has its own `mount`, `read`, and `never`, relative to each folder listed in `workspaces`. Its files get the workspace's host path as `project`, so its globs don't use `{project}`, and the preset's own mounts can't start with `workspaces/` or `*`.
+- **Options:** a `mount` or `read` entry with `option: NAME` applies only when the folder lists the name in `enable`. Options are off by default.
+- **Batches:** each folder's files with a project form one batch per project, and the rest of its files one batch together. In a run with more than one folder, each batch's label in the summary starts with the folder's name, such as `codex user files`.
+- A file mounted on its own is watched for replacement as described under Watching.
+
+### claude-code
+
+- **Mounts** `CLAUDE.md`, `rules/`, and each `projects/*/memory` folder of `~/.claude`.
+- **Reads** `CLAUDE.md` (`user-instructions`), `rules/**/*.md` (`user-rules`), and `projects/{project}/memory/**/*.md` (`auto-memory`, with `parse: claude-memory`), except each memory folder's own `MEMORY.md`, which is an index of the other files.
+- **Never mounted:** skills, plugins, commands, agents, settings, credentials, caches, and transcripts (`projects/*/*.jsonl`).
+- **Origin** for each file:
+
+  ```json
+  "origin": {
+    "tool": "claude-code",
+    "label": "auto-memory",
+    "path": "~/.claude/projects/-Users-alice-src-atlas/memory/atlas-deploy.md",
+    "project": "-Users-alice-src-atlas",
+    "memory": {"name": "atlas-deploy", "description": "...", "type": "project"},
+    "modified_at": "2026-12-07T10:12:00-08:00",
+    "previous": null
+  }
+  ```
+
+- **Memory type is a hint only:** `user` usually fits `reference`, `feedback` fits `policy`, `project` fits `status` or `reference`, and `reference` fits `reference`. The agent decides.
+
+### codex
+
+Codex keeps memories only with `[features] memories = true` in its config. It summarizes a session after it has been idle for `memories.min_rollout_idle_hours` (1 to 48, default 6), at the next start, and applies the summaries into `MEMORY.md`. Only interactive sessions count.
+
+- **Mounts and reads,** in `~/.codex` or `$CODEX_HOME`, for each of `memories_v2/` and the older `memories/`: `MEMORY.md` (`memory`) and the notes people add in `extensions/ad_hoc/` (`ad-hoc-note`), except Codex's own `instructions.md` there. Also `AGENTS.md` (`user-instructions`).
+- **Option `rollout_summaries`:** each session's summary in `rollout_summaries/*.md` (`session-summary`). These are close to transcripts, so they're off by default.
+- **Never mounted:** `sessions/`, `auth.json`, `config.toml`, the SQLite databases, `raw_memories.md`, `memory_summary.md` (it restates `MEMORY.md`), and the memory folder's `.git/`.
+
+### agy
+
+agy has no memory store of its own: asked to remember something, it writes `AGENTS.md` in the workspace, or `~/.gemini/AGENTS.md` or `GEMINI.md` for every project.
+
+- **Mounts and reads,** in `~/.gemini`: `AGENTS.md` and `GEMINI.md`, at the top and in `config/` (`user-instructions`), and `config/rules/**/*.md` (`user-rules`).
+- **Workspaces:** a folder with preset `agy` may list `workspaces`, host folders whose `AGENTS.md`, `GEMINI.md` (`workspace-instructions`), and `.agents/rules/**/*.md` (`workspace-rules`) are mounted and read. Each workspace's files form one batch, with the workspace's host path as `project`. Listing a folder is the only way one is read; none is found automatically.
+- **Never mounted:** `antigravity-cli/` (transcripts, summaries of them, and binary state), `oauth_creds.json`, `google_accounts.json`, `settings.json`, extensions, skills, plugins, and the rules installed with plugins.

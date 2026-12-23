@@ -1,0 +1,16 @@
+id: conflict-01
+category: conflict
+fixture: basic
+received: "2026-12-12"
+source: |
+  vault is connected at 2.5 Gbps.
+
+expect:
+  outcome: applied
+  require:
+    - {op: flag_conflict, claim: kn6t4hw}
+  forbid:
+    - {op: replace_claim}
+    - {op: add_claim}
+  skipped: []
+  coverage: true

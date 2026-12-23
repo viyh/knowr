@@ -1,0 +1,23 @@
+version: 0
+description: "Personal knowledge: home systems, two projects, household, and how I work."
+
+ask:
+  default_budget: 2000
+  include_unprocessed: true
+
+map:
+  enabled: true
+  keywords: 8
+  summary: true
+
+tell:
+  worksheet_budget: 6000
+  max_operations: 100
+  max_submissions: 3
+  vacuum_action: review
+
+channels:
+  mcp: agent
+  http: agent
+  cli: agent
+  vacuum: imported

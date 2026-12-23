@@ -1,0 +1,4 @@
+# Claim metadata that git history holds in a live store: strength and recorded date.
+claims:
+  k8c2v5r: {strength: agent, recorded: "2026-12-02"}
+  k6w9x3f: {strength: agent, recorded: "2026-12-02"}

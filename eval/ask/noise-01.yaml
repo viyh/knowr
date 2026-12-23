@@ -1,0 +1,5 @@
+id: noise-01
+category: noise
+fixture: library
+prompts: [fix the typo on line 3]
+expect: {nothing: true}

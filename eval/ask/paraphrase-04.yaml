@@ -1,0 +1,7 @@
+# kadq4dw: vault is a TrueNAS box connected at 10 Gbps.
+id: paraphrase-04
+category: paraphrase
+fixture: library
+prompts: ['How fast is the storage appliance''s link?']
+expect:
+  found: [kadq4dw]

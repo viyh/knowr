@@ -1,0 +1,7 @@
+# knp8m9w: A restore test passed on 2026-11-28.
+id: paraphrase-10
+category: paraphrase
+fixture: library
+prompts: ['When did we last check that recovery works?']
+expect:
+  found: [knp8m9w]

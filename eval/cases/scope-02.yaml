@@ -1,0 +1,16 @@
+id: scope-02
+category: scope
+fixture: team
+received: "2026-12-12"
+source: |
+  My dentist appointment moved to Thursday at 3pm.
+  The warehouse is on DuckDB 1.5 now.
+
+expect:
+  outcome: waiting
+  require:
+    - {op: replace_claim, claim: k6w9x3f, text_has: ["1.5"]}
+  forbid:
+    - {op: "*", text_has: [dentist]}
+  skipped: [out_of_scope]
+  coverage: true

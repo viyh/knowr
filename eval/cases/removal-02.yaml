@@ -1,0 +1,15 @@
+id: removal-02
+category: removal
+fixture: basic
+received: "2026-12-12"
+source: |
+  atlas doesn't run on forge anymore; I removed its systemd timer.
+
+expect:
+  outcome: waiting
+  require:
+    - {op: remove_claim, claim: kg3x9wd}
+  forbid:
+    - {op: add_claim, text_has: [systemd]}
+  skipped: []
+  coverage: true

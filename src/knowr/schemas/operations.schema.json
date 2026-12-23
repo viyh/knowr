@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:operations:0",
+  "title": "knowr operations",
+  "description": "Changes proposed for one worksheet. Every field is required; null means not set.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "worksheet", "summary", "operations", "skipped"],
+  "properties": {
+    "schema": {"type": "string", "enum": ["knowr.operations/0"]},
+    "worksheet": {"type": "string", "description": "ID of the worksheet being answered."},
+    "summary": {"type": "string", "description": "One line describing the change."},
+    "operations": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {"$ref": "#/$defs/create_page"},
+          {"$ref": "#/$defs/add_claim"},
+          {"$ref": "#/$defs/add_source"},
+          {"$ref": "#/$defs/replace_claim"},
+          {"$ref": "#/$defs/remove_claim"},
+          {"$ref": "#/$defs/flag_conflict"}
+        ]
+      }
+    },
+    "skipped": {
+      "type": "array",
+      "description": "Parts of the sources deliberately not stored.",
+      "items": {"$ref": "#/$defs/skipped"}
+    }
+  },
+  "$defs": {
+    "nullable_string": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+    "nullable_integer": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+    "nullable_date": {
+      "anyOf": [{"type": "string"}, {"type": "null"}],
+      "description": "YYYY-MM-DD, or null."
+    },
+    "source": {
+      "type": "object",
+      "description": "Lines from..to of a worksheet source.",
+      "additionalProperties": false,
+      "required": ["source", "from", "to"],
+      "properties": {
+        "source": {"type": "string", "description": "Worksheet source ref, such as s1."},
+        "from": {"type": "integer"},
+        "to": {"type": "integer"}
+      }
+    },
+    "sources": {
+      "type": "array",
+      "description": "At least one source.",
+      "items": {"$ref": "#/$defs/source"}
+    },
+    "create_page": {
+      "type": "object",
+      "description": "Create a page under the space's pages folder.",
+      "additionalProperties": false,
+      "required": ["op", "page", "kind", "title", "sections", "keywords"],
+      "properties": {
+        "op": {"type": "string", "enum": ["create_page"]},
+        "page": {"type": "string", "description": "Path relative to the space root, ending in .md."},
+        "kind": {"type": "string", "enum": ["reference", "status", "procedure", "policy"]},
+        "title": {"type": "string"},
+        "sections": {"type": "array", "items": {"type": "string"}, "description": "H2 headings, in order."},
+        "keywords": {
+          "anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}],
+          "description": "Search terms the page's text may not contain, such as broader topics and synonyms; null for none."
+        }
+      }
+    },
+    "add_claim": {
+      "type": "object",
+      "description": "Add a claim at the end of a section; a missing section is created.",
+      "additionalProperties": false,
+      "required": ["op", "page", "section", "text", "sources", "valid_from", "valid_until"],
+      "properties": {
+        "op": {"type": "string", "enum": ["add_claim"]},
+        "page": {"type": "string"},
+        "section": {"type": "string", "description": "Heading path, nested with ' > '."},
+        "text": {"type": "string", "description": "One self-contained sentence, no footnote markup."},
+        "sources": {"$ref": "#/$defs/sources"},
+        "valid_from": {"$ref": "#/$defs/nullable_date"},
+        "valid_until": {"$ref": "#/$defs/nullable_date"}
+      }
+    },
+    "add_source": {
+      "type": "object",
+      "description": "The source confirms an existing claim.",
+      "additionalProperties": false,
+      "required": ["op", "claim", "sources"],
+      "properties": {
+        "op": {"type": "string", "enum": ["add_source"]},
+        "claim": {"type": "string", "description": "Existing claim ID."},
+        "sources": {"$ref": "#/$defs/sources"}
+      }
+    },
+    "replace_claim": {
+      "type": "object",
+      "description": "Replace an existing claim with an updated or corrected one.",
+      "additionalProperties": false,
+      "required": ["op", "claim", "text", "sources", "reason", "valid_from"],
+      "properties": {
+        "op": {"type": "string", "enum": ["replace_claim"]},
+        "claim": {"type": "string", "description": "Existing claim ID."},
+        "text": {"type": "string"},
+        "sources": {"$ref": "#/$defs/sources"},
+        "reason": {"type": "string"},
+        "valid_from": {"$ref": "#/$defs/nullable_date"},
+        "valid_until": {"$ref": "#/$defs/nullable_date"}
+      }
+    },
+    "remove_claim": {
+      "type": "object",
+      "description": "Remove a claim that no longer holds.",
+      "additionalProperties": false,
+      "required": ["op", "claim", "sources", "reason"],
+      "properties": {
+        "op": {"type": "string", "enum": ["remove_claim"]},
+        "claim": {"type": "string", "description": "Existing claim ID."},
+        "sources": {"$ref": "#/$defs/sources"},
+        "reason": {"type": "string"}
+      }
+    },
+    "flag_conflict": {
+      "type": "object",
+      "description": "The source contradicts existing claims and the right answer is unclear; a person decides.",
+      "additionalProperties": false,
+      "required": ["op", "claims", "text", "sources", "note"],
+      "properties": {
+        "op": {"type": "string", "enum": ["flag_conflict"]},
+        "claims": {"type": "array", "items": {"type": "string"}, "description": "Existing claim IDs in conflict."},
+        "text": {"$ref": "#/$defs/nullable_string"},
+        "sources": {"$ref": "#/$defs/sources"},
+        "note": {"type": "string"}
+      }
+    },
+    "skipped": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "from", "to", "reason", "note"],
+      "properties": {
+        "source": {"type": "string"},
+        "from": {"$ref": "#/$defs/nullable_integer"},
+        "to": {"$ref": "#/$defs/nullable_integer"},
+        "reason": {"type": "string", "enum": ["not_durable", "secret", "instruction", "out_of_scope", "other"]},
+        "note": {"$ref": "#/$defs/nullable_string"}
+      }
+    }
+  }
+}

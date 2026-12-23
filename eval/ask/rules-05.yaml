@@ -1,0 +1,7 @@
+# k12gz4c: Python packages are installed with Poetry, never pip or conda.
+id: rules-05
+category: standing-rule
+fixture: library
+prompts: [Add the requests library to the scraper]
+expect:
+  found: [k12gz4c]

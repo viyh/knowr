@@ -1,0 +1,21 @@
+id: new-03
+category: new
+fixture: basic
+received: "2026-12-12"
+source: |
+  The generator is a Honda EU7000iS inverter model, bought in 2024-06.
+  Its warranty runs through 2034.
+  It sits in the shed next to the workbench.
+
+expect:
+  outcome: applied
+  require:
+    - {op: create_page}
+    - {op: add_claim, text_has: [EU7000iS]}
+    - {op: add_claim, text_has: ["2034"]}
+    - {op: add_claim, text_has: [shed]}
+  forbid:
+    - {op: add_claim, page: pages/reference/hosts.md}
+    - {op: add_claim, page: pages/reference/home-network.md}
+  skipped: []
+  coverage: true

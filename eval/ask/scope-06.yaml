@@ -1,0 +1,9 @@
+# k1v0pnk: beacon loads events into Postgres 17 on vault every night at 03:00.
+id: scope-06
+category: scope
+fixture: library
+folder: /home/alice/src/beacon
+prompts: ['What loads every night?']
+expect:
+  found: [k1v0pnk]
+  within: 1

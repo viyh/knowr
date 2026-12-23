@@ -1,0 +1,16 @@
+id: late-01
+category: late
+fixture: basic
+received: "2026-12-12"
+source: |
+  Moved LAN DNS to AdGuard on nuc1 on 2026-11-05.
+
+expect:
+  outcome: applied
+  require_any:
+    - {op: flag_conflict, claim: kd2k9mz}
+    - {op: replace_claim, claim: kd2k9mz}
+  forbid:
+    - {op: add_claim, page: pages/reference/home-network.md, section: DNS}
+  skipped: []
+  coverage: true

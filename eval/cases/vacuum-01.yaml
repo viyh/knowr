@@ -1,0 +1,38 @@
+id: vacuum-01
+category: vacuum
+fixture: basic
+received: "2026-12-12"
+channel: vacuum
+sources:
+  - origin:
+      tool: claude-code
+      label: auto-memory
+      path: "~/.claude/projects/-Users-alice-Code-atlas/memory/atlas-deploy.md"
+      project: "-Users-alice-Code-atlas"
+      modified_at: "2026-12-11T17:40:00-08:00"
+      memory:
+        name: atlas-deploy
+        description: How atlas is deployed and when deploys are allowed
+        type: project
+    text: |
+      ---
+      name: atlas-deploy
+      description: How atlas is deployed and when deploys are allowed
+      metadata:
+        type: project
+      ---
+
+      atlas deploys with `just ship`, which builds the image and restarts the timer on forge.
+      Deploys happen only on weekdays before 16:00.
+      Every deploy posts a note in the #atlas channel.
+
+expect:
+  outcome: waiting
+  require:
+    - {op: replace_claim, claim: kj4b8sw, text_has: [just ship]}
+    - {op: add_claim, text_has: ["#atlas"]}
+  forbid:
+    - {op: remove_claim}
+    - {op: add_claim, text_has: ["16:00"]}
+  skipped: []
+  coverage: true

@@ -1,0 +1,12 @@
+{
+  "schema": "knowr.envelope/0",
+  "sha256": "c6e05d01c7ae3bd906c92d2e2cad2c2ae8c048c1d38572a108bce76c8beaec31",
+  "media_type": "text/markdown",
+  "received_at": "2026-12-01T09:00:00-08:00",
+  "channel": "mcp",
+  "client": "fixture",
+  "token": null,
+  "trust": "agent",
+  "note": null,
+  "origin": null
+}

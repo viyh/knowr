@@ -1,0 +1,435 @@
+#!/bin/sh
+# Starts the knowr vacuum in a container that sees only the files it may
+# read, each mounted read-only. Locally it has no network and reaches knowr
+# through the socket; with --remote it reaches knowr over HTTPS with a token.
+set -eu
+
+usage() {
+    cat >&2 <<'EOF'
+Usage: knowr-vacuum [options]
+       knowr-vacuum PRESET [--path DIR] [options]
+       knowr-vacuum --folders FILE [options]
+
+Without PRESET or --folders, it reads the folders listed in vacuum.yaml in
+knowr's data folder, which the web UI's Configuration page edits.
+
+  PRESET              a tool's files: claude-code, codex, or agy
+  --path DIR          the tool's folder (default: the preset's, such as ~/.claude)
+  --folders FILE      a vacuum file kept somewhere else, such as with --remote
+  --space NAME        the space to push to (default: the vacuum file's, or me)
+  --dry-run           list what would be sent, and send nothing
+  --watch             keep running in a detached container that restarts with Docker
+  --interval TIME     with --watch, how often to check, such as 60s or 5m
+  --settle TIME       with --watch, how long a file stays unchanged before it's sent
+  --remote URL        push to a knowr service over HTTPS, not the local container
+  --token-file FILE   with --remote, a file that holds a write token
+  --print             print the docker command without running it
+
+KNOWR_CONTAINER names the knowr container (default: knowr), and
+KNOWR_IMAGE the image (default: the one the knowr container runs, else viyh/knowr).
+EOF
+    exit "${1:-2}"
+}
+
+die() {
+    printf 'knowr-vacuum: %s\n' "$1" >&2
+    exit 1
+}
+
+skip() {
+    printf 'knowr-vacuum: skipped %s (%s)\n' "$1" "$2" >&2
+}
+
+# Docker's --mount syntax can't carry commas, quotes, or newlines in a path.
+mountable() {
+    case $1 in
+        *,* | *\"* | *'
+'*)
+            skip "$1" "Docker can't mount a path with a comma, quote, or newline"
+            return 1 ;;
+    esac
+    return 0
+}
+
+# Prints an argument, quoted for the shell if it needs it.
+quote() {
+    case $1 in
+        '' | *[!A-Za-z0-9_./:=,@%+-]*)
+            printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+        *)
+            printf '%s' "$1" ;;
+    esac
+}
+
+# Prints a command, one mount per line.
+show() {
+    line=
+    for arg do
+        if [ "$arg" = --mount ] || [ "$arg" = "$image" ]; then
+            printf '%s \\\n' "$line"
+            line="  $(quote "$arg")"
+        elif [ -z "$line" ]; then
+            line=$(quote "$arg")
+        else
+            line="$line $(quote "$arg")"
+        fi
+    done
+    printf '%s\n' "$line"
+}
+
+# A duration such as 90, 90s, 5m, or 1h, more than zero.
+duration() {
+    printf '%s' "$2" | grep -Eq '^[0-9]+(\.[0-9]+)?[smh]?$' || die "$1 needs a time such as 60s, 5m, or 1h"
+    printf '%s' "$2" | grep -Eq '^0+(\.0+)?[smh]?$' && [ "$1" = --interval ] && die "--interval must be more than 0"
+    return 0
+}
+
+# A folder's real path; fails if it isn't a folder.
+real_folder() {
+    [ -d "$1" ] || return 1
+    (CDPATH='' cd -- "$1" && pwd -P)
+}
+
+# A host path as origins show it: under the home folder, it starts with ~/.
+display() {
+    case $1 in
+        "$home") printf '~' ;;
+        "$home"/*) printf '~/%s' "${1#"$home"/}" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# Whether path $1, relative to a folder, is one of the folders in $2 (joined
+# by the unit separator) or inside one.
+unmounted() {
+    [ -n "$2" ] || return 1
+    set -f
+    saved_ifs=$IFS
+    IFS=$us
+    found_folder=1
+    for excluded_folder in $2; do
+        case "$1/" in
+            "$excluded_folder"/*) found_folder=0; break ;;
+        esac
+    done
+    IFS=$saved_ifs
+    set +f
+    return $found_folder
+}
+
+# Whether any part of path $2, relative to folder $1, is a symbolic link.
+linked() {
+    linked_path=$1
+    saved_ifs=$IFS
+    IFS=/
+    set -f
+    for linked_part in $2; do
+        linked_path=$linked_path/$linked_part
+        if [ -L "$linked_path" ]; then
+            IFS=$saved_ifs
+            set +f
+            return 0
+        fi
+    done
+    IFS=$saved_ifs
+    set +f
+    return 1
+}
+
+# Prints the paths, relative to folder $1, that pattern $2 names, one per
+# line. Each part of the pattern is a name, or * for any name on the host.
+expand() {
+    expand_base=$1
+    saved_ifs=$IFS
+    IFS=/
+    set -f
+    set -- $2
+    IFS=$saved_ifs
+    set +f
+    expand_list=.
+    for expand_part do
+        expand_next=
+        while IFS= read -r expand_prefix; do
+            [ -n "$expand_prefix" ] || continue
+            if [ "$expand_part" = '*' ]; then
+                for expand_entry in "$expand_base/$expand_prefix"/*; do
+                    [ -e "$expand_entry" ] || [ -L "$expand_entry" ] || continue
+                    expand_next="$expand_next$expand_prefix/${expand_entry##*/}$nl"
+                done
+            else
+                expand_next="$expand_next$expand_prefix/$expand_part$nl"
+            fi
+        done <<EOF
+$expand_list
+EOF
+        expand_list=$expand_next
+    done
+    printf '%s' "$expand_list" | sed 's|^\./||'
+}
+
+# Adds a mount for each file or folder ($3) that pattern $4 names in folder
+# $1, at the same path under $2, never through a link, less the folders in
+# $5, and counts them in $found.
+mount_entry() {
+    entry_base=$1
+    entry_dst=$2
+    entry_kind=$3
+    entry_excluded=$5
+    entries=$(expand "$entry_base" "$4")
+    while IFS= read -r relative; do
+        [ -n "$relative" ] || continue
+        path=$entry_base/$relative
+        [ -e "$path" ] || [ -L "$path" ] || continue
+        ! unmounted "$relative" "$entry_excluded" || continue
+        if linked "$entry_base" "$relative"; then
+            skip "$path" "symbolic link"
+            continue
+        fi
+        case $entry_kind in
+            file) [ -f "$path" ] || continue ;;
+            *) [ -d "$path" ] || continue ;;
+        esac
+        mountable "$path" || continue
+        mount_args="${mount_args}type=bind,src=$path,dst=$entry_dst/$relative,readonly$nl"
+        found=$((found + 1))
+    done <<EOF
+$entries
+EOF
+}
+
+# Asks the image what to mount, for a preset or (with --folders -) a folders
+# file on standard input.
+query_mounts() {
+    docker run --rm -i --network none --read-only --cap-drop ALL \
+        --security-opt no-new-privileges "$image" knowr vacuum "$@" --mounts
+}
+
+# Stops if the preset folder just mounted found nothing to read.
+finish_folder() {
+    [ -z "$folder_preset" ] || [ "$folder_preset" = - ] || [ "$found" -gt 0 ] ||
+        die "found nothing to read in $folder_real"
+}
+
+# Mounts what the image listed in $1: each folder line, then the mount lines
+# of a preset folder. With a preset, its folder is --path, else the folder in
+# the preset's variable if that's set, else the preset's own.
+mount_listed() {
+    folder_preset=
+    folder_real=
+    folder_excluded=
+    found=0
+    while IFS=$tab read -r line_type name field1 field2 field3 field4; do
+        case $line_type in
+            folder)
+                finish_folder
+                path=$field2
+                if [ -n "$preset" ]; then
+                    default_display=$field2
+                    if [ -n "$root" ]; then
+                        path=$root
+                    elif [ "$field3" != - ] && [ -n "$(printenv "$field3" || true)" ]; then
+                        path=$(printenv "$field3")
+                    fi
+                fi
+                case $path in
+                    "~") path=$HOME ;;
+                    "~/"*) path=$HOME/${path#"~/"} ;;
+                esac
+                if [ -n "$preset" ]; then
+                    folder_real=$(real_folder "$path") || die "$path isn't a folder"
+                else
+                    folder_real=$(real_folder "$path") || die "folder $name: $path isn't a folder"
+                fi
+                mountable "$folder_real" || exit 1
+                folder_preset=$field1
+                folder_excluded=$field4
+                found=0
+                if [ "$folder_preset" = - ]; then
+                    mount_args="${mount_args}type=bind,src=$folder_real,dst=/folders/$name,readonly$nl"
+                fi ;;
+            mount)
+                destination=/folders/$name
+                if [ "$field1" = . ] && [ "$field2" = . ]; then
+                    mount_entry "$folder_real" "$destination" "$field3" "$field4" "$folder_excluded"
+                    continue
+                fi
+                case ${field2#workspaces/} in
+                    "$field2" | '' | *[!0-9]*) die "the image listed a mount knowr-vacuum doesn't know" ;;
+                esac
+                workspace=$field1
+                case $workspace in
+                    "~/"*) workspace=$HOME/${workspace#"~/"} ;;
+                    /*) ;;
+                    *) die "the image listed a mount knowr-vacuum doesn't know" ;;
+                esac
+                workspace_real=$(real_folder "$workspace") || die "folder $name: workspace $field1 isn't a folder"
+                mountable "$workspace_real" || exit 1
+                mount_entry "$workspace_real" "$destination/$field2" "$field3" "$field4" "" ;;
+            mounted) marks=$name ;;
+            '') ;;
+            *) die "the image listed something knowr-vacuum doesn't know: $line_type" ;;
+        esac
+    done <<EOF
+$1
+EOF
+    finish_folder
+}
+
+preset=
+marks=
+root=
+folders=
+space=
+mode=
+interval=
+settle=
+remote=
+token_file=
+print_only=
+while [ $# -gt 0 ]; do
+    case $1 in
+        [a-z0-9]*)
+            [ -z "$preset" ] || usage
+            case $1 in
+                *[!a-z0-9-]*) usage ;;
+            esac
+            preset=$1 ;;
+        --path | --folders | --space | --interval | --settle | --remote | --token-file)
+            [ $# -ge 2 ] || usage
+            case $1 in
+                --path) root=$2 ;;
+                --folders) folders=$2 ;;
+                --space) space=$2 ;;
+                --interval) duration "$1" "$2"; interval=$2 ;;
+                --settle) duration "$1" "$2"; settle=$2 ;;
+                --remote) remote=$2 ;;
+                --token-file) token_file=$2 ;;
+            esac
+            shift ;;
+        --dry-run | --watch)
+            [ -z "$mode" ] || [ "$mode" = "$1" ] || die "--dry-run and --watch can't be combined"
+            mode=$1 ;;
+        --print) print_only=1 ;;
+        -h | --help) usage 0 ;;
+        *) usage ;;
+    esac
+    shift
+done
+[ -z "$preset" ] || [ -z "$folders" ] || die "give a preset or --folders, not both"
+[ -z "$root" ] || [ -n "$preset" ] || die "--path goes with a preset; a vacuum file gives each folder's path"
+[ -z "$interval$settle" ] || [ "$mode" = --watch ] || die "--interval and --settle go with --watch"
+[ -z "$remote" ] || [ -n "$preset$folders" ] || die "--remote needs a preset or --folders"
+[ -z "$remote" ] || [ -n "$token_file" ] || die "--remote needs --token-file"
+[ -z "$token_file" ] || [ -n "$remote" ] || die "--token-file goes with --remote"
+case $remote in
+    '' | https://*) ;;
+    *) die "--remote needs an https:// URL" ;;
+esac
+
+container=${KNOWR_CONTAINER:-knowr}
+# The image the knowr container runs, so both run the same code; without one, the published image.
+image=${KNOWR_IMAGE:-$(docker inspect --format '{{.Image}}' "$container" 2>/dev/null || true)}
+image=${image:-viyh/knowr}
+home=$(real_folder "${HOME:?}") || die "$HOME isn't a folder"
+nl='
+'
+tab=$(printf '\t')
+us=$(printf '\037')
+mount_args=
+command_args=
+
+# The image knows the presets and reads vacuum files, since YAML is beyond sh.
+if [ -n "$preset" ]; then
+    listed=$(query_mounts "$preset" </dev/null) || die "can't use the preset $preset"
+    mount_listed "$listed"
+    [ -n "$folder_real" ] || die "the image listed nothing for the preset $preset"
+    command_args="$preset"
+    shown=$(display "$folder_real")
+    [ "$shown" = "$default_display" ] || command_args="$command_args$nl--host-path$nl$shown"
+elif [ -z "$folders" ]; then
+    listed=$(docker exec "$container" knowr vacuum --mounts) || die "can't use the folders in vacuum.yaml"
+    mount_listed "$listed"
+    command_args="--mounted$nl$marks"
+else
+    [ -f "$folders" ] || die "$folders isn't a file"
+    folder=$(real_folder "$(dirname -- "$folders")") || die "$folders isn't a file"
+    folders=$folder/$(basename -- "$folders")
+    mountable "$folders" || exit 1
+    listed=$(query_mounts --folders - <"$folders") || die "can't use $folders"
+    mount_listed "$listed"
+    mount_args="${mount_args}type=bind,src=$folders,dst=/etc/knowr/vacuum.yaml,readonly$nl"
+    command_args="--folders$nl/etc/knowr/vacuum.yaml"
+fi
+
+set -- docker run
+if [ "$mode" = --watch ]; then
+    set -- "$@" -d --name "$container-vacuum" --restart unless-stopped
+else
+    set -- "$@" --rm
+fi
+set -- "$@" --read-only --cap-drop ALL --security-opt no-new-privileges
+tz=
+if [ -n "$remote" ]; then
+    # You, since you can read the files, but never root.
+    user=$(id -u):$(id -g)
+    [ "${user%%:*}" != 0 ] || user=
+    folder=$(real_folder "$(dirname -- "$token_file")") || die "$token_file isn't a file"
+    real=$folder/$(basename -- "$token_file")
+    [ -f "$real" ] || die "$token_file isn't a file"
+    mountable "$real" || exit 1
+    set -- "$@" -e "KNOWR_URL=$remote" -e KNOWR_TOKEN_FILE=/run/secrets/knowr-token \
+        --mount "type=bind,src=$real,dst=/run/secrets/knowr-token,readonly"
+else
+    # Only the folder that holds knowr's socket, read-only.
+    socket_mount=$(docker inspect --format \
+        '{{range .Mounts}}{{if eq .Destination "/run/knowr"}}{{.Type}}{{"\x1f"}}{{.Name}}{{"\x1f"}}{{.Source}}{{end}}{{end}}{{"\x1f"}}{{range .Config.Env}}{{if eq (index (split . "=") 0) "TZ"}}{{.}}{{end}}{{end}}{{"\x1f"}}{{.Config.User}}' \
+        "$container" 2>/dev/null) || die "can't find the container $container; is knowr running?"
+    IFS=$(printf '\037') read -r kind name folder tz user <<EOF || true
+$socket_mount
+EOF
+    case $kind in
+        volume) set -- "$@" --mount "type=volume,src=$name,dst=/run/knowr,readonly" ;;
+        bind)
+            mountable "$folder" || exit 1
+            set -- "$@" --mount "type=bind,src=$folder,dst=/run/knowr,readonly" ;;
+        *) die "the container $container has no volume at /run/knowr" ;;
+    esac
+    set -- "$@" --network none
+    # The same time zone as knowr, for the file times it records.
+    tz=${tz#TZ=}
+fi
+[ -z "$tz" ] || set -- "$@" -e "TZ=$tz"
+# The user knowr runs as, the only one who can use its socket.
+[ -z "$user" ] || set -- "$@" --user "$user"
+# The image's other volumes, empty and read-only, so Docker creates none for them.
+for path in /data /var/cache/knowr; do
+    set -- "$@" --mount "type=tmpfs,dst=$path,readonly"
+done
+
+# Each mount is a line of $mount_args, each argument a line of $command_args.
+old_ifs=$IFS
+IFS=$nl
+set -f
+for arg in $mount_args; do
+    set -- "$@" --mount "$arg"
+done
+set -- "$@" "$image" knowr vacuum
+for arg in $command_args; do
+    set -- "$@" "$arg"
+done
+set +f
+IFS=$old_ifs
+[ -z "$space" ] || set -- "$@" --space "$space"
+[ -z "$mode" ] || set -- "$@" "$mode"
+[ -z "$interval" ] || set -- "$@" --interval "$interval"
+[ -z "$settle" ] || set -- "$@" --settle "$settle"
+
+if [ -n "$print_only" ]; then
+    show "$@"
+    exit 0
+fi
+show "$@" >&2
+if [ "$mode" = --watch ]; then
+    docker rm -f "$container-vacuum" >/dev/null 2>&1 || true
+fi
+exec "$@"

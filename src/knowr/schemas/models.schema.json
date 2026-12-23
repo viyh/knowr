@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:models:0",
+  "title": "knowr model backends",
+  "description": "models.yaml in the data folder: the model backends that knowr process --model can use, by name.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {"type": "integer", "const": 0},
+    "runner": {
+      "type": "object",
+      "description": "Where the host runner answers, if not at its standard address.",
+      "additionalProperties": false,
+      "required": ["url"],
+      "properties": {
+        "url": {"type": "string", "title": "the runner's address, such as http://host.docker.internal:8766", "pattern": "^https?://[^/@\\s]+/?$"}
+      }
+    },
+    "models": {
+      "type": "object",
+      "default": {},
+      "propertyNames": {"pattern": "^[a-z0-9][a-z0-9._-]{0,39}$"},
+      "additionalProperties": {"anyOf": [{"$ref": "#/$defs/openai"}, {"$ref": "#/$defs/command"}, {"$ref": "#/$defs/tool"}]}
+    }
+  },
+  "$defs": {
+    "openai": {
+      "type": "object",
+      "title": "an OpenAI-compatible chat API",
+      "additionalProperties": false,
+      "required": ["adapter", "url", "model"],
+      "properties": {
+        "adapter": {"const": "openai"},
+        "description": {"type": "string", "maxLength": 200},
+        "url": {"type": "string", "title": "the API's base URL, such as http://host.docker.internal:11434/v1", "pattern": "^https?://[^/@\\s]+(/[^\\s]*)?$"},
+        "model": {"type": "string", "minLength": 1, "maxLength": 200},
+        "api_key_env": {"type": ["string", "null"], "title": "the name of an environment variable that holds the API key", "pattern": "^[A-Z_][A-Z0-9_]{0,63}$", "default": null},
+        "api_key_file": {"type": ["string", "null"], "title": "a file that holds the API key, read for each request; a relative path is from the folder models.yaml is in", "minLength": 1, "maxLength": 4096, "default": null},
+        "max_tokens": {"type": "integer", "minimum": 256, "maximum": 131072, "default": 16384},
+        "timeout": {"type": "integer", "title": "seconds to wait for each answer", "minimum": 1, "maximum": 3600, "default": 600},
+        "daily_limit": {"type": ["integer", "null"], "title": "the most requests knowr process --watch sends this backend in a day", "minimum": 1, "maximum": 100000, "default": null},
+        "settings": {
+          "type": "object",
+          "title": "fields added to each request, such as temperature",
+          "default": {},
+          "propertyNames": {"not": {"enum": ["model", "messages", "stream"]}},
+          "additionalProperties": {"anyOf": [{"type": "boolean"}, {"type": "integer"}, {"type": "number"}, {"type": "null"}, {"type": "string"}]}
+        }
+      }
+    },
+    "command": {
+      "type": "object",
+      "title": "a program that reads the messages as JSON on standard input and prints the answer",
+      "additionalProperties": false,
+      "required": ["adapter", "command"],
+      "properties": {
+        "adapter": {"const": "command"},
+        "description": {"type": "string", "maxLength": 200},
+        "command": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "max_tokens": {"type": "integer", "minimum": 256, "maximum": 131072, "default": 16384},
+        "timeout": {"type": "integer", "minimum": 1, "maximum": 3600, "default": 600},
+        "daily_limit": {"type": ["integer", "null"], "title": "the most requests knowr process --watch sends this backend in a day", "minimum": 1, "maximum": 100000, "default": null}
+      }
+    },
+    "tool": {
+      "type": "object",
+      "title": "a command-line model that the host runner runs",
+      "additionalProperties": false,
+      "required": ["adapter", "model"],
+      "properties": {
+        "adapter": {"type": "string", "title": "openai, command, or the name of one of the runner's adapters, such as claude-code", "pattern": "^[a-z0-9][a-z0-9._-]{0,39}$", "not": {"enum": ["openai", "command"]}},
+        "description": {"type": "string", "maxLength": 200},
+        "model": {"type": "string", "title": "a model name: letters, digits, and .:/_- only, not starting with -", "pattern": "^[A-Za-z0-9.:/_][A-Za-z0-9.:/_-]{0,199}$"},
+        "timeout": {"type": "integer", "title": "seconds to wait for each answer", "minimum": 1, "maximum": 3600, "default": 900},
+        "daily_limit": {"type": ["integer", "null"], "title": "the most requests knowr process --watch sends this backend in a day", "minimum": 1, "maximum": 100000, "default": null}
+      }
+    }
+  }
+}

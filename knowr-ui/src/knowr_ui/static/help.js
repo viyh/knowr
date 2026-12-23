@@ -1,0 +1,131 @@
+// What knowr's words mean, the (i) buttons that explain them in place, and the page that explains them together.
+
+import { CONTAINER, fill, h, icon } from "./dom.js";
+
+export const TERMS = {
+  source: ["Source", "Text knowr was given: something you added, something an agent told it, or a file it collected. It's kept as it arrived, so every claim can be traced back to it."],
+  claim: ["Claim", "One statement knowr holds as true, such as \"The backup runs at 02:00.\" Each claim keeps its sources and its earlier versions. Click one to see them."],
+  page: ["Page", "A document on one topic, made of claims. Pages are grouped by what they're for: policy, procedure, status, and reference."],
+  policy: ["Policy", "Standing rules and preferences to follow, such as \"Never force-push.\" Agents get these at the start of every session."],
+  procedure: ["Procedure", "Steps for getting something done."],
+  status: ["Status", "What's true right now and expected to change, such as where a project stands."],
+  reference: ["Reference", "Facts and decisions. Agents find them by searching when they need them."],
+  process: ["Process", "A model or an agent reads a source and turns it into claims on the right pages. Until then, the source can be found by searching, but it hasn't changed any page."],
+  waiting: ["Waiting for you", "Changes that need your decision before they reach your pages. Approve makes them, Reject drops them, and Process again has a model redo them from the same source."],
+  automatic: ["Applies automatically", "If you don't decide by then, knowr makes these changes for you. You can still undo them in Recent."],
+  recent: ["Recent", "Changes made to your pages. Most happen without asking you. Open one to see what changed or to undo it."],
+  dispute: ["Dispute", "Two claims that contradict each other. Until it's settled, agents see both, marked as disputed. If you don't choose in time, knowr keeps the one with more sources, or the one with the newer source if it's a tie."],
+  strength: ["Where a claim comes from", "Reviewed: a person approved it, and the name says who. Added by owner: you wrote it yourself. Agent: an agent told knowr. Imported: knowr collected it from a file, such as an agent's memory."],
+  skipped: ["Left out", "Parts of the source that didn't become claims, and why. They're still in the source."],
+  processing: ["Processing", "The model that turns sources into claims, one change at a time. The numbers count from when it last started. Pause makes it wait, after the change it's on, until you resume it. Restart also has it try failed changes again. Switching to another model does the same with that one, and a pause stays on."],
+  vacuum: ["Vacuum", "Watches your agents' memory files and sends knowr each one that's new or changed, once it has stayed the same for a few minutes. Pause makes it wait until you resume it, and it sends what changed in the meantime then. With several folders, each can also be paused on its own."],
+  connections: ["Connections", "Agents that use knowr right now. One that connects over HTTP doesn't stay connected, so it shows when its token was last used. Disconnect ends a session, but its agent can connect again, because anything on this computer that can run Docker can. Revoke ends a token's access for good."],
+  resources: ["Resources", "What each knowr container has used over the last hour. For CPU, 100% is one full core. A model server such as Ollama runs outside knowr, so it isn't counted here."],
+  activity: ["Activity", "What knowr and its parts did lately. It starts over when knowr restarts; Recent keeps every change to your pages."],
+  unprocessed: ["Unprocessed", "Sources that haven't been turned into claims yet. You can already find them by searching."],
+  data: ["Data", "The size of knowr's data folder: your pages, every source, and their history. Below it is the space left on that disk."],
+  searches: ["Searches", "How many times agents, their hooks, and commands asked knowr something in the last hour. Searches you make in this web UI aren't counted."],
+  answering: ["Search time", "How long knowr took to answer those searches, on average."],
+  speed: ["Processing speed", "How many tokens the model writes in a second, on average since it last started. A token is a short word or a piece of one."],
+  pace: ["Time per change", "How long the model takes to finish one change, on average since it last started."],
+  vacuumed: ["Vacuumed", "How many files the vacuum sent in the last hour because they were new or had changed."],
+  failed: ["Failed every try", "Changes the model couldn't finish. Each stays unprocessed until you choose Try again on it, under Needs you on Home, its source changes, or processing restarts."],
+  unread: ["Skipped", `Files the vacuum found but couldn't use, such as one that's too large or isn't text. Its log names each one and says why: docker logs ${CONTAINER}-vacuum.`],
+  refused: ["Refused requests", "Requests over the network that knowr turned away, because they had no valid token or one that doesn't allow what was asked."],
+  keywords: ["Keywords", "Extra words a page can be found by, such as broader topics and other names for it. On Pages, choosing several shows only the pages with all of them."],
+  kinds: ["What pages are for", "Policy has rules to follow, Procedure has steps, Status has what's true right now, and Reference has facts and decisions."],
+  history: ["Earlier versions", "What this claim used to say, and why it changed. Agents don't see these unless they ask about the past."],
+  context: ["Context", "Anything that helps a model understand what you wrote: where it's from, what it's about, or when it became true. The model reads it, but it doesn't become a claim. For \"Circuit 9 is the well pump\", it could be \"From the panel label in the garage\"."],
+};
+
+/** What pages are for, in the order and with the names every view uses. */
+export const KINDS = { policy: "Policy", procedure: "Procedure", status: "Status", reference: "Reference" };
+
+/** Pages by what they're for, then by title. */
+export function grouped(pages) {
+  const found = Map.groupBy([...pages].sort((a, b) => a.title.localeCompare(b.title)), (page) => page.kind);
+  return Object.entries(KINDS).filter(([kind]) => found.has(kind)).map(([kind, name]) => ({ kind, name, pages: found.get(kind) }));
+}
+
+const tip = h("div", { class: "tip", id: "tip", role: "tooltip", hidden: true });
+document.body.append(tip);
+let owner = null;
+let pinned = false;
+
+function show(button, text) {
+  owner?.removeAttribute("aria-describedby");
+  owner = button;
+  button.setAttribute("aria-describedby", "tip");
+  fill(tip, text);
+  tip.hidden = false;
+  const at = button.getBoundingClientRect();
+  const { width, height } = tip.getBoundingClientRect();
+  const below = at.bottom + 8 + height < innerHeight;
+  tip.style.left = `${Math.max(12, Math.min(at.left + at.width / 2 - width / 2, innerWidth - width - 12))}px`;
+  tip.style.top = `${below ? at.bottom + 8 : Math.max(12, at.top - height - 8)}px`;
+}
+
+function hide() {
+  owner?.removeAttribute("aria-describedby");
+  owner = null;
+  pinned = false;
+  tip.hidden = true;
+}
+
+/** A small (i) button that explains a term on hover, focus, or click. */
+export function info(term) {
+  const [name, text] = TERMS[term];
+  const button = h("button", {
+    class: "info",
+    type: "button",
+    "aria-label": `About: ${name}`,
+    onmouseenter: () => { if (!pinned) show(button, text); },
+    onmouseleave: () => { if (!pinned) hide(); },
+    onfocus: () => { if (!pinned && button.matches(":focus-visible")) show(button, text); },
+    onblur: () => { if (owner === button) hide(); },
+    onclick: (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (pinned && owner === button) return hide();
+      show(button, text);
+      pinned = true;
+    },
+  }, icon("info"));
+  return button;
+}
+
+window.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || tip.hidden) return;
+  event.stopImmediatePropagation();
+  hide();
+}, true);
+window.addEventListener("scroll", hide, true);
+window.addEventListener("hashchange", hide);
+window.addEventListener("click", (event) => { if (!event.target.closest(".info")) hide(); });
+
+const STEPS = [
+  ["Something comes in", "You add something, an agent tells knowr what it learned, or knowr collects an agent's memory files. Each of these is a source."],
+  ["It's processed into claims", "A model or an agent reads it, splits it into single statements, and files each on the page where it belongs."],
+  ["It's applied, or it waits for you", "Changes go straight to your pages. One that can't apply on its own, or that you've set to wait, shows up in Review."],
+  ["Agents use it", "Every session starts with your policy pages, and agents search the rest as they work."],
+];
+const JOBS = [
+  ["home", "Home", "See what needs you, what's happening now, and what changed last."],
+  ["review", "Review", "Approve or reject what's waiting for you."],
+  ["recent", "Recent", "See what changed without you, and undo a mistake."],
+  ["disputes", "Disputes", "Choose between claims that contradict each other."],
+  ["pages", "Pages", "Read everything knowr holds, by what it's for, by keyword, or by what changed last."],
+  ["health", "Health", "Check that every part of knowr is working, and what it's doing."],
+  ["configuration", "Configuration", "Change settings, models, and what the vacuum collects, or restart knowr."],
+];
+const KEYS = [["/", "Search"], ["n", "Add something"], ["j", "Next in Review"], ["k", "Previous in Review"], ["a", "Approve"], ["r", "Reject"], ["Esc", "Close a panel"]];
+
+export const guide = (link) => h("div", { class: "column guide" },
+  h("header", { class: "heading" }, h("div", null, h("h1", null, "How knowr works"), h("p", null, "knowr remembers what you and your agents learn, so every agent starts out knowing it."))),
+  h("ol", { class: "steps" }, STEPS.map(([name, text], index) => h("li", null, h("span", { class: "sign" }, index + 1), h("div", null, h("strong", null, name), h("p", null, text))))),
+  h("h2", null, "What you do here"),
+  h("dl", null, JOBS.map(([view, name, text]) => h("div", null, h("dt", null, h("a", { href: link(view) }, name)), h("dd", null, text)))),
+  h("h2", null, "What the words mean"),
+  h("dl", null, ["source", "process", "claim", "page", "policy", "procedure", "status", "reference", "dispute", "strength"].map((term) => h("div", null, h("dt", null, TERMS[term][0]), h("dd", null, TERMS[term][1])))),
+  h("h2", null, "Keys"),
+  h("dl", { class: "keys" }, KEYS.map(([key, text]) => h("div", null, h("dt", null, h("kbd", null, key)), h("dd", null, text)))));

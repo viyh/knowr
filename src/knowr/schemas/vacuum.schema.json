@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:vacuum:0",
+  "title": "knowr vacuum folders",
+  "description": "vacuum.yaml, passed with knowr-vacuum --folders. Each folder is mounted read-only at /folders/<name>.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "folders"],
+  "properties": {
+    "version": {"type": "integer", "const": 0},
+    "space": {"type": "string", "title": "a space name: lowercase letters, digits, and dashes", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$", "default": "me"},
+    "folders": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string", "title": "lowercase letters, digits, and dashes", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"},
+          "preset": {"type": "string", "title": "a preset in the image, such as claude-code", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
+          "enable": {"type": "array", "title": "the preset's options to turn on", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"}},
+          "path": {"type": "string", "title": "a folder on the host, absolute or starting with ~/", "pattern": "^(/|~/)[^\\t\\n\\r]*$"},
+          "workspaces": {
+            "type": "array",
+            "title": "host folders whose files the preset's workspace section reads, each absolute or starting with ~/",
+            "uniqueItems": true,
+            "items": {"type": "string", "pattern": "^(/|~/)[^\\t\\n\\r]*[^/\\t\\n\\r]$"}
+          },
+          "include": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/glob"}},
+          "exclude": {"type": "array", "items": {"$ref": "#/$defs/glob"}},
+          "kind": {"type": "string", "minLength": 1, "maxLength": 64}
+        }
+      }
+    },
+    "watch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interval": {"$ref": "#/$defs/duration"},
+        "settle": {"$ref": "#/$defs/duration"}
+      }
+    }
+  },
+  "$defs": {
+    "glob": {"type": "string", "title": "a relative glob such as **/*.md", "pattern": "^[^/\\t\\n\\r][^\\t\\n\\r]*$", "not": {"pattern": "(^|/)\\.\\.(/|$)"}},
+    "duration": {"type": "string", "title": "a duration such as 90s, 5m, or 1h", "pattern": "^[0-9]+(\\.[0-9]+)?[smh]?$"}
+  }
+}

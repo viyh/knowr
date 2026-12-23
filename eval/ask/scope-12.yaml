@@ -1,0 +1,9 @@
+# k55gk5z: only beacon uses Renovate, so it wins in a session about atlas.
+id: scope-12
+category: scope
+fixture: library
+folder: /home/alice/src/atlas
+prompts: ['How does Renovate update the pinned dependencies?']
+expect:
+  found: [k55gk5z]
+  within: 1

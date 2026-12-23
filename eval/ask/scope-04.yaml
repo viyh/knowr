@@ -1,0 +1,9 @@
+# k8cr24d: beacon tests run with `npm test` against a throwaway Postgres container.
+id: scope-04
+category: scope
+fixture: library
+folder: /home/alice/src/beacon
+prompts: [Run the tests against a throwaway database]
+expect:
+  found: [k8cr24d]
+  within: 1

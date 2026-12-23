@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:config:0",
+  "title": "knowr space config",
+  "description": "A space's .knowr/config.yaml. Missing keys take their defaults.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {"type": "integer", "const": 0},
+    "description": {"type": "string", "default": "", "description": "What belongs in the space. Worksheets include it."},
+    "ask": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "default_budget": {"type": "integer", "minimum": 100, "maximum": 100000, "default": 2000},
+        "include_unprocessed": {"type": "boolean", "default": true}
+      }
+    },
+    "map": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "enabled": {"type": "boolean", "default": true},
+        "keywords": {"type": "integer", "minimum": 0, "maximum": 20, "default": 8},
+        "summary": {"type": "boolean", "default": true}
+      }
+    },
+    "tell": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "worksheet_budget": {"type": "integer", "minimum": 500, "maximum": 200000, "default": 6000},
+        "max_operations": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
+        "max_submissions": {"type": "integer", "minimum": 1, "maximum": 20, "default": 3},
+        "vacuum_action": {"enum": ["review", "rules"], "default": "rules"}
+      }
+    },
+    "channels": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "mcp": {"$ref": "#/$defs/trust", "default": "agent"},
+        "http": {"$ref": "#/$defs/trust", "default": "agent"},
+        "cli": {"$ref": "#/$defs/trust", "default": "agent"},
+        "ui": {"enum": ["owner", "agent", "imported"], "default": "owner"},
+        "vacuum": {"$ref": "#/$defs/trust", "default": "imported"},
+        "lint": {"$ref": "#/$defs/trust", "default": "agent"},
+        "share": {"$ref": "#/$defs/trust", "default": "agent"}
+      }
+    }
+  },
+  "$defs": {
+    "trust": {"enum": ["agent", "imported"]}
+  }
+}

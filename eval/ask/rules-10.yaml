@@ -1,0 +1,7 @@
+# kbygeaz: Times are given on the 24-hour clock.
+id: rules-10
+category: standing-rule
+fixture: library
+prompts: ['When does the nightly job happen?']
+expect:
+  found: [kbygeaz]

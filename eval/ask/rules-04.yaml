@@ -1,0 +1,8 @@
+# k38g2qg: Functions stay under 50 lines.
+# kcm9x0w: Indentation is two spaces, never tabs.
+id: rules-04
+category: standing-rule
+fixture: library
+prompts: [Add a helper that parses the CSV export]
+expect:
+  found: [k38g2qg, kcm9x0w]

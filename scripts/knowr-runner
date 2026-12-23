@@ -1,0 +1,304 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pyyaml>=6.0.2"]
+# ///
+"""knowr's host runner: answers knowr's chat requests with model CLIs on this machine.
+
+It speaks the OpenAI chat-completions route that knowr's openai adapter uses, listens on loopback only, and needs
+its key. A request names an adapter and a model. The runner runs only the commands built in below or named in its own
+config, one request at a time, each in an empty temporary folder with the prompt on standard input. The config is
+optional; the key is runner.key in knowr's data folder unless key_file names another file.
+
+Usage: scripts/knowr-runner [--config PATH]   (default: ~/.config/knowr/runner.yaml, if it exists)
+
+KNOWR_CONTAINER names the knowr container (default: knowr).
+"""
+
+import argparse
+import hmac
+import ipaddress
+import json
+import os
+import re
+import secrets
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import yaml
+
+DEFAULT_CONFIG = Path("~/.config/knowr/runner.yaml")
+ROUTE = "/v1/chat/completions"
+CHECK = "/v1/check"
+KEY_FILE = "runner.key"
+BUILT_IN = {
+    "claude-code": {
+        "command": [
+            "claude", "-p", "--model", "{model}", "--system-prompt", "{system}", "--tools", "", "--strict-mcp-config",
+            "--setting-sources", "project", "--no-session-persistence", "--output-format", "text",
+        ],
+    },
+}
+PLACEHOLDERS = ("{model}", "{system}")
+REQUEST_LIMIT = 4_000_000
+ANSWER_LIMIT = 1_000_000
+ERROR_LIMIT = 300
+READ_TIMEOUT = 30
+ROLES = ("system", "user", "assistant")
+NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
+MODEL = re.compile(r"[A-Za-z0-9.:/_][A-Za-z0-9.:/_-]{0,199}")
+
+
+class ConfigError(Exception):
+    """The runner's config or key can't be used."""
+
+
+class Failure(Exception):
+    """A request that gets an error answer."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def load_config(path: Path, optional: bool = False) -> dict:
+    """The config, checked: loopback address, key file, timeout, and adapters with their commands and models. An
+    optional file that doesn't exist leaves the defaults."""
+    try:
+        config = {"version": 0} if optional and not path.exists() else yaml.safe_load(path.read_text())
+    except OSError as error:
+        raise ConfigError(f"can't read {path}: {error.strerror}") from None
+    except yaml.YAMLError as error:
+        raise ConfigError(f"{path} isn't valid YAML: {error}") from None
+    if not isinstance(config, dict) or config.get("version") != 0:
+        raise ConfigError(f"{path} must be a mapping with version: 0")
+    unknown = set(config) - {"version", "listen", "key_file", "timeout", "adapters"}
+    if unknown:
+        raise ConfigError(f"{path}: unknown fields: {', '.join(sorted(unknown))}")
+    host, port = parse_listen(config.get("listen", "127.0.0.1:8766"))
+    key_file = config.get("key_file")
+    if key_file is not None and (not isinstance(key_file, str) or not key_file):
+        raise ConfigError(f"{path}: key_file must name the file that holds the key, such as ~/knowr/runner.key")
+    timeout = config.get("timeout", 900)
+    if type(timeout) is not int or not 1 <= timeout <= 3600:
+        raise ConfigError(f"{path}: timeout must be a number of seconds from 1 to 3600")
+    named = config.get("adapters", {})
+    if not isinstance(named, dict):
+        raise ConfigError(f"{path}: adapters must be a mapping of names to commands")
+    adapters = {name: {**adapter, "models": None} for name, adapter in BUILT_IN.items()}
+    for name, adapter in named.items():
+        if not isinstance(name, str) or not NAME.fullmatch(name) or name in ("openai", "command"):
+            raise ConfigError(f"{path}: {name!r} can't name an adapter: use lowercase letters, digits, dots, dashes, and underscores, but not openai or command")
+        adapters[name] = load_adapter(f"{path}: adapter {name}", adapter, adapters.get(name))
+    return {"host": host, "port": port, "key_file": Path(key_file).expanduser() if key_file else None, "timeout": timeout, "adapters": adapters}
+
+
+def load_adapter(where: str, adapter: object, built_in: dict | None) -> dict:
+    """An adapter's command and the models it may be asked for, or None for any. A built-in one keeps its command
+    unless the config gives another."""
+    if not isinstance(adapter, dict) or set(adapter) - {"command", "models"}:
+        raise ConfigError(f"{where} takes only command and models")
+    command = adapter.get("command", built_in["command"] if built_in else None)
+    if not isinstance(command, list) or not command or not all(isinstance(part, str) for part in command) or not command[0]:
+        raise ConfigError(f"{where} needs a command: a list of strings, the program first")
+    if any(placeholder in part and part != placeholder for part in command for placeholder in PLACEHOLDERS) or command[0] in PLACEHOLDERS:
+        raise ConfigError(f"{where}: {' and '.join(PLACEHOLDERS)} must each be an item of their own in the command, after the program")
+    models = adapter.get("models")
+    if models is not None and (not isinstance(models, list) or not models or not all(isinstance(model, str) and MODEL.fullmatch(model) for model in models)):
+        raise ConfigError(f"{where}: models must be a list of model names")
+    return {"command": command, "models": models}
+
+
+def find_key_file() -> Path:
+    """runner.key in the folder on this computer that the knowr container has at /data."""
+    container = os.environ.get("KNOWR_CONTAINER") or "knowr"
+    show = '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}} {{.Source}}{{end}}{{end}}'
+    try:
+        found = subprocess.run(["docker", "inspect", "--type", "container", "--format", show, container], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        found = None
+    if found is None or found.returncode != 0:
+        raise ConfigError(f"can't find the container {container} to keep the key in knowr's data folder; start knowr first, or set key_file in the runner's config")
+    kind, _, source = found.stdout.strip().partition(" ")
+    if kind != "bind":
+        raise ConfigError("the key goes in knowr's data folder on this computer: start knowr with -v ~/knowr:/data, or set key_file in the runner's config")
+    return Path(source) / KEY_FILE
+
+
+def parse_listen(value: object) -> tuple[str, int]:
+    """The host and port of a loopback address such as 127.0.0.1:8766 or [::1]:8766."""
+    match = re.fullmatch(r"\[([0-9a-fA-F:]+)\]:(\d{1,5})|([0-9.]+):(\d{1,5})", value) if isinstance(value, str) else None
+    if not match:
+        raise ConfigError(f"listen must be an address and port, such as 127.0.0.1:8766, not {value!r}")
+    host, port = (match.group(1), match.group(2)) if match.group(1) else (match.group(3), match.group(4))
+    try:
+        loopback = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback or int(port) > 65535:
+        raise ConfigError(f"listen must be a loopback address, such as 127.0.0.1:8766, not {value}")
+    return host, int(port)
+
+
+def load_key(path: Path) -> str:
+    """The key in the file, made on first start with a random value and mode 0600. A file others can read is refused."""
+    if not path.parent.is_dir():
+        raise ConfigError(f"the key file's folder {path.parent} doesn't exist")
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write(secrets.token_hex(32) + "\n")
+        log(f"made a new key in {path}")
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ConfigError(f"the key file {path} isn't a regular file")
+    if info.st_mode & 0o077:
+        raise ConfigError(f"others can read the key file {path}; run chmod 600 on it")
+    key = path.read_text(errors="replace").strip()
+    if not re.fullmatch(r"[!-~]{32,}", key):
+        raise ConfigError(f"the key file {path} must hold one key of at least 32 characters, on one line")
+    return key
+
+
+def render(messages: list[dict], placeholder: bool) -> tuple[str, str]:
+    """The system prompt and the text for standard input. A lone user message goes as it is; a longer conversation
+    goes as tagged turns. Without a {system} placeholder in the command, the system prompt is the first turn."""
+    system = "\n\n".join(message["content"] for message in messages if message["role"] == "system")
+    turns = [message for message in messages if message["role"] != "system" or not placeholder]
+    if len(turns) == 1 and turns[0]["role"] == "user":
+        return system, turns[0]["content"]
+    text = "\n\n".join(f"<{message['role']}>\n{message['content']}\n</{message['role']}>" for message in turns)
+    return system, text + "\n\nAnswer the last user message."
+
+
+def choose(config: dict, body: dict) -> tuple[str, str]:
+    """The adapter and model a request names, once both are allowed."""
+    name, model = body.get("adapter"), body.get("model")
+    if not isinstance(name, str) or name not in config["adapters"]:
+        raise Failure(404, f"the runner has no adapter named {str(name)[:40]!r}; it has {', '.join(sorted(config['adapters']))}")
+    if not isinstance(model, str) or not MODEL.fullmatch(model):
+        raise Failure(400, f"{name}: {str(model)[:40]!r} isn't a model name: letters, digits, and .:/_- only, not starting with -")
+    models = config["adapters"][name]["models"]
+    if models is not None and model not in models:
+        raise Failure(403, f"{name}: the runner's config doesn't list the model {model}")
+    return name, model
+
+
+def answer(config: dict, name: str, model: str, body: dict) -> str:
+    """The adapter's answer to a request body."""
+    messages = body.get("messages")
+    if not isinstance(messages, list) or not messages or not all(
+        isinstance(message, dict) and message.get("role") in ROLES and isinstance(message.get("content"), str) for message in messages
+    ):
+        raise Failure(400, "messages must be a list of system, user, and assistant messages with text content")
+    command = config["adapters"][name]["command"]
+    system, text = render(messages, "{system}" in command)
+    argv = [{"{system}": system, "{model}": model}.get(part, part) for part in command]
+    with tempfile.TemporaryDirectory(prefix="knowr-runner-") as empty:
+        try:
+            done = subprocess.run(argv, input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=empty, timeout=config["timeout"])
+        except FileNotFoundError:
+            raise Failure(502, f"{name}: can't run {argv[0]}") from None
+        except subprocess.TimeoutExpired:
+            raise Failure(504, f"{name}: no answer within {config['timeout']} seconds") from None
+    if done.returncode != 0:
+        detail = " ".join(done.stderr.split())[-ERROR_LIMIT:]
+        raise Failure(502, f"{name}: the command exited with {done.returncode}" + (f": {detail}" if detail else ""))
+    if len(done.stdout.encode()) > ANSWER_LIMIT:
+        raise Failure(502, f"{name}: the answer is larger than {ANSWER_LIMIT} bytes")
+    return done.stdout
+
+
+def log(message: str) -> None:
+    print(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {message}", file=sys.stderr, flush=True)
+
+
+def handler(config: dict, key: str) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        timeout = READ_TIMEOUT
+
+        def do_POST(self) -> None:
+            started, asked = time.monotonic(), "-"
+            try:
+                if self.path not in (ROUTE, CHECK):
+                    raise Failure(404, f"the runner answers only POST {ROUTE} and {CHECK}")
+                if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), f"Bearer {key}".encode()):
+                    raise Failure(401, "a wrong or missing key")
+                length = self.headers.get("Content-Length")
+                if length is None or not length.isdigit():
+                    raise Failure(411, "the request needs a Content-Length")
+                if int(length) > REQUEST_LIMIT:
+                    raise Failure(413, f"the request is larger than {REQUEST_LIMIT} bytes")
+                try:
+                    body = json.loads(self.rfile.read(int(length)))
+                except ValueError:
+                    raise Failure(400, "the request isn't JSON") from None
+                if not isinstance(body, dict):
+                    raise Failure(400, "the request must be a JSON object")
+                name, model = choose(config, body)
+                asked = f"{name} {model}"
+                if self.path == CHECK:
+                    self.send(200, {"adapter": name, "model": model})
+                    return
+                text = answer(config, name, model, body)
+            except Failure as failure:
+                self.send(failure.status, {"error": {"message": str(failure)}})
+                log(f"{asked} {failure.status} {time.monotonic() - started:.1f}s {failure}")
+                return
+            self.send(200, {"object": "chat.completion", "model": model, "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]})
+            log(f"{asked} 200 {time.monotonic() - started:.1f}s {len(text)} characters")
+
+        def do_GET(self) -> None:
+            self.send(404, {"error": {"message": f"the runner answers only POST {ROUTE} and {CHECK}"}})
+
+        def send(self, status: int, payload: dict) -> None:
+            data = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    return Handler
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Answers knowr's chat requests with model CLIs on this machine.")
+    parser.add_argument("--config", help=f"the runner's config (default: {DEFAULT_CONFIG}, if it exists)")
+    args = parser.parse_args()
+    try:
+        config = load_config(Path(args.config or DEFAULT_CONFIG).expanduser(), optional=args.config is None)
+        key = load_key(config["key_file"] or find_key_file())
+    except ConfigError as error:
+        print(f"knowr-runner: {error}", file=sys.stderr)
+        return 1
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    family = socket.AF_INET6 if ":" in config["host"] else socket.AF_INET
+    server = type("Server", (HTTPServer,), {"address_family": family})((config["host"], config["port"]), handler(config, key))
+    host, port = server.server_address[:2]
+    log(f"listening on {host}:{port} for {', '.join(sorted(config['adapters']))}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        log("stopped")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

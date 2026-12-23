@@ -1,0 +1,15 @@
+id: status-02
+category: status
+fixture: basic
+received: "2026-12-12"
+source: |
+  Offsite backups now go to Backblaze B2 instead of the old bucket. Still nightly at 02:00 from vault.
+
+expect:
+  outcome: applied
+  require:
+    - {op: replace_claim, claim: kb5s8jx, text_has: [Backblaze B2, "02:00"]}
+  forbid:
+    - {op: add_claim, text_has: ["02:00"]}
+  skipped: []
+  coverage: true

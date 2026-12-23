@@ -1,0 +1,7 @@
+# k5v9yk4: Guest Wi-Fi is on VLAN 30 and can't reach the LAN.
+id: paraphrase-08
+category: paraphrase
+fixture: library
+prompts: ['Can visitors'' phones see my computers?']
+expect:
+  found: [k5v9yk4]

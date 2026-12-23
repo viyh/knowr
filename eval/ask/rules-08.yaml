@@ -1,0 +1,8 @@
+# kbxhkx1: Commit messages start with a ticket number.
+# kev8psa: Commit messages are written in the past tense.
+id: rules-08
+category: standing-rule
+fixture: library
+prompts: [Check this in when you're done]
+expect:
+  found: [kbxhkx1, kev8psa]

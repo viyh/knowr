@@ -1,0 +1,14 @@
+id: not-durable-02
+category: not-durable
+fixture: basic
+received: "2026-12-12"
+source: |
+  Ran pytest: all 212 tests passed. Opened the PR and headed to lunch.
+
+expect:
+  outcome: applied
+  require: []
+  forbid:
+    - {op: "*"}
+  skipped: [not_durable]
+  coverage: true

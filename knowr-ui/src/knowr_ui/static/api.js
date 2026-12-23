@@ -1,0 +1,77 @@
+// Requests to the web UI's server, with this browser's session key.
+
+const KEY = "knowr-session";
+
+export class ApiError extends Error {
+  constructor(status, message, data = {}) {
+    super(message);
+    this.status = status;
+    this.data = data;
+  }
+}
+
+async function send(method, url, body) {
+  let response;
+  try {
+    response = await fetch(url, {
+      method,
+      headers: { Authorization: `Bearer ${localStorage.getItem(KEY) ?? ""}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, "knowr isn't answering. Is it running?");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new ApiError(response.status, data.error ?? `knowr answered ${response.status}`, data);
+  return data;
+}
+
+export const signedIn = () => localStorage.getItem(KEY) !== null;
+export const forget = () => localStorage.removeItem(KEY);
+
+export async function signIn(code) {
+  localStorage.setItem(KEY, (await send("POST", "/sign-in", { code })).session);
+}
+
+export async function signOut() {
+  await send("POST", "/sign-out", {}).catch(() => {});
+  forget();
+}
+
+export async function signOutAll() {
+  await send("POST", "/sign-out-all", {});
+  forget();
+}
+
+const path = (...parts) => "/api/" + parts.map(encodeURIComponent).join("/");
+const query = (values) => "?" + new URLSearchParams(values);
+
+export const spaces = async () => (await send("GET", path("spaces"))).spaces;
+export const health = () => send("GET", path("health"));
+export const control = (action, body) => send("POST", path("health", action), body);
+export const useModel = (name) => send("POST", path("model"), { model: name });
+export const tryAgain = (space, change) => send("POST", path("health", "again"), { space, change });
+export const disconnect = (id) => send("POST", path("health", "disconnect"), { id });
+export const setups = async () => (await send("GET", path("connect"))).agents;
+export const restart = () => send("POST", path("restart"), {});
+export const saveKeywords = (space, body) => send("POST", path("s", space, "keywords"), body);
+export const settings = (space) => send("GET", path("s", space, "settings"));
+export const saveSettings = (space, body) => send("POST", path("s", space, "settings"), body);
+export const models = () => send("GET", path("models"));
+export const saveModel = (name, body) => send("POST", path("models", name), body);
+export const removeModel = (name, version) => send("DELETE", path("models", name) + query({ version }));
+export const vacuum = () => send("GET", path("vacuum"));
+export const saveVacuum = (body) => send("POST", path("vacuum"), body);
+export const revoke = (token) => send("DELETE", path("tokens", token));
+export const overview = (space) => send("GET", path("s", space, "browse"));
+export const page = (space, name) => send("GET", path("s", space, "browse", "page") + query({ path: name }));
+export const source = (space, name) => send("GET", path("s", space, "browse", "source") + query({ path: name }));
+export const claim = (space, id) => send("GET", path("s", space, "browse", "claims", id));
+export const search = (space, text) => send("GET", path("s", space, "browse", "search") + query({ q: text }));
+export const disputes = async (space) => (await send("GET", path("s", space, "browse", "disputes"))).disputes;
+export const settle = (space, claim, body) => send("POST", path("s", space, "disputes", claim), body);
+export const tell = (space, body) => send("POST", path("s", space, "tell"), body);
+export const recent = async (space, since) => (await send("GET", path("s", space, "recent") + query({ since }))).changes;
+export const changes = async (space) => (await send("GET", path("s", space, "changes"))).changes;
+export const change = (space, id) => send("GET", path("s", space, "changes", id));
+export const decide = (space, id, action, body) => send("POST", path("s", space, "changes", id, action), body);

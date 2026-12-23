@@ -1,0 +1,7 @@
+# kjx506z: The router runs OpenWrt 24.10.
+id: paraphrase-06
+category: paraphrase
+fixture: library
+prompts: ['What firmware is on the gateway?']
+expect:
+  found: [kjx506z]

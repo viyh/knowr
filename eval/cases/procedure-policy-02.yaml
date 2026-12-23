@@ -1,0 +1,16 @@
+id: procedure-policy-02
+category: procedure-policy
+fixture: basic
+received: "2026-12-12"
+source: |
+  Docs may use exclamation marks inside quotes. Anywhere else they're still out.
+
+expect:
+  outcome: waiting
+  require:
+    - {op: add_claim, page: pages/policy/writing.md, text_has: [quotes]}
+  forbid:
+    - {op: remove_claim, claim: ke8h3mr}
+    - {op: create_page}
+  skipped: []
+  coverage: true

@@ -1,0 +1,8 @@
+# k7e6edx: Unbound on the router serves DNS for the LAN.
+id: words-01
+category: words
+fixture: library
+prompts: ['Is Unbound still serving DNS for the LAN?']
+expect:
+  found: [k7e6edx]
+  within: 1

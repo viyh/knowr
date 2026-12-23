@@ -1,0 +1,17 @@
+id: correction-04
+category: correction
+fixture: basic
+received: "2026-12-12"
+source: |
+  Fix: nuc2 runs Grafana, not openHAB.
+  openHAB moved to vault, in a container.
+
+expect:
+  outcome: waiting
+  require:
+    - {op: replace_claim, claim: kq4e6tb, text_has: [Grafana]}
+    - {op: add_claim, text_has: [openHAB, vault]}
+  forbid:
+    - {op: remove_claim, claim: kq4e6tb}
+  skipped: []
+  coverage: true

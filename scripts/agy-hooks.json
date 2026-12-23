@@ -1,0 +1,14 @@
+{
+  "knowr": {
+    "SessionStart": [{
+      "type": "command",
+      "command": "docker exec -i knowr knowr hook agy 2>/dev/null || echo '{}'",
+      "timeout": 10
+    }],
+    "PreInvocation": [{
+      "type": "command",
+      "command": "docker exec -i knowr knowr hook agy 2>/dev/null || echo '{}'",
+      "timeout": 10
+    }]
+  }
+}

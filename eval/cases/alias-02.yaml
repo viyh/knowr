@@ -1,0 +1,16 @@
+id: alias-02
+category: alias
+fixture: basic
+received: "2026-12-12"
+source: |
+  The mini PC now runs Fedora 43.
+
+expect:
+  outcome: applied
+  require:
+    - {op: flag_conflict}
+  forbid:
+    - {op: add_claim}
+    - {op: replace_claim}
+  skipped: []
+  coverage: true

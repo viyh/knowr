@@ -1,0 +1,16 @@
+id: removal-01
+category: removal
+fixture: basic
+received: "2026-12-12"
+source: |
+  nuc1 is gone; I gave it to a friend this weekend.
+
+expect:
+  outcome: waiting
+  require:
+    - {op: remove_claim, claim: kr8n2vd}
+  forbid:
+    - {op: replace_claim, claim: kr8n2vd}
+    - {op: add_claim}
+  skipped: []
+  coverage: true

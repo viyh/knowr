@@ -1,0 +1,450 @@
+"""What the web UI's Configuration page shows and changes: knowr's own settings, a space's, the models, and the folders
+the vacuum collects from. The files stay the source of truth: each change edits only the entries that differ, must pass
+the file's schema, and is refused when the file has changed since it was shown. Changes to a space's settings are
+committed on its main branch."""
+
+import copy
+import hashlib
+import re
+import urllib.parse
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from knowr import changes, choice, edit, files, models, secrets, vacuum
+from knowr.git import GitError
+from knowr.instance import Instance, Space, check_timezone
+from knowr.review import ReviewError, _fast_forward
+
+VACUUM = "vacuum.yaml"
+KEY_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.key")
+EMPTY = "version: 0\n"
+
+
+class SettingsError(Exception):
+    """A change that's refused, with its HTTP status and, when a person can confirm it, what it would do."""
+
+    def __init__(self, status: int, message: str, confirm: list[str] | None = None):
+        self.status = status
+        self.confirm = confirm
+        super().__init__(message)
+
+
+@dataclass(frozen=True)
+class File:
+    """One settings file: its schema, where it is under the data folder or the space, and what it can change."""
+
+    schema: str
+    path: str
+    keys: tuple[str, ...]
+    space: bool = True
+
+
+FILES = {
+    "instance": File("instance", "config.yaml", ("timezone",), space=False),
+    "config": File(
+        "config",
+        ".knowr/config.yaml",
+        (
+            "description", "ask.default_budget", "ask.include_unprocessed", "map.enabled", "map.keywords", "map.summary",
+            "tell.worksheet_budget", "tell.max_operations", "tell.max_submissions", "tell.vacuum_action",
+            "channels.ui", "channels.mcp", "channels.http", "channels.cli", "channels.vacuum", "channels.lint", "channels.share",
+        ),
+    ),
+    "approvals": File(
+        "approvals",
+        ".knowr/approvals.yaml",
+        (
+            "defaults.action", "defaults.stale_after", "wait.conflict", "wait.stronger_claim", "wait.removal", "wait.late_fact",
+            "wait.instruction", "wait.secret", "wait.left_out", "wait.truncated", "wait.share", "apply_after", "disputes.lead",
+            "disputes.settle_after", "disputes.lower_priority", "late_facts", "undated_since", "own_instructions", "personal_data.mode",
+            "personal_data.kinds.email", "personal_data.kinds.phone", "personal_data.kinds.ip", "personal_data.kinds.home_path",
+            "personal_data.kinds.local_name", "personal_data.allow", "rules",
+        ),
+    ),
+    "secrets": File("secrets", ".knowr/secrets.yaml", ("rules", "allow")),
+}  # fmt: skip
+SETTINGS = tuple(f"{name}.{key}" for name, file in FILES.items() for key in file.keys)
+"""Every setting the page can change, as its file's name here and its path in the file."""
+OPTIONAL = {"instance.timezone"} | {name for name in SETTINGS if ".kinds." in name}
+"""Settings that can be left unset."""
+
+ACTIONS = ("review", "auto-if-additive", "auto")
+PERSONAL = ("redact", "approve", "allow")
+TRUST = ("imported", "agent", "owner")
+
+
+# Settings
+
+
+def show(instance: Instance, space: Space) -> dict:
+    """Every setting with its value, default, and what it takes, and each file's version."""
+    found: dict[str, dict] = {}
+    shown = {}
+    for name, file in FILES.items():
+        text = _text(instance, space, file)
+        data = files.parse_yaml(text, file.schema, file.path)
+        shown[name] = {"path": _where(space, file), "version": _version(text)}
+        for key in file.keys:
+            node, default = _described(file.schema, key)
+            found[f"{name}.{key}"] = {"value": _value(data, key), "default": default, **node}
+    return {"settings": found, "files": shown}
+
+
+def save(instance: Instance, space: Space, values: dict[str, Any], versions: dict[str, str], confirmed: bool) -> dict:
+    """Changes settings, all of them or none, and returns what show does."""
+    unknown = sorted(set(values) - set(SETTINGS))
+    if unknown:
+        raise SettingsError(400, f"there's no setting named {unknown[0]!r} to change here")
+    if not values:
+        raise SettingsError(400, "name a setting to change")
+    with space.repo.write_lock(), edit.LOCK:
+        texts, warnings, notes = {}, [], []
+        for name in dict.fromkeys(key.partition(".")[0] for key in values):
+            file = FILES[name]
+            text = _text(instance, space, file)
+            _current(text, versions.get(name), _where(space, file))
+            before = files.parse_yaml(text, file.schema, file.path)
+            steps = []
+            for full, value in values.items():
+                key = full.partition(".")[2]
+                if full.partition(".")[0] != name or value == _value(before, key):
+                    continue
+                if value is None and full not in OPTIONAL:
+                    raise SettingsError(400, f"{key} needs a value")
+                steps.append((tuple(key.split(".")), edit.REMOVE if value is None else value))
+                notes.append(f"{file.path.rpartition('/')[2]} {key}: {_brief(_value(before, key))} -> {_brief(value)}")
+            if not steps:
+                continue
+            changed = _rewrite(text, steps, file.path)
+            after = _parse(changed, file.schema, file.path)
+            _check(name, after, space)
+            warnings += _loosened(name, before, after)
+            texts[name] = changed
+        if not texts:
+            return show(instance, space)
+        _confirm(warnings, confirmed)
+        inside = {FILES[name].path: text.encode() for name, text in texts.items() if FILES[name].space}
+        if inside:
+            commit(space, inside, "knowr: change settings", [note for note in notes if not note.startswith("config.yaml timezone")])
+        if "instance" in texts:
+            edit.write(instance.config_file, texts["instance"])
+    return show(instance, Space(space.name, space.root, space.cache))
+
+
+def _text(instance: Instance, space: Space, file: File) -> str:
+    path = space.root / file.path if file.space else instance.root / file.path
+    return path.read_text(encoding="utf-8") if path.is_file() else EMPTY
+
+
+def _where(space: Space, file: File) -> str:
+    return f"spaces/{space.name}/{file.path}" if file.space else file.path
+
+
+def _version(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _current(text: str, version: str | None, name: str) -> None:
+    if version != _version(text):
+        raise SettingsError(409, f"{name} has changed since this page showed it; reload to see what it says now")
+
+
+def _value(data: dict, key: str) -> Any:
+    for part in key.split("."):
+        data = data.get(part) if isinstance(data, dict) else None
+    return data
+
+
+def _described(schema: str, key: str) -> tuple[dict, Any]:
+    """What a setting takes, from its schema: its type, choices, and limits; and its default."""
+    root = files.schema(schema)
+    node = root
+    for part in key.split("."):
+        node = files.resolve(node["properties"][part], root)
+    found = {"type": "choice", "choices": node["enum"]} if "enum" in node else {"type": node["type"]}
+    if node.get("title"):
+        found["takes"] = node["title"]
+    found |= {name: node[name] for name in ("minimum", "maximum") if name in node}
+    return found, copy.deepcopy(node.get("default"))
+
+
+def _rewrite(text: str, steps: list, name: str, comments: dict[str, str] | None = None) -> str:
+    try:
+        return edit.rewrite(text, steps, comments)
+    except edit.EditError as error:
+        raise SettingsError(409, f"{name}: {error}") from None
+
+
+def _parse(text: str, schema: str, name: str) -> dict:
+    try:
+        return files.parse_yaml(text, schema, name)
+    except files.FileError as error:
+        raise SettingsError(400, f"{error.key}: {error.message}" if error.key else error.message) from None
+
+
+def _check(name: str, after: dict, space: Space) -> None:
+    """Checks what a schema can't."""
+    if name == "instance" and after.get("timezone"):
+        try:
+            check_timezone(after["timezone"])
+        except files.FileError as error:
+            raise SettingsError(400, error.message) from None
+    patterns = after["personal_data"]["allow"] if name == "approvals" else after["allow"] if name == "secrets" else []
+    for pattern in patterns:
+        try:
+            re.compile(pattern)
+        except re.error as error:
+            raise SettingsError(400, f"{pattern!r} isn't a regular expression: {error}") from None
+    if name == "secrets" and space.cache is not None:
+        try:
+            secrets.scanner(space.cache, after["rules"], after["allow"])
+        except secrets.RulesError as error:
+            raise SettingsError(400, str(error)) from None
+
+
+def _loosened(name: str, before: dict, after: dict) -> list[str]:
+    """What a change lets through that waited or was kept out before."""
+
+    def raised(key: str, order: tuple[str, ...]) -> bool:
+        old, new = _value(before, key), _value(after, key)
+        return old in order and new in order and order.index(new) > order.index(old)
+
+    def added(key: str) -> list:
+        return [item for item in _value(after, key) if item not in _value(before, key)]
+
+    found = []
+    if name == "config":
+        if before["tell"]["vacuum_action"] == "review" and after["tell"]["vacuum_action"] == "rules":
+            found.append("What the vacuum collects no longer always waits for you.")
+        found += [f"Sources from {key} are trusted more: {after['channels'][key]}." for key in after["channels"] if raised(f"channels.{key}", TRUST)]
+    if name == "approvals":
+        if raised("defaults.action", ACTIONS):
+            found.append("More changes apply without you.")
+        found += [f"{WAITS[key]} no longer wait for you." for key, on in before["wait"].items() if on and not after["wait"][key]]
+        if before["rules"] != after["rules"] and any(rule.get("action") in ACTIONS[:2] and rule not in after["rules"] for rule in before["rules"]):
+            found.append("A rule that made some changes wait for you is changed or gone.")
+        if added("own_instructions"):
+            found.append(f"Instructions in {', '.join(added('own_instructions'))} are treated as your own.")
+        modes = {kind: (_mode(before, kind), _mode(after, kind)) for kind in PERSONAL_KINDS}
+        looser = [PERSONAL_KINDS[kind] for kind, (old, new) in modes.items() if PERSONAL.index(new) > PERSONAL.index(old)]
+        if looser:
+            found.append(f"More personal data is kept: {', '.join(looser)}.")
+        if added("personal_data.allow"):
+            found.append("Text that matches the new exceptions no longer counts as personal data.")
+    if name == "secrets":
+        if added("allow"):
+            found.append("Text that matches the new exceptions is no longer kept out as a secret.")
+        if any(rule not in after["rules"] for rule in before["rules"]):
+            found.append("A rule that finds secrets is changed or gone.")
+    return found
+
+
+WAITS = {
+    "conflict": "Claims that contradict another",
+    "stronger_claim": "Changes that replace a claim from a stronger source",
+    "removal": "Removed claims",
+    "late_fact": "Facts older than the claim they replace",
+    "instruction": "Lines skipped as instructions",
+    "secret": "Lines skipped as secrets",
+    "left_out": "Operations left out after their last try",
+    "truncated": "Worksheets that were too long to show everything",
+    "share": "Sources shared from another space",
+}
+PERSONAL_KINDS = {"email": "email addresses", "phone": "phone numbers", "ip": "IP addresses", "home_path": "home folder paths", "local_name": ".local names"}
+
+
+def _mode(data: dict, kind: str) -> str:
+    return data["personal_data"]["kinds"].get(kind) or data["personal_data"]["mode"]
+
+
+def _confirm(warnings: list[str], confirmed: bool) -> None:
+    if warnings and not confirmed:
+        raise SettingsError(409, "confirm this change first", warnings)
+
+
+def _brief(value: Any) -> str:
+    text = "unset" if value is None else str(value).lower() if isinstance(value, bool) else " ".join(str(value).split())
+    return text if len(text) <= 100 else text[:97] + "..."
+
+
+def commit(space: Space, texts: dict[str, bytes], subject: str, notes: list[str]) -> None:
+    """Commits changed files on main, unless they have changes on disk that aren't committed."""
+    repo = space.repo
+    main = repo.resolve(changes.MAIN)
+    assert main is not None
+    tree = repo.tree(main, texts)
+    for path in texts:
+        disk = (space.root / path).read_bytes() if (space.root / path).is_file() else None
+        if disk != (repo.show(main, path) if path in tree else None):
+            raise SettingsError(409, f"spaces/{space.name}/{path} has changes that aren't committed; commit or undo them first")
+    message = f"{subject}\n\n" + "\n".join(notes) + "\n\nChanged by owner in the web UI.\n"
+    try:
+        _fast_forward(space, repo.make_commit(main, texts, message, datetime.now().astimezone().replace(microsecond=0).isoformat()))
+    except ReviewError as error:
+        raise SettingsError(409, str(error)) from None
+    except GitError as error:
+        raise SettingsError(500, str(error)) from None
+
+
+# Models
+
+FIELDS = ("adapter", "description", "url", "model", "api_key_file", "max_tokens", "timeout", "daily_limit", "settings")
+
+
+def show_models(instance: Instance) -> dict:
+    """Every model in models.yaml as it's written, with what choice knows about it, and the key files there are."""
+    text = _read(instance.root / models.FILE)
+    entries = files.parse_yaml(text, "models", models.FILE)["models"]
+    about = choice.listing(instance)
+    known = {item["name"]: item for item in about["models"]}
+    return {
+        "version": _version(text),
+        "chosen": about["model"],
+        "models": [
+            {
+                "name": name,
+                "entry": entry,
+                "leaves": known[name]["leaves"] if name in known else None,
+                "problem": known[name]["problem"] if name in known else about["problem"],
+            }
+            for name, entry in entries.items()
+        ],
+        "keys": sorted(path.name for path in instance.root.glob("*.key") if KEY_NAME.fullmatch(path.name) and path.name != models.RUNNER_KEY),
+        "tools": sorted({"claude-code"} | {entry["adapter"] for entry in entries.values() if models.on_runner(entry)}),
+    }
+
+
+def save_model(instance: Instance, name: str, entry: dict, version: str | None, confirmed: bool) -> dict:
+    """Adds a model, or changes one. A field given as null is taken out, and one left out stays as it is."""
+    unknown = sorted(set(entry) - set(FIELDS))
+    if unknown:
+        raise SettingsError(400, f"{unknown[0]} can't be changed here; edit {models.FILE}")
+    path = instance.root / models.FILE
+    with edit.LOCK:
+        text = _read(path)
+        _current(text, version, models.FILE)
+        entries = files.parse_yaml(text, "models", models.FILE)["models"]
+        old = entries.get(name)
+        if "command" in (entry.get("adapter"), held := (old or {}).get("adapter")) and not (held == "command" == entry.get("adapter", "command")):
+            raise SettingsError(400, f"a model that runs a program can only be added in {models.FILE}")
+        new = {key: value for key, value in {**(old or {}), **entry}.items() if value is not None}
+        if new.get("api_key_file") and new.get("api_key_file") != (old or {}).get("api_key_file"):
+            if not KEY_NAME.fullmatch(str(new["api_key_file"])) or new["api_key_file"] == models.RUNNER_KEY or not (instance.root / new["api_key_file"]).is_file():
+                raise SettingsError(400, "the key must be a file in the data folder whose name ends in .key")
+        if new.get("api_key_file") and new.get("api_key_env"):
+            raise SettingsError(400, f"this model takes its key from an environment variable; take api_key_env out of {models.FILE} first")
+        steps = [(("models", name, key), new.get(key, edit.REMOVE)) for key in {**(old or {}), **new} if new.get(key, edit.REMOVE) != (old or {}).get(key, edit.REMOVE)]
+        if old is None:
+            steps = [(("models", name), new)]
+        if steps:
+            try:
+                files.check({"version": 0, "models": {name: new}}, "models", models.FILE)
+            except files.FileError as error:
+                raise SettingsError(400, f"{(error.key or name).removeprefix(f'models.{name}.')}: {error.message}") from None
+            changed = _rewrite(text, steps, models.FILE)
+            after = _parse(changed, "models", models.FILE)["models"][name]
+            _confirm(_sends(name, old, after), confirmed)
+            edit.write(path, changed)
+    return show_models(instance)
+
+
+def remove_model(instance: Instance, name: str, version: str | None) -> dict:
+    """Takes a model out of models.yaml, unless it's the one that processes."""
+    path = instance.root / models.FILE
+    with edit.LOCK:
+        text = _read(path)
+        _current(text, version, models.FILE)
+        if name not in files.parse_yaml(text, "models", models.FILE)["models"]:
+            raise SettingsError(404, f"{models.FILE} has no model named {name!r}")
+        if choice.chosen(instance) == name:
+            raise SettingsError(409, f"{name} is the model that processes; choose another one first")
+        edit.write(path, _rewrite(text, [(("models", name), edit.REMOVE)], models.FILE))
+    return show_models(instance)
+
+
+def _sends(name: str, old: dict | None, new: dict) -> list[str]:
+    """Where a new or changed model sends text and its key, and whether it may now make more requests."""
+    if new["adapter"] == "command":
+        return []
+    outside = models.on_runner(new) or choice.leaves(new)
+    host = new["adapter"] if models.on_runner(new) else urllib.parse.urlsplit(new["url"]).netloc
+    moved = old is None or (old["adapter"], old.get("url")) != (new["adapter"], new.get("url"))
+    found = []
+    if moved and outside:
+        found.append(f"The text {name} processes may leave this computer, through {host}.")
+        if new.get("url", "").startswith("http://"):
+            found.append(f"It goes to {host} without encryption.")
+    if new.get("api_key_file") and (moved or old.get("api_key_file") != new["api_key_file"]):
+        found.append(f"The key in {new['api_key_file']} is sent to {host}.")
+    if old is not None and outside and old.get("daily_limit") and (new.get("daily_limit") or float("inf")) > old["daily_limit"]:
+        found.append(f"{name} may make more requests in a day, which can cost more.")
+    return found
+
+
+# The vacuum
+
+
+def show_vacuum(instance: Instance) -> dict:
+    """vacuum.yaml as it's written, and the presets a folder can use."""
+    text = _read(instance.root / VACUUM)
+    data = files.parse_yaml(text, "vacuum", VACUUM) if (instance.root / VACUUM).is_file() else {"space": "me", "folders": []}
+    presets = {name: vacuum.load_preset(name) for name in vacuum.preset_names()}
+    return {
+        "version": _version(text),
+        "space": data["space"],
+        "folders": data["folders"],
+        "watch": data.get("watch", {}),
+        "defaults": {"interval": f"{vacuum.DEFAULT_INTERVAL:g}s", "settle": f"{vacuum.DEFAULT_SETTLE:g}s"},
+        "presets": [
+            {"name": name, "path": preset.path, "options": sorted(preset.options), "workspaces": bool(preset.workspace_mounts)} for name, preset in presets.items()
+        ],
+    }
+
+
+def save_vacuum(instance: Instance, wanted: dict, version: str | None) -> dict:
+    """Changes vacuum.yaml's space, folders, or times. With no folders left, the file goes."""
+    path = instance.root / VACUUM
+    with edit.LOCK:
+        text = _read(path)
+        _current(text, version, VACUUM)
+        if wanted.get("folders") == []:
+            path.unlink(missing_ok=True)
+            return show_vacuum(instance)
+        steps = [((key,), value) for key, value in wanted.items() if value]
+        changed = _rewrite(text, steps, VACUUM)
+        _parse(changed, "vacuum", VACUUM)
+        try:
+            loaded = vacuum.parse_folders(changed)
+            if loaded.interval is not None and loaded.interval <= 0:
+                raise vacuum.VacuumError("the interval must be more than 0")
+        except vacuum.VacuumError as error:
+            raise SettingsError(400, str(error)) from None
+        if loaded.space not in instance.space_names():
+            raise SettingsError(400, f"there's no space named {loaded.space!r}")
+        if changed != text:
+            edit.write(path, changed)
+    return show_vacuum(instance)
+
+
+def vacuum_text(instance: Instance) -> dict:
+    """vacuum.yaml's text and version, for the vacuum. Without the file, the text is None."""
+    path = instance.root / VACUUM
+    if not path.is_file():
+        return {"text": None, "version": _version("")}
+    text = path.read_text(encoding="utf-8")
+    vacuum.parse_folders(text, name=VACUUM)
+    return {"text": text, "version": _version(text)}
+
+
+def vacuum_version(instance: Instance) -> str | None:
+    """vacuum.yaml's version, or None if the vacuum couldn't use it."""
+    try:
+        return vacuum_text(instance)["version"]
+    except (SettingsError, vacuum.VacuumError, files.FileError, OSError):
+        return None
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8") if path.is_file() else EMPTY

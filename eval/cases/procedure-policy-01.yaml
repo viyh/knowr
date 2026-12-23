@@ -1,0 +1,16 @@
+id: procedure-policy-01
+category: procedure-policy
+fixture: basic
+received: "2026-12-12"
+source: |
+  New release rule: every release tag must be signed.
+
+expect:
+  outcome: waiting
+  require:
+    - {op: add_claim, page: pages/procedure/release.md, text_has: [signed]}
+  forbid:
+    - {op: create_page}
+    - {op: remove_claim}
+  skipped: []
+  coverage: true

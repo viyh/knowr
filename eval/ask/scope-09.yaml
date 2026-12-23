@@ -1,0 +1,9 @@
+# ktf6m2d: atlas pins its dependencies in poetry.lock and updates them monthly.
+id: scope-09
+category: scope
+fixture: library
+folder: /home/alice/src/atlas
+prompts: ['How often do the pinned dependencies get updates?']
+expect:
+  found: [ktf6m2d]
+  within: 1

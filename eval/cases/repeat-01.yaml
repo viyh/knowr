@@ -1,0 +1,16 @@
+id: repeat-01
+category: repeat
+fixture: basic
+received: "2026-12-12"
+source: |
+  forge still negotiates curve25519-sha256 for key exchange.
+
+expect:
+  outcome: applied
+  require:
+    - {op: add_source, claim: kp2r8tc}
+  forbid:
+    - {op: add_claim}
+    - {op: replace_claim}
+  skipped: []
+  coverage: true

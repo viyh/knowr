@@ -1,0 +1,7 @@
+# k56jrje: Prose never uses exclamation marks; a period takes their place.
+id: rules-03
+category: standing-rule
+fixture: library
+prompts: [Draft the release notes for 2.0]
+expect:
+  found: [k56jrje]

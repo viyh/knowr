@@ -1,0 +1,15 @@
+id: correction-05
+category: correction
+fixture: basic
+received: "2026-12-12"
+source: |
+  Moved forge to the garage today.
+
+expect:
+  outcome: waiting
+  require:
+    - {op: replace_claim, claim: kf9a3c7, text_has: [garage, Ubuntu, "24.04"]}
+  forbid:
+    - {op: add_claim, page: pages/reference/hosts.md}
+  skipped: []
+  coverage: true

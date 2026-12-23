@@ -1,0 +1,7 @@
+# kek8q8c: Compost and yard waste go out Friday morning.
+id: paraphrase-01
+category: paraphrase
+fixture: library
+prompts: ['When does the garbage get picked up?']
+expect:
+  found: [kek8q8c]

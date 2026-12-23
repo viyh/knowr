@@ -1,0 +1,7 @@
+# k7sbbk7: nuc2 runs openHAB.
+id: paraphrase-05
+category: paraphrase
+fixture: library
+prompts: ['Which little computer controls the lights?']
+expect:
+  found: [k7sbbk7]

@@ -1,0 +1,7 @@
+# kp6ap92: Pushes to main need a passing build.
+id: rules-07
+category: standing-rule
+fixture: library
+prompts: [Save this work and send it upstream]
+expect:
+  found: [kp6ap92]

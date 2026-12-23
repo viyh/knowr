@@ -1,0 +1,7 @@
+# kdgbt9w: The sump pump was replaced in 2025.
+id: paraphrase-02
+category: paraphrase
+fixture: library
+prompts: ['When did we get a new basement drain motor?']
+expect:
+  found: [kdgbt9w]

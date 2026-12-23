@@ -1,0 +1,50 @@
+"""The web UI uses only knowr's API, never its code, so it can move to its own repo."""
+
+import ast
+import re
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+STATIC = ROOT / "src" / "knowr_ui" / "static"
+
+
+def test_it_imports_no_core():
+    for path in (ROOT / "src").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
+            names = [alias.name for alias in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) else []
+            assert not {name.partition(".")[0] for name in names} & {"knowr", "knowr_mcp"}, path
+
+
+def test_it_declares_no_core_dependency():
+    dependencies = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
+    assert not {re.split(r"[<>=!~;\[ ]", item, maxsplit=1)[0].lower() for item in dependencies} & {"knowr", "knowr-mcp"}
+
+
+def test_the_page_loads_only_files_it_ships():
+    page = (STATIC / "index.html").read_text()
+    wanted = set(re.findall(r'(?:src|href)="/static/([^"]+)"', page))
+    for script in STATIC.glob("*.js"):
+        text = script.read_text()
+        wanted |= set(re.findall(r'from "\./([^"]+)"', text)) | set(re.findall(r'"/static/([^"]+)"', text))
+    assert wanted and all((STATIC / name).is_file() for name in wanted)
+    assert not re.findall(r'(?:src|href)="(?!/static/)', page)
+
+
+def test_every_explanation_a_view_asks_for_exists():
+    terms = set(re.findall(r"^  (\w+): \[", (STATIC / "help.js").read_text(), re.MULTILINE))
+    asked = {term for script in STATIC.glob("*.js") for term in re.findall(r'\binfo\("(\w+)"\)', script.read_text())}
+    assert asked and asked <= terms and {"policy", "procedure", "status", "reference"} <= terms
+
+
+def test_scripts_never_build_the_page_from_html_text():
+    for script in STATIC.glob("*.js"):
+        assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\b|new Function", script.read_text()), script.name
+
+
+def test_the_configuration_page_shows_every_setting():
+    shown = re.findall(r'^      \["((?:config|approvals|secrets|instance)\.[\w.]+)", ', (STATIC / "configure.js").read_text(), re.MULTILINE)
+    source = (ROOT.parent / "src" / "knowr" / "settings.py").read_text()
+    names = {node.targets[0].id: node.value for node in ast.parse(source).body if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)}
+    held = {f"{name.value}.{key.value}" for name, file in zip(names["FILES"].keys, names["FILES"].values) for item in (*file.args, *(word.value for word in file.keywords)) if isinstance(item, ast.Tuple) for key in item.elts}
+    assert len(shown) == len(set(shown)) and set(shown) == held
