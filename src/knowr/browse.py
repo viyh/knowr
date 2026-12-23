@@ -180,7 +180,7 @@ def raw_source(index: Index, path: str) -> dict:
 
 
 def search(index: Index, query: str) -> dict:
-    """What ask finds for a query, best first."""
+    """What ask finds for a query, best first, and the words in it that match the query's."""
     try:
         found = answer(index, query, budget=SEARCH_BUDGET)
     except AskError as error:
@@ -188,13 +188,21 @@ def search(index: Index, query: str) -> dict:
     with index.reading() as snapshot:
         claims = _claims(snapshot, [item.claim_id for item in found.shown if item.claim_id])
         titles = dict(snapshot.con.execute("SELECT path, title FROM page").fetchall())
+        words = _matching(snapshot, query, [item.text for item in found.shown])
     results = []
     for item in found.shown:
-        entry = {"type": item.kind, "page": item.page, "title": titles.get(item.page), "source": item.raw_path, "line": item.line, "text": item.text}
+        entry = {"type": item.kind, "page": item.page, "title": titles.get(item.page), "source": item.raw_path, "line": item.line, "text": item.text, "by_meaning": item.by_meaning}
         if item.claim_id:
             entry.update(claims.get(item.claim_id, {}), id=item.claim_id, text=item.text)
         results.append(entry)
-    return {"query": query, "found": found.found, "results": results}
+    return {"query": query, "found": found.found, "words": words, "results": results}
+
+
+def _matching(snapshot: Snapshot, query: str, texts: list[str]) -> list[str]:
+    """The words in the texts that search takes for one of the query's, in lowercase and without accents."""
+    split = "SELECT raw_term, term FROM fts_main_doc.analyze_text(?)"
+    stems = {stem for _, stem in snapshot.con.execute(split, [query]).fetchall()}
+    return sorted({word for word, stem in snapshot.con.execute(split, ["\n".join(texts)]).fetchall() if stem in stems})
 
 
 def disputes(space: Space, index: Index) -> list[dict]:

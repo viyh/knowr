@@ -8,6 +8,7 @@ from knowr import browse, process, intake
 from knowr.browse import BrowseError
 from knowr.index import Index
 from knowr.worksheets import Worksheets
+from tests.test_index import commit, page
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00+00:00")
 
@@ -123,6 +124,23 @@ def test_search_returns_claims_and_unprocessed_lines(basic):
     assert kinds["claim"]["title"] and kinds["claim"]["strength"]
     assert (kinds["source"]["source"], kinds["source"]["line"]) == (path, 1)
     assert browse.search(index, "zebra")["results"] == []
+
+
+def test_search_names_the_words_that_matched(basic):
+    space, index = basic
+    intake.tell(space, "The café is isolated. Its baker bakes, and it issues receipts.\n", channel="cli", now=NOW)
+    assert browse.search(index, "what is the CAFE baking")["words"] == ["bakes", "cafe"]
+    assert browse.search(index, "is it")["words"] == []
+
+
+def test_search_says_which_claims_were_found_by_meaning(fixture_space, search_model):
+    space = fixture_space("basic")
+    commit(space, {"pages/reference/notes.md": page(("Disks", "k111111", "Laptops use full-disk encryption.", None), title="Office")})
+    index = Index(space)
+    for query, by_meaning in (("what keeps data safe if my notebook gets stolen", True), ("encryption on laptops", False)):
+        [found] = [item for item in browse.search(index, query)["results"] if item.get("id") == "k111111"]
+        assert found["by_meaning"] is by_meaning
+    index.close()
 
 
 def test_a_dispute_lists_both_sides_and_when_it_settles(basic):

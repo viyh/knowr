@@ -403,11 +403,11 @@ function keywordRow(page) {
   return row;
 }
 
-function claimRow(item, query) {
-  const text = query ? marked(item.text, query) : inline(item.text);
+function claimRow(item, words) {
+  const text = words ? marked(item.text, words) : inline(item.text);
   return h("button", { class: item.disputes?.length ? "claim disputed" : "claim", onclick: (event) => openClaim(item.id, event.currentTarget) },
     h("span", { class: "words" }, text),
-    h("span", { class: "side-facts" }, item.disputes?.length > 0 && h("span", { class: "chip dispute" }, "disputed"), item.strength && strength(item), h("span", null, item.valid_from ? `from ${date(item.valid_from)}` : item.recorded && date(item.recorded))));
+    h("span", { class: "side-facts" }, item.disputes?.length > 0 && h("span", { class: "chip dispute" }, "disputed"), item.by_meaning && h("span", { class: "chip plain", title: "Says the same thing in other words" }, "by meaning"), item.strength && strength(item), h("span", null, item.valid_from ? `from ${date(item.valid_from)}` : item.recorded && date(item.recorded))));
 }
 
 export async function sourceView(path, from, to) {
@@ -426,11 +426,11 @@ export async function sourceView(path, from, to) {
 
 export async function searchView(query = "") {
   if (!query.trim()) return h("div", { class: "column" }, empty("Search", "Type a few words above."));
-  const { results, found } = await api.search(state.space, query);
+  const { results, found, words } = await api.search(state.space, query);
   const groups = Map.groupBy(results, (item) => item.page ?? item.source);
   return h("div", { class: "column" }, heading(`"${query}"`, found ? (found > results.length ? `The best ${results.length} of ${count(found, "match", "matches")}` : count(found, "match", "matches")) : null),
-    results.length === 0 && empty("No matches", "Search looks for your words as written, so try another word for the same thing."),
+    results.length === 0 && empty("No matches", "Try other words for the same thing."),
     [...groups].map(([path, items]) => h("section", { class: "part" },
       h("h2", null, h("a", { href: items[0].page ? link("page", path) : link("source", path, items[0].line) }, items[0].title ?? path.split("/").at(-1)), !items[0].page && [h("span", { class: "tag" }, "Not processed yet"), info("process")]),
-      items.map((item) => (item.type === "claim" ? claimRow(item, query) : h("p", { class: "found" }, marked(item.text.length > 400 ? item.text.slice(0, 400) + "..." : item.text, query)))))));
+      items.map((item) => (item.type === "claim" ? claimRow(item, words) : h("p", { class: "found" }, marked(item.text.length > 400 ? item.text.slice(0, 400) + "..." : item.text, words)))))));
 }

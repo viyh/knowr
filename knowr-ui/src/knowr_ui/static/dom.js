@@ -149,15 +149,12 @@ export function prose(text) {
   return h("div", { class: "prose" }, blocks);
 }
 
-/** Text with each word of the query that it holds marked. */
-export function marked(text, query) {
-  const words = query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
-  if (!words.length) return [text];
-  const stems = words.map((word) => word.replace(/(ing|ed|es|s)$/, "") || word).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(?:${stems.join("|")})[\\p{L}\\p{N}]*`, "giu");
+/** Text with each of the words marked. They're in lowercase and without accents. */
+export function marked(text, words) {
   const nodes = [];
   let last = 0;
-  for (const match of text.matchAll(pattern)) {
+  for (const match of text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)) {
+    if (!words.includes(match[0].normalize("NFD").replace(/\p{M}/gu, "").toLowerCase())) continue;
     nodes.push(text.slice(last, match.index), h("mark", null, match[0]));
     last = match.index + match[0].length;
   }
