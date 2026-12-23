@@ -65,7 +65,7 @@ Your agent tells knowr, and from then on every agent you connect knows it.
 
 | What needs you, and what's happening now | A change waiting for approval |
 |:---|:---|
-| ![Home, showing what needs you, what's happening now, and what isn't processed yet](docs/images/ui-home.png) | ![The Review view, showing what a change would replace and add, and its source](docs/images/ui-review.png) |
+| ![Home, showing each part's status, what needs you, and what's happening now](docs/images/ui-home.png) | ![The Review view, showing what a change would replace and add, and its source](docs/images/ui-review.png) |
 | **Every page, sorted and filtered** | **Every setting** |
 | ![The Pages view, listing pages by when they last changed](docs/images/ui-pages.png) | ![The Configuration view, showing which changes apply on their own and which wait for approval](docs/images/ui-configuration.png) |
 
