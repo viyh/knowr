@@ -1,0 +1,6 @@
+id: reworded-01
+category: reworded
+fixture: library
+asks: ['How should I install a package for a script?']
+expect:
+  found: [k12gz4c]

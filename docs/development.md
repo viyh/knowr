@@ -15,7 +15,7 @@
 
 ## Building and testing
 
-Everything builds and runs in Docker, with nothing installed on the host. `scripts/dev` runs a command in a development image (the uv Python image plus git and DuckDB's full-text search extension), with the repo mounted:
+Everything builds and runs in Docker, with nothing installed on the host. `scripts/dev` runs a command in a development image (the uv Python image plus git, DuckDB's full-text search extension, and the search model), with the repo mounted:
 
 ```bash
 scripts/dev uv run --all-packages pytest

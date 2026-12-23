@@ -1,0 +1,7 @@
+id: exact-02
+category: exact
+fixture: library
+asks: [OpenWrt 24.10]
+expect:
+  found: [kjx506z]
+  within: 1

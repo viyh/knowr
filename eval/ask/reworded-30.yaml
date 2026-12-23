@@ -1,0 +1,6 @@
+id: reworded-30
+category: reworded
+fixture: library
+asks: ['What network do friends use when they come over?']
+expect:
+  found: [k5v9yk4]

@@ -1,0 +1,25 @@
+id: noise-06
+category: noise
+fixture: library
+prompts:
+  - Which Kubernetes cluster runs staging?
+  - What's the retention on the Kafka topics?
+  - What's the Terraform state bucket called?
+  - How many seats does the design tool license cover?
+  - Which printer is on the third floor?
+  - What's the capital of Mongolia?
+  - Who won the match last night?
+  - How long do I boil an egg?
+  - What's the boiling point of ethanol?
+  - Which bus goes to the airport?
+  - How many moons does Saturn have?
+  - What's the exchange rate for the yen?
+  - When does the museum open?
+  - Which keyboard has the quietest switches?
+  - What's the tallest bridge in Europe?
+  - How do I fold a fitted sheet?
+  - Which chess opening should I learn first?
+  - What time zone is Nairobi in?
+  - How many players are on a rugby team?
+  - What does the error code E42 mean?
+expect: {nothing: true}

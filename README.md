@@ -20,7 +20,8 @@ What one agent learns, every other agent knows:
 - **Self-hosted.** Runs on your machine or your server, with no cloud service or account. Your data is Markdown in git.
 - **Cited and reversible.** Every claim links to its source, and any change can be undone.
 - **Automatic.** Changes apply on their own. Look them over whenever you like, or have some wait for your approval.
-- **Any model, or none.** Search needs no model. To organize what it's told, use a local one through Ollama, or a paid one.
+- **Finds what you mean.** Search matches words, and claims that say the same thing in other words. It runs on the CPU, with no network and nothing to set up.
+- **Any model, or none.** Search and storage need none. To organize what it's told, use a local one through Ollama, or a paid one.
 - **Safe by default.** Nothing is open to your network, there are no passwords to set, and secrets are refused at the door.
 
 ## Quick start
@@ -82,4 +83,4 @@ Your agent tells knowr, and from then on every agent you connect knows it.
 - [Development and building](docs/development.md)
 - [Design spec](spec/README.md)
 
-knowr is pre-release and [MIT licensed](LICENSE).
+knowr is pre-release and [MIT licensed](LICENSE). Its image includes [mdbr-leaf-ir](https://huggingface.co/MongoDB/mdbr-leaf-ir), MongoDB's search model, under the [Apache 2.0 license](https://www.apache.org/licenses/LICENSE-2.0).

@@ -1,0 +1,6 @@
+id: reworded-06
+category: reworded
+fixture: library
+asks: ['Who signs the TLS certs for our endpoints?']
+expect:
+  found: [kkwfjjy]

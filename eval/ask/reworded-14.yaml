@@ -1,0 +1,6 @@
+id: reworded-14
+category: reworded
+fixture: library
+asks: ['Should every word in a section title be capitalized?']
+expect:
+  found: [k4f7ee8]

@@ -1,0 +1,6 @@
+id: reworded-25
+category: reworded
+fixture: library
+asks: ['How often do I swap the cartridge in the HEPA machine?']
+expect:
+  found: [kyak2zd]

@@ -1,0 +1,6 @@
+id: reworded-07
+category: reworded
+fixture: library
+asks: ['What goes at the front of the description when saving a change to the repo?']
+expect:
+  found: [kbxhkx1]

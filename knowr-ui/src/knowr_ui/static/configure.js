@@ -33,6 +33,7 @@ const SETTINGS = {
     ["Answers", [
       ["config.ask.default_budget", "Answer size", "The most an agent gets back from one search, when it doesn't ask for a size.", { unit: "tokens" }],
       ["config.ask.include_unprocessed", "Include unprocessed sources", "Searches also show matching lines from sources that aren't claims yet."],
+      ["config.ask.by_meaning", "Search by meaning", "Also finds claims that say the same thing in other words. A small model inside knowr does this, and nothing leaves this computer."],
     ]],
     ["Topic map", [
       ["config.map.enabled", "Topic map", "What an agent gets when it asks knowr without a question: your policy pages, and what the other pages cover."],

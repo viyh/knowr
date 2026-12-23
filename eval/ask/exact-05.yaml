@@ -1,0 +1,7 @@
+id: exact-05
+category: exact
+fixture: library
+asks: [H13]
+expect:
+  found: [kyak2zd]
+  within: 1

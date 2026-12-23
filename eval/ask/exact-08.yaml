@@ -1,0 +1,7 @@
+id: exact-08
+category: exact
+fixture: library
+asks: [package-lock.json]
+expect:
+  found: [k55gk5z]
+  within: 1

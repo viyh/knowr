@@ -1,0 +1,6 @@
+id: reworded-18
+category: reworded
+fixture: library
+asks: ['Where does beacon keep its imported records?']
+expect:
+  found: [k1v0pnk]

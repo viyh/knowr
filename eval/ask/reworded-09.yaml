@@ -1,0 +1,6 @@
+id: reworded-09
+category: reworded
+fixture: library
+asks: ['What has to happen before I can upload to trunk?']
+expect:
+  found: [kp6ap92]

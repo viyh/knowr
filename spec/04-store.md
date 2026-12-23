@@ -30,6 +30,7 @@ description: "Personal knowledge: home systems, projects, and how I work."
 ask:
   default_budget: 2000
   include_unprocessed: true
+  by_meaning: true
 
 map:
   enabled: true

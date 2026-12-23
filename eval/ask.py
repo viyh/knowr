@@ -34,7 +34,7 @@ CASES = ROOT / "eval" / "ask"
 RESULTS = ROOT / "eval" / "results"
 # The defaults of `knowr hook claude-code`.
 DEFAULTS = {"budget": 400, "start_budget": hooks.MAX_BUDGET, "min_terms": 2}
-FIELDS = {"id", "category", "fixture", "folder", "prompts", "expect", *DEFAULTS}
+FIELDS = {"id", "category", "fixture", "folder", "prompts", "asks", "expect", *DEFAULTS}
 EXPECT = {"found", "within", "absent", "nothing"}
 
 
@@ -105,8 +105,11 @@ def check(path: Path) -> dict:
     for name in ("id", "category"):
         if not isinstance(case.get(name), str) or not case[name]:
             raise CaseError(f"{path}: {name} must be text")
-    if not isinstance(case.get("prompts"), list) or not all(isinstance(prompt, str) and prompt.strip() for prompt in case["prompts"]):
-        raise CaseError(f"{path}: prompts must be a list of text")
+    if ("prompts" in case) == ("asks" in case):
+        raise CaseError(f"{path}: a case has prompts or asks")
+    for name in ("prompts", "asks"):
+        if name in case and (not isinstance(case[name], list) or not all(isinstance(text, str) and text.strip() for text in case[name])):
+            raise CaseError(f"{path}: {name} must be a list of text")
     for name in ("fixture", "folder"):
         if name in case and not isinstance(case[name], str):
             raise CaseError(f"{path}: {name} must be text")
@@ -186,7 +189,7 @@ class Local:
 
 @dataclass
 class Step:
-    """One hook event in a session: what reached the agent, if anything, and the answer behind it."""
+    """One hook event or direct ask in a session: what reached the agent, if anything, and the answer behind it."""
 
     prompt: str | None
     context: str | None
@@ -194,7 +197,11 @@ class Step:
 
 
 def session(index: Index, case: dict) -> list[Step]:
-    """The session start, then each prompt, as `knowr hook claude-code` would add context for them."""
+    """The session start, then each prompt, as `knowr hook claude-code` would add context for them; or each direct
+    ask, as an agent would send it."""
+    if "asks" in case:
+        found = [(query, answer(index, query, folder=case.get("folder"))) for query in case["asks"]]
+        return [Step(query, item.text, item) for query, item in found]
     settings = {name: case.get(name, value) for name, value in DEFAULTS.items()}
     client = Local(index)
     steps = []
@@ -214,6 +221,7 @@ def session(index: Index, case: dict) -> list[Step]:
 def grade(case: dict, steps: list[Step]) -> dict:
     """A case's result: whether every expect check holds, what failed, and what the session cost in tokens."""
     expect = case["expect"]
+    direct = "asks" in case
     reached = [step for step in steps if step.context is not None]
     problems = []
     found = expect.get("found", [])
@@ -238,8 +246,9 @@ def grade(case: dict, steps: list[Step]) -> dict:
         "found": len(found),
         "recalled": recalled,
         "absent_shown": len(shown),
-        "start_tokens": tokens(steps[0].context) if steps[0].context else 0,
-        "prompt_tokens": [tokens(step.context) if step.context else 0 for step in steps[1:]],
+        "start_tokens": None if direct else tokens(steps[0].context) if steps[0].context else 0,
+        "prompt_tokens": [] if direct else [tokens(step.context) if step.context else 0 for step in steps[1:]],
+        "ask_tokens": [tokens(step.context) for step in steps] if direct else [],
     }
 
 
@@ -269,7 +278,8 @@ def _name(entry) -> str:
 def summarize(results: list[dict]) -> dict:
     found = sum(result["found"] for result in results)
     prompts = [count for result in results for count in result["prompt_tokens"]]
-    starts = [result["start_tokens"] for result in results]
+    asks = [count for result in results for count in result.get("ask_tokens", [])]
+    starts = [result["start_tokens"] for result in results if result["start_tokens"] is not None]
     categories: dict[str, list[int]] = {}
     for result in results:
         tally = categories.setdefault(result["category"], [0, 0])
@@ -283,6 +293,7 @@ def summarize(results: list[dict]) -> dict:
         "absent_shown": sum(result["absent_shown"] for result in results),
         "start_tokens": {"mean": _mean(starts), "most": max(starts, default=0)},
         "prompt_tokens": {"mean": _mean(prompts), "most": max(prompts, default=0)},
+        "ask_tokens": {"mean": _mean(asks), "most": max(asks, default=0)},
     }
 
 
@@ -307,8 +318,8 @@ def report(run: dict, earlier: dict | None) -> str:
 
 
 def _tokens_line(summary: dict) -> str:
-    start, prompt = summary["start_tokens"], summary["prompt_tokens"]
-    return f"Tokens at session start: mean {start['mean']}, most {start['most']}; per prompt: mean {prompt['mean']}, most {prompt['most']}"
+    start, prompt, ask = summary["start_tokens"], summary["prompt_tokens"], summary["ask_tokens"]
+    return f"Tokens at session start: mean {start['mean']}, most {start['most']}; per prompt: mean {prompt['mean']}, most {prompt['most']}; per ask: mean {ask['mean']}, most {ask['most']}"
 
 
 def compare(earlier: dict, run: dict) -> list[str]:

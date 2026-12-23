@@ -1,0 +1,6 @@
+id: reworded-02
+category: reworded
+fixture: library
+asks: ['Can a single routine run to a couple hundred lines?']
+expect:
+  found: [k38g2qg]

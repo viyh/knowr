@@ -1,0 +1,6 @@
+id: reworded-20
+category: reworded
+fixture: library
+asks: ['What bot bumps beacon''s packages?']
+expect:
+  found: [k55gk5z]

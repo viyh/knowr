@@ -1,0 +1,6 @@
+id: reworded-16
+category: reworded
+fixture: library
+asks: ['Which JavaScript runtime versions does beacon get checked on?']
+expect:
+  found: [k6y0n58]

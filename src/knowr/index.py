@@ -10,25 +10,27 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path, PurePosixPath
 
 import duckdb
 
-from knowr import files, changes
+from knowr import changes, files, meaning
 from knowr.git import Repo
 from knowr.instance import Space, is_page_path
 from knowr.pages import Page, parse_page
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "8"
+SCHEMA_VERSION = "9"
 FILE_MODES = ("100644", "100755")
+VECTOR_BATCH = 256
 TRUST_STRENGTH = {"owner": "reviewed", "agent": "agent", "imported": "imported"}
 FTS = (
     "PRAGMA create_fts_index('doc', 'id', 'text', stemmer = 'porter', stopwords = 'english', "
     "ignore = '[^a-z0-9]+', strip_accents = 1, lower = 1, overwrite = 1)"
 )
-TABLES = """
+TABLES = f"""
 CREATE TABLE meta (key VARCHAR, value VARCHAR);
 CREATE TABLE page (path VARCHAR, kind VARCHAR, title VARCHAR, owner VARCHAR, stale_after VARCHAR,
     keywords VARCHAR[], claims INTEGER, text VARCHAR, commit VARCHAR, changed TIMESTAMP);
@@ -45,8 +47,9 @@ CREATE TABLE raw_source (path VARCHAR, blob VARCHAR, sha256 VARCHAR, received_at
     origin_deleted BOOLEAN, change VARCHAR, status VARCHAR, token VARCHAR);
 CREATE TABLE change (id VARCHAR, head VARCHAR, status VARCHAR, updated TIMESTAMP);
 CREATE TABLE doc (id BIGINT NOT NULL, kind VARCHAR, page VARCHAR, section INTEGER, claim_id VARCHAR,
-    raw_path VARCHAR, line_from INTEGER, line_to INTEGER, text VARCHAR);
+    raw_path VARCHAR, line_from INTEGER, line_to INTEGER, text VARCHAR, passage VARCHAR);
 CREATE SEQUENCE doc_id;
+CREATE TABLE vector (passage VARCHAR, v FLOAT[{meaning.DIMENSIONS}]);
 """
 
 
@@ -236,6 +239,8 @@ class Snapshot:
     space: str
     config: dict
     repo: Repo
+    model: meaning.Model | None = None
+    """What the index's vectors come from; None when ask matches words only."""
 
 
 class Index:
@@ -256,7 +261,7 @@ class Index:
         with self._lock:
             self._refresh()
             assert self._con is not None
-            yield Snapshot(self._con, self.space.name, self._config, self.repo)
+            yield Snapshot(self._con, self.space.name, self._config, self.repo, self._model())
 
     def refresh(self) -> None:
         with self._lock:
@@ -277,6 +282,9 @@ class Index:
         if self._con is not None:
             self._con.close()
             self._con = None
+
+    def _model(self) -> meaning.Model | None:
+        return meaning.load() if self._config["ask"]["by_meaning"] else None
 
     def _open(self) -> duckdb.DuckDBPyConnection:
         if self._con is not None:
@@ -312,23 +320,24 @@ class Index:
         open_changes = changes.open_changes(self.repo)
         changes_key = ",".join(f"{item.id}:{item.head}:{item.status}" for item in sorted(open_changes, key=lambda p: p.id))
         meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
-        if meta.get("main") == main and meta.get("changes") == changes_key:
+        if meta.get("main") == main:
             self._config = json.loads(meta["config"])
-            return
+            if meta.get("changes") == changes_key and meta["model"] == _model_name(self._model()):
+                return
         con.begin()
         try:
             if meta.get("main") != main:
                 self._config = self._update_main(con, meta.get("main"), main)
-            else:
-                self._config = json.loads(meta["config"])
+            model = self._model()
+            self._update_vectors(con, model, meta.get("model"))
             if meta.get("changes") != changes_key:
                 self._update_changes(con, open_changes)
             con.execute(FTS)
             self._update_keywords(con)
-            con.execute("DELETE FROM meta WHERE key IN ('main', 'changes', 'config')")
+            con.execute("DELETE FROM meta WHERE key IN ('main', 'changes', 'config', 'model')")
             con.executemany(
                 "INSERT INTO meta VALUES (?, ?)",
-                [("main", main), ("changes", changes_key), ("config", json.dumps(self._config, sort_keys=True))],
+                [("main", main), ("changes", changes_key), ("config", json.dumps(self._config, sort_keys=True)), ("model", _model_name(model))],
             )
             con.commit()
         except BaseException:
@@ -465,22 +474,22 @@ class Index:
             claim_ids = {claim.id for claim in page.claims}
             page_rows.append((path, page.kind, page.title, page.owner, page.stale_after, list(page.keywords),
                               len(claim_ids), "\n".join(page.lines), made, when))  # fmt: skip
-            docs.append(("title", path, None, None, None, None, None, page.title))
+            docs.append(("title", path, None, None, None, None, None, page.title, None))
             if page.keywords:
-                docs.append(("keywords", path, None, None, None, None, None, ", ".join(page.keywords)))
+                docs.append(("keywords", path, None, None, None, None, None, ", ".join(page.keywords), None))
             for ordinal, section in enumerate(page.sections):
                 inside = [claim for claim in page.claims if section.start <= claim.line <= section.end]
                 section_rows.append((path, ordinal, list(section.path), section.heading_line, section.start,
                                      section.end, len({claim.id for claim in inside})))  # fmt: skip
                 if section.heading_line is not None and section.path and section.path[-1]:
                     line = section.heading_line
-                    docs.append(("heading", path, ordinal, None, None, line, line, section.path[-1]))
+                    docs.append(("heading", path, ordinal, None, None, line, line, section.path[-1], None))
                 text_lines = [number for number in page.text_lines if section.start <= number <= section.end]
                 if text_lines:
                     text = "\n".join(page.lines[number - 1] for number in text_lines)
-                    docs.append(("prose", path, ordinal, None, None, text_lines[0], text_lines[-1], text))
+                    docs.append(("prose", path, ordinal, None, None, text_lines[0], text_lines[-1], text, None))
                 for claim in inside:
-                    docs.append(("claim", path, ordinal, claim.id, None, claim.line, claim.line, claim.text))
+                    docs.append(("claim", path, ordinal, claim.id, None, claim.line, claim.line, claim.text, _passage(page.title, section.path, claim.text)))
         _insert(con, "page", page_rows)
         _insert(con, "section", section_rows)
         _insert_docs(con, docs)
@@ -527,9 +536,24 @@ class Index:
                 for number, line in enumerate(text.split("\n"), start=1):
                     line = line.removesuffix("\r")
                     if line.strip():
-                        docs.append(("source", None, None, None, path, number, number, line))
+                        docs.append(("source", None, None, None, path, number, number, line, None))
             _insert(con, "raw_source", rows)
             _insert_docs(con, docs)
+
+    def _update_vectors(self, con, model: meaning.Model | None, indexed: str | None) -> None:
+        """Gives each claim's passage a vector, and drops those no claim has or that another model made."""
+        if model is None or model.name != indexed:
+            con.execute("DELETE FROM vector")
+        if model is None:
+            return
+        con.execute("DELETE FROM vector WHERE passage NOT IN (SELECT passage FROM doc WHERE passage IS NOT NULL)")
+        rows = con.execute(
+            "SELECT DISTINCT passage FROM doc WHERE passage IS NOT NULL AND passage NOT IN (SELECT passage FROM vector) ORDER BY passage"
+        ).fetchall()
+        for batch in batched((passage for (passage,) in rows), VECTOR_BATCH):
+            con.execute(
+                f"INSERT INTO vector SELECT unnest(?::VARCHAR[]), unnest(?::FLOAT[{meaning.DIMENSIONS}][])", [list(batch), list(model.passages(batch))]
+            )
 
     def _update_keywords(self, con) -> None:
         con.execute("DELETE FROM keyword")
@@ -615,7 +639,16 @@ def _insert(con, table: str, rows: list[tuple]) -> None:
 def _insert_docs(con, docs: Iterable[tuple]) -> None:
     rows = list(docs)
     if rows:
-        con.executemany("INSERT INTO doc VALUES (nextval('doc_id'), ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        con.executemany("INSERT INTO doc VALUES (nextval('doc_id'), ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+
+
+def _passage(title: str, headings: tuple[str, ...], text: str) -> str:
+    """What the search model reads for a claim: its page's title, its headings, and its text."""
+    return f"{' > '.join(dict.fromkeys([title, *headings]))}: {text}"
+
+
+def _model_name(model: meaning.Model | None) -> str:
+    return model.name if model else ""
 
 
 def _envelope_path(path: str) -> str:

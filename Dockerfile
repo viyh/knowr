@@ -22,6 +22,16 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # DuckDB's full-text search extension, installed now so nothing downloads at run time.
 RUN /opt/knowr/bin/python -c "import duckdb; duckdb.connect(config={'extension_directory': '/opt/knowr/share/duckdb'}).install_extension('fts')"
 
+# The model for searching by meaning, at one revision (Apache 2.0).
+ARG MODEL_URL=https://huggingface.co/MongoDB/mdbr-leaf-ir/resolve/4262131b32c3182bd06e67e92ae69d7bd66e0c5c
+ADD --checksum=sha256:258407cfa27c7e1e502a9c312abebb4f5241bf226972ffc366287f370a3567f1 ${MODEL_URL}/config.json /opt/knowr/share/model/config.json
+ADD --checksum=sha256:da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0 ${MODEL_URL}/tokenizer.json /opt/knowr/share/model/tokenizer.json
+ADD --checksum=sha256:46ac231e9b955a8af80fc7f23a0ecc65b524f1df84a02c2c82cbca354fb207b4 ${MODEL_URL}/tokenizer_config.json /opt/knowr/share/model/tokenizer_config.json
+ADD --checksum=sha256:5aa43c2f985a25296d5a5ce621c2f77376ca8091a47993c492fd5460b895b140 ${MODEL_URL}/special_tokens_map.json /opt/knowr/share/model/special_tokens_map.json
+ADD --checksum=sha256:8c08cb4ecc00bad721b117a85738c537ceb9b85b3eedc52d9c6906fddaa55718 ${MODEL_URL}/onnx/model_quantized.onnx /opt/knowr/share/model/onnx/model_quantized.onnx
+ADD --checksum=sha256:e77ea96a124230e23e5bac8e26c3ffe5410154973d8635673fa0220b06c13f8b ${MODEL_URL}/onnx/model_quantized.onnx_data /opt/knowr/share/model/onnx/model_quantized.onnx_data
+RUN chmod -R a+rX /opt/knowr/share/model
+
 
 FROM ${UV_IMAGE} AS dev
 
@@ -31,7 +41,9 @@ RUN apt-get update \
     && install -d -m 1777 /cache /venv
 
 COPY --from=deps /opt/knowr/share/duckdb /opt/duckdb
-ENV KNOWR_DUCKDB_EXTENSIONS=/opt/duckdb
+COPY --from=deps /opt/knowr/share/model /opt/model
+ENV KNOWR_DUCKDB_EXTENSIONS=/opt/duckdb \
+    KNOWR_SEARCH_MODEL=/opt/model
 
 
 FROM deps AS build
@@ -61,12 +73,17 @@ ENV PATH=/opt/knowr/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     KNOWR_UI_PORT=8767 \
-    KNOWR_DUCKDB_EXTENSIONS=/opt/knowr/share/duckdb
+    KNOWR_DUCKDB_EXTENSIONS=/opt/knowr/share/duckdb \
+    KNOWR_SEARCH_MODEL=/opt/knowr/share/model
 
 # Fails the build if the extension can't load without a network.
 RUN --network=none python -c "import duckdb, os; duckdb.connect(config={'extension_directory': os.environ['KNOWR_DUCKDB_EXTENSIONS'], 'autoinstall_known_extensions': False}).load_extension('fts')"
 
 USER knowr
+
+# Fails the build if knowr's user can't load the search model without a network.
+RUN --network=none python -m knowr.meaning
+
 VOLUME ["/data", "/run/knowr", "/var/cache/knowr"]
 EXPOSE 8765 8767
 CMD ["knowr", "serve"]

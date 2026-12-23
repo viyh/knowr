@@ -1,0 +1,7 @@
+id: exact-10
+category: exact
+fixture: library
+asks: [Postgres 17]
+expect:
+  found: [k1v0pnk]
+  within: 1

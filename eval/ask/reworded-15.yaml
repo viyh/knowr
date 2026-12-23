@@ -1,0 +1,6 @@
+id: reworded-15
+category: reworded
+fixture: library
+asks: ['What automation checks atlas on every commit?']
+expect:
+  found: [kgj8t6f]

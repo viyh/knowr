@@ -1,0 +1,6 @@
+id: reworded-26
+category: reworded
+fixture: library
+asks: ['Where can I read atlas''s output when it misbehaves?']
+expect:
+  found: [kd1c75m]

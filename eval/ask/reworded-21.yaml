@@ -1,0 +1,6 @@
+id: reworded-21
+category: reworded
+fixture: library
+asks: ['How do I ship a new version of atlas?']
+expect:
+  found: [kv2wq2k]

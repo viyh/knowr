@@ -41,6 +41,8 @@ ask:
   default_budget: 2000
   # Include matching lines from sources that haven't been interpreted yet.
   include_unprocessed: true
+  # Also find claims that say the same thing in other words.
+  by_meaning: true
 
 map:
   # The topic map: what ask returns with no query.

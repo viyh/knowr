@@ -1,0 +1,7 @@
+id: exact-11
+category: exact
+fixture: library
+asks: [nuc1]
+expect:
+  found: [kkzvbmg]
+  within: 1

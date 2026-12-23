@@ -1,0 +1,7 @@
+id: exact-15
+category: exact
+fixture: library
+asks: [Forgejo git repos]
+expect:
+  found: [kr5f53e]
+  within: 1

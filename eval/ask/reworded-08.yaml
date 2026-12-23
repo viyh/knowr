@@ -1,0 +1,6 @@
+id: reworded-08
+category: reworded
+fixture: library
+asks: ['Do I write ''fix'' or ''fixed'' when describing a change?']
+expect:
+  found: [kev8psa]

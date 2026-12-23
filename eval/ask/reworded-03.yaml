@@ -1,0 +1,6 @@
+id: reworded-03
+category: reworded
+fixture: library
+asks: ['What whitespace do I use to nest a block?']
+expect:
+  found: [kcm9x0w]

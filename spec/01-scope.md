@@ -12,14 +12,14 @@
 - team spaces, members, and sharing between spaces, all unstable.
 
 **What it doesn't have:**
-- embeddings and exporters;
+- exporters;
 - parsers beyond Markdown and plain text;
 - built-in TLS and encryption inside knowr;
 - review by separate identities.
 
 **Goals:** simple, pluggable, and useful immediately.
 - One `docker run` gives an empty, working store ([02-deploy.md](02-deploy.md)).
-- Anything pushed or vacuumed is searchable through `ask` at once, with no model and no review.
+- Anything pushed or vacuumed is searchable through `ask` at once, with no model to set up and no review.
 - Turning sources into claims is a later, optional step.
 
 **Principles:**

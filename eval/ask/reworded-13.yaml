@@ -1,0 +1,6 @@
+id: reworded-13
+category: reworded
+fixture: library
+asks: ['Do I write 3 PM or 15:00?']
+expect:
+  found: [kbygeaz]

@@ -1,0 +1,7 @@
+id: exact-04
+category: exact
+fixture: library
+asks: [mlkem768x25519-sha256]
+expect:
+  found: [kkr3zqz]
+  within: 1

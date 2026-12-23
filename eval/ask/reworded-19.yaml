@@ -1,0 +1,6 @@
+id: reworded-19
+category: reworded
+fixture: library
+asks: ['How frequently does atlas bump its libraries?']
+expect:
+  found: [ktf6m2d]

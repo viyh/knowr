@@ -1,0 +1,7 @@
+id: exact-03
+category: exact
+fixture: library
+asks: [VLAN 30]
+expect:
+  found: [k5v9yk4]
+  within: 1

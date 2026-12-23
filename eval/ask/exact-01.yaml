@@ -1,0 +1,7 @@
+id: exact-01
+category: exact
+fixture: library
+asks: [internal CA]
+expect:
+  found: [kkwfjjy]
+  within: 1

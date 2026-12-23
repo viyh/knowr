@@ -125,5 +125,6 @@ It's plain JavaScript and CSS with no build step and nothing loaded from elsewhe
 - The HTTP API is served with Starlette and Uvicorn, on both the socket and the port.
 - Only the MCP adapter depends on the `mcp` SDK.
 - git is used through its command line.
-- DuckDB's full-text extension is installed when the image is built, so nothing downloads at run time.
+- DuckDB's full-text extension and the search model are installed when the image is built, so nothing downloads at run time. The model's files are pinned to one revision by checksum, and the build fails if either can't load without a network.
+- FastEmbed runs the search model, and only `meaning.py` depends on it.
 - Secret scanning uses Kingfisher's Python SDK ([06-sources.md](06-sources.md)). Its wheels need glibc, so the image is based on Debian slim.

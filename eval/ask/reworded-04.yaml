@@ -1,0 +1,6 @@
+id: reworded-04
+category: reworded
+fixture: library
+asks: ['What linter do bash files have to satisfy?']
+expect:
+  found: [kfw67k7]

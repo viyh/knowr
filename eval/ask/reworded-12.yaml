@@ -1,0 +1,6 @@
+id: reworded-12
+category: reworded
+fixture: library
+asks: ['How should I format a series of four items?']
+expect:
+  found: [kp0a1kf]

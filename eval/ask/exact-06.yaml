@@ -1,0 +1,7 @@
+id: exact-06
+category: exact
+fixture: library
+asks: [atlas-load]
+expect:
+  found: [kd1c75m]
+  within: 1

@@ -1,0 +1,7 @@
+id: exact-13
+category: exact
+fixture: library
+asks: [npm test]
+expect:
+  found: [k8cr24d]
+  within: 1

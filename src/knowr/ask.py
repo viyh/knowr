@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 from knowr import projects
 from knowr.changes import first_line
 from knowr.index import Index, Snapshot, local_time, stored_time
+from knowr.meaning import DIMENSIONS
 
 MAX_BUDGET = 100_000
 MAX_ITEMS = 2000
@@ -24,6 +25,16 @@ RULES_HEAD = "Standing rules, from the space's policy pages:"
 KEYWORD_WEIGHT = 2.0
 PROJECT_WEIGHT = 1.25
 """How much more what belongs to the session's project scores."""
+MEANING_TOP = 20
+"""The most claims a query finds by meaning."""
+MEANING_WEIGHT = 8.0
+"""How much a claim's rank by meaning counts, next to its rank by words."""
+ASK_CUTOFF = 0.25
+"""How close to the query's meaning a claim must be to be found by it, from 0 to 1."""
+NOTES_CUTOFF = 0.40
+"""The same when min_terms is above 1, as for notes on a prompt."""
+RANK_OFFSET = 60
+"""Added to each rank before taking its reciprocal."""
 PROJECT_PAGES = 10
 """The most pages of the session's project a table of contents lists when it has no room for every page."""
 SOURCES = "unprocessed sources"
@@ -70,8 +81,9 @@ def answer(
     folder: str | None = None,
 ) -> Answer:
     """ask, with a count of what it found. With min_terms, a query matches only items that have that many of its words,
-    in their text, their headings, or their page's title or keywords. With as_of, a date, it answers from the claims as
-    they stood then. With folder, the one an agent's session is in, what belongs to that project ranks higher."""
+    in their text, their headings, or their page's title or keywords, or claims close to it in meaning. With as_of, a
+    date, it answers from the claims as they stood then. With folder, the one an agent's session is in, what belongs to
+    that project ranks higher."""
     query = " ".join((query or "").split())
     if page is not None and (query or map):
         raise AskError("ask takes a page or a query, not both")
@@ -115,10 +127,13 @@ def answer(
             header, body = f'ask --map "{query}"', _map(snapshot, query, budget) if map_on else MAP_OFF
         else:
             match = _match(snapshot, query)
-            if min_terms > 1:
-                _keep_enough_terms(snapshot, match, min_terms)
-            if project and project.asked(query):
-                _favor(match, project)
+            asked = project if project and project.asked(query) else None
+            if asked:
+                _favor(match, asked)
+            _keep_enough_terms(snapshot, match, min_terms)
+            if snapshot.model:
+                near = _near(snapshot, query, NOTES_CUTOFF if min_terms > 1 else ASK_CUTOFF, asked)
+                match.items = _merged(match.items, near)
             body, shown = _passages(snapshot, match, budget)
             header, found = f'ask "{query}"', len(match.items)
     return Answer(f"{header} (budget {budget}, used {tokens(body)})\n\n{body}", found, shown)
@@ -221,6 +236,10 @@ class Item:
     line: int
     text: str
     score: float
+    has_all: bool = False
+    """Whether it has every word of the query."""
+    by_meaning: bool = False
+    """Whether it was found by meaning alone."""
 
 
 @dataclass
@@ -344,11 +363,16 @@ def _words(con, texts: list[str], stems: set[str]) -> list[set[str]]:
 
 
 def _keep_enough_terms(snapshot: Snapshot, match: Match, min_terms: int) -> None:
-    """Drops items with fewer of the query's words than min_terms, or than the query has if that's fewer. A page's
-    title and frontmatter keywords count for everything on it, and a heading for everything under it."""
+    """Drops items with fewer of the query's words than min_terms, or than the query has if that's fewer, and marks
+    those with every word. A page's title and frontmatter keywords count for everything on it, and a heading for
+    everything under it."""
     stems = {term for _, term in match.terms}
     needed = min(min_terms, len(stems))
-    if needed <= 1:
+    if len(stems) <= 1:
+        for item in match.items:
+            item.has_all = True
+        return
+    if needed <= 1 and not snapshot.model:
         return
     places = list(dict.fromkeys((item.page, item.section) for item in match.items if item.page))
     pages = list(dict.fromkeys(page for page, _ in places))
@@ -358,9 +382,13 @@ def _keep_enough_terms(snapshot: Snapshot, match: Match, min_terms: int) -> None
     around = [" ".join([*subjects.get(page, []), *paths.get((page, section), ())]) for page, section in places]
     context = dict(zip(places, _words(snapshot.con, around, stems), strict=True))
     found = _words(snapshot.con, [item.text for item in match.items], stems)
-    match.items = [
-        item for item, words in zip(match.items, found, strict=True) if len(words | context.get((item.page, item.section), set())) >= needed
-    ]
+    kept = []
+    for item, words in zip(match.items, found, strict=True):
+        count = len(words | context.get((item.page, item.section), set()))
+        item.has_all = count == len(stems)
+        if count >= needed:
+            kept.append(item)
+    match.items = kept
 
 
 def _favor(match: Match, project: projects.Project) -> None:
@@ -369,6 +397,37 @@ def _favor(match: Match, project: projects.Project) -> None:
         if project.holds(item.page, item.claim_id, item.raw_path):
             item.score = round(item.score * PROJECT_WEIGHT, 6)
     match.items.sort(key=lambda item: -item.score)
+
+
+def _near(snapshot: Snapshot, query: str, cutoff: float, project: projects.Project | None) -> list[Item]:
+    """The claims closest to the query in meaning, closest first, with those that belong to the project raised. The
+    cutoff applies to how close they are, not to what the project adds."""
+    rows = snapshot.con.execute(
+        f"""
+        SELECT d.page, d.section, d.claim_id, d.line_from, d.text, array_inner_product(v.v, ?::FLOAT[{DIMENSIONS}]) AS score
+        FROM doc d JOIN vector v ON v.passage = d.passage ORDER BY score DESC, d.page, d.line_from LIMIT {MEANING_TOP}
+        """,
+        [snapshot.model.question(query)],
+    ).fetchall()
+    items = [Item("claim", page, section, claim_id, None, line, text, score, by_meaning=True) for page, section, claim_id, line, text, score in rows]
+    items = [item for item in items if item.score >= cutoff]
+    for item in items:
+        if project and project.holds(item.page, item.claim_id, None):
+            item.score *= PROJECT_WEIGHT
+    return sorted(items, key=lambda item: -item.score)
+
+
+def _merged(items: list[Item], near: list[Item]) -> list[Item]:
+    """Items with every word of the query, in order, then the rest by reciprocal rank in both lists."""
+    found: dict[tuple, Item] = {}
+    ranks: dict[tuple, float] = {}
+    for ranked, weight in ((items, 1.0), (near, MEANING_WEIGHT)):
+        for rank, item in enumerate(ranked, start=1):
+            place = (item.claim_id, item.page, item.raw_path, item.line)
+            found.setdefault(place, item)
+            ranks[place] = ranks.get(place, 0.0) + weight / (RANK_OFFSET + rank)
+    rest = sorted((place for place, item in found.items() if not item.has_all), key=lambda place: -ranks[place])
+    return [item for item in items if item.has_all] + [found[place] for place in rest]
 
 
 def _size(snapshot: Snapshot) -> int:
@@ -449,7 +508,7 @@ class _PassageView:
                     lines.append(f"### {' > '.join(path)}")
                 current = item.section
                 if item.kind == "claim":
-                    lines.append(f"- {item.text} {self._tag(item.claim_id)}")
+                    lines.append(f"- {item.text} {self._tag(item.claim_id, item.by_meaning)}")
                 else:
                     lines.extend(self.prose_lines[id(item)])
             blocks.append("\n".join(lines))
@@ -470,7 +529,7 @@ class _PassageView:
             blocks.append(more)
         return "\n\n".join(blocks)
 
-    def _tag(self, claim_id: str | None) -> str:
+    def _tag(self, claim_id: str | None, by_meaning: bool) -> str:
         found = self.claims.get(claim_id)
         if found is None:
             return f"[{claim_id}]"
@@ -485,6 +544,8 @@ class _PassageView:
         rivals = sorted({*(disputes or ()), *self.disputed.get(claim_id, ())})
         if rivals:
             parts.append(f"disputed with {', '.join(rivals)}")
+        if by_meaning:
+            parts.append("by meaning")
         return f"[{', '.join(parts)}]"
 
     def _more(self, rest: list[Item], shown: set[str]) -> str:

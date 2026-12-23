@@ -67,6 +67,15 @@ def test_each_expect_check_is_graded(tmp_path, results, capsys):
     assert out.startswith("ask eval at ") and "2 of 5 cases passed" in out and f"t-missing: missing {unbound}" in out
 
 
+def test_direct_asks_are_graded_and_counted_apart_from_prompts(tmp_path, results, capsys):
+    cases = tmp_path / "cases"
+    unbound = claim_id(UNBOUND)
+    write(cases, "t-ask", asks=["Unbound DNS"], expect={"found": [unbound], "within": 1})
+    assert run(capsys, "--cases", str(cases), "t-ask")[0] == 0
+    [graded] = last(results)["results"]
+    assert graded["passed"] and graded["start_tokens"] is None and graded["prompt_tokens"] == [] and graded["ask_tokens"][0] > 0
+
+
 def test_a_later_run_lists_regressions_first_over_the_cases_both_ran(tmp_path, results, capsys):
     cases = tmp_path / "cases"
     unbound = claim_id(UNBOUND)
@@ -105,6 +114,8 @@ def test_a_case_with_no_fixture_runs_against_a_copy_of_the_space(tmp_path, resul
     [
         ({"prompts": [], "expect": {"found": ["k0000000"]}, "extra": 1}, "unknown fields extra"),
         ({"prompts": "hello", "expect": {"nothing": True}}, "prompts must be a list of text"),
+        ({"asks": "hello", "expect": {"nothing": True}}, "asks must be a list of text"),
+        ({"prompts": [], "asks": ["hello"], "expect": {"nothing": True}}, "a case has prompts or asks"),
         ({"prompts": [], "expect": {}}, "expect must have one or more of absent, found, nothing, within"),
         ({"prompts": [], "expect": {"found": [{"page": "pages/reference/a.md", "source": "raw/a.md"}]}}, "found lists claim IDs"),
         ({"prompts": [], "expect": {"within": 0}}, "within must be a whole number above 0"),
@@ -133,4 +144,4 @@ def test_the_defaults_are_the_hooks():
 
 
 def test_the_public_cases_are_valid():
-    assert len(ask_eval.select([ask_eval.CASES], [])) == 44
+    assert len(ask_eval.select([ask_eval.CASES], [])) == 91

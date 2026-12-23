@@ -1,0 +1,6 @@
+id: reworded-22
+category: reworded
+fixture: library
+asks: ['How does new beacon code reach production?']
+expect:
+  found: [kyw54ya]

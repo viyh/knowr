@@ -1,0 +1,7 @@
+id: exact-09
+category: exact
+fixture: library
+asks: [poetry.lock]
+expect:
+  found: [ktf6m2d]
+  within: 1

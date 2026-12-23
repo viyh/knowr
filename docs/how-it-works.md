@@ -67,7 +67,7 @@ flowchart LR
 - **Local by default.** The Unix socket needs no token, because anything that can run `docker exec` already administers the instance. The HTTP port isn't published by default; when you publish it, every request needs a token. The [web UI](commands.md#web-ui) is off by default and has a port of its own, where a browser signs in with a one-time link.
 - **Every part reports in.** The vacuum, the models that process, and MCP sessions tell knowr how they're doing through the same socket, and the web UI's Health page shows it live. Nothing needs access to Docker.
 - **Git is the source of truth.** Each space is a git repo of Markdown pages and raw sources. The DuckDB index is a cache: delete it, and knowr rebuilds it from git.
-- **No model inside.** Search is full-text (BM25). Interpreting sources is done by the calling agent, or by a model backend you name, guided by a worksheet, and knowr checks and applies the answer.
+- **Search runs inside, and interpreting doesn't.** Search is full-text (BM25), plus a small model in the image that finds claims by meaning, on the CPU and with no network. Interpreting sources is done by the calling agent, or by a model backend you name, guided by a worksheet, and knowr checks and applies the answer.
 
 ## What happens to a source
 

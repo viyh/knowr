@@ -97,7 +97,8 @@ expect:
 
 **Case fields:**
 - `fixture`: the fixture the session runs against. A case with none, such as one of your own, runs against the space given with `--space`.
-- `prompts`: the prompts of one session, in order. With none, the case grades the session start alone.
+- `prompts`: the prompts of one session, in order. With an empty list, the case grades the session start alone.
+- `asks`: instead of `prompts`, queries sent straight to `ask`, as an agent would send them, with the space's default budget. Only their answers are graded.
 - `folder`: the session's folder, sent as the hook's `cwd`.
 - `budget`, `start_budget`, `min_terms`: the hook's settings, defaulting to those of `knowr hook claude-code` (400, 2000, and 2).
 
@@ -109,7 +110,7 @@ expect:
 - `absent`: items that must not appear in any answer.
 - `nothing`: when true, no prompt adds anything. For noise cases.
 
-**Grading is deterministic,** from the ranked items, never from wording. A case passes when every `[expect]` check holds. Each run reports cases passed, recall (the share of `found` items that came back), `absent` items that showed up, and tokens at session start and per prompt (mean and largest). Checks that have one right answer, such as `as_of`, replaced and removed claims staying out, and budget cut-offs, are unit tests, not cases.
+**Grading is deterministic,** from the ranked items, never from wording. A case passes when every `[expect]` check holds. Each run reports cases passed, recall (the share of `found` items that came back), `absent` items that showed up, and tokens at session start, per prompt, and per direct ask (mean and largest). Checks that have one right answer, such as `as_of`, replaced and removed claims staying out, and budget cut-offs, are unit tests, not cases.
 
 **Categories:**
 
@@ -118,7 +119,9 @@ expect:
 | Standing rules for an unrelated task (`standing-rule`) | 8 to 10 | a preference reaches a session whose prompts share no words with it |
 | Project scope (`scope`) | 12 to 16 | the session's project's claims come before another project's, unless the other's is clearly the better match |
 | Paraphrases (`paraphrase`) | 8 to 10 | a prompt finds a claim it shares no words with |
+| Reworded questions (`reworded`) | 30 | a direct ask in other words finds its claim |
+| Exact names (`exact`) | 15 | a direct ask for a name, version, or ID ranks its claim first |
 | Words and keywords (`words`) | 3 to 5 | exact words and page keywords still find their claims |
-| Noise (`noise`) | 3 to 5 | prompts that need no context get none |
+| Noise (`noise`) | 5 to 8 | prompts that need no context get none |
 
-**Runner:** `eval/ask.py`, run in the development image (`scripts/dev --offline uv run --all-packages python eval/ask.py`), builds each fixture's space once in a throwaway folder, runs each session through `knowr hook claude-code`'s code with ask answering in process, and grades. It needs no service and no model. `--cases DIR` adds a folder of cases, and `--space PATH` runs the cases that name no fixture against a copy of a space. Each run writes its results, with the commit it ran on, to `eval/results/`. `--against RUN` compares with an earlier run, over the cases both ran: cases whose result changed, regressions first, then the change in recall and tokens. It reports and never fails on scores; it exits nonzero only when a case can't be built or read.
+**Runner:** `eval/ask.py`, run in the development image (`scripts/dev --offline uv run --all-packages python eval/ask.py`), builds each fixture's space once in a throwaway folder, runs each session through `knowr hook claude-code`'s code with ask answering in process, and grades. It needs no service and no language model. `--cases DIR` adds a folder of cases, and `--space PATH` runs the cases that name no fixture against a copy of a space. Each run writes its results, with the commit it ran on, to `eval/results/`. `--against RUN` compares with an earlier run, over the cases both ran: cases whose result changed, regressions first, then the change in recall and tokens. It reports and never fails on scores; it exits nonzero only when a case can't be built or read.

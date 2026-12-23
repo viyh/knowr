@@ -1,0 +1,6 @@
+id: reworded-29
+category: reworded
+fixture: library
+asks: ['Is the connection to the compile machine quantum safe?']
+expect:
+  found: [kkr3zqz]

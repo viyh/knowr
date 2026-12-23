@@ -1,0 +1,6 @@
+id: reworded-10
+category: reworded
+fixture: library
+asks: ['What happens to a topic branch once it lands?']
+expect:
+  found: [kafc1q1]

@@ -2,7 +2,7 @@
 
 **Request:**
 - `space`: defaults to the token's only space, or `me` locally.
-- `query`: text to search for. Words are matched separately and ranked, so agents should add synonyms and related terms ("container images registry tags builds"). Leave it empty for a map of the whole space.
+- `query`: text to search for. Words are matched separately and ranked, and claims are also matched by meaning (below). Agents should still add synonyms and related terms ("container images registry tags builds"). Leave it empty for a map of the whole space.
 - `page`: a page path to fetch whole, instead of a query. A raw source's path works too, and returns the source with its origin.
 - `map`: return matching pages and sections instead of passages (below).
 - `budget`: in tokens (characters divided by 4), from 1 to 100,000; defaults to `default_budget`. It covers everything below the answer's first line.
@@ -15,7 +15,7 @@
 3. If `include_unprocessed` is on, matching lines from unprocessed and waiting sources follow in their own section, labeled as unprocessed, with their origin and the date they were received. A source that a newer one from the same origin replaces (the newer one's `previous` names it) is left out, so a file that changed shows only its latest version; `--page` still fetches the older one by its path. A deletion record from the vacuum is left out too, and since it names the file's last version, a deleted file isn't shown at all ([11-vacuum.md](11-vacuum.md)).
 4. Results stop at the budget, followed by a "More" line listing what matched but didn't fit: each page with its number of matches ("2 more matches" for a page that's partly shown), and unprocessed sources.
 
-No model is involved; the calling agent reasons over the briefing.
+No language model is involved; the calling agent reasons over the briefing.
 
 ```
 ask "build box key exchange" (budget 2000, used 310)
@@ -30,13 +30,23 @@ ask "build box key exchange" (budget 2000, used 310)
 More: pages/reference/hosts.md (2 matches)
 ```
 
+## Searching by meaning
+
+With `ask.by_meaning` on, the default, a query also finds claims that say the same thing in other words. A small model in the image, MongoDB's mdbr-leaf-ir, turns each claim and query into a vector. It runs on the CPU and never uses the network. It reads English.
+
+- **What it finds:** the 20 claims closest to the query, down to a closeness of 0.25, or 0.40 when `min_terms` is above 1, as for notes on a prompt. Those claims don't need `min_terms` words.
+- **Order:** claims and text with every word of the query come first, ranked by words. The rest are merged by their rank in each list, with meaning counting 8 times as much as words.
+- **Tag:** a claim found only by meaning says `by meaning` in its tag, so an agent can tell a loose match from an exact one.
+- **Words only:** uncited text, unprocessed sources, `map`, and `as_of`.
+- **Without the model:** if it can't load, `ask` matches words only, and the log and the Health page say so. With no `KNOWR_SEARCH_MODEL`, or with `by_meaning` off, `ask` matches words only.
+
 ## The session's project
 
 With `folder`, ask finds the session's project and ranks what belongs to it higher. It only reorders: nothing is added that didn't match, and nothing is hidden.
 
 - **What belongs to a folder:** pages whose title or file name has the folder's name as whole words, claims with a source collected from that folder, and unprocessed sources collected from it. A source's folder is its origin's `project`, compared the way Claude Code names a project's folder (every character but letters and digits as a dash).
 - **Which folder:** the session's own, or the nearest one above it that anything belongs to. For a folder above, a name counts only when some page's title or file name is exactly it. When there's none, nothing changes.
-- **With a query:** those items score 1.25 times as much, unless the query names a project collected from a folder beside this one.
+- **With a query:** those items score 1.25 times as much, by words and by meaning, unless the query names a project collected from a folder beside this one.
 - **With no query:** when the topic map has no room for every page, it lists up to 10 of the project's pages by name, before the folders, if they fit.
 
 ## Topic map

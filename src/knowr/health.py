@@ -26,7 +26,7 @@ from typing import Any
 
 import yaml
 
-from knowr import __version__, files
+from knowr import __version__, files, meaning
 
 PARTS = ("process", "vacuum", "mcp")
 WATCHERS = ("process", "vacuum")
@@ -395,6 +395,8 @@ class Health:
                 count = part.state["given_up"]
                 found.append(f"{count} {'change' if count == 1 else 'changes'} failed every try and {'stays' if count == 1 else 'stay'} unprocessed")
         found += [_sentence(f"{name} isn't running") for name, running in self.children.items() if not running()]
+        if problem := meaning.problem():
+            found.append(problem)
         if free < LOW_DISK:
             found.append("Less than 1 GB of disk space is free for knowr's data")
         return found

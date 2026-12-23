@@ -1,0 +1,6 @@
+id: reworded-23
+category: reworded
+fixture: library
+asks: ['Where is our source code hosted?']
+expect:
+  found: [kr5f53e]

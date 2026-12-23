@@ -1,0 +1,6 @@
+id: reworded-05
+category: reworded
+fixture: library
+asks: ['How long can I use a login keypair before making another?']
+expect:
+  found: [k8x6bk7]

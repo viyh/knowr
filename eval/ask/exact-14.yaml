@@ -1,0 +1,7 @@
+id: exact-14
+category: exact
+fixture: library
+asks: [TrueNAS]
+expect:
+  found: [kadq4dw]
+  within: 1

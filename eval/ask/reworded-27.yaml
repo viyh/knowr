@@ -1,0 +1,6 @@
+id: reworded-27
+category: reworded
+fixture: library
+asks: ['Where can I look at beacon''s error output?']
+expect:
+  found: [kgm1z15]

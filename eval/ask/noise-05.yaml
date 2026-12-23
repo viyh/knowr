@@ -1,0 +1,5 @@
+id: noise-05
+category: noise
+fixture: library
+prompts: ['looks good, go ahead', can you undo that last edit, make the button a bit bigger, why did that throw a null pointer, 'no, the other one', split this function in two, add a docstring here, 'what does this regex do?', continue, try again but simpler, 'is this thread safe?', explain it like I'm five, move that import to the top, 'how do I center a div?', sort these by date instead, you missed one, write a haiku about autumn, 'what''s 15% of 240?', reverse a linked list in C, convert this to TypeScript]
+expect: {nothing: true}

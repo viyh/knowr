@@ -1,0 +1,6 @@
+id: reworded-11
+category: reworded
+fixture: library
+asks: ['Can I end a sentence with a bang for emphasis?']
+expect:
+  found: [k56jrje]

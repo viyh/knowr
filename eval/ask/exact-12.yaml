@@ -1,0 +1,7 @@
+id: exact-12
+category: exact
+fixture: library
+asks: [Loki]
+expect:
+  found: [kgm1z15]
+  within: 1

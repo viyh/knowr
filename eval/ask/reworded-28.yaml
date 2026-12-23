@@ -1,0 +1,6 @@
+id: reworded-28
+category: reworded
+fixture: library
+asks: ['Where is my remote login credential stored?']
+expect:
+  found: [kxpyesj]

@@ -1,0 +1,6 @@
+id: reworded-24
+category: reworded
+fixture: library
+asks: ['Is there an idle machine for producing 3D frames?']
+expect:
+  found: [kkzvbmg]

@@ -38,6 +38,24 @@ def _random(alphabet: str, length: int) -> str:
     return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
+SEARCH_MODEL = os.environ.get("KNOWR_SEARCH_MODEL")
+
+
+@pytest.fixture(autouse=True)
+def words_only(monkeypatch):
+    """Runs tests without the search model, unless they ask for it."""
+    monkeypatch.delenv("KNOWR_SEARCH_MODEL", raising=False)
+
+
+@pytest.fixture
+def search_model(words_only, monkeypatch):
+    """Runs the test with the search model from the development image."""
+    if not SEARCH_MODEL:
+        pytest.skip("needs the search model; run it with scripts/dev")
+    monkeypatch.setenv("KNOWR_SEARCH_MODEL", SEARCH_MODEL)
+    return SEARCH_MODEL
+
+
 @pytest.fixture
 def pacific(monkeypatch):
     """Runs the test in US Pacific time, so local and UTC dates differ in the evening."""

@@ -1,0 +1,7 @@
+id: exact-07
+category: exact
+fixture: library
+asks: [ShellCheck]
+expect:
+  found: [kfw67k7]
+  within: 1
