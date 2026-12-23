@@ -61,7 +61,7 @@ def test_a_valid_submission_adds_a_page_commit_and_the_change_waits(setup):
     assert found["Knowr-Channel"] == "mcp (tester)"
     assert found["Knowr-Trust"] == "agent"
     assert found["Knowr-Agent"] == "gemma4:26b"
-    assert found["Knowr-Instructions"] == "interpret/0.7"
+    assert found["Knowr-Instructions"] == "interpret/0.8"
     assert found["Knowr-Ops"] == "replace_claim=1"
     assert found["Knowr-Approvals"] == "waiting (the rules apply only additions to pages/reference/ssh.md (reference))"
     assert "Knowr-Change" not in found

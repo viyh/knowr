@@ -52,7 +52,7 @@ def test_the_correction_example_matches_the_spec(basic):
     assert document["schema"] == "knowr.worksheet/0"
     assert document["worksheet"] == "w00000000"
     assert document["space"] == "basic: Personal knowledge: home systems, projects, and how I work."
-    assert document["instructions"] == "interpret/0.7"
+    assert document["instructions"] == "interpret/0.8"
     assert document["today"] == "2026-12-12"
     assert document["sources"] == [
         {

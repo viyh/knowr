@@ -157,7 +157,7 @@ def test_a_good_answer_is_submitted_with_the_model_as_agent(served, fake, models
     assert (body["model"], body["max_tokens"], body["response_format"]) == ("fake-1", 1000, {"type": "json_object"})
     assert (body["temperature"], body["reasoning_effort"], body["keep_alive"]) == (0, "none", 0)
     system, user = body["messages"]
-    assert system["content"].startswith("You're turning a source into changes") and '"knowr.operations/0"' in system["content"]
+    assert system["content"].startswith("You turn a source into changes") and '"knowr.operations/0"' in system["content"]
     assert user["content"].startswith("The worksheet:\n\n") and "1: The NAS keeps everything" in user["content"]
     shown = served.local("GET", f"/v0/admin/s/me/changes/{change}").body
     assert "Knowr-Agent: fake (fake-1)" in shown["message"]
@@ -206,7 +206,7 @@ def test_an_answer_cut_off_at_the_limit_has_its_lines_split_in_two(served, fake,
 
 def test_a_single_line_cut_off_at_the_limit_is_asked_for_again_more_tersely(monkeypatch):
     sheet = {
-        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.7", "today": "2026-12-14",
+        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.8", "today": "2026-12-14",
         "sources": [{"ref": "s1", "raw": "raw/x.md", "origin": "tell via cli", "note": None, "text": "1: The pool is tank.\n"}],
         "pages": [], "claims": [], "truncated": False,
     }  # fmt: skip
@@ -614,7 +614,7 @@ def test_work_lines_are_a_parts_lines_or_each_sources_changed_lines():
 def test_a_split_worksheet_is_asked_for_a_part_at_a_time(monkeypatch):
     text = "1: # Storage\n2: The pool is tank.\n3: ## Scrubs\n4: It scrubs on Sundays.\n"
     sheet = {
-        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.7", "today": "2026-12-14",
+        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.8", "today": "2026-12-14",
         "sources": [{"ref": "s1", "raw": "raw/x.md", "origin": "tell via cli", "note": None, "text": text}],
         "pages": [], "claims": [], "truncated": False,
         "parts": [[{"source": "s1", "from": 1, "to": 2}], [{"source": "s1", "from": 3, "to": 4}]],

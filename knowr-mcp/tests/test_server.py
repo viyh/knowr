@@ -82,7 +82,7 @@ def test_tools_and_instructions(socket_path):
     assert by_name["ask"].annotations.read_only_hint is True
     assert by_name["tell"].annotations.read_only_hint is False
     process = by_name["process"]
-    assert process.description.startswith("Turn unprocessed sources into claims") and "You're turning a source into changes" in process.description
+    assert process.description.startswith("Turn unprocessed sources into claims") and "You turn a source into changes" in process.description
     assert set(process.input_schema["properties"]) == {"worksheet", "summary", "operations", "skipped", "change", "space"}
     assert "$ref" not in json.dumps(process.input_schema)
     kinds = [item["properties"]["op"]["enum"][0] for item in process.input_schema["properties"]["operations"]["items"]["anyOf"]]

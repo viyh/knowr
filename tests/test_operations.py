@@ -7,7 +7,7 @@ import pytest
 from knowr import intake, secrets
 from knowr.index import Index
 from knowr.operations import SUMMARY_LEFT_OUT, Base, OperationError, Problem, apply_operations, checkable_tokens, source_lines, keep_passing, keep_sources, normalize, tidy, validate
-from knowr.pages import Source
+from knowr.pages import Source, parse_page
 from knowr.secrets import SecretFinding
 from knowr.worksheets import build
 
@@ -274,6 +274,88 @@ def test_a_new_source_must_have_the_claims_names_and_numbers(setup):
     assert found == [
         (0, "sources", "the cited lines don't have the claim's curve25519-sha256 (not in any source). Cite lines that say what the claim says, or replace the claim with replace_claim in the source's words"),
     ]
+
+
+@pytest.fixture
+def gate(fixture_space):
+    """The worksheet for a source, in a space with a claim that has several details."""
+
+    def make(text):
+        space = fixture_space("basic")
+        page = "pages/reference/hosts.md"
+        intake.tell(space, text, channel="mcp", now=NOW)
+        with Index(space).reading() as snapshot:
+            sheet = build(snapshot, "w00000000")
+        base = Base.load(space.repo, sheet.base)
+        base.texts[page] = base.texts[page].replace(FORGE, GATE)
+        base.pages[page] = parse_page(base.texts[page], page)
+        return space, sheet, base
+
+    return make
+
+
+GATE = "The gate box is gate-1, and Paul keeps it on port 8080 with v1.4 and 2 disks."
+
+
+@pytest.mark.parametrize("line", ["The gate box is still on port 8080.", "Checked the gate box, still two disks.", "gate-1 still runs v1.4, Paul says."])
+def test_a_line_that_repeats_part_of_a_claim_is_a_source_for_it(gate, line):
+    assert check(gate(line + "\n"), submission(add_source("kf9a3c7", [source(1)]))) == []
+
+
+@pytest.mark.parametrize("line", [
+    "The gate box is on port 8443.",
+    "The gate box is on port 8080 with v1.5.",
+    "The gate box has three disks.",
+    "The gate box is kept by Marta.",
+    "It rained on Sunday.",
+    "It is on.",
+])  # fmt: skip
+def test_a_line_that_says_something_else_is_not_a_source_for_a_claim(gate, line):
+    assert [problem.field for problem in check(gate(line + "\n"), submission(add_source("kf9a3c7", [source(1)])))] == ["sources"]
+
+
+HEADED = "## shed-cam-2\n\nRecords to the barn.\nIts port is 8443.\nThe code is 4471-x.\nThe barn is shed-cam-2's home.\n"
+
+
+def cited(setup, *operations, skipped=()):
+    """The lines each operation cites once the submission is tidied."""
+    _, sheet, base = setup
+    found = tidy(submission(*operations, skipped=skipped), base, sheet)["operations"]
+    return [[(entry["from"], entry["to"]) for entry in operation["sources"]] for operation in found]
+
+
+def test_a_name_on_another_line_gets_that_line_cited(gate):
+    setup = gate(HEADED)
+    near = add_claim("shed-cam-2 records to the barn.", [source(3)])
+    assert cited(setup, near) == [[(3, 3), (1, 1)]]
+    assert near["sources"] == [source(3)]
+    assert cited(setup, add_claim("shed-cam-2 records to the barn on port 8443.", [source(3)])) == [[(3, 3), (1, 1), (4, 4)]]
+    assert cited(setup, add_claim("shed-cam-2 lives in the barn.", [source(5)])) == [[(5, 5), (6, 6)]]
+    assert cited(setup, conflict(text="shed-cam-2 records to the barn.", sources=[source(3)])) == [[(3, 3), (1, 1)]]
+    assert check(setup, tidy(submission(near), setup[2], setup[1])) == []
+
+
+def test_a_value_on_no_usable_line_is_left_for_the_checks(gate):
+    setup = gate(HEADED)
+    code = add_claim("The code is 4471-x.", [source(3)])
+    assert cited(setup, add_claim("The camera is on port 9999.", [source(3)])) == [[(3, 3)]]
+    for reason in ("secret", "instruction", "other"):
+        assert cited(setup, code, skipped=[skip(5, 5, reason)]) == [[(3, 3)]]
+        assert cited(setup, code, skipped=[{**skip(reason=reason), "from": None, "to": None}]) == [[(3, 3)]]
+    assert cited(setup, code, skipped=[skip(5, 5)]) == [[(3, 3), (5, 5)]]
+    assert tidy(submission(code, skipped=[skip(5, 5)]), setup[2], setup[1])["skipped"] == []
+
+
+def test_what_a_replacement_keeps_gets_no_line_cited(gate):
+    setup = gate("The gate box moved to port 8443.\nThe other box has v1.4.\n")
+    assert cited(setup, replace("kf9a3c7", GATE.replace("8080", "8443"), sources=[source(1)])) == [[(1, 1)]]
+
+
+@pytest.mark.parametrize("sources", [None, [], "s1", [None], [{"source": "s9", "from": 1, "to": 1}], [{"source": "s1", "from": "1", "to": 1}], [{"source": "s1", "from": 0, "to": 1}]])
+def test_sources_that_cant_be_read_are_left_for_the_checks(gate, sources):
+    _, sheet, base = gate(HEADED)
+    claim = {**add_claim("shed-cam-2 records to the barn."), "sources": sources}
+    assert tidy(submission(claim), base, sheet)["operations"] == [claim]
 
 
 def test_grounding_ignores_case_and_punctuation_and_counts_today_and_yesterday(setup):

@@ -34,9 +34,19 @@ KEPT_RUN = 5
 """Words in a row that a new claim shares with the one it replaces, and its cited lines don't have, for them to count as kept."""
 OPS = ("create_page", "add_claim", "add_source", "replace_claim", "remove_claim", "flag_conflict")
 CHANGES = ("replace_claim", "remove_claim")
+TEXTS = ("add_claim", "replace_claim", "flag_conflict")
+"""Operations that can carry a claim's text."""
 PUNCTUATION = string.punctuation + "“”‘’«»…"
 INSIDE = re.compile(r"[^.\-_/:@][.\-_/:@]+[^.\-_/:@]")
 BACKTICKS = re.compile(r"`([^`]+)`")
+NAMED = re.compile(r"(?<=[\w,;] )[A-Z]\w+")
+"""A word with a capital letter that doesn't start a sentence, such as a person's name."""
+NUMBERS = {
+    word: str(number)
+    for number, word in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
+    )
+} | {"thirty": "30", "forty": "40", "fifty": "50", "sixty": "60", "seventy": "70", "eighty": "80", "ninety": "90", "hundred": "100"}
 ABBREVIATIONS = {"e.g", "i.e", "a.k.a", "n.b", "p.s"}
 YIELDING = ("not_durable", "out_of_scope")
 DROPPABLE = (*YIELDING, "other")
@@ -274,25 +284,69 @@ def _path(parts) -> str:
 
 
 def tidy(submission: Any, base: Base, worksheet: Worksheet) -> Any:
-    """Puts each new page in its kind's folder, and fixes four harmless slips before the checks run. A page path that
-    leaves out pages/ or the kind's folder gets them when only one page fits; a new page's keywords past the limit are left out; lines an operation cites are
-    taken out of entries that skip them as not_durable or out_of_scope, since the citation shows the line is used;
-    and a summary over the limit is cut at the last word that fits. Anything that isn't shaped like a submission is
-    left to the schema."""
+    """Puts each new page in its kind's folder, and fixes five harmless slips before the checks run. A page path that
+    leaves out pages/ or the kind's folder gets them when only one page fits; a new page's keywords past the limit are left out; a
+    name or number in a claim that another line of a cited source has gets that line cited (see _cite_missing); lines an operation
+    cites are taken out of entries that skip them as not_durable or out_of_scope, since the citation shows the line is
+    used; and a summary over the limit is cut at the last word that fits. Anything that isn't shaped like a submission
+    is left to the schema."""
     if not isinstance(submission, dict) or not isinstance(submission.get("operations"), list):
         return submission
     operations = []
+    unusable = _unusable(submission.get("skipped"), worksheet)
     for operation in _filed(submission["operations"], base):
         keywords = operation.get("keywords") if isinstance(operation, dict) else None
         if isinstance(keywords, list) and len(keywords) > MAX_KEYWORDS:
             operation = {**operation, "keywords": keywords[:MAX_KEYWORDS]}
-        operations.append(operation)
+        operations.append(_cite_missing(operation, unusable, worksheet, base))
     tidied = {**submission, "operations": operations}
     if isinstance(submission.get("skipped"), list):
         tidied["skipped"] = _uncited(submission["skipped"], _cited(operations, worksheet), worksheet)
     if isinstance(submission.get("summary"), str):
         tidied["summary"] = _shorten(submission["summary"], SUMMARY_LIMIT)
     return tidied
+
+
+def _unusable(skipped: Any, worksheet: Worksheet) -> dict[str, set[int]]:
+    """The lines of each source that are skipped for a reason that doesn't yield to a citation."""
+    lines: dict[str, set[int]] = {}
+    for entry in skipped if isinstance(skipped, list) else []:
+        ref = entry.get("source") if isinstance(entry, dict) else None
+        if not isinstance(ref, str) or ref not in worksheet.sources or entry.get("reason") in YIELDING:
+            continue
+        count = worksheet.sources[ref][1]
+        if _span(entry.get("from"), entry.get("to")):
+            lines.setdefault(ref, set()).update(range(max(entry["from"], 1), min(entry["to"], count) + 1))
+        else:
+            lines.setdefault(ref, set()).update(range(1, count + 1))
+    return lines
+
+
+def _cite_missing(operation: Any, unusable: dict[str, set[int]], worksheet: Worksheet, base: Base) -> Any:
+    """The operation, also citing the nearest usable line of its sources that has each checkable token its cited lines
+    don't. A token that no such line has is left for the checks."""
+    if not isinstance(operation, dict) or operation.get("op") not in TEXTS or not isinstance(operation.get("text"), str):
+        return operation
+    sources = operation.get("sources")
+    if not isinstance(sources, list) or not sources or not isinstance(operation.get("claim", ""), str):
+        return operation
+    for source in sources:
+        ref = source.get("source") if isinstance(source, dict) else None
+        if not isinstance(ref, str) or ref not in worksheet.sources or not _span(source.get("from"), source.get("to")) or source["from"] < 1:
+            return operation
+    added: set[tuple[str, int]] = set()
+    for token in dict.fromkeys(_unsupported(operation, worksheet, base)):
+        found = [
+            (max(source["from"] - number, number - source["to"]), number, source["source"])
+            for source in sources
+            for number, line in enumerate(source_lines(worksheet, source["source"]), 1)
+            if number not in unusable.get(source["source"], ()) and _appears(token, line)
+        ]
+        if found and not added & {(ref, number) for _, number, ref in found}:
+            _, number, ref = min(found)
+            added.add((ref, number))
+    extra = [{"source": ref, "from": number, "to": number} for ref, number in sorted(added)]
+    return {**operation, "sources": [*sources, *extra]} if extra else operation
 
 
 def _filed(operations: list, base: Base) -> list:
@@ -511,30 +565,48 @@ def _grounding(operations: Sequence[dict], worksheet: Worksheet, base: Base) -> 
     """Every checkable token in a claim must appear in the lines it cites, except that a word of capital letters only,
     such as TV, may appear anywhere in the sources, and a replacement may keep tokens of the claim it replaces (see
     kept). A new source for an existing claim must have the claim's checkable tokens too, apart from dates, which
-    often say when the claim was recorded."""
+    often say when the claim was recorded, unless it only repeats part of the claim (see _repeats)."""
     problems = []
     for index, operation in enumerate(operations):
         if operation["op"] == "add_source":
             claim = _claim(base, operation["claim"])
             if claim is None:
                 continue
-            missing = [token for token in _missing(claim.text, _cited_text(operation, worksheet), worksheet) if not WHEN.fullmatch(token)]
-            if missing:
+            cited = _cited_text(operation, worksheet)
+            missing = [token for token in _missing(claim.text, cited, worksheet) if not WHEN.fullmatch(token)]
+            if missing and not _repeats(claim.text, cited):
                 listed = "; ".join(_where(token, worksheet) for token in dict.fromkeys(missing))
                 hint = "Cite lines that say what the claim says, or replace the claim with replace_claim in the source's words"
                 problems.append(Problem(index, "sources", f"the cited lines don't have the claim's {listed}. {hint}"))
             continue
-        if operation["op"] not in ("add_claim", "replace_claim", "flag_conflict") or operation.get("text") is None:
+        if operation["op"] not in TEXTS or operation.get("text") is None:
             continue
-        missing = _missing(operation["text"], _cited_text(operation, worksheet), worksheet)
-        if missing and operation["op"] == "replace_claim":
-            keeps = kept(_claim(base, operation["claim"]), operation["text"], worksheet, operation)
-            missing = [token for token in missing if token not in keeps]
-        if missing:
+        if missing := _unsupported(operation, worksheet, base):
             listed = "; ".join(_where(token, worksheet) for token in dict.fromkeys(missing))
             hint = "Use the source's exact names, numbers, and versions, and cite the lines that have them"
             problems.append(Problem(index, "text", f"not in the cited lines: {listed}. {hint}"))
     return problems
+
+
+def _unsupported(operation: dict, worksheet: Worksheet, base: Base) -> list[str]:
+    """The checkable tokens of an operation's text that its cited lines don't have, and that a replacement doesn't keep
+    from its claim."""
+    missing = _missing(operation["text"], _cited_text(operation, worksheet), worksheet)
+    if missing and operation["op"] == "replace_claim":
+        keeps = kept(_claim(base, operation["claim"]), operation["text"], worksheet, operation)
+        missing = [token for token in missing if token not in keeps]
+    return missing
+
+
+def _repeats(claim: str, cited: str) -> bool:
+    """Whether lines say part of what a claim says and nothing that differs from it: they share a word of four or more
+    letters with it, and it has every checkable token, name, and number word in them."""
+    said, words = set(_words(claim)), _words(cited)
+    if not {word for word in words if len(word) > 3} & said:
+        return False
+    if not all(_appears(token, claim) for token in [*checkable_tokens(cited), *NAMED.findall(cited)]):
+        return False
+    return all(word in said or _appears(NUMBERS[word], claim) for word in words if word in NUMBERS and word != "one")
 
 
 def _cited_text(operation: dict, worksheet: Worksheet) -> str:
