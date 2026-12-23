@@ -403,11 +403,11 @@ function keywordRow(page) {
   return row;
 }
 
-function claimRow(item, words) {
-  const text = words ? marked(item.text, words) : inline(item.text);
+/** A claim that opens when it's clicked. In search results, it has its text marked and its time. */
+function claimRow(item, text = inline(item.text)) {
   return h("button", { class: item.disputes?.length ? "claim disputed" : "claim", onclick: (event) => openClaim(item.id, event.currentTarget) },
     h("span", { class: "words" }, text),
-    h("span", { class: "side-facts" }, item.disputes?.length > 0 && h("span", { class: "chip dispute" }, "disputed"), item.by_meaning && h("span", { class: "chip plain", title: "Says the same thing in other words" }, "by meaning"), item.strength && strength(item), h("span", null, item.valid_from ? `from ${date(item.valid_from)}` : item.recorded && date(item.recorded))));
+    h("span", { class: "side-facts" }, item.disputes?.length > 0 && h("span", { class: "chip dispute" }, "disputed"), item.by_meaning && h("span", { class: "chip plain", title: "Says the same thing in other words" }, "by meaning"), item.strength && strength(item), item.valid_from && h("span", null, `from ${date(item.valid_from)}`), item.when ? h("span", null, full(item.when)) : !item.valid_from && item.recorded && h("span", null, date(item.recorded))));
 }
 
 export async function sourceView(path, from, to) {
@@ -424,13 +424,48 @@ export async function sourceView(path, from, to) {
 
 // Search
 
-export async function searchView(query = "") {
+const SHOW = { claims: "Claims", unprocessed: "Unprocessed" };
+const SINCE = { "1d": "1 day", "7d": "1 week", "30d": "1 month", "91d": "3 months", "365d": "1 year" };
+let touched = null;
+
+/** What the search is narrowed to, kept in the page's address. A search in quotes is exact too. */
+function searchFilters(typed, filters, { query, exact, related }) {
+  const open = (name, next, text = typed) => {
+    touched = name;
+    go("search", text, ...(next.size ? [next.toString()] : []));
+  };
+  const set = (name, value, text) => {
+    const next = new URLSearchParams(filters);
+    next.delete(name);
+    if (value) next.set(name, value);
+    open(name, next, text);
+  };
+  const choose = (name, label, any, names) => h("select", { "aria-label": label, "data-filter": name, class: filters.has(name) ? "on" : null, onchange: (event) => set(name, event.target.value) },
+    h("option", { value: "" }, any), Object.entries(names).map(([value, text]) => h("option", { value, selected: filters.get(name) === value }, text)));
+  const toggle = (name, text, title, on, off, value) => h("button", { class: "filter-chip", "data-filter": name, title, "aria-pressed": String(on), disabled: off, onclick: value }, text);
+  return h("div", { class: "filter-chips search-filters", role: "group", "aria-label": "Filters" },
+    choose("show", "What to show", "All", SHOW), choose("kind", "Page type", "Any type", KINDS), choose("since", "Time", "Any time", SINCE),
+    toggle("exact", "Exact", "Only text with exactly what you typed, in any case. Quotes do the same.", exact, false, () => set("exact", exact ? null : "1", exact ? query : typed)),
+    related && toggle("related", "Related", "Also claims that say the same thing in other words", !exact && !filters.has("related"), exact, () => set("related", filters.has("related") ? null : "0")),
+    filters.size > 0 && h("button", { class: "link", "data-filter": "clear", onclick: () => open("show", new URLSearchParams()) }, "Clear"));
+}
+
+export async function searchView(query = "", narrowed = "") {
   if (!query.trim()) return h("div", { class: "column" }, empty("Search", "Type a few words above."));
-  const { results, found, words } = await api.search(state.space, query);
+  const filters = new URLSearchParams(narrowed);
+  const answer = await api.search(state.space, query, Object.fromEntries(filters));
+  const { results, found, words, exact } = answer;
+  const mark = (text) => marked(text, words, exact && answer.query);
+  if (touched) {
+    const name = touched;
+    touched = null;
+    setTimeout(() => document.querySelector(`[data-filter="${name}"]`)?.focus());
+  }
   const groups = Map.groupBy(results, (item) => item.page ?? item.source);
-  return h("div", { class: "column" }, heading(`"${query}"`, found ? (found > results.length ? `The best ${results.length} of ${count(found, "match", "matches")}` : count(found, "match", "matches")) : null),
-    results.length === 0 && empty("No matches", "Try other words for the same thing."),
+  return h("div", { class: "column" }, heading(`"${answer.query}"`, found ? (found > results.length ? `The best ${results.length} of ${count(found, "match", "matches")}` : count(found, "match", "matches")) : null),
+    searchFilters(query, filters, answer),
+    results.length === 0 && empty("No matches", filters.size || exact ? "Try fewer filters, or other words." : "Try other words for the same thing."),
     [...groups].map(([path, items]) => h("section", { class: "part" },
       h("h2", null, h("a", { href: items[0].page ? link("page", path) : link("source", path, items[0].line) }, items[0].title ?? path.split("/").at(-1)), !items[0].page && [h("span", { class: "tag" }, "Not processed yet"), info("process")]),
-      items.map((item) => (item.type === "claim" ? claimRow(item, words) : h("p", { class: "found" }, marked(item.text.length > 400 ? item.text.slice(0, 400) + "..." : item.text, words)))))));
+      items.map((item) => (item.type === "claim" ? claimRow(item, mark(item.text)) : h("div", { class: "found dated" }, h("span", { class: "words" }, mark(item.text.length > 400 ? item.text.slice(0, 400) + "..." : item.text)), item.when && h("span", { class: "side-facts" }, full(item.when))))))));
 }

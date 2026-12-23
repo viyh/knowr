@@ -103,7 +103,7 @@ function drawFrame() {
     timer = setTimeout(() => {
       const text = search.value.trim();
       if (!text) return;
-      const target = link("search", text);
+      const target = link("search", text, ...(state.view === "search" ? state.args.slice(1) : []));
       if (state.view === "search") {
         history.replaceState(null, "", target);
         draw();

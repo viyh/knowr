@@ -149,12 +149,13 @@ export function prose(text) {
   return h("div", { class: "prose" }, blocks);
 }
 
-/** Text with each of the words marked. They're in lowercase and without accents. */
-export function marked(text, words) {
+/** Text with each of the words marked, or a phrase if there is one. The words are in lowercase and without accents. */
+export function marked(text, words, phrase) {
+  const pattern = phrase ? new RegExp(phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"), "giu") : /[\p{L}\p{N}\p{M}]+/gu;
   const nodes = [];
   let last = 0;
-  for (const match of text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)) {
-    if (!words.includes(match[0].normalize("NFD").replace(/\p{M}/gu, "").toLowerCase())) continue;
+  for (const match of text.matchAll(pattern)) {
+    if (!phrase && !words.includes(match[0].normalize("NFD").replace(/\p{M}/gu, "").toLowerCase())) continue;
     nodes.push(text.slice(last, match.index), h("mark", null, match[0]));
     last = match.index + match[0].length;
   }

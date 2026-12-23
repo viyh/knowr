@@ -169,6 +169,10 @@ def test_browsing_and_deciding(ui, session):
     first, second = ask("GET", "changes")[1]["changes"]
     assert ask("GET", "browse")[1]["unprocessed"] == 2
     assert ask("GET", "browse/search?q=guest+network")[1]["results"][0]["text"] == "The guest network is called Larkspur."
+    assert ask("GET", "browse/search?q=network+is&exact=1&since=1d&show=unprocessed&related=0")[1]["found"] == 1
+    assert ask("GET", "browse/search?q=guest&show=claims")[1]["found"] == 0
+    for wrong in ("show=all", "kind=other", "since=1m", "exact=yes", "related=1"):
+        assert ask("GET", f"browse/search?q=guest&{wrong}")[0] == 400
     shown = ask("GET", f"changes/{first['change']}")[1]
     assert ask("POST", f"changes/{first['change']}/approve", {"by": "owner", "head": "0" * 40})[0] == 409
     assert ask("POST", f"changes/{first['change']}/approve", {"by": "owner", "head": shown["head"]})[1]["status"] == "applied"

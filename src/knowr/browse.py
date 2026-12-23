@@ -1,15 +1,17 @@
 """What the web UI shows, as data: a space's pages, claims with their history, sources, disputes, and search results."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 from knowr import approvals
-from knowr.ask import HIDDEN, AskError, answer
+from knowr.ask import HIDDEN, AskError, Narrow, answer
 from knowr.index import Index, Snapshot, local_time
 from knowr.instance import Space
 from knowr.pages import parse_page
 
 SEARCH_BUDGET = 6000
 MAX_HISTORY = 50
+QUOTES = "\"\u201c\u201d"
 WAITING = f"status IN ('unprocessed', 'waiting') AND path NOT IN ({HIDDEN})"
 CURRENT = "status = 'current' AND recorded_to IS NULL"
 
@@ -179,23 +181,30 @@ def raw_source(index: Index, path: str) -> dict:
     }
 
 
-def search(index: Index, query: str) -> dict:
-    """What ask finds for a query, best first, and the words in it that match the query's."""
+def search(index: Index, query: str, narrow: Narrow | None = None) -> dict:
+    """What ask finds for a query, best first, and the words in it that match the query's. A query in quotes is
+    searched for as written."""
+    narrow = narrow or Narrow()
+    if len(query) > 2 and query[0] in QUOTES and query[-1] in QUOTES:
+        query, narrow = query[1:-1].strip(), replace(narrow, exact=True)
     try:
-        found = answer(index, query, budget=SEARCH_BUDGET)
+        found = answer(index, query, budget=SEARCH_BUDGET, narrow=narrow)
     except AskError as error:
         raise BrowseError(str(error)) from None
     with index.reading() as snapshot:
         claims = _claims(snapshot, [item.claim_id for item in found.shown if item.claim_id])
         titles = dict(snapshot.con.execute("SELECT path, title FROM page").fetchall())
+        changed = dict(snapshot.con.execute("SELECT path, changed FROM page").fetchall())
+        received = dict(snapshot.con.execute("SELECT path, received_at FROM raw_source").fetchall())
         words = _matching(snapshot, query, [item.text for item in found.shown])
     results = []
     for item in found.shown:
         entry = {"type": item.kind, "page": item.page, "title": titles.get(item.page), "source": item.raw_path, "line": item.line, "text": item.text, "by_meaning": item.by_meaning}
         if item.claim_id:
             entry.update(claims.get(item.claim_id, {}), id=item.claim_id, text=item.text)
+        entry["when"] = entry.get("recorded") or received.get(item.raw_path) or _iso(changed.get(item.page))
         results.append(entry)
-    return {"query": query, "found": found.found, "words": words, "results": results}
+    return {"query": query, "exact": narrow.exact, "related": index.model() is not None, "found": found.found, "words": words, "results": results}
 
 
 def _matching(snapshot: Snapshot, query: str, texts: list[str]) -> list[str]:

@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -40,10 +41,11 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from knowr import __version__, browse, choice, connect, process, files, intake, keywords, lint, members, review, searching, settings, settle
-from knowr.ask import Answer, AskError, answer, summary
+from knowr.ask import Answer, AskError, Narrow, answer, summary
 from knowr.health import Health, HealthError, load_paused
 from knowr.index import Index, IndexBuildError
 from knowr.instance import DEFAULT_SPACE, Instance, Space, SpaceError, configured_timezone, current_timezone, use_timezone
+from knowr.pages import KINDS
 from knowr.tokens import BOOTSTRAP, TOKEN, Token, TokenError, TokenStore
 from knowr.worksheets import INSTRUCTIONS as INTERPRET, WorksheetError, Worksheets
 
@@ -634,13 +636,16 @@ async def decide_change(request: Request) -> JSONResponse:
 async def recent_changes(request: Request) -> JSONResponse:
     service, caller = _context(request)
     space = service.space(request.path_params["space"], caller)
-    since = request.query_params.get("since") or "7d"
-    match = SINCE.fullmatch(since)
+    start = _since(request.query_params.get("since") or "7d")
+    return JSONResponse({"space": space.name, "since": start.isoformat(), "changes": await run_in_threadpool(review.recent, space.repo, start)})
+
+
+def _since(text: str) -> datetime:
+    """The time that long ago."""
+    match = SINCE.fullmatch(text)
     if match is None:
         raise ApiError(400, "since is a number of hours, days, or weeks, such as 12h, 7d, or 2w")
-    hours = int(match[1]) * {"h": 1, "d": 24, "w": 168}[match[2]]
-    start = datetime.now().astimezone() - timedelta(hours=hours)
-    return JSONResponse({"space": space.name, "since": start.isoformat(), "changes": await run_in_threadpool(review.recent, space.repo, start)})
+    return datetime.now().astimezone() - timedelta(hours=int(match[1]) * {"h": 1, "d": 24, "w": 168}[match[2]])
 
 
 async def recheck_changes(request: Request) -> JSONResponse:
@@ -695,7 +700,16 @@ async def browse_search(request: Request) -> JSONResponse:
     query = " ".join((request.query_params.get("q") or "").split())
     if not query:
         raise ApiError(400, "q is required")
-    return JSONResponse(await run_in_threadpool(browse.search, service.index(space), query))
+    return JSONResponse(await run_in_threadpool(browse.search, service.index(space), query, _narrowed(request.query_params)))
+
+
+def _narrowed(asked: Mapping[str, str]) -> Narrow:
+    """What a search in the web UI is narrowed to."""
+    for name, known in (("show", ("claims", "unprocessed")), ("kind", KINDS), ("exact", ("1",)), ("related", ("0",))):
+        if asked.get(name) and asked[name] not in known:
+            raise ApiError(400, f"{name} must be one of: {', '.join(known)}")
+    since = _since(asked["since"]) if asked.get("since") else None
+    return Narrow(asked.get("show") or None, asked.get("kind") or None, since, exact=bool(asked.get("exact")), related=not asked.get("related"))
 
 
 async def browse_disputes(request: Request) -> JSONResponse:

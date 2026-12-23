@@ -5,6 +5,7 @@ from datetime import datetime
 import pytest
 
 from knowr import browse, process, intake
+from knowr.ask import Narrow
 from knowr.browse import BrowseError
 from knowr.index import Index
 from knowr.worksheets import Worksheets
@@ -140,6 +141,66 @@ def test_search_says_which_claims_were_found_by_meaning(fixture_space, search_mo
     for query, by_meaning in (("what keeps data safe if my notebook gets stolen", True), ("encryption on laptops", False)):
         [found] = [item for item in browse.search(index, query)["results"] if item.get("id") == "k111111"]
         assert found["by_meaning"] is by_meaning
+    index.close()
+
+
+def texts(index, query, **narrow):
+    return [item["text"] for item in browse.search(index, query, Narrow(**narrow))["results"]]
+
+
+@pytest.fixture
+def mixed(fixture_space):
+    space = fixture_space("basic")
+    commit(space, {"pages/reference/notes.md": page(("Shed", "k111111", "The shed lamp uses a B22 bulb.", None), ("Hall", "k222222", "The hall lamp is new.", None), title="Lights")}, day="2026-12-01")
+    commit(space, {"pages/policy/lights.md": page(("Rules", "k333333", "Every lamp is off by ten.", None), title="Evenings")}, day="2026-12-10")
+    intake.tell(space, "The porch lamp is broken.\n", channel="cli", now=NOW)
+    index = Index(space)
+    yield space, index
+    index.close()
+
+
+def test_a_search_can_keep_only_some_of_what_it_finds(mixed):
+    _, index = mixed
+    shed, hall, rule, porch = "The shed lamp uses a B22 bulb.", "The hall lamp is new.", "Every lamp is off by ten.", "The porch lamp is broken."
+    assert set(texts(index, "lamp")) == {shed, hall, rule, porch}
+    assert set(texts(index, "lamp", show="claims")) == {shed, hall, rule}
+    assert texts(index, "lamp", show="unprocessed") == [porch]
+    assert texts(index, "lamp", kind="policy") == [rule]
+    assert set(texts(index, "lamp", since=datetime.fromisoformat("2026-12-05T00:00:00+00:00"))) == {rule, porch}
+    assert texts(index, "lamp", since=NOW) == [porch] and texts(index, "lamp", since=NOW, show="claims") == []
+
+
+def test_an_exact_search_finds_only_the_text_as_written(mixed):
+    _, index = mixed
+    assert texts(index, "lamp is", exact=True) == texts(index, '"LAMP IS"') and set(texts(index, "lamp is", exact=True)) == {"The hall lamp is new.", "Every lamp is off by ten.", "The porch lamp is broken."}
+    assert texts(index, "is lamp", exact=True) == [] and texts(index, "amp uses a b22", exact=True) == ["The shed lamp uses a B22 bulb."]
+    assert texts(index, "is off", exact=True, show="claims", kind="policy") == ["Every lamp is off by ten."]
+    shown = browse.search(index, '"lamp is"')
+    assert (shown["query"], shown["exact"], shown["found"]) == ("lamp is", True, 3) and not browse.search(index, "lamp is")["exact"]
+
+
+def test_each_result_says_when(mixed):
+    _, index = mixed
+    when = {item["text"]: datetime.fromisoformat(item["when"]) for item in browse.search(index, "lamp")["results"]}
+    assert when["The hall lamp is new."] == datetime.fromisoformat("2026-12-01T12:00:00+00:00") and when["The porch lamp is broken."] == NOW
+
+
+def test_unprocessed_sources_can_be_asked_for_when_searches_leave_them_out(mixed):
+    space, index = mixed
+    config = (space.root / ".knowr" / "config.yaml").read_text()
+    commit(space, {".knowr/config.yaml": config + "\nask: {include_unprocessed: false}\n" if "include_unprocessed" not in config else config.replace("include_unprocessed: true", "include_unprocessed: false")})
+    assert "The porch lamp is broken." not in texts(index, "lamp")
+    assert texts(index, "lamp", show="unprocessed") == ["The porch lamp is broken."]
+
+
+def test_leaving_out_related_claims_matches_words_only(fixture_space, search_model):
+    space = fixture_space("basic")
+    commit(space, {"pages/reference/notes.md": page(("Disks", "k111111", "Laptops use full-disk encryption.", None), title="Office"), "pages/policy/disks.md": page(("Old", "k222222", "Wipe disks before a laptop is sold.", None), title="Hardware")})
+    index = Index(space)
+    query = "what keeps data safe if my notebook gets stolen"
+    assert "Laptops use full-disk encryption." in texts(index, query) and browse.search(index, query)["related"]
+    assert "Laptops use full-disk encryption." not in texts(index, query, related=False)
+    assert "Laptops use full-disk encryption." not in texts(index, query, kind="policy")
     index.close()
 
 

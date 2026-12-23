@@ -1,6 +1,7 @@
 """ask: passages, the topic map, and whole pages from the index, within a token budget."""
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import PurePosixPath
@@ -65,6 +66,22 @@ class Answer:
     shown: tuple["Item", ...] = ()
 
 
+@dataclass(frozen=True)
+class Narrow:
+    """What a search keeps of what it finds: everything, unless something is set."""
+
+    show: str | None = None
+    """claims, or unprocessed for sources that aren't claims yet."""
+    kind: str | None = None
+    """What the page is for, such as policy."""
+    since: datetime | None = None
+    """When a claim was recorded, a page's text changed, or a source arrived, at the earliest."""
+    exact: bool = False
+    """Only text that has the query in it as written."""
+    related: bool = True
+    """Whether to also search by meaning."""
+
+
 def answer(
     index: Index,
     query: str | None = None,
@@ -75,11 +92,12 @@ def answer(
     min_terms: int = 1,
     as_of: str | None = None,
     folder: str | None = None,
+    narrow: Narrow | None = None,
 ) -> Answer:
     """ask, with a count of what it found. With min_terms, a query matches only items that have that many of its words,
     in their text, their headings, or their page's title or keywords, or claims close to it in meaning. With as_of, a
     date, it answers from the claims as they stood then. With folder, the one an agent's session is in, what belongs to
-    that project ranks higher."""
+    that project ranks higher. With narrow, a query keeps only some of what it finds."""
     query = " ".join((query or "").split())
     if page is not None and (query or map):
         raise AskError("ask takes a page or a query, not both")
@@ -104,7 +122,9 @@ def answer(
         raise AskError(f"min_terms must be a whole number from 1 to {MAX_MIN_TERMS}")
     found = None
     shown: tuple[Item, ...] = ()
-    model, vector = _vector(index, query) if query and not map and day is None else (None, None)
+    narrow = narrow or Narrow()
+    by_meaning = query and not map and day is None and narrow.related and not narrow.exact
+    model, vector = _vector(index, query) if by_meaning else (None, None)
     with index.reading() as snapshot:
         budget = budget or snapshot.config["ask"]["default_budget"]
         map_on = snapshot.config["map"]["enabled"]
@@ -123,13 +143,16 @@ def answer(
         elif map:
             header, body = f'ask --map "{query}"', _map(snapshot, query, budget) if map_on else MAP_OFF
         else:
-            match = _match(snapshot, query)
+            sources = snapshot.config["ask"]["include_unprocessed"] or narrow.show == "unprocessed"
+            match = _exact(snapshot, query, sources) if narrow.exact else _match(snapshot, query, sources)
+            keeps = _keeps(snapshot, narrow)
+            match.items = [item for item in match.items if keeps(item)]
             asked = project if project and project.asked(query) else None
             if asked:
                 _favor(match, asked)
             _keep_enough_terms(snapshot, match, min_terms)
             if model and vector and snapshot.vectors == model.name:
-                near = _near(snapshot, vector, model.cutoff(min_terms > 1), asked)
+                near = _near(snapshot, vector, model.cutoff(min_terms > 1), asked, keeps)
                 match.items = _merged(match.items, near)
             body, shown = _passages(snapshot, match, budget)
             header, found = f'ask "{query}"', len(match.items)
@@ -251,7 +274,7 @@ class Match:
     terms: list[tuple[str, str]]
 
 
-def _match(snapshot: Snapshot, query: str) -> Match:
+def _match(snapshot: Snapshot, query: str, with_sources: bool = False) -> Match:
     con = snapshot.con
     terms = list(dict.fromkeys(con.execute("SELECT raw_term, term FROM fts_main_doc.analyze_text(?)", [query]).fetchall()))
     hits = con.execute(
@@ -304,7 +327,7 @@ def _match(snapshot: Snapshot, query: str) -> Match:
         page_rank[key[0]] = max(page_rank.get(key[0], 0.0), score)
     section_scores = {key: max(best.get(key, 0.0), round(context.get(key, 0.0), 6)) for key in section_words}
     sources = []
-    if snapshot.config["ask"]["include_unprocessed"]:
+    if with_sources:
         sources = [Item("source", None, None, None, raw_path, line, text, round(score, 6))
                   for _, kind, _, _, raw_path, line, text, score in hits if kind == "source"]  # fmt: skip
     items.sort(key=lambda item: (-item.score, item.page or "", item.section or 0, item.line))
@@ -359,6 +382,48 @@ def _words(con, texts: list[str], stems: set[str]) -> list[set[str]]:
     return [found.get(i, set()) for i in range(1, len(texts) + 1)]
 
 
+def _exact(snapshot: Snapshot, query: str, with_sources: bool) -> Match:
+    """What has the query's text in it as written, ignoring case and line breaks."""
+    con = snapshot.con
+    rows = con.execute(
+        f"""
+        SELECT kind, page, section, claim_id, raw_path, line_from, text, coalesce(fts_main_doc.match_bm25(id, ?), 0) AS score FROM doc
+        WHERE kind IN ('claim', 'prose', 'source') AND contains(lower(regexp_replace(text, '\\s+', ' ', 'g')), lower(?))
+            AND (kind <> 'source' OR raw_path NOT IN ({HIDDEN}))
+        ORDER BY score DESC, page, section, raw_path, line_from
+        """,
+        [query, query],
+    ).fetchall()
+    found = [Item(*row) for row in rows if row[0] != "source" or with_sources]
+    terms = list(dict.fromkeys(con.execute("SELECT raw_term, term FROM fts_main_doc.analyze_text(?)", [query]).fetchall()))
+    return Match(_ranked([item for item in found if item.kind != "source"], [item for item in found if item.kind == "source"]), {}, {}, {}, {}, terms)
+
+
+def _keeps(snapshot: Snapshot, narrow: Narrow) -> Callable[[Item], bool]:
+    """Whether an item is among what the search is narrowed to."""
+
+    def those(query: str, value: str | datetime) -> set[str]:
+        return {name for (name,) in snapshot.con.execute(query, [value]).fetchall()}
+
+    kinds = {"claims": ("claim",), "unprocessed": ("source",)}.get(narrow.show or "", ("claim", "prose", "source"))
+    pages = those("SELECT path FROM page WHERE kind = ?", narrow.kind) if narrow.kind else None
+    recent: dict[str, set[str]] = {}
+    if narrow.since:
+        since = stored_time(narrow.since)
+        recent = {
+            "claim": those("SELECT claim_id FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL AND recorded_from >= ?", since),
+            "prose": those("SELECT path FROM page WHERE changed >= ?", since),
+            "source": those("SELECT path FROM raw_source WHERE CAST(received_at AS TIMESTAMPTZ) >= CAST(? AS TIMESTAMPTZ)", narrow.since.isoformat()),
+        }
+
+    def keeps(item: Item) -> bool:
+        if item.kind not in kinds or (pages is not None and item.page not in pages):
+            return False
+        return not recent or {"claim": item.claim_id, "prose": item.page, "source": item.raw_path}[item.kind] in recent[item.kind]
+
+    return keeps
+
+
 def _keep_enough_terms(snapshot: Snapshot, match: Match, min_terms: int) -> None:
     """Drops items with fewer of the query's words than min_terms, or than the query has if that's fewer, and marks
     those with every word. A page's title and frontmatter keywords count for everything on it, and a heading for
@@ -405,18 +470,20 @@ def _vector(index: Index, query: str) -> tuple[Model | None, list[float] | None]
         return None, None
 
 
-def _near(snapshot: Snapshot, vector: list[float], cutoff: float, project: projects.Project | None) -> list[Item]:
+def _near(snapshot: Snapshot, vector: list[float], cutoff: float, project: projects.Project | None, keeps: Callable[[Item], bool]) -> list[Item]:
     """The claims closest to the query in meaning, closest first, with those that belong to the project raised. The
     cutoff applies to how close they are, not to what the project adds."""
     rows = snapshot.con.execute(
-        f"""
-        SELECT d.page, d.section, d.claim_id, d.line_from, d.text, list_inner_product(v.v, ?::FLOAT[]) AS score
-        FROM doc d JOIN vector v ON v.passage = d.passage AND len(v.v) = ? ORDER BY score DESC, d.page, d.line_from LIMIT {MEANING_TOP}
+        """
+        SELECT * FROM (
+            SELECT d.page, d.section, d.claim_id, d.line_from, d.text, list_inner_product(v.v, ?::FLOAT[]) AS score
+            FROM doc d JOIN vector v ON v.passage = d.passage AND len(v.v) = ?
+        ) WHERE score >= ? ORDER BY score DESC, page, line_from
         """,
-        [vector, len(vector)],
+        [vector, len(vector), cutoff],
     ).fetchall()
     items = [Item("claim", page, section, claim_id, None, line, text, score, by_meaning=True) for page, section, claim_id, line, text, score in rows]
-    items = [item for item in items if item.score >= cutoff]
+    items = [item for item in items if keeps(item)][:MEANING_TOP]
     for item in items:
         if project and project.holds(item.page, item.claim_id, None):
             item.score *= PROJECT_WEIGHT
@@ -569,7 +636,7 @@ class _PassageView:
 
 
 def _map(snapshot: Snapshot, query: str, budget: int) -> str:
-    match = _match(snapshot, query)
+    match = _match(snapshot, query, snapshot.config["ask"]["include_unprocessed"])
     words = {term: word for word, term in reversed(match.terms)}
     order = [word for word, _ in match.terms]
     ranked = sorted(match.pages, key=lambda page: (-match.pages[page], page))
