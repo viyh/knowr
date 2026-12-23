@@ -594,8 +594,8 @@ button.copy { flex: none; width: 34px; min-height: 34px; padding: 0; justify-con
 .log .wait { background: var(--change-wash); color: var(--change); }
 .log .bad { background: var(--remove-wash); color: var(--remove); }
 .box .link { margin-top: 8px; font-size: 13.5px; }
-.container { display: grid; grid-template-columns: 150px repeat(2, minmax(0, 1fr)); gap: 8px 24px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
-.container:first-child { border-top: 0; }
+.used { display: grid; grid-template-columns: 150px repeat(2, minmax(0, 1fr)); gap: 8px 24px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
+.used:first-child { border-top: 0; }
 .plot-text { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .plot-text .faint { margin-left: auto; font-size: 12.5px; }
 .plot svg { display: block; width: 100%; height: 46px; }
@@ -691,7 +691,7 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
   .guide dl > div { grid-template-columns: minmax(0, 1fr); }
   .guide .keys > div { grid-template-columns: 60px minmax(0, 1fr); }
   .side-facts { flex-wrap: wrap; }
-  .container { grid-template-columns: minmax(0, 1fr); }
+  .used { grid-template-columns: minmax(0, 1fr); }
   .metrics dl { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 8px; }
   .metrics dt { gap: 2px; font-size: 12.5px; }
   .metrics dt .info { width: 15px; }

@@ -707,3 +707,39 @@ def test_a_body_with_a_worksheet_is_a_submission_even_without_operations(served)
     answer = served.local("POST", "/v0/s/me/process", {"worksheet": sheet["worksheet"], "summary": "x", "skipped": []})
     assert answer.status == 200 and answer.body["status"] == "invalid"
     assert any("operations" in problem["message"] or problem["field"] == "operations" for problem in answer.body["problems"])
+
+
+@pytest.mark.parametrize("answer,found", [
+    ({"models": []}, {"memory": 0, "gpu": 0}),
+    ({"models": [{"model": "other:1b", "size": 5, "size_vram": 5}]}, {"memory": 0, "gpu": 0}),
+    ({"models": [{"model": "small:latest", "size": 900, "size_vram": 600}, {"model": "other:1b", "size": 5, "size_vram": 5}]}, {"memory": 900, "gpu": 600}),
+    ({"models": [{"model": "small", "size": 900}]}, {"memory": 900, "gpu": 0}),
+])  # fmt: skip
+def test_ollama_says_how_much_memory_a_model_uses(monkeypatch, answer, found):
+    asked = []
+
+    def urlopen(url, timeout):
+        asked.append(url)
+        return io.BytesIO(json.dumps(answer).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    assert backends.memory({"url": "http://localhost:11434/v1", "model": "small"}) == found
+    assert asked == ["http://localhost:11434/api/ps"]
+
+
+@pytest.mark.parametrize("answer", [b"<html>", b"[]", b"{}", 404])
+def test_a_server_that_isnt_ollama_is_told_apart_from_one_that_doesnt_answer(monkeypatch, answer):
+    def fail(error):
+        def urlopen(url, timeout):
+            raise error
+
+        return urlopen
+
+    refused = urllib.error.HTTPError("http://localhost:9/api/ps", 404, "Not Found", None, None)
+    monkeypatch.setattr(urllib.request, "urlopen", fail(refused) if answer == 404 else lambda url, timeout: io.BytesIO(answer))
+    entry = {"url": "http://localhost:9/v1", "model": "small"}
+    with pytest.raises(backends.ModelError, match="isn't Ollama"):
+        backends.memory(entry)
+    for error in (urllib.error.URLError("refused"), TimeoutError(), urllib.error.HTTPError("http://localhost:9/api/ps", 503, "Busy", None, None)):
+        monkeypatch.setattr(urllib.request, "urlopen", fail(error))
+        assert backends.memory(entry) is None

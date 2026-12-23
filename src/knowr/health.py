@@ -41,6 +41,8 @@ MISSED = 4
 """Reports a part can miss before it counts as gone."""
 KEEP_GONE = 3600.0
 KEEP_SAMPLES = 360
+MODEL_QUIET = 45.0
+"""Seconds without a sample of the model's memory before Ollama counts as not answering."""
 KEEP_EVENTS = 200
 MAX_PARTS = 200
 MAX_STATE = 64 * 1024
@@ -118,19 +120,26 @@ def folder_size(folder: Path) -> int:
 
 @dataclass
 class Samples:
-    """A container's CPU, as a percentage of one core, and its memory over the last hour."""
+    """A container's latest CPU, as a percentage of one core, and memory."""
 
-    points: deque = field(default_factory=lambda: deque(maxlen=KEEP_SAMPLES))
-    limit: int | None = None
+    latest: tuple[float, float] | None = None
     last: tuple[float, float] | None = None
 
-    def add(self, used: dict, now: float, moment: float) -> None:
+    def add(self, used: dict, now: float) -> None:
         if self.last is not None and now - self.last[0] < SAMPLE_EVERY * 0.9:
             return
         if self.last is not None and used["cpu"] >= self.last[1]:
-            self.points.append((round(moment), round(100 * (used["cpu"] - self.last[1]) / (now - self.last[0]), 1), used["memory"]))
+            self.latest = (100 * (used["cpu"] - self.last[1]) / (now - self.last[0]), used["memory"])
         self.last = (now, used["cpu"])
-        self.limit = used["limit"]
+
+
+@dataclass
+class Loaded:
+    """The memory a model uses over the last hour, in all and on the GPU."""
+
+    name: str
+    seen: float = 0.0
+    points: deque = field(default_factory=lambda: deque(maxlen=KEEP_SAMPLES))
 
 
 @dataclass
@@ -185,6 +194,8 @@ class Health:
         self.clock = clock
         self.started = stamp()
         self.samples = Samples()
+        self.used: deque = deque(maxlen=KEEP_SAMPLES)
+        self.loaded: Loaded | None = None
         self.children: dict[str, Callable[[], bool]] = {}
         self._parts: dict[str, Part] = {}
         self._events: deque = deque(maxlen=KEEP_EVENTS)
@@ -273,7 +284,7 @@ class Health:
         again, and an MCP session with whether it should disconnect. A watcher whose model is no longer the chosen one,
         or whose vacuum.yaml has changed, restarts. One that starts takes the place of the one that's gone."""
         name, kind, every = body.get("id"), body.get("part"), body.get("every")
-        state, used = body.get("state"), body.get("usage")
+        state, used, loaded = body.get("state"), body.get("usage"), body.get("loaded")
         if not isinstance(name, str) or not REPORT_ID.fullmatch(name) or kind not in PARTS:
             raise HealthError("a report needs an id of 16 hex digits and a part: " + ", ".join(PARTS))
         if not isinstance(state, dict) or isinstance(every, bool) or not isinstance(every, int | float) or not 0 < every <= 300:
@@ -282,6 +293,8 @@ class Health:
             raise HealthError(f"a report's state is at most {MAX_STATE:,} characters")
         if used is not None and not (isinstance(used, dict) and all(_number(used.get(key)) for key in ("cpu", "memory"))):
             raise HealthError("usage needs cpu and memory as numbers")
+        if loaded is not None and not (kind == "process" and isinstance(loaded, dict) and all(_number(loaded.get(key)) for key in ("memory", "gpu"))):
+            raise HealthError("loaded is for processing, and needs memory and gpu as numbers")
         now = self.clock()
         chosen = self.chosen() if kind == "process" else None
         listed = self.folders() if kind == "vacuum" and state.get("file") else None
@@ -303,7 +316,13 @@ class Health:
                 self._add("part", _sentence(f"{part.name} is reporting again"))
             part.state, part.seen, part.seen_at, part.every = state, now, stamp(), float(every)
             if used is not None:
-                part.samples.add({"cpu": used["cpu"], "memory": used["memory"], "limit": used.get("limit")}, now, time.time())
+                part.samples.add(used, now)
+            if loaded is not None:
+                name = str(state.get("name"))
+                if self.loaded is None or self.loaded.name != name:
+                    self.loaded = Loaded(name)
+                self.loaded.seen = now
+                self.loaded.points.append((round(time.time()), loaded["memory"], loaded["gpu"]))
             if kind == "mcp":
                 return {"disconnect": part.leaving}
             if (chosen is not None and state.get("name") != chosen) or (listed is not None and state["file"] != listed):
@@ -321,7 +340,8 @@ class Health:
             self._add("part" if status == "stopped" else "problem", _sentence(f"{part.name} {'stopped' if status == 'stopped' else 'stopped reporting'}"))
 
     def check(self) -> None:
-        """Marks parts that stopped reporting, drops those gone for an hour, and samples this container."""
+        """Marks parts that stopped reporting, drops those gone for an hour, and samples what knowr's
+        containers use together."""
         now = self.clock()
         with self._lock:
             for part in list(self._parts.values()):
@@ -331,9 +351,13 @@ class Health:
                 elif part.status != "running" and quiet > KEEP_GONE:
                     del self._parts[part.id]
         used = usage()
-        if used is not None:
-            with self._lock:
-                self.samples.add(used, now, time.time())
+        with self._lock:
+            if used is not None:
+                self.samples.add(used, now)
+            containers = [self.samples] + [part.samples for part in self._parts.values() if part.kind != "mcp" and part.status == "running"]
+            latest = [samples.latest for samples in containers if samples.latest is not None]
+            if latest:
+                self.used.append((round(time.time()), round(sum(cpu for cpu, _ in latest), 1), sum(memory for _, memory in latest)))
 
     def keep_up(self, stop: threading.Event) -> None:
         """Runs check every SAMPLE_EVERY seconds until stop is set."""
@@ -363,9 +387,6 @@ class Health:
                 {"id": part.id, "part": part.kind, "status": part.status, "started": part.started, "seen": part.seen_at, "state": part.state, "paused": part.kind in self.paused, "held": _folders(self.paused) if part.kind == "vacuum" else [], "restarting": part.restarting, "leaving": part.leaving, "again": [list(key) for key in sorted(part.again)]}
                 for part in self._parts.values()
             ]
-            containers = [_container("knowr", self.samples)] + [
-                _container(part.name, part.samples) for part in self._parts.values() if part.kind != "mcp" and part.status == "running"
-            ]
             return {
                 "now": stamp(),
                 "version": __version__,
@@ -373,7 +394,7 @@ class Health:
                 "problems": self._problems(free, now),
                 "parts": sorted(parts, key=lambda part: part["started"]),
                 "services": [{"name": name, "running": running()} for name, running in self.children.items()],
-                "containers": [container for container in containers if container["points"]],
+                "resources": {"knowr": [list(point) for point in self.used], "model": self._model(now)},
                 "tokens": sorted(self._tokens.values(), key=lambda item: item["last"], reverse=True),
                 "refused": dict(self._refused),
                 "searches": {"hour": len(hour), "average": round(sum(hour) / len(hour), 3) if hour else None},
@@ -381,6 +402,13 @@ class Health:
                 "storage": {"used": self._size[1], "free": free},
                 "events": list(self._events),
             }
+
+    def _model(self, now: float) -> dict | None:
+        """The memory of the model that processes, if Ollama runs it on this computer."""
+        names = {str(part.state.get("name")) for part in self._parts.values() if part.kind == "process" and part.status == "running"}
+        if self.loaded is None or self.loaded.name not in names:
+            return None
+        return {"name": self.loaded.name, "answering": now - self.loaded.seen <= MODEL_QUIET, "points": [list(point) for point in self.loaded.points]}
 
     def _problems(self, free: int, now: float) -> list[str]:
         found = []
@@ -408,8 +436,26 @@ def _number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool)
 
 
-def _container(name: str, samples: Samples) -> dict:
-    return {"name": name, "limit": samples.limit, "points": [list(point) for point in samples.points]}
+class Gauge:
+    """Asks how much memory a model uses, at most every SAMPLE_EVERY seconds, until its server turns out not to say."""
+
+    def __init__(self, ask: Callable[[], dict | None], clock: Callable[[], float] = time.monotonic):
+        self.ask = ask
+        self.clock = clock
+        self.asked: float | None = None
+        self.silent = False
+
+    def __call__(self) -> dict | None:
+        """The memory, or None when it isn't time to ask, or there's no answer."""
+        now = self.clock()
+        if self.silent or (self.asked is not None and now - self.asked < SAMPLE_EVERY * 0.9):
+            return None
+        self.asked = now
+        try:
+            return self.ask()
+        except Exception:
+            self.silent = True
+            return None
 
 
 class Reporter:
@@ -417,8 +463,9 @@ class Reporter:
     any. A report that doesn't get
     through is dropped, and the next one carries everything."""
 
-    def __init__(self, send: Callable[[dict], object], part: str, every: float = REPORT_EVERY):
+    def __init__(self, send: Callable[[dict], object], part: str, every: float = REPORT_EVERY, gauge: Callable[[], dict | None] = lambda: None):
         self.send = send
+        self.gauge = gauge
         self.part = part
         self.every = every
         self.id = secrets.token_hex(8)
@@ -478,6 +525,9 @@ class Reporter:
         with self._sending, contextlib.suppress(Exception):
             with self._lock:
                 state = dict(self.state)
+            loaded = None if extra else self.gauge()
+            if loaded is not None:
+                extra["loaded"] = loaded
             answer = self.send({"id": self.id, "part": self.part, "every": self.every, "state": state, "usage": usage(), **extra})
             if isinstance(answer, dict):
                 self.paused, self.restart = bool(answer.get("paused")), bool(answer.get("restart"))

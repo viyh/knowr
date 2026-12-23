@@ -24,7 +24,7 @@ export const TERMS = {
   notes: ["Notes cutoff", "The same for the notes that hooks add to prompts. It's higher, so that prompts about something else get no notes."],
   vacuum: ["Vacuum", "Watches your agents' memory files and sends knowr each one that's new or changed, once it has stayed the same for a few minutes. Pause makes it wait until you resume it, and it sends what changed in the meantime then. With several folders, each can also be paused on its own."],
   connections: ["Connections", "Agents that use knowr right now. One that connects over HTTP doesn't stay connected, so it shows when its token was last used. Disconnect ends a session, but its agent can connect again, because anything on this computer that can run Docker can. Revoke ends a token's access for good."],
-  resources: ["Resources", "What each knowr container has used over the last hour. For CPU, 100% is one full core. A model server such as Ollama runs outside knowr, so it isn't counted here."],
+  resources: ["Resources", "What knowr has used over the last hour, with its containers added together. For CPU, 100% is one full core. The model that processes runs outside knowr, so it has its own row when Ollama runs it on this computer. Ollama says how much memory it uses, but not its CPU or GPU use."],
   activity: ["Activity", "What knowr and its parts did lately. It starts over when knowr restarts; Recent keeps every change to your pages."],
   unprocessed: ["Unprocessed", "Sources that haven't been turned into claims yet. You can already find them by searching."],
   data: ["Data", "The size of knowr's data folder: your pages, every source, and their history. Below it is the space left on that disk."],

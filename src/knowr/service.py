@@ -824,7 +824,7 @@ async def reindex(request: Request) -> JSONResponse:
 
 async def health_report(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    body = _fields(await _body(request), {"id": (str,), "part": (str,), "every": (int, float), "state": (dict,), "usage": (dict,), "ending": (bool,)})
+    body = _fields(await _body(request), {"id": (str,), "part": (str,), "every": (int, float), "state": (dict,), "usage": (dict,), "loaded": (dict,), "ending": (bool,)})
     return JSONResponse(service.health.report(body))
 
 

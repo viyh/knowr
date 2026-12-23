@@ -435,14 +435,26 @@ function plot(name, points, show, floor, span) {
 }
 
 function resources(health) {
-  if (!health.containers.length) return none("Nothing to show yet. CPU and memory appear after about 20 seconds, when knowr runs in a container.");
+  const { knowr, model } = health.resources;
+  if (!knowr.length && !model) return none("Nothing to show yet. CPU and memory appear after about 20 seconds, when knowr runs in a container.");
   const now = Math.floor((Date.now() + offset) / 1000);
-  const span = Math.min(HOUR, Math.max(SHORTEST, now - Math.min(...health.containers.map(({ points }) => points[0][0]))));
+  const span = Math.min(HOUR, Math.max(SHORTEST, now - Math.min(...[knowr, model?.points ?? []].filter((points) => points.length).map((points) => points[0][0]))));
   fill(period, span === HOUR ? "last hour" : `last ${Math.round(span / 60)} min`);
-  return health.containers.map((container) => h("div", { class: "container" },
-    h("h3", null, container.name === "knowr" ? "knowr" : container.name[0].toUpperCase() + container.name.slice(1)),
-    plot("CPU", container.points.map(([moment, cpu]) => [moment, cpu]), (value) => `${value < 10 ? value.toFixed(1) : Math.round(value)}%`, 10, span),
-    plot("Memory", container.points.map(([moment, , memory]) => [moment, memory]), size, 1, span)));
+  return [
+    knowr.length > 0 && h("div", { class: "used" }, h("h3", null, "knowr"),
+      plot("CPU", knowr.map(([moment, cpu]) => [moment, cpu]), (value) => `${value < 10 ? value.toFixed(1) : Math.round(value)}%`, 10, span),
+      plot("Memory", knowr.map(([moment, , memory]) => [moment, memory]), size, 1, span)),
+    model && h("div", { class: "used" }, h("h3", null, `${model.name}, in Ollama`), h("p", null, loading(model)),
+      plot("Memory", model.points.map(([moment, memory]) => [moment, memory]), (value) => value ? size(value) : "0 GB", 1, span)),
+  ];
+}
+
+/** Whether Ollama has the model loaded, and where. */
+function loading({ answering, points }) {
+  const [, memory, gpu] = points.at(-1);
+  if (!answering) return "Ollama isn't answering.";
+  if (!memory) return "Not loaded. Ollama loads it when there's something to process.";
+  return gpu >= memory ? "Loaded, all on the GPU." : gpu ? `Loaded, ${Math.round((100 * gpu) / memory)}% on the GPU.` : "Loaded, on the CPU.";
 }
 
 function activity(health, redraw) {
@@ -539,7 +551,7 @@ export async function healthView() {
     searching: [h("div"), searching, (now) => now.search],
     vacuum: [h("div"), (now) => vacuum(now, update), (now) => now.parts.filter((part) => part.part === "vacuum")],
     connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.tokens, now.services, now.refused]],
-    resources: [h("div", { class: "containers" }), resources, (now) => now.containers],
+    resources: [h("div"), resources, (now) => now.resources],
     activity: [h("div"), (now) => activity(now, () => draw("activity")), (now) => now.events],
   };
   const drawn = {};

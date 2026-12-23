@@ -7,6 +7,7 @@ problems sends them back and tries again, as many times as the service allows.
 """
 
 import contextlib
+import http.client
 import json
 import os
 import re
@@ -39,6 +40,7 @@ BUILT_IN = "built-in"
 SEARCH = ("embeddings", BUILT_IN)
 """The adapters of models that search. The rest process."""
 CHECK_TIMEOUT = 10
+MEMORY_TIMEOUT = 2
 SAFETY_CALLS = 10
 LOCAL_TRIES = 3
 ERROR_LIMIT = 300
@@ -194,6 +196,24 @@ def check(name: str, entry: dict) -> None:
         return
     with contextlib.suppress(NoAnswer):
         post(name, entry, "/check", {"adapter": entry["adapter"], "model": entry["model"]}, CHECK_TIMEOUT)
+
+
+def memory(entry: dict) -> dict | None:
+    """The bytes Ollama uses for a backend's model, in all and on the GPU: 0 when it isn't loaded, and None when Ollama
+    doesn't answer. Raises ModelError if the server isn't Ollama."""
+    url = urllib.parse.urlsplit(entry["url"])
+    try:
+        with urllib.request.urlopen(f"{url.scheme}://{url.netloc}/api/ps", timeout=MEMORY_TIMEOUT) as response:
+            loaded = [item for item in json.loads(response.read())["models"] if item["model"] in (entry["model"], f"{entry['model']}:latest")]
+        return {"memory": sum(int(item["size"]) for item in loaded), "gpu": sum(int(item.get("size_vram") or 0) for item in loaded)}
+    except urllib.error.HTTPError as error:
+        if error.code >= 500:
+            return None
+        raise ModelError(f"{entry['url']} isn't Ollama") from None
+    except OSError:
+        return None
+    except (ValueError, KeyError, TypeError, http.client.HTTPException):
+        raise ModelError(f"{entry['url']} isn't Ollama") from None
 
 
 def key(name: str, entry: dict) -> str | None:
