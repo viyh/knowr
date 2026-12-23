@@ -111,7 +111,7 @@ sequenceDiagram
 
 ```
 
-1. **Push.** `tell` rejects anything that looks like a secret ([Kingfisher](https://github.com/mongodb/kingfisher)'s rules, run offline), then stores the source byte for byte under `raw/`, with a JSON envelope saying where it came from. The receipt comes back at once.
+1. **Push.** `tell` refuses secrets it recognizes ([Kingfisher](https://github.com/mongodb/kingfisher)'s rules, run offline), then stores the source byte for byte under `raw/`, with a JSON envelope saying where it came from. The receipt comes back at once.
 2. **Search.** From then on, `ask` returns matching lines from the source under "Unprocessed sources". This works with no model and no review, so knowr is useful from the first `tell`.
 3. **Interpret.** Whenever it suits, any agent calls `process` and gets a worksheet: the source with line numbers, plus related pages and claims. It fills in operations, such as `add_claim` or `replace_claim`, and knowr validates them against the space as the agent saw it.
 4. **Approval rules and review.** Each space's approval rules decide what applies on its own and what waits for a person:

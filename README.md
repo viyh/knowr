@@ -22,7 +22,7 @@ What one agent learns, every other agent knows:
 - **Automatic.** Changes apply on their own. Look them over whenever you like, or have some wait for your approval.
 - **Finds what you mean.** Search matches words, and claims that say the same thing in other words. It runs on the CPU, with no network and nothing to set up.
 - **Any model, or none.** Search and storage need none. To organize what it's told, use a local one through Ollama, or a paid one.
-- **Safe by default.** Nothing is open to your network, there are no passwords to set, and secrets are refused at the door.
+- **Safe by default.** Nothing is open to your network, there are no passwords to set, and knowr refuses secrets it recognizes.
 
 ## Quick start
 
