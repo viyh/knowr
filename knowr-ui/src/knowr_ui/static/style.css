@@ -313,6 +313,8 @@ main { flex: 1; overflow-y: auto; outline: none; padding: 8px 20px 60px; }
 .detail section > h2 { margin-bottom: 8px; }
 .callout { padding: 12px 15px; border-radius: 11px; background: var(--change-wash); margin-top: 12px; }
 .callout.calm { background: var(--sunk); }
+.callout.bad { background: var(--remove-wash); }
+.callout.bad strong { color: var(--remove); }
 .callout p, .callout ul { color: var(--soft); margin-top: 2px; }
 .callout .link, .event .link { font-weight: 450; display: inline; }
 

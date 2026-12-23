@@ -89,7 +89,7 @@ function unfinished({ failed, running, paused, working }) {
   const waits = "It's paused now, so that happens once you resume processing on the Health page.";
   const stuck = failed.filter((item) => !item.again);
   if (stuck.length) {
-    return h("div", { class: "callout" }, stuck.map((item) => [
+    return h("div", { class: "callout bad" }, stuck.map((item) => [
       h("strong", null, `${item.name} couldn't finish this`),
       h("p", null, `It ${item.tries ? `tried ${count(item.tries, "time")}` : "gave no answer knowr could use"}, finishing ${day(item.when).replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase())} at ${time(item.when)}. ${troubles(item)}`),
       h("p", null, "Your sources are safe and you can search them, but they aren't claims yet. It won't try again on its own unless they change or it restarts.")]));
@@ -97,7 +97,7 @@ function unfinished({ failed, running, paused, working }) {
   const [title, text] = failed.length ? ["Trying again soon", `${failed.map((item) => item.name).join(" and ")} will try this next. ${paused ? waits : ""}`]
     : working ? ["Being processed now", "A model is turning this into claims."]
     : ["Not processed yet", `You can search for it now, and it becomes claims once a model or an agent processes it. ${paused ? waits : running ? "There's nothing you need to do." : "No model is running right now."}`];
-  return h("div", { class: "callout calm" }, h("strong", { class: "with-info" }, title, info("process")), h("p", null, text));
+  return h("div", { class: working && !failed.length ? "callout" : "callout calm" }, h("strong", { class: "with-info" }, title, info("process")), h("p", null, text));
 }
 
 /** What was wrong with a model's last answer, by how many of its parts had problems. */
