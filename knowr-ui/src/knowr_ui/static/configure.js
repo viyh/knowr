@@ -5,11 +5,11 @@ import * as api from "./api.js";
 import { link, refresh, state, toast } from "./app.js";
 import { copyable, docs } from "./connect.js";
 import { count, fill, h, icon, script } from "./dom.js";
-import { chooser, follow, read, since } from "./health.js";
+import { chooser, follow, read, searchChooser, searchProblem, since } from "./health.js";
 import { info } from "./help.js";
 import { heading } from "./views.js";
 
-const TABS = { general: "General", search: "Search", processing: "Processing", approvals: "Approvals", privacy: "Privacy", models: "Models", vacuum: "Vacuum" };
+const TABS = { general: "General", processing: "Processing", search: "Search", approvals: "Approvals", privacy: "Privacy", models: "Models", vacuum: "Vacuum" };
 
 const TRUST = { imported: "Imported (least)", agent: "Agent", owner: "Owner (most)" };
 const MODES = { allow: "Keep it", approve: "Ask the sender first", redact: "Remove it" };
@@ -18,6 +18,16 @@ const PAGE_KINDS = { policy: "Policy", procedure: "Procedure", status: "Status",
 const WAIT_UNITS = { m: "minutes", h: "hours", d: "days" };
 const LONG_UNITS = { d: "days", w: "weeks", y: "years" };
 const TIME_UNITS = { s: "seconds", m: "minutes", h: "hours" };
+
+/** What a search model does, which one is chosen, and where to change it. */
+function searchModel({ search }) {
+  const used = search.models.find((item) => item.name === search.model);
+  return [
+    "Also finds claims that say the same thing in other words. Without a model, searches match words only.",
+    h("span", { class: "chosen" }, "The chosen model is ", used?.name === BUILT_IN ? "the built-in one, " : used && used.name !== used.model && `${used.name}, `, h("code", null, used?.model ?? search.model), used ? ". " : ", which isn't set up. ",
+      h("a", { href: link("configuration", "models") }, "Choose or add a model")),
+  ];
+}
 
 /** What each tab shows: groups of settings, each with its label, what it does, and how it's edited. */
 const SETTINGS = {
@@ -31,9 +41,9 @@ const SETTINGS = {
   ],
   search: [
     ["Answers", [
+      ["instance.search.enabled", "Use a search model", searchModel],
       ["config.ask.default_budget", "Answer size", "The most an agent gets back from one search, when it doesn't ask for a size.", { unit: "tokens" }],
       ["config.ask.include_unprocessed", "Include unprocessed sources", "Searches also show matching lines from sources that aren't claims yet."],
-      ["config.ask.by_meaning", "Search by meaning", "Also finds claims that say the same thing in other words. A small model inside knowr does this, and nothing leaves this computer."],
     ]],
     ["Topic map", [
       ["config.map.enabled", "Topic map", "What an agent gets when it asks knowr without a question: your policy pages, and what the other pages cover."],
@@ -315,6 +325,7 @@ const server = (health) => group("Server",
 // Models
 
 const LOCAL_ADDRESS = "http://host.docker.internal:11434/v1";
+const BUILT_IN = "built-in";
 const TOOLS = { "claude-code": "Claude Code" };
 const written = (settings) => Object.entries(settings ?? {}).map(([key, value]) => `${key}: ${value}`).join("\n");
 const typed = (text) => ({ true: true, false: false, null: null })[text] ?? (text === "null" ? null : /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : text);
@@ -347,7 +358,7 @@ function submitting(close, send) {
 
 const part = (label, note, input, long) => h("label", { class: long ? "cell long" : "cell" }, h("span", null, label), input, note && h("small", null, note));
 
-function modelForm(found, item, close, done) {
+function modelForm(found, item, close, done, automatic) {
   const entry = item?.entry ?? { adapter: "openai", url: LOCAL_ADDRESS };
   const program = entry.adapter === "command";
   const field = (props) => h("input", { spellcheck: "false", autocomplete: "off", ...props });
@@ -362,16 +373,39 @@ function modelForm(found, item, close, done) {
   const description = field({ value: entry.description ?? "", placeholder: "Optional" });
   const settings = h("textarea", { rows: 4, spellcheck: "false", placeholder: "temperature: 0\nkeep_alive: 10m" }, item ? written(entry.settings) : "temperature: 0");
   const number = (input) => (input.value === "" ? null : Number(input.value));
+  const builtIn = entry.adapter === BUILT_IN;
+  const use = h("select", { disabled: Boolean(item) }, options({ process: "Processing sources into claims", search: "Searching by meaning" }, item?.use ?? "process"));
+  const searches = () => use.value === "search";
+  const share = (value, usual) => field({ type: "number", min: "0", max: "1", step: "0.01", value: value ?? "", placeholder: usual === undefined ? "Automatic" : `Automatic (${usual.toFixed(2)})` });
+  const cutoff = share(entry.cutoff, automatic?.[0]);
+  const notes = share(entry.notes_cutoff, automatic?.[1]);
+  const [beforeSearch, beforeClaim] = [entry.query_prefix, entry.passage_prefix].map((text) => field({ value: text ?? "", placeholder: "Optional" }));
   const parts = h("div", { class: "parts" });
+  const drawSearch = () => fill(parts, !builtIn && [
+    part("Name", "Lowercase letters, digits, dots, and dashes.", name), part("Used for", null, use),
+    part("Address", "A server with an OpenAI-compatible embeddings API, such as Ollama. host.docker.internal is this computer, seen from the container.", url), part("Model", "An embedding model, not a chat model.", model),
+    part("Key", "A file in the data folder whose name ends in .key.", key), part("Seconds to wait for an answer", null, timeout),
+    part("Text before each search", "Some models need it, such as \"query: \", with the space. The model's page says so.", beforeSearch), part("Text before each claim", "Such as \"passage: \", with the space.", beforeClaim)],
+    part("Description", null, description), !builtIn && part("Request settings", "Sent with every request, such as dimensions: 512. One on each line.", settings, true),
+    part("Search cutoff", "0 to 1, for searches.", cutoff), part("Notes cutoff", "0 to 1, for the notes hooks add to prompts.", notes),
+    h("p", { class: "cell long" }, "Careful with the cutoffs: too low shows claims that have nothing to do with the search, and too high hides ones that do. Each model has its own scale, so knowr works out both for you when they're empty."));
   const draw = () => {
+    settings.placeholder = searches() ? "dimensions: 512" : "temperature: 0\nkeep_alive: 10m";
+    model.placeholder = searches() ? "embedding-model" : "muse-glimmer-1.5:30b";
+    timeout.placeholder = searches() ? "30" : "Default";
+    if (searches()) return drawSearch();
     const api = !program && adapter.value === "openai";
-    fill(parts, part("Name", "Lowercase letters, digits, dots, and dashes.", name), !program && part("Runs on", null, adapter),
+    fill(parts, part("Name", "Lowercase letters, digits, dots, and dashes.", name), part("Used for", null, use), !program && part("Runs on", null, adapter),
       api && part("Address", "host.docker.internal is this computer, seen from the container.", url), !program && part("Model", null, model),
       api && part("Key", "A file in the data folder whose name ends in .key.", key),
       part("Most requests a day", null, limit), part("Seconds to wait for an answer", null, timeout), (api || program) && part("Longest answer, in tokens", null, tokens),
       part("Description", null, description), api && part("Request settings", "Sent with every request. One on each line.", settings, true));
   };
   adapter.addEventListener("change", draw);
+  use.addEventListener("change", () => {
+    if (!item) settings.value = searches() ? "" : "temperature: 0";
+    draw();
+  });
   draw();
   const [ending, reset] = submitting(close, async (confirm) => {
     const common = { timeout: number(timeout), daily_limit: number(limit), description: description.value.trim() || null };
@@ -379,11 +413,13 @@ function modelForm(found, item, close, done) {
     if (lines.some(([, value]) => value === undefined)) throw new Error("Write each request setting as name: value.");
     const server = { url: url.value.trim(), api_key_file: key.value || null, max_tokens: number(tokens), settings: lines.length ? Object.fromEntries(lines.map(([setting, value]) => [setting.trim(), typed(value.trim())])) : null };
     const cleared = item ? { url: null, api_key_file: null, max_tokens: null, settings: null } : {};
-    const values = program ? { ...common, max_tokens: number(tokens) } : { adapter: adapter.value, model: model.value.trim(), ...common, ...(adapter.value === "openai" ? server : cleared) };
+    const search = { description: common.description, cutoff: number(cutoff), notes_cutoff: number(notes) };
+    const { max_tokens: unused, ...asked } = server;
+    const values = builtIn ? { adapter: BUILT_IN, ...search } : searches() ? { adapter: "embeddings", model: model.value.trim(), timeout: number(timeout), ...search, ...asked, query_prefix: beforeSearch.value || null, passage_prefix: beforeClaim.value || null } : program ? { ...common, max_tokens: number(tokens) } : { adapter: adapter.value, model: model.value.trim(), ...common, ...(adapter.value === "openai" ? server : cleared) };
     if (!name.value.trim()) throw new Error("Give the model a name.");
-    await done(await api.saveModel(name.value.trim(), { entry: values, version: found.version, confirm }), `Saved ${name.value.trim()}`);
+    await done(await api.saveModel(name.value.trim(), { entry: values, version: found.version, confirm }), `Saved ${builtIn ? "the built-in model" : name.value.trim()}`);
   });
-  const form = h("form", { class: "editor", onsubmit: (event) => event.preventDefault(), oninput: reset }, h("h3", null, item ? `Change ${item.name}` : "Add a model"),
+  const form = h("form", { class: "editor", onsubmit: (event) => event.preventDefault(), oninput: reset }, h("h3", null, item ? `Change ${builtIn ? "the built-in model" : item.name}` : "Add a model"),
     program && h("p", { class: "none" }, "This model runs a program, which can only be changed in models.yaml."), parts, ending);
   return form;
 }
@@ -398,11 +434,23 @@ async function modelsTab() {
     const key = JSON.stringify([health.processing, health.parts.filter((item) => item.part === "process").map((item) => [item.status, item.paused, item.restarting, Boolean(item.state.working)])]);
     if (!force && key === drawn) return;
     drawn = key;
-    fill(choosing, health.processing.models.length ? chooser(health, () => drawChoice(true), update, false) : h("p", { class: "none" }, "Add a model below first."));
+    fill(choosing, health.processing.models.length ? chooser(health, () => drawChoice(true), update, false) : h("p", { class: "none" }, "No model processes yet, so agents do. To have a model do it without them, add one below."));
+  };
+  const finding = h("div");
+  let shown = null;
+  const drawFinder = (force) => {
+    const key = JSON.stringify([health.search.model, health.search.models, health.search.enabled, health.search.status, health.search.problem]);
+    if (!force && key === shown) return;
+    shown = key;
+    const { status } = health.search;
+    fill(finding, searchChooser(health, () => drawFinder(true), update),
+      status === "off" && h("p", { class: "now" }, "Search doesn't use a model now, so this choice waits until you turn on ", h("a", { href: link("configuration", "search") }, "Use a search model"), "."),
+      searchProblem(health.search));
   };
   const update = async () => {
     health = await read();
     drawChoice();
+    drawFinder();
   };
   const done = async (next, message) => {
     found = next;
@@ -416,19 +464,20 @@ async function modelsTab() {
     draw();
   };
   const draw = () => fill(list,
-    found.models.map((item) => editing === item.name ? modelForm(found, item, close, done) : h("div", { class: "entry" },
-      h("div", null, h("strong", null, item.name), item.name === found.chosen && h("span", { class: "pill on" }, "Processes"), item.leaves && h("span", { class: "pill" }, "May send text away"),
-        h("p", null, item.entry.adapter === "command" ? `Runs ${item.entry.command[0]}` : [h("code", null, item.entry.model), item.entry.url ? ` at ${item.entry.url.replace(/^https?:\/\//, "").replace(/\/.*$/, "")}` : `, through ${TOOLS[item.entry.adapter] ?? item.entry.adapter}`],
+    found.models.map((item) => editing === item.name ? modelForm(found, item, close, done, item.name === health.search.model ? health.search.automatic : null) : h("div", { class: "entry" },
+      h("div", null, h("strong", null, item.name === BUILT_IN ? "Built in" : item.name), item.name === found.chosen && h("span", { class: "pill on" }, "Processes"), item.name === found.searches && h("span", { class: "pill on" }, health.search.enabled ? "Searches" : "Searches, when on"), item.leaves && h("span", { class: "pill" }, "May send text away"),
+        h("p", null, item.name === BUILT_IN ? [h("code", null, health.search.models.find((one) => one.name === BUILT_IN)?.model), ", for search"] : item.entry.adapter === "command" ? `Runs ${item.entry.command[0]}` : [h("code", null, item.entry.model), item.entry.url ? `, for ${item.use === "search" ? "search" : "processing"}` : `, through ${TOOLS[item.entry.adapter] ?? item.entry.adapter}`],
           item.entry.daily_limit && `, at most ${count(item.entry.daily_limit, "request")} a day`),
-        item.entry.description && h("p", null, item.entry.description), item.problem && h("p", { class: "problem" }, `Can't process yet: ${item.problem}.`)),
+        item.entry.description && h("p", null, item.entry.description), item.problem && h("p", { class: "problem" }, `Can't ${item.use} yet: ${item.problem}.`)),
       h("div", { class: "controls" }, h("button", { "aria-label": `Edit ${item.name}`, onclick: () => { editing = item.name; draw(); } }, "Edit"),
-        item.name !== found.chosen && asking("Remove", "danger", `Remove ${item.name}?`, "Remove", async () => done(await api.removeModel(item.name, found.version), `Removed ${item.name}`))))),
-    found.models.length === 0 && editing !== "" && h("p", { class: "none" }, "No models yet. Agents can still process. A model does it without them."),
+        item.name !== found.chosen && item.name !== found.searches && item.name !== BUILT_IN && asking("Remove", "danger", `Remove ${item.name}?`, "Remove", async () => done(await api.removeModel(item.name, found.version), `Removed ${item.name}`))))),
     editing === "" ? modelForm(found, null, close, done) : h("button", { class: "tinted", onclick: () => { editing = ""; draw(); } }, icon("plus"), "Add a model"));
   draw();
   drawChoice();
+  drawFinder();
   return [[
     h("section", { class: "box" }, h("h2", null, "Processing ", info("processing")), choosing),
+    h("section", { class: "box" }, h("h2", null, "Search ", info("searching")), finding, docs("search.md", "How searching by meaning works, and adding a model")),
     group("Models", list, docs("processing.md", "How models process, and setting one up")),
   ], update];
 }
@@ -554,13 +603,13 @@ export async function configurationView(tab = "general") {
   const own = tab in SETTINGS;
   const reload = () => dispatchEvent(new HashChangeEvent("hashchange"));
   const [found, health, [content, update]] = await Promise.all([
-    api.settings(state.space), tab === "general" ? read() : null, tab === "models" ? modelsTab() : tab === "vacuum" ? vacuumTab() : [[], null],
+    api.settings(state.space), tab === "general" || tab === "search" ? read() : null, tab === "models" ? modelsTab() : tab === "vacuum" ? vacuumTab() : [[], null],
   ]);
   const [bar, changed] = saving(found, reload);
   const page = h("div", { class: "column wide configuration" },
     heading("Configuration", state.spaces.length > 1 ? `Settings for the ${state.space} space, and for knowr itself.` : null),
     h("nav", { class: "tabs", "aria-label": "Settings" }, Object.entries(TABS).map(([name, title]) => h("a", { href: link("configuration", name), class: name === tab ? "here" : null, "aria-current": name === tab ? "page" : null }, title))),
-    own && SETTINGS[tab].map(([title, list]) => group(title, list.map((item) => row(found, item, changed)))),
+    own && SETTINGS[tab].map(([title, list]) => group(title, list.map((item) => row(found, typeof item[2] === "function" ? item.with(2, item[2](health)) : item, changed)))),
     tab === "general" && [server(health), zones()], tab === "processing" && docs("processing.md", "How processing works"), content, bar);
   if (update) follow(page, update);
   return page;

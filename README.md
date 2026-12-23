@@ -76,6 +76,7 @@ Your agent tells knowr, and from then on every agent you connect knows it.
 - [Connecting agents](docs/agents.md)
 - [Pulling in memories](docs/vacuum.md) your agents already have
 - [Processing with a local model](docs/processing.md), to organize what knowr is told
+- [Searching by meaning](docs/search.md), and using another search model
 - [Chatting with a local model](docs/chat.md)
 - [Hooks for Claude Code, Codex, and agy](docs/hooks.md)
 - [Security and network access](docs/security.md)

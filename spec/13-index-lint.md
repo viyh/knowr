@@ -40,7 +40,7 @@ Built by replaying main's first-parent history (an apply counts at the apply com
 - `fact_claim_version`: claim ID, page, section, text, valid from/until, recorded from/to, status, replaced by, reason, strength, commit. Each change on main closes the claim's open row and opens a new one. Status is `current`, or, once the claim leaves main, `replaced` or `removed` (by a `Knowr-Remove` trailer, which gives the reason, or by an edit).
 - `claim_source`: claim ID, raw path, line from/to, and whether it's for something kept from the claim it replaced, for current claims.
 - `doc`: what's searched, one row per claim, section of uncited text, page title, heading, page's frontmatter keywords, and line of an unprocessed source. A claim's row also has its passage: its page's title, its headings, and its text, which is what the search model reads.
-- `vector`: a passage and its vector. Only passages with no vector yet are read, so a renamed page or heading has its claims read again. Vectors of passages no claim has are deleted. Empty when the space's `by_meaning` is off or there's no model.
+- `vector`: a passage and its vector. It holds one model's vectors, and they're made again when the model changes. Only passages with no vector yet are read, so a renamed page or heading has its claims read again. Vectors of passages no claim has are deleted. Empty when no model is used.
 - `change`: ID, worksheet, branch, status, approval action and reason, created and decided timestamps, operation counts.
 - `event`: timestamp, type, details. Covers intake, validation failures, applied and waiting changes, review decisions, `ask` calls with their size in tokens, and refused requests (token name only, never its value).
 

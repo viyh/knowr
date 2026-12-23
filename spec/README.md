@@ -1,6 +1,6 @@
 # knowr spec
 
-Defines how knowr works. The only model inside it is the small one that searches by meaning ([10-ask.md](10-ask.md#searching-by-meaning)).
+Defines how knowr works. The only model in its image is the small one that searches by meaning ([10-ask.md](10-ask.md#searching-by-meaning)).
 
 Each file stands on its own and links to the others, so read only the one you need.
 

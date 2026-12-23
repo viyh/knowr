@@ -35,7 +35,7 @@ def test_default_files_match_the_schema_defaults():
 def test_values_take_the_types_the_schema_declares():
     data = config("version: 0\nask:\n  default_budget: 500\n  include_unprocessed: false\n")
     assert data["version"] == 0
-    assert data["ask"] == {"default_budget": 500, "include_unprocessed": False, "by_meaning": True}
+    assert data["ask"] == {"default_budget": 500, "include_unprocessed": False}
 
 
 @pytest.mark.parametrize("value", ["2026-12-12", "no", "01:00", "1e3", "null"])

@@ -531,6 +531,7 @@ button.info .icon, summary button.info .icon { width: 15px; height: 15px; color:
 .box > h2 { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; }
 .period { margin-left: auto; font-size: 12.5px; font-weight: 400; color: var(--faint); }
 .box .none { color: var(--soft); font-size: 14px; }
+.address { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; color: var(--soft); }
 .box .now { font-size: 14px; color: var(--soft); font-variant-numeric: tabular-nums; }
 .box .problem { font-size: 14px; overflow-wrap: anywhere; }
 .part-now + .part-now { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
@@ -569,6 +570,8 @@ button.copy { flex: none; width: 34px; min-height: 34px; padding: 0; justify-con
 .switch > div:first-child { flex: 1 1 260px; }
 .switch p { color: var(--soft); }
 .facts-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 9px 18px; margin-top: 11px; }
+.facts-list.single { display: flex; flex-wrap: wrap; gap: 9px clamp(20px, 5%, 56px); }
+.facts-list.single > div { white-space: nowrap; }
 .facts-list:empty { display: none; }
 .facts-list dt { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--faint); }
 .facts-list dd { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -608,6 +611,7 @@ button.copy { flex: none; width: 34px; min-height: 34px; padding: 0; justify-con
 .setting:last-child { padding-bottom: 0; }
 .setting label, .setting strong { font-weight: 580; }
 .setting p { max-width: 64ch; font-size: 13.5px; color: var(--soft); }
+.setting .chosen { display: block; margin-top: 5px; }
 .setting .usual { color: var(--faint); white-space: nowrap; }
 .setting .usual .link { margin: 0; }
 .setting.changed::before { content: ""; position: absolute; top: 13px; bottom: 11px; left: -11px; width: 3px; border-radius: 2px; background: var(--change); }

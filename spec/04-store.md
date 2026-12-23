@@ -30,7 +30,6 @@ description: "Personal knowledge: home systems, projects, and how I work."
 ask:
   default_budget: 2000
   include_unprocessed: true
-  by_meaning: true
 
 map:
   enabled: true
@@ -60,7 +59,7 @@ channels:
 
 ## Model backends
 
-`/data/models.yaml`, next to `tokens.yaml`, names the model backends that `knowr process --model NAME` can use. knowr knows no model ecosystem: a backend is an OpenAI-compatible chat API, a program, or a command-line tool that the host runner runs.
+`/data/models.yaml`, next to `tokens.yaml`, names the model backends that `knowr process --model NAME` can use, and the search models. knowr knows no model ecosystem: a backend is an OpenAI-compatible API, a program, or a command-line tool that the host runner runs.
 
 ```yaml
 version: 0
@@ -86,12 +85,22 @@ models:
     model: claude-sonnet-5-6
     timeout: 900
     daily_limit: 200
+  multilingual:
+    adapter: embeddings      # a search model
+    url: http://host.docker.internal:11434/v1
+    model: my-embedding-model
+    query_prefix: "query: "  # text the model expects before each search and claim
+    passage_prefix: "passage: "
+    cutoff: null             # how close a claim must be to be found; worked out by default
+    notes_cutoff: null       # the same for notes on a prompt
 runner:                      # optional: where the runner answers
   url: http://host.docker.internal:8766
 ```
 
 - **`openai`:** posts to `<url>/chat/completions` with the model, the messages, `max_tokens`, JSON mode (`response_format: json_object`), and `settings`, which can't replace the model, the messages, or `stream`. An answer cut off at the cap is sent back as a problem.
 - **`command`:** runs the program in the container with `{"messages": [...], "max_tokens": N}` on standard input, and takes its standard output as the answer. A program that exits with an error or runs past `timeout` fails the processing run.
+- **`embeddings`:** a search model ([10-ask.md](10-ask.md#searching-by-meaning)). knowr posts to `<url>/embeddings` with the model, a list of texts as `input`, and `settings`. The entry also takes the key fields, `timeout` (default 30), the prefixes, and the cutoffs. It can't process.
+- **`built-in`:** the search model in the image. It's the adapter of the entry named `built-in`, which is there without being written, and takes only `description` and the cutoffs.
 - **Any other name** is a tool the host runner knows ([02-deploy.md](02-deploy.md#host-backends-opt-in)). knowr posts to `/v1/chat/completions` at `runner.url` with the adapter, the model, and the messages, and the key in `runner.key`, next to `models.yaml`. The entry takes only `model`, `description`, `timeout` (default 900), and `daily_limit`. `POST /v1/check` with an adapter and a model says whether the runner allows them, and runs nothing.
 - **The prompt** is the same for every backend: the interpretation guide, then the operations schema, then the worksheet as JSON.
 - **Tries:** knowr submits each answer and sends problems back until one passes or `max_submissions` is used up. An answer that isn't a JSON object is sent back without a submission, up to 3 times. One that stops at the cap has its lines split in two, each asked for on its own; only a single line is asked for again, more tersely. A change whose answers keep failing stays unprocessed. Each retry sends the prompt with only the last answer and its problems, so the conversation stays within the model's context.
@@ -100,18 +109,19 @@ runner:                      # optional: where the runner answers
 - **Keys:** `api_key_env` or `api_key_file`, not both. A relative `api_key_file` is from the folder `models.yaml` is in, so `api.key` is `/data/api.key` in the container. The file is read for each request, so a new key takes effect at once, and must hold one key on one line.
 - **Daily limit:** `daily_limit` caps the requests `knowr process --watch` sends a backend in a day, for backends that cost money or quota ([07-tell-process.md](07-tell-process.md#unattended-processing)). Processing by hand doesn't count against it.
 - **The one that processes unattended** is `process.model` in `/data/config.yaml`, not in `models.yaml`, which only lists what can be used. `knowr model use NAME` and the web UI set it: knowr replaces only that value, or adds the section at the end, and refuses if the rest of the file would change. A name `models.yaml` doesn't have, or a model the watcher can't use, is refused.
+- **The one that searches** is `search.model` in `/data/config.yaml`, `built-in` by default, for every space. `search.enabled: false` turns searching by meaning off. `knowr model use --search NAME` and the web UI set the model after it has answered; one that can't is refused.
 - `knowr model list` shows each backend, which one processes, and whether its key's environment variable is set or its key file is there, never the key.
 
 ## Changing settings
 
 The web UI's Configuration page and the admin routes behind it ([12-interfaces.md](12-interfaces.md)) edit these files in place. The files stay the source of truth, and anyone can edit them by hand.
 
-- **What can change:** everything in a space's `config.yaml`, `approvals.yaml`, and `secrets.yaml`, and `timezone` in the data folder's `config.yaml`; the models in `models.yaml`; and the space, folders, and times in the data folder's `vacuum.yaml` ([11-vacuum.md](11-vacuum.md#vacuum-file)). `runner.yaml`, the runner's address, `api_key_env`, and models that run a program are changed only in their files.
+- **What can change:** everything in a space's `config.yaml`, `approvals.yaml`, and `secrets.yaml`, and `timezone` and `search.enabled` in the data folder's `config.yaml`; the models in `models.yaml`; and the space, folders, and times in the data folder's `vacuum.yaml` ([11-vacuum.md](11-vacuum.md#vacuum-file)). `runner.yaml`, the runner's address, `api_key_env`, and models that run a program are changed only in their files.
 - **Only what changed is rewritten.** Comments and everything else stay as they are. The result has to pass the file's schema and differ only in the values that were sent, or nothing is written.
 - **A space's settings are committed** to main as one commit, `knowr: change settings`, which lists each setting with its old and new value. A file with edits that aren't committed is refused.
 - **Nothing is overwritten:** each request names the version it was shown, and a file that has changed since is refused.
 - **A change that loosens a check** answers 409 with the reasons in `confirm`, and is made once it's sent again with `confirm: true`: less waiting for a person, more trust for a channel, more personal data kept, a new exception, a changed or removed secret rule, or text or a key going to another address.
-- **The model that processes** can't be removed until another one is chosen.
+- **The models that process and search** can't be removed until another one is chosen. A model can't change from one use to the other.
 
 ## Formats
 

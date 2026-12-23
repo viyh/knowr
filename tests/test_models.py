@@ -563,7 +563,7 @@ def test_a_tool_needs_only_an_adapter_and_a_model(served, models):
     path.write_text("version: 0\nmodels:\n  sonnet:\n    adapter: claude-code\n    model: claude-sonnet-5-6\n    daily_limit: 200\n")
     entry = backends.load_file(path)["sonnet"]
     assert (entry["url"], entry["api_key_file"], entry["daily_limit"], entry["timeout"]) == ("http://host.docker.internal:8766/v1", str(path.parent / "runner.key"), 200, 900)
-    [_, row] = served.cli("model", "list").stdout.splitlines()
+    [_, _, row] = served.cli("model", "list").stdout.splitlines()
     assert row.split()[:4] == ["sonnet", "claude-code", "claude-sonnet-5-6", "http://host.docker.internal:8766/v1"] and row.endswith("runner.key (missing)")
     assert served.cli("process", "--mounts").stdout == "models.yaml\nrunner.key\n"
     refused = served.cli("model", "use", "sonnet")

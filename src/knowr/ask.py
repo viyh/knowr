@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 from knowr import projects
 from knowr.changes import first_line
 from knowr.index import Index, Snapshot, local_time, stored_time
-from knowr.meaning import DIMENSIONS
+from knowr.meaning import Model, Unavailable
 
 MAX_BUDGET = 100_000
 MAX_ITEMS = 2000
@@ -29,10 +29,6 @@ MEANING_TOP = 20
 """The most claims a query finds by meaning."""
 MEANING_WEIGHT = 8.0
 """How much a claim's rank by meaning counts, next to its rank by words."""
-ASK_CUTOFF = 0.25
-"""How close to the query's meaning a claim must be to be found by it, from 0 to 1."""
-NOTES_CUTOFF = 0.40
-"""The same when min_terms is above 1, as for notes on a prompt."""
 RANK_OFFSET = 60
 """Added to each rank before taking its reciprocal."""
 PROJECT_PAGES = 10
@@ -108,6 +104,7 @@ def answer(
         raise AskError(f"min_terms must be a whole number from 1 to {MAX_MIN_TERMS}")
     found = None
     shown: tuple[Item, ...] = ()
+    model, vector = _vector(index, query) if query and not map and day is None else (None, None)
     with index.reading() as snapshot:
         budget = budget or snapshot.config["ask"]["default_budget"]
         map_on = snapshot.config["map"]["enabled"]
@@ -131,8 +128,8 @@ def answer(
             if asked:
                 _favor(match, asked)
             _keep_enough_terms(snapshot, match, min_terms)
-            if snapshot.model:
-                near = _near(snapshot, query, NOTES_CUTOFF if min_terms > 1 else ASK_CUTOFF, asked)
+            if model and vector and snapshot.vectors == model.name:
+                near = _near(snapshot, vector, model.cutoff(min_terms > 1), asked)
                 match.items = _merged(match.items, near)
             body, shown = _passages(snapshot, match, budget)
             header, found = f'ask "{query}"', len(match.items)
@@ -372,7 +369,7 @@ def _keep_enough_terms(snapshot: Snapshot, match: Match, min_terms: int) -> None
         for item in match.items:
             item.has_all = True
         return
-    if needed <= 1 and not snapshot.model:
+    if needed <= 1 and not snapshot.vectors:
         return
     places = list(dict.fromkeys((item.page, item.section) for item in match.items if item.page))
     pages = list(dict.fromkeys(page for page, _ in places))
@@ -399,15 +396,24 @@ def _favor(match: Match, project: projects.Project) -> None:
     match.items.sort(key=lambda item: -item.score)
 
 
-def _near(snapshot: Snapshot, query: str, cutoff: float, project: projects.Project | None) -> list[Item]:
+def _vector(index: Index, query: str) -> tuple[Model | None, list[float] | None]:
+    """The search model and the query's vector, or None for each without a model that answers."""
+    model = index.model()
+    try:
+        return (model, model.question(query)) if model else (None, None)
+    except Unavailable:
+        return None, None
+
+
+def _near(snapshot: Snapshot, vector: list[float], cutoff: float, project: projects.Project | None) -> list[Item]:
     """The claims closest to the query in meaning, closest first, with those that belong to the project raised. The
     cutoff applies to how close they are, not to what the project adds."""
     rows = snapshot.con.execute(
         f"""
-        SELECT d.page, d.section, d.claim_id, d.line_from, d.text, array_inner_product(v.v, ?::FLOAT[{DIMENSIONS}]) AS score
-        FROM doc d JOIN vector v ON v.passage = d.passage ORDER BY score DESC, d.page, d.line_from LIMIT {MEANING_TOP}
+        SELECT d.page, d.section, d.claim_id, d.line_from, d.text, list_inner_product(v.v, ?::FLOAT[]) AS score
+        FROM doc d JOIN vector v ON v.passage = d.passage AND len(v.v) = ? ORDER BY score DESC, d.page, d.line_from LIMIT {MEANING_TOP}
         """,
-        [snapshot.model.question(query)],
+        [vector, len(vector)],
     ).fetchall()
     items = [Item("claim", page, section, claim_id, None, line, text, score, by_meaning=True) for page, section, claim_id, line, text, score in rows]
     items = [item for item in items if item.score >= cutoff]

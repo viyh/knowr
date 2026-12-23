@@ -34,6 +34,10 @@ from knowr.worksheets import halve
 FILE = "models.yaml"
 RUNNER = "http://host.docker.internal:8766"
 RUNNER_KEY = "runner.key"
+BUILT_IN = "built-in"
+"""The name of the search model in knowr's image, and of its adapter."""
+SEARCH = ("embeddings", BUILT_IN)
+"""The adapters of models that search. The rest process."""
 CHECK_TIMEOUT = 10
 SAFETY_CALLS = 10
 LOCAL_TRIES = 3
@@ -74,10 +78,21 @@ def load_file(path: Path) -> dict[str, dict]:
     loaded = files.load_yaml(path, "models", path.name)
     entries, runner = loaded["models"], loaded.get("runner", {}).get("url", RUNNER)
     for name, entry in entries.items():
+        if (name == BUILT_IN) != (entry["adapter"] == BUILT_IN):
+            raise ModelError(f"{name} in {path.name}: only the model named {BUILT_IN} has the adapter {BUILT_IN}, and it has no other")
+        if entry["adapter"] in SEARCH:
+            entry.setdefault("cutoff", None)
+            entry.setdefault("notes_cutoff", None)
+        if entry["adapter"] == BUILT_IN:
+            continue
+        if entry["adapter"] == "embeddings":
+            entry.setdefault("query_prefix", "")
+            entry.setdefault("passage_prefix", "")
+            entry.setdefault("timeout", 30)
         entry.setdefault("max_tokens", 16384)
         entry.setdefault("timeout", 900 if on_runner(entry) else 600)
         entry.setdefault("daily_limit", None)
-        if entry["adapter"] == "openai":
+        if entry["adapter"] in ("openai", "embeddings"):
             entry.setdefault("api_key_env", None)
             entry.setdefault("api_key_file", None)
             entry.setdefault("settings", {})
@@ -92,7 +107,7 @@ def load_file(path: Path) -> dict[str, dict]:
 
 def on_runner(entry: dict) -> bool:
     """Whether the host runner answers for this backend: its adapter names a tool."""
-    return entry["adapter"] not in ("openai", "command")
+    return entry["adapter"] not in ("openai", "command", *SEARCH)
 
 
 def prompt(guide: str, schema: dict, worksheet: dict, note: str | None = None) -> list[dict]:
@@ -175,19 +190,19 @@ def check(name: str, entry: dict) -> None:
     if entry["adapter"] == "command":
         return
     if not on_runner(entry):
-        _key(name, entry)
+        key(name, entry)
         return
     with contextlib.suppress(NoAnswer):
-        _post(name, entry, "/check", {"adapter": entry["adapter"], "model": entry["model"]}, CHECK_TIMEOUT)
+        post(name, entry, "/check", {"adapter": entry["adapter"], "model": entry["model"]}, CHECK_TIMEOUT)
 
 
-def _key(name: str, entry: dict) -> str | None:
+def key(name: str, entry: dict) -> str | None:
     """The API key from the environment variable or the file the entry names, or None. Errors never show the key."""
     if entry["api_key_env"]:
-        key = os.environ.get(entry["api_key_env"])
-        if not key:
+        held = os.environ.get(entry["api_key_env"])
+        if not held:
             raise ModelError(f"{name}: the environment variable {entry['api_key_env']} isn't set")
-        return key
+        return held
     if not entry["api_key_file"]:
         return None
     path = entry["api_key_file"]
@@ -196,10 +211,10 @@ def _key(name: str, entry: dict) -> str | None:
             data = handle.read(KEY_FILE_LIMIT + 1)
     except OSError as error:
         raise ModelError(f"{name}: can't read the key file {path}: {error.strerror}") from None
-    key = data.decode("utf-8", "replace").strip()
-    if len(data) > KEY_FILE_LIMIT or not re.fullmatch(r"[!-~]+", key):
+    held = data.decode("utf-8", "replace").strip()
+    if len(data) > KEY_FILE_LIMIT or not re.fullmatch(r"[!-~]+", held):
         raise ModelError(f"{name}: the key file {path} must hold one key, on one line, of at most {KEY_FILE_LIMIT} bytes")
-    return key
+    return held
 
 
 def _openai(name: str, entry: dict, messages: list[dict]) -> Reply:
@@ -207,7 +222,7 @@ def _openai(name: str, entry: dict, messages: list[dict]) -> Reply:
     body["messages"] = messages
     if on_runner(entry):
         body["adapter"] = entry["adapter"]
-    answer = _post(name, entry, "/chat/completions", body, entry["timeout"])
+    answer = post(name, entry, "/chat/completions", body, entry["timeout"])
     try:
         choice = answer["choices"][0]
         text = choice["message"]["content"] or ""
@@ -217,12 +232,12 @@ def _openai(name: str, entry: dict, messages: list[dict]) -> Reply:
     return Reply(text, choice.get("finish_reason") == "length", usage.get("completion_tokens"))
 
 
-def _post(name: str, entry: dict, route: str, body: dict, timeout: int) -> Any:
+def post(name: str, entry: dict, route: str, body: dict, timeout: int) -> Any:
     """The JSON answer to a POST to one of the backend's routes, with its key."""
     headers = {"Content-Type": "application/json"}
-    key = _key(name, entry)
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
+    held = key(name, entry)
+    if held:
+        headers["Authorization"] = f"Bearer {held}"
     request = urllib.request.Request(entry["url"].rstrip("/") + route, data=json.dumps(body).encode(), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:

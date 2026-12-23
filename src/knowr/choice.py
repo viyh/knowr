@@ -53,9 +53,12 @@ def listing(instance: Instance) -> dict:
     found = [
         {"name": key, "model": entry.get("model") or entry["command"][0], "limit": entry["daily_limit"], "leaves": leaves(entry), "problem": unusable(entry, instance.root)}
         for key, entry in entries.items()
+        if entry["adapter"] not in models.SEARCH
     ]
     problem = None
-    if name is not None and name not in entries:
+    if name is not None and name in entries and entries[name]["adapter"] in models.SEARCH:
+        problem = f"processing uses {name}, which is a search model; choose another model"
+    elif name is not None and name not in entries:
         problem = f"processing uses {name}, which isn't in models.yaml; choose another model"
     elif name is not None and (reason := unusable(entries[name], instance.root)):
         problem = f"processing can't use {name}: {reason}"
@@ -68,21 +71,29 @@ def use(instance: Instance, name: str) -> dict:
         now = listing(instance)
         if not now["models"] and now["problem"]:
             raise ChoiceError(now["problem"])
+        if name == models.BUILT_IN or name in searching_names(instance):
+            raise ChoiceError(f"{name} is a search model, so it can't process")
         entry = next((item for item in now["models"] if item["name"] == name), None)
         if entry is None:
             raise ChoiceError(f"models.yaml has no model named {name!r}; it has {', '.join(sorted(item['name'] for item in now['models'])) or 'none'}")
         if entry["problem"]:
             raise ChoiceError(f"{name} can't process yet: {entry['problem']}")
         if now["model"] != name:
-            _write(instance, name)
+            write(instance, "process", name, COMMENT)
         return {**entry, "before": now["model"]}
 
 
-def _write(instance: Instance, name: str) -> None:
-    """Changes only the choice in config.yaml."""
+def searching_names(instance: Instance) -> set[str]:
+    """The models in models.yaml that search."""
+    entries = models.load(instance.root) if (instance.root / models.FILE).exists() else {}
+    return {name for name, entry in entries.items() if entry["adapter"] in models.SEARCH}
+
+
+def write(instance: Instance, section: str, name: str, comment: str) -> None:
+    """Changes only one choice in config.yaml: the model of a section."""
     path = instance.config_file
     text = path.read_text(encoding="utf-8") if path.is_file() else "version: 0\n"
     try:
-        edit.write(path, edit.rewrite(text, [(("process", "model"), name)], {"process": COMMENT}))
+        edit.write(path, edit.rewrite(text, [((section, "model"), name)], {section: comment}))
     except edit.EditError:
-        raise ChoiceError(f"knowr can't change {path.name} as it's written; set process: model: {name} in it by hand") from None
+        raise ChoiceError(f"knowr can't change {path.name} as it's written; set {section}: model: {name} in it by hand") from None

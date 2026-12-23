@@ -140,7 +140,7 @@ def zone(monkeypatch):
 
 
 def test_first_start_writes_a_config_file_with_no_time_zone(instance):
-    assert instance.settings() == {"version": 0}
+    assert instance.settings() == {"version": 0, "search": {"enabled": True, "model": "built-in"}}
     assert "# timezone: America/Los_Angeles" in instance.config_file.read_text()
 
 

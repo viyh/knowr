@@ -132,11 +132,12 @@ def build_parser() -> argparse.ArgumentParser:
     process.add_argument("--mounts", action="store_true", help="print the files knowr-process mounts from the data folder")
     process.add_argument("--check", action="store_true", help="say what's wrong if the model chosen with knowr model use can't process")
 
-    model = commands.add_parser("model", help="list the model backends in models.yaml, or choose the one that processes")
+    model = commands.add_parser("model", help="list the model backends in models.yaml, or choose the ones that process and search")
     model_actions = model.add_subparsers(dest="action", metavar="ACTION", required=True)
     model_actions.add_parser("list", help="list model backends, never a key's value")
-    use = model_actions.add_parser("use", help="choose the model that processes, or show it")
+    use = model_actions.add_parser("use", help="choose the model that processes, or searches, or show it")
     use.add_argument("name", nargs="?", help="a model named in models.yaml (default: show the chosen one)")
+    use.add_argument("--search", action="store_true", help="the model that searches by meaning: built-in, or a search model in models.yaml")
 
     review = commands.add_parser("review", help="approve or reject unprocessed and waiting changes, in an interactive terminal")
     review.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
@@ -561,16 +562,21 @@ def cmd_process(args: argparse.Namespace) -> int:
 
 def cmd_model(args: argparse.Namespace) -> int:
     if args.action == "use":
-        return _use_model(args.name)
+        return _use_search_model(args.name) if args.search else _use_model(args.name)
+    from knowr import searching
     from knowr.choice import chosen
     from knowr.instance import Instance
+    from knowr.meaning import BUILT_IN
+    from knowr.models import BUILT_IN as SHIPPED
 
     entries = _models()
-    used = chosen(Instance.from_env())
-    if not entries:
-        print("No models in models.yaml.")
-        return 0
-    rows = [("NAME", "ADAPTER", "MODEL", "WHERE", "KEY", "USED FOR")]
+    used, search = chosen(Instance.from_env()), searching.Search(Instance.from_env()).listing()
+    entries.pop(SHIPPED, None)
+
+    def use(name: str) -> str:
+        return "processing" if name == used else ("search" if search["enabled"] else "search (off)") if name == search["model"] else ""
+
+    rows = [("NAME", "ADAPTER", "MODEL", "WHERE", "KEY", "USED FOR"), (SHIPPED, SHIPPED, BUILT_IN, "in knowr", "none", use(SHIPPED))]
     for name, entry in sorted(entries.items()):
         if entry["adapter"] != "command":
             key, path = entry["api_key_env"], entry["api_key_file"]
@@ -580,9 +586,9 @@ def cmd_model(args: argparse.Namespace) -> int:
                 shown = f"{path} ({'found' if os.path.isfile(path) else 'missing'})"
             else:
                 shown = "none"
-            rows.append((name, entry["adapter"], entry["model"], entry["url"], shown, "processing" if name == used else ""))
+            rows.append((name, entry["adapter"], entry["model"], entry["url"], shown, use(name)))
         else:
-            rows.append((name, "command", "-", " ".join(entry["command"]), "-", "processing" if name == used else ""))
+            rows.append((name, "command", "-", " ".join(entry["command"]), "-", use(name)))
     widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
     for row in rows:
         print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
@@ -600,6 +606,19 @@ def _use_model(name: str | None) -> int:
         print(f"To finish the switch, {used['note']}.")
     elif used["before"] not in (None, name):
         print(f"If {used['before']} is working on a change, it finishes that first.")
+    return 0
+
+
+def _use_search_model(name: str | None) -> int:
+    client = Client()
+    if name is None:
+        found = client.get("admin", "search-model")
+        print(found["model"] if found["enabled"] else f"{found['model']} (off)")
+        return 0
+    used = client.post("admin", "search-model", body={"model": name})
+    print(f"Search uses {used['name']}." if used["enabled"] else f"{used['name']} is chosen, but searching by meaning is off. Turn it on in the web UI, or in config.yaml.")
+    if used["before"] != name:
+        print("It reads every claim first. Until it's done, searches match words, and the claims it has read.")
     return 0
 
 
@@ -637,18 +656,22 @@ def _models() -> dict:
 
 
 def _entry(name: str) -> dict:
+    from knowr.models import SEARCH
+
     entries = _models()
     entry = entries.get(name)
     if entry is None:
         names = ", ".join(sorted(entries)) or "none"
         raise UsageError(f"models.yaml has no model named {name!r}; it has {names}")
+    if entry["adapter"] in SEARCH:
+        raise UsageError(f"{name} is a search model, so it can't process")
     return entry
 
 
 def _watch(args: argparse.Namespace, client: Client) -> int:
     from knowr.choice import unusable
     from knowr.instance import Instance
-    from knowr.models import FILE, ModelError, check, watch
+    from knowr.models import FILE, SEARCH, ModelError, check, watch
     from knowr.vacuum import VacuumError, duration, stop_on_signals
 
     try:
@@ -670,7 +693,7 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
         return 0
     _service_timezone(client)
     entry = _entry(name)
-    locked = [key for key, other in _models().items() if unusable(other, root)]
+    locked = [key for key, other in _models().items() if other["adapter"] not in SEARCH and unusable(other, root)]
 
     def ready() -> str | None:
         try:
@@ -717,10 +740,10 @@ def _watch_mounts() -> int:
     """Prints the files the process watcher needs from the data folder, one a line, for knowr-process: models.yaml, and
     the key file of each model that takes one from there."""
     from knowr.instance import Instance
-    from knowr.models import FILE
+    from knowr.models import FILE, SEARCH
 
     root = Instance.from_env().root
-    keys = {Path(os.path.normpath(entry["api_key_file"])) for entry in _models().values() if entry.get("api_key_file")}
+    keys = {Path(os.path.normpath(entry["api_key_file"])) for entry in _models().values() if entry["adapter"] not in SEARCH and entry.get("api_key_file")}
     print("\n".join([FILE, *sorted(key.relative_to(root).as_posix() for key in keys if key.is_relative_to(root))]))
     return 0
 

@@ -157,6 +157,7 @@ def test_a_token_can_be_revoked_but_not_made_or_listed(ui, session):
     assert "ui-try" not in ui.cli("token", "list").stdout
     assert ui.request("DELETE", "/api/s/me/changes/c0000000z", session=session)[0] == 404
     assert ui.request("POST", "/api/health/disconnect", {"id": "0123456789abcdef"}, session=session)[0] == 400
+    assert ui.request("POST", "/api/search-model/reindex", {}, session=session)[0] == 200
 
 
 def test_browsing_and_deciding(ui, session):
@@ -311,15 +312,15 @@ def test_models_are_added_changed_and_removed(own):
         return own.request(method, f"/api/models{path}", body, session=session)[:2]
 
     found = ask("GET")[1]
-    assert found["models"] == [] and found["keys"] == ["api.key"]
+    assert [model["name"] for model in found["models"]] == ["built-in"] and found["keys"] == ["api.key"]
     entry = {"adapter": "openai", "url": "https://api.example/v1", "model": "big-1", "api_key_file": "api.key"}
     status, answer = ask("POST", "/cloud", {"entry": entry, "version": found["version"]})
     assert status == 409 and any("may leave this computer" in reason for reason in answer["confirm"])
     status, added = ask("POST", "/cloud", {"entry": entry, "version": found["version"], "confirm": True})
-    assert status == 200 and [model["name"] for model in added["models"]] == ["cloud"] and "made-up-value" not in json.dumps(added)
+    assert status == 200 and [model["name"] for model in added["models"]] == ["built-in", "cloud"] and "made-up-value" not in json.dumps(added)
     assert ask("POST", "/cloud", {"entry": {"daily_limit": 5}, "version": found["version"]})[0] == 409
     assert ask("POST", "/tool", {"entry": {"adapter": "command", "command": ["sh"]}, "version": added["version"], "confirm": True})[0] == 400
-    assert ask("DELETE", f"/cloud?version={added['version']}")[0] == 200 and ask("GET")[1]["models"] == []
+    assert ask("DELETE", f"/cloud?version={added['version']}")[0] == 200 and len(ask("GET")[1]["models"]) == 1
 
 
 def test_the_vacuums_folders_are_listed_for_it(own):

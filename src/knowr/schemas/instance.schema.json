@@ -22,6 +22,16 @@
       "properties": {
         "model": {"type": "string", "title": "a model's name in models.yaml", "description": "The model in models.yaml that processes.", "pattern": "^[a-z0-9][a-z0-9._-]{0,39}$"}
       }
+    },
+    "search": {
+      "type": "object",
+      "description": "Searching by meaning with a model.",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "enabled": {"type": "boolean", "description": "Whether searches use the model. Without it, they match words only.", "default": true},
+        "model": {"type": "string", "title": "built-in, or a search model's name in models.yaml", "description": "The model that searches.", "pattern": "^[a-z0-9][a-z0-9._-]{0,39}$", "default": "built-in"}
+      }
     }
   }
 }

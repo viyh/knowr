@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:knowr:schema:models:0",
   "title": "knowr model backends",
-  "description": "models.yaml in the data folder: the model backends that knowr process --model can use, by name.",
+  "description": "models.yaml in the data folder: the models that can process or search, by name.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version"],
@@ -21,7 +21,7 @@
       "type": "object",
       "default": {},
       "propertyNames": {"pattern": "^[a-z0-9][a-z0-9._-]{0,39}$"},
-      "additionalProperties": {"anyOf": [{"$ref": "#/$defs/openai"}, {"$ref": "#/$defs/command"}, {"$ref": "#/$defs/tool"}]}
+      "additionalProperties": {"anyOf": [{"$ref": "#/$defs/openai"}, {"$ref": "#/$defs/embeddings"}, {"$ref": "#/$defs/built-in"}, {"$ref": "#/$defs/command"}, {"$ref": "#/$defs/tool"}]}
     }
   },
   "$defs": {
@@ -49,6 +49,44 @@
         }
       }
     },
+    "embeddings": {
+      "type": "object",
+      "title": "a search model behind an OpenAI-compatible embeddings API",
+      "additionalProperties": false,
+      "required": ["adapter", "url", "model"],
+      "properties": {
+        "adapter": {"const": "embeddings"},
+        "description": {"type": "string", "maxLength": 200},
+        "url": {"type": "string", "title": "the API's base URL, such as http://host.docker.internal:11434/v1", "pattern": "^https?://[^/@\\s]+(/[^\\s]*)?$"},
+        "model": {"type": "string", "minLength": 1, "maxLength": 200},
+        "api_key_env": {"type": ["string", "null"], "title": "the name of an environment variable that holds the API key", "pattern": "^[A-Z_][A-Z0-9_]{0,63}$", "default": null},
+        "api_key_file": {"type": ["string", "null"], "title": "a file that holds the API key, read for each request; a relative path is from the folder models.yaml is in", "minLength": 1, "maxLength": 4096, "default": null},
+        "timeout": {"type": "integer", "title": "seconds to wait for each answer", "minimum": 1, "maximum": 3600, "default": 30},
+        "query_prefix": {"type": "string", "title": "text the model expects before each search", "maxLength": 200, "default": ""},
+        "passage_prefix": {"type": "string", "title": "text the model expects before each claim", "maxLength": 200, "default": ""},
+        "cutoff": {"type": ["number", "null"], "title": "how close a claim must be to a search to be found by meaning, from 0 to 1; knowr works it out by default", "minimum": 0, "maximum": 1, "default": null},
+        "notes_cutoff": {"type": ["number", "null"], "title": "the same for notes on a prompt", "minimum": 0, "maximum": 1, "default": null},
+        "settings": {
+          "type": "object",
+          "title": "fields added to each request, such as dimensions",
+          "default": {},
+          "propertyNames": {"not": {"enum": ["model", "input"]}},
+          "additionalProperties": {"anyOf": [{"type": "boolean"}, {"type": "integer"}, {"type": "number"}, {"type": "null"}, {"type": "string"}]}
+        }
+      }
+    },
+    "built-in": {
+      "type": "object",
+      "title": "the search model in knowr's image",
+      "additionalProperties": false,
+      "required": ["adapter"],
+      "properties": {
+        "adapter": {"const": "built-in"},
+        "description": {"type": "string", "maxLength": 200},
+        "cutoff": {"type": ["number", "null"], "title": "how close a claim must be to a search to be found by meaning, from 0 to 1; knowr works it out by default", "minimum": 0, "maximum": 1, "default": null},
+        "notes_cutoff": {"type": ["number", "null"], "title": "the same for notes on a prompt", "minimum": 0, "maximum": 1, "default": null}
+      }
+    },
     "command": {
       "type": "object",
       "title": "a program that reads the messages as JSON on standard input and prints the answer",
@@ -69,7 +107,7 @@
       "additionalProperties": false,
       "required": ["adapter", "model"],
       "properties": {
-        "adapter": {"type": "string", "title": "openai, command, or the name of one of the runner's adapters, such as claude-code", "pattern": "^[a-z0-9][a-z0-9._-]{0,39}$", "not": {"enum": ["openai", "command"]}},
+        "adapter": {"type": "string", "title": "openai, command, embeddings, built-in, or the name of one of the runner's adapters, such as claude-code", "pattern": "^[a-z0-9][a-z0-9._-]{0,39}$", "not": {"enum": ["openai", "command", "embeddings", "built-in"]}},
         "description": {"type": "string", "maxLength": 200},
         "model": {"type": "string", "title": "a model name: letters, digits, and .:/_- only, not starting with -", "pattern": "^[A-Za-z0-9.:/_][A-Za-z0-9.:/_-]{0,199}$"},
         "timeout": {"type": "integer", "title": "seconds to wait for each answer", "minimum": 1, "maximum": 3600, "default": 900},

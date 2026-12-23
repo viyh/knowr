@@ -24,6 +24,8 @@ Then:
 
 The container reaches your computer at `host.docker.internal`. Docker Desktop and Colima provide that name; with Docker Engine on Linux, add `--add-host=host.docker.internal:host-gateway` to knowr's run command (the watcher below adds it to its own container). Any OpenAI-compatible server works the same way (LM Studio, llama.cpp, vLLM, or a hosted API, whose key goes in an environment variable named by `api_key_env` or a file named by `api_key_file`; the Configuration page offers the files in the data folder whose names end in `.key`), and so does any program that reads the prompt on standard input (`adapter: command`, only in `models.yaml`). Everything a backend processes stays on your computer only if the backend does. [spec/04-store.md](../spec/04-store.md#model-backends) has the details.
 
+The same list holds [search models](search.md), which have an adapter of their own and can't process.
+
 ## Without a model
 
 knowr works without a model. Everything told or vacuumed is searchable right away, and `ask` shows it under "Unprocessed sources" (unless you turn off **Include unprocessed sources**).
@@ -93,7 +95,7 @@ process:
 
 `./scripts/knowr-process` without a name starts the watcher with the model chosen before.
 
-- **What it sees:** knowr's socket, `models.yaml`, and the key file of every model in it, all read-only. Keys come only from a file. After you add a model with a new key, run `./scripts/knowr-process` again so the watcher gets it.
+- **What it sees:** knowr's socket, `models.yaml`, and the key file of every model in it that processes, all read-only. Keys come only from a file. After you add a model with a new key, run `./scripts/knowr-process` again so the watcher gets it.
 - **With a command-line model:** it says so if the runner isn't running, and keeps trying until it is.
 - **What it logs:** one line per change, with counts and the approval rules' reasons, never what a source says.
 - **When a processing run fails:** a change whose tries run out isn't tried again until it changes, or until you click **Try again** on it, under Needs you on the [web UI's](commands.md#web-ui) Home page, which also says what went wrong. A backend that's down is tried again every minute and logged once.

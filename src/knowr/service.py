@@ -39,7 +39,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from knowr import __version__, browse, choice, connect, process, files, intake, keywords, lint, members, review, settings, settle
+from knowr import __version__, browse, choice, connect, process, files, intake, keywords, lint, members, review, searching, settings, settle
 from knowr.ask import Answer, AskError, answer, summary
 from knowr.health import Health, HealthError, load_paused
 from knowr.index import Index, IndexBuildError
@@ -143,6 +143,7 @@ class Service:
         self.instance = instance
         self.tokens = tokens
         self._indexes: dict[str, Index] = {}
+        self.search = searching.Search(instance)
         self._lock = threading.Lock()
         self.worksheets = Worksheets()
         self.sign_ins = SignIns()
@@ -167,6 +168,39 @@ class Service:
             if item["problem"] is None and item["name"] in locked:
                 item["problem"] = LOCKED
         return found
+
+    def searching(self) -> dict:
+        """The search models and the chosen one, and how many claims it has read."""
+        with self._lock:
+            progress = [index.progress for index in self._indexes.values()]
+        return self.search.status(progress)
+
+    def read_again(self) -> None:
+        """Has the search model read every space's claims in the background, if it hasn't yet."""
+
+        def refresh() -> None:
+            self.search.wake()
+            for name in self.instance.space_names():
+                try:
+                    self.refresh(self.instance.space(name))
+                except SpaceError:
+                    continue
+
+        threading.Thread(target=refresh, name="search", daemon=True).start()
+
+    def reindex(self) -> None:
+        """Has the search model read every space's claims again, in the background. Changes nothing if it can't answer."""
+        self.search.reconnect()
+        self.health.event("model", "Reindexing every claim")
+
+        def reread() -> None:
+            for name in self.instance.space_names():
+                try:
+                    self.index(self.instance.space(name)).reread()
+                except Exception:
+                    log.exception("reindexing space %s failed", name)
+
+        threading.Thread(target=reread, name="reindex", daemon=True).start()
 
     def space(self, name: str, caller: Caller, *, write: bool = False) -> Space:
         """The named space, if the caller may use it; a space a token can't read looks like one that doesn't exist.
@@ -206,7 +240,7 @@ class Service:
         with self._lock:
             index = self._indexes.get(space.name)
             if index is None:
-                index = self._indexes[space.name] = Index(space)
+                index = self._indexes[space.name] = Index(space, self.search.model)
             return index
 
     def ask(
@@ -305,6 +339,7 @@ class Service:
             except Exception:
                 log.exception("dropping replaced sources in space %s failed", space.name)
             self.refresh(space)
+        self.search.wake()
 
     def instructions(self, caller: Caller, spaces: bool = True) -> str:
         """The MCP server instructions, then one summary line for each space the caller can read, unless `spaces` is
@@ -331,6 +366,7 @@ class Service:
 
     def upkeep(self) -> None:
         """One round of upkeep in every space: disputes settled by time, and waiting changes past apply_after."""
+        self.search.wake()
         for name in self.instance.space_names():
             try:
                 space = self.instance.space(name)
@@ -720,6 +756,9 @@ async def show_health(request: Request) -> JSONResponse:
     if found["processing"]["problem"]:
         problem = found["processing"]["problem"]
         found["problems"].append(problem[:1].upper() + problem[1:])
+    found["search"] = await run_in_threadpool(service.searching)
+    if found["search"]["problem"]:
+        found["problems"].append(f"Searches match words only: {found['search']['problem']}")
     return JSONResponse(found)
 
 
@@ -743,6 +782,30 @@ async def use_model(request: Request) -> JSONResponse:
         service.health.event("model", f"Processing switched from {before} to {name}" if before else f"Processing uses {name}")
     note = LOCKED if name in service.health.locked() else None
     return JSONResponse({"name": name, "model": used["model"], "before": before, "note": note})
+
+
+async def show_search_model(request: Request) -> JSONResponse:
+    service, _ = _context(request)
+    return JSONResponse(await run_in_threadpool(service.searching))
+
+
+async def use_search_model(request: Request) -> JSONResponse:
+    service, _ = _context(request)
+    body = _fields(await _body(request), {"model": (str,)})
+    if not body.get("model"):
+        raise ApiError(400, "model is required: built-in, or a search model's name in models.yaml")
+    name = body["model"]
+    before = await run_in_threadpool(service.search.use, name)
+    if before != name:
+        service.health.event("model", f"Search switched from {before} to {name}")
+        service.read_again()
+    return JSONResponse({"name": name, "before": before, "enabled": service.search.listing()["enabled"]})
+
+
+async def reindex(request: Request) -> JSONResponse:
+    service, _ = _context(request)
+    await run_in_threadpool(service.reindex)
+    return JSONResponse({"started": True})
 
 
 async def health_report(request: Request) -> JSONResponse:
@@ -782,6 +845,8 @@ async def save_settings(request: Request) -> JSONResponse:
     body = _fields(await _body(request), {"settings": (dict,), "versions": (dict,), "confirm": (bool,)})
     found = await run_in_threadpool(settings.save, service.instance, space, body.get("settings") or {}, body.get("versions") or {}, bool(body.get("confirm")))
     service.health.event("setting", f"Settings changed in {space.name}")
+    if any(key.startswith("instance.search.") for key in body.get("settings") or {}):
+        service.read_again()
     return JSONResponse(found)
 
 
@@ -796,6 +861,8 @@ async def save_model(request: Request) -> JSONResponse:
     body = _fields(await _body(request), {"entry": (dict,), "version": (str,), "confirm": (bool,)})
     found = await run_in_threadpool(settings.save_model, service.instance, name, body.get("entry") or {}, body.get("version"), bool(body.get("confirm")))
     service.health.event("setting", f"The model {name} was saved")
+    if found["searches"] == name:
+        service.read_again()
     return JSONResponse(found)
 
 
@@ -1175,6 +1242,9 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
             Route("/v0/admin/s/{space}/settings", save_settings, methods=["POST"]),
             Route("/v0/admin/model", show_model),
             Route("/v0/admin/model", use_model, methods=["POST"]),
+            Route("/v0/admin/search-model", show_search_model),
+            Route("/v0/admin/search-model", use_search_model, methods=["POST"]),
+            Route("/v0/admin/search-model/reindex", reindex, methods=["POST"]),
             Route("/v0/admin/s/{space}/rebuild", rebuild, methods=["POST"]),
             Route("/v0/admin/s/{space}/lint", lint_space),
             Route("/v0/admin/s/{space}/lint/worksheets", lint_worksheets, methods=["POST"]),

@@ -50,6 +50,8 @@ export const spaces = async () => (await send("GET", path("spaces"))).spaces;
 export const health = () => send("GET", path("health"));
 export const control = (action, body) => send("POST", path("health", action), body);
 export const useModel = (name) => send("POST", path("model"), { model: name });
+export const useSearchModel = (name) => send("POST", path("search-model"), { model: name });
+export const reindex = () => send("POST", path("search-model", "reindex"));
 export const tryAgain = (space, change) => send("POST", path("health", "again"), { space, change });
 export const disconnect = (id) => send("POST", path("health", "disconnect"), { id });
 export const setups = async () => (await send("GET", path("connect"))).agents;

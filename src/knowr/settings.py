@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from knowr import changes, choice, edit, files, models, secrets, vacuum
+from knowr import changes, choice, edit, files, models, searching, secrets, vacuum
 from knowr.git import GitError
 from knowr.instance import Instance, Space, check_timezone
 from knowr.review import ReviewError, _fast_forward
@@ -42,12 +42,12 @@ class File:
 
 
 FILES = {
-    "instance": File("instance", "config.yaml", ("timezone",), space=False),
+    "instance": File("instance", "config.yaml", ("timezone", "search.enabled"), space=False),
     "config": File(
         "config",
         ".knowr/config.yaml",
         (
-            "description", "ask.default_budget", "ask.include_unprocessed", "ask.by_meaning", "map.enabled", "map.keywords", "map.summary",
+            "description", "ask.default_budget", "ask.include_unprocessed", "map.enabled", "map.keywords", "map.summary",
             "tell.worksheet_budget", "tell.max_operations", "tell.max_submissions", "tell.vacuum_action",
             "channels.ui", "channels.mcp", "channels.http", "channels.cli", "channels.vacuum", "channels.lint", "channels.share",
         ),
@@ -114,20 +114,23 @@ def save(instance: Instance, space: Space, values: dict[str, Any], versions: dic
                 if value is None and full not in OPTIONAL:
                     raise SettingsError(400, f"{key} needs a value")
                 steps.append((tuple(key.split(".")), edit.REMOVE if value is None else value))
-                notes.append(f"{file.path.rpartition('/')[2]} {key}: {_brief(_value(before, key))} -> {_brief(value)}")
+                if file.space:
+                    notes.append(f"{file.path.rpartition('/')[2]} {key}: {_brief(_value(before, key))} -> {_brief(value)}")
             if not steps:
                 continue
             changed = _rewrite(text, steps, file.path)
             after = _parse(changed, file.schema, file.path)
             _check(name, after, space)
             warnings += _loosened(name, before, after)
+            if name == "instance" and after["search"]["enabled"] and not before["search"]["enabled"]:
+                warnings += _read_away(instance)
             texts[name] = changed
         if not texts:
             return show(instance, space)
         _confirm(warnings, confirmed)
         inside = {FILES[name].path: text.encode() for name, text in texts.items() if FILES[name].space}
         if inside:
-            commit(space, inside, "knowr: change settings", [note for note in notes if not note.startswith("config.yaml timezone")])
+            commit(space, inside, "knowr: change settings", notes)
         if "instance" in texts:
             edit.write(instance.config_file, texts["instance"])
     return show(instance, Space(space.name, space.root, space.cache))
@@ -290,22 +293,25 @@ def commit(space: Space, texts: dict[str, bytes], subject: str, notes: list[str]
 
 # Models
 
-FIELDS = ("adapter", "description", "url", "model", "api_key_file", "max_tokens", "timeout", "daily_limit", "settings")
+FIELDS = ("adapter", "description", "url", "model", "api_key_file", "max_tokens", "timeout", "daily_limit", "settings", "query_prefix", "passage_prefix", "cutoff", "notes_cutoff")
 
 
 def show_models(instance: Instance) -> dict:
     """Every model in models.yaml as it's written, with what choice knows about it, and the key files there are."""
     text = _read(instance.root / models.FILE)
     entries = files.parse_yaml(text, "models", models.FILE)["models"]
-    about = choice.listing(instance)
-    known = {item["name"]: item for item in about["models"]}
+    about, search = choice.listing(instance), searching.Search(instance).listing()
+    known = {item["name"]: item for item in (*about["models"], *search["models"])}
+    entries = {models.BUILT_IN: {"adapter": models.BUILT_IN}} | entries
     return {
         "version": _version(text),
         "chosen": about["model"],
+        "searches": search["model"],
         "models": [
             {
                 "name": name,
                 "entry": entry,
+                "use": "search" if entry["adapter"] in models.SEARCH else "process",
                 "leaves": known[name]["leaves"] if name in known else None,
                 "problem": known[name]["problem"] if name in known else about["problem"],
             }
@@ -327,12 +333,18 @@ def save_model(instance: Instance, name: str, entry: dict, version: str | None, 
         _current(text, version, models.FILE)
         entries = files.parse_yaml(text, "models", models.FILE)["models"]
         old = entries.get(name)
+        if (name == models.BUILT_IN) != (entry.get("adapter", (old or {}).get("adapter", models.BUILT_IN)) == models.BUILT_IN):
+            raise SettingsError(400, f"{models.BUILT_IN} is the name of the search model that comes with knowr; use another")
+        if old and (entry.get("adapter", old["adapter"]) in models.SEARCH) != (old["adapter"] in models.SEARCH):
+            raise SettingsError(400, "a model that processes can't become one that searches, or the other way around; add another")
         if "command" in (entry.get("adapter"), held := (old or {}).get("adapter")) and not (held == "command" == entry.get("adapter", "command")):
             raise SettingsError(400, f"a model that runs a program can only be added in {models.FILE}")
         new = {key: value for key, value in {**(old or {}), **entry}.items() if value is not None}
         if new.get("api_key_file") and new.get("api_key_file") != (old or {}).get("api_key_file"):
             if not KEY_NAME.fullmatch(str(new["api_key_file"])) or new["api_key_file"] == models.RUNNER_KEY or not (instance.root / new["api_key_file"]).is_file():
                 raise SettingsError(400, "the key must be a file in the data folder whose name ends in .key")
+        if name == models.BUILT_IN:
+            new["adapter"] = models.BUILT_IN
         if new.get("api_key_file") and new.get("api_key_env"):
             raise SettingsError(400, f"this model takes its key from an environment variable; take api_key_env out of {models.FILE} first")
         steps = [(("models", name, key), new.get(key, edit.REMOVE)) for key in {**(old or {}), **new} if new.get(key, edit.REMOVE) != (old or {}).get(key, edit.REMOVE)]
@@ -360,20 +372,23 @@ def remove_model(instance: Instance, name: str, version: str | None) -> dict:
             raise SettingsError(404, f"{models.FILE} has no model named {name!r}")
         if choice.chosen(instance) == name:
             raise SettingsError(409, f"{name} is the model that processes; choose another one first")
+        if searching.chosen(instance) == name:
+            raise SettingsError(409, f"{name} is the model that searches; choose another one first")
         edit.write(path, _rewrite(text, [(("models", name), edit.REMOVE)], models.FILE))
     return show_models(instance)
 
 
 def _sends(name: str, old: dict | None, new: dict) -> list[str]:
     """Where a new or changed model sends text and its key, and whether it may now make more requests."""
-    if new["adapter"] == "command":
+    if new["adapter"] in ("command", models.BUILT_IN):
         return []
     outside = models.on_runner(new) or choice.leaves(new)
     host = new["adapter"] if models.on_runner(new) else urllib.parse.urlsplit(new["url"]).netloc
     moved = old is None or (old["adapter"], old.get("url")) != (new["adapter"], new.get("url"))
     found = []
     if moved and outside:
-        found.append(f"The text {name} processes may leave this computer, through {host}.")
+        text = "While it searches, every claim and what's searched for" if new["adapter"] in models.SEARCH else f"The text {name} processes"
+        found.append(f"{text} may leave this computer, through {host}.")
         if new.get("url", "").startswith("http://"):
             found.append(f"It goes to {host} without encryption.")
     if new.get("api_key_file") and (moved or old.get("api_key_file") != new["api_key_file"]):
@@ -381,6 +396,12 @@ def _sends(name: str, old: dict | None, new: dict) -> list[str]:
     if old is not None and outside and old.get("daily_limit") and (new.get("daily_limit") or float("inf")) > old["daily_limit"]:
         found.append(f"{name} may make more requests in a day, which can cost more.")
     return found
+
+
+def _read_away(instance: Instance) -> list[str]:
+    """Where the search model sends claims, if they may leave this computer."""
+    found = searching.Search(instance).listing()
+    return [f"Every claim, and what's searched for, may leave this computer, through {item['host']}." for item in found["models"] if item["name"] == found["model"] and item["leaves"]]
 
 
 # The vacuum

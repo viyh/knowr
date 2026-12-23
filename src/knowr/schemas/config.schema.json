@@ -15,8 +15,7 @@
       "default": {},
       "properties": {
         "default_budget": {"type": "integer", "minimum": 100, "maximum": 100000, "default": 2000},
-        "include_unprocessed": {"type": "boolean", "default": true},
-        "by_meaning": {"type": "boolean", "default": true}
+        "include_unprocessed": {"type": "boolean", "default": true}
       }
     },
     "map": {

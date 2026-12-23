@@ -1,12 +1,12 @@
 """Searching by meaning: the vectors in the index, how ask combines them with words, and doing without the model."""
 
 import logging
+import time
 
 import pytest
 
 from knowr import meaning
 from knowr.ask import Item, _merged, answer, ask
-from knowr.health import Health
 from knowr.index import Index
 from tests.test_index import commit, page
 
@@ -30,10 +30,17 @@ def ids(found):
     return [item.claim_id for item in found.shown]
 
 
+def wait_for(ready):
+    until = time.monotonic() + 10
+    while not ready():
+        assert time.monotonic() < until
+        time.sleep(0.02)
+
+
 def watch(monkeypatch):
     """Lists the passages the model reads from now on."""
-    read, real = [], meaning.Model.passages
-    monkeypatch.setattr(meaning.Model, "passages", lambda self, texts: real(self, [read.append(text) or text for text in texts]))
+    read, real = [], meaning.BuiltIn.passages
+    monkeypatch.setattr(meaning.BuiltIn, "passages", lambda self, texts: real(self, [read.append(text) or text for text in texts]))
     return read
 
 
@@ -87,18 +94,6 @@ def test_a_rebuild_gives_the_same_vectors(notes):
     assert vectors(index) == before
 
 
-def test_turning_it_off_drops_the_vectors_and_answers_as_word_search_does(notes, monkeypatch):
-    space, index = notes
-    vectors(index)
-    config = (space.root / ".knowr" / "config.yaml").read_text()
-    commit(space, {".knowr/config.yaml": config.replace("by_meaning: true", "by_meaning: false")})
-    assert vectors(index) == {} and ask(index, REWORDED).endswith("No matches.")
-    off = [ask(index, query) for query in ("laptops lunch", "BitLocker")]
-    commit(space, {".knowr/config.yaml": config})
-    monkeypatch.delenv("KNOWR_SEARCH_MODEL")
-    assert [ask(index, query) for query in ("laptops lunch", "BitLocker")] == off
-
-
 def test_an_index_built_without_the_model_gets_vectors_once_it_has_one(notes, search_model, monkeypatch):
     _, index = notes
     monkeypatch.delenv("KNOWR_SEARCH_MODEL")
@@ -107,15 +102,22 @@ def test_an_index_built_without_the_model_gets_vectors_once_it_has_one(notes, se
     assert len(vectors(index)) == 2
 
 
-def test_a_model_that_cant_load_leaves_word_search_and_says_so(notes, tmp_path, monkeypatch, caplog):
+def test_a_model_that_cant_load_leaves_word_search(notes, tmp_path, monkeypatch, caplog):
     _, index = notes
-    assert meaning.problem() is None
+    assert not meaning.failed()
     monkeypatch.setenv("KNOWR_SEARCH_MODEL", str(tmp_path / "missing"))
     with caplog.at_level(logging.WARNING):
         assert "k111111" in ask(index, "BitLocker") and ask(index, REWORDED).endswith("No matches.")
     assert len([record for record in caplog.records if "search model can't load" in record.message]) == 1
-    assert meaning.problem() == "The search model can't load, so searches match words only"
-    assert meaning.problem() in Health(tmp_path, tmp_path / "paused.json").snapshot()["problems"]
+    assert meaning.failed()
+
+
+def test_many_new_claims_are_read_in_the_background(notes, monkeypatch):
+    _, index = notes
+    monkeypatch.setattr("knowr.index.QUICK", 0)
+    assert "k111111" in ask(index, "BitLocker")
+    wait_for(lambda: index.progress == (2, 2))
+    assert ids(answer(index, REWORDED))[0] == "k111111"
 
 
 def test_the_map_and_past_dates_match_words_only(notes):

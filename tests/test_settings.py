@@ -68,7 +68,7 @@ def test_every_setting_in_the_schemas_is_on_the_page_or_kept_off_it():
         return [leaf for key, value in node["properties"].items() for leaf in leaves(value, root, f"{path}.{key}" if path else key)]
 
     every = {f"{name}.{leaf}" for name, file in settings.FILES.items() for leaf in leaves(files.schema(file.schema), files.schema(file.schema))}
-    assert every - set(settings.SETTINGS) == {*(f"{name}.version" for name in settings.FILES), "instance.process.model"}
+    assert every - set(settings.SETTINGS) == {*(f"{name}.version" for name in settings.FILES), "instance.process.model", "instance.search.model"}
     assert set(settings.SETTINGS) <= every
 
 
@@ -162,9 +162,9 @@ def keep(instance, name, entry, confirmed=False):
 
 def test_models_show_as_written_without_keys(modeled):
     found = settings.show_models(modeled)
-    assert [item["name"] for item in found["models"]] == ["small", "far", "own"]
+    assert [item["name"] for item in found["models"]] == ["built-in", "small", "far", "own"]
     assert found["keys"] == ["far.key"] and found["tools"] == ["claude-code"]
-    assert [item["leaves"] for item in found["models"]] == [False, True, False]
+    assert [item["leaves"] for item in found["models"]] == [False, False, True, False]
 
 
 def test_changing_a_model_keeps_the_rest_of_the_file(modeled):
@@ -212,7 +212,7 @@ def test_removing_a_model_but_not_the_one_that_processes(modeled):
     version = settings.show_models(modeled)["version"]
     assert "choose another one first" in str(refused(409, settings.remove_model, modeled, "small", version))
     refused(409, settings.remove_model, modeled, "far", "old")
-    assert [item["name"] for item in settings.remove_model(modeled, "far", version)["models"]] == ["small", "own"]
+    assert [item["name"] for item in settings.remove_model(modeled, "far", version)["models"]] == ["built-in", "small", "own"]
 
 
 def test_the_first_model_makes_the_file(instance):

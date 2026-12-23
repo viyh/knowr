@@ -42,7 +42,7 @@ SPACE = r"s/[^/]+"
 ROUTES = [
     ("GET", re.compile(r"spaces|health|connect")),
     ("POST", re.compile(r"health/(pause|resume|restart|disconnect|again)")),
-    ("POST", re.compile(r"model|restart")),
+    ("POST", re.compile(r"model|search-model(/reindex)?|restart")),
     ("DELETE", re.compile(r"(tokens|models)/[^/]+")),
     ("GET", re.compile(r"models|vacuum")),
     ("POST", re.compile(r"models/[^/]+|vacuum")),

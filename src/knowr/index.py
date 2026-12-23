@@ -6,7 +6,7 @@ import math
 import os
 import threading
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -24,13 +24,15 @@ log = logging.getLogger(__name__)
 
 SCHEMA_VERSION = "9"
 FILE_MODES = ("100644", "100755")
-VECTOR_BATCH = 256
+VECTOR_BATCH = 64
+QUICK = 256
+"""The most passages a quick model reads while a search waits. More are read in the background."""
 TRUST_STRENGTH = {"owner": "reviewed", "agent": "agent", "imported": "imported"}
 FTS = (
     "PRAGMA create_fts_index('doc', 'id', 'text', stemmer = 'porter', stopwords = 'english', "
     "ignore = '[^a-z0-9]+', strip_accents = 1, lower = 1, overwrite = 1)"
 )
-TABLES = f"""
+TABLES = """
 CREATE TABLE meta (key VARCHAR, value VARCHAR);
 CREATE TABLE page (path VARCHAR, kind VARCHAR, title VARCHAR, owner VARCHAR, stale_after VARCHAR,
     keywords VARCHAR[], claims INTEGER, text VARCHAR, commit VARCHAR, changed TIMESTAMP);
@@ -49,7 +51,7 @@ CREATE TABLE change (id VARCHAR, head VARCHAR, status VARCHAR, updated TIMESTAMP
 CREATE TABLE doc (id BIGINT NOT NULL, kind VARCHAR, page VARCHAR, section INTEGER, claim_id VARCHAR,
     raw_path VARCHAR, line_from INTEGER, line_to INTEGER, text VARCHAR, passage VARCHAR);
 CREATE SEQUENCE doc_id;
-CREATE TABLE vector (passage VARCHAR, v FLOAT[{meaning.DIMENSIONS}]);
+CREATE TABLE vector (passage VARCHAR, v FLOAT[]);
 """
 
 
@@ -239,14 +241,15 @@ class Snapshot:
     space: str
     config: dict
     repo: Repo
-    model: meaning.Model | None = None
-    """What the index's vectors come from; None when ask matches words only."""
+    vectors: str = ""
+    """The name of the search model the index's vectors come from; empty without one."""
 
 
 class Index:
-    """A space's index in the cache folder. Each read first brings it up to date with git."""
+    """A space's index in the cache folder. Each read first brings it up to date with git. The search model reads new
+    claims in the background when there are many, or when a server runs it, and searches use the vectors there are."""
 
-    def __init__(self, space: Space):
+    def __init__(self, space: Space, model: Callable[[], meaning.Model | None] = meaning.load):
         if space.cache is None:
             raise IndexBuildError("the space has no cache folder for its index")
         self.space = space
@@ -255,13 +258,21 @@ class Index:
         self._lock = threading.Lock()
         self._con: duckdb.DuckDBPyConnection | None = None
         self._config: dict = {}
+        self.model = model
+        """The search model to use now, or None."""
+        self._reading = False
+        self._dropped = 0
+        """How many times the vectors were dropped. Ones asked for before that aren't added after it."""
+        self._unread: int | None = None
+        self.progress = (0, 0)
+        """How many claims have a vector, and how many claims there are. Claims with the same passage count once."""
 
     @contextmanager
     def reading(self) -> Iterator[Snapshot]:
         with self._lock:
             self._refresh()
             assert self._con is not None
-            yield Snapshot(self._con, self.space.name, self._config, self.repo, self._model())
+            yield Snapshot(self._con, self.space.name, self._config, self.repo, _indexed(self._con))
 
     def refresh(self) -> None:
         with self._lock:
@@ -270,9 +281,21 @@ class Index:
     def rebuild(self) -> None:
         """Deletes the index file and builds it again from git."""
         with self._lock:
+            self._dropped += 1
             self._close()
             _remove(self.path)
             self._refresh()
+
+    def reread(self) -> None:
+        """Drops every vector, and has the search model read every claim again. Searches match words meanwhile."""
+        with self._lock:
+            self._refresh()
+            assert self._con is not None
+            self._dropped += 1
+            self._con.execute("DELETE FROM vector")
+            model = self.model()
+            self._count(self._con, model)
+            self._read_on(model)
 
     def close(self) -> None:
         with self._lock:
@@ -282,9 +305,6 @@ class Index:
         if self._con is not None:
             self._con.close()
             self._con = None
-
-    def _model(self) -> meaning.Model | None:
-        return meaning.load() if self._config["ask"]["by_meaning"] else None
 
     def _open(self) -> duckdb.DuckDBPyConnection:
         if self._con is not None:
@@ -314,21 +334,26 @@ class Index:
 
     def _refresh(self) -> None:
         con = self._open()
+        model = self.model()
         main = self.repo.resolve(changes.MAIN)
         if main is None:
             raise IndexBuildError(f"space {self.space.name} has no main branch")
         open_changes = changes.open_changes(self.repo)
         changes_key = ",".join(f"{item.id}:{item.head}:{item.status}" for item in sorted(open_changes, key=lambda p: p.id))
         meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
+        if model and model.dimensions and _size(con) not in (None, model.dimensions):
+            meta["model"] = None
         if meta.get("main") == main:
             self._config = json.loads(meta["config"])
-            if meta.get("changes") == changes_key and meta["model"] == _model_name(self._model()):
+            if meta.get("changes") == changes_key and meta["model"] == _model_name(model):
+                if self._unread is None:
+                    self._count(con, model)
+                self._read_on(model)
                 return
         con.begin()
         try:
             if meta.get("main") != main:
                 self._config = self._update_main(con, meta.get("main"), main)
-            model = self._model()
             self._update_vectors(con, model, meta.get("model"))
             if meta.get("changes") != changes_key:
                 self._update_changes(con, open_changes)
@@ -341,8 +366,10 @@ class Index:
             )
             con.commit()
         except BaseException:
+            self._unread = None
             con.rollback()
             raise
+        self._read_on(model)
 
     def _update_main(self, con: duckdb.DuckDBPyConnection, old: str | None, new: str) -> dict:
         tree = self.repo.tree(new)
@@ -541,19 +568,55 @@ class Index:
             _insert_docs(con, docs)
 
     def _update_vectors(self, con, model: meaning.Model | None, indexed: str | None) -> None:
-        """Gives each claim's passage a vector, and drops those no claim has or that another model made."""
+        """Drops the vectors that no claim has or that another model made, and has a quick model read a few new claims."""
         if model is None or model.name != indexed:
             con.execute("DELETE FROM vector")
-        if model is None:
-            return
         con.execute("DELETE FROM vector WHERE passage NOT IN (SELECT passage FROM doc WHERE passage IS NOT NULL)")
-        rows = con.execute(
-            "SELECT DISTINCT passage FROM doc WHERE passage IS NOT NULL AND passage NOT IN (SELECT passage FROM vector) ORDER BY passage"
-        ).fetchall()
-        for batch in batched((passage for (passage,) in rows), VECTOR_BATCH):
-            con.execute(
-                f"INSERT INTO vector SELECT unnest(?::VARCHAR[]), unnest(?::FLOAT[{meaning.DIMENSIONS}][])", [list(batch), list(model.passages(batch))]
-            )
+        self._count(con, model)
+        if model and model.quick and self._unread and self._unread <= QUICK:
+            for batch in batched(_unread(con), VECTOR_BATCH):
+                _add_vectors(con, batch, model.passages(batch))
+            self._count(con, model)
+
+    def _count(self, con, model: meaning.Model | None) -> None:
+        (claims,) = con.execute("SELECT count(DISTINCT passage) FROM doc").fetchone()
+        (read,) = con.execute("SELECT count(*) FROM vector").fetchone()
+        self.progress = read, claims
+        self._unread = claims - read if model else 0
+
+    def _read_on(self, model: meaning.Model | None) -> None:
+        """Starts reading the claims without a vector in the background, unless that's going on already."""
+        if model and self._unread and model.ready() and not self._reading:
+            self._reading = True
+            threading.Thread(target=self._read_claims, name=f"search-{self.space.name}", daemon=True).start()
+
+    def _read_claims(self) -> None:
+        """Gives each claim without a vector one, a batch at a time, until they all have one or the model can't answer.
+        The index is only locked between batches."""
+        batch: list[str] = []
+        vectors: list[list[float]] = []
+        model, dropped = None, self._dropped
+        try:
+            while True:
+                with self._lock:
+                    indexed = _indexed(self._con) if self._con else None
+                    if self._con and model and vectors and indexed == model.name and dropped == self._dropped:
+                        _add_vectors(self._con, batch, vectors)
+                    model, dropped = self.model(), self._dropped
+                    if self._con is None or model is None or indexed != model.name:
+                        self._reading = False
+                        return
+                    self._count(self._con, model)
+                    batch = _unread(self._con, VECTOR_BATCH)
+                    if not batch:
+                        self._reading = False
+                        return
+                vectors = model.passages(batch)
+        except meaning.Unavailable:
+            self._reading = False
+        except BaseException:
+            self._reading = False
+            raise
 
     def _update_keywords(self, con) -> None:
         con.execute("DELETE FROM keyword")
@@ -649,6 +712,34 @@ def _passage(title: str, headings: tuple[str, ...], text: str) -> str:
 
 def _model_name(model: meaning.Model | None) -> str:
     return model.name if model else ""
+
+
+def _indexed(con) -> str:
+    """The name of the search model the vectors come from."""
+    found = con.execute("SELECT value FROM meta WHERE key = 'model'").fetchone()
+    return found[0] if found else ""
+
+
+def _size(con) -> int | None:
+    """The size of the index's vectors, or None without any."""
+    found = con.execute("SELECT len(v) FROM vector LIMIT 1").fetchone()
+    return found[0] if found else None
+
+
+def _unread(con, limit: int | None = None) -> list[str]:
+    """Passages without a vector."""
+    rows = con.execute(
+        "SELECT DISTINCT passage FROM doc WHERE passage IS NOT NULL AND passage NOT IN (SELECT passage FROM vector) ORDER BY passage"
+        + (f" LIMIT {limit}" if limit else "")
+    ).fetchall()
+    return [passage for (passage,) in rows]
+
+
+def _add_vectors(con, passages: Iterable[str], vectors: list[list[float]]) -> None:
+    con.execute(
+        "INSERT INTO vector SELECT p, v FROM (SELECT unnest(?::VARCHAR[]) AS p, unnest(?::FLOAT[][]) AS v) WHERE p NOT IN (SELECT passage FROM vector)",
+        [list(passages), vectors],
+    )
 
 
 def _envelope_path(path: str) -> str:

@@ -32,13 +32,16 @@ More: pages/reference/hosts.md (2 matches)
 
 ## Searching by meaning
 
-With `ask.by_meaning` on, the default, a query also finds claims that say the same thing in other words. A small model in the image, MongoDB's mdbr-leaf-ir, turns each claim and query into a vector. It runs on the CPU and never uses the network. It reads English.
+A query also finds claims that say the same thing in other words. A search model turns each claim and query into a vector, and close vectors have close meanings.
 
-- **What it finds:** the 20 claims closest to the query, down to a closeness of 0.25, or 0.40 when `min_terms` is above 1, as for notes on a prompt. Those claims don't need `min_terms` words.
+- **The model:** by default the one in the image, MongoDB's mdbr-leaf-ir, which runs on the CPU, never uses the network, and reads English. An `embeddings` model in `models.yaml` can be chosen instead, for every space ([04-store.md](04-store.md#model-backends)).
+- **What it finds:** the 20 claims closest to the query, down to the model's cutoff, or its `notes_cutoff` when `min_terms` is above 1, as for notes on a prompt. Those claims don't need `min_terms` words.
+- **Cutoffs:** 0.25 and 0.40 for the model in the image. For another, knowr compares sample questions with sample passages, and puts the cutoffs 25% and 70% of the way from the average score of those that don't belong together to that of those that do. `cutoff` and `notes_cutoff` in the model's entry replace them.
 - **Order:** claims and text with every word of the query come first, ranked by words. The rest are merged by their rank in each list, with meaning counting 8 times as much as words.
 - **Tag:** a claim found only by meaning says `by meaning` in its tag, so an agent can tell a loose match from an exact one.
 - **Words only:** uncited text, unprocessed sources, `map`, and `as_of`.
-- **Without the model:** if it can't load, `ask` matches words only, and the log and the Health page say so. With no `KNOWR_SEARCH_MODEL`, or with `by_meaning` off, `ask` matches words only.
+- **While claims are read:** new claims are read in the background when there are more than 256, or when a server runs the model. Until then, `ask` finds by meaning the ones that have been read.
+- **Without the model:** `ask` matches words only when `search.enabled` is off, there's no `KNOWR_SEARCH_MODEL` for the model in the image, or the model can't load or answer. In the last case, the log and the Health page say so, and a server isn't asked again for a minute.
 
 ## The session's project
 
