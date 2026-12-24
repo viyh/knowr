@@ -23,10 +23,24 @@ git clone https://github.com/viyh/knowr.git && cd knowr
 
 ## Commands
 
-Run these inside the container with `docker exec -it knowr knowr`, or with the host script `./scripts/knowr`, which does that for you. To type just `knowr` anywhere, link the script into a folder on your `PATH`, from your copy of the repo:
+Run these inside the container with `docker exec -it knowr knowr`, or with the host script `./scripts/knowr`, which does that for you.
+
+To type just `knowr` anywhere, link the script into a folder on your `PATH`. Run these in your copy of the repo, then open a new terminal. If `~/.local/bin` is already on your `PATH`, skip the last line.
+
+On macOS, with zsh:
+
+```zsh
+mkdir -p ~/.local/bin
+ln -s "$PWD/scripts/knowr" ~/.local/bin/knowr
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
+```
+
+On Linux, with bash:
 
 ```bash
+mkdir -p ~/.local/bin
 ln -s "$PWD/scripts/knowr" ~/.local/bin/knowr
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 ```
 
 MCP clients get `ask`, `tell`, and `process` as tools, over stdio or at `/mcp` on the port.
