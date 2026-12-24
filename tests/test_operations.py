@@ -358,6 +358,24 @@ def test_sources_that_cant_be_read_are_left_for_the_checks(gate, sources):
     assert tidy(submission(claim), base, sheet)["operations"] == [claim]
 
 
+@pytest.mark.parametrize("operation", [
+    add_claim("shed-cam-2 records to port 8443.", [source(3)]),
+    replace("kf9a3c7", "The gate box is on port 8443.", sources=[source(3)]),
+    remove("kf9a3c7", sources=[source(3)]),
+    add_source("kf9a3c7", [source(3)]),
+    create_page(),
+    conflict(["kf9a3c7"], "The gate box is on port 8443.", [source(3)]),
+], ids=lambda operation: operation["op"])  # fmt: skip
+def test_an_operation_with_a_missing_or_garbled_field_is_a_problem_not_a_crash(gate, operation):
+    setup = gate(HEADED)
+    _, sheet, base = setup
+    for key in operation:
+        missing = {name: value for name, value in operation.items() if name != key}
+        assert check(setup, tidy(submission(missing), base, sheet)), key
+        for value in (7, {}, [None], [[]]):
+            assert check(setup, tidy(submission({**operation, key: value}), base, sheet)), (key, value)
+
+
 def test_grounding_ignores_case_and_punctuation_and_counts_today_and_yesterday(setup):
     assert check(setup, submission(
         add_claim("Since 2026-12-12, the build box's kex is MLKEM768X25519-SHA256.", [source(2)]),

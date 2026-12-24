@@ -329,7 +329,9 @@ def _cite_missing(operation: Any, unusable: dict[str, set[int]], worksheet: Work
     if not isinstance(operation, dict) or operation.get("op") not in TEXTS or not isinstance(operation.get("text"), str):
         return operation
     sources = operation.get("sources")
-    if not isinstance(sources, list) or not sources or not isinstance(operation.get("claim", ""), str):
+    if not isinstance(sources, list) or not sources:
+        return operation
+    if operation["op"] == "replace_claim" and not isinstance(operation.get("claim"), str):
         return operation
     for source in sources:
         ref = source.get("source") if isinstance(source, dict) else None
