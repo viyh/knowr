@@ -55,19 +55,19 @@ def setups(container: str) -> list[dict]:
         {
             "client": "claude-code",
             "name": "Claude Code",
-            "docs": "agents.md",
+            "docs": "connecting-agents.md",
             "steps": [
                 {"say": terminal, "copy": _command(*ADD["claude-code"], *stdio)},
                 {"say": "Optional: add this line to ~/.claude/CLAUDE.md, so it keeps what it learns while knowr is down.", "copy": FALLBACK},
                 _hooks_step("claude-code", container),
             ],
         },
-        {"client": "codex", "name": "Codex", "docs": "agents.md", "steps": [{"say": terminal, "copy": _command(*ADD["codex"], *stdio)}, _hooks_step("codex", container)]},
-        {"client": "agy", "name": "agy", "docs": "agents.md", "steps": [{"say": terminal, "copy": _command(*ADD["agy"], *stdio)}, _hooks_step("agy", container)]},
+        {"client": "codex", "name": "Codex", "docs": "connecting-agents.md", "steps": [{"say": terminal, "copy": _command(*ADD["codex"], *stdio)}, _hooks_step("codex", container)]},
+        {"client": "agy", "name": "agy", "docs": "connecting-agents.md", "steps": [{"say": terminal, "copy": _command(*ADD["agy"], *stdio)}, _hooks_step("agy", container)]},
         {
             "client": "claude-desktop",
             "name": "Claude Desktop",
-            "docs": "agents.md",
+            "docs": "connecting-agents.md",
             "steps": [{"say": f"Add this to {DESKTOP_CONFIG}, then quit and reopen it.", "copy": _desktop(stdio)}],
         },
         {

@@ -38,7 +38,7 @@ docker run -d --name knowr -v ~/knowr:/data -p 127.0.0.1:8767:8767 viyh/knowr
 docker exec knowr knowr ui
 ```
 
-**3. [Connect your agent](docs/agents.md):**
+**3. [Connect your agent](docs/connecting-agents.md):**
 
 ```bash
 # Claude Code
@@ -73,7 +73,7 @@ Your agent tells knowr, and from then on every agent you connect knows it.
 
 - [How it works](docs/how-it-works.md)
 - [Commands, settings, and the web UI](docs/commands.md)
-- [Connecting agents](docs/agents.md)
+- [Connecting agents](docs/connecting-agents.md)
 - [Pulling in memories](docs/vacuum.md) your agents already have
 - [Processing with a local model](docs/processing.md), to organize what knowr is told
 - [Searching by meaning](docs/search.md), and using another search model
