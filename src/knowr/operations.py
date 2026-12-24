@@ -284,12 +284,12 @@ def _path(parts) -> str:
 
 
 def tidy(submission: Any, base: Base, worksheet: Worksheet) -> Any:
-    """Puts each new page in its kind's folder, and fixes five harmless slips before the checks run. A page path that
-    leaves out pages/ or the kind's folder gets them when only one page fits; a new page's keywords past the limit are left out; a
-    name or number in a claim that another line of a cited source has gets that line cited (see _cite_missing); lines an operation
-    cites are taken out of entries that skip them as not_durable or out_of_scope, since the citation shows the line is
-    used; and a summary over the limit is cut at the last word that fits. Anything that isn't shaped like a submission
-    is left to the schema."""
+    """Puts each new page in its kind's folder, clears the notes on lines skipped as secret, and fixes five harmless
+    slips before the checks run. A page path that leaves out pages/ or the kind's folder gets them when only one page
+    fits; a new page's keywords past the limit are left out; a name or number in a claim that another line of a cited
+    source has gets that line cited (see _cite_missing); lines an operation cites are taken out of entries that skip
+    them as not_durable or out_of_scope, since the citation shows the line is used; and a summary over the limit is
+    cut at the last word that fits. Anything that isn't shaped like a submission is left to the schema."""
     if not isinstance(submission, dict) or not isinstance(submission.get("operations"), list):
         return submission
     operations = []
@@ -301,7 +301,8 @@ def tidy(submission: Any, base: Base, worksheet: Worksheet) -> Any:
         operations.append(_cite_missing(operation, unusable, worksheet, base))
     tidied = {**submission, "operations": operations}
     if isinstance(submission.get("skipped"), list):
-        tidied["skipped"] = _uncited(submission["skipped"], _cited(operations, worksheet), worksheet)
+        skipped = [{**entry, "note": None} if isinstance(entry, dict) and entry.get("reason") == "secret" else entry for entry in submission["skipped"]]
+        tidied["skipped"] = _uncited(skipped, _cited(operations, worksheet), worksheet)
     if isinstance(submission.get("summary"), str):
         tidied["summary"] = _shorten(submission["summary"], SUMMARY_LIMIT)
     return tidied

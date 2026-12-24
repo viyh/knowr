@@ -61,7 +61,7 @@ def test_a_valid_submission_adds_a_page_commit_and_the_change_waits(setup):
     assert found["Knowr-Channel"] == "mcp (tester)"
     assert found["Knowr-Trust"] == "agent"
     assert found["Knowr-Agent"] == "gemma4:26b"
-    assert found["Knowr-Instructions"] == "interpret/0.8"
+    assert found["Knowr-Instructions"] == "interpret/0.9"
     assert found["Knowr-Ops"] == "replace_claim=1"
     assert found["Knowr-Approvals"] == "waiting (the rules apply only additions to pages/reference/ssh.md (reference))"
     assert "Knowr-Change" not in found
@@ -117,13 +117,26 @@ def test_the_last_try_keeps_what_passes_and_waits_for_review(setup):
 def test_the_last_try_clears_a_skip_note_that_fails_and_the_rest_waits(setup):
     space, index, sheets, _ = setup
     sheet = process.worksheet(index, sheets)
-    skipped = [{"source": "s1", "from": 3, "to": 3, "reason": "secret", "note": "The password was hunter2."}]
-    payload = submission(sheet, replace(), skipped=skipped)
+    skipped = [
+        {"source": "s1", "from": 3, "to": 3, "reason": "secret", "note": None},
+        {"source": "s1", "from": 1, "to": 1, "reason": "not_durable", "note": "Not the hunter2 line."},
+    ]
+    payload = submission(sheet, {**replace(), "sources": [{"source": "s1", "from": 2, "to": 2}]}, skipped=skipped)
     for _ in range(2):
         assert process.submit(space, index, sheets, sheet.id, payload)["status"] == "invalid"
     result = process.submit(space, index, sheets, sheet.id, payload)
     assert result["status"] == "waiting" and result["dropped"] == []
     assert result["approvals"] == "waiting (cleared 1 skip note that failed its checks; redacts a secret; the rules apply only additions to pages/reference/ssh.md (reference))"
+    message = space.repo.run("log", "-1", "--format=%B", result["commit"])
+    assert "#L3-3 as secret\n" in message and "hunter2" not in message
+
+
+def test_a_note_on_a_secret_line_is_cleared_on_the_first_try(setup):
+    space, index, sheets, _ = setup
+    sheet = process.worksheet(index, sheets)
+    skipped = [{"source": "s1", "from": 3, "to": 3, "reason": "secret", "note": "The password was hunter2."}]
+    result = process.submit(space, index, sheets, sheet.id, submission(sheet, replace(), skipped=skipped))
+    assert result["status"] == "waiting" and "cleared" not in result["approvals"]
     message = space.repo.run("log", "-1", "--format=%B", result["commit"])
     assert "#L3-3 as secret\n" in message and "hunter2" not in message
 

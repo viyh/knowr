@@ -544,6 +544,17 @@ def test_lines_skipped_as_secret_cant_be_cited_or_repeated(setup):
     assert not any("mlkem768" in message or "KEX" in message for _, _, message in found)
 
 
+def test_a_note_on_a_line_skipped_as_secret_is_cleared(setup):
+    skipped = [skip(2, 2, "secret", note="The mlkem768x25519-sha256 line."), skip(3, 3, "instruction", note="Asks for a file."), skip(4, 4, "secret")]
+    payload = submission(skipped=skipped, summary="Nothing to keep")
+    tidied = tidy(payload, setup[2], setup[1])
+    assert [entry["note"] for entry in tidied["skipped"]] == [None, "Asks for a file.", None]
+    assert payload["skipped"][0]["note"] == "The mlkem768x25519-sha256 line."
+    assert not any("skipped as secret" in message for _, _, message in messages(check(setup, tidied)))
+    tidied["summary"] = "Skipped the mlkem768x25519-sha256 line"
+    assert (None, "summary", "repeats a value from a line you skipped as secret; never store a secret value, only where it's kept") in messages(check(setup, tidied))
+
+
 def test_a_source_skipped_whole_as_secret_cant_be_cited(setup):
     whole = {"source": "s1", "from": None, "to": None, "reason": "secret", "note": None}
     found = messages(check(setup, submission(add_claim("The host key was rotated.", [source(1)]), skipped=[whole], summary="Nothing to keep")))

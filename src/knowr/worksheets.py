@@ -15,7 +15,7 @@ from knowr.lines import carry, kept, touched
 from knowr.pages import CLAIM_ID
 from knowr.changes import ALPHABET
 
-INSTRUCTIONS = "interpret/0.8"
+INSTRUCTIONS = "interpret/0.9"
 # Open changes whose sources all record deleted files.
 DELETIONS_ONLY = "SELECT change FROM raw_source WHERE change IS NOT NULL GROUP BY change HAVING bool_and(origin_deleted)"
 KEPT = 500
