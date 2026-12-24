@@ -75,6 +75,9 @@ export function icon(name) {
 }
 
 /** The name of knowr's container, for commands. */
+/** A section with its title in a bar, and what goes beside the title, such as a status and its buttons. */
+export const box = (title, { beside, ...props }, ...content) => h("section", { class: "box", ...props }, h("header", { class: "box-head" }, h("h2", null, title), beside), content);
+
 export const CONTAINER = document.querySelector('meta[name="knowr-container"]').content;
 
 /** A command that runs one of knowr's scripts. */

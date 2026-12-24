@@ -3,7 +3,7 @@
 import * as api from "./api.js";
 import { link, refresh, state } from "./app.js";
 import { connecting, copyable, docs } from "./connect.js";
-import { count, fill, h, icon, script } from "./dom.js";
+import { box, count, fill, h, icon, script } from "./dom.js";
 import { openAdd } from "./drawer.js";
 import { follow, read, since, statuses, tiles, troubles } from "./health.js";
 import { info } from "./help.js";
@@ -81,8 +81,7 @@ function queue(health) {
 
 function queued(health, redraw) {
   const items = queue(health);
-  return items.length > 0 && h("section", { class: "box" },
-    h("h2", null, "Not processed yet ", running(health, "process").length > 0 && h("span", { class: "number" }, items.length), info("process")),
+  return items.length > 0 && box(["Not processed yet ", running(health, "process").length > 0 && h("span", { class: "number" }, items.length), info("process")], {},
     (all ? items : items.slice(0, FEW)).map(arrived),
     items.length > FEW && h("button", { class: "link", onclick: () => { all = !all; redraw(); } }, all ? "Show fewer" : `Show all ${items.length}`));
 }
@@ -100,7 +99,7 @@ const isNew = () => state.overview.pages.length === 0 && state.open.length === 0
 export async function homeView() {
   let [health, changes, agents] = await Promise.all([read(), api.recent(state.space, "7d"), api.setups()]);
   all = false;
-  const boxes = [
+  const parts = [
     [h("div"), needs, () => [waiting(), failed(health), state.overview.disputes, health.problems, troubles(health), Math.floor(Date.now() / 60000)]],
     [h("div"), () => [processing(health), vacuum(health)], () => [state.open, health.processing.model, health.parts.filter((part) => part.part !== "mcp").map(({ id, status, paused, restarting, again, state: { working, folders, problem } }) => [id, status, paused, restarting, again, working, problem, folders?.map((folder) => [folder.files, folder.last_sent])])]],
     [h("div"), () => (changes.length ? changes.slice(0, FEW).map((item) => event(item, true)) : h("p", { class: "none" }, "No changes in the last week.")), () => changes.slice(0, FEW)],
@@ -109,20 +108,19 @@ export async function homeView() {
     [h("div", { class: "tiles", role: "group", "aria-label": "Status" }), tiles, () => statuses(health)],
   ];
   const drawn = [];
-  const draw = (force) => boxes.forEach(([box, build, uses], index) => {
+  const draw = (force) => parts.forEach(([part, build, uses], index) => {
     const key = JSON.stringify(uses());
-    if (!force && (drawn[index] === key || box.querySelector(":focus-visible, a:active, button:active, button.info[aria-describedby]"))) return;
+    if (!force && (drawn[index] === key || part.querySelector(":focus-visible, a:active, button:active, button.info[aria-describedby]"))) return;
     drawn[index] = key;
-    fill(box, build(health));
+    fill(part, build(health));
   });
   draw();
-  const [need, doing, last, first, rest, status] = boxes.map(([box]) => box);
+  const [need, doing, last, first, rest, status] = parts.map(([part]) => part);
   const { pages, claims, description } = state.overview;
-  const section = (name, box, ...rest) => h("section", { class: "box" }, h("h2", null, name, rest), box);
   const page = h("div", { class: "column home" },
-    isNew() ? [heading("Welcome to knowr", "It remembers what you and your agents learn. This space is empty, so start with these."), first, status, section("Happening now", doing)]
+    isNew() ? [heading("Welcome to knowr", "It remembers what you and your agents learn. This space is empty, so start with these."), first, status, box("Happening now", {}, doing)]
       : [heading("Home", [description && [description, h("br")], h("span", { class: "faint" }, `${count(pages.length, "page")} and ${count(claims, "claim")}`)]),
-        status, section("Needs you", need), section("Happening now", doing), rest, section("Latest changes", last, h("a", { class: "all", href: link("recent") }, "See all"))]);
+        status, box("Needs you", {}, need), box("Happening now", {}, doing), rest, box("Latest changes", { beside: h("a", { href: link("recent") }, "See all") }, last)]);
   let latest = health.events[0]?.when;
   const fresh = isNew();
   follow(page, async () => {

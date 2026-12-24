@@ -2,12 +2,16 @@
 
 import { REPOSITORY } from "./app.js";
 import { copier, fill, h, icon } from "./dom.js";
+import { hinted } from "./help.js";
 
 /** Text to copy, with a button that copies it. Text of several lines has the button in its corner. */
 export const copyable = (text) => h("div", { class: text.includes("\n") ? "copyable block" : "copyable" }, h("pre", null, text), copier(text));
 
+const opens = (page) => ({ href: `${REPOSITORY}/blob/main/docs/${page}`, target: "_blank", rel: "noopener noreferrer" });
 /** A link to a page of knowr's documentation. */
-export const docs = (page, text) => h("a", { class: "docs", href: `${REPOSITORY}/blob/main/docs/${page}`, target: "_blank", rel: "noopener noreferrer" }, icon("link"), text);
+export const docs = (page, text) => h("a", { class: "docs", ...opens(page) }, icon("link"), text);
+/** The same as an icon, for the end of a section's bar. Its text shows on hover or focus. */
+export const guide = (page, text) => h("a", { class: "guide-link", "aria-label": text, ...opens(page), ...hinted(text) }, icon("guide"));
 
 let picked = null;
 

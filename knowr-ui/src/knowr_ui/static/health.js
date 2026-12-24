@@ -2,8 +2,8 @@
 
 import * as api from "./api.js";
 import { link, refresh, state, toast } from "./app.js";
-import { connecting, docs } from "./connect.js";
-import { count, day, fill, full, h, icon, script, time } from "./dom.js";
+import { connecting, guide } from "./connect.js";
+import { box, count, day, fill, full, h, icon, script, time } from "./dom.js";
 import { info } from "./help.js";
 
 const EVERY = 3000;
@@ -82,6 +82,8 @@ const sign = ([name, look, text]) => h("span", { class: `standing ${look}` }, ic
 const standing = (...about) => sign(judge(...about));
 const worst = (all) => all.reduce((one, other) => (RANKS.indexOf(other[1]) < RANKS.indexOf(one[1]) ? other : one));
 
+/** The page of the documentation about each component, and what it covers. */
+export const GUIDES = { processing: ["processing.md", "How processing works"], searching: ["search.md", "How searching by meaning works, and adding a model"], vacuum: ["vacuum.md", "How the vacuum works, and what it can collect"] };
 const LOOKS = { pause: "mark-hold", resume: "mark-go", restart: "mark-again" };
 
 /** Pause or Resume, and Restart, for a watcher, or without Restart, for one folder of the vacuum. */
@@ -155,7 +157,7 @@ function vacuumStatus(health, update) {
 }
 
 /** The model that processes, in a list to choose another from, and what a switch means before it's made. */
-export function chooser(health, redraw, update, { reasons = true, beside } = {}) {
+export function chooser(health, redraw, update, { reasons = true } = {}) {
   const { model: chosen, models } = health.processing;
   if (!models.length) return [];
   const parts = watchers(health);
@@ -183,8 +185,7 @@ export function chooser(health, redraw, update, { reasons = true, beside } = {})
       h("select", { "data-act": "choose a model", onchange: (event) => pick(event.target.value) },
         chosen === null && h("option", { value: "", selected: !wanted, disabled: true }, "Choose a model"),
         models.map(({ name, model, problem }) => h("option", { value: name, selected: name === (wanted?.name ?? chosen), disabled: Boolean(problem) && name !== chosen },
-          name === model ? name : `${name} (${model})`)))),
-      beside),
+          name === model ? name : `${name} (${model})`))))),
     reasons && models.filter((item) => item.problem && item.name !== chosen).map((item) => h("p", { class: "why" }, `${item.name} can't be chosen yet: ${item.problem}.`)),
     wanted && h("div", { class: "switch", role: "group", "aria-label": `Switch to ${wanted.name}` },
       h("div", null,
@@ -286,7 +287,7 @@ function reindexing({ search }, redraw, update) {
 export const searchStatus = (health) => sign(STATUS.searching(health));
 
 /** The model that searches, in a list to choose another from, and what a switch means before it's made. */
-export function searchChooser(health, redraw, update, { beside, question } = {}) {
+export function searchChooser(health, redraw, update, { question } = {}) {
   const { model: chosen, models, enabled } = health.search;
   const wanted = models.find((item) => item.name === finding && item.name !== chosen);
   const known = models.some((item) => item.name === chosen);
@@ -312,8 +313,7 @@ export function searchChooser(health, redraw, update, { beside, question } = {})
       h("select", { "data-act": "choose a search model", onchange: (event) => pick(event.target.value) },
         !known && h("option", { value: chosen, selected: !wanted, disabled: true }, chosen),
         models.map((item) => h("option", { value: item.name, selected: item.name === (wanted?.name ?? chosen), disabled: Boolean(item.problem) && item.name !== chosen },
-          `${item.name === "built-in" ? "Built in" : item.name} (${item.model})`)))),
-      beside),
+          `${item.name === "built-in" ? "Built in" : item.name} (${item.model})`))))),
     question,
     models.filter((item) => item.problem && item.name !== chosen).map((item) => h("p", { class: "why" }, `${item.name} can't be chosen yet: ${item.problem}.`)),
     wanted && h("div", { class: "switch", role: "group", "aria-label": `Switch to ${wanted.name}` },
@@ -533,7 +533,6 @@ function metrics(health) {
   const recent = health.tokens.filter((token) => elapsed(token.last) < HOUR).length;
   const cell = (name, about, value, note, target) => h("div", null, h("dt", null, target ? h("a", { href: link(target) }, name) : name, about), h("dd", null, h("strong", null, value), h("span", null, note)));
   return [
-    h("h3", null, "What knowr holds"),
     h("dl", null,
       cell("Pages", info("page"), pages.length.toLocaleString(), "in this space", "pages"),
       cell("Claims", info("claim"), claims.toLocaleString(), "on those pages"),
@@ -541,7 +540,6 @@ function metrics(health) {
       cell("Waiting", info("waiting"), waiting.toLocaleString(), "for you", "review"),
       cell("Disputes", info("dispute"), disputes.toLocaleString(), "open", "disputes"),
       cell("Data", info("data"), size(storage.used), storage.low ? h("span", { class: "problem" }, `Only ${size(storage.free)} free`) : `${size(storage.free)} free`)),
-    h("h3", null, "How it's doing"),
     h("dl", null,
       cell("Searches", info("searches"), searches.hour.toLocaleString(), "in the last hour"),
       cell("Search time", info("answering"), searches.average === null ? "-" : `${Math.round(searches.average * 1000)} ms`, "on average"),
@@ -630,14 +628,12 @@ export async function healthView(wanted) {
     fill(live, h("span", { class: "dot" }), h("span", null, `Live. knowr ${health.version}, running for `, since(health.started)));
     live.classList.remove("stale");
   };
-  const title = (name, words) => h("h2", null, words, " ", info(name), name === "resources" && period);
-  const box = (name, words) => h("section", { class: "box", "data-reveal": name === wanted ? "start" : null }, heads[name] ? h("div", { class: "box-head" }, title(name, words), heads[name][0]) : title(name, words), name === "processing" && boxes.model[0], name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)),
-    name === "vacuum" && docs("vacuum.md", "How the vacuum works, and what it can collect"));
+  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), GUIDES[name] && guide(...GUIDES[name])] }, name === "processing" && boxes.model[0], name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)));
   draw();
   const page = h("div", { class: "column wide health" },
     h("header", { class: "heading" }, h("div", null, h("h1", null, "Health"), live)),
-    h("section", { class: "box", "aria-label": "Metrics" }, boxes.metrics[0]),
-    box("processing", "Processing"), box("searching", "Search"), box("vacuum", "Vacuum"), box("connections", "Connections"), box("resources", "Resources"), box("activity", "Activity"));
+    box("Metrics", {}, boxes.metrics[0]),
+    section("processing", "Processing"), section("searching", "Search"), section("vacuum", "Vacuum"), section("connections", "Connections"), section("resources", "Resources"), section("activity", "Activity"));
   follow(page, update, (error) => {
     fill(live, h("span", { class: "dot" }), "Not updating: ", error.message);
     live.classList.add("stale");

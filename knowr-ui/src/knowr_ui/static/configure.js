@@ -3,9 +3,9 @@
 
 import * as api from "./api.js";
 import { link, refresh, state, toast } from "./app.js";
-import { copyable, docs } from "./connect.js";
-import { count, fill, h, icon, script } from "./dom.js";
-import { chooser, follow, processingStatus, read, searchChooser, searchProblem, searchStatus, since } from "./health.js";
+import { copyable, guide } from "./connect.js";
+import { box, count, fill, h, icon, script } from "./dom.js";
+import { chooser, follow, GUIDES, processingStatus, read, searchChooser, searchProblem, searchStatus, since } from "./health.js";
 import { info } from "./help.js";
 import { heading } from "./views.js";
 
@@ -255,8 +255,6 @@ function row(found, [key, label, text, extra = {}], changed) {
   return box;
 }
 
-const group = (title, ...content) => h("section", { class: "box" }, h("h2", null, title), content);
-
 /** Where unsaved changes wait, what a save would loosen, and what went wrong with it. */
 function saving(found, reload) {
   const bar = h("div", { class: "saving", role: "region", "aria-label": "Unsaved changes", hidden: true });
@@ -323,7 +321,7 @@ async function restart(box) {
   throw new Error("knowr hasn't answered for a minute. Check its container's log.");
 }
 
-const server = (health) => group("Server",
+const server = (health) => box("Server", {},
   h("div", { class: "setting" }, h("div", null, h("strong", null, "Restart knowr"), h("p", null, `Version ${health.version}, running for `, since(health.started), ". A restart takes a few seconds. Agents can't use knowr until it's back.")),
     asking("Restart", "again", "Restart now?", "Restart", restart)),
   h("div", { class: "setting" }, h("div", null, h("strong", null, "Signed-in browsers"), h("p", null, "Browsers stay signed in when knowr restarts. This signs out every one, including this one.")),
@@ -431,17 +429,23 @@ function modelForm(found, item, close, done, automatic) {
   return form;
 }
 
+/** What a model is chosen for. */
+const chosen = (use) => h("span", { class: "pill on" }, icon("check"), use);
+
 async function modelsTab() {
   let [found, health] = await Promise.all([api.models(), read()]);
   let editing = null;
   const choosing = h("div");
   const list = h("div");
+  const processes = h("div", { class: "status-row" });
+  const searches = h("div", { class: "status-row" });
   let drawn = null;
   const drawChoice = (force) => {
     const key = JSON.stringify([health.processing, health.parts.filter((item) => item.part === "process").map((item) => [item.status, item.paused, item.restarting, Boolean(item.state.working)])]);
     if (!force && key === drawn) return;
     drawn = key;
-    fill(choosing, health.processing.models.length ? chooser(health, () => drawChoice(true), update, { reasons: false, beside: processingStatus(health, update) }) : h("p", { class: "none" }, "No model processes yet, so agents do. To have a model do it without them, add one below."));
+    fill(processes, processingStatus(health, update));
+    fill(choosing, health.processing.models.length ? chooser(health, () => drawChoice(true), update, { reasons: false }) : h("p", { class: "none" }, "No model processes yet, so agents do. To have a model do it without them, add one below."));
   };
   const finding = h("div");
   let shown = null;
@@ -450,7 +454,8 @@ async function modelsTab() {
     if (!force && key === shown) return;
     shown = key;
     const { status } = health.search;
-    fill(finding, searchChooser(health, () => drawFinder(true), update, { beside: searchStatus(health) }),
+    fill(searches, searchStatus(health));
+    fill(finding, searchChooser(health, () => drawFinder(true), update),
       status === "off" && h("p", { class: "now" }, "Search doesn't use a model now, so this choice waits until you turn on ", h("a", { href: link("configuration", "search") }, "Use a search model"), "."),
       searchProblem(health.search));
   };
@@ -470,22 +475,25 @@ async function modelsTab() {
     editing = null;
     draw();
   };
-  const draw = () => fill(list,
-    found.models.map((item) => editing === item.name ? modelForm(found, item, close, done, item.name === health.search.model ? health.search.automatic : null) : h("div", { class: "entry" },
-      h("div", null, h("strong", null, item.name === BUILT_IN ? "Built in" : item.name), item.name === found.chosen && h("span", { class: "pill on" }, "Processes"), item.name === found.searches && h("span", { class: "pill on" }, health.search.enabled ? "Searches" : "Searches, when on"), item.leaves && h("span", { class: "pill" }, "May send data remotely"),
+  const add = h("div", { class: "controls" }, h("button", { class: "tinted", onclick: () => { editing = ""; draw(); } }, icon("plus"), "Add a model"));
+  const draw = () => {
+    add.hidden = editing === "";
+    fill(list, editing === "" && modelForm(found, null, close, done), found.models.map((item) => editing === item.name ? modelForm(found, item, close, done, item.name === health.search.model ? health.search.automatic : null) : h("div", { class: "entry" },
+      h("div", null, h("div", { class: "named" }, h("strong", null, item.name === BUILT_IN ? "Built in" : item.name), item.name === found.chosen && chosen("Processes"), item.name === found.searches && chosen(health.search.enabled ? "Searches" : "Searches, when on"), item.leaves && h("span", { class: "pill" }, "May send data remotely")),
         h("p", null, item.name === BUILT_IN ? [h("code", null, health.search.models.find((one) => one.name === BUILT_IN)?.model), ", for search"] : item.entry.adapter === "command" ? `Runs ${item.entry.command[0]}` : [h("code", null, item.entry.model), item.entry.url ? `, for ${item.use === "search" ? "search" : "processing"}` : `, through ${TOOLS[item.entry.adapter] ?? item.entry.adapter}`],
           item.entry.daily_limit && `, at most ${count(item.entry.daily_limit, "request")} a day`),
         item.entry.description && h("p", null, item.entry.description), item.problem && h("p", { class: "problem" }, `Can't ${item.use} yet: ${item.problem}.`)),
-      h("div", { class: "controls" }, h("button", { "aria-label": `Edit ${item.name}`, onclick: () => { editing = item.name; draw(); } }, "Edit"),
-        item.name !== found.chosen && item.name !== found.searches && item.name !== BUILT_IN && asking("Remove", "danger", `Remove ${item.name}?`, "Remove", async () => done(await api.removeModel(item.name, found.version), `Removed ${item.name}`))))),
-    editing === "" ? modelForm(found, null, close, done) : h("button", { class: "tinted", onclick: () => { editing = ""; draw(); } }, icon("plus"), "Add a model"));
+      h("div", { class: "controls" },
+        item.name !== found.chosen && item.name !== found.searches && item.name !== BUILT_IN && asking("Remove", "danger", `Remove ${item.name}?`, "Remove", async () => done(await api.removeModel(item.name, found.version), `Removed ${item.name}`)),
+        h("button", { "aria-label": `Edit ${item.name}`, onclick: () => { editing = item.name; draw(); } }, "Edit")))));
+  };
   draw();
   drawChoice();
   drawFinder();
   return [[
-    h("section", { class: "box" }, h("h2", null, "Processing ", info("processing")), choosing),
-    h("section", { class: "box" }, h("h2", null, "Search ", info("searching")), finding, docs("search.md", "How searching by meaning works, and adding a model")),
-    group("Models", list, docs("processing.md", "How models process, and setting one up")),
+    box(["Processing ", info("processing")], { beside: [processes, guide(...GUIDES.processing)] }, choosing),
+    box(["Search ", info("searching")], { beside: [searches, guide(...GUIDES.searching)] }, finding),
+    box("Models", { beside: [add, guide("processing.md", "How models process, and setting one up")] }, list),
   ], update];
 }
 
@@ -570,17 +578,19 @@ async function vacuumTab() {
     const button = h("button", { class: "primary", hidden: true, onclick: () => save({ watch: { ...found.watch, [key]: value } }, "Saved").catch((error) => toast(error.message, { bad: true })) }, "Save");
     return fill(box, h("div", null, h("strong", null, label), h("p", null, text)), h("div", { class: "controls" }, duration(value, TIME_UNITS, (next) => { value = next; button.hidden = !next; }, label), button));
   };
+  const add = h("div", { class: "controls" }, h("button", { class: "tinted", onclick: () => { editing = ""; draw(); } }, icon("plus"), "Add a folder"));
   const draw = () => {
-    fill(list,
+    add.hidden = editing === "";
+    fill(list, editing === "" && folderForm(found, null, null, close, save),
       found.folders.map((item, index) => editing === index ? folderForm(found, item, index, close, save) : h("div", { class: "entry" },
-        h("div", null, h("strong", null, item.name), item.preset && h("span", { class: "pill" }, PRESETS[item.preset] ?? item.preset),
+        h("div", null, h("div", { class: "named" }, h("strong", null, item.name), item.preset && h("span", { class: "pill" }, PRESETS[item.preset] ?? item.preset)),
           h("p", null, h("code", null, item.path ?? found.presets.find((one) => one.name === item.preset)?.path), item.include && `, ${item.include.join(", ")}`, item.exclude && `, except ${item.exclude.join(", ")}`,
             item.enable && `, with ${item.enable.map((option) => (OPTIONS[option] ?? option).toLowerCase()).join(", ")}`, item.workspaces && `, and ${count(item.workspaces.length, "project")}`)),
-        h("div", { class: "controls" }, h("button", { "aria-label": `Edit ${item.name}`, onclick: () => { editing = index; draw(); } }, "Edit"),
-          asking("Remove", "danger", `Stop collecting ${item.name}?`, "Remove", () => save({ folders: found.folders.toSpliced(index, 1) }, `Removed ${item.name}`))))),
-      found.folders.length === 0 && editing !== "" && h("p", { class: "none" }, "No folders yet. Add the agents whose memory knowr should collect."),
-      editing === "" ? folderForm(found, null, null, close, save) : h("button", { class: "tinted", onclick: () => { editing = ""; draw(); } }, icon("plus"), "Add a folder"));
-    fill(times, found.folders.length > 0 && group("Timing",
+        h("div", { class: "controls" },
+          asking("Remove", "danger", `Stop collecting ${item.name}?`, "Remove", () => save({ folders: found.folders.toSpliced(index, 1) }, `Removed ${item.name}`)),
+          h("button", { "aria-label": `Edit ${item.name}`, onclick: () => { editing = index; draw(); } }, "Edit")))),
+      found.folders.length === 0 && editing !== "" && h("p", { class: "none" }, "No folders yet. Add the agents whose memory knowr should collect."));
+    fill(times, found.folders.length > 0 && box("Timing", {},
       watch("interval", "Check every", "How often it looks for new and changed files."),
       watch("settle", "Wait until unchanged for", "So a file you're still editing isn't sent halfway."),
       state.spaces.length > 1 && h("div", { class: "setting" }, h("div", null, h("label", { for: "vacuum-space" }, "Space"), h("p", null, "Where it sends what it collects.")),
@@ -589,7 +599,7 @@ async function vacuumTab() {
   draw();
   drawCommand();
   return [[
-    h("section", { class: "box" }, h("h2", null, "Folders ", info("vacuum")), list, h("div", { class: "vacuum-now" }, command), docs("vacuum.md", "How the vacuum works, and what it can collect")),
+    box(["Folders ", info("vacuum")], { beside: [add, guide(...GUIDES.vacuum)] }, list, h("div", { class: "vacuum-now" }, command)),
     times,
   ], async () => {
     health = await read();
@@ -613,11 +623,12 @@ export async function configurationView(tab = "general") {
     api.settings(state.space), tab === "general" || tab === "search" ? read() : null, tab === "models" ? modelsTab() : tab === "vacuum" ? vacuumTab() : [[], null],
   ]);
   const [bar, changed] = saving(found, reload);
+  const guides = { processing: GUIDES.processing, search: GUIDES.searching };
   const page = h("div", { class: "column wide configuration" },
     heading("Configuration", state.spaces.length > 1 ? `Settings for the ${state.space} space, and for knowr itself.` : null),
     h("nav", { class: "tabs", "aria-label": "Settings" }, Object.entries(TABS).map(([name, title]) => h("a", { href: link("configuration", name), class: name === tab ? "here" : null, "aria-current": name === tab ? "page" : null }, title))),
-    own && SETTINGS[tab].map(([title, list]) => group(title, list.map((item) => row(found, typeof item[2] === "function" ? item.with(2, item[2](health)) : item, changed)))),
-    tab === "general" && [server(health), zones()], tab === "processing" && docs("processing.md", "How processing works"), content, bar);
+    own && SETTINGS[tab].map(([title, list], index) => box(title, { beside: index === 0 && guides[tab] && guide(...guides[tab]) }, list.map((item) => row(found, typeof item[2] === "function" ? item.with(2, item[2](health)) : item, changed)))),
+    tab === "general" && [server(health), zones()], content, bar);
   if (update) follow(page, update);
   return page;
 }

@@ -77,6 +77,14 @@ function hide() {
   tip.hidden = true;
 }
 
+/** What shows a hint while something is hovered or focused. */
+export const hinted = (text) => ({
+  onmouseenter: (event) => { if (!pinned) show(event.currentTarget, text); },
+  onmouseleave: () => { if (!pinned) hide(); },
+  onfocus: (event) => { if (!pinned && event.currentTarget.matches(":focus-visible")) show(event.currentTarget, text); },
+  onblur: (event) => { if (owner === event.currentTarget) hide(); },
+});
+
 /** A small (i) button that explains a term on hover, focus, or click. */
 export function info(term) {
   const [name, text] = TERMS[term];
@@ -84,10 +92,7 @@ export function info(term) {
     class: "info",
     type: "button",
     "aria-label": `About: ${name}`,
-    onmouseenter: () => { if (!pinned) show(button, text); },
-    onmouseleave: () => { if (!pinned) hide(); },
-    onfocus: () => { if (!pinned && button.matches(":focus-visible")) show(button, text); },
-    onblur: () => { if (owner === button) hide(); },
+    ...hinted(text),
     onclick: (event) => {
       event.preventDefault();
       event.stopPropagation();
