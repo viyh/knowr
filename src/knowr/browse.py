@@ -7,7 +7,10 @@ from knowr import approvals
 from knowr.ask import HIDDEN, AskError, Narrow, answer
 from knowr.index import Index, Snapshot, local_time
 from knowr.instance import Space
+from knowr.intake import MAX_NOTE
+from knowr.operations import KEYWORD_LIMIT, MAX_KEYWORDS
 from knowr.pages import parse_page
+from knowr.review import REASON_LIMIT
 
 SEARCH_BUDGET = 6000
 MAX_HISTORY = 50
@@ -21,7 +24,8 @@ class BrowseError(Exception):
 
 
 def overview(space: Space, index: Index) -> dict:
-    """The space's description, its counts, how many seconds a waiting change waits, and its pages, by path."""
+    """The space's description, its counts, how many seconds a waiting change waits, its pages, by path, and the
+    limits on what a person can type: keywords for a page, and the characters in a keyword, a reason, and a source's note."""
     with index.reading() as snapshot:
         rows = snapshot.con.execute("SELECT path, title, kind, claims, changed, keywords FROM page ORDER BY path").fetchall()
         (sources,) = snapshot.con.execute(f"SELECT count(*) FROM raw_source WHERE {WAITING}").fetchone()
@@ -39,6 +43,7 @@ def overview(space: Space, index: Index) -> dict:
         "unprocessed": sources,
         "disputes": disputed,
         "apply_after": approvals.wait_seconds(space.approvals.get("apply_after", "1d")),
+        "limits": {"keywords": MAX_KEYWORDS, "keyword": KEYWORD_LIMIT, "reason": REASON_LIMIT, "note": MAX_NOTE},
     }
 
 

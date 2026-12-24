@@ -23,9 +23,9 @@ import yaml
 from knowr import __version__, files
 from knowr.client import Client, ServiceError, Unreachable
 from knowr.health import stamp
+from knowr.intake import MAX_SOURCE_BYTES
 
 FOLDERS_ROOT = Path("/folders")
-MAX_BYTES = 1_000_000
 BATCH_BYTES = 4_000_000
 BATCH_SOURCES = 200
 DEFAULT_INTERVAL = 60.0
@@ -386,9 +386,9 @@ def read(candidate: Candidate) -> Found | Skipped | None:
         status = os.fstat(handle.fileno())
         if not stat.S_ISREG(status.st_mode):
             return Skipped(candidate, "not a regular file")
-        data = handle.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        return Skipped(candidate, f"larger than {MAX_BYTES:,} bytes")
+        data = handle.read(MAX_SOURCE_BYTES + 1)
+    if len(data) > MAX_SOURCE_BYTES:
+        return Skipped(candidate, f"larger than {MAX_SOURCE_BYTES:,} bytes")
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:

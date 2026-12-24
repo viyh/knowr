@@ -13,8 +13,6 @@ const GAP = 45;
 const WIDTH = 300;
 const HEIGHT = 46;
 const MANY = 10;
-const RESTARTING = 60;
-const LOW_DISK = 1024 ** 3;
 const RANKS = ["bad", "wait", "", "good"];
 const SVG = "http://www.w3.org/2000/svg";
 const SIGNS = {
@@ -73,7 +71,7 @@ const changeLink = (space, change) => h("a", { href: `#/${encodeURIComponent(spa
 /** A part's status: its icon, its look, and its words. */
 function judge(part, busy, next) {
   return next && part.status === "running" ? ["restart", "wait", "Switching"]
-    : part.restarting && elapsed(part.seen) < RESTARTING ? ["restart", "wait", "Restarting"]
+    : part.restarting && !part.overdue ? ["restart", "wait", "Restarting"]
     : part.status === "lost" ? ["alert", "bad", "Not reporting"]
     : part.status === "stopped" ? (part.restarting ? ["alert", "bad", "Didn't restart"] : ["close", "", "Stopped"])
     : part.state.problem ? ["alert", "bad", "Has a problem"]
@@ -138,7 +136,7 @@ export const tiles = (health) => Object.entries(TILES).map(([box, name]) => {
 /** What's wrong, in a few words each, with the box on the Health page that says more. */
 export const troubles = (health) => [
   ...Object.entries(TILES).map(([box, name]) => [STATUS[box](health), box, name]).filter(([[, look]]) => look === "bad").map(([[, , words], box, name]) => [`${name}: ${words.toLowerCase()}`, box]),
-  ...(health.storage.free < LOW_DISK ? [["Low disk space"]] : []),
+  ...(health.storage.low ? [["Low disk space"]] : []),
 ];
 export const statuses = (health) => Object.values(STATUS).map((status) => status(health));
 
@@ -542,7 +540,7 @@ function metrics(health) {
       cell("Unprocessed", info("unprocessed"), unprocessed.toLocaleString(), unprocessed === 1 ? "source" : "sources", "home"),
       cell("Waiting", info("waiting"), waiting.toLocaleString(), "for you", "review"),
       cell("Disputes", info("dispute"), disputes.toLocaleString(), "open", "disputes"),
-      cell("Data", info("data"), size(storage.used), storage.free < LOW_DISK ? h("span", { class: "problem" }, `Only ${size(storage.free)} free`) : `${size(storage.free)} free`)),
+      cell("Data", info("data"), size(storage.used), storage.low ? h("span", { class: "problem" }, `Only ${size(storage.free)} free`) : `${size(storage.free)} free`)),
     h("h3", null, "How it's doing"),
     h("dl", null,
       cell("Searches", info("searches"), searches.hour.toLocaleString(), "in the last hour"),

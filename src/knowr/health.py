@@ -386,7 +386,7 @@ class Health:
         with self._lock:
             hour = [seconds for moment, seconds in self._searches if now - moment <= 3600]
             parts = [
-                {"id": part.id, "part": part.kind, "status": part.status, "started": part.started, "seen": part.seen_at, "state": part.state, "paused": part.kind in self.paused, "held": _folders(self.paused) if part.kind == "vacuum" else [], "restarting": part.restarting, "leaving": part.leaving, "again": [list(key) for key in sorted(part.again)]}
+                {"id": part.id, "part": part.kind, "status": part.status, "started": part.started, "seen": part.seen_at, "state": part.state, "paused": part.kind in self.paused, "held": _folders(self.paused) if part.kind == "vacuum" else [], "restarting": part.restarting, "overdue": _overdue(part, now), "leaving": part.leaving, "again": [list(key) for key in sorted(part.again)]}
                 for part in self._parts.values()
             ]
             return {
@@ -401,7 +401,7 @@ class Health:
                 "refused": dict(self._refused),
                 "searches": {"hour": len(hour), "average": round(sum(hour) / len(hour), 3) if hour else None},
                 "vacuumed": {"hour": sum(files for moment, files in self._vacuumed if now - moment <= 3600)},
-                "storage": {"used": self._size[1], "free": free},
+                "storage": {"used": self._size[1], "free": free, "low": free < LOW_DISK},
                 "events": list(self._events),
             }
 
@@ -417,7 +417,7 @@ class Health:
         for part in self._parts.values():
             if part.status == "lost":
                 found.append(_sentence(f"{part.name} stopped reporting"))
-            elif part.status == "stopped" and part.restarting and now - part.seen > RESTART_TIME:
+            elif part.status == "stopped" and _overdue(part, now):
                 found.append(_sentence(f"{part.name} stopped to restart, and hasn't started again"))
             elif part.status == "running" and part.state.get("problem"):
                 found.append(_sentence(f"{part.name}: {part.state['problem']}"))
@@ -426,8 +426,13 @@ class Health:
                 found.append(f"{count} {'change' if count == 1 else 'changes'} failed every try and {'stays' if count == 1 else 'stay'} unprocessed")
         found += [_sentence(f"{name} isn't running") for name, running in self.children.items() if not running()]
         if free < LOW_DISK:
-            found.append("Less than 1 GB of disk space is free for knowr's data")
+            found.append(f"Less than {LOW_DISK // 1024**3} GB of disk space is free for knowr's data")
         return found
+
+
+def _overdue(part: Part, now: float) -> bool:
+    """Whether a part told to restart has been gone too long."""
+    return part.restarting and now - part.seen > RESTART_TIME
 
 
 def _sentence(text: str) -> str:

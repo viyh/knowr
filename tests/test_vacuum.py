@@ -603,7 +603,7 @@ def test_reading_refuses_links_and_files_that_are_not_text(tmp_path):
     target.write_text("text\n")
     (tmp_path / "link.md").symlink_to(target)
     os.mkfifo(tmp_path / "pipe.md")
-    (tmp_path / "big.md").write_text("x" * (vacuum.MAX_BYTES + 1))
+    (tmp_path / "big.md").write_text("x" * (vacuum.MAX_SOURCE_BYTES + 1))
     (tmp_path / "binary.md").write_bytes(b"\x80\x81\n")
     (tmp_path / "empty.md").write_text(" \n")
 

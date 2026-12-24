@@ -52,7 +52,7 @@ def test_the_overview_lists_pages_and_counts(basic):
     intake.tell(space, "The guest network is called Larkspur.\n", channel="cli", now=NOW)
     shown = browse.overview(space, index)
     assert (shown["space"], len(shown["pages"]), shown["claims"], shown["unprocessed"], shown["disputes"]) == ("basic", 7, 22, 1, 0)
-    assert shown["apply_after"] == 86400
+    assert shown["apply_after"] == 86400 and shown["limits"] == {"keywords": 8, "keyword": 40, "reason": 300, "note": 2000}
     [writing] = [page for page in shown["pages"] if page["path"] == "pages/policy/writing.md"]
     assert (writing["title"], writing["kind"], writing["claims"]) == ("Writing rules", "policy", 3)
 

@@ -324,8 +324,9 @@ def test_a_restart_is_a_problem_only_if_the_watcher_doesnt_come_back(kept, clock
     kept.control("restart", "process")
     assert kept.report(report(1)) == {"paused": False, "restart": True, "again": []}
     kept.report(report(1, ending=True))
-    assert kept.snapshot()["problems"] == []
+    assert kept.snapshot()["problems"] == [] and kept.snapshot()["parts"][0]["overdue"] is False
     clock.now += health.RESTART_TIME + 1
+    assert kept.snapshot()["parts"][0]["overdue"] is True
     assert kept.snapshot()["problems"] == ["Processing with qwen stopped to restart, and hasn't started again"]
     assert kept.report(report(2)) == {"paused": False, "restart": False, "again": []}
     assert kept.snapshot()["problems"] == []
@@ -425,3 +426,12 @@ def test_a_reporter_outlives_a_service_thats_down():
         while len(calls) < 3:
             tell(files=len(calls))
     assert len(calls) >= 4
+
+
+@pytest.mark.parametrize("spare, low", [(1, False), (-1, True)])
+def test_little_disk_space_is_a_problem(kept, monkeypatch, spare, low):
+    free = health.LOW_DISK + spare
+    monkeypatch.setattr(health.shutil, "disk_usage", lambda path: type("Usage", (), {"free": free}))
+    found = kept.snapshot()
+    assert found["storage"]["low"] is low and found["storage"]["free"] == free
+    assert found["problems"] == (["Less than 1 GB of disk space is free for knowr's data"] if low else [])

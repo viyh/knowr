@@ -218,7 +218,7 @@ function actions(shown, done, after, models) {
     }
   };
   const ask = (label, placeholder, send, danger) => {
-    const field = h("textarea", { rows: "2", placeholder, "aria-label": placeholder, maxlength: "500" });
+    const field = h("textarea", { rows: "2", placeholder, "aria-label": placeholder, maxlength: state.overview.limits.reason });
     const submit = () => {
       if (field.value.trim()) send(field.value.trim());
       else field.focus();
@@ -308,7 +308,7 @@ function conflict(item) {
   const [marked] = item.claims;
   const choose = (keep, question, label, message) => {
     const note = h("p", { class: "problem", hidden: true, role: "alert" });
-    const field = h("input", { type: "text", placeholder: "Why? (optional)", "aria-label": "Why?", maxlength: "500" });
+    const field = h("input", { type: "text", placeholder: "Why? (optional)", "aria-label": "Why?", maxlength: state.overview.limits.reason });
     const submit = async () => {
       bar.querySelectorAll("button").forEach((button) => (button.disabled = true));
       try {
@@ -357,10 +357,9 @@ export async function pageView(path) {
       section.items.map((item) => (item.type === "claim" ? claimRow(item) : prose(item.text))))));
 }
 
-const MOST_KEYWORDS = 8;
-
 /** A page's keywords, and the button that lets a person change them. */
 function keywordRow(page) {
+  const { keywords: most, keyword: longest } = state.overview.limits;
   const row = h("div", { class: "keywords", role: "group", "aria-label": "Keywords" });
   const label = () => h("span", { class: "with-info" }, "Keywords", info("keywords"));
   const show = () => fill(row, label(), page.keywords.map((word) => h("a", { class: "filter-chip", href: link("pages", new URLSearchParams({ keyword: word }).toString()), title: `Show pages with the keyword ${word}` }, word)),
@@ -368,7 +367,7 @@ function keywordRow(page) {
       : h("button", { class: "tinted small", onclick: () => edit([]) }, icon("plus"), "Add keywords"));
   const edit = (words) => {
     const others = [...new Set(state.overview.pages.flatMap((other) => other.keywords))].filter((word) => !words.includes(word)).sort((a, b) => a.localeCompare(b));
-    const input = h("input", { class: "picker", list: "known-keywords", maxlength: "40", placeholder: "Type one, then Enter", "aria-label": "Add a keyword", autocomplete: "off", spellcheck: "false" });
+    const input = h("input", { class: "picker", list: "known-keywords", maxlength: longest, placeholder: "Type one, then Enter", "aria-label": "Add a keyword", autocomplete: "off", spellcheck: "false" });
     const take = () => {
       const typed = input.value.split(",").map((word) => word.trim()).filter(Boolean);
       return [...words, ...typed.filter((word) => !words.some((kept) => kept.toLowerCase() === word.toLowerCase()))];
@@ -396,7 +395,7 @@ function keywordRow(page) {
       }
     } }, "Save");
     fill(row, label(), words.map((word) => h("button", { class: "filter-chip", "aria-label": `Remove ${word}`, title: "Remove", onclick: () => edit(words.filter((kept) => kept !== word)) }, word, icon("close"))),
-      words.length < MOST_KEYWORDS ? input : h("span", { class: "faint" }, `${MOST_KEYWORDS} is the most`),
+      words.length < most ? input : h("span", { class: "faint" }, `${most} is the most`),
       h("datalist", { id: "known-keywords" }, others.map((word) => h("option", { value: word }))), save, h("button", { class: "small", onclick: show }, "Cancel"));
     if (input.isConnected) input.focus();
   };

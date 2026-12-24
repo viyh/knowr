@@ -66,7 +66,7 @@ export function openAdd() {
   document.getElementById("toasts").replaceChildren();
   drawer.hidden = false;
   const text = h("textarea", { rows: "9", placeholder: "A fact, a decision, a preference, or how something is done", "aria-label": "What to add", id: "add-text" });
-  const note = h("input", { type: "text", id: "add-context", placeholder: "Where it's from, or what it's about", maxlength: "2000" });
+  const note = h("input", { type: "text", id: "add-context", placeholder: "Where it's from, or what it's about", maxlength: state.overview.limits.note });
   const problem = h("p", { class: "problem", hidden: true, role: "alert" });
   const save = h("button", { class: "primary", onclick: () => submit(false) }, icon("check"), "Add");
   const anyway = h("button", { hidden: true, onclick: () => submit(true) }, "Add it anyway");
