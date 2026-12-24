@@ -81,7 +81,7 @@ docker exec knowr knowr ui
 
 **Start on Home.** It shows what needs you, such as changes waiting for approval, disputes, and changes a model couldn't finish; what's happening now, including sources that aren't processed yet; and what changed last. In an empty space it lists first steps instead.
 
-**Narrow a search.** Above the results you can keep only claims or unprocessed sources, one type of page, or what's from the last day to the last year. **Exact** finds only text with exactly what you typed, as quotes do, and turning **Related** off leaves out claims found [by meaning](search.md).
+**Narrow a search.** Above the results you can keep only claims or unprocessed sources, one type of page, or what's from the last day to the last year. **Exact** finds only text with exactly what you typed, as quotes do. **Related** also finds claims [by meaning](search.md), and is on until you turn it off. Turning one on turns the other off.
 
 **Check on it.** The Health page shows whether everything is working, updated live: which model searches and how many claims it has read, what the model is processing, what the vacuum sent, which agents are connected, how much CPU and memory knowr uses, how much memory the model uses in Ollama, and recent activity. It needs no setup, and it starts over when knowr restarts. You can also choose the models that search and process, pause, resume, and restart processing and the vacuum, pause one of the vacuum's folders, disconnect a local agent's session, and revoke a token. **Connect an agent**, under Connections, shows the command for the agent you pick.
 

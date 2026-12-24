@@ -428,25 +428,26 @@ const SHOW = { claims: "Claims", unprocessed: "Unprocessed" };
 const SINCE = { "1d": "1 day", "7d": "1 week", "30d": "1 month", "91d": "3 months", "365d": "1 year" };
 let touched = null;
 
-/** What the search is narrowed to, kept in the page's address. A search in quotes is exact too. */
+/** What the search is narrowed to, kept in the page's address. A search in quotes is exact too. Exact and Related are never on together. */
 function searchFilters(typed, filters, { query, exact, related }) {
   const open = (name, next, text = typed) => {
     touched = name;
     go("search", text, ...(next.size ? [next.toString()] : []));
   };
-  const set = (name, value, text) => {
+  const set = (name, value, text, other) => {
     const next = new URLSearchParams(filters);
     next.delete(name);
+    if (other) next.delete(other);
     if (value) next.set(name, value);
     open(name, next, text);
   };
   const choose = (name, label, any, names) => h("select", { "aria-label": label, "data-filter": name, class: filters.has(name) ? "on" : null, onchange: (event) => set(name, event.target.value) },
     h("option", { value: "" }, any), Object.entries(names).map(([value, text]) => h("option", { value, selected: filters.get(name) === value }, text)));
-  const toggle = (name, text, title, on, off, value) => h("button", { class: "filter-chip", "data-filter": name, title, "aria-pressed": String(on), disabled: off, onclick: value }, text);
+  const toggle = (name, text, title, on, value) => h("button", { class: "filter-chip", "data-filter": name, title, "aria-pressed": String(on), onclick: value }, text);
   return h("div", { class: "filter-chips search-filters", role: "group", "aria-label": "Filters" },
     choose("show", "What to show", "All", SHOW), choose("kind", "Page type", "Any type", KINDS), choose("since", "Time", "Any time", SINCE),
-    toggle("exact", "Exact", "Only text with exactly what you typed, in any case. Quotes do the same.", exact, false, () => set("exact", exact ? null : "1", exact ? query : typed)),
-    related && toggle("related", "Related", "Also claims that say the same thing in other words", !exact && !filters.has("related"), exact, () => set("related", filters.has("related") ? null : "0")),
+    toggle("exact", "Exact", "Only text with exactly what you typed, in any case. Quotes do the same.", exact, () => set("exact", exact ? null : "1", exact ? query : typed, "related")),
+    related && toggle("related", "Related", "Also claims that say the same thing in other words", !exact && !filters.has("related"), () => set("related", exact || filters.has("related") ? null : "0", exact ? query : typed, "exact")),
     filters.size > 0 && h("button", { class: "link", "data-filter": "clear", onclick: () => open("show", new URLSearchParams()) }, "Clear"));
 }
 
