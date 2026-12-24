@@ -185,9 +185,10 @@ class Health:
     chosen gives the name of the model that should process, if one is chosen, and folders the version of vacuum.yaml
     in the data folder, if the vacuum can use it."""
 
-    def __init__(self, data: Path, paused_file: Path, clock: Callable[[], float] = time.monotonic, chosen: Callable[[], str | None] = lambda: None, folders: Callable[[], str | None] = lambda: None):
+    def __init__(self, data: Path, paused_file: Path, clock: Callable[[], float] = time.monotonic, chosen: Callable[[], str | None] = lambda: None, folders: Callable[[], str | None] = lambda: None, interval: Callable[[], float | None] = lambda: None):
         self.chosen = chosen
         self.folders = folders
+        self.interval = interval
         self.data = data
         self.paused_file = paused_file
         self.paused = load_paused(paused_file)
@@ -281,7 +282,7 @@ class Health:
 
     def report(self, body: dict) -> dict:
         """Takes a part's report, and answers a watcher with whether it should wait or restart and which changes to try
-        again, and an MCP session with whether it should disconnect. A watcher whose model is no longer the chosen one,
+        again, processing with how often to check, and an MCP session with whether it should disconnect. A watcher whose model is no longer the chosen one,
         or whose vacuum.yaml has changed, restarts. One that starts takes the place of the one that's gone."""
         name, kind, every = body.get("id"), body.get("part"), body.get("every")
         state, used, loaded = body.get("state"), body.get("usage"), body.get("loaded")
@@ -297,6 +298,7 @@ class Health:
             raise HealthError("loaded is for processing, and needs memory and gpu as numbers")
         now = self.clock()
         chosen = self.chosen() if kind == "process" else None
+        interval = self.interval() if kind == "process" else None
         listed = self.folders() if kind == "vacuum" and state.get("file") else None
         with self._lock:
             part = self._parts.get(name)
@@ -328,7 +330,7 @@ class Health:
             if (chosen is not None and state.get("name") != chosen) or (listed is not None and state["file"] != listed):
                 part.restarting = True
             part.again &= part.failures
-            held = {"folders": _folders(self.paused)} if kind == "vacuum" else {}
+            held = {"folders": _folders(self.paused)} if kind == "vacuum" else {"interval": interval} if interval else {}
             return {**held, "paused": part.kind in self.paused, "restart": part.restarting, "again": [list(key) for key in sorted(part.again)]}
 
     def _end(self, part: Part, status: str) -> None:
@@ -473,6 +475,7 @@ class Reporter:
         self.paused = False
         self.folders: set[str] = set()
         self.restart = False
+        self.interval: float | None = None
         self.again: set[tuple[str, str]] = set()
         self._lock = threading.Lock()
         self._sending = threading.Lock()
@@ -497,9 +500,9 @@ class Reporter:
         return found
 
     def wait(self, seconds: float, stop: threading.Event) -> None:
-        """Waits, but not past stop, a pause or a resume, a restart, or a change to try again."""
-        paused, folders, end = self.paused, self.folders, time.monotonic() + seconds
-        while (left := end - time.monotonic()) > 0 and not self.restart and not self.again and self.paused == paused and self.folders == folders:
+        """Waits, but not past stop, a pause or a resume, a restart, a new interval, or a change to try again."""
+        paused, folders, interval, end = self.paused, self.folders, self.interval, time.monotonic() + seconds
+        while (left := end - time.monotonic()) > 0 and not self.restart and not self.again and self.paused == paused and self.folders == folders and self.interval == interval:
             if stop.wait(min(1.0, left)):
                 return
 
@@ -532,4 +535,5 @@ class Reporter:
             if isinstance(answer, dict):
                 self.paused, self.restart = bool(answer.get("paused")), bool(answer.get("restart"))
                 self.folders = set(answer.get("folders") or [])
+                self.interval = answer.get("interval")
                 self.again = {(space, change) for space, change in answer.get("again") or []}

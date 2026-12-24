@@ -612,8 +612,10 @@ def watch(
     ready: Callable[[], str | None] = lambda: None,
     locked: Sequence[str] = (),
     again: Callable[[], set[tuple[str, str]]] = set,
+    pace: Callable[[], float | None] = lambda: None,
 ) -> int:
-    """Processes each unprocessed change in turn with a backend, every interval, until stop is set. With spaces, each
+    """Processes each unprocessed change in turn with a backend, every interval, until stop is set. When pace() gives a
+    number of seconds, that's the interval from then on. With spaces, each
     round covers every space it lists, and a change is named with its space.
 
     A change whose tries run out isn't tried again until it changes, or until again() names its space and ID, which
@@ -803,7 +805,10 @@ def watch(
                     problem(f"{label}: can't save or remove its failed replies in {keep}: {error.strerror}")
         cycle += 1
         if cycles is None or cycle < cycles:
-            tell(checked=stamp())
+            if (every := pace()) and every != interval:
+                interval = every
+                _say(out, f"checking every {interval:g}s")
+            tell(checked=stamp(), interval=interval)
             sleep(interval)
     if stop.is_set():
         _say(out, "stopping on request")

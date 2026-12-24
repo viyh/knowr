@@ -62,8 +62,11 @@ class UI:
     def cli(self, *args, input=None):
         return subprocess.run([KNOWR, *args], env=self.env, input=input, capture_output=True, text=True, timeout=60)
 
+    def link(self):
+        return re.fullmatch(rf"http://127\.0\.0\.1:{self.port}/#code=(\S+)\n\nOpen it within 10 minutes\. It works once\.\n", self.cli("ui").stdout)[1]
+
     def sign_in(self):
-        code = re.fullmatch(rf"http://127\.0\.0\.1:{self.port}/#code=(\S+)\n\nOpen it within 10 minutes\. It works once\.\n", self.cli("ui").stdout)[1]
+        code = self.link()
         return code, self.request("POST", "/sign-in", {"code": code})[1]["session"]
 
 
@@ -98,6 +101,23 @@ def test_a_link_signs_in_once(ui):
     assert status == 401 and "used already" in answer["error"]
     assert ui.request("POST", "/sign-out", {}, session=session)[0] == 200
     assert ui.request("GET", "/api/spaces", session=session)[0] == 401
+
+
+def test_a_sign_in_lasts_as_long_as_the_setting(ui):
+    config, kept = ui.root / "data" / "config.yaml", ui.root / "data" / "sessions.json"
+    before, known = config.read_text(), set(json.loads(kept.read_text())["sessions"]) if kept.exists() else set()
+    try:
+        for text, lasts in ((before, 30 * 86400), (before + "web_ui:\n  sign_in_lasts: 12h\n", 12 * 3600), ("not: [valid", 30 * 86400)):
+            code = ui.link()
+            config.write_text(text)
+            assert ui.request("POST", "/sign-in", {"code": code})[0] == 200
+            config.write_text(before)
+            sessions = json.loads(kept.read_text())["sessions"]
+            [new] = set(sessions) - known
+            known.add(new)
+            assert abs(sessions[new] - time.time() - lasts) < 60
+    finally:
+        config.write_text(before)
 
 
 @pytest.mark.parametrize("path", ["/api/spaces", "/api/health", "/api/connect", "/api/s/me/browse", "/api/s/me/changes", "/api/s/me/recent"])

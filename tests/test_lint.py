@@ -140,6 +140,9 @@ def test_open_changes_older_than_two_weeks(space):
     assert findings(space, date(2026, 12, 5)) == [
         ("unprocessed-old", f"change {receipt['change']}", None, "open for 15 days, since 2026-11-20; review it or reject it")
     ]
+    space.config["lint"]["old_after"] = "3w"
+    assert findings(space, date(2026, 12, 11)) == [] and len(findings(space, date(2026, 12, 12))) == 1
+    space.config["lint"]["old_after"] = "14d"
     from knowr import review
 
     review.approve(space, receipt["change"], "Pat")

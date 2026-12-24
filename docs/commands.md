@@ -76,7 +76,7 @@ docker exec knowr knowr ui
 ```
 
 - The link works once, within 10 minutes. Run the command again for a new one, or to sign in another browser.
-- A browser stays signed in for 30 days, or until you sign out. **Sign out all browsers**, on the Configuration page, ends every one.
+- A browser stays signed in for 30 days, or as long as you set, or until you sign out. **Sign out all browsers**, on the Configuration page, ends every one.
 - Anyone who can run `docker exec` can sign in, which is the same access the CLI has. More is in [Security](security.md#security).
 
 **Start on Home.** It shows what needs you, such as changes waiting for approval, disputes, and changes a model couldn't finish; what's happening now, including sources that aren't processed yet; and what changed last. In an empty space it lists first steps instead.
@@ -95,9 +95,11 @@ Each of these can be changed on the web UI's Configuration page or in its file. 
 
 - **`timezone`:** the time zone for the dates and times knowr records and shows, such as when a source arrived and when a claim was made. knowr uses the first of: `TZ` on the run command (`-e TZ=America/Los_Angeles`), `timezone` in this file, your computer's zone if you mount it (`-v /etc/localtime:/etc/localtime:ro`, which works under Colima and on Linux), and UTC. It logs the zone it uses when it starts (`docker logs knowr`), and the vacuum and process watchers take it from knowr. A change takes effect when knowr restarts.
 - **`process.model`:** the model in `models.yaml` that [processes unattended](processing.md#processing-unattended). `knowr model use` and the web UI set it, and leave the rest of the file as it is.
+- **`process.interval`:** how often it checks for changes to process, such as `60s`, the default, or `5m`. A change takes effect within seconds, unless the watcher was started with `--interval`, which is used instead.
+- **`web_ui.sign_in_lasts`:** how long a browser stays signed in to the web UI, such as `12h`, `30d`, the default, or `8w`. It applies to each browser from its next sign-in; to end the current ones, use **Sign out all browsers**.
 - **`search.enabled` and `search.model`:** whether searches use a [search model](search.md), and which one: `built-in`, the default, or one in `models.yaml`.
 
-A setting knowr can't use stops the start, and the log names the file and the problem. Each space has its own settings in `.knowr/config.yaml` (the search budget, the topic map, and how vacuumed sources are handled) and `.knowr/approvals.yaml` (what applies on its own and what waits for review). `.knowr/secrets.yaml`, which is optional, adds secret formats to look for and values to allow. Saving a space's settings in the web UI commits them to its git repo; if you edit the files yourself, commit them too.
+A setting knowr can't use stops the start, and the log names the file and the problem. Each space has its own settings in `.knowr/config.yaml` (the search budget, the topic map, how changes are processed, how vacuumed sources are handled, and when lint lists an open change) and `.knowr/approvals.yaml` (what applies on its own and what waits for review). `.knowr/secrets.yaml`, which is optional, adds secret formats to look for and values to allow. Saving a space's settings in the web UI commits them to its git repo; if you edit the files yourself, commit them too.
 
 The data folder also holds `models.yaml`, for models that [process](processing.md) and [search](search.md), `vacuum.yaml`, for [the vacuum's folders](vacuum.md), `tokens.yaml`, for [network tokens](security.md#network-access-and-tokens), and `sessions.json`, for signed-in browsers.
 

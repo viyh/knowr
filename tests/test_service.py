@@ -382,10 +382,10 @@ def test_the_cli_pauses_resumes_and_restarts(served):
     served.local("POST", "/v0/admin/health/reports", body)
     paused = served.cli("pause", "process")
     assert paused.returncode == 0 and paused.stdout.startswith("Paused processing.")
-    assert served.local("POST", "/v0/admin/health/reports", body).body == {"paused": True, "restart": False, "again": []}
+    assert served.local("POST", "/v0/admin/health/reports", body).body == {"paused": True, "restart": False, "again": [], "interval": 60}
     assert served.cli("resume", "process").stdout == "Resumed processing.\n"
     assert served.cli("restart", "process").returncode == 0
-    assert served.local("POST", "/v0/admin/health/reports", body).body == {"paused": False, "restart": True, "again": []}
+    assert served.local("POST", "/v0/admin/health/reports", body).body == {"paused": False, "restart": True, "again": [], "interval": 60}
     refused = served.cli("resume", "vacuum")
     assert refused.returncode != 0 and "the vacuum isn't paused" in refused.stderr
     served.local("POST", "/v0/admin/health/reports", body | {"ending": True})

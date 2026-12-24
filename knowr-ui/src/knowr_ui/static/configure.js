@@ -18,6 +18,7 @@ const PAGE_KINDS = { policy: "Policy", procedure: "Procedure", status: "Status",
 const WAIT_UNITS = { m: "minutes", h: "hours", d: "days" };
 const LONG_UNITS = { d: "days", w: "weeks", y: "years" };
 const TIME_UNITS = { s: "seconds", m: "minutes", h: "hours" };
+const SIGN_IN_UNITS = { h: "hours", d: "days", w: "weeks" };
 
 /** What a search model does, which one is chosen, and where to change it. */
 function searchModel({ search }) {
@@ -37,6 +38,7 @@ const SETTINGS = {
     ]],
     ["knowr", [
       ["instance.timezone", "Time zone", "For the dates and times knowr records and shows. It changes when knowr restarts. If the container sets TZ, that's used instead.", { zones: true }],
+      ["instance.web_ui.sign_in_lasts", "Stay signed in for", "How long a browser stays signed in to this web UI. A change applies from its next sign-in.", { units: SIGN_IN_UNITS }],
     ]],
   ],
   search: [
@@ -52,6 +54,9 @@ const SETTINGS = {
     ]],
   ],
   processing: [
+    ["When it runs", [
+      ["instance.process.interval", "Check every", "How often it looks for changes to process. If knowr-process was started with --interval, that's used instead.", { units: TIME_UNITS }],
+    ]],
     ["Limits", [
       ["config.tell.worksheet_budget", "Worksheet size", "How much text a model or an agent gets at once: the source, and the claims it could change. A larger one shows more, but needs a model that can handle it.", { unit: "tokens" }],
       ["config.tell.max_operations", "Most operations", "The most operations one answer can have.", { unit: "operations" }],
@@ -86,6 +91,7 @@ const SETTINGS = {
       ["approvals.late_facts", "Older facts that arrive late", "What to do with a fact older than the claim it would replace.", { choices: { history: "Keep as an earlier version", dispute: "Make it a dispute" } }],
       ["approvals.undated_since", "Date of a claim without one", "What an older fact is compared with.", { choices: { source: "Its newest source's date", recorded: "The day it was recorded" } }],
       ["approvals.defaults.stale_after", "Claims go stale after", "How long without a new source before knowr lint lists a claim to check again. Rules can set their own.", { units: LONG_UNITS }],
+      ["config.lint.old_after", "An open change is old after", "How long a change can stay unprocessed or waiting before knowr lint lists it.", { units: LONG_UNITS }],
     ]],
     ["How far sources are trusted", [
       ["config.channels.ui", "What you add here", "Text from Add in this web UI.", { choices: TRUST }],
@@ -320,7 +326,7 @@ async function restart(box) {
 const server = (health) => group("Server",
   h("div", { class: "setting" }, h("div", null, h("strong", null, "Restart knowr"), h("p", null, `Version ${health.version}, running for `, since(health.started), ". A restart takes a few seconds. Agents can't use knowr until it's back.")),
     asking("Restart", "again", "Restart now?", "Restart", restart)),
-  h("div", { class: "setting" }, h("div", null, h("strong", null, "Signed-in browsers"), h("p", null, "A browser stays signed in for 30 days, even when knowr restarts. This signs out every one, including this one.")),
+  h("div", { class: "setting" }, h("div", null, h("strong", null, "Signed-in browsers"), h("p", null, "Browsers stay signed in when knowr restarts. This signs out every one, including this one.")),
     asking("Sign out all browsers", "danger", "Sign out everywhere?", "Sign out", async () => { await api.signOutAll(); location.reload(); })));
 
 // Models

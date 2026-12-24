@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 
 import pytest
 
@@ -383,6 +384,18 @@ def test_a_reporter_takes_its_answers_and_a_pause_or_restart_ends_its_wait():
         threading.Timer(0.1, answer.update, [{"restart": True}]).start()
         tell.wait(30, threading.Event())
         assert tell.restart
+
+
+def test_a_new_interval_ends_a_reporters_wait():
+    answer = {"interval": 3600}
+    with Reporter(lambda body: answer, "process", every=0.05) as tell:
+        tell(name="qwen")
+        tell.hold()
+        assert tell.interval == 3600
+        threading.Timer(0.1, answer.update, [{"interval": 30}]).start()
+        started = time.monotonic()
+        tell.wait(20, threading.Event())
+        assert tell.interval == 30 and time.monotonic() - started < 10
 
 
 def test_a_reporter_sends_changes_at_once_and_says_when_it_ends():

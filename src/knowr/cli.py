@@ -128,7 +128,7 @@ def build_parser() -> argparse.ArgumentParser:
     process.add_argument("--all", action="store_true", help="with --model, process every unprocessed change, one at a time")
     process.add_argument("--watch", action="store_true", help="keep processing unprocessed changes as they arrive, with the model chosen with knowr model use")
     process.add_argument("--every-space", action="store_true", help="with --watch, process unprocessed changes in every space, not only --space (unstable)")
-    process.add_argument("--interval", help="with --watch, how often to check, such as 60s (default: 60s)")
+    process.add_argument("--interval", help="with --watch, how often to check, such as 60s (default: process.interval in config.yaml)")
     process.add_argument("--keep-failed", metavar="DIR", help="with --watch, save each failed run's replies and problems in DIR")
     process.add_argument("--mounts", action="store_true", help="print the files knowr-process mounts from the data folder")
     process.add_argument("--check", action="store_true", help="say what's wrong if the model chosen with knowr model use can't process")
@@ -708,7 +708,7 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
     with _reporter(client, "process", gauge) as report:
         return watch(
             client, args.space, name, entry, sys.stdout, interval=interval, changed=lambda: _signature(path) != started, stop=stop, keep=keep, spaces=every, ready=ready, locked=locked,
-            **({"again": report.take_again} if report is not None else {}), **_controls(report, stop),
+            **({"again": report.take_again, "pace": lambda: None if args.interval else report.interval} if report is not None else {}), **_controls(report, stop),
         )
 
 

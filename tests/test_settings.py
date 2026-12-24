@@ -97,6 +97,14 @@ def test_the_time_zone_changes_outside_the_space(instance):
     assert "timezone" not in instance.settings()
 
 
+def test_how_often_processing_checks_keeps_the_chosen_model(instance):
+    instance.config_file.write_text("version: 0\nprocess:\n  model: small\n")
+    found = save(instance, {"instance.process.interval": "5m", "instance.web_ui.sign_in_lasts": "12h"})["settings"]
+    assert found["instance.process.interval"]["default"] == "60s" and found["instance.web_ui.sign_in_lasts"]["default"] == "30d"
+    assert instance.config_file.read_text() == "version: 0\nprocess:\n  model: small\n  interval: 5m\nweb_ui:\n  sign_in_lasts: 12h\n"
+    assert choice.chosen(instance) == "small"
+
+
 @pytest.mark.parametrize("values,message", [
     ({"config.ask.default_budget": 5}, "at least 100"),
     ({"config.ask.default_budget": None}, "needs a value"),
@@ -105,6 +113,8 @@ def test_the_time_zone_changes_outside_the_space(instance):
     ({"approvals.personal_data.allow": ["("]}, "isn't a regular expression"),
     ({"secrets.rules": [{"id": "x", "name": "x", "pattern": "("}]}, "compile"),
     ({"instance.timezone": "Nowhere/Town"}, "isn't a time zone"),
+    ({"instance.process.interval": "0s"}, "a time such as 30s"),
+    ({"instance.web_ui.sign_in_lasts": "30m"}, "a time such as 12h"),
     ({"instance.process": {"model": "x"}}, "no setting named"),
     ({"approvals.version": 1}, "no setting named"),
     ({}, "name a setting"),
@@ -123,6 +133,7 @@ def test_a_wrong_value_changes_nothing(instance, values, message):
     ({"config.tell.vacuum_action": "review"}, {"config.tell.vacuum_action": "rules"}, "vacuum collects no longer"),
     ({"config.channels.mcp": "imported"}, {"config.channels.mcp": "agent"}, "Sources from mcp are trusted more"),
     ({"approvals.rules": [{"kind": "policy", "action": "review"}]}, {"approvals.rules": []}, "changed or gone"),
+    ({"instance.web_ui.sign_in_lasts": "12h"}, {"instance.web_ui.sign_in_lasts": "1d"}, "signed in longer"),
     ({"config.map.keywords": 3}, {"secrets.allow": ["x+"]}, "no longer kept out as a secret"),
     ({"config.map.keywords": 3}, {"approvals.own_instructions": ["user-instructions", "user-rules", "auto-memory", "team"]}, "team are treated as your own"),
 ])  # fmt: skip

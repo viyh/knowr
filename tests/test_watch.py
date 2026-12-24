@@ -196,6 +196,13 @@ def test_what_it_says_about_a_failed_change_is_only_counts(processes):
     assert "cellar" not in str(state)
 
 
+def test_a_new_interval_is_used_from_the_next_wait(processes):
+    sleeps, state, paces = [], {}, [None, 300, 300, 45]
+    _, out = run(FakeClient(), sleep=sleeps.append, cycles=5, interval=60, pace=lambda: paces.pop(0), report=lambda **values: state.update(values))
+    assert sleeps == [60, 300, 300, 45] and state["interval"] == 45
+    assert out.count("checking every 300s") == 1 and "checking every 45s" in out
+
+
 def test_a_restart_comes_after_the_change_in_progress(processes):
     calls, table = processes
     client = FakeClient(p1="h1", p2="h2")

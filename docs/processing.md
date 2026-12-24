@@ -79,7 +79,7 @@ runner:
 
 ## Processing unattended
 
-`scripts/knowr-process` starts a watcher in its own container that processes each new unprocessed change with the model you choose, every minute, and restarts with Docker. Your approval rules still decide what waits for review. It reads `models.yaml` from the data folder, so knowr needs `-v ~/knowr:/data`:
+`scripts/knowr-process` starts a watcher in its own container that processes each new unprocessed change with the model you choose, checking every minute unless you set another time, and restarts with Docker. Your approval rules still decide what waits for review. It reads `models.yaml` from the data folder, so knowr needs `-v ~/knowr:/data`:
 
 ```bash
 ./scripts/knowr-process glimmer

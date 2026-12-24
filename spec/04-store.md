@@ -43,6 +43,9 @@ tell:
   max_claim_length: 1000
   vacuum_action: rules
 
+lint:
+  old_after: 14d
+
 channels:
   mcp: agent
   http: agent
@@ -57,6 +60,7 @@ channels:
 - `map` controls the topic map ([10-ask.md](10-ask.md)). `enabled: false` turns it off, along with automatic keywords and the summary. `keywords` is how many automatic keywords each page and section gets (0 for none). `summary` adds a line about the space to the MCP server instructions.
 - `tell.max_claim_length` is the most characters a claim can have, from 500 to 5,000 ([08-operations.md](08-operations.md#validation)).
 - `tell.vacuum_action` decides what happens to vacuumed sources once they're processed: `rules`, the default, lets the space's approval rules decide, and `review` makes them all wait for a person ([09-review.md](09-review.md)).
+- `lint.old_after` is how long a change can stay open before lint lists it ([13-index-lint.md](13-index-lint.md)).
 - `channels` sets the trust each channel's sources get ([06-sources.md](06-sources.md)).
 
 ## Model backends
@@ -118,11 +122,11 @@ runner:                      # optional: where the runner answers
 
 The web UI's Configuration page and the admin routes behind it ([12-interfaces.md](12-interfaces.md)) edit these files in place. The files stay the source of truth, and anyone can edit them by hand.
 
-- **What can change:** everything in a space's `config.yaml`, `approvals.yaml`, and `secrets.yaml`, and `timezone` and `search.enabled` in the data folder's `config.yaml`; the models in `models.yaml`; and the space, folders, and times in the data folder's `vacuum.yaml` ([11-vacuum.md](11-vacuum.md#vacuum-file)). `runner.yaml`, the runner's address, `api_key_env`, and models that run a program are changed only in their files.
+- **What can change:** everything in a space's `config.yaml`, `approvals.yaml`, and `secrets.yaml`, and `timezone`, `process.interval`, `search.enabled`, and `web_ui.sign_in_lasts` in the data folder's `config.yaml`; the models in `models.yaml`; and the space, folders, and times in the data folder's `vacuum.yaml` ([11-vacuum.md](11-vacuum.md#vacuum-file)). `runner.yaml`, the runner's address, `api_key_env`, and models that run a program are changed only in their files.
 - **Only what changed is rewritten.** Comments and everything else stay as they are. The result has to pass the file's schema and differ only in the values that were sent, or nothing is written.
 - **A space's settings are committed** to main as one commit, `knowr: change settings`, which lists each setting with its old and new value. A file with edits that aren't committed is refused.
 - **Nothing is overwritten:** each request names the version it was shown, and a file that has changed since is refused.
-- **A change that loosens a check** answers 409 with the reasons in `confirm`, and is made once it's sent again with `confirm: true`: less waiting for a person, more trust for a channel, more personal data kept, a new exception, a changed or removed secret rule, or text or a key going to another address.
+- **A change that loosens a check** answers 409 with the reasons in `confirm`, and is made once it's sent again with `confirm: true`: less waiting for a person, longer sign-ins to the web UI, more trust for a channel, more personal data kept, a new exception, a changed or removed secret rule, or text or a key going to another address.
 - **The models that process and search** can't be removed until another one is chosen. A model can't change from one use to the other.
 
 ## Formats

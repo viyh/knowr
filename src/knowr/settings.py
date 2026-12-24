@@ -14,7 +14,7 @@ from typing import Any
 
 from knowr import changes, choice, edit, files, models, searching, secrets, vacuum
 from knowr.git import GitError
-from knowr.instance import Instance, Space, check_timezone
+from knowr.instance import Instance, Space, check_timezone, seconds
 from knowr.review import ReviewError, _fast_forward
 
 VACUUM = "vacuum.yaml"
@@ -42,14 +42,14 @@ class File:
 
 
 FILES = {
-    "instance": File("instance", "config.yaml", ("timezone", "search.enabled"), space=False),
+    "instance": File("instance", "config.yaml", ("timezone", "process.interval", "search.enabled", "web_ui.sign_in_lasts"), space=False),
     "config": File(
         "config",
         ".knowr/config.yaml",
         (
             "description", "ask.default_budget", "ask.include_unprocessed", "map.enabled", "map.keywords", "map.summary",
             "tell.worksheet_budget", "tell.max_operations", "tell.max_submissions", "tell.max_claim_length",
-            "tell.vacuum_action",
+            "tell.vacuum_action", "lint.old_after",
             "channels.ui", "channels.mcp", "channels.http", "channels.cli", "channels.vacuum", "channels.lint", "channels.share",
         ),
     ),
@@ -219,6 +219,8 @@ def _loosened(name: str, before: dict, after: dict) -> list[str]:
         return [item for item in _value(after, key) if item not in _value(before, key)]
 
     found = []
+    if name == "instance" and seconds(after["web_ui"]["sign_in_lasts"]) > seconds(before["web_ui"]["sign_in_lasts"]):
+        found.append("Browsers stay signed in longer.")
     if name == "config":
         if before["tell"]["vacuum_action"] == "review" and after["tell"]["vacuum_action"] == "rules":
             found.append("What the vacuum collects no longer always waits for you.")

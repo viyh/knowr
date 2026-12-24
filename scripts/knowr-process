@@ -14,6 +14,7 @@ Usage: knowr-process [MODEL] [options]
                       data folder (default: the one chosen before)
   --space NAME        the space to process (default: me)
   --interval TIME     how often to check for unprocessed changes, such as 60s or 5m
+                      (default: process.interval in knowr's config.yaml)
   --print             print the docker command without running it
 
 KNOWR_CONTAINER names the knowr container (default: knowr), and

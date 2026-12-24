@@ -17,7 +17,6 @@ from knowr.lines import Blocks, carry, kept
 from knowr.operations import normalize, ungrounded
 from knowr.pages import CLAIM_ID, KINDS, PAGES, Claim, Finding, Page, Source, parse_page
 
-UNPROCESSED_DAYS = 14
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\)")
 DAYS = {"d": 1, "w": 7, "y": 365}
 
@@ -63,7 +62,7 @@ def lint(space: Space, index: Index, today: date | None = None) -> list[Finding]
     findings += _duplicates(pages)
     findings += _source_changed(repo, main, pages, present, sources)
     findings += _deleted_origins(pages, sources)
-    findings += _old_changes(sources, today)
+    findings += _old_changes(sources, today, _days(space.config["lint"]["old_after"]))
     return sorted(findings, key=lambda finding: (finding.path, finding.line or 0, finding.code, finding.message))
 
 
@@ -139,7 +138,7 @@ def _stale(rules: dict, pages: dict[str, Page], recorded: dict[str, date], refre
     found = []
     for page in pages.values():
         limit = page.stale_after or approvals.stale_after(rules, page.path, page.kind)
-        days = int(limit[:-1]) * DAYS[limit[-1]]
+        days = _days(limit)
         for claim in page.claims:
             if claim.footnote is None or claim.footnote.valid_until is not None or claim.id not in recorded:
                 continue
@@ -275,8 +274,12 @@ def _deleted_origins(pages: dict[str, Page], sources: list[tuple]) -> list[Findi
     return found
 
 
-def _old_changes(sources: list[tuple], today: date) -> list[Finding]:
-    """Unprocessed or waiting changes whose oldest source arrived more than UNPROCESSED_DAYS ago."""
+def _days(duration: str) -> int:
+    return int(duration[:-1]) * DAYS[duration[-1]]
+
+
+def _old_changes(sources: list[tuple], today: date, limit: int) -> list[Finding]:
+    """Unprocessed or waiting changes whose oldest source arrived more than limit days ago."""
     arrived: dict[str, str] = defaultdict(lambda: "9999")
     for _path, _tool, _origin, _deleted, received_at, change, status in sources:
         if change and status != "applied":
@@ -284,7 +287,7 @@ def _old_changes(sources: list[tuple], today: date) -> list[Finding]:
     found = []
     for change, when in sorted(arrived.items()):
         age = (today - date.fromisoformat(when[:10])).days
-        if age > UNPROCESSED_DAYS:
+        if age > limit:
             found.append(Finding("unprocessed-old", f"change {change}", None, f"open for {age} days, since {when[:10]}; review it or reject it"))
     return found
 

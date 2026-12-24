@@ -18,7 +18,7 @@ All checks are deterministic. Each finding has a code, a page or claim, and a me
 | `duplicate` | Identical normalized claim text on different pages |
 | `broken-link` | A relative Markdown link to a missing file |
 | `origin-deleted` | A source file the vacuum sent is gone |
-| `unprocessed-old` | An unprocessed or waiting change whose oldest source arrived more than 14 days ago |
+| `unprocessed-old` | An unprocessed or waiting change whose oldest source arrived more than `lint.old_after` ago (14 days by default) |
 
 `knowr lint --worksheet` turns the findings that need judgment (`source-changed`, `origin-deleted`, `stale`, `duplicate`, and `grounding`) into unprocessed changes on the `lint` channel, which a processing run resolves like any other, under the same approval rules and review:
 

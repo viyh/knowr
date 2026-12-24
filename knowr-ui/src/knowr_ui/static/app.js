@@ -89,7 +89,7 @@ function welcome(message) {
     h("div", { class: "welcome" },
       h("img", { src: "/static/icon.svg", alt: "", width: "52", height: "52" }),
       h("h1", null, "Sign in to knowr"),
-      h("p", null, "Run this command, then open the link it prints. This browser stays signed in for 30 days."),
+      h("p", null, "Run this command, then open the link it prints."),
       h("div", { class: "command" }, h("code", null, command), copier(command)),
       message && h("p", { class: "problem" }, message),
     ),

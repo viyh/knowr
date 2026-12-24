@@ -45,7 +45,7 @@ from knowr.ask import Answer, AskError, Narrow, answer, summary
 from knowr.git import GitError
 from knowr.health import Health, HealthError, load_paused
 from knowr.index import Index, IndexBuildError
-from knowr.instance import DEFAULT_SPACE, Instance, Space, SpaceError, configured_timezone, current_timezone, use_timezone
+from knowr.instance import DEFAULT_SPACE, Instance, Space, SpaceError, configured_timezone, current_timezone, seconds, use_timezone
 from knowr.pages import KINDS
 from knowr.tokens import BOOTSTRAP, TOKEN, Token, TokenError, TokenStore
 from knowr.worksheets import INSTRUCTIONS as INTERPRET, WorksheetError, Worksheets
@@ -153,7 +153,7 @@ class Service:
         self.container = connect.own_container()
         self.restarting = False
         self.stop: Any = None
-        self.health = Health(instance.root, instance.paused_file, chosen=self.chosen, folders=lambda: settings.vacuum_version(instance))
+        self.health = Health(instance.root, instance.paused_file, chosen=self.chosen, folders=lambda: settings.vacuum_version(instance), interval=lambda: self.time("process", "interval"))
 
     def chosen(self) -> str | None:
         """The model that processes, or None if there's none or config.yaml can't be read."""
@@ -161,6 +161,14 @@ class Service:
             return choice.chosen(self.instance)
         except files.FileError:
             return None
+
+    def time(self, section: str, key: str) -> int:
+        """A time from config.yaml, in seconds, or its default if the file can't be read."""
+        try:
+            found = self.instance.settings()
+        except files.FileError:
+            found = files.check({"version": 0}, "instance", "config.yaml")
+        return seconds(found[section][key])
 
     def processing(self) -> dict:
         """The models that can process and the chosen one. One whose key the running watcher doesn't have can't be
@@ -772,7 +780,7 @@ async def ui_sign_in(request: Request) -> JSONResponse:
         service.health.event("problem", "Someone tried a web UI sign-in link that was used or had expired")
         raise ApiError(401, "that sign-in link was used already or has expired; run knowr ui for a new one")
     service.health.event("sign-in", "A browser signed in to the web UI")
-    return JSONResponse({"signed_in": True})
+    return JSONResponse({"signed_in": True, "lasts": service.time("web_ui", "sign_in_lasts")})
 
 
 async def show_health(request: Request) -> JSONResponse:

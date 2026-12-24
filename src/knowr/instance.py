@@ -23,6 +23,11 @@ TIMEZONE = re.compile(r"(?!.*\.\.)[A-Za-z<][A-Za-z0-9_+\-/<>,.:]{0,63}")
 LOCALTIME = Path("/etc/localtime")
 
 
+def seconds(time: str) -> int:
+    """The seconds in a time from config.yaml, such as 90s, 5m, 12h, 30d, or 8w."""
+    return int(time[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[time[-1]]
+
+
 def is_page_path(path: str) -> bool:
     """Whether a path relative to the space's root is a page: Markdown outside raw/ and .knowr/."""
     parts = path.split("/")
@@ -61,6 +66,10 @@ tell:
   max_claim_length: 1000
   # rules lets the approval rules decide; review makes everything from the vacuum wait for a person.
   vacuum_action: rules
+
+lint:
+  # How long a change can stay unprocessed or waiting before knowr lint lists it.
+  old_after: 14d
 
 # The trust each channel's sources get: agent or imported, or owner for ui, what a person adds in the web UI.
 channels:

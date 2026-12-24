@@ -13,7 +13,7 @@ docker run -d --name knowr viyh/knowr
 
   ```
   /data/
-    config.yaml      settings for the whole instance: timezone, and the model that processes
+    config.yaml      settings for the whole instance, such as the timezone and the model that processes
     spaces/
       me/            a git repo: pages, raw sources, and .knowr/ config (04-store.md)
     tokens.yaml      hashed network tokens (03-security.md)

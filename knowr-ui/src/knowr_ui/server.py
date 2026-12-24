@@ -34,7 +34,6 @@ log = logging.getLogger("knowr_ui")
 SOCKET = "/run/knowr/knowr.sock"
 STATIC = Path(__file__).parent / "static"
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
-SESSION_LIFE = 30 * 24 * 3600.0
 MAX_BODY = 4 * 1024 * 1024
 TIMEOUT = 120.0
 
@@ -71,8 +70,8 @@ HEADERS = {
 
 
 class Sessions:
-    """Signed-in browsers, by the hash of their session key, for SESSION_LIFE seconds each. A file keeps them, so they
-    outlive a restart."""
+    """Signed-in browsers, by the hash of their session key, until each one's time runs out. A file keeps them, so
+    they outlive a restart."""
 
     def __init__(self, path: Path):
         self._path = path
@@ -86,11 +85,11 @@ class Sessions:
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             log.warning("can't read %s, so every browser has to sign in again", path)
 
-    def create(self) -> str:
+    def create(self, lasts: float) -> str:
         key = secrets.token_urlsafe(32)
         now = time.time()
         with self._lock:
-            self._save({held: expires for held, expires in self._held.items() if expires > now} | {_hash(key): now + SESSION_LIFE})
+            self._save({held: expires for held, expires in self._held.items() if expires > now} | {_hash(key): now + lasts})
         return key
 
     def valid(self, key: str) -> bool:
@@ -166,7 +165,7 @@ async def sign_in(request: Request) -> Response:
     status, data = await run_in_threadpool(_call, "POST", "ui/sign-in", "", body)
     if status != 200:
         return Response(data, status, media_type="application/json")
-    return JSONResponse({"session": request.app.state.sessions.create()})
+    return JSONResponse({"session": request.app.state.sessions.create(json.loads(data)["lasts"])})
 
 
 async def sign_out(request: Request) -> Response:
