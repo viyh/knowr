@@ -311,18 +311,38 @@ def test_health_shows_reports_requests_and_activity_without_any_text(served):
     token = make_token(served, "health-try", "write")
     served.http("POST", "/v0/s/me/ask", {"query": "kex"}, token=token)
     change = tell(served, "The cellar door sticks when it rains.\n")["change"]
-    state = {"name": "qwen", "model": "qwen4", "queue": 1}
+    state = {"name": "qwen", "model": "qwen4", "space": "me"}
     body = {"id": "0123456789abcdef", "part": "process", "every": 5, "state": state, "usage": None}
     assert served.local("POST", "/v0/admin/health/reports", body).status == 200
     assert served.local("POST", "/v0/admin/health/reports", body | {"part": "other"}).status == 400
     assert served.local("POST", "/v0/admin/health/reports", body | {"extra": 1}).status == 400
     found = served.local("GET", "/v0/admin/health").body
-    assert [part["state"] for part in found["parts"] if part["part"] == "process"] == [state]
+    open_changes = [item for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"] if item["status"] == "unprocessed"]
+    assert [part["state"] for part in found["parts"] if part["part"] == "process"] == [state | {"queue": len(open_changes)}]
     assert "health-try" in [item["token"] for item in found["tokens"]]
     assert found["searches"]["hour"] >= 1 and found["storage"]["used"] > 0
     assert any(event["kind"] == "source" and event["change"] == change for event in found["events"])
     assert "cellar" not in json.dumps(found) and token not in json.dumps(found)
     assert "/v0/admin/health 200" not in served.logged()
+
+
+def test_health_counts_the_queue_as_it_is_now(served):
+    body = {"id": "00000000000000ab", "part": "process", "every": 5, "usage": None}
+
+    def queue(**state) -> int:
+        served.local("POST", "/v0/admin/health/reports", body | {"state": {"name": "counter", **state}})
+        return next(part["state"]["queue"] for part in served.local("GET", "/v0/admin/health").body["parts"] if part["id"] == body["id"])
+
+    before = queue(space="me")
+    first, second = (tell(served, f"The {name} gate squeaks.\n")["change"] for name in ("north", "south"))
+    assert queue(space="me") == queue(space=None) == queue() == before + 2
+    assert queue(space="me", working={"space": "me", "change": first}) == before + 1
+    assert queue(space="me", working={"space": "me", "change": first}, failures=[{"space": "me", "change": second}]) == before
+    assert queue(space="other") == 0
+    served.local("POST", f"/v0/admin/s/me/changes/{second}/reject", {"reason": "test cleanup"})
+    assert queue(space="me") == before + 1
+    served.local("POST", f"/v0/admin/s/me/changes/{first}/reject", {"reason": "test cleanup"})
+    served.local("POST", "/v0/admin/health/reports", body | {"state": {"name": "counter"}, "ending": True})
 
 
 def test_a_change_a_model_gave_up_on_can_be_tried_again(served):

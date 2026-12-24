@@ -40,8 +40,9 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from knowr import __version__, browse, choice, connect, process, files, intake, keywords, lint, members, review, searching, settings, settle
+from knowr import __version__, browse, changes, choice, connect, process, files, intake, keywords, lint, members, review, searching, settings, settle
 from knowr.ask import Answer, AskError, Narrow, answer, summary
+from knowr.git import GitError
 from knowr.health import Health, HealthError, load_paused
 from knowr.index import Index, IndexBuildError
 from knowr.instance import DEFAULT_SPACE, Instance, Space, SpaceError, configured_timezone, current_timezone, use_timezone
@@ -365,6 +366,18 @@ class Service:
             config = self.instance.space(name).config
             result.append({"name": name, "description": " ".join(config["description"].split())})
         return result
+
+    def queued(self, state: dict) -> int:
+        """How many changes a process watcher has left, by what it reported: the unprocessed ones in its space, or in
+        every space, without the one it's on and those it gave up on."""
+        aside = {(item.get("space"), item.get("change")) for item in [state.get("working"), *(state.get("failures") or [])] if isinstance(item, dict)}
+        count = 0
+        for name in self.instance.space_names():
+            if state.get("space") in (None, name):
+                with contextlib.suppress(SpaceError, GitError):
+                    found = changes.open_changes(self.instance.space(name).repo)
+                    count += sum(change.status == "unprocessed" and (name, change.id) not in aside for change in found)
+        return count
 
     def upkeep(self) -> None:
         """One round of upkeep in every space: disputes settled by time, and waiting changes past apply_after."""
@@ -765,6 +778,9 @@ async def ui_sign_in(request: Request) -> JSONResponse:
 async def show_health(request: Request) -> JSONResponse:
     service, _ = _context(request)
     found = await run_in_threadpool(service.health.snapshot)
+    for part in found["parts"]:
+        if part["part"] == "process":
+            part["state"] = {**part["state"], "queue": await run_in_threadpool(service.queued, part["state"])}
     found["container"] = service.container
     found["processing"] = await run_in_threadpool(service.processing)
     if found["processing"]["problem"]:

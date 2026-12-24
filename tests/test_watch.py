@@ -100,11 +100,11 @@ def test_it_reports_what_it_works_on_and_how_each_change_went(processes):
     def report(**values):
         state.update(values)
         if values.get("working"):
-            working.append((values["working"]["change"], values["working"]["requests"], state["queue"]))
+            working.append((values["working"]["change"], values["working"]["requests"]))
 
     run(client, {**ENTRY, "daily_limit": 9}, report=report, cycles=1)
-    assert working == [("p1", 0, 2), ("p1", 1, 2), ("p1", 2, 2), ("p2", 0, 1), ("p2", 1, 1), ("p3", 0, 0), ("p3", 1, 0)]
-    assert (state["name"], state["model"], state["used"], state["limit"]) == ("m", "true", 4, 9)
+    assert working == [("p1", 0), ("p1", 1), ("p1", 2), ("p2", 0), ("p2", 1), ("p3", 0), ("p3", 1)]
+    assert (state["name"], state["model"], state["space"], state["used"], state["limit"]) == ("m", "true", "me", 4, 9)
     assert state["totals"] == {"applied": 0, "waiting": 1, "unprocessed": 1, "seconds": 1.0, "tokens": 30}
     assert [(item["change"], item["status"]) for item in state["runs"]] == [("p2", "unprocessed"), ("p1", "waiting")]
     assert state["working"] is None and state["given_up"] == 1

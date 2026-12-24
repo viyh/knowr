@@ -664,7 +664,7 @@ def watch(
             tell_failures()
         return found
 
-    tell(name=name, model=entry.get("model") or entry["command"][0], interval=interval, limit=limit, used=0, queue=0, given_up=0, failures=[], totals=totals, runs=[], locked=list(locked))
+    tell(name=name, model=entry.get("model") or entry["command"][0], interval=interval, limit=limit, space=None if spaces is not None else space, used=0, given_up=0, failures=[], totals=totals, runs=[], locked=list(locked))
     where = "every space" if spaces is not None else f"space {space}"
     _say(out, f"processing unprocessed changes in {where} with {name} every {interval:g}s" + (f", at most {limit} requests a day" if limit else ""))
     cycle = 0
@@ -697,7 +697,7 @@ def watch(
             failed &= set(heads)
             wanted &= set(heads)
             queue = deque(sorted((key for key in heads if key not in given_up), key=lambda key: (key not in wanted, key in failed)))
-        tell(queue=len(queue), checked=stamp(), used=used)
+        tell(checked=stamp(), used=used)
         tell_failures()
         if unready is not None:
             before, unready = unready, ready()
@@ -729,7 +729,7 @@ def watch(
                 if guide is None:
                     guide, schema = client.get("schema", "instructions")["text"], client.get("schema", "operations")
                 working = {"space": current, "change": change, "since": stamp(), "requests": 0}
-                tell(working=dict(working), queue=len(queue))
+                tell(working=dict(working))
                 outcome = process(client, current, name, entry, change, guide, schema, before_call=spend)
             except LimitReached as error:
                 problem(str(error))
