@@ -56,6 +56,19 @@ def search_model(words_only, monkeypatch):
     return SEARCH_MODEL
 
 
+@pytest.fixture(autouse=True)
+def restored_timezone():
+    """Puts the time zone back after a test that runs a command, which takes on the service's."""
+    before = os.environ.get("TZ")
+    yield
+    if os.environ.get("TZ") != before:
+        if before is None:
+            del os.environ["TZ"]
+        else:
+            os.environ["TZ"] = before
+        time.tzset()
+
+
 @pytest.fixture
 def pacific(monkeypatch):
     """Runs the test in US Pacific time, so local and UTC dates differ in the evening."""
