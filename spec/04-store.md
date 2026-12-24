@@ -40,6 +40,7 @@ tell:
   worksheet_budget: 6000
   max_operations: 100
   max_submissions: 3
+  max_claim_length: 1000
   vacuum_action: rules
 
 channels:
@@ -54,6 +55,7 @@ channels:
 
 - `description` says what belongs in the space. Worksheets include it, so the agent can skip what's out of scope.
 - `map` controls the topic map ([10-ask.md](10-ask.md)). `enabled: false` turns it off, along with automatic keywords and the summary. `keywords` is how many automatic keywords each page and section gets (0 for none). `summary` adds a line about the space to the MCP server instructions.
+- `tell.max_claim_length` is the most characters a claim can have, from 500 to 5,000 ([08-operations.md](08-operations.md#validation)).
 - `tell.vacuum_action` decides what happens to vacuumed sources once they're processed: `rules`, the default, lets the space's approval rules decide, and `review` makes them all wait for a person ([09-review.md](09-review.md)).
 - `channels` sets the trust each channel's sources get ([06-sources.md](06-sources.md)).
 

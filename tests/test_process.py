@@ -120,24 +120,25 @@ def test_missed_lines_wait_for_review_when_left_out_does(setup, hold, status):
     assert (result["status"], result["missed"]) == (status, ["s1#L3-3"])
 
 
-LONG = "The build box host key was rotated, and " + "everyone was told, " * 30 + "twice."
+def claim_of(length):
+    """A claim of exactly this many characters that its cited line supports."""
+    text = "The build box host key was rotated, and " + "everyone was told, " * (length // 19)
+    return {**new_claim(), "text": text[: length - 1].rstrip(" ,").ljust(length - 1, "d") + "."}
 
 
-@pytest.mark.parametrize("text, kept", [(LONG, True), (LONG + " OpenSSH 9.9 came along.", False), (f"{LONG} {LONG}", False)], ids=["only long", "another problem", "over the last limit"])
-def test_the_last_try_keeps_a_claim_whose_only_problem_is_its_length(setup, text, kept):
+@pytest.mark.parametrize("setting, most", [("", 1000), ("tell:\n  max_claim_length: 600\n", 600)], ids=["by default", "as set"])
+def test_a_claim_can_be_as_long_as_the_setting_on_any_try(setup, setting, most):
     space, index, sheets, _ = setup
+    (space.root / ".knowr" / "config.yaml").write_text(f"version: 0\n{setting}")
+    space.repo.run("commit", "--quiet", "-am", "set the longest claim")
+    space = type(space)(space.name, space.root, space.cache)
     sheet = process.worksheet(index, sheets)
-    long = {**new_claim(), "text": text}
-    short = {**new_claim(), "text": "KEX is mlkem768x25519-sha256.", "sources": [{"source": "s1", "from": 2, "to": 2}]}
-    for _ in range(2):
-        result = process.submit(space, index, sheets, sheet.id, submission(sheet, long, short))
-        assert result["status"] == "invalid" and "the most is 500" in result["problems"][0]["message"]
-    result = process.submit(space, index, sheets, sheet.id, submission(sheet, long, short))
-    assert result["failed"]["length"] == 2 and ("ungrounded" in result["failed"]) is ("9.9" in text)
-    assert (result["status"], len(result["added"]), len(result["dropped"])) == ("applied", 2 if kept else 1, 0 if kept else 1)
-    assert ("kept 1 claim over 500 characters" in result["approvals"]) is kept
-    page = (space.root / "pages/reference/ssh.md").read_text()
-    assert (text in page) is kept and "KEX is mlkem768x25519-sha256." in page
+    result = process.submit(space, index, sheets, sheet.id, submission(sheet, claim_of(most + 1)))
+    assert result["status"] == "invalid" and result["failed"] == {"length": 1}
+    assert f"text is {most + 1} characters; the most is {most}" in result["problems"][0]["message"]
+    result = process.submit(space, index, sheets, sheet.id, submission(sheet, claim_of(most)))
+    assert (result["status"], len(result["added"]), result["dropped"]) == ("applied", 1, [])
+    assert claim_of(most)["text"] in (space.root / "pages/reference/ssh.md").read_text()
 
 
 def test_a_line_only_a_left_out_operation_cited_isnt_missed_too(setup):

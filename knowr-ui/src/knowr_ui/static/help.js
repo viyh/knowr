@@ -33,7 +33,7 @@ export const TERMS = {
   speed: ["Processing speed", "How many tokens the model writes in a second, on average since it last started. A token is a short word or a piece of one."],
   pace: ["Time per change", "How long the model takes to finish one change, on average since it last started."],
   vacuumed: ["Vacuumed", "How many files the vacuum sent in the last hour because they were new or had changed."],
-  tries: ["Why tries failed", "knowr checks each answer and sends it back with what to fix. These are the problems it found, counted at every failed try since processing started. Too long is usually a claim over 500 characters. Missed is a passage the answer neither used nor skipped."],
+  tries: ["Why tries failed", "knowr checks each answer and sends it back with what to fix. These are the problems it found, counted at every failed try since processing started. Too long is usually a claim over the longest allowed, set in Configuration under Processing. Missed is a passage the answer neither used nor skipped."],
   failed: ["Failed every try", "Changes the model couldn't finish. Each stays unprocessed until you choose Try again on it, under Needs you on Home, its source changes, or processing restarts."],
   unread: ["Skipped", `Files the vacuum found but couldn't use, such as one that's too large or isn't text. Its log names each one and says why: docker logs ${CONTAINER}-vacuum.`],
   refused: ["Refused requests", "Requests over the network that knowr turned away, because they had no valid token or one that doesn't allow what was asked."],

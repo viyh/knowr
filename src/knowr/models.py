@@ -60,6 +60,10 @@ class LimitReached(ModelError):
     """A backend has had its daily_limit of requests for today."""
 
 
+class Replaced(Exception):
+    """A change changed or closed while it was processed."""
+
+
 @dataclass(frozen=True)
 class Reply:
     text: str
@@ -583,6 +587,7 @@ STALE_EXIT = 75
 KEEP_FAILED = 20
 KEEP_RUNS = 20
 KEEP_FAILURES = 50
+REPLACED = "{}: changed or closed while it was processed, so this run stopped"
 CHANGE_ID = re.compile(r"c[0-9a-hjkmnp-tv-z]{8}")
 
 
@@ -619,7 +624,8 @@ def watch(
     report is told what the Health page shows, as it changes, with the models in locked, whose keys it doesn't have.
     Until ready() finds no problem, it processes nothing and asks again each round.
 
-    While paused() says so, it processes nothing; it asks before each change.
+    While paused() says so, it processes nothing; it asks before each change. Before each request, it checks that the
+    change hasn't changed or closed since it was listed, and leaves it when it has.
 
     Returns STALE_EXIT once changed() says models.yaml changed, or restart() says to, so Docker starts the watcher
     again, and 0 once stop is set. Each comes after the change in progress.
@@ -649,8 +655,18 @@ def watch(
             _say(out, message)
         tell(problem=message)
 
+    def replaced() -> bool:
+        """Whether the change in progress has changed or closed since it was listed. When knowr can't say, it hasn't."""
+        try:
+            listing = client.get("admin", "s", current, "changes")["changes"]
+        except (Unreachable, ServiceError):
+            return False
+        return not any((item["change"], item["head"], item["status"]) == (change, heads[key], "unprocessed") for item in listing)
+
     def spend() -> None:
         nonlocal used
+        if replaced():
+            raise Replaced
         if limit is not None and used >= limit:
             raise LimitReached(f"{name} has had its {limit} requests for today; the rest wait until tomorrow")
         used += 1
@@ -739,11 +755,17 @@ def watch(
             except LimitReached as error:
                 problem(str(error))
                 break
+            except Replaced:
+                _say(out, REPLACED.format(label))
+                continue
             except (ModelError, Unreachable) as error:
                 failed.add(key)
                 problem(f"{label}: still unprocessed: {error}")
                 break
             except ServiceError as error:
+                if replaced():
+                    _say(out, REPLACED.format(label))
+                    continue
                 failed.add(key)
                 problem(f"{label}: still unprocessed: {error}")
                 continue

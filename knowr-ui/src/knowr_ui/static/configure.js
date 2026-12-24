@@ -56,6 +56,7 @@ const SETTINGS = {
       ["config.tell.worksheet_budget", "Worksheet size", "How much text a model or an agent gets at once: the source, and the claims it could change. A larger one shows more, but needs a model that can handle it.", { unit: "tokens" }],
       ["config.tell.max_operations", "Most operations", "The most operations one answer can have.", { unit: "operations" }],
       ["config.tell.max_submissions", "Tries", "How often a model or an agent can correct an answer that fails its checks.", { unit: "tries" }],
+      ["config.tell.max_claim_length", "Longest claim", "A claim over this is sent back to be shortened, which takes one of its tries.", { unit: "characters" }],
     ]],
   ],
   approvals: [

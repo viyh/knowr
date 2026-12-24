@@ -48,7 +48,8 @@ FILES = {
         ".knowr/config.yaml",
         (
             "description", "ask.default_budget", "ask.include_unprocessed", "map.enabled", "map.keywords", "map.summary",
-            "tell.worksheet_budget", "tell.max_operations", "tell.max_submissions", "tell.vacuum_action",
+            "tell.worksheet_budget", "tell.max_operations", "tell.max_submissions", "tell.max_claim_length",
+            "tell.vacuum_action",
             "channels.ui", "channels.mcp", "channels.http", "channels.cli", "channels.vacuum", "channels.lint", "channels.share",
         ),
     ),

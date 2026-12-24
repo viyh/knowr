@@ -9,7 +9,7 @@ from datetime import datetime
 import pytest
 
 from knowr import models
-from knowr.client import Unreachable
+from knowr.client import ServiceError, Unreachable
 from knowr.models import STALE_EXIT, ModelError, Outcome
 
 ENTRY = {"adapter": "command", "command": ["true"], "daily_limit": None}
@@ -43,6 +43,10 @@ def processes(monkeypatch):
             before_call()
         if callable(answer.get("then")):
             answer["then"]()
+        if answer.get("again"):
+            before_call()
+        if "refused" in answer:
+            raise ServiceError(409, answer["refused"])
         if "error" in answer:
             raise ModelError(answer["error"])
         status = answer.get("status", "waiting")
@@ -199,6 +203,33 @@ def test_a_restart_comes_after_the_change_in_progress(processes):
     table["p1"] = {"then": lambda: told.append(True)}
     code, out = run(client, restart=lambda: bool(told))
     assert code == STALE_EXIT and calls == ["p1"] and "told to restart" in out
+
+
+@pytest.mark.parametrize("how", [{"again": True}, {"refused": "change p1 changed or closed since worksheet w1"}], ids=["before the next request", "after the last answer"])
+@pytest.mark.parametrize("now", [{"p2": "h2"}, {"p1": "h9", "p2": "h2"}], ids=["closed", "changed"])
+def test_a_change_replaced_while_its_processed_is_left_and_isnt_a_problem(processes, how, now):
+    calls, table = processes
+    client = FakeClient(p1="h1")
+    table["p1"] = {"then": lambda: (client.unprocessed.clear(), client.unprocessed.update(now), table.pop("p1")), **how}
+    state, problems = {}, []
+
+    def report(**values):
+        state.update(values)
+        problems.append(values.get("problem"))
+
+    code, out = run(client, {**ENTRY, "daily_limit": 9}, report=report, cycles=2)
+    assert code == 0 and sorted(calls) == sorted(["p1", *now])
+    assert out.count("p1: changed or closed while it was processed, so this run stopped") == 1
+    assert not any(problems) and state["given_up"] == 0 and state["used"] == 1 + len(now)
+    assert [run["change"] for run in state["runs"]] == list(reversed(now)) and state["working"] is None
+
+
+def test_a_refused_change_that_wasnt_replaced_is_a_problem(processes):
+    _, table = processes
+    table["p1"] = {"refused": "worksheet w1 has had its 3 tries"}
+    state = {}
+    run(FakeClient(p1="h1"), report=lambda **values: state.update(values), cycles=1)
+    assert state["problem"] == "p1: still unprocessed: worksheet w1 has had its 3 tries"
 
 
 def test_a_failing_backend_ends_the_round_and_is_logged_once(processes):

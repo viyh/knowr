@@ -19,7 +19,7 @@ from knowr import edits, intake, approvals, changes, resolve, review, secrets
 from knowr.git import GitError, Repo
 from knowr.index import Index, local_time
 from knowr.instance import Space, is_page_path
-from knowr.operations import CLAIM_LIMIT, LAST_CLAIM_LIMIT, Applied, Base, OperationError, Problem, apply_operations, failures, keep_passing, keep_sources, missed, tidy, validate
+from knowr.operations import Applied, Base, OperationError, Problem, apply_operations, failures, keep_passing, keep_sources, missed, tidy, validate
 from knowr.pages import page_kind, parse_page
 from knowr.approvals import RANK, ClaimInfo, Decision
 from knowr.worksheets import INSTRUCTIONS, Worksheet, Worksheets, build, envelope_path
@@ -88,7 +88,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         scanner = secrets.scanner(space.cache, extra["rules"], extra["allow"])
         submission = tidy(submission, base, sheet)
         last = sheet.submissions >= tries
-        problems = validate(sheet, submission, base, config, scanner.scan, LAST_CLAIM_LIMIT if last else CLAIM_LIMIT)
+        problems = validate(sheet, submission, base, config, scanner.scan)
         dropped: list[tuple[dict, list[Problem]]] = []
         cleared = 0
         if problems and last:
@@ -147,10 +147,8 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             decision = Decision(False, tuple(reason for _, reason in extra))
         elif extra:
             decision = Decision(decision.apply, (*(reason for _, reason in extra), *decision.reasons))
-        long = sum(len(operation.get("text") or "") > CLAIM_LIMIT for operation in submission["operations"])
-        notes = [*([f"kept {long} {'claim' if long == 1 else 'claims'} over {CLAIM_LIMIT} characters"] if long else []), *resolved.notes]
-        if notes:
-            decision = Decision(decision.apply, (*notes, *decision.reasons))
+        if resolved.notes:
+            decision = Decision(decision.apply, (*resolved.notes, *decision.reasons))
         message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped, unused)
         files = {path: text.encode("utf-8") for path, text in applied.texts.items()}
         when = datetime.now().astimezone().replace(microsecond=0).isoformat()

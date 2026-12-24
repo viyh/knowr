@@ -155,7 +155,7 @@ def test_limits(setup):
     assert messages(check(setup, submission(add_source(), add_source(), add_source()), config=config))[0] == (
         None, "operations", "3 operations is more than the 2 allowed; split the source")  # fmt: skip
     found = messages(check(setup, submission(
-        add_claim("x" * 501),
+        add_claim("x" * 1001),
         add_claim("Two\nlines."),
         add_claim("Marked.[^kp2r8tc]"),
         replace(reason="r" * 301),
@@ -164,7 +164,7 @@ def test_limits(setup):
         summary="s" * 121,
     )))  # fmt: skip
     assert (None, "summary", "summary is 121 characters; the most is 120, so rewrite it at least 1 character shorter") in found
-    assert (0, "text", "text is 501 characters; the most is 500, so rewrite it at least 1 character shorter") in found
+    assert (0, "text", "text is 1001 characters; the most is 1000, so rewrite it at least 1 character shorter") in found
     assert (1, "text", "text must be on one line") in found
     assert (2, "text", "claim text can't contain footnote markup; knowr adds the footnote") in found
     assert (3, "reason", "reason is 301 characters; the most is 300, so rewrite it at least 1 character shorter") in found
@@ -811,7 +811,7 @@ def test_each_run_of_lines_neither_cited_nor_skipped_is_missed(setup):
 def test_each_problem_has_its_kind(setup):
     _, sheet, _ = setup
     for operation, kind in (
-        (add_claim("Rotated " + "x" * 500), "length"),
+        (add_claim("Rotated " + "x" * 1000), "length"),
         (add_claim("The build box runs OpenSSH 9.9."), "ungrounded"),
         (remove(claim="kzzzzzz"), "reference"),
         (add_claim(" "), "format"),

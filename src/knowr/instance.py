@@ -57,6 +57,8 @@ tell:
   max_operations: 100
   # Tries an agent gets per worksheet; after that, the source waits for review.
   max_submissions: 3
+  # The most characters in one claim.
+  max_claim_length: 1000
   # rules lets the approval rules decide; review makes everything from the vacuum wait for a person.
   vacuum_action: rules
 

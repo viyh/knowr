@@ -78,7 +78,7 @@
         "op": {"type": "string", "enum": ["add_claim"]},
         "page": {"type": "string"},
         "section": {"type": "string", "description": "Heading path, nested with ' > '."},
-        "text": {"type": "string", "description": "One self-contained sentence of at most 500 characters, no footnote markup."},
+        "text": {"type": "string", "description": "One self-contained sentence, under 500 characters where it can be, no footnote markup."},
         "sources": {"$ref": "#/$defs/sources"},
         "valid_from": {"$ref": "#/$defs/nullable_date"},
         "valid_until": {"$ref": "#/$defs/nullable_date"}
@@ -103,7 +103,7 @@
       "properties": {
         "op": {"type": "string", "enum": ["replace_claim"]},
         "claim": {"type": "string", "description": "Existing claim ID."},
-        "text": {"type": "string", "description": "At most 500 characters."},
+        "text": {"type": "string", "description": "Under 500 characters where it can be."},
         "sources": {"$ref": "#/$defs/sources"},
         "reason": {"type": "string"},
         "valid_from": {"$ref": "#/$defs/nullable_date"},
