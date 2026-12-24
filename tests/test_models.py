@@ -140,6 +140,18 @@ def process(served, *args):
     return served.cli("process", "--model", *args)
 
 
+def test_the_watcher_says_why_tries_failed(served, fake, models, monkeypatch):
+    monkeypatch.setenv("FAKE_MODEL_KEY", "k")
+    change = tell(served, STORAGE + "Model case 35.\n")
+    good = json.loads(ops("pages/reference/model-35.md"))["operations"][1]
+    fake.answers += [ops("pages/reference/model-35.md", time="03:00"), json.dumps({"fixes": [{"index": 1, "operation": good}]})]
+    entry = backends.load(served.root / "data")["fake"]
+    out, state = io.StringIO(), {}
+    assert backends.watch(Client(str(served.socket)), "me", "fake", entry, out, sleep=lambda seconds: None, cycles=1, report=lambda **values: state.update(values)) == 0
+    assert f"{change}: waiting by fake in 2 tries (1 not in the cited lines), 2 operations, " in out.getvalue()
+    assert state["totals"]["failed"] == {"ungrounded": 1} == state["runs"][0]["failed"]
+
+
 def test_a_good_answer_is_submitted_with_the_model_as_agent(served, fake, models):
     change = tell(served, STORAGE + "Model case 1.\n")
     fake.answers.append(ops("pages/reference/model-one.md"))
@@ -286,6 +298,7 @@ def test_a_retry_asks_for_missed_lines_and_adds_what_comes_back(served, fake, mo
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith(f"{change}: waiting by fake in 2 tries, 3 operations, ")
+    assert "failed" not in fake.requests[1]["body"]["messages"][3]["content"]
     feedback = fake.requests[1]["body"]["messages"][3]["content"]
     assert '"s1#L3-4"' in feedback and feedback.endswith(backends.ADDITIONS)
     message = served.local("GET", f"/v0/admin/s/me/changes/{change}").body["message"]

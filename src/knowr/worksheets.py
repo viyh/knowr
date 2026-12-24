@@ -5,8 +5,8 @@ import json
 import re
 import secrets
 import threading
-from collections import OrderedDict
-from dataclasses import dataclass
+from collections import Counter, OrderedDict
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from knowr.ask import tokens
@@ -51,6 +51,8 @@ class Worksheet:
     """The refs of sources already on main that a source refers to, shown for claims to cite."""
     lint: frozenset[str] = frozenset()
     """The refs of sources knowr lint wrote."""
+    failed: Counter[str] = field(default_factory=Counter)
+    """How many problems of each kind its failed submissions had, together."""
 
 
 class Worksheets:

@@ -204,6 +204,11 @@ export function chooser(health, redraw, update, { reasons = true, beside } = {})
   ];
 }
 
+const FAILURES = { length: "too long", missed: "missed", ungrounded: "not in the cited lines", reference: "wrong reference", format: "badly formed", secret: "secret", consistency: "contradictory", duplicate: "duplicate", apply: "couldn't apply" };
+
+/** How many problems of each kind failed tries had, most first. */
+const failures = (counts) => Object.entries(counts ?? {}).sort((a, b) => b[1] - a[1]).map(([kind, number]) => `${number.toLocaleString()} ${FAILURES[kind] ?? kind}`).join(", ");
+
 function processing(health) {
   const { model: chosen, models } = health.processing;
   const parts = watchers(health);
@@ -231,12 +236,13 @@ function processing(health) {
         limit && ["Requests today", `${used} of ${limit}`],
         part.status === "running" && ["Running for", since(part.started)],
       ]),
-      runs.length > 0 && h("table", null,
-        h("thead", null, h("tr", null, ["Change", "Result", "Tries", "Took", "Finished"].map((title) => h("th", { scope: "col" }, title)))),
+      failures(totals.failed) && facts([[["Why tries failed", info("tries")], failures(totals.failed)]], "wide"),
+      runs.length > 0 && h("table", { class: "runs" },
+        h("thead", null, h("tr", null, ["Change", "Result", "Tries", "Why tries failed", "Took", "Finished"].map((title) => h("th", { scope: "col" }, title)))),
         h("tbody", null, runs.slice(0, 5).map((run) => h("tr", null,
           h("td", null, changeLink(run.space, run.change)),
           h("td", null, h("span", { class: `status ${run.status === "unprocessed" ? "undone" : run.status}` }, RESULTS[run.status])),
-          h("td", null, run.tries), h("td", null, seconds(run.seconds)), h("td", null, time(run.when)))))));
+          h("td", null, run.tries), h("td", { class: "faint" }, failures(run.failed)), h("td", null, seconds(run.seconds)), h("td", null, time(run.when)))))));
   });
 }
 

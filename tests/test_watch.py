@@ -49,7 +49,7 @@ def processes(monkeypatch):
         if status != "unprocessed":
             client.unprocessed.pop(change, None)
         detail = "waiting (review)" if status == "waiting" else "not checked"
-        return Outcome(change, status, 1, 0 if status == "unprocessed" else 2, 0.5, detail, answer.get("replies", []), answer.get("submissions", []))
+        return Outcome(change, status, 1, 0 if status == "unprocessed" else 2, 0.5, detail, answer.get("replies", []), answer.get("submissions", []), answer.get("failed", {}))
 
     monkeypatch.setattr(models, "process", process)
     return calls, table
@@ -92,8 +92,8 @@ def test_a_change_whose_tries_run_out_waits_until_it_changes(processes):
 def test_it_reports_what_it_works_on_and_how_each_change_went(processes):
     calls, table = processes
     client = FakeClient(p1="h1", p2="h2", p3="h3")
-    table["p1"] = {"requests": 2, "replies": [{"tokens": 30}, {"tokens": None}]}
-    table["p2"] = {"status": "unprocessed"}
+    table["p1"] = {"requests": 2, "replies": [{"tokens": 30}, {"tokens": None}], "failed": {"length": 2}}
+    table["p2"] = {"status": "unprocessed", "failed": {"length": 1, "missed": 4}}
     table["p3"] = {"error": "m: the command exited with 1"}
     state, working = {}, []
 
@@ -105,8 +105,8 @@ def test_it_reports_what_it_works_on_and_how_each_change_went(processes):
     run(client, {**ENTRY, "daily_limit": 9}, report=report, cycles=1)
     assert working == [("p1", 0), ("p1", 1), ("p1", 2), ("p2", 0), ("p2", 1), ("p3", 0), ("p3", 1)]
     assert (state["name"], state["model"], state["space"], state["used"], state["limit"]) == ("m", "true", "me", 4, 9)
-    assert state["totals"] == {"applied": 0, "waiting": 1, "unprocessed": 1, "seconds": 1.0, "tokens": 30}
-    assert [(item["change"], item["status"]) for item in state["runs"]] == [("p2", "unprocessed"), ("p1", "waiting")]
+    assert state["totals"] == {"applied": 0, "waiting": 1, "unprocessed": 1, "seconds": 1.0, "tokens": 30, "failed": {"length": 3, "missed": 4}}
+    assert [(item["change"], item["status"], item["failed"]) for item in state["runs"]] == [("p2", "unprocessed", {"length": 1, "missed": 4}), ("p1", "waiting", {"length": 2})]
     assert state["working"] is None and state["given_up"] == 1
     assert state["problem"] == "p3: still unprocessed: m: the command exited with 1"
 

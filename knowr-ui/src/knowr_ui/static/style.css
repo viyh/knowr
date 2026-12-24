@@ -604,6 +604,7 @@ button.copy { flex: none; width: 34px; min-height: 34px; padding: 0; justify-con
 .facts-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 9px 18px; margin-top: 11px; }
 .facts-list.single { display: flex; flex-wrap: wrap; gap: 9px clamp(20px, 5%, 56px); }
 .facts-list.single > div { white-space: nowrap; }
+.facts-list.wide { display: block; }
 .facts-list:empty { display: none; }
 .facts-list dt { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--faint); }
 .facts-list dd { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -732,6 +733,14 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
   .entry { flex-direction: column; align-items: stretch; }
   .saving-box { flex-direction: column; align-items: stretch; gap: 10px; }
   .search kbd, .buttons kbd, .choices kbd, .add-button span { display: none; }
+}
+
+@media (min-width: 601px) {
+  .runs :is(th, td):not(:nth-child(4)) { white-space: nowrap; }
+}
+
+@media (max-width: 600px) {
+  .runs :is(th, td):nth-child(4) { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

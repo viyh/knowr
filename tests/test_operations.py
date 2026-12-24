@@ -7,7 +7,7 @@ import pytest
 
 from knowr import intake, review, secrets
 from knowr.index import Index
-from knowr.operations import SUMMARY_LEFT_OUT, Base, OperationError, Problem, apply_operations, checkable_tokens, source_lines, keep_passing, keep_sources, missed, normalize, tidy, validate
+from knowr.operations import SUMMARY_LEFT_OUT, Base, OperationError, Problem, apply_operations, checkable_tokens, failures, source_lines, keep_passing, keep_sources, missed, normalize, tidy, validate
 from knowr.pages import Source, parse_page
 from knowr.secrets import SecretFinding
 from knowr.worksheets import build
@@ -806,6 +806,23 @@ def test_each_run_of_lines_neither_cited_nor_skipped_is_missed(setup):
     assert missing(sheet, replace(), add_source(sources=[source(3)]), skipped=[skip(5, 5)]) == []
     assert missing(sheet, skipped=[skip(None, None)]) == []
     assert missed(submission(), sheet)[0].as_dict() == {"index": None, "field": "s1#L1-5", "message": "neither cited nor skipped"}
+
+
+def test_each_problem_has_its_kind(setup):
+    _, sheet, _ = setup
+    for operation, kind in (
+        (add_claim("Rotated " + "x" * 500), "length"),
+        (add_claim("The build box runs OpenSSH 9.9."), "ungrounded"),
+        (remove(claim="kzzzzzz"), "reference"),
+        (add_claim(" "), "format"),
+        ({"op": "nope"}, "format"),
+        (remove(reason=" "), "consistency"),
+    ):
+        assert {problem.kind for problem in check(setup, submission(operation, skipped=[]))} == {kind}, operation
+    assert {problem.kind for problem in check(setup, submission(add_claim(KEX_TEXT, [source(2)]), add_claim(KEX_TEXT, [source(2)])))} == {"duplicate"}
+    assert {problem.kind for problem in check(setup, submission(add_claim("KEX is new.", [source(5)]), skipped=[skip(5, 5, "secret")]))} == {"secret"}
+    assert {problem.kind for problem in missed(submission(), sheet)} == {"missed"}
+    assert failures({"missed": 1, "length": 3}) == "3 too long, 1 missed" and failures({}) == ""
 
 
 def test_lines_that_say_nothing_on_their_own_arent_missed(fixture_space):

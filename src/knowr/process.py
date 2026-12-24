@@ -9,6 +9,7 @@ redaction, the unredacted original is purged from git and the index is rebuilt i
 import hashlib
 import json
 import logging
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import PurePosixPath
@@ -18,7 +19,7 @@ from knowr import edits, intake, approvals, changes, resolve, review, secrets
 from knowr.git import GitError, Repo
 from knowr.index import Index, local_time
 from knowr.instance import Space, is_page_path
-from knowr.operations import CLAIM_LIMIT, LAST_CLAIM_LIMIT, Applied, Base, OperationError, Problem, apply_operations, keep_passing, keep_sources, missed, tidy, validate
+from knowr.operations import CLAIM_LIMIT, LAST_CLAIM_LIMIT, Applied, Base, OperationError, Problem, apply_operations, failures, keep_passing, keep_sources, missed, tidy, validate
 from knowr.pages import page_kind, parse_page
 from knowr.approvals import RANK, ClaimInfo, Decision
 from knowr.worksheets import INSTRUCTIONS, Worksheet, Worksheets, build, envelope_path
@@ -106,7 +107,9 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             problems += unused
         if problems:
             left = tries - sheet.submissions
-            log.info("process: worksheet %s for change %s failed %d check(s), %d tries left", sheet.id, sheet.change, len(problems), left)
+            kinds = Counter(problem.kind for problem in problems)
+            sheet.failed += kinds
+            log.info("process: worksheet %s for change %s failed %d check(s), %d tries left: %s", sheet.id, sheet.change, len(problems), left, failures(kinds))
             return {
                 "schema": "knowr.process/0",
                 "status": "invalid",
@@ -114,6 +117,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
                 "change": sheet.change,
                 "problems": [problem.as_dict() for problem in problems],
                 "tries_left": left,
+                "failed": dict(sheet.failed),
             }
         taken |= set(base.claims) | _claims_on_open_branches(repo, sheet.change)
         source_commit, refs, envelopes = _source_commit(repo, sheet, submission["skipped"])
@@ -180,6 +184,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         "removed": sorted(applied.removed),
         "dropped": [_dropped(operation, found) for operation, found in dropped],
         "missed": [problem.field for problem in unused],
+        "failed": dict(sheet.failed),
         "unprocessed": unprocessed,
     }
 

@@ -8,8 +8,8 @@ import copy
 import difflib
 import re
 import string
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any
 
@@ -57,17 +57,31 @@ FENCE = re.compile(r"\s*(```|~~~)")
 HEADING = re.compile(r"\s*#{1,6}\s")
 LABEL_WORDS = 3
 MISSED = "neither cited nor skipped"
+FAILURES = {
+    "length": "too long",
+    "missed": "missed",
+    "ungrounded": "not in the cited lines",
+    "reference": "wrong reference",
+    "format": "badly formed",
+    "secret": "secret",
+    "consistency": "contradictory",
+    "duplicate": "duplicate",
+    "apply": "couldn't apply",
+}
+"""The kinds of problems, and how a count of each reads."""
 
 
 @dataclass(frozen=True)
 class Problem:
     """Something wrong with a submission: which operation, which field, and what to change. secret marks a problem
-    with a secret value or a line skipped as secret, so the operation's text is never shown elsewhere."""
+    with a secret value or a line skipped as secret, so the operation's text is never shown elsewhere. kind is one of
+    FAILURES."""
 
     index: int | None
     field: str
     message: str
     secret: bool = False
+    kind: str = field(default="", compare=False)
 
     def as_dict(self) -> dict:
         return {"index": self.index, "field": self.field, "message": self.message}
@@ -176,31 +190,40 @@ def validate(
 ) -> list[Problem]:
     """Every problem with a submission, in the order the checks run; an empty list means it passes. Claims may have up to
     claim_limit characters."""
-    problems = _schema(submission)
+    problems = _kind("format", _schema(submission))
     if problems:
         operations = submission.get("operations") if isinstance(submission, dict) else None
         if isinstance(operations, list):
-            problems += _count(operations, operation_limit(worksheet, config))
+            problems += _kind("format", _count(operations, operation_limit(worksheet, config)))
         return problems
     if submission["worksheet"] != worksheet.id:
-        return [Problem(None, "worksheet", f"this answers worksheet {submission['worksheet']}, not {worksheet.id}")]
+        return [Problem(None, "worksheet", f"this answers worksheet {submission['worksheet']}, not {worksheet.id}", kind="reference")]
     operations = submission["operations"]
-    problems += _limits(submission, operation_limit(worksheet, config), claim_limit)
-    problems += _references(submission, worksheet.sources, base)
-    secret = _secrets(submission, scan) + _secret_lines(submission, worksheet)
+    problems += _kind("format", _limits(submission, operation_limit(worksheet, config), claim_limit))
+    problems += _kind("reference", _references(submission, worksheet.sources, base))
+    secret = _kind("secret", _secrets(submission, scan) + _secret_lines(submission, worksheet))
     flagged = {(problem.index, problem.field) for problem in secret}
-    problems += [problem for problem in _grounding(operations, worksheet, base) if (problem.index, problem.field) not in flagged]
+    problems += [problem for problem in _kind("ungrounded", _grounding(operations, worksheet, base)) if (problem.index, problem.field) not in flagged]
     problems += secret
-    problems += _cited_and_skipped(submission, worksheet)
-    problems += _consistency(operations, base)
-    problems += _duplicates(operations, base)
+    problems += _kind("consistency", _cited_and_skipped(submission, worksheet) + _consistency(operations, base))
+    problems += _kind("duplicate", _duplicates(operations, base))
     if not problems:
         taken = set(base.claims)
         try:
             apply_operations(base, operations, worksheet.sources, lambda: edits.new_claim_id(taken))
         except OperationError as error:
-            problems.append(error.problem)
+            problems += _kind("apply", [error.problem])
     return problems
+
+
+def _kind(kind: str, problems: list[Problem]) -> list[Problem]:
+    """The problems, with the kind for those that have none."""
+    return [problem if problem.kind else replace(problem, kind=kind) for problem in problems]
+
+
+def failures(counts: Mapping[str, int]) -> str:
+    """How many problems of each kind, most first, such as \"3 too long, 1 missed\"."""
+    return ", ".join(f"{count} {FAILURES.get(kind, kind)}" for kind, count in sorted(counts.items(), key=lambda item: -item[1]))
 
 
 SUMMARY_LEFT_OUT = "The agent's summary failed its checks and was left out."
@@ -491,7 +514,7 @@ def _text(index: int | None, name: str, value: str, limit: int, one_line: bool =
     if len(value) > limit:
         over = len(value) - limit
         unit = "character" if over == 1 else "characters"
-        return [Problem(index, name, f"{name} is {len(value)} characters; the most is {limit}, so rewrite it at least {over} {unit} shorter")]
+        return [Problem(index, name, f"{name} is {len(value)} characters; the most is {limit}, so rewrite it at least {over} {unit} shorter", kind="length")]
     if one_line and ("\n" in value or "\r" in value):
         return [Problem(index, name, f"{name} must be on one line")]
     return []
@@ -858,7 +881,7 @@ def missed(submission: Any, worksheet: Worksheet, left_out: Sequence[dict] = ())
             if number in content:
                 run.append(number)
             elif run and number not in open_lines:
-                problems.append(Problem(None, f"{ref}#L{run[0]}-{run[-1]}", MISSED))
+                problems.append(Problem(None, f"{ref}#L{run[0]}-{run[-1]}", MISSED, kind="missed"))
                 run = []
     return problems
 

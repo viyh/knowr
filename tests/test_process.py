@@ -123,7 +123,7 @@ def test_missed_lines_wait_for_review_when_left_out_does(setup, hold, status):
 LONG = "The build box host key was rotated, and " + "everyone was told, " * 30 + "twice."
 
 
-@pytest.mark.parametrize("text, kept", [(LONG, True), (LONG + " OpenSSH 9.9 came along.", False), (LONG * 2, False)], ids=["only long", "another problem", "over the last limit"])
+@pytest.mark.parametrize("text, kept", [(LONG, True), (LONG + " OpenSSH 9.9 came along.", False), (f"{LONG} {LONG}", False)], ids=["only long", "another problem", "over the last limit"])
 def test_the_last_try_keeps_a_claim_whose_only_problem_is_its_length(setup, text, kept):
     space, index, sheets, _ = setup
     sheet = process.worksheet(index, sheets)
@@ -133,6 +133,7 @@ def test_the_last_try_keeps_a_claim_whose_only_problem_is_its_length(setup, text
         result = process.submit(space, index, sheets, sheet.id, submission(sheet, long, short))
         assert result["status"] == "invalid" and "the most is 500" in result["problems"][0]["message"]
     result = process.submit(space, index, sheets, sheet.id, submission(sheet, long, short))
+    assert result["failed"]["length"] == 2 and ("ungrounded" in result["failed"]) is ("9.9" in text)
     assert (result["status"], len(result["added"]), len(result["dropped"])) == ("applied", 2 if kept else 1, 0 if kept else 1)
     assert ("kept 1 claim over 500 characters" in result["approvals"]) is kept
     page = (space.root / "pages/reference/ssh.md").read_text()

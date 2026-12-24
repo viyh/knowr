@@ -19,7 +19,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -29,6 +29,7 @@ from typing import IO, Any
 from knowr import files
 from knowr.client import ServiceError, Unreachable
 from knowr.health import stamp
+from knowr.operations import failures as kinds
 from knowr.pages import KINDS, page_path
 from knowr.worksheets import halve
 
@@ -305,6 +306,8 @@ class Outcome:
     detail: str
     replies: list[dict] = field(default_factory=list)
     submissions: list[dict] = field(default_factory=list)
+    failed: dict[str, int] = field(default_factory=dict)
+    """How many problems of each kind the failed tries had, together."""
 
 
 def process(
@@ -326,9 +329,10 @@ def process(
     agent = name if entry["adapter"] == "command" else f"{name} ({entry['model']})"
     started = time.monotonic()
     submitted: list[dict] = []
+    failed: dict[str, int] = {}
 
     def outcome(status: str, tries: int, kept: int, detail: str) -> Outcome:
-        return Outcome(change, status, tries, kept, time.monotonic() - started, detail, asking.replies, submitted)
+        return Outcome(change, status, tries, kept, time.monotonic() - started, detail, asking.replies, submitted, failed)
 
     bases: list[list[dict]] = []
     answers: list[dict] = []
@@ -358,6 +362,7 @@ def process(
         operations = submission.get("operations")
         submitted.append({"operations": len(operations) if isinstance(operations, list) else None, "problems": result.get("problems") or []})
         status = result.get("status") if isinstance(result, dict) else None
+        failed = result.get("failed") or {}
         if status not in ("invalid", "waiting", "applied"):
             return outcome("unprocessed", tries, 0, f"knowr didn't take the answer as a submission (status {status!r})")
         if status != "invalid":
@@ -623,7 +628,7 @@ def watch(
     sleep = stop.wait if sleep is None else sleep
     limit = entry.get("daily_limit")
     tell = report or (lambda **values: None)
-    totals = {"applied": 0, "waiting": 0, "unprocessed": 0, "seconds": 0.0, "tokens": 0}
+    totals = {"applied": 0, "waiting": 0, "unprocessed": 0, "seconds": 0.0, "tokens": 0, "failed": {}}
     runs: list[dict] = []
     working: dict | None = None
     given_up: dict[tuple[str, str], str] = {}
@@ -752,7 +757,7 @@ def watch(
                 tell(working=None)
             said = None
             failed.discard(key)
-            tries = f"{outcome.tries} {'try' if outcome.tries == 1 else 'tries'}"
+            tries = f"{outcome.tries} {'try' if outcome.tries == 1 else 'tries'}" + (f" ({kinds(outcome.failed)})" if outcome.failed else "")
             if outcome.status == "unprocessed":
                 given_up[key] = heads[key]
                 failures[key] = {"space": current, "change": change, "when": stamp(), "tries": outcome.tries, **failing(outcome)}
@@ -761,8 +766,8 @@ def watch(
                 count = f"{outcome.operations} {'operation' if outcome.operations == 1 else 'operations'}"
                 _say(out, f"{label}: {outcome.status} by {name} in {tries}, {count}, {outcome.seconds:.1f}s: {outcome.detail}")
             tokens = sum(reply["tokens"] or 0 for reply in outcome.replies)
-            totals = {**totals, outcome.status: totals[outcome.status] + 1, "seconds": totals["seconds"] + outcome.seconds, "tokens": totals["tokens"] + tokens}
-            run = {"space": current, "change": change, "status": outcome.status, "when": stamp(), "tries": outcome.tries, "seconds": round(outcome.seconds, 1), "tokens": tokens}
+            totals = {**totals, outcome.status: totals[outcome.status] + 1, "seconds": totals["seconds"] + outcome.seconds, "tokens": totals["tokens"] + tokens, "failed": dict(Counter(totals["failed"]) + Counter(outcome.failed))}
+            run = {"space": current, "change": change, "status": outcome.status, "when": stamp(), "tries": outcome.tries, "seconds": round(outcome.seconds, 1), "tokens": tokens, "failed": outcome.failed}
             runs = [run, *runs][:KEEP_RUNS]
             tell(totals=totals, runs=runs, problem=None)
             tell_failures()
