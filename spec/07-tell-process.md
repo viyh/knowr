@@ -54,7 +54,7 @@ Any agent can process at any time: the one that pushed, a stronger model later, 
   "schema": "knowr.worksheet/0",
   "worksheet": "w3k9d2m7q",
   "space": "me: Personal knowledge: home systems, projects, and how I work.",
-  "instructions": "interpret/0.9",
+  "instructions": "interpret/0.10",
   "today": "2026-12-12",
   "sources": [
     {

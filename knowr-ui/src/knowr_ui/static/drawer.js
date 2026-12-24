@@ -16,6 +16,8 @@ const CHANNELS = {
   lint: "found by a check",
 };
 let opener = null;
+let showsClaim = false;
+let pressedInside = false;
 
 export function closeDrawer() {
   drawer.hidden = true;
@@ -25,6 +27,14 @@ export function closeDrawer() {
   opener?.focus?.({ preventScroll: true });
   opener = null;
 }
+
+// A click outside an open claim closes it, and still does what it was for. The add form stays, since it can hold text.
+window.addEventListener("pointerdown", (event) => { pressedInside = drawer.contains(event.target); }, true);
+window.addEventListener("click", (event) => {
+  if (drawer.hidden || !showsClaim || pressedInside || drawer.contains(event.target)) return;
+  opener = null;
+  closeDrawer();
+}, true);
 
 /** How a claim got here: reviewed by whom, added by the owner, or from an agent or a file. */
 export const strength = (claim) => h("span", { class: `strength ${claim.strength}` },
@@ -52,6 +62,7 @@ export function origin(source) {
 export function openAdd() {
   document.querySelector(".claim.open")?.classList.remove("open");
   opener = document.activeElement;
+  showsClaim = false;
   document.getElementById("toasts").replaceChildren();
   drawer.hidden = false;
   const text = h("textarea", { rows: "9", placeholder: "A fact, a decision, a preference, or how something is done", "aria-label": "What to add", id: "add-text" });
@@ -95,6 +106,7 @@ export async function openClaim(id, from) {
   document.querySelector(".claim.open")?.classList.remove("open");
   from?.classList.add("open");
   opener = from ?? null;
+  showsClaim = true;
   drawer.hidden = false;
   const close = h("button", { class: "quiet", "aria-label": "Close", onclick: closeDrawer }, icon("close"));
   const head = h("header", null, h("code", null, id), close);

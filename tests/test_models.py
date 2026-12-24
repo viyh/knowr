@@ -219,7 +219,7 @@ def test_an_answer_cut_off_at_the_limit_has_its_lines_split_in_two(served, fake,
 
 def test_a_single_line_cut_off_at_the_limit_is_asked_for_again_more_tersely(monkeypatch):
     sheet = {
-        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.9", "today": "2026-12-14",
+        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.10", "today": "2026-12-14",
         "sources": [{"ref": "s1", "raw": "raw/x.md", "origin": "tell via cli", "note": None, "text": "1: The pool is tank.\n"}],
         "pages": [], "claims": [], "truncated": False,
     }  # fmt: skip
@@ -665,7 +665,7 @@ def test_work_lines_are_a_parts_lines_or_each_sources_changed_lines():
 def test_a_split_worksheet_is_asked_for_a_part_at_a_time(monkeypatch):
     text = "1: # Storage\n2: The pool is tank.\n3: ## Scrubs\n4: It scrubs on Sundays.\n"
     sheet = {
-        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.9", "today": "2026-12-14",
+        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.10", "today": "2026-12-14",
         "sources": [{"ref": "s1", "raw": "raw/x.md", "origin": "tell via cli", "note": None, "text": text}],
         "pages": [], "claims": [], "truncated": False,
         "parts": [[{"source": "s1", "from": 1, "to": 2}], [{"source": "s1", "from": 3, "to": 4}]],
