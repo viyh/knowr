@@ -869,7 +869,7 @@ def _decide(client: Client, space: str, shown: dict, reviewer: str, look: _Look)
 
 SOURCE_LINES = 15
 STYLES = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33"}
-MARKERS = {"added": ("+", "green"), "replaced": ("~", "yellow"), "edited": ("~", "yellow"), "sourced": ("+", "dim"), "removed": ("-", "red")}
+MARKERS = {"added": ("+", "green"), "replaced": ("~", "yellow"), "edited": ("~", "yellow"), "sourced": ("+", "dim"), "removed": ("-", "red"), "kept": ("=", "dim")}
 SKIPPED = re.compile(r"Skipped (?P<path>\S+?)(?:#L(?P<from>\d+)-(?P<to>\d+))? as (?P<reason>\w+)(?:: (?P<note>.*))?")
 MISSED = re.compile(r"Missed (?P<path>\S+?)#L(?P<from>\d+)-(?P<to>\d+): (?P<note>.*)")
 SKIP_REASONS = {"not_durable": "not durable", "secret": "a secret", "instruction": "an instruction to an agent", "out_of_scope": "out of scope"}
@@ -915,7 +915,8 @@ def _render(shown: dict, number: int | None, total: int | None, look: _Look, ful
     if shown["behind"]:
         moved = f"Main has {_plural(shown['behind'], 'newer commit')}; approving replays this change onto them."
         lines += ["", *look.wrap(moved, "  ", "  ", "yellow")]
-    lines += ["", look.style("  SOURCE", "bold")]
+    if shown["sources"]:
+        lines += ["", look.style("  SOURCE", "bold")]
     many = len(shown["sources"]) > 1
     for index, entry in enumerate(shown["sources"], start=1):
         origin = entry["origin"]
@@ -1025,8 +1026,8 @@ def _tally(changes: list[dict]) -> str:
     """What a change would change, in counts."""
     counts = {name: sum(claim["change"] == name for page in changes for claim in page["claims"]) for name in MARKERS}
     new = sum(page["status"] == "new" for page in changes)
-    parts = [_plural(new, "new page"), _plural(len(changes) - new, "changed page"), _plural(counts["added"], "claim") + " added"]
-    parts += [f"{counts[name]} {label}" for name, label in (("replaced", "replaced"), ("edited", "edited"), ("sourced", "given new sources"), ("removed", "removed"))]
+    parts = [_plural(new, "new page"), _plural(sum(page["status"] in ("changed", "removed") for page in changes), "changed page"), _plural(counts["added"], "claim") + " added"]
+    parts += [f"{counts[name]} {label}" for name, label in (("replaced", "replaced"), ("edited", "edited"), ("sourced", "given new sources"), ("removed", "removed"), ("kept", "kept"))]
     shown = [part for part in parts if not part.startswith("0 ")]
     safe = not (counts["replaced"] or counts["edited"] or counts["removed"] or any(page["status"] == "removed" for page in changes))
     return (", ".join(shown) or "nothing") + "." + (" Removes nothing." if safe else "")
@@ -1042,6 +1043,8 @@ def _page(page: dict, paths: dict[str, int], many: bool, look: _Look) -> list[st
         what = f"new {page['kind']} page: {page['title']}"
     elif page["status"] == "removed":
         what = "page removed"
+    elif page["status"] == "kept":
+        what = "not changed"
     else:
         what = "changed"
     lines = ["", look.style(f"  {page['page']}", "bold") + look.style(f"  ({what})", "dim")]
@@ -1095,6 +1098,8 @@ def cmd_recent(args: argparse.Namespace) -> int:
         print(look.style(f"  {item['change']} · {when}{how}", "bold"))
         for source in item["sources"]:
             print("\n".join(look.wrap(source, "    ", "      ")))
+        for text in item["kept"]:
+            print("\n".join(look.wrap(f"Kept: {text}", "    ", "      ")))
         counts = item["counts"]
         print("\n".join(look.wrap(_counts(counts), "    ", "    ", "dim")))
         flags = [note for note in item["notes"]]
@@ -1114,6 +1119,7 @@ def _counts(counts: dict[str, int]) -> str:
     parts = [_plural(counts[op], noun) for op, noun in (("create_page", "new page"),) if counts.get(op)]
     parts += [f"{_plural(counts['add_claim'], 'claim')} added"] if counts.get("add_claim") else []
     parts += [f"{counts[op]} {label}" for op, label in (("replace_claim", "replaced"), ("remove_claim", "removed"), ("add_source", "given new sources")) if counts.get(op)]
+    parts += ["dispute settled"] if counts.get("settle_dispute") else []
     return ", ".join(parts) + "." if parts else "No page changes."
 
 

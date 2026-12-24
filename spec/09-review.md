@@ -90,20 +90,22 @@ Before the operations are applied, knowr rewrites the ones whose case would wait
 - **A lower-priority member changing a higher-priority member's claim:** `disputes.lower_priority` decides: `dispute` (the default) weighs the change as a conflict, `replace` lets it replace the claim, and `note` leaves it out with a note.
 - **A late fact:** `late_facts` decides: `history` (the default) adds the older fact as a past version, ending (`until`) the day the current claim began, and leaves the current claim as it is; `dispute` weighs it as a conflict.
 - **An older source:** a `replace_claim` whose sources are all older than the claim's newest one is left out, with a note, or weighed as a conflict when `late_facts` is `dispute`. A `remove_claim` like that is left out. A source's age is when its file was last modified, or else when knowr received it.
-- **A person can settle one sooner,** in the web UI: the claim they keep stays, and those it was in dispute with are removed, in a commit on main with `Knowr-Decision: settled by <name>`. Or they keep both, which only ends the dispute.
-- **Time settles the rest.** Upkeep, every 5 minutes (`KNOWR_UPKEEP_INTERVAL` seconds), settles each dispute older than `disputes.settle_after` (default `1d`): the side with more support stays, or on a tie the claim whose newest source is newer (or else the one recorded later), and the other is removed, in a commit on main, `knowr: settle disputes`. A dispute with a claim that's gone, because it was replaced or removed, ends at the next upkeep with nothing removed, and the web UI doesn't show it. A claim replaced or removed in a change isn't disputed by the same change.
+- **A person can settle one sooner,** in the web UI: the claim they keep stays, and those it was in dispute with are removed, with `Knowr-Decision: settled by <name>`. Or they keep both, which only ends the dispute.
+- **Time settles the rest.** Upkeep, every 5 minutes (`KNOWR_UPKEEP_INTERVAL` seconds), settles each dispute older than `disputes.settle_after` (default `1d`): the side with more support stays, or on a tie the claim whose newest source is newer (or else the one recorded later), and the other is removed, with `Knowr-Decision: auto`. A dispute with a claim that's gone, because it was replaced or removed, ends at the next upkeep with nothing removed, in a commit on main, `knowr: end disputes`, and the web UI doesn't show it. A claim replaced or removed in a change isn't disputed by the same change.
+- **Each settled dispute is a change of its own:** one commit on main with a change ID, no sources, and a `Knowr-Settled: <claim> <page>` for each claim that stayed. It's listed, shown, and undone like any other change.
 
 Each rewrite adds a note to the change's reasons, such as `a new claim disputes kp2r8tc (1 to 1)` or `kept an older fact about kp2r8tc as history, until 2026-11-02`.
 
 ## What applied, and undoing it
 
-- `knowr recent [--since 7d]` lists the changes that applied in that time (hours, days, or weeks), newest first: the change, when, the files its sources came from, counts of new pages and claims added, replaced, removed, and given new sources, and a flag for anything worth a look: a note the approval rules made (a skipped secret, operations left out), replaced or removed claims, or an undo.
+- `knowr recent [--since 7d]` lists the changes that applied in that time (hours, days, or weeks), settled disputes included, newest first: the change, when, the files its sources came from, counts of new pages and claims added, replaced, removed, and given new sources, and a flag for anything worth a look: a note the approval rules made (a skipped secret, operations left out), replaced or removed claims, or an undo.
 - `knowr show <change> [--source]` shows one change on the review screen, open or applied. An applied one shows how it applied, the notes the approval rules made, and how to undo it, or the undo that did.
 - `knowr undo <change> --reason TEXT [--redo]` undoes an applied change in a new commit on main, so history keeps both:
   - claims it added go (recorded as removed, with the reason), claims it replaced, edited, gave new sources, or removed come back as they were, a heading it added goes once nothing is left under it, and a page it created goes once it has no claims left;
   - a claim changed since by a later change or a person is left as it is and named in the output and the commit;
+  - for a settled dispute, the claims it removed come back, the claims that stayed aren't touched, and the dispute between them stays closed; when both were kept, the dispute is open again, for another `disputes.settle_after`;
   - the commit records `Knowr-Undo: <change>` and `Knowr-Decision: undone by <name>: <reason>`;
-  - its source stays on main and isn't processed again. With `--redo`, the source moves from main to a new change, to be processed again; that's refused when a claim was left as it is, since the claim would cite a source that's gone.
+  - its source stays on main and isn't processed again. With `--redo`, the source moves from main to a new change, to be processed again; that's refused when a claim was left as it is, since the claim would cite a source that's gone, and when the change has no sources.
 - A change can be undone once.
 
 ## Review

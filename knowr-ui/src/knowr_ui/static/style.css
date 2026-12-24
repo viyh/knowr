@@ -375,6 +375,7 @@ main:has(.actions) .actions { bottom: 0; }
 .event time span { display: block; }
 .event strong { font-weight: 560; overflow-wrap: anywhere; }
 .event p { font-size: 13px; overflow-wrap: anywhere; }
+.event .kept { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .event.undone strong { text-decoration: line-through; color: var(--faint); }
 .chips { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; align-content: flex-start; max-width: 230px; }
 

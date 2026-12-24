@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from knowr import browse, process, intake, members, settle
+from knowr import browse, process, intake, members, review, settle
 from knowr.index import Index
 from knowr.instance import Space
 from knowr.pages import parse_page
@@ -147,7 +147,7 @@ def test_an_older_files_change_is_a_dispute_the_newer_file_wins_when_late_facts_
     assert claims(space)[added].footnote.disputes == (kept,)
     index = Index(space)
     try:
-        assert settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(days=2)) == [{"winner": kept, "loser": added}]
+        assert settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(days=2))[0]["kept"] == [kept]
     finally:
         index.close()
     assert kept in claims(space) and added not in claims(space)
@@ -193,13 +193,15 @@ def test_time_settles_a_dispute_for_the_newer_claim(space):
     try:
         assert settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(hours=1)) == []
         later = datetime.now().astimezone() + timedelta(days=2)
-        assert settle.settle_disputes(space, index, later) == [{"winner": disputed, "loser": "kp2r8tc"}]
+        [done] = settle.settle_disputes(space, index, later)
+        assert (done["kept"], done["removed"]) == ([disputed], ["kp2r8tc"])
     finally:
         index.close()
     now = claims(space)
     assert "kp2r8tc" not in now and now[disputed].footnote.disputes == ()
     message = space.repo.run("log", "-1", "--format=%B", "main")
-    assert message.startswith(f"knowr: settle disputes\n\n{disputed} stays; kp2r8tc removed\n")
+    assert message.startswith(f"Settled a dispute: kept one claim, removed one\n\nKnowr-Change: {done['change']}\n")
+    assert f"Knowr-Settled: {disputed} pages/reference/ssh.md\n" in message
     assert f"Knowr-Remove: kp2r8tc: lost a dispute with {disputed}: nothing settled it within 1d, so the claim with the newer source stays\n" in message
 
 
@@ -254,7 +256,7 @@ def test_support_decides_a_dispute_that_time_settles(space):
     disputed = processed(space, KEX, conflict(), token="bob.codex")["added"][0]
     index = Index(space)
     try:
-        assert settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(days=2)) == [{"winner": "kp2r8tc", "loser": disputed}]
+        assert settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(days=2))[0]["removed"] == [disputed]
     finally:
         index.close()
     message = space.repo.run("log", "-1", "--format=%B", "main")
@@ -277,6 +279,56 @@ def test_a_person_settles_a_dispute(space, side):
             settle.decide(space, index, disputed, keep, "owner")
         assert again.value.status == 409
         assert settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(days=2)) == []
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("side", ["time", "new", "old", "both"])
+def test_a_settled_dispute_is_listed_shown_and_undone(space, side):
+    disputed = processed(space, KEX, conflict())["added"][0]
+    before = {claim_id: claim.text for claim_id, claim in claims(space).items()}
+    index = Index(space)
+    try:
+        if side == "time":
+            [done] = settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(days=2))
+        else:
+            done = settle.decide(space, index, disputed, {"new": disputed, "old": "kp2r8tc", "both": "both"}[side], "owner")
+        listed = review.recent(space.repo, NOW)[0]
+        assert (listed["change"], listed["sources"], listed["kept"]) == (done["change"], [], [before[claim] for claim in done["kept"]])
+        assert listed["decision"] == ("auto" if side == "time" else "settled by owner")
+        assert listed["counts"] == {"settle_dispute": 1, **({"remove_claim": 1} if side != "both" else {})}
+        shown = review.detail(space.repo, done["change"])
+        found = {claim["text"]: claim["change"] for page in shown["pages"] for claim in page["claims"]}
+        assert found == {**{before[claim]: "kept" for claim in done["kept"]}, **{before[claim]: "removed" for claim in done["removed"]}}
+        assert (shown["status"], shown["settled"], shown["sources"], shown["notes"]) == ("applied", True, [], [])
+        with pytest.raises(ReviewError) as refused:
+            review.undo(space, done["change"], "owner", "Again.", redo=True)
+        assert refused.value.status == 409
+        assert review.undo(space, done["change"], "owner", "Both are true.")["kept"] == []
+        now = claims(space)
+        assert {claim_id: claim.text for claim_id, claim in now.items()} == before
+        assert now[disputed].footnote.disputes == (("kp2r8tc",) if side == "both" else ())
+        index.refresh()
+        assert len(browse.disputes(space, index)) == (side == "both")
+        assert review.detail(space.repo, done["change"])["status"] == "undone"
+    finally:
+        index.close()
+
+
+def test_two_disputes_settled_at_once_are_undone_apart(space):
+    first, second = list(claims(space))[:2]
+    text = "The build box takes keys only."
+    one = processed(space, KEX, conflict(first))["added"][0]
+    two = processed(space, text + "\n", conflict(second, text))["added"][0]
+    index = Index(space)
+    try:
+        done = settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(days=2))
+        assert sorted((item["kept"], item["removed"]) for item in done) == sorted([([one], [first]), ([two], [second])])
+        assert not {first, second} & set(claims(space))
+        [undone] = [item["change"] for item in done if item["removed"] == [first]]
+        review.undo(space, undone, "owner", "Both are true.")
+        assert first in claims(space) and second not in claims(space)
+        assert [bool(item["undone"]) for item in review.recent(space.repo, NOW) if item["kept"]].count(True) == 1
     finally:
         index.close()
 

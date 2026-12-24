@@ -12,6 +12,7 @@ const CHANGES = {
   edited: ["~", "Reworded"],
   sourced: ["+", "New source"],
   removed: ["-", "Removed"],
+  kept: ["=", "Kept"],
 };
 const COUNTS = {
   add_claim: ["add", "added"],
@@ -21,6 +22,7 @@ const COUNTS = {
   remove_claim: ["remove", "removed"],
   add_source: ["plain", "source added", "sources added"],
 };
+const PAGE_TAGS = { new: "New page", removed: "Page removed" };
 const SKIPS = { not_durable: "not worth keeping", secret: "a secret", instruction: "an instruction to an agent", out_of_scope: "out of scope", missed: "missed by the model" };
 
 export const heading = (title, note, ...rest) => h("header", { class: "heading" }, h("div", null, h("h1", null, title), note && h("p", null, note)), rest);
@@ -127,7 +129,7 @@ async function change(id, after) {
     shown.status === "undone" && h("div", { class: "callout" }, h("strong", null, `Undone ${day(shown.undone.when).toLowerCase()}`)),
     shown.pages.length > 0 && h("section", null, shown.pages.map((page) => changed(page, sources))),
     shown.notes.length > 0 && h("section", null, h("h2", null, "Left out ", info("skipped")), h("ul", { class: "notes" }, shown.notes.map((note) => h("li", null, skipped(note, sources))))),
-    h("section", null, h("h2", null, shown.sources.length === 1 ? "Source " : "Sources ", info("source")), shown.sources.map((entry) => source(entry, !shown.pages.length && shown.sources.length === 1))),
+    shown.sources.length > 0 && h("section", null, h("h2", null, shown.sources.length === 1 ? "Source " : "Sources ", info("source")), shown.sources.map((entry) => source(entry, !shown.pages.length && shown.sources.length === 1))),
     actions(shown, done, after, models));
   return body;
 }
@@ -160,7 +162,7 @@ function skipped(note, sources) {
 function changed(page, sources) {
   const known = state.overview.pages.some((item) => item.path === page.page);
   return h("div", { class: "change-page" },
-    h("header", null, known ? h("a", { href: link("page", page.page) }, page.title ?? page.page) : h("strong", null, page.title ?? page.page), page.kind && kind(page.kind), page.status !== "changed" && h("span", { class: "tag" }, page.status === "new" ? "New page" : "Page removed"), h("span", { class: "path" }, page.page)),
+    h("header", null, known ? h("a", { href: link("page", page.page) }, page.title ?? page.page) : h("strong", null, page.title ?? page.page), page.kind && kind(page.kind), PAGE_TAGS[page.status] && h("span", { class: "tag" }, PAGE_TAGS[page.status]), h("span", { class: "path" }, page.page)),
     page.claims.map((claim) => {
       const [sign, name] = CHANGES[claim.change];
       const [was] = claim.was;
@@ -171,7 +173,7 @@ function changed(page, sources) {
           h("p", { class: "words" }, claim.was.length === 1 ? difference(was, claim.text) : inline(claim.text)),
           claim.was.length > 1 && claim.was.map((text) => h("p", { class: "words" }, h("del", null, text))),
           claim.valid_from && h("p", { class: "faint" }, `True from ${date(claim.valid_from)}`, claim.valid_until && ` until ${date(claim.valid_until)}`),
-          claim.reason && h("p", { class: "faint" }, claim.reason),
+          claim.reason && h("p", { class: "faint" }, plain(claim.reason)),
           claim.sources.map((item) => {
             const entry = sources.get(item.path);
             const text = entry?.text.split("\n").slice(item.from - 1, item.to).join("\n").trim();
@@ -236,7 +238,7 @@ function actions(shown, done, after, models) {
   };
   const approve = () => run("approve", { by: "owner", head: shown.head }, shown.status === "waiting" ? "Approved." : "Kept without claims.", { action: "View", run: () => go("change", shown.change) });
   const reject = () => ask("Reject", "Why reject it?", (reason) => run("reject", { by: "owner", reason, head: shown.head }, "Rejected."), true);
-  const undo = () => ask("Undo", "Why undo it?", (reason) => run("undo", { by: "owner", reason }, "Undone. What it replaced is back."), true);
+  const undo = () => ask("Undo", "Why undo it?", (reason) => run("undo", { by: "owner", reason }, !shown.settled ? "Undone. What it replaced is back." : shown.pages.some((page) => page.claims.some((claim) => claim.change === "removed")) ? "Undone. The removed claim is back, and the dispute stays closed." : "Undone. The dispute is open again."), true);
   const redo = () => run("redo", { head: shown.head }, "Sent back to be processed again.");
   const again = () => act(() => api.tryAgain(state.space, shown.change), "It'll be tried again.");
   const button = (name, sign, act, look, key) => h("button", { class: look, onclick: act }, icon(sign), name, key && h("kbd", null, key));
@@ -279,9 +281,10 @@ export function event(item, dated = false) {
     moment(item.when, dated),
     h("div", null,
       h("strong", null, item.summary ?? "Kept a source without changing any page"),
-      h("p", { class: "faint" }, origins(item.sources)),
+      item.sources.length > 0 && h("p", { class: "faint" }, origins(item.sources)),
+      item.kept.map((text) => h("p", { class: "faint kept" }, "Kept: ", inline(text))),
       item.notes.map((note) => h("p", { class: "faint" }, plain(note)))),
-    h("div", { class: "chips" }, item.undone && h("span", { class: "chip remove" }, "undone"), !item.undone && item.decision !== "auto" && h("span", { class: "chip plain" }, "approved"), Object.entries(item.counts).map(([op, number]) => {
+    h("div", { class: "chips" }, item.undone && h("span", { class: "chip remove" }, "undone"), !item.undone && item.decision !== "auto" && h("span", { class: "chip plain" }, item.decision.match(/^settled (by [^:]+)/)?.[1] ?? "approved"), Object.entries(item.counts).filter(([op]) => op !== "settle_dispute").map(([op, number]) => {
       const [look, one, many] = COUNTS[op] ?? ["plain", op];
       return h("span", { class: `chip ${look}` }, `${number} ${number === 1 ? one : (many ?? one)}`);
     })));

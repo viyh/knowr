@@ -447,8 +447,8 @@ class Service:
             except Exception:
                 log.exception("upkeep in space %s failed", name)
                 continue
-            for _ in done["settled"]:
-                self.health.event("applied", "A dispute settled on its own", name)
+            for item in done["settled"]:
+                self.health.event("applied", "A dispute settled on its own", name, item["change"])
             for item in done["expired"]:
                 text = "A waiting change applied after its wait" if item["status"] == "applied" else "A waiting change couldn't apply, so it's processed again"
                 self.health.event(item["status"], text, name, item["change"])
@@ -811,7 +811,7 @@ async def decide_dispute(request: Request) -> JSONResponse:
         raise ApiError(400, "keep is required: the claim that stays, or both")
     space = service.space(request.path_params["space"], caller, write=True)
     result = await run_in_threadpool(settle.decide, space, service.index(space), request.path_params["claim"], body["keep"], body.get("by") or "owner", body.get("reason") or "")
-    service.health.event("applied", f"{body.get('by') or 'owner'} settled a dispute", space.name)
+    service.health.event("applied", f"{body.get('by') or 'owner'} settled a dispute", space.name, result["change"])
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 
 

@@ -108,7 +108,7 @@ def detail(repo: Repo, change_id: str) -> dict:
         for line in repo.run("log", "-1", "--format=%(trailers:key=Knowr-Remove,valueonly)", processed).splitlines():
             claim_id, _, reason = line.partition(": ")
             removed[claim_id.strip()] = reason.strip()
-        pages = page_changes(repo, f"{processed}^", processed, removed)
+        pages = page_changes(repo, f"{processed}^", processed, removed, applied["settled"] if applied else {})
     for entry in sources:
         entry["previous"] = (entry["origin"] or {}).get("previous")
     if applied is not None:
@@ -124,6 +124,7 @@ def detail(repo: Repo, change_id: str) -> dict:
         "decision": applied["decision"] if applied else None,
         "applied_at": applied["when"] if applied else None,
         "undone": applied["undone"] if applied else None,
+        "settled": bool(applied and applied["settled"]),
         "sources": sources,
         "message": message,
         "summary": message.split("\n\n")[0] if message else None,
@@ -134,15 +135,20 @@ def detail(repo: Repo, change_id: str) -> dict:
     }
 
 
-def page_changes(repo: Repo, before: str, after: str, removed: dict[str, str]) -> list[dict]:
+def page_changes(repo: Repo, before: str, after: str, removed: dict[str, str], stayed: Mapping[str, str]) -> list[dict]:
     """Each file a commit changes, in path order; for a page, its claims that were added, replaced, edited, given
-    new sources, or removed, in page order, with what a replaced claim said and why it was replaced or removed."""
+    new sources, or removed, in page order, with what a replaced claim said and why it was replaced or removed. The
+    claims that stayed when a dispute settled, each mapped to its page, are shown too, as kept."""
     files = []
     for line in repo.run("diff", "--name-status", "--no-renames", before, after, "--", ".", ":(exclude)raw/").splitlines():
         status, path = line.split("\t", 1)
         old = _page_at(repo, before, path) if status != "A" and is_page_path(path) else None
         new = _page_at(repo, after, path) if status != "D" and is_page_path(path) else None
         files.append((path, {"A": "new", "D": "removed"}.get(status, "changed"), old, new))
+    for path in sorted(set(stayed.values()) - {path for path, *_ in files}):
+        page = _page_at(repo, after, path)
+        files.append((path, "kept", page, page))
+    files.sort(key=lambda file: file[0])
     earlier = {claim.id: claim for _, _, old, _ in files if old for claim in old.claims}
     replaced = set()
     for _, _, _, new in files:
@@ -162,7 +168,9 @@ def page_changes(repo: Repo, before: str, after: str, removed: dict[str, str]) -
         for claim in new.claims if new else []:
             previous = before_claims.get(claim.id)
             footnote = claim.footnote
-            if previous is None:
+            if claim.id in stayed:
+                page["claims"].append(_claim("kept", claim, (), [], None))
+            elif previous is None:
                 was = [earlier[claim_id].text for claim_id in (footnote.replaces if footnote else ()) if claim_id in earlier]
                 change = "replaced" if was else "added"
                 page["claims"].append(_claim(change, claim, footnote.cited if footnote else (), was, footnote.reason if was and footnote else None))
@@ -255,14 +263,15 @@ def redo(space: Space, change_id: str, head: str | None = None) -> str:
 
 def applied_changes(repo: Repo) -> list[dict]:
     """Every change that applied into main, oldest first: where it starts and ends there, when it applied, its
-    decision, summary, operation counts, and the approval rules, and the undo that undid it, if one did."""
-    keys = ("Knowr-Change", "Knowr-Decision", "Knowr-Ops", "Knowr-Approvals", "Knowr-Undo")
+    decision, summary, operation counts, and the approval rules, the claims that stayed if it settled a dispute, each
+    with its page, and the undo that undid it, if one did."""
+    keys = ("Knowr-Change", "Knowr-Decision", "Knowr-Ops", "Knowr-Approvals", "Knowr-Settled", "Knowr-Undo")
     fields = "%x1e%H%x1f%cI%x1f%s" + "".join(f"%x1f%(trailers:key={key},valueonly,separator=%x1d)" for key in keys)
     found: list[dict] = []
     by_id: dict[str, dict] = {}
     current, base, previous = None, None, None
     for record in repo.run("log", "--first-parent", "--reverse", f"--format={fields}", changes.MAIN).split("\x1e")[1:]:
-        commit, when, subject, change_id, decision, ops, approvals, undone = (part.strip() for part in record.split("\x1f"))
+        commit, when, subject, change_id, decision, ops, approvals, settled, undone = (part.strip() for part in record.split("\x1f"))
         if undone:
             if undone in by_id:
                 by_id[undone]["undone"] = {"commit": commit, "when": when, "decision": decision}
@@ -273,6 +282,7 @@ def applied_changes(repo: Repo) -> list[dict]:
                 entry = {
                     "change": current, "base": base, "last": commit, "when": when, "decision": decision,
                     "summary": subject if ops else None, "ops": ops, "approvals": approvals, "undone": None,
+                    "settled": dict(line.split(" ", 1) for line in settled.split("\x1d") if line),
                 }  # fmt: skip
                 found.append(entry)
                 by_id[current] = entry
@@ -292,7 +302,8 @@ def _applied(repo: Repo, change_id: str) -> dict:
 
 def recent(repo: Repo, since: datetime) -> list[dict]:
     """Changes that applied since a time, newest first: when, the files their sources came from, counts of what
-    they changed, their decision, and the notes approval rules made when it applied them on its own."""
+    they changed, their decision, the notes approval rules made when it applied them on its own, and what the claims
+    that stayed say, for a settled dispute."""
     entries = [entry for entry in applied_changes(repo) if datetime.fromisoformat(entry["when"]) >= since]
     added = {
         entry["change"]: [
@@ -302,8 +313,10 @@ def recent(repo: Repo, since: datetime) -> list[dict]:
         for entry in entries
     }  # fmt: skip
     blobs = repo.read_blobs(f"{entry['last']}:{envelope_path(path)}" for entry in entries for path in added[entry["change"]])
+    pages = repo.read_blobs({f"{entry['last']}:{page}" for entry in entries for page in entry["settled"].values()})
     found = []
     for entry in reversed(entries):
+        kept = {claim.id: claim.text for page in set(entry["settled"].values()) for claim in parse_page(pages[f"{entry['last']}:{page}"].decode("utf-8", "replace"), page).claims}
         origins = []
         senders = set()
         for path in added[entry["change"]]:
@@ -325,6 +338,7 @@ def recent(repo: Repo, since: datetime) -> list[dict]:
             "counts": counts,
             "decision": entry["decision"],
             "notes": reasons[:-1] if entry["decision"] == "auto" else [],
+            "kept": [kept[claim_id] for claim_id in entry["settled"] if claim_id in kept],
             "undone": entry["undone"],
         })  # fmt: skip
     return found
@@ -333,7 +347,8 @@ def recent(repo: Repo, since: datetime) -> list[dict]:
 def undo(space: Space, change_id: str, name: str, reason: str, redo: bool = False) -> dict:
     """Undoes an applied change in a new commit on main. Claims it added go, claims it replaced, edited, or removed
     come back, and a page it created goes once it has no claims left; a claim changed since is left as it is and
-    named. With redo, its sources move from main to a new change, to be processed again."""
+    named. For a settled dispute, the claims it removed come back, no longer in dispute with those that stayed; if it
+    removed none, the dispute is open again. With redo, its sources move from main to a new change, to be processed again."""
     reason = _one_line(reason)
     if not reason:
         raise ReviewError(400, "give a reason for undoing")
@@ -351,15 +366,18 @@ def undo(space: Space, change_id: str, name: str, reason: str, redo: bool = Fals
         removes: dict[str, str] = {}
         kept: list[str] = []
         why = f"undone {change_id}: {reason}"
+        stayed = applied["settled"] if "remove_claim" in applied["ops"] else {}
         if _trailer(repo, last, "Knowr-Ops"):
             changed = [path for path in repo.run("diff", "--name-only", "--no-renames", f"{last}^", last).splitlines() if is_page_path(path)]
             for path in changed:
-                text, gone, left = _undo_page(repo, path, f"{last}^", last, main, why)
+                text, gone, left = _undo_page(repo, path, f"{last}^", last, main, why, stayed)
                 removes.update(gone)
                 kept += left
                 if text is not False:
                     files[path] = text
         sources = [path for path in repo.run("diff", "--name-only", "--diff-filter=A", applied["base"], last, "--", "raw/").splitlines()]
+        if redo and not sources:
+            raise ReviewError(409, f"change {change_id} has no sources to process again; undo it without redo")
         if redo and kept:
             raise ReviewError(409, f"change {change_id} can't go back to be processed: later changes changed {len(kept)} of its claims; undo it without redo")
         if redo:
@@ -384,9 +402,10 @@ def undo(space: Space, change_id: str, name: str, reason: str, redo: bool = Fals
     return {"change": change_id, "commit": commit, "pages": sorted(path for path in files if is_page_path(path)), "kept": kept, "again": again}
 
 
-def _undo_page(repo: Repo, path: str, before: str, after: str, main: str, why: str) -> tuple[str | None | bool, dict[str, str], list[str]]:
+def _undo_page(repo: Repo, path: str, before: str, after: str, main: str, why: str, stayed: Collection[str]) -> tuple[str | None | bool, dict[str, str], list[str]]:
     """One page's part of an undo: its new text (None to delete it, False to leave it), the claims that go, and
-    a line for each claim left as it is."""
+    a line for each claim left as it is. The claims in stayed won a dispute: they're left alone, and a claim that
+    comes back no longer disputes them."""
     old = _page_at(repo, before, path) if repo.tree(before, [path]) else None
     new = _page_at(repo, after, path) if repo.tree(after, [path]) else None
     if not repo.tree(main, [path]):
@@ -402,6 +421,8 @@ def _undo_page(repo: Repo, path: str, before: str, after: str, main: str, why: s
     kept: list[str] = []
     replaced: set[str] = set()
     for claim_id, claim in new_claims.items():
+        if claim_id in stayed:
+            continue
         old_claim = old_claims.get(claim_id)
         if old_claim is not None and _lines(old, old_claim) == _lines(new, claim):
             continue
@@ -433,6 +454,10 @@ def _undo_page(repo: Repo, path: str, before: str, after: str, main: str, why: s
         sources = claim.footnote.sources if claim.footnote else ()
         text = edits.add_claim(text, path, " > ".join(claim.section), claim_id, claim.text, sources)
         text = edits.put_back(text, path, claim_id, *_lines(old, claim))
+        if claim.footnote and set(claim.footnote.disputes) & set(stayed):
+            text = edits.set_disputes(text, path, claim_id, [other for other in claim.footnote.disputes if other not in stayed])
+    if stayed and set(old_claims) <= set(new_claims):
+        return False, gone, kept
     if old is None and not parse_page(text, path).claims:
         return None, gone, kept
     added = {section.path for section in new.sections if section.path} if new else set()
