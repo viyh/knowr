@@ -120,6 +120,25 @@ def test_missed_lines_wait_for_review_when_left_out_does(setup, hold, status):
     assert (result["status"], result["missed"]) == (status, ["s1#L3-3"])
 
 
+LONG = "The build box host key was rotated, and " + "everyone was told, " * 30 + "twice."
+
+
+@pytest.mark.parametrize("text, kept", [(LONG, True), (LONG + " OpenSSH 9.9 came along.", False), (LONG * 2, False)], ids=["only long", "another problem", "over the last limit"])
+def test_the_last_try_keeps_a_claim_whose_only_problem_is_its_length(setup, text, kept):
+    space, index, sheets, _ = setup
+    sheet = process.worksheet(index, sheets)
+    long = {**new_claim(), "text": text}
+    short = {**new_claim(), "text": "KEX is mlkem768x25519-sha256.", "sources": [{"source": "s1", "from": 2, "to": 2}]}
+    for _ in range(2):
+        result = process.submit(space, index, sheets, sheet.id, submission(sheet, long, short))
+        assert result["status"] == "invalid" and "the most is 500" in result["problems"][0]["message"]
+    result = process.submit(space, index, sheets, sheet.id, submission(sheet, long, short))
+    assert (result["status"], len(result["added"]), len(result["dropped"])) == ("applied", 2 if kept else 1, 0 if kept else 1)
+    assert ("kept 1 claim over 500 characters" in result["approvals"]) is kept
+    page = (space.root / "pages/reference/ssh.md").read_text()
+    assert (text in page) is kept and "KEX is mlkem768x25519-sha256." in page
+
+
 def test_a_line_only_a_left_out_operation_cited_isnt_missed_too(setup):
     space, index, sheets, _ = setup
     sheet = process.worksheet(index, sheets)

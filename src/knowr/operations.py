@@ -26,6 +26,8 @@ from knowr.secrets import SecretFinding
 from knowr.worksheets import Worksheet
 
 CLAIM_LIMIT = 500
+LAST_CLAIM_LIMIT = 1000
+"""The most characters a claim may have on a worksheet's last try."""
 SUMMARY_LIMIT = 120
 NOTE_LIMIT = 300
 KEYWORD_LIMIT = 40
@@ -170,9 +172,10 @@ def apply_operations(base: Base, operations: Sequence[dict], refs: dict[str, tup
 
 
 def validate(
-    worksheet: Worksheet, submission: Any, base: Base, config: dict, scan: Callable[[str], list[SecretFinding]]
+    worksheet: Worksheet, submission: Any, base: Base, config: dict, scan: Callable[[str], list[SecretFinding]], claim_limit: int = CLAIM_LIMIT
 ) -> list[Problem]:
-    """Every problem with a submission, in the order the checks run; an empty list means it passes."""
+    """Every problem with a submission, in the order the checks run; an empty list means it passes. Claims may have up to
+    claim_limit characters."""
     problems = _schema(submission)
     if problems:
         operations = submission.get("operations") if isinstance(submission, dict) else None
@@ -182,7 +185,7 @@ def validate(
     if submission["worksheet"] != worksheet.id:
         return [Problem(None, "worksheet", f"this answers worksheet {submission['worksheet']}, not {worksheet.id}")]
     operations = submission["operations"]
-    problems += _limits(submission, operation_limit(worksheet, config))
+    problems += _limits(submission, operation_limit(worksheet, config), claim_limit)
     problems += _references(submission, worksheet.sources, base)
     secret = _secrets(submission, scan) + _secret_lines(submission, worksheet)
     flagged = {(problem.index, problem.field) for problem in secret}
@@ -211,7 +214,8 @@ def keep_passing(
     dropped with its problems, and how many skip entries were cleared or dropped. None when another problem isn't an
     operation's or nothing would be left. Dropping one operation can break another that needs it, such as a claim on
     a page a dropped operation creates, so the rest is checked again until it passes. A new page that nothing left
-    adds to is dropped with the claims it was for. A submission that isn't shaped like one keeps nothing."""
+    adds to is dropped with the claims it was for. Claims may have up to LAST_CLAIM_LIMIT characters. A submission
+    that isn't shaped like one keeps nothing."""
     if not isinstance(submission, dict) or not isinstance(submission.get("operations"), list) or not isinstance(submission.get("skipped"), list):
         return None
     kept = list(submission["operations"])
@@ -243,7 +247,7 @@ def keep_passing(
         kept = [operation for operation in kept if operation["op"] != "create_page" or operation["page"] in used]
         if not kept:
             return None
-        problems = validate(worksheet, {**submission, "operations": kept, "skipped": skipped}, base, config, scan)
+        problems = validate(worksheet, {**submission, "operations": kept, "skipped": skipped}, base, config, scan, LAST_CLAIM_LIMIT)
     return {**submission, "operations": kept, "skipped": skipped}, dropped, cleared
 
 
@@ -446,14 +450,14 @@ def _count(operations: list, max_operations: int) -> list[Problem]:
     return []
 
 
-def _limits(submission: dict, max_operations: int) -> list[Problem]:
+def _limits(submission: dict, max_operations: int, claim_limit: int) -> list[Problem]:
     operations = submission["operations"]
     problems = _count(operations, max_operations)
     problems += _text(None, "summary", submission["summary"], SUMMARY_LIMIT)
     for index, operation in enumerate(operations):
         op = operation["op"]
         if op in ("add_claim", "replace_claim"):
-            problems += _text(index, "text", operation["text"], CLAIM_LIMIT)
+            problems += _text(index, "text", operation["text"], claim_limit)
             if "[^" in operation["text"]:
                 problems.append(Problem(index, "text", "claim text can't contain footnote markup; knowr adds the footnote"))
         if op in CHANGES and operation["reason"].strip():
@@ -461,7 +465,7 @@ def _limits(submission: dict, max_operations: int) -> list[Problem]:
         if op == "flag_conflict":
             problems += _text(index, "note", operation["note"], NOTE_LIMIT, one_line=False)
             if operation["text"] is not None:
-                problems += _text(index, "text", operation["text"], CLAIM_LIMIT)
+                problems += _text(index, "text", operation["text"], claim_limit)
         if op == "create_page":
             problems += _text(index, "title", operation["title"], SUMMARY_LIMIT)
             for number, section in enumerate(operation["sections"]):
