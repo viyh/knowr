@@ -87,6 +87,7 @@ def test_tools_and_instructions(socket_path):
     assert "$ref" not in json.dumps(process.input_schema)
     kinds = [item["properties"]["op"]["enum"][0] for item in process.input_schema["properties"]["operations"]["items"]["anyOf"]]
     assert kinds == ["create_page", "add_claim", "add_source", "replace_claim", "remove_claim", "flag_conflict"]
+    assert {tool.name: len(tool.description) for tool in tools if len(tool.description) > 4096} == {}
 
 
 def test_tell_then_ask_and_the_map(socket_path):

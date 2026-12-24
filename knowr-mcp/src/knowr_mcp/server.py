@@ -36,12 +36,7 @@ TELL = (
     "holds a secret. Telling the same text again returns the earlier receipt."
 )
 
-PROCESS = (
-    "Turn unprocessed sources into claims on pages. Call it with no worksheet to get a worksheet for the oldest unprocessed "
-    "change, or for the one named. Interpret the worksheet's sources as the guide below says, then call process again "
-    "with the worksheet's ID, a summary, the operations, and what you skipped. knowr checks them: it returns problems "
-    "to fix and resubmit, or commits them to the change for a person to review.\n\nThe guide:\n\n"
-)
+PROCESS = "Turn unprocessed sources into claims. Call for a worksheet, then again with your answer.\n\n"
 
 Space = Annotated[str, Field(description="the space to use; leave it out for your default space")]
 

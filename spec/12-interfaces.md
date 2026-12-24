@@ -40,7 +40,7 @@ MCP runs over stdio or HTTP. `knowr mcp` starts the MCP adapter, `knowr-mcp`, ov
 
 - `ask(space, query, page, map, budget, as_of)`: with no query, it returns the space's standing rules and a map of the space ([10-ask.md](10-ask.md)).
 - `tell(space, source, note, confirm_personal_data)`: returns a receipt ([07-tell-process.md](07-tell-process.md)).
-- `process(space, change, worksheet, summary, operations, skipped)`: with no `worksheet`, it returns a worksheet; with `worksheet` and the rest of an operations document, it submits them, recording the MCP client as the agent. Its description carries the interpretation guide ([08-operations.md](08-operations.md)), and its input schema inlines the operations schema's definitions, so a client can check each operation. The adapter fetches both from the service when it starts.
+- `process(space, change, worksheet, summary, operations, skipped)`: with no `worksheet`, it returns a worksheet; with `worksheet` and the rest of an operations document, it submits them, recording the MCP client as the agent. Its description carries the interpretation guide ([08-operations.md](08-operations.md)), and its input schema inlines the operations schema's definitions, so a client can check each operation. Each tool's description is at most 4,096 characters, since some clients cut longer ones. The adapter fetches both from the service when it starts.
 
 The server instructions, loaded at session start:
 
