@@ -11,6 +11,7 @@ from knowr.approvals import OWN_INSTRUCTION
 from knowr.pages import parse_page
 from knowr.review import ReviewError
 from knowr.worksheets import Worksheets
+from tests.test_operations import skip_rest
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00-08:00")
 SOURCE = "Rotated the build box host key today.\nKEX is now mlkem768x25519-sha256.\nforge still runs Ubuntu 24.04.\n"
@@ -38,7 +39,7 @@ def processed(space, index, change):
         "valid_from": "2026-12-12",
     }
     payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Build box key exchange changed", "operations": [operation], "skipped": []}
-    return process.submit(space, index, sheets, sheet.id, payload)
+    return process.submit(space, index, sheets, sheet.id, skip_rest(sheet, payload))
 
 
 def direct_edit(space, path, old, new):
@@ -200,7 +201,8 @@ def test_summary_and_detail_show_what_a_reviewer_needs(setup):
     assert held["approvals"].startswith("waiting (")
     shown = review.detail(space.repo, change)
     assert shown["status"] == "waiting" and shown["behind"] == 1
-    assert shown["message"].startswith("Build box key exchange changed\n\nKnowr-Source: sha256:")
+    raw = shown["sources"][0]["path"]
+    assert shown["message"].startswith(f"Build box key exchange changed\n\nSkipped {raw}#L3-3 as not_durable\n\nKnowr-Source: sha256:")
     assert f"+- {NEW_TEXT}" in shown["diff"] and "diff --git a/raw" not in shown["diff"]
 
 
@@ -276,7 +278,7 @@ def test_detail_lists_each_pages_claims_by_what_happens_to_them(setup):
          "valid_from": None, "valid_until": None},
     ]  # fmt: skip
     payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Key exchange changed", "operations": operations, "skipped": []}
-    assert process.submit(space, index, sheets, sheet.id, payload)["status"] == "waiting"
+    assert process.submit(space, index, sheets, sheet.id, skip_rest(sheet, payload))["status"] == "waiting"
     shown = review.detail(space.repo, change)
     assert shown["summary"] == "Key exchange changed" and shown["reasons"] and not shown["reasons"][0].startswith("waiting")
     raw = shown["sources"][0]["path"]
@@ -307,7 +309,7 @@ def applied_changes(space, index, change):
          "valid_from": None, "valid_until": None},
     ]  # fmt: skip
     payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Key exchange changed", "operations": operations, "skipped": []}
-    result = process.submit(space, index, sheets, sheet.id, payload)
+    result = process.submit(space, index, sheets, sheet.id, skip_rest(sheet, payload))
     review.approve(space, change, "Judy Example")
     return result
 
@@ -378,7 +380,7 @@ def test_a_undo_drops_the_headings_it_leaves_empty(setup):
          "sources": [{"source": "s1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None},
     ]  # fmt: skip
     payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Keys page", "operations": operations, "skipped": []}
-    assert process.submit(space, index, sheets, sheet.id, payload)["status"] == "applied"
+    assert process.submit(space, index, sheets, sheet.id, skip_rest(sheet, payload))["status"] == "applied"
     direct_edit(space, "pages/reference/keys.md", "KEX is now", "KEX is still")
     review.undo(space, change, "Judy Example", "Wrong box.")
     text = (space.root / "pages/reference/keys.md").read_text()
@@ -431,7 +433,7 @@ def submitted(space, index, change, summary, operations, skipped=()):
     sheets = Worksheets()
     sheet = process.worksheet(index, sheets, change)
     payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": summary, "operations": operations, "skipped": list(skipped)}
-    return process.submit(space, index, sheets, sheet.id, payload)
+    return process.submit(space, index, sheets, sheet.id, skip_rest(sheet, payload))
 
 
 def with_approvals(space, text):

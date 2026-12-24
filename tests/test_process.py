@@ -11,6 +11,7 @@ from knowr.git import GitError
 from knowr.index import Index
 from knowr.approvals import OWN_INSTRUCTION, ClaimInfo, Decision, decide, waits, own
 from knowr.worksheets import Worksheets, envelope_path
+from tests.test_operations import skip_rest
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00-08:00")
 SOURCE = "Rotated the build box host key today.\nKEX is now mlkem768x25519-sha256.\nOld password was hunter2.\n"
@@ -36,8 +37,13 @@ def replace():
     }
 
 
-def submission(sheet, *operations, skipped=()):
+def partial(sheet, *operations, skipped=()):
     return {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Build box key exchange changed", "operations": list(operations), "skipped": list(skipped)}
+
+
+def submission(sheet, *operations, skipped=()):
+    """A submission that skips the lines its operations don't cite."""
+    return skip_rest(sheet, partial(sheet, *operations, skipped=skipped))
 
 
 def trailers(repo, commit):
@@ -84,6 +90,43 @@ def test_problems_come_back_and_count_against_the_tries(setup):
         process.submit(space, index, sheets, sheet.id, submission(sheet, replace()))
     assert caught.value.status == 409 and "tries" in caught.value.message
     assert space.repo.resolve(changes.UNPROCESSED_PREFIX + change) == sheet.head
+
+
+def test_missed_lines_come_back_until_the_last_try_lists_them(setup):
+    space, index, sheets, change = setup
+    sheet = process.worksheet(index, sheets)
+    payload = partial(sheet, {**replace(), "sources": [{"source": "s1", "from": 2, "to": 2}]})
+    for left in (2, 1):
+        result = process.submit(space, index, sheets, sheet.id, payload)
+        assert (result["status"], result["tries_left"]) == ("invalid", left)
+        assert [(problem["field"], problem["message"]) for problem in result["problems"]] == [("s1#L1-1", "neither cited nor skipped"), ("s1#L3-3", "neither cited nor skipped")]
+    result = process.submit(space, index, sheets, sheet.id, payload)
+    assert result["status"] == "waiting" and result["dropped"] == [] and result["missed"] == ["s1#L1-1", "s1#L3-3"]
+    assert result["approvals"].startswith("waiting (missed 2 passages, neither cited nor skipped; ")
+    message = space.repo.run("log", "-1", "--format=%B", result["commit"])
+    path = sheet.sources["s1"][0]
+    assert f"Missed {path}#L1-1: neither cited nor skipped\nMissed {path}#L3-3: neither cited nor skipped\n" in message
+
+
+@pytest.mark.parametrize("hold, status", [("false", "applied"), ("true", "waiting")])
+def test_missed_lines_wait_for_review_when_left_out_does(setup, hold, status):
+    space, index, sheets, _ = setup
+    (space.root / ".knowr" / "approvals.yaml").write_text(f"version: 0\ndefaults:\n  action: auto\nwait:\n  left_out: {hold}\n")
+    space.repo.run("commit", "--quiet", "-am", "hold what's left out")
+    space = type(space)(space.name, space.root, space.cache)
+    sheet = process.worksheet(index, sheets)
+    for _ in range(3):
+        result = process.submit(space, index, sheets, sheet.id, partial(sheet, replace()))
+    assert (result["status"], result["missed"]) == (status, ["s1#L3-3"])
+
+
+def test_a_line_only_a_left_out_operation_cited_isnt_missed_too(setup):
+    space, index, sheets, _ = setup
+    sheet = process.worksheet(index, sheets)
+    wrong = {**new_claim(), "text": "The build box runs OpenSSH 9.9.", "sources": [{"source": "s1", "from": 3, "to": 3}]}
+    for _ in range(3):
+        result = process.submit(space, index, sheets, sheet.id, partial(sheet, replace(), wrong))
+    assert result["status"] == "waiting" and len(result["dropped"]) == 1 and result["missed"] == []
 
 
 def test_the_last_try_keeps_what_passes_and_waits_for_review(setup):
@@ -237,7 +280,7 @@ def test_redacting_the_line_a_name_came_from_renames_the_source(fixture_space):
         assert "hunter2" in old
         skip = {"source": "s1", "from": 1, "to": 1, "reason": "secret", "note": None}
         payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Nothing durable", "operations": [], "skipped": [skip]}
-        result = process.submit(space, index, sheets, sheet.id, payload)
+        result = process.submit(space, index, sheets, sheet.id, skip_rest(sheet, payload))
         files = space.repo.run("ls-tree", "-r", "--name-only", result["commit"], "--", "raw/").split()
         assert old not in files and not any("hunter2" in name for name in files)
         assert any(name.endswith(".md") and "redacted-secret" in name for name in files)

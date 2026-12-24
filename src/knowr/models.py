@@ -366,10 +366,12 @@ def process(
         last = "; ".join(_problem_line(item) for item in result.get("problems", [])[:3])
         if result.get("tries_left", 0) <= 0:
             return outcome("unprocessed", tries, 0, last)
-        grouped = {0: result.get("problems", [])} if len(parts) == 1 else _by_part(result.get("problems", []), answers)
+        grouped = {0: result.get("problems", [])} if len(parts) == 1 else _by_part(result.get("problems", []), answers, parts)
         for number, problems in grouped.items():
             feedback = "knowr checked that answer and found these problems:\n" + json.dumps(problems, indent=1, ensure_ascii=False)
             feedback += "\n" + FIXES
+            if any(LINES.fullmatch(problem.get("field") or "") for problem in problems):
+                feedback += " " + ADDITIONS
             if result.get("tries_left") == 1:
                 feedback += " This is the last try: operations that still have problems are left out, and the rest is kept."
             messages = [*bases[number], {"role": "assistant", "content": shown[number]}, {"role": "user", "content": feedback}]
@@ -454,11 +456,24 @@ def _join(answers: list[dict]) -> dict:
     }
 
 
-def _by_part(problems: list[dict], answers: list[dict]) -> dict[int, list[dict]]:
-    """A joined submission's problems by the part whose answer has them, numbered as in that answer. A problem with
-    the whole submission goes to the first part, and too many operations to the part with the most."""
+LINES = re.compile(r"(s\d+)#L(\d+)-(\d+)")
+
+
+def _by_part(problems: list[dict], answers: list[dict], parts: list[list[dict]]) -> dict[int, list[dict]]:
+    """A joined submission's problems by the part whose answer has them, numbered as in that answer. Missed lines go to
+    the parts they're in. A problem with the whole submission goes to the first part, and too many operations to the
+    part with the most."""
     grouped: dict[int, list[dict]] = {}
     for problem in problems:
+        lines = LINES.fullmatch(problem.get("field") or "")
+        if lines:
+            ref, first, last = lines.group(1), int(lines.group(2)), int(lines.group(3))
+            for number, part in enumerate(parts):
+                for span in part:
+                    start, end = max(first, span["from"]), min(last, span["to"])
+                    if span["source"] == ref and start <= end:
+                        grouped.setdefault(number, []).append({**problem, "field": f"{ref}#L{start}-{end}"})
+            continue
         number, local = 0, dict(problem)
         index, field = problem.get("index"), problem.get("field") or ""
         skip = re.match(r"skipped\[(\d+)\]", field)
@@ -494,13 +509,24 @@ FIXES = (
     "with a problem, its index and the whole corrected operation, or null as the operation to leave it out when no line "
     'of the source supports it. Operations you don\'t list stay as they are. Add "summary" or "skipped" only to replace them.'
 )
+ADDITIONS = (
+    "A field like s1#L23-24 names lines you neither cited nor skipped. Handle each fact in them now: put new operations in "
+    '"add" and lines to skip in "skip", beside "fixes", like {"fixes": [], "add": [{"op": "add_claim", ...}], "skip": '
+    '[{"source": "s1", "from": 24, "to": 24, "reason": "not_durable", "note": null}]}. If an operation already says what a '
+    "line says, fix that operation to cite the line too."
+)
 
 
 def _combine(current: dict, answer: dict) -> tuple[dict | None, str]:
     """The last answer with an answer's fixes applied, or None and what's wrong with the fixes. A fix for an
     operation the last answer doesn't have is left out, since there's nothing for it to change. A summary or skipped
-    list given as an entry in fixes counts as if it were beside them."""
-    fixes = answer.get("fixes")
+    list given as an entry in fixes counts as if it were beside them. Operations in add and entries in skip go after
+    the last answer's own."""
+    more = {key: answer.get(key) or [] for key in ("add", "skip")}
+    for key, entries in more.items():
+        if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+            return None, f'"{key}" needs a list of {"operations" if key == "add" else "lines to skip"}.'
+    fixes = answer.get("fixes", [] if any(more.values()) else None)
     if not isinstance(fixes, list):
         return None, 'That answer had neither "operations" nor a "fixes" list.'
     operations = list(current.get("operations") or [])
@@ -518,8 +544,11 @@ def _combine(current: dict, answer: dict) -> tuple[dict | None, str]:
         if 0 <= index < len(operations):
             replaced[index] = fix["operation"]
     combined = {**current, "operations": [replaced.get(index, operation) for index, operation in enumerate(operations)]}
-    combined["operations"] = [operation for operation in combined["operations"] if operation is not None]
-    return {**combined, **whole}, ""
+    combined["operations"] = [operation for operation in combined["operations"] if operation is not None] + more["add"]
+    combined |= whole
+    if more["skip"]:
+        combined["skipped"] = [*(combined.get("skipped") or []), *({"note": None, **entry} for entry in more["skip"])]
+    return combined, ""
 
 
 def _parse(reply: Reply, entry: dict) -> tuple[dict | None, str]:

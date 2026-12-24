@@ -867,6 +867,7 @@ SOURCE_LINES = 15
 STYLES = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33"}
 MARKERS = {"added": ("+", "green"), "replaced": ("~", "yellow"), "edited": ("~", "yellow"), "sourced": ("+", "dim"), "removed": ("-", "red")}
 SKIPPED = re.compile(r"Skipped (?P<path>\S+?)(?:#L(?P<from>\d+)-(?P<to>\d+))? as (?P<reason>\w+)(?:: (?P<note>.*))?")
+MISSED = re.compile(r"Missed (?P<path>\S+?)#L(?P<from>\d+)-(?P<to>\d+): (?P<note>.*)")
 SKIP_REASONS = {"not_durable": "not durable", "secret": "a secret", "instruction": "an instruction to an agent", "out_of_scope": "out of scope"}
 
 
@@ -967,7 +968,8 @@ def _notes(notes: list[str], paths: dict[str, int], many: bool) -> list[str]:
     durable: list[str] = []
     for note in notes:
         note = note.strip()
-        match = SKIPPED.fullmatch(note)
+        missed = MISSED.fullmatch(note)
+        match = missed or SKIPPED.fullmatch(note)
         if match is None:
             found.append(note)
             continue
@@ -979,6 +981,9 @@ def _notes(notes: list[str], paths: dict[str, int], many: bool) -> list[str]:
             where = f"source {index}" if many else "the whole source"
         else:
             where = (f"source {index} " if many else "") + ("line " if "-" not in span else "lines ") + span
+        if missed:
+            found.append(f"Missed {where}: {match['note']}")
+            continue
         if match["reason"] == "not_durable" and span is not None:
             durable.append(f"{index}:{span}" if many and index else span)
             continue

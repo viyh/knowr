@@ -11,6 +11,7 @@ from knowr.instance import Space
 from knowr.pages import parse_page
 from knowr.review import ReviewError
 from knowr.worksheets import Worksheets
+from tests.test_operations import skip_rest
 
 NOW = datetime.fromisoformat("2026-12-18T10:00:00-08:00")
 KEX = "The build box uses sntrup761x25519-sha512 for key exchange.\n"
@@ -36,7 +37,7 @@ def processed(space, text: str, *operations: dict, token: str | None = None, ori
     try:
         sheet = process.worksheet(index, sheets, receipt["change"])
         payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Key exchange", "operations": list(operations), "skipped": []}
-        result = process.submit(space, index, sheets, sheet.id, payload)
+        result = process.submit(space, index, sheets, sheet.id, skip_rest(sheet, payload))
         assert result["status"] in ("applied", "waiting"), result.get("problems")
         return result
     finally:

@@ -43,7 +43,7 @@ def operations(sheet, page="pages/procedure/storage.md", lead="The NAS", kind="p
             {"op": "add_claim", "page": page, "section": "Pools", "text": f"{lead} scrubs the tank pool every Sunday at 04:00.",
              "sources": [{"source": "s1", "from": 1, "to": 2}], "valid_from": None, "valid_until": None},
         ],
-        "skipped": [],
+        "skipped": [{"source": "s1", "from": 3, "to": 3, "reason": "not_durable", "note": None}],
     }  # fmt: skip
 
 

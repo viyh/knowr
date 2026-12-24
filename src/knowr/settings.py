@@ -251,7 +251,7 @@ WAITS = {
     "late_fact": "Facts older than the claim they replace",
     "instruction": "Lines skipped as instructions",
     "secret": "Lines skipped as secrets",
-    "left_out": "Operations left out after their last try",
+    "left_out": "Operations left out, or lines missed, after the last try",
     "truncated": "Worksheets that were too long to show everything",
     "share": "Sources shared from another space",
 }

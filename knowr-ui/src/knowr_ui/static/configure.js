@@ -71,7 +71,7 @@ const SETTINGS = {
       ["approvals.wait.late_fact", "Facts older than the claim they replace", "Otherwise they're kept as an earlier version."],
       ["approvals.wait.instruction", "Lines skipped as instructions", "Text that tells an agent what to do, which isn't a fact."],
       ["approvals.wait.secret", "Lines skipped as secrets", "The secret itself never reaches a page either way."],
-      ["approvals.wait.left_out", "Operations left out after the last try", "Parts of an answer that never passed their checks."],
+      ["approvals.wait.left_out", "Operations left out, or lines missed, after the last try", "Parts of an answer that never passed their checks, and lines it neither used nor skipped."],
       ["approvals.wait.truncated", "Worksheets that were too long", "When some related claims didn't fit, so the model didn't see them."],
       ["approvals.wait.share", "Sources shared from another space", "Text sent here with knowr share."],
     ]],

@@ -21,7 +21,7 @@ const COUNTS = {
   remove_claim: ["remove", "removed"],
   add_source: ["plain", "source added", "sources added"],
 };
-const SKIPS = { not_durable: "not worth keeping", secret: "a secret", instruction: "an instruction to an agent", out_of_scope: "out of scope" };
+const SKIPS = { not_durable: "not worth keeping", secret: "a secret", instruction: "an instruction to an agent", out_of_scope: "out of scope", missed: "missed by the model" };
 
 export const heading = (title, note, ...rest) => h("header", { class: "heading" }, h("div", null, h("h1", null, title), note && h("p", null, note)), rest);
 const empty = (title, note, ...rest) => h("div", { class: "empty" }, h("h2", null, title), h("p", null, note), rest);
@@ -148,9 +148,10 @@ const BACKING = { owner: "added by owner", agent: "from an agent" };
 const claimLink = (id) => h("button", { class: "link", onclick: (event) => { event.preventDefault(); openClaim(id, event.currentTarget); } }, h("code", null, id));
 
 function skipped(note, sources) {
-  const found = note.match(/^Skipped (\S+?)(?:#L(\d+)-(\d+))? as (\w+)(?:: (.*))?$/);
+  const missed = note.match(/^Missed (\S+?)#L(\d+)-(\d+): /);
+  const found = missed ?? note.match(/^Skipped (\S+?)(?:#L(\d+)-(\d+))? as (\w+)(?:: (.*))?$/);
   if (!found) return note;
-  const [, path, from, to, why, more] = found;
+  const [, path, from, to, why = "missed", more] = found;
   const text = from && sources.get(path)?.text.split("\n").slice(from - 1, to).join(" ").trim();
   return [text && h("q", null, text), text ? " " : "", h("span", { class: "faint" }, sentence(SKIPS[why] ?? why), more && `. ${more}`)];
 }

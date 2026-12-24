@@ -129,7 +129,7 @@ def ops(page, lead="The NAS", time="04:00", worksheet=None):
             {"op": "add_claim", "page": page, "section": "Pools", "text": f"{lead} scrubs the tank pool every Sunday at {time}.",
              "sources": [{"source": "s1", "from": 1, "to": 2}], "valid_from": None, "valid_until": None},
         ],
-        "skipped": [],
+        "skipped": [{"source": "s1", "from": 3, "to": 3, "reason": "not_durable", "note": None}],
     }  # fmt: skip
     if worksheet:
         document["worksheet"] = worksheet
@@ -186,6 +186,7 @@ def test_an_answer_cut_off_at_the_limit_has_its_lines_split_in_two(served, fake,
     change = tell(served, STORAGE + "Model case 33.\n")
     first = json.loads(ops("pages/reference/model-33.md"))
     first["operations"][1].update(text="The NAS keeps everything on a ZFS pool called tank.", sources=[{"source": "s1", "from": 1, "to": 1}])
+    first["skipped"] = []
     second = json.loads(ops("pages/reference/model-33.md"))
     second["operations"] = second["operations"][1:]
     fake.answers += [(ops("pages/reference/model-33.md")[:40], "length"), json.dumps(first), json.dumps(second)]
@@ -269,6 +270,43 @@ def test_retries_ask_for_only_the_fixes(served, fake, models):
     assert sent[2][5]["content"] == "fixes[0] needs the index of an operation in the last answer, 0 to 1. Answer again with only the JSON object."
     shown = served.local("GET", f"/v0/admin/s/me/changes/{change}").body
     assert "Knowr-Ops: create_page=1, add_claim=1" in shown["message"]
+
+
+def test_a_retry_asks_for_missed_lines_and_adds_what_comes_back(served, fake, models):
+    change = tell(served, STORAGE + "The pool has 4 disks.\nModel case 34.\n")
+    first = json.loads(ops("pages/reference/model-34.md"))
+    first["skipped"] = []
+    disks = {**first["operations"][1], "text": "The tank pool has 4 disks.", "sources": [{"source": "s1", "from": 1, "to": 3}]}
+    more = {"fixes": [], "add": [disks], "skip": [{"source": "s1", "from": 4, "to": 4, "reason": "not_durable"}]}
+    fake.answers += [json.dumps(first), json.dumps(more)]
+    served.env["FAKE_MODEL_KEY"] = "x"
+    try:
+        result = process(served, "fake", "--change", change)
+    finally:
+        del served.env["FAKE_MODEL_KEY"]
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith(f"{change}: waiting by fake in 2 tries, 3 operations, ")
+    feedback = fake.requests[1]["body"]["messages"][3]["content"]
+    assert '"s1#L3-4"' in feedback and feedback.endswith(backends.ADDITIONS)
+    message = served.local("GET", f"/v0/admin/s/me/changes/{change}").body["message"]
+    assert "Knowr-Ops: create_page=1, add_claim=2" in message and "#L4-4 as not_durable" in message and "Missed" not in message
+
+
+def test_additions_go_after_the_last_answers_own():
+    first, second = {"op": "add_claim", "text": "One."}, {"op": "add_claim", "text": "Two."}
+    old, new = {"source": "s1", "from": 9, "to": 9, "note": "Old."}, {"source": "s1", "from": 4, "to": 4}
+    current = {"summary": "Old", "operations": [first], "skipped": [old]}
+    assert backends._combine(current, {"add": [second], "skip": [new]}) == ({"summary": "Old", "operations": [first, second], "skipped": [old, {**new, "note": None}]}, "")
+    assert backends._combine(current, {"fixes": [{"index": 0, "operation": None}], "add": [second]})[0]["operations"] == [second]
+    assert backends._combine(current, {"add": second}) == (None, '"add" needs a list of operations.')
+    assert backends._combine(current, {"fixes": [], "skip": ["s1"]}) == (None, '"skip" needs a list of lines to skip.')
+
+
+def test_missed_lines_go_to_the_parts_theyre_in():
+    parts = [[{"source": "s1", "from": 1, "to": 10}], [{"source": "s1", "from": 11, "to": 20}, {"source": "s2", "from": 1, "to": 5}]]
+    problems = [{"index": None, "field": "s1#L9-12", "message": "m"}, {"index": None, "field": "s2#L2-2", "message": "m"}]
+    grouped = backends._by_part(problems, [{"operations": []}, {"operations": []}], parts)
+    assert {number: [problem["field"] for problem in found] for number, found in grouped.items()} == {0: ["s1#L9-10"], 1: ["s1#L11-12", "s2#L2-2"]}
 
 
 def test_a_skipped_list_or_summary_inside_fixes_counts_as_beside_them():

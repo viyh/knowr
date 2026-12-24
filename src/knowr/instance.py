@@ -100,7 +100,8 @@ wait:
   instruction: false
   # Lines skipped as secrets; their values never reach a page.
   secret: false
-  # Operations left out on the last try because they failed their checks.
+  # Operations left out on the last try because they failed their checks, or
+  # lines still neither cited nor skipped.
   left_out: false
   # A worksheet whose budget left out claims about its sources' files.
   truncated: false

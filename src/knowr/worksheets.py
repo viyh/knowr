@@ -49,6 +49,8 @@ class Worksheet:
     """Claims on pages the sources name, or citing earlier versions of their files, that the budget left out."""
     referred: frozenset[str] = frozenset()
     """The refs of sources already on main that a source refers to, shown for claims to cite."""
+    lint: frozenset[str] = frozenset()
+    """The refs of sources knowr lint wrote."""
 
 
 class Worksheets:
@@ -179,7 +181,8 @@ def build(snapshot: Snapshot, worksheet_id: str, change: str | None = None) -> W
     parts = _parts(work, snapshot.config["tell"]["worksheet_budget"])
     if parts:
         document["parts"] = parts
-    return Worksheet(worksheet_id, snapshot.space, change_id, base, head, refs, document, left_out=left_out, referred=frozenset(referred))
+    lint = frozenset(f"s{number}" for number, row in enumerate(rows, start=1) if row[3] == "lint")
+    return Worksheet(worksheet_id, snapshot.space, change_id, base, head, refs, document, left_out=left_out, referred=frozenset(referred), lint=lint)
 
 
 def _parts(work: list[tuple[str, int, str]], budget: int) -> list[list[dict]]:

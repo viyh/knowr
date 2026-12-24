@@ -64,7 +64,7 @@ rules:
   - `late_fact`: a `replace_claim` whose `valid_from` is earlier than the target claim's `valid_from` (an older fact arriving late). Off, `late_facts` decides. For a target claim with no `valid_from`, `undated_since` picks the date: `source`, the default, takes its newest source's, each source dated by when the file was last modified if the vacuum saw it ([11-vacuum.md](11-vacuum.md)), or else by when knowr received it, and falls back to the day the claim was recorded when no source date is known; `recorded` always takes the day it was recorded, which after a backlog applies can be much later than the fact.
   - `instruction`: any `skipped` entry with reason `instruction`, since the source may be trying to steer an agent. Off, the lines are skipped and the rest applies with a note. Skips in a `lint` source don't count, since knowr wrote its task lines ([13-index-lint.md](13-index-lint.md)).
   - `secret`: any `skipped` entry with reason `secret`. The value never reaches a page either way. Off by default.
-  - `left_out`: operations left out, or skip notes cleared, on the last try because they failed their checks ([07-tell-process.md](07-tell-process.md)). Off by default.
+  - `left_out`: operations left out, or skip notes cleared, on the last try because they failed their checks, or lines still neither cited nor skipped ([07-tell-process.md](07-tell-process.md)). Off by default.
   - `truncated`: a worksheet whose budget left out claims on pages its sources name or citing earlier versions of their files ([07-tell-process.md](07-tell-process.md#choosing-context-deterministic)). Off by default.
   - `share`: any source that came on channel `share`. Off by default.
 - **`apply_after`:** how long a waiting change waits, as `30m`, `6h`, or `1d` (the default). Upkeep then applies it whatever it waited for, its reasons kept as notes, under `waited past apply_after`; one whose apply fails goes back to be processed again.
@@ -109,7 +109,7 @@ Each rewrite adds a note to the change's reasons, such as `a new claim disputes 
 - `knowr review` shows unprocessed and waiting changes one at a time, oldest first, each as a block with:
   - the processing run's summary and why it's waiting, with a line saying that waiting isn't an error unless a reason says something failed;
   - where each source came from, and what the change would change, in counts;
-  - notes from the processing run: lines skipped (by source line number; lines skipped as not durable share one note), conflicts, and operations left out;
+  - notes from the processing run: lines skipped (by source line number; lines skipped as not durable share one note), conflicts, operations left out, and lines missed;
   - each source, numbered as claims cite it, folded past 15 lines (`f` shows it whole), with redactions shown;
   - the changes by page: each claim added, replaced (with what it said and why), given new sources, edited, or removed (with why), under its section, with the source lines it cites.
 - Headings are bold, and claims added, replaced, and removed are green, yellow, and red, unless `NO_COLOR` is set.

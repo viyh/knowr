@@ -51,6 +51,10 @@ ABBREVIATIONS = {"e.g", "i.e", "a.k.a", "n.b", "p.s"}
 YIELDING = ("not_durable", "out_of_scope")
 DROPPABLE = (*YIELDING, "other")
 """Reasons whose skip entries only record what wasn't used: secret redacts its lines, and instruction flags them."""
+FENCE = re.compile(r"\s*(```|~~~)")
+HEADING = re.compile(r"\s*#{1,6}\s")
+LABEL_WORDS = 3
+MISSED = "neither cited nor skipped"
 
 
 @dataclass(frozen=True)
@@ -310,10 +314,15 @@ def tidy(submission: Any, base: Base, worksheet: Worksheet) -> Any:
 
 def _unusable(skipped: Any, worksheet: Worksheet) -> dict[str, set[int]]:
     """The lines of each source that are skipped for a reason that doesn't yield to a citation."""
+    return _skipped([entry for entry in skipped if isinstance(entry, dict) and entry.get("reason") not in YIELDING] if isinstance(skipped, list) else [], worksheet)
+
+
+def _skipped(skipped: Any, worksheet: Worksheet) -> dict[str, set[int]]:
+    """The lines of each source that are skipped."""
     lines: dict[str, set[int]] = {}
     for entry in skipped if isinstance(skipped, list) else []:
         ref = entry.get("source") if isinstance(entry, dict) else None
-        if not isinstance(ref, str) or ref not in worksheet.sources or entry.get("reason") in YIELDING:
+        if not isinstance(ref, str) or ref not in worksheet.sources:
             continue
         count = worksheet.sources[ref][1]
         if _span(entry.get("from"), entry.get("to")):
@@ -822,6 +831,47 @@ def _cited_and_skipped(submission: dict, worksheet: Worksheet) -> list[Problem]:
                     )
                 )
     return problems
+
+
+def missed(submission: Any, worksheet: Worksheet, left_out: Sequence[dict] = ()) -> list[Problem]:
+    """A problem for each run of lines that the submission neither cites nor skips, its field naming them like s1#L23-24.
+    Only the lines to write operations for count, without sources already on main and those knowr lint wrote, and only
+    lines that say something (see _content). A line that an operation in left_out cites isn't missed."""
+    if not isinstance(submission, dict) or not isinstance(submission.get("operations"), list):
+        return []
+    cited, skipped = _cited([*submission["operations"], *left_out], worksheet), _skipped(submission.get("skipped"), worksheet)
+    problems = []
+    for entry in worksheet.document["sources"]:
+        ref = entry["ref"]
+        if ref in worksheet.referred or ref in worksheet.lint:
+            continue
+        lines = source_lines(worksheet, ref)
+        wanted = {line for start, end in entry["changed"] for line in range(start, end + 1)} if "changed" in entry else set(range(1, len(lines) + 1))
+        open_lines = wanted - cited.get(ref, set()) - skipped.get(ref, set())
+        content = _content(lines) & open_lines
+        run: list[int] = []
+        for number in range(1, len(lines) + 2):
+            if number in content:
+                run.append(number)
+            elif run and number not in open_lines:
+                problems.append(Problem(None, f"{ref}#L{run[0]}-{run[-1]}", MISSED))
+                run = []
+    return problems
+
+
+def _content(lines: list[str]) -> set[int]:
+    """The numbers of the lines that say something on their own: not front matter, a heading, a code fence, a line
+    without a letter or digit, or a label of up to LABEL_WORDS words, such as "Why:"."""
+    start = 0
+    if lines and lines[0].strip() == "---":
+        start = next((number for number, line in enumerate(lines[1:], 2) if line.strip() == "---"), 0)
+    found = set()
+    for number, line in enumerate(lines[start:], start + 1):
+        text = line.strip(" \t\r*_->")
+        label = text.endswith(":") and len(text.split()) <= LABEL_WORDS
+        if any(character.isalnum() for character in text) and not label and not FENCE.match(line) and not HEADING.match(line):
+            found.add(number)
+    return found
 
 
 def _consistency(operations: Sequence[dict], base: Base) -> list[Problem]:

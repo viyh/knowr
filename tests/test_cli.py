@@ -103,7 +103,8 @@ def test_the_review_screen_shows_why_where_from_and_changes_by_page(monkeypatch)
         "change": "c1", "status": "waiting", "behind": 2, "message": "Two sources", "summary": "Two sources",
         "sources": [entry("raw/a.md", long, origin, redacted=True), entry("raw/b.md", "one\n")],
         "reasons": ["the config sends what the vacuum collects to review (tell.vacuum_action)", "the rules review pages/procedure/x.md (procedure)"],
-        "notes": ["Skipped raw/a.md#L3-3 as secret", "Skipped raw/a.md#L1-2 as not_durable: Heading.", "Skipped raw/b.md#L1-1 as not_durable: Blank.", "Left out add_claim pages/procedure/x.md"],
+        "notes": ["Skipped raw/a.md#L3-3 as secret", "Skipped raw/a.md#L1-2 as not_durable: Heading.", "Skipped raw/b.md#L1-1 as not_durable: Blank.", "Left out add_claim pages/procedure/x.md",
+                  "Missed raw/a.md#L4-5: neither cited nor skipped"],
         "pages": [{"page": "pages/procedure/x.md", "status": "changed", "kind": "procedure", "title": "X", "keywords": [], "notes": [], "claims": claims}],
     }  # fmt: skip
     monkeypatch.setenv("NO_COLOR", "1")
@@ -112,6 +113,7 @@ def test_the_review_screen_shows_why_where_from_and_changes_by_page(monkeypatch)
     assert "    Source 1: ~/.claude/CLAUDE.md (claude-code, vacuum)" in out and "secret lines hidden" in out and "newer version of raw/old.md" in out
     assert "    1 changed page, 1 replaced, 1 removed.\n" in out and "    • Skipped source 1 line 3 as a secret\n" in out
     assert "    • Skipped as not durable: lines 1:1-2, 2:1\n" in out and "    • Left out add_claim pages/procedure/x.md\n" in out
+    assert "    • Missed source 1 lines 4-5: neither cited nor skipped\n" in out
     assert "Main has 1 newer commit;" in cli._render({**shown, "behind": 1}, 2, 5, cli._Look())
     assert "  SOURCE 1 (claims cite these line numbers)" in out and "  15  line 15" in out and "line 16" not in out
     assert "  … 5 more lines: type f to see them all" in out and "  SOURCE 2 (claims" in out and "  1  one" in out

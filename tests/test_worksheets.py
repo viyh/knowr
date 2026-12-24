@@ -12,6 +12,7 @@ from knowr.index import Index
 from knowr.instance import Space
 from knowr.changes import UNPROCESSED_PREFIX, open_changes
 from knowr.worksheets import Worksheet, WorksheetError, Worksheets, _parts, build, envelope_path, halve
+from tests.test_operations import skip_rest
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00-08:00")
 CORRECTION = "Rotated the build box host key today.\nKEX is now mlkem768x25519-sha256.\n"
@@ -393,7 +394,7 @@ def test_claims_whose_lines_were_already_gone_come_after_those_the_source_change
     sheets = Worksheets()
     sheets.add(sheet)
     empty = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "nothing", "operations": [], "skipped": []}
-    assert process.submit(space, index, sheets, sheet.id, empty)["status"] == "applied"
+    assert process.submit(space, index, sheets, sheet.id, skip_rest(sheet, empty))["status"] == "applied"
     origin = {**origin, "previous": record["source"]}
     intake.tell(space, middle.replace("Widget 7 runs on host h7", "Widget 7 moved to host h8"), channel="vacuum", origin=origin, now=NOW.replace(hour=11))
     claims = [claim["id"] for claim in worksheet(index).document["claims"]]
@@ -432,7 +433,7 @@ def test_a_worksheet_that_left_claims_out_says_so_and_can_wait(basic):
         change = intake.tell(space, text, channel="vacuum", origin=origin, now=NOW.replace(hour=hour))
         sheet = process.worksheet(index, sheets, change["change"])
         empty = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "nothing", "operations": [], "skipped": []}
-        return change, sheet, process.submit(space, index, sheets, sheet.id, empty)
+        return change, sheet, process.submit(space, index, sheets, sheet.id, skip_rest(sheet, empty))
 
     first, sheet, result = process_nothing(_memory("The deploy image is viyh/knowr."), 10)
     reason = f"the worksheet's budget left out {sheet.left_out} claims tied to its sources"

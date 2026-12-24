@@ -98,6 +98,7 @@ process:
 - **What it sees:** knowr's socket, `models.yaml`, and the key file of every model in it that processes, all read-only. Keys come only from a file. After you add a model with a new key, run `./scripts/knowr-process` again so the watcher gets it.
 - **With a command-line model:** it says so if the runner isn't running, and keeps trying until it is.
 - **What it logs:** one line per change, with counts and the approval rules' reasons, never what a source says.
+- **When a model misses lines:** knowr asks again about each line the answer neither used nor skipped. Any still missed after the last try are listed on the change.
 - **When a processing run fails:** a change whose tries run out isn't tried again until it changes, or until you click **Try again** on it, under Needs you on the [web UI's](commands.md#web-ui) Home page, which also says what went wrong. A backend that's down is tried again every minute and logged once.
 - **What it spends:** for a backend that costs money or quota, set `daily_limit` to cap its requests a day. The count starts over when the watcher restarts.
 

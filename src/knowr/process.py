@@ -18,7 +18,7 @@ from knowr import edits, intake, approvals, changes, resolve, review, secrets
 from knowr.git import GitError, Repo
 from knowr.index import Index, local_time
 from knowr.instance import Space, is_page_path
-from knowr.operations import Applied, Base, OperationError, Problem, apply_operations, keep_passing, keep_sources, tidy, validate
+from knowr.operations import Applied, Base, OperationError, Problem, apply_operations, keep_passing, keep_sources, missed, tidy, validate
 from knowr.pages import page_kind, parse_page
 from knowr.approvals import RANK, ClaimInfo, Decision
 from knowr.worksheets import INSTRUCTIONS, Worksheet, Worksheets, build, envelope_path
@@ -100,6 +100,9 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
                     len(dropped),
                     cleared,
                 )
+        unused = missed(submission, sheet, [operation for operation, _ in dropped])
+        if sheet.submissions < tries:
+            problems += unused
         if problems:
             left = tries - sheet.submissions
             log.info("process: worksheet %s for change %s failed %d check(s), %d tries left", sheet.id, sheet.change, len(problems), left)
@@ -131,6 +134,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         wait = approvals.waits(space.approvals)
         extra = [("left_out", f"left out {_failed(len(dropped), 'operation')}")] if dropped else []
         extra += [("left_out", f"cleared {_failed(cleared, 'skip note')}")] if cleared else []
+        extra += [("left_out", f"missed {_count(unused)}, neither cited nor skipped")] if unused else []
         extra += [("truncated", truncation(sheet.left_out))] if sheet.left_out else []
         if any(envelope.get("channel") == "share" for envelope in envelopes):
             extra.append(("share", approvals.SHARE))
@@ -140,7 +144,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             decision = Decision(decision.apply, (*(reason for _, reason in extra), *decision.reasons))
         if resolved.notes:
             decision = Decision(decision.apply, (*resolved.notes, *decision.reasons))
-        message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped)
+        message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped, unused)
         files = {path: text.encode("utf-8") for path, text in applied.texts.items()}
         when = datetime.now().astimezone().replace(microsecond=0).isoformat()
         commit = repo.make_commit(source_commit, files, message, when)
@@ -151,7 +155,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
                 commit, status = review.apply(space, sheet.change, commit, AUTO_DECISION).commit, "applied"
             except review.ReviewError as error:
                 decision = Decision(False, (f"applying it automatically failed: {error.message}",))
-                message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped)
+                message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped, unused)
                 kept = repo.make_commit(source_commit, files, message, when)
                 repo.update_ref(changes.UNPROCESSED_PREFIX + sheet.change, kept, commit)
                 commit = kept
@@ -172,6 +176,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         "replaced": applied.replaced,
         "removed": sorted(applied.removed),
         "dropped": [_dropped(operation, found) for operation, found in dropped],
+        "missed": [problem.field for problem in unused],
         "unprocessed": unprocessed,
     }
 
@@ -310,9 +315,10 @@ def _message(
     refs: dict[str, tuple[str, int]],
     agent: str | None,
     dropped: Sequence[tuple[dict, list[Problem]]] = (),
+    unused: Sequence[Problem] = (),
 ) -> str:
-    """The page commit's message: the summary, conflicts, skipped lines, and operations left out for the reviewer,
-    then trailers."""
+    """The page commit's message: the summary, conflicts, skipped lines, operations left out, and missed lines for the
+    reviewer, then trailers."""
     body = []
     for operation in submission["operations"]:
         if operation["op"] == "flag_conflict":
@@ -325,6 +331,9 @@ def _message(
         where = path if entry["from"] is None else f"{path}#L{entry['from']}-{entry['to']}"
         body.append(f"Skipped {where} as {entry['reason']}" + (f": {_one_line(entry['note'])}" if entry["note"] else ""))
     body += [_left_out(operation, problems, refs) for operation, problems in dropped]
+    for problem in unused:
+        ref, _, lines = problem.field.partition("#")
+        body.append(f"Missed {refs[ref][0]}#{lines}: {problem.message}")
     first = envelopes[0] if envelopes else {}
     channel = first.get("channel", "unknown") + (f" ({first['client']})" if first.get("client") else "")
     trust = min((envelope.get("trust", "imported") for envelope in envelopes), key=lambda value: RANK.get(value, 0)) if envelopes else "imported"
@@ -382,6 +391,11 @@ def _failed(count: int, thing: str) -> str:
     return f"1 {thing} that failed its checks" if count == 1 else f"{count} {thing}s that failed their checks"
 
 
+def _count(unused: Sequence[Problem]) -> str:
+    """How many places in the sources the submission missed."""
+    return "1 passage" if len(unused) == 1 else f"{len(unused)} passages"
+
+
 def _ops(operations: list[dict]) -> str:
     counts: dict[str, int] = {}
     for operation in operations:
@@ -407,7 +421,7 @@ CARRIED = (
     (approvals.LATE, "late_fact"),
     (approvals.SHARE, "share"),
 )
-LEFT_OUT = ("left out ", "cleared ")
+LEFT_OUT = ("left out ", "cleared ", "missed ")
 TRUNCATED = "the worksheet's budget left out "
 
 

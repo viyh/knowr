@@ -1,12 +1,13 @@
 """Checking an agent's operations against its worksheet, and applying them to pages."""
 
+import re
 from datetime import datetime
 
 import pytest
 
-from knowr import intake, secrets
+from knowr import intake, review, secrets
 from knowr.index import Index
-from knowr.operations import SUMMARY_LEFT_OUT, Base, OperationError, Problem, apply_operations, checkable_tokens, source_lines, keep_passing, keep_sources, normalize, tidy, validate
+from knowr.operations import SUMMARY_LEFT_OUT, Base, OperationError, Problem, apply_operations, checkable_tokens, source_lines, keep_passing, keep_sources, missed, normalize, tidy, validate
 from knowr.pages import Source, parse_page
 from knowr.secrets import SecretFinding
 from knowr.worksheets import build
@@ -69,6 +70,12 @@ def submission(*operations, skipped=(), summary="Build box key exchange changed"
 
 def skip(start=5, end=5, reason="not_durable", ref="s1", note=None):
     return {"source": ref, "from": start, "to": end, "reason": reason, "note": note}
+
+
+def skip_rest(sheet, payload):
+    """The submission, skipping each line it would miss."""
+    spans = [re.fullmatch(r"(s\d+)#L(\d+)-(\d+)", problem.field).groups() for problem in missed(payload, sheet)]
+    return {**payload, "skipped": [*payload["skipped"], *(skip(int(start), int(end), ref=ref) for ref, start, end in spans)]}
 
 
 def check(setup, payload, scan=lambda text: [], config=None):
@@ -774,3 +781,46 @@ def test_what_is_kept_cites_only_the_old_sources_that_have_it(moved):
     assert kept["keeps"] == (Source(ssh, 5, 5),)
     [plain] = keep_sources([move("forge moved to the garage.")], sheet, base, space.repo)
     assert "keeps" not in plain
+
+
+def missing(sheet, *operations, skipped=()):
+    return [problem.field for problem in missed(submission(*operations, skipped=skipped), sheet)]
+
+
+def told(space, text, **options):
+    """The worksheet for a source told to the space."""
+    change = intake.tell(space, text, channel=options.pop("channel", "mcp"), now=NOW, **options)["change"]
+    index = Index(space)
+    try:
+        with index.reading() as snapshot:
+            return build(snapshot, "w00000000", change)
+    finally:
+        index.close()
+
+
+def test_each_run_of_lines_neither_cited_nor_skipped_is_missed(setup):
+    _, sheet, _ = setup
+    assert missing(sheet) == ["s1#L1-5"]
+    assert missing(sheet, add_claim(KEX_TEXT, [source(2)])) == ["s1#L1-1", "s1#L3-5"]
+    assert missing(sheet, add_claim(KEX_TEXT, [source(2, 3)]), skipped=[skip(1, 1)]) == ["s1#L5-5"]
+    assert missing(sheet, replace(), add_source(sources=[source(3)]), skipped=[skip(5, 5)]) == []
+    assert missing(sheet, skipped=[skip(None, None)]) == []
+    assert missed(submission(), sheet)[0].as_dict() == {"index": None, "field": "s1#L1-5", "message": "neither cited nor skipped"}
+
+
+def test_lines_that_say_nothing_on_their_own_arent_missed(fixture_space):
+    text = "---\nname: kiln\n---\n# Kiln\n\n**Why:**\n***\n```\nkiln --cone 6\n```\nThe kiln is in the shed.\n## Glazes\nThese are the glazes we keep:\n"
+    assert missing(told(fixture_space("basic"), text)) == ["s1#L9-13"]
+    sheet = told(fixture_space("empty"), text)
+    assert missing(sheet, skipped=[skip(9, 9), skip(11, 11), skip(13, 13)]) == []
+
+
+def test_only_changed_lines_are_missed_in_a_new_version_and_none_in_a_lint_source(fixture_space):
+    space = fixture_space("basic")
+    origin = {"tool": "claude-code", "label": "auto-memory", "path": "~/memory/kiln.md", "previous": None}
+    first = intake.tell(space, "The kiln is in the shed.\nIt fires to cone 6.\n", channel="vacuum", origin=origin, now=NOW)
+    review.approve(space, first["change"], "owner")
+    sheet = told(space, "The kiln is in the shed.\nIt fires to cone 10.\n", origin={**origin, "previous": first["source"]})
+    assert [entry.get("changed") for entry in sheet.document["sources"]] == [[[2, 2]]]
+    assert missing(sheet) == ["s1#L2-2"]
+    assert missing(told(space, "knowr lint: claims whose findings need judgment.\n\n- k3m8q2d on pages/reference/ssh.md\n", channel="lint")) == []
