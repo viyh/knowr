@@ -88,6 +88,8 @@ Each folder in the vacuum's list has a type, which decides what's read. Any file
 | **Project files** | `**/AGENTS.md` | The project's instructions for any agent, and those of its subfolders |
 | | `CLAUDE.md` | Its instructions for Claude Code |
 | | `GEMINI.md` | Its instructions for Gemini CLI and agy |
+| | `.agents/AGENTS.md` | The same as AGENTS.md, in the project's .agents folder |
+| | `.agents/GEMINI.md` | The same as GEMINI.md, in the project's .agents folder |
 | | `.agents/rules/**/*.md` | Its rules |
 | **Other files** | Any folder you choose | Only the files that match the patterns you give |
 

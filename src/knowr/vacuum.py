@@ -625,8 +625,9 @@ def plan(client: Client, space: str, folders: Iterable[Folder]) -> Plan:
 
 
 def shown(known: dict[str, dict[str, dict]], folder: Folder) -> dict[str, dict]:
-    """The origins under a folder whose latest source isn't a deletion record, each with its tool."""
-    prefixes = folder.prefixes
+    """The origins under a folder whose latest source isn't a deletion record, each with its tool. A project that isn't
+    mounted has none, so its files don't count as deleted."""
+    prefixes = tuple(f"{display}/" for place, display in folder.places if (folder.root / place).is_dir())
     return {path: {**row, "tool": folder.tool} for path, row in known[folder.tool].items() if path.startswith(prefixes) and not row.get("deleted")}
 
 

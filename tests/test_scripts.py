@@ -363,6 +363,8 @@ def gemini(tmp_path, monkeypatch):
         "Code/orchard/node_modules/right/AGENTS.md",
         "Code/orchard/.git/AGENTS.md",
         "Code/orchard/.agents/rules/imports.md",
+        "Code/orchard/.agents/GEMINI.md",
+        "Code/orchard/.agents/AGENTS.md",
         "Code/orchard/.agents/workflows/deploy.md",
         "Code/orchard/README.md",
         "Code/orchard/.git/config",
@@ -391,6 +393,8 @@ def test_vacuum_mounts_the_projects_a_folder_lists(gemini):
     assert bind_mounts(parse_command(result.stdout)) == {
         f"{home}/Code/orchard/AGENTS.md": "/folders/projects/0/AGENTS.md",
         f"{home}/Code/orchard/packages/api/AGENTS.md": "/folders/projects/0/packages/api/AGENTS.md",
+        f"{home}/Code/orchard/.agents/AGENTS.md": "/folders/projects/0/.agents/AGENTS.md",
+        f"{home}/Code/orchard/.agents/GEMINI.md": "/folders/projects/0/.agents/GEMINI.md",
         f"{home}/Code/orchard/.agents/rules": "/folders/projects/0/.agents/rules",
         f"{home}/vacuum.yaml": "/etc/knowr/vacuum.yaml",
     }
@@ -399,13 +403,28 @@ def test_vacuum_mounts_the_projects_a_folder_lists(gemini):
     assert f"{home}/Code/orchard/AGENTS.md" in left and not any("packages" in path for path in left)
 
 
-@pytest.mark.parametrize("projects, error", [("~/Code/orchard, ~/Code/gone", "folder mine: project ~/Code/gone isn't a folder"), ("~/.gemini/extensions", "found nothing to read in the projects mine lists")])
-def test_vacuum_stops_on_projects_it_cant_read(gemini, projects, error):
+def test_vacuum_collects_the_rest_when_folders_are_missing_or_empty(gemini):
+    home = gemini.resolve()
+    (gemini / ".codex").mkdir()
+    (gemini / "Code" / "press").mkdir()
     listing_file = gemini / "vacuum.yaml"
-    listing_file.write_text(f"version: 0\nfolders:\n  - name: mine\n    preset: projects\n    projects: [{projects}]\n")
+    listing_file.write_text(
+        "version: 0\nfolders:\n  - {name: codex, preset: codex}\n  - {name: claude-code, preset: claude-code}\n  - {name: agy, preset: agy}\n"
+        "  - {name: notes, path: ~/notes, include: ['*.md']}\n  - {name: projects, preset: projects, projects: [~/Code/gone, ~/Code/press, ~/Code/orchard]}\n"
+    )
     result = run("knowr-vacuum", "--folders", str(listing_file), "--print")
-    assert result.returncode == 1
-    assert error in result.stderr
+    assert result.returncode == 0, result.stderr
+    assert result.stderr.splitlines() == [
+        f"knowr-vacuum: found nothing to read in {home}/.codex; run this again once there is",
+        f"knowr-vacuum: skipped {gemini}/.claude (no such folder)",
+        f"knowr-vacuum: skipped {gemini}/notes (no such folder)",
+        f"knowr-vacuum: skipped {gemini}/Code/gone (no such folder)",
+        f"knowr-vacuum: found nothing to read in {home}/Code/press; run this again once there is",
+    ]
+    args = parse_command(result.stdout)
+    assert [spec for spec in mounts(args) if spec.startswith("type=tmpfs,dst=/folders")] == ["type=tmpfs,dst=/folders/codex,readonly", "type=tmpfs,dst=/folders/projects/1,readonly"]
+    placed = set(bind_mounts(args).values())
+    assert {"/folders/agy/GEMINI.md", "/folders/projects/2/AGENTS.md"} <= placed and not any(path.startswith(("/folders/claude-code", "/folders/notes", "/folders/projects/0")) for path in placed)
 
 
 @pytest.mark.parametrize(
@@ -493,7 +512,6 @@ def test_vacuum_never_mounts_an_excluded_folder(claude, docker, tmp_path, monkey
 @pytest.mark.parametrize(
     "listing, status, error",
     [
-        ("folder\tnotes\t-\t~/missing\t-\n", 0, "folder notes: "),
         ("", 1, "can't use "),
     ],
 )

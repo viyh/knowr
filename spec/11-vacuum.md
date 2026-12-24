@@ -14,6 +14,7 @@ The vacuum pulls existing memories and docs into a space. It's optional: pushing
 - **Narrow mounts:** the script mounts only what the preset's `mount` list allows, each one read-only, at the same relative path under `/folders/<name>`. For `claude-code` that means `~/.claude/CLAUDE.md`, `~/.claude/rules`, and each `~/.claude/projects/*/memory` folder. Transcripts, settings, credentials, skills, and plugins are never mounted, so the container can't see them. The allowlist inside the vacuum checks again.
 - The script knows no tool by name: it asks the image for the mount list (`knowr vacuum --mounts`, in a container with no network) and checks each entry on the host.
 - The script mounts only paths that exist, and always with `--mount`, never `-v`. Given a missing path, `-v` creates a folder there on the host; `--mount` refuses.
+- **Missing or empty folders** in a vacuum file don't stop the others. One that isn't there, or a project that isn't, is skipped with a message, and what knowr has from it stays as it is, since the folder may only be unavailable; the Health page shows a missing folder as not mounted. A preset's folder or a project with nothing to read gets an empty mount and a message, so files that were in it count as deleted. With a preset named on the command line, either one stops the script.
 - A file or folder reached through a symbolic link is skipped and reported, so a link can't widen what's mounted. So is a path that `--mount` can't express (one with a comma, quote, or newline).
 - Inside a mounted folder, subfolders are read too. A symbolic link, to a file or a folder, is reported as skipped, not read.
 - Inside the container, the vacuum lists folders and opens files without following links, read-only, and reads only what the allowlist names.
@@ -66,7 +67,7 @@ folders:
 - The script can't parse YAML, so it asks the image what to mount (`knowr vacuum --folders - --mounts`, in a container with no network, or `knowr vacuum --mounts` in the knowr container for the file in the data folder). That also checks the file before anything is mounted. `knowr schema vacuum` prints its schema.
 - `preset` decides what to read and fills in origin details for a known tool. A preset folder takes `exclude` to leave files out, but not `include`. Without a preset, `include` is required.
 - `enable` turns on a preset's options by name; naming an option the preset doesn't have is an error.
-- `projects` lists the projects a folder with preset `projects` reads, as host folders, absolute or starting with `~/`. Such a folder has no `path`. Each project is mounted at `/folders/<name>/<n>`, only what the preset allows, and its origins name it by its host path. A listed project that doesn't exist stops the script. `exclude` is relative to each project.
+- `projects` lists the projects a folder with preset `projects` reads, as host folders, absolute or starting with `~/`. Such a folder has no `path`. Each project is mounted at `/folders/<name>/<n>`, only what the preset allows, and its origins name it by its host path. `exclude` is relative to each project.
 - **Excluded folders aren't mounted:** for a preset folder, an exclude written as a folder's literal path followed by `/**`, such as `projects/-Users-alice-src-atlas/**`, keeps that folder out of the container. Other patterns leave out matching files when the vacuum reads them. A folder without a preset mounts its whole `path`, and its excludes apply when reading.
 - `include` and `exclude` are globs relative to `path`, where `**` matches any number of folders.
 - A folder without a preset gets origin `tool: files` and `folder: <name>`. Files ending in `.txt` are sent as plain text.
@@ -177,7 +178,7 @@ agy has no memory store of its own: asked to remember something, it writes `AGEN
 
 The files that tell agents how to work on a project, whichever agent they're for. `AGENTS.md` is an open format ([agents.md](https://agents.md/)): plain Markdown with no required fields, where the one nearest the file being worked on counts.
 
-- **Mounts and reads,** in each listed project: every `AGENTS.md`, at the top and in subfolders, `CLAUDE.md` and `GEMINI.md` at the top (`project-instructions`), and `.agents/rules/**/*.md` (`project-rules`).
-- **Never read:** anything in hidden folders other than `.agents/rules`, in `node_modules`, or in `vendor`.
+- **Mounts and reads,** in each listed project: every `AGENTS.md`, at the top and in subfolders, `CLAUDE.md` and `GEMINI.md` at the top, and `AGENTS.md` and `GEMINI.md` in `.agents/` (`project-instructions`), and `.agents/rules/**/*.md` (`project-rules`).
+- **Never read:** anything in hidden folders other than those files in `.agents/`, in `node_modules`, or in `vendor`.
 - Listing a project is the only way one is read; none is found automatically.
 - **Approval:** a change to a `policy` page with a source from these files waits for a person while `wait.project_rules` is on ([09-review.md](09-review.md)), since a project's rules, which can be someone else's, would reach every agent in every project.

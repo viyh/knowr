@@ -451,7 +451,9 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
             if args.mounts:
                 print(vacuum.mounts(loaded.folders), end="")
                 return 0
-            folders, space, interval, settle = loaded.folders, args.space or loaded.space, loaded.interval, loaded.settle
+            folders = [folder for folder in loaded.folders if folder.root.is_dir()]
+            unmounted = [folder.name for folder in loaded.folders if folder not in folders]
+            space, interval, settle = args.space or loaded.space, loaded.interval, loaded.settle
         else:
             folders = [vacuum.preset_folder(args.preset, root / args.preset, args.host_path)]
             if args.mounts:
@@ -479,8 +481,10 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
         stop = vacuum.stop_on_signals()
         with _reporter(client, "vacuum") as report:
             return vacuum.watch(client, space, folders, sys.stdout, interval=interval, settle=settle, stop=stop, held=(lambda: report.folders) if report is not None else set, unmounted=unmounted, about=about, **_controls(report, stop))
-    if unmounted:
+    if unmounted and not folders:
         raise UsageError(f"{', '.join(unmounted)} isn't mounted; run scripts/knowr-vacuum")
+    for name in unmounted:
+        print(f"Skipped {name}: it isn't mounted", file=sys.stderr)
     return vacuum.run(client, space, folders, sys.stdout, dry_run=args.dry_run)
 
 

@@ -6,6 +6,8 @@ mount:
   - file: "**/AGENTS.md"
   - file: CLAUDE.md
   - file: GEMINI.md
+  - file: .agents/AGENTS.md
+  - file: .agents/GEMINI.md
   - folder: .agents/rules
 read:
   - glob: "**/AGENTS.md"
@@ -17,6 +19,12 @@ read:
   - glob: GEMINI.md
     label: project-instructions
     about: Its instructions for Gemini CLI and agy
+  - glob: .agents/AGENTS.md
+    label: project-instructions
+    about: The same as AGENTS.md, in the project's .agents folder
+  - glob: .agents/GEMINI.md
+    label: project-instructions
+    about: The same as GEMINI.md, in the project's .agents folder
   - glob: .agents/rules/**/*.md
     label: project-rules
     about: Its rules

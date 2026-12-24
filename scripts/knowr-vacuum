@@ -214,30 +214,37 @@ query_mounts() {
         --security-opt no-new-privileges "$image" knowr vacuum "$@" --mounts
 }
 
-# Stops if the preset folder just mounted found nothing to read.
-finish_folder() {
-    [ -z "$folder_preset" ] || [ "$folder_preset" = - ] || [ "$found" -gt 0 ] ||
-        die "found nothing to read in ${folder_real:-the projects $folder_name lists}"
+# Mounts an empty folder at $place if nothing in $place_from can be read, so it
+# counts as empty rather than missing. Stops instead if it's the preset named.
+finish_place() {
+    if [ -n "$place" ] && [ "$found" -eq 0 ]; then
+        [ -z "$preset" ] || die "found nothing to read in $place_from"
+        printf 'knowr-vacuum: found nothing to read in %s; run this again once there is\n' "$place_from" >&2
+        mount_args="${mount_args}type=tmpfs,dst=$place,readonly$nl"
+    fi
+    place=
+    found=0
 }
 
 # Mounts what the image listed in $1: each folder line, then the mount lines
 # of a preset folder. With a preset, its folder is --path, else the folder in
-# the preset's variable if that's set, else the preset's own.
+# the preset's variable if that's set, else the preset's own. Without one, a
+# folder or project that isn't there is skipped.
 mount_listed() {
-    folder_name=
-    folder_preset=
     folder_real=
     folder_excluded=
+    place=
+    place_from=
+    project_place=
+    project_real=
     found=0
     while IFS=$tab read -r line_type name field1 field2 field3 field4; do
         case $line_type in
             folder)
-                finish_folder
-                folder_name=$name
-                folder_preset=$field1
+                finish_place
                 folder_excluded=$field4
                 folder_real=
-                found=0
+                project_place=
                 # A folder that lists projects has no path of its own.
                 [ "$field2" != - ] || continue
                 path=$field2
@@ -253,19 +260,23 @@ mount_listed() {
                     "~") path=$HOME ;;
                     "~/"*) path=$HOME/${path#"~/"} ;;
                 esac
-                if [ -n "$preset" ]; then
-                    folder_real=$(real_folder "$path") || die "$path isn't a folder"
-                else
-                    folder_real=$(real_folder "$path") || die "folder $name: $path isn't a folder"
+                if ! folder_real=$(real_folder "$path"); then
+                    [ -z "$preset" ] || die "$path isn't a folder"
+                    skip "$path" "no such folder"
+                    folder_real=
+                    continue
                 fi
                 mountable "$folder_real" || exit 1
-                if [ "$folder_preset" = - ]; then
+                if [ "$field1" = - ]; then
                     mount_args="${mount_args}type=bind,src=$folder_real,dst=/folders/$name,readonly$nl"
+                else
+                    place=/folders/$name
+                    place_from=$folder_real
                 fi ;;
             mount)
-                destination=/folders/$name
                 if [ "$field1" = . ] && [ "$field2" = . ]; then
-                    mount_entry "$folder_real" "$destination" "$field3" "$field4" "$folder_excluded"
+                    [ -z "$folder_real" ] ||
+                        mount_entry "$folder_real" "/folders/$name" "$field3" "$field4" "$folder_excluded"
                     continue
                 fi
                 case $field2 in
@@ -277,9 +288,20 @@ mount_listed() {
                     /*) ;;
                     *) die "the image listed a mount knowr-vacuum doesn't know" ;;
                 esac
-                project_real=$(real_folder "$project") || die "folder $name: project $field1 isn't a folder"
-                mountable "$project_real" || exit 1
-                mount_entry "$project_real" "$destination/$field2" "$field3" "$field4" "$folder_excluded" ;;
+                if [ "$project_place" != "/folders/$name/$field2" ]; then
+                    finish_place
+                    project_place=/folders/$name/$field2
+                    if project_real=$(real_folder "$project"); then
+                        mountable "$project_real" || exit 1
+                        place=$project_place
+                        place_from=$project_real
+                    else
+                        skip "$project" "no such folder"
+                        project_real=
+                    fi
+                fi
+                [ -z "$project_real" ] ||
+                    mount_entry "$project_real" "$project_place" "$field3" "$field4" "$folder_excluded" ;;
             mounted) marks=$name ;;
             '') ;;
             *) die "the image listed something knowr-vacuum doesn't know: $line_type" ;;
@@ -287,7 +309,7 @@ mount_listed() {
     done <<EOF
 $1
 EOF
-    finish_folder
+    finish_place
 }
 
 preset=

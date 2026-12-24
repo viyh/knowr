@@ -938,6 +938,7 @@ def projects(tmp_path):
         "0/AGENTS.md": "# Orchard\n\n- Deploy with Docker Compose on press-02.\n",
         "0/packages/api/AGENTS.md": "- The API listens on port 8443.\n",
         "0/CLAUDE.md": "- Run the tests before a commit.\n",
+        "0/.agents/AGENTS.md": "- The orchard gate opens at dawn.\n",
         "0/.agents/rules/imports.md": "- Nightly imports run from systemd timers.\n",
         "1/GEMINI.md": "# Press\n\n- press-01 is retired.\n",
     }
@@ -996,7 +997,7 @@ def test_projects_send_their_agent_files_and_read_nothing_else(service, projects
     seen = list(watched)
     lines = capsys.readouterr().out.splitlines()
 
-    assert lines[0] == "vacuum: 5 files in projects: 5 new, 0 changed, 0 unchanged"
+    assert lines[0] == "vacuum: 6 files in projects: 6 new, 0 changed, 0 unchanged"
     assert sorted(line.split(":")[0] for line in lines if line.startswith("Sent ")) == [f"Sent project {PRESS}", f"Sent project {ORCHARD}"]
     assert lines[-1] == f"Skipped {ORCHARD}/.agents/rules/link.md: symbolic link"
     origins = {path: (e["origin"]["tool"], e["origin"]["label"], e["origin"]["project"]) for path, e in by_path(envelope for group in stored(service).values() for envelope in group).items()}
@@ -1004,6 +1005,7 @@ def test_projects_send_their_agent_files_and_read_nothing_else(service, projects
         f"{ORCHARD}/AGENTS.md": ("projects", "project-instructions", ORCHARD),
         f"{ORCHARD}/packages/api/AGENTS.md": ("projects", "project-instructions", ORCHARD),
         f"{ORCHARD}/CLAUDE.md": ("projects", "project-instructions", ORCHARD),
+        f"{ORCHARD}/.agents/AGENTS.md": ("projects", "project-instructions", ORCHARD),
         f"{ORCHARD}/.agents/rules/imports.md": ("projects", "project-rules", ORCHARD),
         f"{PRESS}/GEMINI.md": ("projects", "project-instructions", PRESS),
     }
@@ -1015,13 +1017,13 @@ def test_projects_send_their_agent_files_and_read_nothing_else(service, projects
 
 def test_what_a_projects_folder_mounts_and_leaves_out(projects):
     (listed,) = vacuum.parse_folders(PROJECTS, projects.mounts).folders
-    kinds = [("file", "**/AGENTS.md"), ("file", "CLAUDE.md"), ("file", "GEMINI.md"), ("folder", ".agents/rules")]
+    kinds = [("file", "**/AGENTS.md"), ("file", "CLAUDE.md"), ("file", "GEMINI.md"), ("file", ".agents/AGENTS.md"), ("file", ".agents/GEMINI.md"), ("folder", ".agents/rules")]
     assert vacuum.mounts([listed]) == "folder\tprojects\tprojects\t-\t-\t\n" + "".join(
         f"mount\tprojects\t{place}\t{number}\t{kind}\t{pattern}\n" for number, place in enumerate((ORCHARD, PRESS)) for kind, pattern in kinds
     )
-    assert vacuum.single_files(listed) == [projects.root / name for name in ("0/AGENTS.md", "0/packages/api/AGENTS.md", "0/CLAUDE.md", "1/GEMINI.md")]
+    assert vacuum.single_files(listed) == [projects.root / name for name in ("0/AGENTS.md", "0/packages/api/AGENTS.md", "0/CLAUDE.md", "0/.agents/AGENTS.md", "1/GEMINI.md")]
     excluded = vacuum.Folder("projects", projects.root, None, "projects", exclude=("packages/**",), projects=(ORCHARD,))
-    assert [candidate.display for candidate in vacuum.candidates(excluded) if not candidate.skip] == [f"{ORCHARD}/{name}" for name in ("AGENTS.md", "CLAUDE.md", ".agents/rules/imports.md")]
+    assert [candidate.display for candidate in vacuum.candidates(excluded) if not candidate.skip] == [f"{ORCHARD}/{name}" for name in ("AGENTS.md", "CLAUDE.md", ".agents/AGENTS.md", ".agents/rules/imports.md")]
 
 
 def test_what_a_folder_collects_is_known_from_the_path_alone(projects):
@@ -1045,6 +1047,25 @@ def test_a_file_deleted_from_a_project_is_recorded(service, projects, capsys):
     out = capsys.readouterr().out
     assert f"Would record as deleted: {ORCHARD}/AGENTS.md" in out
     assert out.count("Would record as deleted") == 1
+
+
+def test_a_missing_project_or_folder_loses_nothing_and_an_empty_one_does(service, projects, tree, capsys, monkeypatch):
+    listing = PROJECTS + "  - {name: claude-code, preset: claude-code}\n"
+
+    def vacuumed(*args):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(listing))
+        assert main(["vacuum", "--folders", "-", "--root", str(projects.mounts), *args]) == 0
+        return capsys.readouterr()
+
+    vacuumed()
+    away = projects.mounts.parent / "away"
+    away.mkdir()
+    (projects.root / "1").rename(away / "press")
+    tree.root.rename(away / "claude-code")
+    found = vacuumed("--dry-run")
+    assert "Skipped claude-code: it isn't mounted" in found.err and "Would record as deleted" not in found.out
+    (projects.root / "1").mkdir()
+    assert f"Would record as deleted: {PRESS}/GEMINI.md" in vacuumed("--dry-run").out
 
 
 def test_the_docs_list_what_each_preset_reads():
