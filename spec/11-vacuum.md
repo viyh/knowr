@@ -10,7 +10,7 @@ The vacuum pulls existing memories and docs into a space. It's optional: pushing
   knowr-vacuum claude-code
   ```
 
-  The argument names a preset: `claude-code`, `codex`, or `agy` (see Presets).
+  The argument names a preset: `claude-code`, `codex`, or `agy` (see Presets). The `projects` preset needs a list of projects, so it works only from a vacuum file.
 - **Narrow mounts:** the script mounts only what the preset's `mount` list allows, each one read-only, at the same relative path under `/folders/<name>`. For `claude-code` that means `~/.claude/CLAUDE.md`, `~/.claude/rules`, and each `~/.claude/projects/*/memory` folder. Transcripts, settings, credentials, skills, and plugins are never mounted, so the container can't see them. The allowlist inside the vacuum checks again.
 - The script knows no tool by name: it asks the image for the mount list (`knowr vacuum --mounts`, in a container with no network) and checks each entry on the host.
 - The script mounts only paths that exist, and always with `--mount`, never `-v`. Given a missing path, `-v` creates a folder there on the host; `--mount` refuses.
@@ -27,8 +27,12 @@ The vacuum pulls existing memories and docs into a space. It's optional: pushing
 - **Changes:** re-running sends only new or changed files, compared by SHA-256 with the latest source from the same origin path, which the service lists: the one no later source names as `previous`. A changed file becomes a new raw source whose origin's `previous` points to the file's latest version on main (the service fills it in), and claims that cite that version are included in its worksheet.
 - **Only the newest version waits:** when a new version of a file arrives, an older version still waiting to be processed is dropped from its change, which is processed again without it, and a change left with no sources is closed as replaced (`knowr/rejected/<id>`, with `Knowr-Decision: replaced by <change>`). The service also does this when it starts.
 - A file that was refused, for example because it holds a secret, is sent again on each run until it changes, since knowr keeps no record of refusals. Each run's summary names it with the rule and line.
-- **Deletions:** a file sent before that the folders no longer have, because it was deleted or is now excluded, is recorded as deleted: the vacuum sends a short source whose origin has `deleted: true`, and the service points its `previous` at the file's last version on main, so `ask` shows neither ([10-ask.md](10-ask.md)); a version still waiting is dropped as above. Records of deleted files go in a change of their own, which applies once the older versions are dropped, without processing, since there's nothing in it to process. What's on main stays in git, readable by path. If the file comes back, it's sent as new, with no `previous`. A dry run lists what it would record. Claims that cite the file stay as they are, and `knowr lint` reports them (`origin-deleted`).
-- **Batches:** for each folder, one change per project for presets that have projects, plus one for user-level files; a folder without a preset gets one. Each is split where it would exceed `worksheet_budget` (estimated at 4 characters per token); a file larger than the budget gets a change of its own, and its worksheet is split into parts ([07-tell-process.md](07-tell-process.md#worksheet)).
+- **Deletions:** a file sent before that the folders no longer have, because it was deleted, is recorded as deleted: the vacuum sends a short source whose origin has `deleted: true`, and the service points its `previous` at the file's last version on main, so `ask` shows neither ([10-ask.md](10-ask.md)); a version still waiting is dropped as above. Records of deleted files go in a change of their own, which applies once the older versions are dropped, without processing, since there's nothing in it to process. What's on main stays in git, readable by path. If the file comes back, it's sent as new, with no `previous`. A dry run lists what it would record. Claims that cite the file stay as they are, and `knowr lint` reports them (`origin-deleted`).
+- **No longer collected:** when a folder or a project leaves `vacuum.yaml` in the data folder, or an exclude covers more, each file knowr has that the old list covered and the new one doesn't is recorded as deleted too, with `uncollected: true` in its origin, which only knowr sets.
+  - With `tell.uncollected: remove`, the default, that change also removes each claim whose sources all come from files that are gone, at least one of them no longer collected. A claim with any other source stays: something told, or a file that's still there. Headings left empty go, and so does a page left with no claims and no other text. It applies on its own, with a `Knowr-Remove` line for each claim, and `knowr undo` brings the claims and their pages back. With `keep`, the claims stay.
+  - The service compares the list with `collected.yaml`, its copy of the list as it last saw it, when the Configuration page saves the list, when the vacuum asks for it, and in its regular upkeep. With no copy yet, it only makes one. A list that can't be used changes nothing until it's fixed. Changing the list's `space` doesn't count as leaving files out. Lists given with `--folders` aren't compared.
+- **Coming back:** a file whose latest record says it's gone is sent and processed again, even when its text is the same as before.
+- **Batches:** for each folder, one change per project for files that have one, plus one for user-level files; a folder without a preset gets one. Each is split where it would exceed `worksheet_budget` (estimated at 4 characters per token); a file larger than the budget gets a change of its own, and its worksheet is split into parts ([07-tell-process.md](07-tell-process.md#worksheet)).
 - `--dry-run` lists what would be sent, batch by batch, and sends nothing.
 - **No pages are created at vacuum time.** The sources are searchable through `ask` as unprocessed sources right away. Turning them into claims is a normal `process`, which the space's approval rules decide, or a person reviews per batch while `vacuum_action` is `review` ([09-review.md](09-review.md)).
 
@@ -48,7 +52,9 @@ folders:
     enable: [rollout_summaries]
   - name: agy
     preset: agy
-    workspaces: [~/src/orchard]
+  - name: projects
+    preset: projects
+    projects: [~/src/orchard]
   - name: notes
     path: ~/notes
     include: ["**/*.md"]
@@ -60,12 +66,12 @@ folders:
 - The script can't parse YAML, so it asks the image what to mount (`knowr vacuum --folders - --mounts`, in a container with no network, or `knowr vacuum --mounts` in the knowr container for the file in the data folder). That also checks the file before anything is mounted. `knowr schema vacuum` prints its schema.
 - `preset` decides what to read and fills in origin details for a known tool. A preset folder takes `exclude` to leave files out, but not `include`. Without a preset, `include` is required.
 - `enable` turns on a preset's options by name; naming an option the preset doesn't have is an error.
-- `workspaces` lists host folders, absolute or starting with `~/`, for a preset with a `workspace` section (`agy`). Each is mounted at `/folders/<name>/workspaces/<n>`, only what that section allows, and its origins name it by its host path. A listed folder that doesn't exist stops the script. The folder's `exclude` doesn't apply to workspaces.
+- `projects` lists the projects a folder with preset `projects` reads, as host folders, absolute or starting with `~/`. Such a folder has no `path`. Each project is mounted at `/folders/<name>/<n>`, only what the preset allows, and its origins name it by its host path. A listed project that doesn't exist stops the script. `exclude` is relative to each project.
 - **Excluded folders aren't mounted:** for a preset folder, an exclude written as a folder's literal path followed by `/**`, such as `projects/-Users-alice-src-atlas/**`, keeps that folder out of the container. Other patterns leave out matching files when the vacuum reads them. A folder without a preset mounts its whole `path`, and its excludes apply when reading.
 - `include` and `exclude` are globs relative to `path`, where `**` matches any number of folders.
 - A folder without a preset gets origin `tool: files` and `folder: <name>`. Files ending in `.txt` are sent as plain text.
 - `kind` is a hint for the worksheet, kept in the origin. The agent decides.
-- `knowr-vacuum <preset>` with no vacuum file uses the preset's default path (`~/.claude` for `claude-code`), the folder in its `env` variable if that's set, or the folder given with `--path`. Options and workspaces need a vacuum file.
+- `knowr-vacuum <preset>` with no vacuum file uses the preset's default path (`~/.claude` for `claude-code`), the folder in its `env` variable if that's set, or the folder given with `--path`. Options and projects need a vacuum file.
 
 ## Watching
 
@@ -125,7 +131,8 @@ never:
 - **`mount`** lists what the script may mount, read-only, each as a `file` or a `folder` relative to the folder's path. A `*` stands for one folder name and matches only on the host, never deeper. Nothing else is mounted.
 - **`read`** is the allowlist inside the container: each `glob` (where `**` matches any number of folders) with the origin `label` its files get. `{project}` in a glob matches one folder name and becomes the origin's `project`. `parse: claude-memory` adds the file's frontmatter as `origin.memory`.
 - **`never`** lists globs that are never read, even when a `read` glob matches them.
-- **`workspace`** has its own `mount`, `read`, and `never`, relative to each folder listed in `workspaces`. Its files get the workspace's host path as `project`, so its globs don't use `{project}`, and the preset's own mounts can't start with `workspaces/` or `*`.
+- **`projects: true`** takes the place of `path` in a preset that reads the folders listed in `projects`. Its globs are relative to each project, whose host path becomes the origin's `project`, so they don't use `{project}`. A `file` mount may start with `**/` to match at any depth, except in hidden folders, `node_modules`, and `vendor`.
+- **`about`** says in a few words what a `read` entry's files are. The Configuration page and the table in `docs/vacuum.md` show it.
 - **Options:** a `mount` or `read` entry with `option: NAME` applies only when the folder lists the name in `enable`. Options are off by default.
 - **Batches:** each folder's files with a project form one batch per project, and the rest of its files one batch together. In a run with more than one folder, each batch's label in the summary starts with the folder's name, such as `codex user files`.
 - A file mounted on its own is watched for replacement as described under Watching.
@@ -161,8 +168,16 @@ Codex keeps memories only with `[features] memories = true` in its config. It su
 
 ### agy
 
-agy has no memory store of its own: asked to remember something, it writes `AGENTS.md` in the workspace, or `~/.gemini/AGENTS.md` or `GEMINI.md` for every project.
+agy has no memory store of its own: asked to remember something, it writes `AGENTS.md` in the project, or `~/.gemini/AGENTS.md` or `GEMINI.md` for every project. A project's own files are read by the `projects` preset.
 
 - **Mounts and reads,** in `~/.gemini`: `AGENTS.md` and `GEMINI.md`, at the top and in `config/` (`user-instructions`), and `config/rules/**/*.md` (`user-rules`).
-- **Workspaces:** a folder with preset `agy` may list `workspaces`, host folders whose `AGENTS.md`, `GEMINI.md` (`workspace-instructions`), and `.agents/rules/**/*.md` (`workspace-rules`) are mounted and read. Each workspace's files form one batch, with the workspace's host path as `project`. Listing a folder is the only way one is read; none is found automatically.
 - **Never mounted:** `antigravity-cli/` (transcripts, summaries of them, and binary state), `oauth_creds.json`, `google_accounts.json`, `settings.json`, extensions, skills, plugins, and the rules installed with plugins.
+
+### projects
+
+The files that tell agents how to work on a project, whichever agent they're for. `AGENTS.md` is an open format ([agents.md](https://agents.md/)): plain Markdown with no required fields, where the one nearest the file being worked on counts.
+
+- **Mounts and reads,** in each listed project: every `AGENTS.md`, at the top and in subfolders, `CLAUDE.md` and `GEMINI.md` at the top (`project-instructions`), and `.agents/rules/**/*.md` (`project-rules`).
+- **Never read:** anything in hidden folders other than `.agents/rules`, in `node_modules`, or in `vendor`.
+- Listing a project is the only way one is read; none is found automatically.
+- **Approval:** a change to a `policy` page with a source from these files waits for a person while `wait.project_rules` is on ([09-review.md](09-review.md)), since a project's rules, which can be someone else's, would reach every agent in every project.

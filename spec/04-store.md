@@ -42,6 +42,7 @@ tell:
   max_submissions: 3
   max_claim_length: 1000
   vacuum_action: rules
+  uncollected: remove
 
 lint:
   old_after: 14d
@@ -60,6 +61,7 @@ channels:
 - `map` controls the topic map ([10-ask.md](10-ask.md)). `enabled: false` turns it off, along with automatic keywords and the summary. `keywords` is how many automatic keywords each page and section gets (0 for none). `summary` adds a line about the space to the MCP server instructions.
 - `tell.max_claim_length` is the most characters a claim can have, from 500 to 5,000 ([08-operations.md](08-operations.md#validation)).
 - `tell.vacuum_action` decides what happens to vacuumed sources once they're processed: `rules`, the default, lets the space's approval rules decide, and `review` makes them all wait for a person ([09-review.md](09-review.md)).
+- `tell.uncollected` decides what happens to the claims that came only from files the vacuum's list no longer has: `remove`, the default, or `keep` ([11-vacuum.md](11-vacuum.md)).
 - `lint.old_after` is how long a change can stay open before lint lists it ([13-index-lint.md](13-index-lint.md)).
 - `channels` sets the trust each channel's sources get ([06-sources.md](06-sources.md)).
 

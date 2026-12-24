@@ -1,0 +1,25 @@
+# Projects: the files that tell agents how to work in each project a folder lists.
+version: 0
+tool: projects
+projects: true
+mount:
+  - file: "**/AGENTS.md"
+  - file: CLAUDE.md
+  - file: GEMINI.md
+  - folder: .agents/rules
+read:
+  - glob: "**/AGENTS.md"
+    label: project-instructions
+    about: The project's instructions for any agent, and those of its subfolders
+  - glob: CLAUDE.md
+    label: project-instructions
+    about: Its instructions for Claude Code
+  - glob: GEMINI.md
+    label: project-instructions
+    about: Its instructions for Gemini CLI and agy
+  - glob: .agents/rules/**/*.md
+    label: project-rules
+    about: Its rules
+never:
+  - "**/node_modules/**"
+  - "**/vendor/**"

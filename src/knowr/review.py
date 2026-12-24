@@ -6,7 +6,7 @@ the space's working tree. Rejecting adds the decision as an empty commit and mov
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from textwrap import shorten
@@ -19,6 +19,7 @@ from knowr.worksheets import envelope_path
 
 REASON_LIMIT = 300
 DELETIONS = "Knowr-Approvals: applied (records deleted files only)\nKnowr-Decision: auto"
+UNCOLLECTED = "the vacuum's list no longer has its file"
 
 MARKER = re.compile(r"^(?:#{1,6}|[-*+>]|\d+[.)])\s+")
 STARTS_LIMIT = 160
@@ -389,6 +390,8 @@ def _undo_page(repo: Repo, path: str, before: str, after: str, main: str, why: s
     old = _page_at(repo, before, path) if repo.tree(before, [path]) else None
     new = _page_at(repo, after, path) if repo.tree(after, [path]) else None
     if not repo.tree(main, [path]):
+        if old is not None and new is None:
+            return repo.show(before, path).decode("utf-8"), {}, []
         return False, {}, [f"{path} is gone from main"]
     text = repo.show(main, path).decode("utf-8")
     now = parse_page(text, path)
@@ -489,7 +492,8 @@ def close_replaced(space: Space, newest: frozenset[str] = frozenset()) -> list[s
 
 def apply_deletions(space: Space) -> list[str]:
     """Applies each unprocessed change whose sources only record deleted files, without processing, since there's nothing
-    in them to process. Returns a line for each change it applied."""
+    in them to process. For files the vacuum's list no longer has, the claims that came only from them go too, unless
+    the space keeps them. Returns a line for each change it applied."""
     repo = space.repo
     done = []
     with repo.write_lock():
@@ -499,15 +503,72 @@ def apply_deletions(space: Space) -> list[str]:
             added = changes.added_sources(repo, item.head)
             names = [f"{item.head}:{envelope_path(path)}" for path in added]
             blobs = repo.read_blobs(names)
-            if not added or any((json.loads(blobs[name]).get("origin") or {}).get("deleted") is not True for name in names):
+            origins = [json.loads(blobs[name]).get("origin") or {} for name in names]
+            if not added or any(origin.get("deleted") is not True for origin in origins):
                 continue
+            left = {(origin["tool"], origin["path"]) for origin in origins if origin.get("uncollected")}
+            head = _without_claims(repo, item.head, left) if left and space.config["tell"]["uncollected"] == "remove" else None
+            branch = changes.UNPROCESSED_PREFIX + item.id
             try:
-                applied = apply(space, item.id, item.head, DELETIONS)
+                if head is None:
+                    applied = apply(space, item.id, item.head, DELETIONS)
+                else:
+                    repo.update_ref(branch, head, item.head)
+                    applied = apply(space, item.id, head, "Knowr-Decision: auto")
             except ReviewError as error:
+                if head is not None:
+                    repo.update_ref(branch, item.head, head)
                 done.append(f"couldn't apply change {item.id}, which only records deleted files: {error.message}")
                 continue
             done.append(f"applied change {item.id}, which only records deleted files: main is now {applied.commit[:12]}")
     return done
+
+
+def _without_claims(repo: Repo, head: str, left: Collection[tuple[str, str]]) -> str | None:
+    """The change at head, which only records deleted files, made again on main with a page commit that removes each
+    claim whose sources are all from files that are gone, at least one of them in left, by tool and path. None if
+    there's no such claim."""
+    main = repo.resolve(changes.MAIN)
+    assert main is not None
+    if repo.run("rev-parse", f"{head}^").strip() != main:
+        added = repo.run("diff", "--name-only", "--diff-filter=A", f"{head}^", head).splitlines()
+        message, date = repo.run("log", "-1", "--format=%B%x00%aI", head).rsplit("\0", 1)
+        head = repo.make_commit(main, {path: repo.show(head, path) for path in added}, message, date.strip())
+    paths = repo.run("ls-tree", "-r", "--name-only", head).splitlines()
+    pages = [path for path in paths if is_page_path(path)]
+    envelopes = [path for path in paths if path.startswith("raw/") and path.endswith(".json")]
+    blobs = repo.read_blobs(f"{head}:{path}" for path in pages + envelopes)
+    origin_of: dict[str, tuple[str, str]] = {}
+    versions: dict[tuple[str, str], list[tuple[str, datetime, bool]]] = {}
+    older = set()
+    for path in envelopes:
+        envelope = json.loads(blobs[f"{head}:{path}"])
+        origin = envelope.get("origin") or {}
+        if origin.get("tool") and origin.get("path"):
+            origin_of[path] = key = (origin["tool"], origin["path"])
+            versions.setdefault(key, []).append((path, datetime.fromisoformat(envelope["received_at"]), origin.get("deleted") is True))
+            if origin.get("previous"):
+                older.add(envelope_path(origin["previous"]))
+    gone = {key for key, found in versions.items() if max((received, deleted) for path, received, deleted in found if path not in older)[1]}
+    files: dict[str, bytes | None] = {}
+    removed = []
+    for path in pages:
+        text = blobs[f"{head}:{path}"].decode("utf-8", "replace")
+        sections = set()
+        for claim in parse_page(text, path).claims:
+            keys = {origin_of.get(envelope_path(source.path)) for source in (claim.footnote.cited if claim.footnote else ())}
+            if keys & set(left) and keys <= gone:
+                text = edits.remove_claim(text, path, claim.id)
+                sections |= {claim.section[:depth] for depth in range(1, len(claim.section) + 1)}
+                removed.append(claim.id)
+        if sections:
+            page = parse_page(text, path)
+            files[path] = edits.drop_empty_sections(text, path, sections).encode("utf-8") if page.claims or page.text_lines else None
+    if not removed:
+        return None
+    trailers = [f"Knowr-Ops: remove_claim={len(removed)}", f"Knowr-Approvals: applied ({UNCOLLECTED})", *(f"Knowr-Remove: {claim_id}: {UNCOLLECTED}" for claim_id in removed)]
+    summary = f"Removed {_plural(len(removed), 'claim')} from files no longer collected"
+    return repo.make_commit(head, files, summary + "\n\n" + "\n".join(trailers) + "\n", datetime.now().astimezone().replace(microsecond=0).isoformat())
 
 
 def _without_sources(repo: Repo, head: str, dropped: Mapping[str, str], hashes: set[str]) -> str:

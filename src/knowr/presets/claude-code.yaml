@@ -9,10 +9,13 @@ mount:
 read:
   - glob: CLAUDE.md
     label: user-instructions
+    about: Your instructions for every project
   - glob: rules/**/*.md
     label: user-rules
+    about: Your rules
   - glob: projects/{project}/memory/**/*.md
     label: auto-memory
+    about: What Claude remembers about each project, except its index, MEMORY.md
     parse: claude-memory
 never:
   - projects/*/memory/MEMORY.md

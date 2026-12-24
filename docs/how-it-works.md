@@ -144,7 +144,7 @@ stateDiagram-v2
 
 ```
 
-By default nothing waits for you: `knowr recent` lists what applied, and `knowr undo` undoes a mistake. That includes replacing or removing claims you approved: knowr keeps its best current version on its own, and each removal is noted in `knowr recent`. The rest settles itself. A contradiction keeps both claims, marked as disputed, until a third source or a day settles it (or, on a [team](teams.md), which is unstable, the member with the higher priority). An older fact arriving late is kept as history, an older file doesn't overwrite a claim from a newer one, and lines that read as instructions to an agent are skipped with a note. Each of these can be made to wait for a person instead in `approvals.yaml`, and anything waiting still resolves itself after a day (`apply_after`). Review happens in the CLI, in an interactive terminal, or in the [web UI](commands.md#web-ui), and never over MCP or the network API, so an agent can't approve its own changes by accident.
+By default only one thing waits for you: a rule from a [project's own files](vacuum.md#project-files) that would go on a policy page. For the rest, `knowr recent` lists what applied, and `knowr undo` undoes a mistake. That includes replacing or removing claims you approved: knowr keeps its best current version on its own, and each removal is noted in `knowr recent`. Problems settle themselves. A contradiction keeps both claims, marked as disputed, until a third source or a day settles it (or, on a [team](teams.md), which is unstable, the member with the higher priority). An older fact arriving late is kept as history, an older file doesn't overwrite a claim from a newer one, and lines that read as instructions to an agent are skipped with a note. Each of these can be made to wait for a person instead in `approvals.yaml`, and anything waiting still resolves itself after a day (`apply_after`), except those project rules, which wait until you decide. Review happens in the CLI, in an interactive terminal, or in the [web UI](commands.md#web-ui), and never over MCP or the network API, so an agent can't approve its own changes by accident.
 
 `knowr lint` checks the space: stale claims, claims whose source file has since changed or been deleted, sources that are missing or don't back their claim, duplicates, broken links, and old changes. `knowr lint --worksheet` turns the findings that need judgment into unprocessed changes, which a processing run resolves like any other: a claim gets new sources where the newest version of its file still says it, is replaced where it says something new, is removed where it was wrong or duplicates another, and gets an end date (`until`) where it was true and has ended. A claim with an end date is kept as history, and lint leaves it alone.
 
@@ -156,6 +156,8 @@ A space is a git repo you can read, edit, and back up like any other:
 ~/knowr/
   config.yaml          settings, such as the time zone and the model that processes
   tokens.yaml          hashed network tokens
+  vacuum.yaml          the folders the vacuum collects
+  collected.yaml       that list as knowr last saw it, to notice what's no longer on it
   paused.yaml          which watchers and vacuum folders are paused, once you've paused one
   spaces/
     me/                the default space

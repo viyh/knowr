@@ -14,13 +14,16 @@ from pathlib import PurePosixPath
 STRICTNESS = {"auto": 0, "auto-if-additive": 1, "review": 2}
 ADDITIVE = ("create_page", "add_claim", "add_source")
 RANK = {"imported": 0, "agent": 1, "reviewed": 2, "owner": 2}
-WAITS = {"conflict": False, "stronger_claim": False, "removal": False, "late_fact": False, "instruction": False, "secret": False, "left_out": False, "truncated": False, "share": False}
+WAITS = {"conflict": False, "stronger_claim": False, "removal": False, "late_fact": False, "instruction": False, "secret": False, "left_out": False, "truncated": False, "share": False, "project_rules": True}
 OWN_INSTRUCTIONS = ("user-instructions", "user-rules", "auto-memory")
 UNDATED_SINCE = "source"
 CONFLICT = "flags a conflict for a person to decide"
 LATE = "an older fact arriving late:"
 CONFLICT_NOTE = "flags a conflict with no claim to weigh against it"
 SHARE = "shares text from another space"
+PROJECTS = "projects"
+"""The tool the vacuum names for files it reads in a project's own folder."""
+PROJECT_RULES = "changes a policy page from a project's own files:"
 INSTRUCTION = "skipped lines that read as instructions to an agent"
 OWN_INSTRUCTION = "skipped lines that read as instructions to an agent, in your own files"
 
@@ -73,11 +76,13 @@ def decide(
     vacuum_action: str,
     skipped: Sequence[Mapping],
     files: Mapping[str, str | None] | None = None,
+    tools: Iterable[str | None] = (),
 ) -> Decision:
     """The decision for a submission. pages maps each page it changes to the page's kind; a skipped entry marked own
     is from one of the user's own files (see own); files maps each source's ref to the file it's a version of. A claim
     replaced from a newer version of a file it came from isn't counted as stronger: the file's author updated it.
-    Each removal from a source weaker than reviewed is counted, so it waits or is noted."""
+    Each removal from a source weaker than reviewed is counted, so it waits or is noted. tools names what collected
+    each source."""
     found: list[tuple[str | None, str]] = []
     if any(operation["op"] == "flag_conflict" for operation in operations):
         found.append(("conflict", CONFLICT if waits(approvals)["conflict"] else CONFLICT_NOTE))
@@ -99,7 +104,7 @@ def decide(
             since, dated = _since(approvals, info)
             if operation["valid_from"] < since:
                 found.append(("late_fact", f"{LATE} {claim_id} {dated} {since}, the new claim from {operation['valid_from']}"))
-    found += skips(skipped)
+    found += skips(skipped) + project_rules(tools, pages)
     return conclude(approvals, found, [operation["op"] for operation in operations], pages, from_vacuum, vacuum_action)
 
 
@@ -125,6 +130,17 @@ def skips(skipped: Sequence[Mapping]) -> list[tuple[str | None, str]]:
     if any(entry["reason"] == "secret" for entry in skipped):
         found.append(("secret", "redacts a secret"))
     return found
+
+
+def project_rules(tools: Iterable[str | None], pages: Mapping[str, str]) -> list[tuple[str | None, str]]:
+    """What a change to policy pages, the rules every agent gets, raises when a source is one of a project's own files."""
+    changed = [path for path, kind in sorted(pages.items()) if kind == "policy"]
+    return [("project_rules", f"{PROJECT_RULES} {', '.join(changed)}")] if changed and PROJECTS in tools else []
+
+
+def held(approvals: Mapping, reasons: Iterable[str]) -> bool:
+    """Whether a waiting change with these reasons waits for a person however long that is, past apply_after."""
+    return waits(approvals)["project_rules"] and any(reason.startswith(PROJECT_RULES) for reason in reasons)
 
 
 def own(approvals: Mapping, origin: Mapping | None) -> bool:

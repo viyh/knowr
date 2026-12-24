@@ -4,7 +4,7 @@ A team shares one knowr, on a host the team controls, and each member keeps thei
 
 Teams are unstable: members, priorities, team spaces, sharing, the dispute settings other than `settle_after`, and the personal-data settings other than `mode` may change without notice.
 
-Nothing waits for anyone to approve it. Members are trusted: contradictions become disputes that settle on their own, and you see what applied with `knowr recent` and undo a mistake with `knowr undo`.
+Nothing waits for anyone to approve it, except rules from a [project's own files](vacuum.md#project-files). Members are trusted: contradictions become disputes that settle on their own, and you see what applied with `knowr recent` and undo a mistake with `knowr undo`.
 
 ## Running the team's knowr
 

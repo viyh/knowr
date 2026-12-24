@@ -16,19 +16,26 @@ mount:
 read:
   - glob: AGENTS.md
     label: user-instructions
+    about: Your instructions for every project
   - glob: memories_v2/MEMORY.md
     label: memory
+    about: What Codex remembers
   - glob: memories_v2/extensions/ad_hoc/**/*.md
     label: ad-hoc-note
+    about: Notes you add, except Codex's own instructions.md
   - glob: memories_v2/rollout_summaries/*.md
     label: session-summary
+    about: Summaries of sessions
     option: rollout_summaries
   - glob: memories/MEMORY.md
     label: memory
+    about: The same, in Codex's older folder
   - glob: memories/extensions/ad_hoc/**/*.md
     label: ad-hoc-note
+    about: The same, in Codex's older folder
   - glob: memories/rollout_summaries/*.md
     label: session-summary
+    about: The same, in Codex's older folder
     option: rollout_summaries
 never:
   - memories_v2/extensions/ad_hoc/instructions.md

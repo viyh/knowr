@@ -348,7 +348,7 @@ def test_vacuum_codex_session_summaries_need_the_option(codex, docker, tmp_path)
 
 @pytest.fixture
 def gemini(tmp_path, monkeypatch):
-    """A fake ~/.gemini and a workspace in a fake home folder, with decoys that must never be mounted."""
+    """A fake ~/.gemini and a project in a fake home folder, with decoys that must never be mounted."""
     monkeypatch.setenv("HOME", str(tmp_path))
     for name in (
         ".gemini/GEMINI.md",
@@ -358,6 +358,10 @@ def gemini(tmp_path, monkeypatch):
         ".gemini/antigravity-cli/history.jsonl",
         ".gemini/extensions/demo/GEMINI.md",
         "Code/orchard/AGENTS.md",
+        "Code/orchard/packages/api/AGENTS.md",
+        "Code/orchard/packages/api/vendor/left/AGENTS.md",
+        "Code/orchard/node_modules/right/AGENTS.md",
+        "Code/orchard/.git/AGENTS.md",
         "Code/orchard/.agents/rules/imports.md",
         "Code/orchard/.agents/workflows/deploy.md",
         "Code/orchard/README.md",
@@ -378,32 +382,35 @@ def test_vacuum_agy_mounts_only_the_global_files(gemini):
     }
 
 
-def test_vacuum_agy_mounts_the_workspaces_a_folder_lists(gemini):
+def test_vacuum_mounts_the_projects_a_folder_lists(gemini):
     listing_file = gemini / "vacuum.yaml"
-    listing_file.write_text("version: 0\nfolders:\n  - name: agy\n    preset: agy\n    workspaces: [~/Code/orchard]\n")
+    listing_file.write_text("version: 0\nfolders:\n  - name: projects\n    preset: projects\n    projects: [~/Code/orchard]\n")
     result = run("knowr-vacuum", "--folders", str(listing_file), "--print")
     assert result.returncode == 0, result.stderr
     home = gemini.resolve()
     assert bind_mounts(parse_command(result.stdout)) == {
-        f"{home}/.gemini/GEMINI.md": "/folders/agy/GEMINI.md",
-        f"{home}/.gemini/config/rules": "/folders/agy/config/rules",
-        f"{home}/Code/orchard/AGENTS.md": "/folders/agy/workspaces/0/AGENTS.md",
-        f"{home}/Code/orchard/.agents/rules": "/folders/agy/workspaces/0/.agents/rules",
+        f"{home}/Code/orchard/AGENTS.md": "/folders/projects/0/AGENTS.md",
+        f"{home}/Code/orchard/packages/api/AGENTS.md": "/folders/projects/0/packages/api/AGENTS.md",
+        f"{home}/Code/orchard/.agents/rules": "/folders/projects/0/.agents/rules",
         f"{home}/vacuum.yaml": "/etc/knowr/vacuum.yaml",
     }
+    listing_file.write_text(listing_file.read_text() + "    exclude: ['packages/**']\n")
+    left = bind_mounts(parse_command(run("knowr-vacuum", "--folders", str(listing_file), "--print").stdout))
+    assert f"{home}/Code/orchard/AGENTS.md" in left and not any("packages" in path for path in left)
 
 
-def test_vacuum_agy_stops_on_a_missing_workspace(gemini):
+@pytest.mark.parametrize("projects, error", [("~/Code/orchard, ~/Code/gone", "folder mine: project ~/Code/gone isn't a folder"), ("~/.gemini/extensions", "found nothing to read in the projects mine lists")])
+def test_vacuum_stops_on_projects_it_cant_read(gemini, projects, error):
     listing_file = gemini / "vacuum.yaml"
-    listing_file.write_text("version: 0\nfolders:\n  - name: agy\n    preset: agy\n    workspaces: [~/Code/orchard, ~/Code/gone]\n")
+    listing_file.write_text(f"version: 0\nfolders:\n  - name: mine\n    preset: projects\n    projects: [{projects}]\n")
     result = run("knowr-vacuum", "--folders", str(listing_file), "--print")
     assert result.returncode == 1
-    assert "folder agy: workspace ~/Code/gone isn't a folder" in result.stderr
+    assert error in result.stderr
 
 
 @pytest.mark.parametrize(
     "base, place",
-    [(".", "workspaces/0"), ("~/Code/orchard", "."), ("~/Code/orchard", "workspaces/x"), ("~/Code/orchard", "workspaces/"), ("Code/orchard", "workspaces/0"), ("~/Code/orchard", "other/0")],
+    [(".", "0"), ("~/Code/orchard", "."), ("~/Code/orchard", "x"), ("~/Code/orchard", "0/x"), ("Code/orchard", "0"), ("~/Code/orchard", "../0")],
 )
 def test_vacuum_refuses_a_mount_line_it_doesnt_know(gemini, monkeypatch, base, place):
     listing = gemini / "listing"

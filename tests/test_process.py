@@ -403,7 +403,7 @@ def test_the_wait_section_switches_each_reason_on_or_off():
     assert (conflict.apply, conflict.reasons) == (True, ("flags a conflict with no claim to weigh against it", "pages/status/now.md (status) is auto"))
     secret = decide(switched, [], pages, CLAIMS, "agent", False, "review", [{"reason": "secret"}])
     assert (secret.apply, secret.reasons) == (False, ("redacts a secret",))
-    assert waits({}) == {"conflict": False, "stronger_claim": False, "removal": False, "late_fact": False, "instruction": False, "secret": False, "left_out": False, "truncated": False, "share": False}
+    assert waits({}) == {"conflict": False, "stronger_claim": False, "removal": False, "late_fact": False, "instruction": False, "secret": False, "left_out": False, "truncated": False, "share": False, "project_rules": True}
 
 
 def test_late_fact_dates_a_claim_with_no_date_by_its_newest_source():

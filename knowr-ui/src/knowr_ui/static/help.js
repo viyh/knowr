@@ -12,6 +12,7 @@ export const TERMS = {
   reference: ["Reference", "Facts and decisions. Agents find them by searching when they need them."],
   process: ["Process", "A model or an agent reads a source and turns it into claims on the right pages. Until then, the source can be found by searching, but it hasn't changed any page."],
   waiting: ["Waiting for you", "Changes that need your decision before they reach your pages. Approve makes them, Reject drops them, and Process again has a model redo them from the same source."],
+  held: ["Waits until you decide", "It changes a Policy page, a rule for every agent in every project, and comes from a project's own files. Configuration > Approvals has a setting for this."],
   automatic: ["Applies automatically", "If you don't decide by then, knowr makes these changes for you. You can still undo them in Recent."],
   recent: ["Recent", "Changes made to your pages. Most happen without asking you. Open one to see what changed or to undo it."],
   dispute: ["Dispute", "Two claims that contradict each other. Until it's settled, agents see both, marked as disputed. If you don't choose in time, knowr keeps the one with more sources, or the one with the newer source if it's a tie."],

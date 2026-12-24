@@ -1,0 +1,226 @@
+"""What happens when files leave the vacuum's list: their claims go, unless something else backs them, and come back
+when the files do."""
+
+from datetime import datetime, timedelta
+
+import pytest
+
+from knowr import intake, process, review, settings
+from knowr.pages import parse_page
+from knowr.service import Service
+from knowr.tokens import TokenStore
+from tests.test_operations import skip_rest
+
+ORCHARD = "~/Code/orchard"
+PRESS = "~/Code/press"
+POLICY = "pages/policy/orchard.md"
+HOSTS = "pages/reference/hosts.md"
+GLOVES = "Every orchard helper wears purple gloves."
+PORT = "The orchard API listens on port 8443."
+
+
+def origin(path: str, tool: str = "projects", label: str = "project-instructions", project: str | None = None) -> dict:
+    return {"tool": tool, "label": label, "path": path, "project": project}
+
+
+@pytest.fixture
+def service(instance):
+    made = Service(instance, TokenStore(instance.root / "tokens.yaml"))
+    listing(made, [ORCHARD, PRESS])
+    yield made
+    made.close()
+
+
+def listing(service, projects: list[str], **more) -> dict:
+    """Saves the vacuum's list with these projects, as the web UI does, and returns how many claims went."""
+    service.check_collected()
+    folders = [{"name": "projects", "preset": "projects", "projects": projects, **more}] if projects else []
+    settings.save_vacuum(service.instance, {"folders": folders}, settings.show_vacuum(service.instance)["version"])
+    return service.check_collected()
+
+
+def sent(service, text: str, path: str) -> dict:
+    """A file the vacuum sends: its result, and the change it's in."""
+    [result] = service.batch(service.instance.space("me"), [intake.Item(text, "text/markdown", None, origin(path))], "test", None)["results"]
+    return result
+
+
+def processed(service, change: str, *operations: dict) -> dict:
+    space = service.instance.space("me")
+    sheet = process.worksheet(service.index(space), service.worksheets, change)
+    payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Orchard", "operations": list(operations), "skipped": []}
+    result = process.submit(space, service.index(space), service.worksheets, sheet.id, skip_rest(sheet, payload))
+    assert result["status"] in ("applied", "waiting"), result.get("problems")
+    return result
+
+
+def page(path: str) -> dict:
+    return {"op": "create_page", "page": path, "kind": path.split("/")[1], "title": "Orchard", "sections": ["Rules"], "keywords": None}
+
+
+def claim(path: str, text: str, line: int = 1) -> dict:
+    return {"op": "add_claim", "page": path, "section": "Rules", "text": text, "sources": [{"source": "s1", "from": line, "to": line}], "valid_from": None, "valid_until": None}
+
+
+def rules(service, setting: bool) -> None:
+    path = service.instance.space("me").root / ".knowr" / "approvals.yaml"
+    path.write_text(path.read_text().replace(f"project_rules: {str(not setting).lower()}", f"project_rules: {str(setting).lower()}"))
+
+
+def told(service, path: str = f"{ORCHARD}/AGENTS.md", where: str = HOSTS, text: str = GLOVES) -> str:
+    """Has a project's file make a page with one claim, and returns the claim."""
+    change = sent(service, text + "\n", path)["receipt"]["change"]
+    return processed(service, change, page(where), claim(where, text))["added"][0]
+
+
+def claims(service, path: str) -> list[str]:
+    file = service.instance.space("me").root / path
+    return [item.id for item in parse_page(file.read_text(), path).claims] if file.is_file() else []
+
+
+def asked(service, query: str) -> str:
+    return service.ask(service.instance.space("me"), query, None, False, None).text.split("\n", 1)[1]
+
+
+def last(service) -> dict:
+    return review.applied_changes(service.instance.space("me").repo)[-1]
+
+
+def test_a_project_taken_off_the_list_takes_its_claims_and_empty_pages_with_it(service):
+    told(service)
+    kept = told(service, f"{PRESS}/AGENTS.md", "pages/reference/press.md", PORT)
+    assert "purple gloves" in asked(service, "purple gloves")
+    assert listing(service, [PRESS]) == 1
+    assert claims(service, HOSTS) == [] and not (service.instance.space("me").root / HOSTS).exists()
+    assert claims(service, "pages/reference/press.md") == [kept]
+    assert "purple gloves" not in asked(service, "purple gloves")
+    assert last(service)["summary"] == "Removed 1 claim from files no longer collected" and last(service)["decision"] == "auto"
+    assert listing(service, [PRESS]) == 0
+
+
+def test_undoing_it_brings_the_claims_and_their_page_back(service):
+    space = service.instance.space("me")
+    made = told(service)
+    before = (space.root / HOSTS).read_text()
+    listing(service, [PRESS])
+    review.undo(space, last(service)["change"], "alice", "Still want it")
+    assert claims(service, HOSTS) == [made] and (space.root / HOSTS).read_text() == before
+
+
+def test_a_claim_something_else_backs_stays(service):
+    made = told(service)
+    space = service.instance.space("me")
+    receipt = intake.tell(space, "Helpers wear purple gloves, says the foreman.\n", channel="mcp")
+    processed(service, receipt["change"], {"op": "add_source", "claim": made, "sources": [{"source": "s1", "from": 1, "to": 1}]})
+    assert listing(service, []) == 0
+    assert claims(service, HOSTS) == [made]
+
+
+def test_a_claim_two_projects_back_goes_with_the_second(service):
+    made = told(service)
+    change = sent(service, "Purple gloves for every helper.\n", f"{PRESS}/AGENTS.md")["receipt"]["change"]
+    processed(service, change, {"op": "add_source", "claim": made, "sources": [{"source": "s1", "from": 1, "to": 1}]})
+    assert listing(service, [PRESS]) == 0 and claims(service, HOSTS) == [made]
+    assert listing(service, []) == 1 and claims(service, HOSTS) == []
+
+
+def test_the_rest_of_a_page_stays(service):
+    path = f"{ORCHARD}/AGENTS.md"
+    change = sent(service, f"{GLOVES}\n{PORT}\n", path)["receipt"]["change"]
+    processed(service, change, page(HOSTS), claim(HOSTS, GLOVES), claim(HOSTS, PORT, 2))
+    space = service.instance.space("me")
+    file = space.root / HOSTS
+    file.write_text(file.read_text().replace("## Rules", "Written by hand.\n\n## Rules"))
+    space.repo.run("commit", "--quiet", "-am", "a direct edit")
+    assert listing(service, [PRESS]) == 2
+    left = file.read_text()
+    assert "Written by hand." in left and "Rules" not in left and "[^k" not in left
+
+
+def test_an_exclude_counts_and_a_deleted_file_doesnt(service):
+    made = told(service, f"{ORCHARD}/tools/AGENTS.md")
+    space = service.instance.space("me")
+    record = {**origin(f"{ORCHARD}/tools/AGENTS.md"), "deleted": True}
+    service.batch(space, [intake.Item("No longer in its folder.\n", "text/plain", None, record)], "test", None)
+    assert claims(service, HOSTS) == [made]
+    assert listing(service, [ORCHARD, PRESS], exclude=["tools/**"]) == 1
+    assert claims(service, HOSTS) == []
+
+
+def test_a_space_can_keep_the_claims(service):
+    made = told(service)
+    path = service.instance.space("me").root / ".knowr" / "config.yaml"
+    path.write_text(path.read_text().replace("uncollected: remove", "uncollected: keep"))
+    assert listing(service, [PRESS]) == 0
+    assert claims(service, HOSTS) == [made]
+    assert service.origins(service.instance.space("me"), "projects")[f"{ORCHARD}/AGENTS.md"]["deleted"]
+
+
+def test_a_version_still_waiting_goes_too(service):
+    change = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["receipt"]["change"]
+    listing(service, [PRESS])
+    assert change not in [item["change"] for item in review.summary(service.instance.space("me").repo)]
+
+
+def test_a_file_that_comes_back_unchanged_is_processed_again(service):
+    told(service)
+    assert sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["status"] == "duplicate"
+    listing(service, [PRESS])
+    listing(service, [ORCHARD, PRESS])
+    again = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")
+    assert again["status"] == "stored" and "purple gloves" in asked(service, "purple gloves")
+
+
+def test_a_list_changed_by_hand_counts_and_one_that_cant_be_used_changes_nothing(service):
+    made = told(service)
+    path = service.instance.root / "vacuum.yaml"
+    text = path.read_text()
+    path.write_text("version: 0\nfolders:\n  - {name: projects, preset: projects}\n")
+    assert service.check_collected() == 0 and claims(service, HOSTS) == [made]
+    path.write_text(text.replace(ORCHARD, "~/Code/pear"))
+    assert service.check_collected() == 1 and claims(service, HOSTS) == []
+
+
+def test_what_no_list_named_is_left_alone(service):
+    change = sent(service, GLOVES + "\n", "~/Code/elsewhere/AGENTS.md")["receipt"]["change"]
+    [made] = processed(service, change, page(HOSTS), claim(HOSTS, GLOVES))["added"]
+    assert listing(service, []) == 0 and claims(service, HOSTS) == [made]
+
+
+# Rules from a project's own files
+
+
+def test_a_projects_rules_wait_for_a_person_however_long_that_is(service):
+    space = service.instance.space("me")
+    change = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["receipt"]["change"]
+    result = processed(service, change, page(POLICY), claim(POLICY, GLOVES))
+    assert result["status"] == "waiting"
+    assert result["approvals"].startswith(f"waiting (changes a policy page from a project's own files: {POLICY}")
+    [item] = review.summary(space.repo)
+    assert process.held(space, item)
+    assert process.expire(space, datetime.now().astimezone() + timedelta(days=400)) == []
+    review.approve(space, change, "alice")
+    assert len(claims(service, POLICY)) == 1
+
+
+def test_a_space_can_apply_a_projects_rules_on_its_own(service):
+    rules(service, False)
+    change = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["receipt"]["change"]
+    result = processed(service, change, page(POLICY), claim(POLICY, GLOVES))
+    assert result["status"] == "applied" and "from a project's own files" in result["approvals"]
+
+
+def test_turning_the_setting_off_lets_a_waiting_change_go(service):
+    change = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["receipt"]["change"]
+    processed(service, change, page(POLICY), claim(POLICY, GLOVES))
+    assert [item["status"] for item in process.recheck(service.instance.space("me"))] == ["waiting"]
+    rules(service, False)
+    assert [item["status"] for item in process.recheck(service.instance.space("me"))] == ["applied"]
+
+
+def test_other_pages_and_your_own_files_dont_wait(service):
+    told(service)
+    space = service.instance.space("me")
+    own = intake.Item(PORT + "\n", "text/markdown", None, origin("~/.claude/CLAUDE.md", "claude-code", "user-instructions"))
+    [result] = service.batch(space, [own], "test", None)["results"]
+    assert processed(service, result["receipt"]["change"], page(POLICY), claim(POLICY, PORT))["status"] == "applied"

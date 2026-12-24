@@ -5,7 +5,7 @@
   "description": "A preset in the image (presets/<name>.yaml): where a tool keeps what it chose to remember, what knowr-vacuum may mount, and what the vacuum may read.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "tool", "path", "mount", "read"],
+  "required": ["version", "tool", "mount", "read"],
   "properties": {
     "version": {"type": "integer", "const": 0},
     "tool": {"$ref": "#/$defs/name"},
@@ -14,24 +14,14 @@
     "mount": {"$ref": "#/$defs/mounts"},
     "read": {"$ref": "#/$defs/reads"},
     "never": {"$ref": "#/$defs/nevers"},
-    "workspace": {
-      "type": "object",
-      "title": "what to mount and read in each folder a folder lists in workspaces, relative to that folder",
-      "additionalProperties": false,
-      "required": ["mount", "read"],
-      "properties": {
-        "mount": {"$ref": "#/$defs/mounts"},
-        "read": {"$ref": "#/$defs/reads"},
-        "never": {"$ref": "#/$defs/nevers"}
-      }
-    }
+    "projects": {"const": true, "title": "in place of path: everything is relative to each project a folder lists"}
   },
   "$defs": {
     "name": {"type": "string", "title": "lowercase letters, digits, dashes, and underscores", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"},
     "mount_path": {
       "type": "string",
-      "title": "a relative path whose parts are names or *, which matches one name",
-      "pattern": "^(\\*|\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*)(/(\\*|\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*))*$"
+      "title": "a relative path whose parts are names or *, which matches one name; it can start with **, which matches any number of folders",
+      "pattern": "^(\\*\\*/)?(\\*|\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*)(/(\\*|\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*))*$"
     },
     "glob": {"type": "string", "title": "a relative glob such as rules/**/*.md; {project} matches one folder name", "pattern": "^[^/\\t\\n\\r][^\\t\\n\\r]*$", "not": {"pattern": "(^|/)\\.\\.(/|$)"}},
     "mounts": {
@@ -59,6 +49,7 @@
         "properties": {
           "glob": {"$ref": "#/$defs/glob"},
           "label": {"$ref": "#/$defs/name"},
+          "about": {"type": "string", "title": "what the files are, in a few words", "minLength": 1, "maxLength": 120},
           "option": {"$ref": "#/$defs/name"},
           "parse": {"enum": ["claude-memory"]}
         }

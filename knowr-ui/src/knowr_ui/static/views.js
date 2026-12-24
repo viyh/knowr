@@ -65,6 +65,7 @@ const origins = (items) => {
 
 /** When a waiting change is applied if nobody decides. */
 export function applies(item) {
+  if (item.held) return "Waits until you decide";
   const moment = new Date(item.updated).getTime() + state.overview.apply_after * 1000;
   return moment > Date.now() ? `Applies automatically ${near(moment)}` : "Applies automatically soon";
 }
@@ -119,7 +120,7 @@ async function change(id, after) {
     h("header", null,
       h("p", { class: "facts" }, h("span", { class: `status ${shown.status}` }, STATUS[shown.status] ?? shown.status), h("code", null, shown.change),
         shown.applied_at && h("span", { title: full(shown.applied_at) }, `${day(shown.applied_at)} at ${time(shown.applied_at)}`),
-        shown.status === "waiting" && listed && h("span", { class: "with-info" }, applies(listed), info("automatic"))),
+        shown.status === "waiting" && listed && h("span", { class: "with-info" }, applies(listed), info(listed.held ? "held" : "automatic"))),
       h("h1", null, shown.summary ?? (listed ? title(listed) : "Not processed yet"))),
     shown.status === "waiting" && shown.reasons.length > 0 && h("div", { class: "callout" }, h("strong", null, "Why it's waiting"), h("ul", null, shown.reasons.map((reason) => h("li", null, plain(reason))))),
     models && unfinished(models),

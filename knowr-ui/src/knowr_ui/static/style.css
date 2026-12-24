@@ -677,6 +677,11 @@ input[role="switch"]:checked::after { transform: translateX(17px); background: v
 .editor h3 { font-size: 15px; color: var(--ink); }
 .ending { display: grid; gap: 10px; }
 .warned { display: grid; gap: 3px; padding: 10px 13px; border-radius: 9px; background: var(--change-wash); color: var(--change); }
+.reads { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.reads td { padding: 5px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.reads tr:first-child td { border-top: 0; }
+.reads td:first-child { width: 45%; padding-right: 16px; overflow-wrap: anywhere; }
+.reads td:last-child { color: var(--soft); }
 .entry { display: flex; align-items: center; gap: 8px 20px; padding: 11px 0; border-top: 1px solid var(--line); }
 .entry:first-child { border-top: 0; padding-top: 2px; }
 .entry > div:first-child { flex: 1; min-width: 0; }

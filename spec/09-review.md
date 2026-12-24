@@ -2,7 +2,7 @@
 
 ## Approval rules
 
-After each processing run, knowr decides, records the decision in the page commit (`Knowr-Approvals`), and applies at once what the approval rules allow, adding `Knowr-Decision: auto`. By default nothing waits for a person, in any space: knowr keeps its best current version of the truth on its own, and each case resolves itself ([Resolving on its own](#resolving-on-its-own)). A person reads what applied with `knowr recent` and undoes a mistake with `knowr undo`. A space can still make changes wait by turning `wait` settings or `review` rules on; anything waiting resolves itself after `apply_after`.
+After each processing run, knowr decides, records the decision in the page commit (`Knowr-Approvals`), and applies at once what the approval rules allow, adding `Knowr-Decision: auto`. By default only one thing waits for a person, in any space: a change to a `policy` page from a project's own files (`project_rules`). Otherwise knowr keeps its best current version of the truth on its own, and each case resolves itself ([Resolving on its own](#resolving-on-its-own)). A person reads what applied with `knowr recent` and undoes a mistake with `knowr undo`. A space can still make changes wait by turning `wait` settings or `review` rules on; anything waiting resolves itself after `apply_after`, but for `project_rules`.
 
 The trailer is `applied (<reasons>)` when the approval rules apply a change and `waiting (<reasons>)` when they make one wait. If the apply itself fails, such as on a conflict with main, the change waits as `waiting (applying it automatically failed: <why>)`. Reasons name the page, its kind, and the rule's action, or the `wait` setting, such as `replaces kp2r8tc (reviewed) with agent text`. An applied change's reasons start with the notes the approval rules made, such as `redacts a secret`, and end with the rule that let it apply.
 
@@ -25,6 +25,7 @@ wait:
   left_out: false
   truncated: false
   share: false
+  project_rules: true
 
 apply_after: 1d
 
@@ -57,7 +58,7 @@ rules:
 - **`auto`:** apply if validation passes.
 - **`auto-if-additive`:** apply only if every operation is `create_page`, `add_claim`, or `add_source`.
 - **`review`:** wait for a person, until `apply_after`.
-- **`wait`, whatever the rules say:** each is off (`false`, the default: the case resolves on its own, with a note) or on (`true`: the change waits for a person, until `apply_after`):
+- **`wait`, whatever the rules say:** each is off (`false`, the default for all but `project_rules`: the case resolves on its own, with a note) or on (`true`: the change waits for a person, until `apply_after`):
   - `conflict`: any `flag_conflict`. Off, it becomes a dispute.
   - `stronger_claim`: any `replace_claim` of a claim stronger than the source's trust (any agent's source against a reviewed claim). One that cites a newer version of a file the claim came from doesn't count, since the file's author updated it. Off by default.
   - `removal`: any `remove_claim` from a source weaker than `reviewed`. Off by default.
@@ -67,7 +68,8 @@ rules:
   - `left_out`: operations left out, or skip notes cleared, on the last try because they failed their checks, or lines still neither cited nor skipped ([07-tell-process.md](07-tell-process.md)). Off by default.
   - `truncated`: a worksheet whose budget left out claims on pages its sources name or citing earlier versions of their files ([07-tell-process.md](07-tell-process.md#choosing-context-deterministic)). Off by default.
   - `share`: any source that came on channel `share`. Off by default.
-- **`apply_after`:** how long a waiting change waits, as `30m`, `6h`, or `1d` (the default). Upkeep then applies it whatever it waited for, its reasons kept as notes, under `waited past apply_after`; one whose apply fails goes back to be processed again.
+  - `project_rules`: any change to a `policy` page with a source from a project's own files (origin tool `projects`, [11-vacuum.md](11-vacuum.md#projects)), since every agent gets policy pages in every project. On by default. It waits until a person decides: `apply_after` doesn't apply it.
+- **`apply_after`:** how long a waiting change waits, as `30m`, `6h`, or `1d` (the default). Upkeep then applies it whatever it waited for, but for `project_rules`, its reasons kept as notes, under `waited past apply_after`; one whose apply fails goes back to be processed again.
 - **`personal_data`:** what happens at intake to text that looks like personal data ([03-security.md](03-security.md#personal-data)). `mode` is `redact`, `approve`, or `allow` (the default; a space made with `--team` gets `redact`), `kinds` sets a mode for `email`, `phone`, `ip`, `home_path`, or `local_name`, and `allow` lists regular expressions whose full matches don't count, such as a team's own email domain (`'.*@crew\.example'`).
 
 - **Unstable:** the team surface may change or go without notice: `disputes.lead` and `disputes.lower_priority`, `late_facts`, `personal_data.kinds` and `personal_data.allow`, the `wait.share` setting, and the team features in [03-security.md](03-security.md#members) (members and priorities, sharing, team spaces, `undo --member`, `token revoke --member`, `connect --url`, `process --every-space`). The behavior they tune stays; their defaults are what every space gets. The `wait` settings, `apply_after`, `disputes.settle_after`, and `personal_data.mode` are stable.

@@ -42,6 +42,7 @@
             "kind": {"type": ["string", "null"]},
             "modified_at": {"anyOf": [{"$ref": "#/$defs/timestamp"}, {"type": "null"}]},
             "deleted": {"type": "boolean"},
+            "uncollected": {"type": "boolean", "description": "With deleted: the vacuum's list no longer has the file."},
             "previous": {"type": ["string", "null"], "pattern": "^raw/"}
           }
         }

@@ -54,6 +54,8 @@ See what it would send for Claude Code, then start it and leave it watching:
 ./scripts/knowr-vacuum claude-code --watch
 ```
 
+For Codex or agy, use `codex` or `agy` in place of `claude-code`. For [project files](#project-files), list the projects first.
+
 To collect from several places, add them under Vacuum on the web UI's Configuration page, then start it without a name:
 
 ```bash
@@ -61,6 +63,59 @@ To collect from several places, add them under Vacuum on the web UI's Configurat
 ```
 
 A change to that list restarts the vacuum. Docker lets it read a new folder only when it starts, so after adding one, run the command again; the page says when that's needed.
+
+## What it reads
+
+Each folder in the vacuum's list has a type, which decides what's read. Any file not in this table is never read.
+
+| Type | Files | What they are |
+|---|---|---|
+| **Claude Code** | `~/.claude/CLAUDE.md` | Your instructions for every project |
+| | `~/.claude/rules/**/*.md` | Your rules |
+| | `~/.claude/projects/*/memory/**/*.md` | What Claude remembers about each project, except its index, MEMORY.md |
+| **Codex** | `~/.codex/AGENTS.md` | Your instructions for every project |
+| | `~/.codex/memories_v2/MEMORY.md` | What Codex remembers |
+| | `~/.codex/memories_v2/extensions/ad_hoc/**/*.md` | Notes you add, except Codex's own instructions.md |
+| | `~/.codex/memories_v2/rollout_summaries/*.md` | Summaries of sessions, if you turn them on |
+| | `~/.codex/memories/MEMORY.md` | The same, in Codex's older folder |
+| | `~/.codex/memories/extensions/ad_hoc/**/*.md` | The same, in Codex's older folder |
+| | `~/.codex/memories/rollout_summaries/*.md` | The same, in Codex's older folder, if you turn them on |
+| **agy** | `~/.gemini/AGENTS.md` | Your instructions for every project |
+| | `~/.gemini/GEMINI.md` | Your instructions for every project |
+| | `~/.gemini/config/AGENTS.md` | The same, in agy's config folder |
+| | `~/.gemini/config/GEMINI.md` | The same, in agy's config folder |
+| | `~/.gemini/config/rules/**/*.md` | Your rules |
+| **Project files** | `**/AGENTS.md` | The project's instructions for any agent, and those of its subfolders |
+| | `CLAUDE.md` | Its instructions for Claude Code |
+| | `GEMINI.md` | Its instructions for Gemini CLI and agy |
+| | `.agents/rules/**/*.md` | Its rules |
+| **Other files** | Any folder you choose | Only the files that match the patterns you give |
+
+- **Claude Code, Codex, and agy** each read only their own folder, never your projects.
+- **Project files** are read only in the projects you list, whichever agents you use there. `AGENTS.md` is the [open format](https://agents.md/) for telling any agent how to work on a project. As the format describes, one in a subfolder counts too, but not in a hidden folder, `node_modules`, or `vendor`.
+- **Codex** uses `$CODEX_HOME` in place of `~/.codex` when that's set. It keeps memories only with `memories = true` under `[features]` in its config, and writes them hours after a session. Its session summaries are close to transcripts, so they're off unless you turn on Session summaries on the Configuration page, or list `enable: [rollout_summaries]` in `vacuum.yaml`.
+
+### Project files
+
+Add **Project files** on the Configuration page and list each project's folder, or do the same in `vacuum.yaml`:
+
+```yaml
+version: 0
+folders:
+  - name: projects
+    preset: projects
+    projects: [~/src/orchard, ~/src/press]
+```
+
+**List only projects whose files you trust.** A repository cloned from someone else has that person's rules in it. So a change that would put anything from a project's files on a policy page, whose rules every agent gets in every project, waits until you decide, however long that is. To let those apply on their own, turn off **Rules from a project's own files** under Approvals on the Configuration page.
+
+### When you stop collecting something
+
+When you take a folder or a project off the list, or exclude some of its files, searches stop showing those files, and the claims that came only from them are removed. A claim with a source from anywhere else stays. It's one change in Recent, so you can undo it. To keep the claims, set **When you stop collecting a folder** under Approvals. If you add the folder again, its files are sent and processed again.
+
+A file that's deleted while its folder is still on the list is different: searches stop showing it, but its claims stay.
+
+## How it works
 
 - **Narrow mounts.** `knowr-vacuum` mounts only the files and folders on the allowlist, each read-only. Everything else in `~/.claude` doesn't exist inside the container. The container also has no network.
 - **Nothing changes in your folders.** Sources are copies; removing knowr leaves your memories as they were.
@@ -71,17 +126,3 @@ A change to that list restarts the vacuum. Docker lets it read a new folder only
 - **Processed on its own.** Vacuumed sources are searchable at once, and claims made from them apply as your approval rules decide; set `vacuum_action: review` to make them all wait for a person. Only the newest waiting version of a file is processed.
 
 What a tool's preset mounts and reads is data in the image, one YAML file per tool; `knowr schema preset` prints the format. The Configuration page keeps its list in `vacuum.yaml` in knowr's data folder, which you can also write yourself. `--folders FILE` uses a file from somewhere else. Only one vacuum watches at a time, so to watch several tools, list them all. To push to knowr on another machine, add `--remote https://... --token-file FILE` with a `write` token, and name a preset or a file. Details are in [spec/11-vacuum.md](../spec/11-vacuum.md).
-
-For Codex, run `./scripts/knowr-vacuum codex`. It reads `~/.codex`, or `$CODEX_HOME` when that's set: `AGENTS.md`, the `MEMORY.md` Codex merges its memories into, and notes you add in its `extensions/ad_hoc/` folder. Codex keeps memories only with `memories = true` under `[features]` in its config, and writes them hours after a session. Its per-session summaries are close to transcripts, so they're off unless you turn on Session summaries for it on the Configuration page, or list `enable: [rollout_summaries]` in `vacuum.yaml`.
-
-For agy, run `./scripts/knowr-vacuum agy`. It reads `AGENTS.md`, `GEMINI.md`, and rules in `~/.gemini` and its `config/` folder, never agy's conversations or credentials. agy keeps what you ask it to remember in each project's `AGENTS.md`, so to read those too, list the projects on the Configuration page, or in `vacuum.yaml`:
-
-```yaml
-version: 0
-folders:
-  - name: agy
-    preset: agy
-    workspaces: [~/src/orchard]
-```
-
-From each listed folder it mounts only `AGENTS.md`, `GEMINI.md`, and `.agents/rules/`. A folder you don't list is never read.

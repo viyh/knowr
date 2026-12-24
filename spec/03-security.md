@@ -90,5 +90,5 @@ A deterministic check finds likely personal data: email addresses, phone numbers
 
 - An agent holding tokens for two spaces can copy between them, and knowr can't prevent it. The boundary is which tokens each client gets, so keep work and personal context on separate instances.
 - Review in the CLI or the web UI is friction, not a boundary: anything with local access is an administrator, and can print a sign-in link too. There's no review by separate identities.
-- Nothing waits for a person by default, so a source from a `write` token can add, replace, or remove claims in its spaces without review, including the claims on `policy` pages, which start every session. Each source records its token, and `knowr recent` and `knowr undo` are the controls ([09-review.md](09-review.md)).
+- Nothing waits for a person by default, except changes to `policy` pages from a project's own files, so a source from a `write` token can add, replace, or remove claims in its spaces without review, including the claims on `policy` pages, which start every session. Each source records its token, and `knowr recent` and `knowr undo` are the controls ([09-review.md](09-review.md)).
 - Logs record token names, request types, and decisions, never token values or source text.

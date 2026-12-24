@@ -309,7 +309,8 @@ def _decide(
     lint = {f"s{number}" for number, envelope in enumerate(envelopes, 1) if envelope.get("channel") == "lint"}
     skipped = [{**entry, "own": entry["source"] in own} for entry in submission["skipped"] if not _knowr_wrote(entry, entry["source"] in lint)]
     files = {f"s{number}": (envelope.get("origin") or {}).get("path") for number, envelope in enumerate(envelopes, 1)}
-    return approvals.decide(approvals_doc, submission["operations"], kinds, claims, trust, from_vacuum, config["tell"]["vacuum_action"], skipped, files)
+    tools = {(envelope.get("origin") or {}).get("tool") for envelope in envelopes}
+    return approvals.decide(approvals_doc, submission["operations"], kinds, claims, trust, from_vacuum, config["tell"]["vacuum_action"], skipped, files, tools)
 
 
 def _message(
@@ -465,9 +466,15 @@ def recheck(space: Space, dry_run: bool = False) -> list[dict]:
     return results
 
 
+def held(space: Space, item: Mapping) -> bool:
+    """Whether a waiting change, as review.summary lists it, waits for a person however long that is."""
+    return approvals.held(space.approvals, item["approvals"].partition("(")[2].split("; "))
+
+
 def expire(space: Space, now: datetime | None = None) -> list[dict]:
     """Applies each waiting change that has waited longer than apply_after, whatever it waited for, with its reasons kept as
-    notes. One whose apply failed, or fails now, goes back to be processed again."""
+    notes, but one that waits for a person however long that is. One whose apply failed, or fails now, goes back to be
+    processed again."""
     setting = space.approvals.get("apply_after", "1d")
     wait = approvals.wait_seconds(setting)
     now = now or datetime.now().astimezone()
@@ -475,7 +482,7 @@ def expire(space: Space, now: datetime | None = None) -> list[dict]:
     results = []
     with repo.write_lock():
         for item in review.summary(repo):
-            if item["status"] != "waiting" or (now - datetime.fromisoformat(item["updated"])).total_seconds() < wait:
+            if item["status"] != "waiting" or held(space, item) or (now - datetime.fromisoformat(item["updated"])).total_seconds() < wait:
                 continue
             shown = review.detail(repo, item["change"])
             result = {"change": item["change"], "summary": shown["summary"], "was": item["approvals"]}
@@ -519,6 +526,7 @@ def _redecide(approvals_doc: Mapping, config: Mapping, shown: dict) -> Decision:
                 skipped.append(entry)
     found += approvals.skips(skipped)
     pages = {change["page"]: change["kind"] for change in shown["pages"] if change["kind"]}
+    found += approvals.project_rules({(entry["origin"] or {}).get("tool") for entry in shown["sources"]}, pages)
     from_vacuum = any(entry["channel"] == "vacuum" for entry in shown["sources"])
     return approvals.conclude(approvals_doc, found, operations, pages, from_vacuum, config["tell"]["vacuum_action"])
 

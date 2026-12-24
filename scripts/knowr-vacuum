@@ -13,7 +13,8 @@ Usage: knowr-vacuum [options]
 Without PRESET or --folders, it reads the folders listed in vacuum.yaml in
 knowr's data folder, which the web UI's Configuration page edits.
 
-  PRESET              a tool's files: claude-code, codex, or agy
+  PRESET              a tool's files: claude-code, codex, or agy (project files
+                      need a list, so they work only from a vacuum file)
   --path DIR          the tool's folder (default: the preset's, such as ~/.claude)
   --folders FILE      a vacuum file kept somewhere else, such as with --remote
   --space NAME        the space to push to (default: the vacuum file's, or me)
@@ -136,8 +137,15 @@ linked() {
     return 1
 }
 
+# Prints . and each folder under $1 that ** matches, one per line, sorted.
+folders_under() {
+    (cd "$1" && find . -type d \( -name '.?*' -o -name node_modules -o -name vendor \) -prune -o -type d -print 2>/dev/null) | LC_ALL=C sort
+}
+
 # Prints the paths, relative to folder $1, that pattern $2 names, one per
-# line. Each part of the pattern is a name, or * for any name on the host.
+# line. Each part of the pattern is a name, * for any name on the host, or, at
+# the start, ** for any number of folders but hidden ones, node_modules, and
+# vendor.
 expand() {
     expand_base=$1
     saved_ifs=$IFS
@@ -151,7 +159,9 @@ expand() {
         expand_next=
         while IFS= read -r expand_prefix; do
             [ -n "$expand_prefix" ] || continue
-            if [ "$expand_part" = '*' ]; then
+            if [ "$expand_part" = '**' ]; then
+                expand_next=$(folders_under "$expand_base")$nl
+            elif [ "$expand_part" = '*' ]; then
                 for expand_entry in "$expand_base/$expand_prefix"/*; do
                     [ -e "$expand_entry" ] || [ -L "$expand_entry" ] || continue
                     expand_next="$expand_next$expand_prefix/${expand_entry##*/}$nl"
@@ -207,13 +217,14 @@ query_mounts() {
 # Stops if the preset folder just mounted found nothing to read.
 finish_folder() {
     [ -z "$folder_preset" ] || [ "$folder_preset" = - ] || [ "$found" -gt 0 ] ||
-        die "found nothing to read in $folder_real"
+        die "found nothing to read in ${folder_real:-the projects $folder_name lists}"
 }
 
 # Mounts what the image listed in $1: each folder line, then the mount lines
 # of a preset folder. With a preset, its folder is --path, else the folder in
 # the preset's variable if that's set, else the preset's own.
 mount_listed() {
+    folder_name=
     folder_preset=
     folder_real=
     folder_excluded=
@@ -222,6 +233,13 @@ mount_listed() {
         case $line_type in
             folder)
                 finish_folder
+                folder_name=$name
+                folder_preset=$field1
+                folder_excluded=$field4
+                folder_real=
+                found=0
+                # A folder that lists projects has no path of its own.
+                [ "$field2" != - ] || continue
                 path=$field2
                 if [ -n "$preset" ]; then
                     default_display=$field2
@@ -241,9 +259,6 @@ mount_listed() {
                     folder_real=$(real_folder "$path") || die "folder $name: $path isn't a folder"
                 fi
                 mountable "$folder_real" || exit 1
-                folder_preset=$field1
-                folder_excluded=$field4
-                found=0
                 if [ "$folder_preset" = - ]; then
                     mount_args="${mount_args}type=bind,src=$folder_real,dst=/folders/$name,readonly$nl"
                 fi ;;
@@ -253,18 +268,18 @@ mount_listed() {
                     mount_entry "$folder_real" "$destination" "$field3" "$field4" "$folder_excluded"
                     continue
                 fi
-                case ${field2#workspaces/} in
-                    "$field2" | '' | *[!0-9]*) die "the image listed a mount knowr-vacuum doesn't know" ;;
+                case $field2 in
+                    '' | *[!0-9]*) die "the image listed a mount knowr-vacuum doesn't know" ;;
                 esac
-                workspace=$field1
-                case $workspace in
-                    "~/"*) workspace=$HOME/${workspace#"~/"} ;;
+                project=$field1
+                case $project in
+                    "~/"*) project=$HOME/${project#"~/"} ;;
                     /*) ;;
                     *) die "the image listed a mount knowr-vacuum doesn't know" ;;
                 esac
-                workspace_real=$(real_folder "$workspace") || die "folder $name: workspace $field1 isn't a folder"
-                mountable "$workspace_real" || exit 1
-                mount_entry "$workspace_real" "$destination/$field2" "$field3" "$field4" "" ;;
+                project_real=$(real_folder "$project") || die "folder $name: project $field1 isn't a folder"
+                mountable "$project_real" || exit 1
+                mount_entry "$project_real" "$destination/$field2" "$field3" "$field4" "$folder_excluded" ;;
             mounted) marks=$name ;;
             '') ;;
             *) die "the image listed something knowr-vacuum doesn't know: $line_type" ;;

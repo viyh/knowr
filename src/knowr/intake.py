@@ -11,7 +11,7 @@ import logging
 import math
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePosixPath
@@ -116,9 +116,11 @@ def tell_batch(
     client: str | None = None,
     token: str | None = None,
     now: datetime | None = None,
+    gone: Collection[str] = (),
 ) -> dict:
     """Stores several sources as changes of at most `budget` tokens each, checking each source on its own. Records
-    of deleted files go in changes of their own.
+    of deleted files go in changes of their own. gone names stored sources whose files are gone; one with the same
+    text as a new source doesn't make it a duplicate.
 
     Checks run in order: size, duplicates, then secrets, so a source stored before isn't scanned again.
     A rejected source is reported and the others are stored. Returns one result per item, in order.
@@ -134,7 +136,7 @@ def tell_batch(
     first: dict[str, int] = {}
     fresh: list[tuple[int, bytes, str, dict]] = []
     repo = space.repo
-    stored = changes.stored_sources(repo)
+    stored = [item for item in changes.stored_sources(repo) if item.path not in gone]
     for position, item in enumerate(items):
         try:
             text, note, marks = _personal(space, item.text, item.note, False, can_ask=False)
@@ -160,6 +162,7 @@ def tell_batch(
     with repo.write_lock():
         stored = changes.stored_sources(repo)
         taken = {item.path for item in stored}
+        stored = [item for item in stored if item.path not in gone]
         writing = []
         for position, data, checksum, envelope in fresh:
             earlier = _find(repo, stored, checksum)

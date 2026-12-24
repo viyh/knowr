@@ -34,7 +34,8 @@ STALE_EXIT = 75
 RACY = 2.0
 DURATION = re.compile(r"(\d+(?:\.\d+)?)([smh]?)")
 USER_FILES = "user files"
-WORKSPACES = "workspaces"
+SKIPPED_FOLDERS = ("node_modules", "vendor")
+"""Folders of other people's code, which ** in a mount never enters."""
 CLIENT = f"knowr vacuum {__version__}"
 
 
@@ -47,7 +48,8 @@ class VacuumError(Exception):
 
 @dataclass(frozen=True)
 class Mount:
-    """A file or folder knowr-vacuum may mount, relative to the folder; * stands for one name."""
+    """A file or folder knowr-vacuum may mount, relative to the folder; * stands for one name, and ** at the start for
+    any number of folders."""
 
     kind: str
     pattern: str
@@ -64,26 +66,28 @@ class Rule:
     parse: str | None = None
     project: int | None = None
     """Which part of the path, counted from 0, names the project."""
+    about: str | None = None
 
 
 @dataclass(frozen=True)
 class Preset:
     name: str
     tool: str
-    path: str
+    path: str | None
+    """The tool's folder on the host; None for a preset that reads each project a folder lists."""
     env: str | None
     mounts: tuple[Mount, ...]
     rules: tuple[Rule, ...]
     never: tuple[str, ...]
-    workspace_mounts: tuple[Mount, ...] = ()
-    """What to mount in each workspace a folder lists, relative to the workspace."""
-    workspace_rules: tuple[Rule, ...] = ()
-    workspace_never: tuple[str, ...] = ()
+
+    @property
+    def projects(self) -> bool:
+        """Whether everything is relative to each project a folder lists, instead of one folder."""
+        return self.path is None
 
     @property
     def options(self) -> frozenset[str]:
-        entries = (*self.mounts, *self.rules, *self.workspace_mounts, *self.workspace_rules)
-        return frozenset(entry.option for entry in entries if entry.option)
+        return frozenset(entry.option for entry in (*self.mounts, *self.rules) if entry.option)
 
 
 def preset_names() -> tuple[str, ...]:
@@ -97,24 +101,21 @@ def load_preset(name: str) -> Preset:
         raise VacuumError(f"there's no preset named {name!r}; the presets are {', '.join(files.preset_names())}")
     label = f"presets/{name}.yaml"
     data = files.parse_yaml(files.preset_text(name), "preset", label)
-    workspace = data.get("workspace") or {"mount": [], "read": []}
+    if ("path" in data) == ("projects" in data):
+        raise VacuumError(f"{label}: a preset has either path or projects")
     preset = Preset(
         name,
         data["tool"],
-        data["path"].rstrip("/"),
+        data["path"].rstrip("/") if "path" in data else None,
         data.get("env"),
         _mounts(data["mount"]),
         tuple(_rule(entry, label) for entry in data["read"]),
         tuple(data.get("never", ())),
-        _mounts(workspace["mount"]),
-        tuple(_rule(entry, label) for entry in workspace["read"]),
-        tuple(workspace.get("never", ())),
     )
-    if preset.workspace_mounts:
-        if any(mount.pattern.split("/")[0] in (WORKSPACES, "*") for mount in preset.mounts):
-            raise VacuumError(f"{label}: a preset with a workspace section can't mount {WORKSPACES}/ or * at the top")
-        if any(rule.project is not None for rule in preset.workspace_rules):
-            raise VacuumError(f"{label}: a workspace's project is its folder, so its globs can't use {{project}}")
+    if preset.projects and any(rule.project is not None for rule in preset.rules):
+        raise VacuumError(f"{label}: each project is a folder, so its globs can't use {{project}}")
+    if not preset.projects and any(mount.pattern.startswith("**/") for mount in preset.mounts):
+        raise VacuumError(f"{label}: only a preset for projects can mount files at any depth")
     return preset
 
 
@@ -128,7 +129,7 @@ def _rule(entry: dict, label: str) -> Rule:
     if len(marked) > 1 or (marked and (parts[marked[0]] != "{project}" or "**" in parts[: marked[0]])):
         raise VacuumError(f"{label}: {entry['glob']}: {{project}} must be a whole part of the path, once, with no ** before it")
     glob = "/".join("*" if part == "{project}" else part for part in parts)
-    return Rule(glob, entry["label"], entry.get("option"), entry.get("parse"), marked[0] if marked else None)
+    return Rule(glob, entry["label"], entry.get("option"), entry.get("parse"), marked[0] if marked else None, entry.get("about"))
 
 
 @dataclass(frozen=True)
@@ -137,20 +138,44 @@ class Folder:
 
     name: str
     root: Path
-    display: str
+    display: str | None
+    """Its path on the host; None for a folder that lists projects."""
     preset: str | None = None
     include: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
     kind: str | None = None
     enable: tuple[str, ...] = ()
     """The preset's options this folder turns on."""
-    workspaces: tuple[str, ...] = ()
-    """Host folders whose files the preset's workspace section reads; the nth is mounted at workspaces/n."""
+    projects: tuple[str, ...] = ()
+    """Host folders of the projects it reads, for a preset that reads projects; the nth is mounted at n."""
+
+    @property
+    def places(self) -> tuple[tuple[str, str], ...]:
+        """Each place its files are: under root, and on the host."""
+        if self.display is None:
+            return tuple((str(index), project) for index, project in enumerate(self.projects))
+        return (("", self.display),)
 
     @property
     def prefixes(self) -> tuple[str, ...]:
-        """How the origin paths of this folder's files start: its own path, then each workspace's."""
-        return tuple(f"{display}/" for display in (self.display, *self.workspaces))
+        """How the origin paths of this folder's files start."""
+        return tuple(f"{display}/" for _, display in self.places)
+
+    def collects(self, tool: str, path: str) -> bool:
+        """Whether it reads files with this origin path, whether or not the file is there."""
+        if tool != self.tool:
+            return False
+        for prefix in self.prefixes:
+            relative = path.removeprefix(prefix)
+            if relative == path or _excluded(self, relative):
+                continue
+            globs, never = self.include, ()
+            if self.preset:
+                preset = load_preset(self.preset)
+                globs, never = tuple(rule.glob for rule in preset.rules if self.enabled(rule)), preset.never
+            if any(PurePosixPath(relative).full_match(glob) for glob in globs) and not any(PurePosixPath(relative).full_match(glob) for glob in never):
+                return True
+        return False
 
     @property
     def tool(self) -> str:
@@ -234,24 +259,19 @@ def _preset_candidates(folder: Folder) -> list[Candidate]:
     """What a preset folder's read rules allow, in its mounts' order, never through a link, less what it excludes.
 
     A link inside a mounted folder is reported as skipped; one at a mount's own path is left to knowr-vacuum,
-    which reports it on the host and doesn't mount it. Each workspace's files follow, from workspaces/<n>, named
-    by the workspace's host path, which is also their project; the folder's excludes don't apply to them."""
+    which reports it on the host and doesn't mount it. For a folder that lists projects, each project's files follow
+    the last one's, named by the project's host path, which is also their project, and the excludes apply to each."""
     preset = load_preset(folder.preset or "")
-    found = _mounted(folder, "", preset.mounts, preset.rules, preset.never, None)
-    for index, workspace in enumerate(folder.workspaces):
-        found += _mounted(folder, f"{WORKSPACES}/{index}", preset.workspace_mounts, preset.workspace_rules, preset.workspace_never, workspace)
-    return found
+    return [candidate for prefix, display in folder.places for candidate in _mounted(folder, preset, prefix, display if preset.projects else None)]
 
 
-def _mounted(
-    folder: Folder, prefix: str, mounts: tuple[Mount, ...], rules: tuple[Rule, ...], never: tuple[str, ...], workspace: str | None
-) -> list[Candidate]:
-    """What rules allow under folder.root/prefix, in the mounts' order."""
+def _mounted(folder: Folder, preset: Preset, prefix: str, project: str | None) -> list[Candidate]:
+    """What the preset's rules allow under folder.root/prefix, in its mounts' order."""
     base = folder.root / prefix if prefix else folder.root
-    allowed = [rule for rule in rules if folder.enabled(rule)]
+    allowed = [rule for rule in preset.rules if folder.enabled(rule)]
     found: list[Candidate] = []
     seen: set[str] = set()
-    for mount in mounts:
+    for mount in preset.mounts:
         if not folder.enabled(mount):
             continue
         for relative in expand(base, mount.pattern):
@@ -262,23 +282,23 @@ def _mounted(
             else:
                 entries = []
             for path, link in entries:
-                if path in seen or (workspace is None and _excluded(folder, path)):
+                if path in seen or _excluded(folder, path):
                     continue
                 seen.add(path)
                 rule = next((rule for rule in allowed if PurePosixPath(path).full_match(rule.glob)), None)
                 if link:
-                    found.append(_candidate(folder, prefix, path, rule, workspace, "symbolic link"))
-                elif rule and not any(PurePosixPath(path).full_match(glob) for glob in never):
-                    found.append(_candidate(folder, prefix, path, rule, workspace))
+                    found.append(_candidate(folder, prefix, path, rule, project, "symbolic link"))
+                elif rule and not any(PurePosixPath(path).full_match(glob) for glob in preset.never):
+                    found.append(_candidate(folder, prefix, path, rule, project))
     return found
 
 
-def _candidate(folder: Folder, prefix: str, path: str, rule: Rule | None, workspace: str | None, skip: str | None = None) -> Candidate:
+def _candidate(folder: Folder, prefix: str, path: str, rule: Rule | None, listed: str | None, skip: str | None = None) -> Candidate:
     relative = f"{prefix}/{path}" if prefix else path
-    shown = f"{workspace}/{path}" if workspace else None
+    shown = f"{listed}/{path}" if listed else None
     if rule is None:
-        return Candidate(folder, relative, f"project {workspace}" if workspace else USER_FILES, "", workspace, skip=skip, shown=shown)
-    project = workspace or (path.split("/")[rule.project] if rule.project is not None else None)
+        return Candidate(folder, relative, f"project {listed}" if listed else USER_FILES, "", listed, skip=skip, shown=shown)
+    project = listed or (path.split("/")[rule.project] if rule.project is not None else None)
     batch = f"project {project}" if project else USER_FILES
     return Candidate(folder, relative, batch, rule.label, project, skip, rule.parse, shown)
 
@@ -298,8 +318,9 @@ def _folder(root: Path, folder: str) -> list[tuple[str, bool]]:
 
 
 def expand(root: Path, pattern: str) -> list[str]:
-    """The paths under root a mount pattern names, sorted: each * matches one name that doesn't start with a dot,
-    and every folder on the way must be a real folder, not a link."""
+    """The paths under root a mount pattern names, sorted: each * matches one name that doesn't start with a dot, a **
+    at the start matches any number of folders but hidden ones and other people's code, and every folder on the way
+    must be a real folder, not a link."""
     found = [""]
     for part in pattern.split("/"):
         following = []
@@ -307,7 +328,9 @@ def expand(root: Path, pattern: str) -> list[str]:
             folder = root / prefix if prefix else root
             if prefix and not _is_dir(folder):
                 continue
-            if part == "*":
+            if part == "**":
+                following += _folders_under(root)
+            elif part == "*":
                 try:
                     names = sorted(entry.name for entry in os.scandir(folder) if not entry.name.startswith("."))
                 except OSError:
@@ -317,6 +340,16 @@ def expand(root: Path, pattern: str) -> list[str]:
                 following.append(f"{prefix}/{part}" if prefix else part)
         found = following
     return found
+
+
+def _folders_under(root: Path) -> list[str]:
+    """root, as an empty path, and every folder under it that ** in a mount pattern matches, sorted."""
+    found = []
+    for directory, names, _ in os.walk(root, followlinks=False):
+        names[:] = [name for name in names if not name.startswith(".") and name not in SKIPPED_FOLDERS and _is_dir(Path(directory) / name)]
+        relative = Path(directory).relative_to(root).as_posix()
+        found.append("" if relative == "." else relative)
+    return sorted(found)
 
 
 def _matching(folder: Folder) -> list[Candidate]:
@@ -428,6 +461,8 @@ def memory(text: str) -> dict | None:
 
 def preset_folder(preset: str, root: Path | None, display: str | None) -> Folder:
     loaded = load_preset(preset)
+    if loaded.path is None:
+        raise VacuumError(f"list the {preset} to read under Vacuum on the web UI's Configuration page, or in a vacuum file")
     return Folder(preset, root or FOLDERS_ROOT / preset, (display or loaded.path).rstrip("/"), preset)
 
 
@@ -468,23 +503,28 @@ def _folders(data: dict, root: Path) -> VacuumFile:
             unknown = sorted(set(enable) - load_preset(preset).options)
             if unknown:
                 raise VacuumError(f"folder {name!r}: preset {preset} has no option named {', '.join(unknown)}")
-        workspaces = tuple(entry.get("workspaces", ()))
-        if workspaces and (preset is None or not load_preset(preset).workspace_mounts):
-            raise VacuumError(f"folder {name!r} lists workspaces, which only a preset that reads them takes, such as agy")
+        projects = tuple(entry.get("projects", ()))
+        reads_projects = preset is not None and load_preset(preset).projects
+        if projects and not reads_projects:
+            raise VacuumError(f"folder {name!r} lists projects, which only the projects preset takes")
+        if reads_projects and not projects:
+            raise VacuumError(f"folder {name!r} needs projects, the project folders to read")
+        if reads_projects and "path" in entry:
+            raise VacuumError(f"folder {name!r} lists projects, so it takes no path")
         host_path = entry.get("path") or (load_preset(preset).path if preset else None)
-        if not host_path:
+        if not host_path and not reads_projects:
             raise VacuumError(f"folder {name!r} needs a path")
         folders.append(
             Folder(
                 name,
                 root / name,
-                host_path.rstrip("/"),
+                host_path.rstrip("/") if host_path else None,
                 preset,
                 tuple(entry.get("include", ())),
                 tuple(entry.get("exclude", ())),
                 entry.get("kind"),
                 enable,
-                workspaces,
+                projects,
             )
         )
     watch = data.get("watch") or {}
@@ -496,25 +536,21 @@ def _folders(data: dict, root: Path) -> VacuumFile:
 def mounts(folders: Iterable[Folder], env: bool = False) -> str:
     """What knowr-vacuum mounts, as lines of tab-separated fields.
 
-    A folder line: `folder`, the name, the preset (or -), the host path, the host variable that replaces the
-    path when it's set (or -; only with env), and the folders not to mount, joined by the unit separator (0x1F).
-    Then, for a preset folder, a line per mount its options allow: `mount`, the folder's name, the host folder
-    the pattern is relative to (. for the folder's path, or a workspace's path), where it goes under the folder's
-    mount point (. for the mount point itself, or workspaces/<n>), file or folder, and the pattern, where *
-    matches one name."""
+    A folder line: `folder`, the name, the preset (or -), the host path (or - for one that lists projects), the host
+    variable that replaces the path when it's set (or -; only with env), and the folders not to mount, joined by the
+    unit separator (0x1F). Then, for a preset folder, a line per mount its options allow: `mount`, the folder's name,
+    the host folder the pattern is relative to (. for the folder's path, or a project's path), where it goes under the
+    folder's mount point (. for the mount point itself, or a project's number), file or folder, and the pattern, where
+    * matches one name and ** at the start any number of folders."""
     lines = []
     for folder in folders:
         preset = load_preset(folder.preset) if folder.preset else None
         variable = preset.env if preset and env and preset.env else "-"
-        lines.append(f"folder\t{folder.name}\t{folder.preset or '-'}\t{folder.display}\t{variable}\t{chr(0x1F).join(unmounted(folder))}\n")
+        lines.append(f"folder\t{folder.name}\t{folder.preset or '-'}\t{folder.display or '-'}\t{variable}\t{chr(0x1F).join(unmounted(folder))}\n")
         if preset:
-            lines += [f"mount\t{folder.name}\t.\t.\t{mount.kind}\t{mount.pattern}\n" for mount in preset.mounts if folder.enabled(mount)]
-            for index, workspace in enumerate(folder.workspaces):
-                lines += [
-                    f"mount\t{folder.name}\t{workspace}\t{WORKSPACES}/{index}\t{mount.kind}\t{mount.pattern}\n"
-                    for mount in preset.workspace_mounts
-                    if folder.enabled(mount)
-                ]
+            for place, display in folder.places:
+                where = f"{display}\t{place}" if preset.projects else ".\t."
+                lines += [f"mount\t{folder.name}\t{where}\t{mount.kind}\t{mount.pattern}\n" for mount in preset.mounts if folder.enabled(mount)]
     return "".join(lines)
 
 
@@ -524,14 +560,14 @@ def mounted(folders: Iterable[Folder]) -> str:
 
 
 def single_files(folder: Folder) -> list[Path]:
-    """The files a preset folder mounts on their own that are there now, its workspaces' included."""
+    """The files a preset folder mounts on their own that are there now."""
     if not folder.preset:
         return []
     preset = load_preset(folder.preset)
-    places = [(folder.root, preset.mounts)] + [(folder.root / WORKSPACES / str(index), preset.workspace_mounts) for index in range(len(folder.workspaces))]
     found = []
-    for base, mounts in places:
-        for mount in mounts:
+    for place, _ in folder.places:
+        base = folder.root / place if place else folder.root
+        for mount in preset.mounts:
             if mount.kind == "file" and folder.enabled(mount):
                 found += [base / relative for relative in expand(base, mount.pattern) if _is_file(base / relative)]
     return found
@@ -589,18 +625,18 @@ def plan(client: Client, space: str, folders: Iterable[Folder]) -> Plan:
 
 
 def shown(known: dict[str, dict[str, dict]], folder: Folder) -> dict[str, dict]:
-    """The origins under a folder or its workspaces whose latest source isn't a deletion record, each with its tool."""
+    """The origins under a folder whose latest source isn't a deletion record, each with its tool."""
     prefixes = folder.prefixes
     return {path: {**row, "tool": folder.tool} for path, row in known[folder.tool].items() if path.startswith(prefixes) and not row.get("deleted")}
 
 
-def deletion(origin: dict, when: datetime) -> dict:
-    """A record that a file knowr shows is gone from its folder; it names the file, so ask stops showing it."""
+def deletion(origin: dict, when: datetime, what: str = "No longer in its folder") -> dict:
+    """A record that a file knowr shows is gone; it names the file, so ask stops showing it."""
     fields = {"tool": origin["tool"], "label": origin.get("label") or "unknown", "path": origin["path"], "deleted": True}
     if origin.get("project"):
         fields["project"] = origin["project"]
     last = f"Last version: {origin['source']}\n" if origin.get("source") else ""
-    text = f"No longer in its folder: {origin['path']}\n{last}Noticed: {when.astimezone().replace(microsecond=0).isoformat()}\n"
+    text = f"{what}: {origin['path']}\n{last}Noticed: {when.astimezone().replace(microsecond=0).isoformat()}\n"
     return {"source": text, "media_type": "text/plain", "origin": fields}
 
 

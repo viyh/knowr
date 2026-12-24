@@ -899,24 +899,21 @@ def test_option_mistakes(folder, error):
         vacuum.parse_folders(f"version: 0\nfolders:\n  - {folder}\n")
 
 
-# agy
+# agy and projects
 
 ORCHARD = "~/Code/orchard"
 PRESS = "/srv/press"
-AGY_FOLDERS = f"version: 0\nfolders:\n  - name: agy\n    preset: agy\n    workspaces: [{ORCHARD}, {PRESS}]\n"
+PROJECTS = f"version: 0\nfolders:\n  - name: projects\n    preset: projects\n    projects: [{ORCHARD}, {PRESS}]\n"
 
 
 @pytest.fixture
 def agy(tmp_path):
-    """A fake ~/.gemini and two workspaces, mounted as the vacuum would see them, and decoys that must never be read."""
+    """A fake ~/.gemini, mounted as the vacuum would see it, and decoys that must never be read."""
     root = tmp_path / "folders" / "agy"
     files = {
         "GEMINI.md": "# Preferences\n\n- Answer in British English.\n",
         "config/AGENTS.md": "- Prefer PostgreSQL over SQLite.\n",
         "config/rules/style.md": "- No emoji in commit messages.\n",
-        "workspaces/0/AGENTS.md": "# Orchard\n\n- Deploy with Docker Compose on press-02.\n",
-        "workspaces/0/.agents/rules/imports.md": "- Nightly imports run from systemd timers.\n",
-        "workspaces/1/GEMINI.md": "# Press\n\n- press-01 is retired.\n",
     }
     decoys = [
         "oauth_creds.json",
@@ -929,98 +926,120 @@ def agy(tmp_path):
         "skills/demo/SKILL.md",
         "config/rules/readme.txt",
         "config/plugins/demo/rules/x.md",
-        "workspaces/0/README.md",
-        "workspaces/0/src/main.md",
-        "workspaces/0/.agents/workflows/deploy.md",
-        "workspaces/0/.git/config",
-        "workspaces/1/notes/GEMINI.md",
     ]
+    return _laid_out(root, files, decoys, tmp_path / "outside")
+
+
+@pytest.fixture
+def projects(tmp_path):
+    """Two projects, mounted as the vacuum would see them, and decoys that must never be read."""
+    root = tmp_path / "folders" / "projects"
+    files = {
+        "0/AGENTS.md": "# Orchard\n\n- Deploy with Docker Compose on press-02.\n",
+        "0/packages/api/AGENTS.md": "- The API listens on port 8443.\n",
+        "0/CLAUDE.md": "- Run the tests before a commit.\n",
+        "0/.agents/rules/imports.md": "- Nightly imports run from systemd timers.\n",
+        "1/GEMINI.md": "# Press\n\n- press-01 is retired.\n",
+    }
+    decoys = [
+        "0/README.md",
+        "0/src/main.md",
+        "0/.agents/workflows/deploy.md",
+        "0/.git/config",
+        "0/.git/AGENTS.md",
+        "0/node_modules/left/AGENTS.md",
+        "0/packages/api/vendor/right/AGENTS.md",
+        "0/packages/api/CLAUDE.md",
+        "1/notes/GEMINI.md",
+    ]
+    made = _laid_out(root, files, decoys, tmp_path / "outside")
+    (root / "0/.agents/rules/link.md").symlink_to(made.outside / "private.md")
+    (root / "0/linked").symlink_to(made.outside)
+    return made
+
+
+def _laid_out(root: Path, files: dict[str, str], decoys: list[str], outside: Path) -> Tree:
     for name in files:
         _write(root / name, files[name])
     for name in decoys:
         _write(root / name, f"{MARKER} {name}\n")
-    outside = tmp_path / "outside"
     _write(outside / "private.md", f"{MARKER} outside\n")
-    (root / "workspaces/0/.agents/rules/link.md").symlink_to(outside / "private.md")
+    _write(outside / "AGENTS.md", f"{MARKER} outside\n")
     return Tree(root, outside, "", files)
 
 
-def _agy_path(relative: str) -> str:
-    if relative.startswith("workspaces/0/"):
-        return f"{ORCHARD}/{relative.removeprefix('workspaces/0/')}"
-    if relative.startswith("workspaces/1/"):
-        return f"{PRESS}/{relative.removeprefix('workspaces/1/')}"
-    return f"~/.gemini/{relative}"
+def _project_path(relative: str) -> str:
+    number, rest = relative.split("/", 1)
+    return f"{(ORCHARD, PRESS)[int(number)]}/{rest}"
 
 
-def test_agy_sends_global_and_workspace_files_and_reads_nothing_else(service, agy, watched, capsys, monkeypatch):
-    monkeypatch.setattr(sys, "stdin", io.StringIO(AGY_FOLDERS))
-    before = agy.hashes()
+def test_agy_sends_its_global_files_and_reads_nothing_else(service, agy, watched, capsys):
     watched.clear()
-    assert main(["vacuum", "--folders", "-", "--root", str(agy.mounts)]) == 0
-    seen = list(watched)
-    lines = capsys.readouterr().out.splitlines()
-
-    assert lines[0] == "vacuum: 6 files in agy: 6 new, 0 changed, 0 unchanged"
-    batches = sorted(line.split(":")[0] for line in lines if line.startswith("Sent "))
-    assert batches == [f"Sent project {PRESS}", f"Sent project {ORCHARD}", "Sent user files"]
-    assert lines[-1] == f"Skipped {ORCHARD}/.agents/rules/link.md: symbolic link"
-    envelopes = by_path(envelope for group in stored(service).values() for envelope in group)
-    assert sorted(envelopes) == sorted(_agy_path(name) for name in agy.files)
-    origins = {path: (e["origin"]["tool"], e["origin"]["label"], e["origin"]["project"]) for path, e in envelopes.items()}
+    assert main(["vacuum", "agy", "--root", str(agy.mounts)]) == 0
+    opened = {path for event, path in list(watched) if event == "open" and path.startswith(str(agy.mounts))}
+    assert opened == {str(agy.root / name) for name in agy.files}
+    assert capsys.readouterr().out.splitlines()[0] == "vacuum: 3 files in agy: 3 new, 0 changed, 0 unchanged"
+    origins = {path: (e["origin"]["tool"], e["origin"]["label"], e["origin"]["project"]) for path, e in by_path(envelope for group in stored(service).values() for envelope in group).items()}
     assert origins == {
         "~/.gemini/GEMINI.md": ("agy", "user-instructions", None),
         "~/.gemini/config/AGENTS.md": ("agy", "user-instructions", None),
         "~/.gemini/config/rules/style.md": ("agy", "user-rules", None),
-        f"{ORCHARD}/AGENTS.md": ("agy", "workspace-instructions", ORCHARD),
-        f"{ORCHARD}/.agents/rules/imports.md": ("agy", "workspace-rules", ORCHARD),
-        f"{PRESS}/GEMINI.md": ("agy", "workspace-instructions", PRESS),
     }
-
-    history = git(service, "log", "--all", "-p")
-    assert MARKER not in history and MARKER not in service.logged()
-    top = str(agy.root.parent.parent)
-    opened = {path for event, path in seen if event == "open" and path.startswith(top)}
-    assert opened == {str(agy.root / name) for name in agy.files}
-    listed = {path for event, path in seen if event != "open" and path.startswith(top)}
-    assert listed == {str(agy.root / name) for name in ("config/rules", "workspaces/0/.agents/rules")}
-    assert agy.hashes() == before
+    assert MARKER not in git(service, "log", "--all", "-p")
 
 
-def test_agy_reads_no_workspace_a_folder_doesnt_list(agy):
-    (plain,) = vacuum.parse_folders("version: 0\nfolders:\n  - {name: agy, preset: agy}\n", agy.mounts).folders
-    assert [candidate.relative for candidate in vacuum.candidates(plain)] == ["GEMINI.md", "config/AGENTS.md", "config/rules/style.md"]
-    assert vacuum.mounts([plain]) == (
-        "folder\tagy\tagy\t~/.gemini\t-\t\n"
-        "mount\tagy\t.\t.\tfile\tAGENTS.md\n"
-        "mount\tagy\t.\t.\tfile\tGEMINI.md\n"
-        "mount\tagy\t.\t.\tfile\tconfig/AGENTS.md\n"
-        "mount\tagy\t.\t.\tfile\tconfig/GEMINI.md\n"
-        "mount\tagy\t.\t.\tfolder\tconfig/rules\n"
+def test_projects_send_their_agent_files_and_read_nothing_else(service, projects, watched, capsys, monkeypatch):
+    monkeypatch.setattr(sys, "stdin", io.StringIO(PROJECTS))
+    before = projects.hashes()
+    watched.clear()
+    assert main(["vacuum", "--folders", "-", "--root", str(projects.mounts)]) == 0
+    seen = list(watched)
+    lines = capsys.readouterr().out.splitlines()
+
+    assert lines[0] == "vacuum: 5 files in projects: 5 new, 0 changed, 0 unchanged"
+    assert sorted(line.split(":")[0] for line in lines if line.startswith("Sent ")) == [f"Sent project {PRESS}", f"Sent project {ORCHARD}"]
+    assert lines[-1] == f"Skipped {ORCHARD}/.agents/rules/link.md: symbolic link"
+    origins = {path: (e["origin"]["tool"], e["origin"]["label"], e["origin"]["project"]) for path, e in by_path(envelope for group in stored(service).values() for envelope in group).items()}
+    assert origins == {
+        f"{ORCHARD}/AGENTS.md": ("projects", "project-instructions", ORCHARD),
+        f"{ORCHARD}/packages/api/AGENTS.md": ("projects", "project-instructions", ORCHARD),
+        f"{ORCHARD}/CLAUDE.md": ("projects", "project-instructions", ORCHARD),
+        f"{ORCHARD}/.agents/rules/imports.md": ("projects", "project-rules", ORCHARD),
+        f"{PRESS}/GEMINI.md": ("projects", "project-instructions", PRESS),
+    }
+    assert MARKER not in git(service, "log", "--all", "-p") and MARKER not in service.logged()
+    opened = {path for event, path in seen if event == "open" and path.startswith(str(projects.mounts))}
+    assert opened == {str(projects.root / name) for name in projects.files}
+    assert projects.hashes() == before
+
+
+def test_what_a_projects_folder_mounts_and_leaves_out(projects):
+    (listed,) = vacuum.parse_folders(PROJECTS, projects.mounts).folders
+    kinds = [("file", "**/AGENTS.md"), ("file", "CLAUDE.md"), ("file", "GEMINI.md"), ("folder", ".agents/rules")]
+    assert vacuum.mounts([listed]) == "folder\tprojects\tprojects\t-\t-\t\n" + "".join(
+        f"mount\tprojects\t{place}\t{number}\t{kind}\t{pattern}\n" for number, place in enumerate((ORCHARD, PRESS)) for kind, pattern in kinds
     )
-    (listed,) = vacuum.parse_folders(AGY_FOLDERS, agy.mounts).folders
-    assert vacuum.mounts([listed]).endswith(
-        f"mount\tagy\t{ORCHARD}\tworkspaces/0\tfile\tAGENTS.md\n"
-        f"mount\tagy\t{ORCHARD}\tworkspaces/0\tfile\tGEMINI.md\n"
-        f"mount\tagy\t{ORCHARD}\tworkspaces/0\tfolder\t.agents/rules\n"
-        f"mount\tagy\t{PRESS}\tworkspaces/1\tfile\tAGENTS.md\n"
-        f"mount\tagy\t{PRESS}\tworkspaces/1\tfile\tGEMINI.md\n"
-        f"mount\tagy\t{PRESS}\tworkspaces/1\tfolder\t.agents/rules\n"
-    )
-    assert vacuum.single_files(listed) == [agy.root / name for name in ("GEMINI.md", "config/AGENTS.md", "workspaces/0/AGENTS.md", "workspaces/1/GEMINI.md")]
-    excluded = vacuum.Folder("agy", agy.root, "~/.gemini", "agy", exclude=("**/AGENTS.md",), workspaces=(ORCHARD,))
-    assert [candidate.display for candidate in vacuum.candidates(excluded) if not candidate.skip] == [
-        "~/.gemini/GEMINI.md",
-        "~/.gemini/config/rules/style.md",
-        f"{ORCHARD}/AGENTS.md",
-        f"{ORCHARD}/.agents/rules/imports.md",
-    ]
+    assert vacuum.single_files(listed) == [projects.root / name for name in ("0/AGENTS.md", "0/packages/api/AGENTS.md", "0/CLAUDE.md", "1/GEMINI.md")]
+    excluded = vacuum.Folder("projects", projects.root, None, "projects", exclude=("packages/**",), projects=(ORCHARD,))
+    assert [candidate.display for candidate in vacuum.candidates(excluded) if not candidate.skip] == [f"{ORCHARD}/{name}" for name in ("AGENTS.md", "CLAUDE.md", ".agents/rules/imports.md")]
 
 
-def test_agy_records_a_deleted_workspace_file(service, agy, capsys):
-    (folder,) = vacuum.parse_folders(AGY_FOLDERS, agy.mounts).folders
+def test_what_a_folder_collects_is_known_from_the_path_alone(projects):
+    (listed,) = vacuum.parse_folders(PROJECTS, projects.mounts).folders
+    found = {candidate.display for candidate in vacuum.candidates(listed) if not candidate.skip}
+    everything = [_project_path(path.relative_to(projects.root).as_posix()) for path in projects.root.rglob("*") if path.is_file() and not path.is_symlink() and ".git/" not in str(path)]
+    assert {path for path in everything if listed.collects("projects", path)} == found
+    assert not listed.collects("agy", f"{ORCHARD}/AGENTS.md") and not listed.collects("projects", "~/Code/orchard-2/AGENTS.md")
+    (codex,) = vacuum.parse_folders("version: 0\nfolders:\n  - {name: codex, preset: codex}\n").folders
+    assert codex.collects("codex", "~/.codex/memories_v2/MEMORY.md") and not codex.collects("codex", "~/.codex/memories_v2/rollout_summaries/a.md")
+    (notes,) = vacuum.parse_folders("version: 0\nfolders:\n  - {name: notes, path: ~/notes, include: ['**/*.md'], exclude: ['drafts/**']}\n").folders
+    assert notes.collects("files", "~/notes/a/b.md") and not notes.collects("files", "~/notes/drafts/b.md")
+
+
+def test_a_file_deleted_from_a_project_is_recorded(service, projects, capsys):
+    (folder,) = vacuum.parse_folders(PROJECTS, projects.mounts).folders
     assert vacuum.run(Client(), "me", [folder], sys.stdout) == 0
-    (agy.root / "workspaces/0/AGENTS.md").unlink()
+    (projects.root / "0/AGENTS.md").unlink()
     capsys.readouterr()
     assert vacuum.run(Client(), "me", [folder], sys.stdout, dry_run=True) == 0
     out = capsys.readouterr().out
@@ -1028,65 +1047,86 @@ def test_agy_records_a_deleted_workspace_file(service, agy, capsys):
     assert out.count("Would record as deleted") == 1
 
 
-def test_each_folder_is_its_own_batch_in_a_run_with_several(service, codex, agy, capsys):
-    loaded = vacuum.parse_folders(f"{AGY_FOLDERS}  - name: codex\n    preset: codex\n", agy.mounts)
+def test_the_docs_list_what_each_preset_reads():
+    """docs/vacuum.md's table has every file each preset reads, with what the preset says it is, and no others."""
+    text = (Path(__file__).resolve().parent.parent / "docs" / "vacuum.md").read_text()
+    rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in text.splitlines() if line.startswith("| ")]
+    listed, name = {}, ""
+    for row in rows:
+        name = row[0].strip("*") or name
+        listed.setdefault(name, []).append((row[1].strip("`"), row[2]))
+    names = {"claude-code": "Claude Code", "codex": "Codex", "agy": "agy", "projects": "Project files"}
+    assert sorted(names) == sorted(vacuum.preset_names())
+    for preset, title in names.items():
+        loaded = vacuum.load_preset(preset)
+        reads = [(f"{loaded.path}/{rule.glob}" if loaded.path else rule.glob, rule.about + (", if you turn them on" if rule.option else "")) for rule in loaded.rules]
+        assert listed[title] == reads
+
+
+def test_each_folder_is_its_own_batch_in_a_run_with_several(service, codex, projects, capsys):
+    loaded = vacuum.parse_folders(f"{PROJECTS}  - name: codex\n    preset: codex\n", projects.mounts)
     assert vacuum.run(Client(), "me", loaded.folders, sys.stdout, dry_run=True) == 0
     assert [line.split(":")[0] for line in capsys.readouterr().out.splitlines() if line.startswith("Would send ")] == [
-        "Would send agy user files",
-        f"Would send agy project {PRESS}",
-        f"Would send agy project {ORCHARD}",
         "Would send codex user files",
+        f"Would send projects project {PRESS}",
+        f"Would send projects project {ORCHARD}",
     ]
     assert vacuum.run(Client(), "me", loaded.folders, sys.stdout) == 0
     assert [line.split(":")[0] for line in capsys.readouterr().out.splitlines() if line.startswith("Sent ")] == [
-        "Sent agy user files",
-        f"Sent agy project {PRESS}",
-        f"Sent agy project {ORCHARD}",
         "Sent codex user files",
+        f"Sent projects project {PRESS}",
+        f"Sent projects project {ORCHARD}",
     ]
     tools = sorted(tuple(sorted({envelope["origin"]["tool"] for envelope in group})) for group in stored(service).values())
-    assert tools == [("agy",), ("agy",), ("agy",), ("codex",)]
+    assert tools == [("codex",), ("projects",), ("projects",)]
 
 
-def test_watching_several_folders_names_each_batch(service, codex, agy):
-    loaded = vacuum.parse_folders(f"{AGY_FOLDERS}  - name: codex\n    preset: codex\n", agy.mounts)
+def test_watching_several_folders_names_each_batch(service, codex, projects):
+    loaded = vacuum.parse_folders(f"{PROJECTS}  - name: codex\n    preset: codex\n", projects.mounts)
     clock = Clock(lambda cycle, now: None)
     out = Output()
     assert vacuum.watch(Recorder(), "me", loaded.folders, out, interval=60, settle=300, clock=clock.time, sleep=clock.sleep, cycles=8) == 0
     assert sorted(line.split(":")[0] for line in out.lines if line.startswith("Sent ")) == [
-        f"Sent agy project {PRESS}",
-        f"Sent agy project {ORCHARD}",
-        "Sent agy user files",
         "Sent codex user files",
+        f"Sent projects project {PRESS}",
+        f"Sent projects project {ORCHARD}",
     ]
 
 
 @pytest.mark.parametrize(
     "folder, error",
     [
-        ("{name: a, preset: claude-code, workspaces: [~/x]}", "folder 'a' lists workspaces, which only a preset that reads them takes"),
-        ("{name: a, path: ~/a, include: ['*.md'], workspaces: [~/x]}", "folder 'a' lists workspaces"),
-        ("{name: a, preset: agy, workspaces: [x]}", "workspaces"),
-        ("{name: a, preset: agy, workspaces: [~/x/]}", "workspaces"),
-        ("{name: a, preset: agy, workspaces: [~/x, ~/x]}", "workspaces"),
+        ("{name: a, preset: claude-code, projects: [~/x]}", "folder 'a' lists projects, which only the projects preset takes"),
+        ("{name: a, path: ~/a, include: ['*.md'], projects: [~/x]}", "folder 'a' lists projects"),
+        ("{name: a, preset: projects}", "folder 'a' needs projects"),
+        ("{name: a, preset: projects, path: ~/x, projects: [~/x]}", "takes no path"),
+        ("{name: a, preset: projects, projects: [x]}", "projects"),
+        ("{name: a, preset: projects, projects: [~/x/]}", "projects"),
+        ("{name: a, preset: projects, projects: [~/x, ~/x]}", "projects"),
     ],
 )
-def test_workspace_mistakes(folder, error):
+def test_project_mistakes(folder, error):
     with pytest.raises((vacuum.VacuumError, vacuum.files.FileError), match=error):
         vacuum.parse_folders(f"version: 0\nfolders:\n  - {folder}\n")
 
 
+def test_projects_cant_be_read_without_a_list():
+    with pytest.raises(vacuum.VacuumError, match="list the projects to read"):
+        vacuum.preset_folder("projects", None, None)
+
+
 @pytest.mark.parametrize(
-    "top, workspace, error",
+    "top, error",
     [
-        ("workspaces", "{mount: [{file: AGENTS.md}], read: [{glob: AGENTS.md, label: x}]}", "can't mount workspaces/ or \\* at the top"),
-        ("notes", "{mount: [{folder: '*'}], read: [{glob: '{project}/AGENTS.md', label: x}]}", "can't use \\{project\\}"),
+        ("mount: [{file: AGENTS.md}]\nread: [{glob: AGENTS.md, label: x}]", "either path or projects"),
+        ("path: ~/.demo\nprojects: true\nmount: [{file: AGENTS.md}]\nread: [{glob: AGENTS.md, label: x}]", "either path or projects"),
+        ("projects: true\nmount: [{folder: '*'}]\nread: [{glob: '{project}/AGENTS.md', label: x}]", "can't use \\{project\\}"),
+        ("path: ~/.demo\nmount: [{file: '**/AGENTS.md'}]\nread: [{glob: '**/AGENTS.md', label: x}]", "files at any depth"),
     ],
 )
-def test_preset_workspace_mistakes(monkeypatch, top, workspace, error):
-    text = f"version: 0\ntool: demo\npath: ~/.demo\nmount: [{{folder: {top}}}]\nread: [{{glob: 'x.md', label: x}}]\nworkspace: {workspace}\n"
+def test_preset_project_mistakes(monkeypatch, top, error):
     monkeypatch.setattr(vacuum.files, "preset_names", lambda: ("demo",))
-    monkeypatch.setattr(vacuum.files, "preset_text", lambda name: text)
+    monkeypatch.setattr(vacuum.files, "preset_text", lambda name: f"version: 0\ntool: demo\n{top}\n")
     vacuum.load_preset.cache_clear()
     try:
         with pytest.raises(vacuum.VacuumError, match=error):

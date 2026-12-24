@@ -21,9 +21,9 @@
           "preset": {"type": "string", "title": "a preset in the image, such as claude-code", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
           "enable": {"type": "array", "title": "the preset's options to turn on", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"}},
           "path": {"type": "string", "title": "a folder on the host, absolute or starting with ~/", "pattern": "^(/|~/)[^\\t\\n\\r]*$"},
-          "workspaces": {
+          "projects": {
             "type": "array",
-            "title": "host folders whose files the preset's workspace section reads, each absolute or starting with ~/",
+            "title": "for the projects preset, the project folders on the host, each absolute or starting with ~/",
             "uniqueItems": true,
             "items": {"type": "string", "pattern": "^(/|~/)[^\\t\\n\\r]*[^/\\t\\n\\r]$"}
           },

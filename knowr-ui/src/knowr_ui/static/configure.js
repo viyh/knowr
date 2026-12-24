@@ -68,7 +68,8 @@ const SETTINGS = {
     ["What applies on its own", [
       ["approvals.defaults.action", "Changes to pages", "What happens to a change when no rule below says otherwise.", { choices: { auto: "Apply", "auto-if-additive": "Apply if it only adds", review: "Wait for me" } }],
       ["config.tell.vacuum_action", "What the vacuum collects", "Whether it follows the same rules, or always waits.", { choices: { rules: "Same rules", review: "Wait for me" } }],
-      ["approvals.apply_after", "Stop waiting after", "A change that has waited this long is settled without you.", { units: WAIT_UNITS }],
+      ["config.tell.uncollected", "When you stop collecting a folder", "What happens to claims that came only from it. Undo brings removed ones back.", { choices: { remove: "Remove its claims", keep: "Keep its claims" } }],
+      ["approvals.apply_after", "Stop waiting after", "A change that has waited this long is settled without you, except rules from a project's own files.", { units: WAIT_UNITS }],
     ]],
     ["Always wait for me", [
       ["approvals.wait.conflict", "Claims that contradict another", "Otherwise the two become a dispute."],
@@ -79,6 +80,7 @@ const SETTINGS = {
       ["approvals.wait.secret", "Lines skipped as secrets", "The secret itself never reaches a page either way."],
       ["approvals.wait.left_out", "Operations left out, or lines missed, after the last try", "Parts of an answer that never passed their checks, and lines it neither used nor skipped."],
       ["approvals.wait.truncated", "Worksheets that were too long", "When some related claims didn't fit, so the model didn't see them."],
+      ["approvals.wait.project_rules", "Rules from a project's own files", "Policy pages are rules for every agent in every project. These wait until you decide, however long that is."],
       ["approvals.wait.share", "Sources shared from another space", "Text sent here with knowr share."],
     ]],
     ["Rules", [
@@ -499,31 +501,37 @@ async function modelsTab() {
 
 // The vacuum
 
-const PRESETS = { "claude-code": "Claude Code", codex: "Codex", agy: "agy" };
+const PRESETS = { "claude-code": "Claude Code", codex: "Codex", agy: "agy", projects: "Project files" };
 const ORDER = Object.keys(PRESETS);
 const OPTIONS = { rollout_summaries: "Session summaries" };
+
+/** What a type of folder reads, straight from its preset. */
+const reads = (preset) => h("div", { class: "cell long" }, h("span", null, "What it reads"),
+  h("table", { class: "reads" }, h("tbody", null, preset.reads.map((item) => h("tr", null, h("td", null, h("code", null, item.path)), h("td", null, item.about, item.option && `, if ${OPTIONS[item.option] ?? item.option} is on`))))),
+  h("small", null, preset.projects ? "In each project. Nothing else there is read." : "Nothing else there is read."));
 
 function folderForm(found, item, index, close, save) {
   const known = [...found.presets].sort((a, b) => ORDER.indexOf(a.name) - ORDER.indexOf(b.name));
   const entry = item ?? { preset: known[0].name };
   const field = (props) => h("input", { spellcheck: "false", autocomplete: "off", ...props });
   const name = field({ value: entry.name ?? "", placeholder: "notes" });
-  const preset = h("select", null, options({ ...Object.fromEntries(known.map((one) => [one.name, `${PRESETS[one.name] ?? one.name}'s memory`])), "": "Other files" }, entry.preset ?? ""));
+  const preset = h("select", null, options({ ...Object.fromEntries(known.map((one) => [one.name, one.projects ? PRESETS[one.name] : `${PRESETS[one.name] ?? one.name}'s memory`])), "": "Other files" }, entry.preset ?? ""));
   const path = field({ value: entry.path ?? "" });
   const include = field({ value: (entry.include ?? []).join(", "), placeholder: "**/*.md" });
   const exclude = field({ value: (entry.exclude ?? []).join(", "), placeholder: "Optional" });
   const kind = field({ value: entry.kind ?? "", placeholder: "Optional, such as reference" });
-  const workspaces = h("textarea", { rows: 3, spellcheck: "false", placeholder: "~/Code/orchard" }, (entry.workspaces ?? []).join("\n"));
+  const projects = h("textarea", { rows: 3, spellcheck: "false", placeholder: "~/Code/orchard" }, (entry.projects ?? []).join("\n"));
   const enabled = new Set(entry.enable ?? []);
   const parts = h("div", { class: "parts" });
   const draw = () => {
     const chosen = found.presets.find((one) => one.name === preset.value);
     path.placeholder = chosen?.path ?? "~/notes";
     name.placeholder = chosen?.name ?? "notes";
-    fill(parts, part("Collects", null, preset), part("Name", "Lowercase letters, digits, and dashes.", name), part("Folder", chosen ? "Leave it empty for the usual place." : "A folder on this computer, in full or starting with ~/.", path),
+    fill(parts, part("Collects", null, preset), part("Name", "Lowercase letters, digits, and dashes.", name),
+      chosen?.projects ? part("Projects", "One folder on each line. List only projects whose files you trust: a copy of someone else's has their rules in it.", projects, true) : part("Folder", chosen ? "Leave it empty for the usual place." : "A folder on this computer, in full or starting with ~/.", path),
       !chosen && part("Files", "Patterns, separated by commas.", include), part("Leave out", "Patterns, separated by commas.", exclude), !chosen && part("What they're for", "A hint for the model.", kind),
       chosen?.options.map((option) => h("label", { class: "cell check" }, h("input", { type: "checkbox", role: "switch", checked: enabled.has(option), onchange: (event) => enabled[event.target.checked ? "add" : "delete"](option) }), h("span", null, OPTIONS[option] ?? option))),
-      chosen?.workspaces && part("Projects", "Folders whose agent files it also reads. One on each line.", workspaces, true));
+      chosen && reads(chosen));
   };
   preset.addEventListener("change", draw);
   draw();
@@ -531,10 +539,11 @@ function folderForm(found, item, index, close, save) {
   const [ending] = submitting(close, async () => {
     const chosen = found.presets.find((one) => one.name === preset.value);
     const wanted = {
-      name: name.value.trim() || chosen?.name, preset: chosen?.name, path: path.value.trim().replace(/(.)\/+$/, "$1"), enable: chosen ? [...enabled].filter((option) => chosen.options.includes(option)) : [],
-      workspaces: chosen?.workspaces ? split(workspaces.value) : [], include: chosen ? [] : list(include).length ? list(include) : ["**/*.md"], exclude: list(exclude), kind: chosen ? "" : kind.value.trim(),
+      name: name.value.trim() || chosen?.name, preset: chosen?.name, path: chosen?.projects ? "" : path.value.trim().replace(/(.)\/+$/, "$1"), enable: chosen ? [...enabled].filter((option) => chosen.options.includes(option)) : [],
+      projects: chosen?.projects ? split(projects.value) : [], include: chosen ? [] : list(include).length ? list(include) : ["**/*.md"], exclude: list(exclude), kind: chosen ? "" : kind.value.trim(),
     };
     if (!wanted.name) throw new Error("Give the folder a name.");
+    if (chosen?.projects && !wanted.projects.length) throw new Error("List at least one project folder.");
     const folder = Object.fromEntries(Object.entries(wanted).filter(([, value]) => value?.length));
     await save({ folders: item ? found.folders.with(index, folder) : [...found.folders, folder] }, `Saved ${folder.name}`);
   });
@@ -564,7 +573,7 @@ async function vacuumTab() {
   const save = async (values, message) => {
     found = await api.saveVacuum({ ...values, version: found.version });
     editing = null;
-    toast(message);
+    toast(found.removed ? `${message}, and removed ${count(found.removed, "claim")} that came only from there. You can undo that in Recent.` : message);
     draw();
     drawCommand();
   };
@@ -584,10 +593,10 @@ async function vacuumTab() {
     fill(list, editing === "" && folderForm(found, null, null, close, save),
       found.folders.map((item, index) => editing === index ? folderForm(found, item, index, close, save) : h("div", { class: "entry" },
         h("div", null, h("div", { class: "named" }, h("strong", null, item.name), item.preset && h("span", { class: "pill" }, PRESETS[item.preset] ?? item.preset)),
-          h("p", null, h("code", null, item.path ?? found.presets.find((one) => one.name === item.preset)?.path), item.include && `, ${item.include.join(", ")}`, item.exclude && `, except ${item.exclude.join(", ")}`,
-            item.enable && `, with ${item.enable.map((option) => (OPTIONS[option] ?? option).toLowerCase()).join(", ")}`, item.workspaces && `, and ${count(item.workspaces.length, "project")}`)),
+          h("p", null, h("code", null, item.projects?.join(", ") ?? item.path ?? found.presets.find((one) => one.name === item.preset)?.path), item.include && `, ${item.include.join(", ")}`, item.exclude && `, except ${item.exclude.join(", ")}`,
+            item.enable && `, with ${item.enable.map((option) => (OPTIONS[option] ?? option).toLowerCase()).join(", ")}`)),
         h("div", { class: "controls" },
-          asking("Remove", "danger", `Stop collecting ${item.name}?`, "Remove", () => save({ folders: found.folders.toSpliced(index, 1) }, `Removed ${item.name}`)),
+          asking("Remove", "danger", `Stop collecting ${item.name}?${found.uncollected === "remove" ? " Claims that came only from it go too. You can undo that in Recent." : ""}`, "Remove", () => save({ folders: found.folders.toSpliced(index, 1) }, `Removed ${item.name}`)),
           h("button", { "aria-label": `Edit ${item.name}`, onclick: () => { editing = index; draw(); } }, "Edit")))),
       found.folders.length === 0 && editing !== "" && h("p", { class: "none" }, "No folders yet. Add the agents whose memory knowr should collect."));
     fill(times, found.folders.length > 0 && box("Timing", {},

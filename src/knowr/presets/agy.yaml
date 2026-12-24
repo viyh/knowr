@@ -1,4 +1,4 @@
-# agy: global instructions and rules in ~/.gemini, and the instruction files of workspaces a folder lists.
+# agy: global instructions and rules in ~/.gemini.
 version: 0
 tool: agy
 path: ~/.gemini
@@ -11,23 +11,16 @@ mount:
 read:
   - glob: AGENTS.md
     label: user-instructions
+    about: Your instructions for every project
   - glob: GEMINI.md
     label: user-instructions
+    about: Your instructions for every project
   - glob: config/AGENTS.md
     label: user-instructions
+    about: The same, in agy's config folder
   - glob: config/GEMINI.md
     label: user-instructions
+    about: The same, in agy's config folder
   - glob: config/rules/**/*.md
     label: user-rules
-workspace:
-  mount:
-    - file: AGENTS.md
-    - file: GEMINI.md
-    - folder: .agents/rules
-  read:
-    - glob: AGENTS.md
-      label: workspace-instructions
-    - glob: GEMINI.md
-      label: workspace-instructions
-    - glob: .agents/rules/**/*.md
-      label: workspace-rules
+    about: Your rules

@@ -66,6 +66,9 @@ tell:
   max_claim_length: 1000
   # rules lets the approval rules decide; review makes everything from the vacuum wait for a person.
   vacuum_action: rules
+  # When the vacuum's list no longer has files it collected: remove the claims that came
+  # only from them, or keep them.
+  uncollected: remove
 
 lint:
   # How long a change can stay unprocessed or waiting before knowr lint lists it.
@@ -118,6 +121,9 @@ wait:
   truncated: false
   # Text shared from another space with knowr share.
   share: false
+  # A change to a policy page, whose rules every agent gets, from a project's own
+  # files. It waits until a person decides, however long that is.
+  project_rules: true
 
 # How long a waiting change waits for a person before it resolves on its own.
 apply_after: 1d

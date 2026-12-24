@@ -40,7 +40,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from knowr import __version__, browse, changes, choice, connect, process, files, intake, keywords, lint, members, review, searching, settings, settle
+from knowr import __version__, browse, changes, choice, connect, process, files, intake, keywords, lint, members, review, searching, settings, settle, vacuum
 from knowr.ask import Answer, AskError, Narrow, answer, summary
 from knowr.git import GitError
 from knowr.health import Health, HealthError, load_paused
@@ -148,6 +148,7 @@ class Service:
         self._indexes: dict[str, Index] = {}
         self.search = searching.Search(instance)
         self._lock = threading.Lock()
+        self._collecting = threading.Lock()
         self.worksheets = Worksheets()
         self.sign_ins = SignIns()
         self.container = connect.own_container()
@@ -308,9 +309,54 @@ class Service:
             for item in items
         ]
         budget = space.config["tell"]["worksheet_budget"]
-        result = intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, token=token)
+        result = intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, token=token, gone=self.gone(space))
         self.close_replaced(space, frozenset(entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"))
         return result
+
+    def gone(self, space: Space) -> frozenset[str]:
+        """The stored sources from files whose latest source records that they're gone."""
+        with self.index(space).reading() as snapshot:
+            tools = [row[0] for row in snapshot.con.execute("SELECT DISTINCT origin_tool FROM raw_source WHERE origin_deleted").fetchall()]
+            rows = snapshot.con.execute("SELECT path, origin_tool, origin_path FROM raw_source WHERE origin_path IS NOT NULL").fetchall()
+        found = {(tool, path) for tool in tools for path, row in self.origins(space, tool).items() if row["deleted"]}
+        return frozenset(source for source, tool, path in rows if (tool, path) in found)
+
+    def check_collected(self) -> int:
+        """When the vacuum's list has changed, records each file it had and no longer has as deleted, and removes the
+        claims that came only from them, unless the space keeps them. Returns how many claims that removed."""
+        with self._collecting:
+            change = settings.vacuum_change(self.instance)
+            if change is None:
+                return 0
+            before, now = change
+            removed = 0
+            if before.folders and before.space in self.instance.space_names():
+                space = self.instance.space(before.space)
+                left = [
+                    {**row, "tool": tool}
+                    for tool in sorted({folder.tool for folder in before.folders})
+                    for path, row in self.origins(space, tool).items()
+                    if any(folder.collects(tool, path) for folder in before.folders) and not any(folder.collects(tool, path) for folder in now.folders)
+                ]
+                if left:
+                    removed = self._uncollect(space, left)
+            settings.vacuum_known(self.instance)
+            return removed
+
+    def _uncollect(self, space: Space, left: list[dict]) -> int:
+        """Records files as no longer collected, and returns how many claims went with them."""
+        when = datetime.now()
+        items = []
+        for origin in left:
+            record = vacuum.deletion(origin, when, "No longer collected")
+            items.append(intake.Item(record["source"], record["media_type"], None, {**record["origin"], "uncollected": True}))
+        result = self.batch(space, items, f"knowr {__version__}", None)
+        self.refresh(space)
+        done = [entry for entry in review.applied_changes(space.repo) if entry["change"] in result["changes"]]
+        removed = sum(int(entry["ops"].rpartition("=")[2]) for entry in done if entry["ops"])
+        text = f"Stopped collecting {_count(len(left), 'file')}" + (f", and removed {_count(removed, 'claim')} that came only from there" if removed else "")
+        self.health.event("setting", text, space.name, result["changes"][0] if result["changes"] else None)
+        return removed
 
     def close_replaced(self, space: Space, newest: frozenset[str] = frozenset()) -> None:
         """Drops older versions that are still waiting, then applies what only records deleted files."""
@@ -390,6 +436,10 @@ class Service:
     def upkeep(self) -> None:
         """One round of upkeep in every space: disputes settled by time, and waiting changes past apply_after."""
         self.search.wake()
+        try:
+            self.check_collected()
+        except Exception:
+            log.exception("checking what the vacuum no longer collects failed")
         for name in self.instance.space_names():
             try:
                 space = self.instance.space(name)
@@ -619,7 +669,8 @@ async def lint_worksheets(request: Request) -> JSONResponse:
 async def list_changes(request: Request) -> JSONResponse:
     service, caller = _context(request)
     space = service.space(request.path_params["space"], caller)
-    return JSONResponse({"space": space.name, "changes": await run_in_threadpool(review.summary, space.repo)})
+    found = await run_in_threadpool(review.summary, space.repo)
+    return JSONResponse({"space": space.name, "changes": [{**item, "held": item["status"] == "waiting" and process.held(space, item)} for item in found]})
 
 
 async def show_change(request: Request) -> JSONResponse:
@@ -921,13 +972,15 @@ async def save_vacuum(request: Request) -> JSONResponse:
     service, _ = _context(request)
     body = _fields(await _body(request), {"space": (str,), "folders": (list,), "watch": (dict,), "version": (str,)})
     wanted = {key: body[key] for key in ("space", "folders", "watch") if body.get(key) is not None}
+    await run_in_threadpool(service.check_collected)
     found = await run_in_threadpool(settings.save_vacuum, service.instance, wanted, body.get("version"))
     service.health.event("setting", "The vacuum's settings changed")
-    return JSONResponse(found)
+    return JSONResponse({**found, "removed": await run_in_threadpool(service.check_collected)})
 
 
 async def vacuum_file(request: Request) -> JSONResponse:
     service, _ = _context(request)
+    await run_in_threadpool(service.check_collected)
     return JSONResponse(await run_in_threadpool(settings.vacuum_text, service.instance))
 
 

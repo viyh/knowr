@@ -18,6 +18,8 @@ from knowr.instance import Instance, Space, check_timezone, seconds
 from knowr.review import ReviewError, _fast_forward
 
 VACUUM = "vacuum.yaml"
+COLLECTED = "collected.yaml"
+"""vacuum.yaml as it was when knowr last checked what it collects."""
 KEY_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.key")
 EMPTY = "version: 0\n"
 
@@ -49,7 +51,7 @@ FILES = {
         (
             "description", "ask.default_budget", "ask.include_unprocessed", "map.enabled", "map.keywords", "map.summary",
             "tell.worksheet_budget", "tell.max_operations", "tell.max_submissions", "tell.max_claim_length",
-            "tell.vacuum_action", "lint.old_after",
+            "tell.vacuum_action", "tell.uncollected", "lint.old_after",
             "channels.ui", "channels.mcp", "channels.http", "channels.cli", "channels.vacuum", "channels.lint", "channels.share",
         ),
     ),
@@ -58,7 +60,7 @@ FILES = {
         ".knowr/approvals.yaml",
         (
             "defaults.action", "defaults.stale_after", "wait.conflict", "wait.stronger_claim", "wait.removal", "wait.late_fact",
-            "wait.instruction", "wait.secret", "wait.left_out", "wait.truncated", "wait.share", "apply_after", "disputes.lead",
+            "wait.instruction", "wait.secret", "wait.left_out", "wait.truncated", "wait.share", "wait.project_rules", "apply_after", "disputes.lead",
             "disputes.settle_after", "disputes.lower_priority", "late_facts", "undated_since", "own_instructions", "personal_data.mode",
             "personal_data.kinds.email", "personal_data.kinds.phone", "personal_data.kinds.ip", "personal_data.kinds.home_path",
             "personal_data.kinds.local_name", "personal_data.allow", "rules",
@@ -257,6 +259,7 @@ WAITS = {
     "left_out": "Operations left out, or lines missed, after the last try",
     "truncated": "Worksheets that were too long to show everything",
     "share": "Sources shared from another space",
+    "project_rules": "Rules from a project's own files",
 }
 PERSONAL_KINDS = {"email": "email addresses", "phone": "phone numbers", "ip": "IP addresses", "home_path": "home folder paths", "local_name": ".local names"}
 
@@ -420,9 +423,14 @@ def show_vacuum(instance: Instance) -> dict:
         "space": data["space"],
         "folders": data["folders"],
         "watch": data.get("watch", {}),
+        "uncollected": instance.space(data["space"]).config["tell"]["uncollected"] if data["space"] in instance.space_names() else "keep",
         "defaults": {"interval": f"{vacuum.DEFAULT_INTERVAL:g}s", "settle": f"{vacuum.DEFAULT_SETTLE:g}s"},
         "presets": [
-            {"name": name, "path": preset.path, "options": sorted(preset.options), "workspaces": bool(preset.workspace_mounts)} for name, preset in presets.items()
+            {
+                "name": name, "path": preset.path, "options": sorted(preset.options), "projects": preset.projects,
+                "reads": [{"path": f"{preset.path}/{rule.glob}" if preset.path else rule.glob, "about": rule.about, "option": rule.option} for rule in preset.rules],
+            }
+            for name, preset in presets.items()
         ],
     }
 
@@ -450,6 +458,33 @@ def save_vacuum(instance: Instance, wanted: dict, version: str | None) -> dict:
         if changed != text:
             edit.write(path, changed)
     return show_vacuum(instance)
+
+
+def vacuum_change(instance: Instance) -> tuple[vacuum.VacuumFile, vacuum.VacuumFile] | None:
+    """The vacuum's list as knowr last knew it, and as it is now, when they differ; None while the file can't be used."""
+    path, known = instance.root / VACUUM, instance.root / COLLECTED
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if not known.is_file():
+        edit.write(known, text)
+        return None
+    before = known.read_text(encoding="utf-8")
+    if before == text:
+        return None
+    nothing = vacuum.VacuumFile("me", [], None, None)
+    try:
+        now = vacuum.parse_folders(text, name=VACUUM) if text else nothing
+    except (vacuum.VacuumError, files.FileError):
+        return None
+    try:
+        return vacuum.parse_folders(before, name=COLLECTED) if before else nothing, now
+    except (vacuum.VacuumError, files.FileError):
+        return nothing, now
+
+
+def vacuum_known(instance: Instance) -> None:
+    """Remembers the vacuum's list as it is now."""
+    path = instance.root / VACUUM
+    edit.write(instance.root / COLLECTED, path.read_text(encoding="utf-8") if path.is_file() else "")
 
 
 def vacuum_text(instance: Instance) -> dict:
