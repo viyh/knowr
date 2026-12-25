@@ -263,27 +263,65 @@ def test_support_decides_a_dispute_that_time_settles(space):
     assert f"Knowr-Remove: {disputed}: lost a dispute with kp2r8tc: nothing settled it within 1d, so the claim with more support stays\n" in message
 
 
-@pytest.mark.parametrize("side", ["new", "old", "both"])
-def test_a_person_settles_a_dispute(space, side):
+def choice(sides: list[str], *remove: str) -> tuple[list[str], list[str]]:
+    """What a person keeps and removes of a dispute's claims."""
+    return [side for side in sides if side not in remove], list(remove)
+
+
+@pytest.mark.parametrize("side, summary", [
+    ("new", "kept one claim, removed one"), ("old", "kept one claim, removed one"), ("all", "kept both claims"), ("none", "removed both claims"),
+])  # fmt: skip
+def test_a_person_settles_a_dispute(space, side, summary):
     disputed = processed(space, KEX, conflict())["added"][0]
-    keep = {"new": disputed, "old": "kp2r8tc", "both": "both"}[side]
+    keep, remove = choice([disputed, "kp2r8tc"], *{"new": ["kp2r8tc"], "old": [disputed], "all": [], "none": [disputed, "kp2r8tc"]}[side])
     index = Index(space)
     try:
-        result = settle.decide(space, index, disputed, keep, "owner", "I checked\nthe box")
+        result = settle.decide(space, index, disputed, keep, remove, "owner", "I checked\nthe box")
         now = claims(space)
-        assert {"kp2r8tc", disputed} - set(now) == set(result["removed"]) == ({"kp2r8tc", disputed} - {keep} if side != "both" else set())
+        assert {"kp2r8tc", disputed} - set(now) == set(result["removed"]) == set(remove)
         assert all(claim.footnote.disputes == () for claim in now.values())
         message = space.repo.run("log", "-1", "--format=%B")
-        assert "Knowr-Decision: settled by owner: I checked the box" in message
+        assert message.startswith(f"Settled a dispute: {summary}\n") and "Knowr-Decision: settled by owner: I checked the box" in message
         with pytest.raises(ReviewError) as again:
-            settle.decide(space, index, disputed, keep, "owner")
+            settle.decide(space, index, disputed, keep, remove, "owner")
         assert again.value.status == 409
         assert settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(days=2)) == []
     finally:
         index.close()
 
 
-@pytest.mark.parametrize("side", ["time", "new", "old", "both"])
+def between_three(space) -> tuple[str, str, str]:
+    """A new claim in dispute with two others, which aren't in dispute with each other."""
+    first, second = list(claims(space))[:2]
+    [disputed] = processed(space, KEX, {**conflict(first), "claims": [first, second]})["added"]
+    assert claims(space)[disputed].footnote.disputes == (first, second)
+    return disputed, first, second
+
+
+@pytest.mark.parametrize("remove, reopened", [
+    ((), (1, 2)), ((0,), ()), ((1,), ()), ((2,), ()), ((0, 1), (1,)), ((1, 2), ()), ((0, 1, 2), (1, 2)),
+])  # fmt: skip
+def test_a_dispute_between_three_settles_as_chosen_and_undoes(space, remove, reopened):
+    sides = between_three(space)
+    before = {claim_id: claim.text for claim_id, claim in claims(space).items()}
+    gone = [sides[number] for number in remove]
+    index = Index(space)
+    try:
+        done = settle.decide(space, index, sides[0], *choice(list(sides), *gone), "owner")
+        now = claims(space)
+        assert set(before) - set(now) == set(gone) and all(claim.footnote.disputes == () for claim in now.values())
+        listed = review.recent(space.repo, NOW)[0]
+        assert listed["kept"] == [before[side] for side in sides if side not in gone] and listed["counts"].get("remove_claim", 0) == len(gone)
+        assert review.detail(space.repo, done["change"])["settled"] is True
+        assert review.undo(space, done["change"], "owner", "Not sure yet.")["kept"] == []
+        now = claims(space)
+        assert {claim_id: claim.text for claim_id, claim in now.items()} == before
+        assert now[sides[0]].footnote.disputes == tuple(sides[number] for number in reopened)
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("side", ["time", "new", "old", "all", "none"])
 def test_a_settled_dispute_is_listed_shown_and_undone(space, side):
     disputed = processed(space, KEX, conflict())["added"][0]
     before = {claim_id: claim.text for claim_id, claim in claims(space).items()}
@@ -292,11 +330,12 @@ def test_a_settled_dispute_is_listed_shown_and_undone(space, side):
         if side == "time":
             [done] = settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(days=2))
         else:
-            done = settle.decide(space, index, disputed, {"new": disputed, "old": "kp2r8tc", "both": "both"}[side], "owner")
+            remove = {"new": ["kp2r8tc"], "old": [disputed], "all": [], "none": [disputed, "kp2r8tc"]}[side]
+            done = settle.decide(space, index, disputed, *choice([disputed, "kp2r8tc"], *remove), "owner")
         listed = review.recent(space.repo, NOW)[0]
         assert (listed["change"], listed["sources"], listed["kept"]) == (done["change"], [], [before[claim] for claim in done["kept"]])
         assert listed["decision"] == ("auto" if side == "time" else "settled by owner")
-        assert listed["counts"] == {"settle_dispute": 1, **({"remove_claim": 1} if side != "both" else {})}
+        assert listed["counts"] == {"settle_dispute": 1, **({"remove_claim": len(done["removed"])} if side != "all" else {})}
         shown = review.detail(space.repo, done["change"])
         found = {claim["text"]: claim["change"] for page in shown["pages"] for claim in page["claims"]}
         assert found == {**{before[claim]: "kept" for claim in done["kept"]}, **{before[claim]: "removed" for claim in done["removed"]}}
@@ -307,9 +346,9 @@ def test_a_settled_dispute_is_listed_shown_and_undone(space, side):
         assert review.undo(space, done["change"], "owner", "Both are true.")["kept"] == []
         now = claims(space)
         assert {claim_id: claim.text for claim_id, claim in now.items()} == before
-        assert now[disputed].footnote.disputes == (("kp2r8tc",) if side == "both" else ())
+        assert now[disputed].footnote.disputes == (("kp2r8tc",) if side in ("all", "none") else ())
         index.refresh()
-        assert len(browse.disputes(space, index)) == (side == "both")
+        assert len(browse.disputes(space, index)) == (side in ("all", "none"))
         assert review.detail(space.repo, done["change"])["status"] == "undone"
     finally:
         index.close()
@@ -333,13 +372,19 @@ def test_two_disputes_settled_at_once_are_undone_apart(space):
         index.close()
 
 
-def test_settling_refuses_a_claim_outside_the_dispute(space):
+def test_settling_refuses_choices_that_dont_match_the_dispute(space):
     disputed = processed(space, KEX, conflict())["added"][0]
     index = Index(space)
     try:
-        for claim, keep, status in ((disputed, "k3m8q2d", 400), ("kp2r8tc", disputed, 409), ("k000000", "both", 409)):
+        for claim, keep, remove, status in (
+            (disputed, [disputed], [], 409),
+            (disputed, [disputed, "kp2r8tc"], ["k3m8q2d"], 409),
+            (disputed, [disputed, "kp2r8tc"], [disputed], 400),
+            ("kp2r8tc", [disputed, "kp2r8tc"], [], 409),
+            ("k000000", ["k000000"], [], 409),
+        ):
             with pytest.raises(ReviewError) as refused:
-                settle.decide(space, index, claim, keep, "owner")
+                settle.decide(space, index, claim, keep, remove, "owner")
             assert refused.value.status == status
     finally:
         index.close()

@@ -806,11 +806,12 @@ async def ui_tell(request: Request) -> JSONResponse:
 
 async def decide_dispute(request: Request) -> JSONResponse:
     service, caller = _context(request)
-    body = _fields(await _body(request), {"keep": (str,), "by": (str,), "reason": (str,)})
-    if not body.get("keep"):
-        raise ApiError(400, "keep is required: the claim that stays, or both")
+    body = _fields(await _body(request), {"keep": (list,), "remove": (list,), "by": (str,), "reason": (str,)})
+    keep, remove = body.get("keep") or [], body.get("remove") or []
+    if not (keep or remove) or not all(isinstance(claim, str) for claim in [*keep, *remove]):
+        raise ApiError(400, "keep and remove are lists of claim IDs that together name every claim in the dispute")
     space = service.space(request.path_params["space"], caller, write=True)
-    result = await run_in_threadpool(settle.decide, space, service.index(space), request.path_params["claim"], body["keep"], body.get("by") or "owner", body.get("reason") or "")
+    result = await run_in_threadpool(settle.decide, space, service.index(space), request.path_params["claim"], keep, remove, body.get("by") or "owner", body.get("reason") or "")
     service.health.event("applied", f"{body.get('by') or 'owner'} settled a dispute", space.name, result["change"])
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 

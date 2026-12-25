@@ -35,7 +35,7 @@ function needs(health) {
     (wrong.length || broken <= 0 ? wrong : [[count(broken, "problem")]]).map(([name, ...box]) => task(link("health", ...box), "alert", "bad", name, "Check the Health dashboard for details.")),
     decide.slice(0, FEW).map((item) => task(link("review", item.change), "review", "wait", title(item), applies(item))),
     more(decide, link("review"), `See all ${decide.length} in Review`),
-    disputes > 0 && task(link("disputes"), "dispute", "", count(disputes, "open dispute"), "Claims that contradict each other. Choose one, or knowr settles it automatically."),
+    disputes > 0 && task(link("disputes"), "dispute", "", count(disputes, "open dispute"), "Claims that contradict each other. Choose what to keep, or knowr settles it automatically."),
     stuck.slice(0, FEW).map((item) => task(link("change", item.change), "redo", "wait", title(item), "The model couldn't finish this. Try again, keep it without claims, or reject it.")),
     stuck.length > FEW && h("li", { class: "faint" }, `And ${count(stuck.length - FEW, "more change")} it couldn't finish.`),
   ].flat().filter(Boolean);

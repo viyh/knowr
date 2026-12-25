@@ -220,9 +220,10 @@ def test_adding_something_new(ui, session):
 
 
 def test_settling_a_dispute_reaches_the_service(ui, session):
-    status, answer, _ = ui.request("POST", "/api/s/me/disputes/k000000", {"keep": "both", "by": "owner"}, session=session)
+    status, answer, _ = ui.request("POST", "/api/s/me/disputes/k000000", {"keep": ["k000000"], "by": "owner"}, session=session)
     assert status == 409 and "isn't disputing" in answer["error"]
-    assert ui.request("POST", "/api/s/me/disputes/k000000", {}, session=session)[0] == 400
+    for body in ({}, {"keep": [], "remove": []}, {"keep": "k000000"}, {"remove": [1]}):
+        assert ui.request("POST", "/api/s/me/disputes/k000000", body, session=session)[0] == 400
 
 
 def test_undoing_takes_a_claim_back(ui, session):

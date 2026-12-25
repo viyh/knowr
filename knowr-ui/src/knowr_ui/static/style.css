@@ -419,8 +419,11 @@ main:has(.actions) .actions { bottom: 0; }
 .sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 8px; }
 .side { background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--dispute); border-radius: 12px; box-shadow: var(--shadow); padding: 13px 16px 15px; }
 .side { display: flex; flex-direction: column; align-items: stretch; }
-.side .keep { align-self: flex-start; margin-top: auto; }
-.side > :nth-last-child(2) { margin-bottom: 14px; }
+.side .evidence { margin-bottom: 14px; }
+.side .segments { margin-top: auto; }
+.side.gone { border-top-color: var(--remove); }
+.side.gone .evidence { opacity: 0.5; }
+.segments .remove[aria-pressed="true"] { background: var(--remove-wash); border-color: var(--remove); color: var(--remove); }
 .decide { display: grid; gap: 9px; margin-top: 12px; }
 .add-form { display: grid; gap: 8px; padding-top: 6px; }
 .add-form > p:first-child { color: var(--soft); margin-bottom: 8px; }

@@ -15,7 +15,7 @@ export const TERMS = {
   held: ["Waits until you decide", "It changes a Policy page, a rule for every agent in every project, and comes from a project's own files. Configuration > Approvals has a setting for this."],
   automatic: ["Applies automatically", "If you don't decide by then, knowr makes these changes for you. You can still undo them in Recent."],
   recent: ["Recent", "Changes made to your pages. Most happen without asking you. Open one to see what changed or to undo it."],
-  dispute: ["Dispute", "Two claims that contradict each other. Until it's settled, agents see both, marked as disputed. If you don't choose in time, knowr keeps the one with more sources, or the one with the newer source if it's a tie."],
+  dispute: ["Dispute", "Claims that contradict each other. Until it's settled, agents see all of them, marked as disputed. If you don't choose in time, knowr keeps the one with more sources, or the one with the newer source if it's a tie."],
   strength: ["Where a claim comes from", "Reviewed: a person approved it, and the name says who. Added by owner: you wrote it yourself. Agent: an agent told knowr. Imported: knowr collected it from a file, such as an agent's memory."],
   skipped: ["Left out", "Parts of the source that didn't become claims, and why. They're still in the source."],
   processing: ["Processing", "The model that turns sources into claims, one change at a time. The numbers count from when it last started. Pause makes it wait, after the change it's on, until you resume it. Restart also has it try failed changes again. Switching to another model does the same with that one, and a pause stays on."],

@@ -238,7 +238,7 @@ function actions(shown, done, after, models) {
   };
   const approve = () => run("approve", { by: "owner", head: shown.head }, shown.status === "waiting" ? "Approved." : "Kept without claims.", { action: "View", run: () => go("change", shown.change) });
   const reject = () => ask("Reject", "Why reject it?", (reason) => run("reject", { by: "owner", reason, head: shown.head }, "Rejected."), true);
-  const undo = () => ask("Undo", "Why undo it?", (reason) => run("undo", { by: "owner", reason }, !shown.settled ? "Undone. What it replaced is back." : shown.pages.some((page) => page.claims.some((claim) => claim.change === "removed")) ? "Undone. The removed claim is back, and the dispute stays closed." : "Undone. The dispute is open again."), true);
+  const undo = () => ask("Undo", "Why undo it?", (reason) => run("undo", { by: "owner", reason }, !shown.settled ? "Undone. What it replaced is back." : ["kept", "removed"].every((change) => shown.pages.some((page) => page.claims.some((claim) => claim.change === change))) ? "Undone. What it removed is back." : "Undone. The dispute is open again."), true);
   const redo = () => run("redo", { head: shown.head }, "Sent back to be processed again.");
   const again = () => act(() => api.tryAgain(state.space, shown.change), "It'll be tried again.");
   const button = (name, sign, act, look, key) => h("button", { class: look, onclick: act }, icon(sign), name, key && h("kbd", null, key));
@@ -302,48 +302,72 @@ const moment = (iso, dated) => h("time", { datetime: iso, title: full(iso) }, da
 
 export async function disputesView() {
   const items = await api.disputes(state.space);
-  return h("div", { class: "column wide" }, heading(["Disputes ", info("dispute")], "Claims that contradict each other. Choose the one to keep, or knowr settles it automatically."),
+  return h("div", { class: "column wide" }, heading(["Disputes ", info("dispute")], "Claims that contradict each other. Choose what to keep, or knowr settles it automatically."),
     items.length === 0 && empty("No open disputes", "Nothing knowr holds contradicts anything else right now."),
-    items.map((item) => conflict(item)));
+    items.map((item) => conflict(item, items)));
 }
 
-function conflict(item) {
-  const bar = h("footer", { class: "decide" });
-  const [marked] = item.claims;
-  const choose = (keep, question, label, message) => {
-    const note = h("p", { class: "problem", hidden: true, role: "alert" });
-    const field = h("input", { type: "text", placeholder: "Why? (optional)", "aria-label": "Why?", maxlength: state.overview.limits.reason });
-    const submit = async () => {
-      bar.querySelectorAll("button").forEach((button) => (button.disabled = true));
-      try {
-        await api.settle(state.space, marked.id, { keep, by: "owner", reason: field.value.trim() });
-        toast(message);
-        await refresh();
-        await draw();
-      } catch (error) {
-        bar.querySelectorAll("button").forEach((button) => (button.disabled = false));
+function conflict(item, items) {
+  const removed = new Set();
+  const total = h("span", { class: "faint", "aria-live": "polite" });
+  const tally = (keep, remove) => {
+    const kept = item.claims.length - removed.size;
+    return kept === 0 ? `${remove} ${removed.size}` : `${keep} ${kept}` + (removed.size ? `, ${remove.toLowerCase()} ${removed.size}` : "");
+  };
+  const note = h("p", { class: "problem", hidden: true, role: "alert" });
+  const field = h("input", { type: "text", placeholder: "Why? (optional)", "aria-label": "Why?", maxlength: state.overview.limits.reason });
+  const submit = async () => {
+    const controls = card.querySelectorAll("button, input");
+    controls.forEach((control) => (control.disabled = true));
+    note.hidden = true;
+    try {
+      const [keep, remove] = [false, true].map((gone) => item.claims.map((claim) => claim.id).filter((id) => removed.has(id) === gone));
+      await api.settle(state.space, item.claims[0].id, { keep, remove, by: "owner", reason: field.value.trim() });
+      toast(`Settled. ${tally("Kept", "Removed")}.`);
+    } catch (error) {
+      if (error.status !== 409) {
+        controls.forEach((control) => (control.disabled = false));
         note.textContent = error.message;
         note.hidden = false;
+        return;
       }
-    };
-    field.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") submit();
-      if (event.key === "Escape") idle();
-    });
-    bar.replaceChildren(note, h("p", null, question), field, h("div", { class: "buttons" }, h("button", { class: "primary", onclick: submit }, label), h("button", { onclick: () => idle() }, "Cancel")));
-    field.focus();
+      toast("Nothing was settled: this dispute changed after it was shown.", { bad: true });
+      await refresh();
+      return draw();
+    }
+    await refresh();
+    const shared = items.some((other) => other !== item && other.claims.some((claim) => removed.has(claim.id)));
+    if (shared || document.querySelectorAll(".conflict").length < 2) await draw();
+    else card.remove();
   };
-  const idle = () => bar.replaceChildren(h("div", { class: "buttons" }, h("button", { class: "tinted", onclick: () => choose("both", "Keep both claims and end the dispute?", "Keep both", "Settled. Both claims stay.") }, icon("dispute"), "Keep both")));
-  idle();
-  return h("section", { class: "conflict" },
-      h("p", { class: "facts" }, h("span", null, `Open since ${date(item.since)}`), h("span", { title: full(item.settles) }, `Settles automatically ${new Date(item.settles) > Date.now() ? near(item.settles) : "soon"}`)),
-      h("div", { class: "sides" }, item.claims.map((claim) => h("div", { class: "side" },
+  field.addEventListener("keydown", (event) => event.key === "Enter" && submit());
+  const show = () => (total.textContent = tally("Keeps", "Removes"));
+  const side = (claim) => {
+    const pick = (gone) => {
+      if (gone) removed.add(claim.id);
+      else removed.delete(claim.id);
+      box.classList.toggle("gone", gone);
+      keep.setAttribute("aria-pressed", String(!gone));
+      remove.setAttribute("aria-pressed", String(gone));
+      show();
+    };
+    const keep = h("button", { "aria-pressed": "true", onclick: () => pick(false) }, icon("check"), "Keep");
+    const remove = h("button", { class: "remove", "aria-pressed": "false", onclick: () => pick(true) }, icon("close"), "Remove");
+    const box = h("div", { class: "side" },
+      h("div", { class: "evidence" },
         h("button", { class: "claim", onclick: (event) => openClaim(claim.id, event.currentTarget) }, h("span", { class: "words" }, inline(claim.text))),
         h("p", { class: "facts" }, strength(claim), h("span", null, `Added ${date(claim.recorded)}`)),
         h("p", { class: "faint" }, h("a", { href: link("page", claim.page) }, titleOf(claim.page))),
-        claim.sources.map((source) => quote(source, source.quote)),
-        h("button", { class: "tinted keep", onclick: () => choose(claim.id, ["Keep \u201c", inline(claim.text), "\u201d and remove the other? It stays in knowr's history."], "Keep this one", "Settled. The other claim was removed.") }, icon("check"), "Keep this one")))),
-      bar);
+        claim.sources.map((source) => quote(source, source.quote))),
+      h("div", { class: "segments", role: "group", "aria-label": "Keep or remove this claim" }, keep, remove));
+    return box;
+  };
+  const card = h("section", { class: "conflict" },
+    h("p", { class: "facts" }, h("span", null, `Open since ${date(item.since)}`), h("span", { title: full(item.settles) }, `Settles automatically ${new Date(item.settles) > Date.now() ? near(item.settles) : "soon"}`)),
+    h("div", { class: "sides" }, item.claims.map(side)),
+    h("footer", { class: "decide" }, note, field, h("div", { class: "buttons" }, h("button", { class: "primary", onclick: submit }, icon("dispute"), "Settle"), total)));
+  show();
+  return card;
 }
 
 // Pages

@@ -124,7 +124,7 @@ def detail(repo: Repo, change_id: str) -> dict:
         "decision": applied["decision"] if applied else None,
         "applied_at": applied["when"] if applied else None,
         "undone": applied["undone"] if applied else None,
-        "settled": bool(applied and applied["settled"]),
+        "settled": bool(applied and "settle_dispute" in applied["ops"]),
         "sources": sources,
         "message": message,
         "summary": message.split("\n\n")[0] if message else None,
@@ -348,7 +348,7 @@ def undo(space: Space, change_id: str, name: str, reason: str, redo: bool = Fals
     """Undoes an applied change in a new commit on main. Claims it added go, claims it replaced, edited, or removed
     come back, and a page it created goes once it has no claims left; a claim changed since is left as it is and
     named. For a settled dispute, the claims it removed come back, no longer in dispute with those that stayed; if it
-    removed none, the dispute is open again. With redo, its sources move from main to a new change, to be processed again."""
+    kept or removed all of them, the dispute is open again. With redo, its sources move from main to a new change, to be processed again."""
     reason = _one_line(reason)
     if not reason:
         raise ReviewError(400, "give a reason for undoing")

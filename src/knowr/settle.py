@@ -94,8 +94,11 @@ def _settle(space: Space, pages: dict[str, str], claim_id: str, rivals: list[str
     if claim_id in kept:
         texts[pages[claim_id]] = edits.set_disputes(texts[pages[claim_id]], pages[claim_id], claim_id, [])
     change = changes.new_id(repo)
-    stay = ("both claims" if len(kept) == 2 else f"all {len(kept)} claims") if not removes else "one claim" if len(kept) == 1 else f"{len(kept)} claims"
-    summary = f"Settled a dispute: kept {stay}" + (f", removed {'one' if len(removes) == 1 else len(removes)}" if removes else "")
+    every = "both claims" if len(kept) + len(removes) == 2 else f"all {len(kept) + len(removes)} claims"
+    if not removes or not kept:
+        summary = f"Settled a dispute: {'removed' if removes else 'kept'} {every}"
+    else:
+        summary = f"Settled a dispute: kept {'one claim' if len(kept) == 1 else f'{len(kept)} claims'}, removed {'one' if len(removes) == 1 else len(removes)}"
     trailers = [f"Knowr-Change: {change}", "Knowr-Ops: settle_dispute=1" + (f", remove_claim={len(removes)}" if removes else "")]
     trailers += [f"Knowr-Settled: {side} {pages[side]}" for side in kept]
     trailers += [f"Knowr-Remove: {loser}: {reason}" for loser, reason in removes.items()]
@@ -130,9 +133,11 @@ def _end_disputes(space: Space, pages: dict[str, str], disputes: dict[str, list[
         review._fast_forward(space, commit)
 
 
-def decide(space: Space, index: Index, claim_id: str, keep: str, name: str, reason: str = "") -> dict:
-    """Settles the dispute a claim marks, as a person chose, as a change of its own on main: keep names the claim that stays,
-    and those it was in dispute with are removed, or it's "both", which keeps every claim and ends the dispute."""
+def decide(space: Space, index: Index, claim_id: str, keep: list[str], remove: list[str], name: str, reason: str = "") -> dict:
+    """Settles the dispute a claim marks, as a person chose, as a change of its own on main: the claims in keep stay and
+    those in remove go. Together they name every claim in the dispute, so one that changed since it was shown is refused."""
+    if both := set(keep) & set(remove):
+        raise ReviewError(400, f"{', '.join(sorted(both))} can't be both kept and removed")
     reason = review._one_line(reason)
     if len(reason) > review.REASON_LIMIT:
         raise ReviewError(400, f"the reason is {len(reason)} characters; the most is {review.REASON_LIMIT}")
@@ -147,11 +152,12 @@ def decide(space: Space, index: Index, claim_id: str, keep: str, name: str, reas
         rivals = [rival for claim in marked if claim.footnote for rival in claim.footnote.disputes if pages.get(rival) in texts]
         if not rivals:
             raise ReviewError(409, f"claim {claim_id} isn't disputing another claim now")
-        if keep not in ("both", claim_id, *rivals):
-            raise ReviewError(400, f"keep must be both or a claim in the dispute: {', '.join([claim_id, *rivals])}")
-        losers = [] if keep == "both" else rivals if keep == claim_id else [claim_id]
+        sides = [claim_id, *rivals]
+        if {*keep, *remove} != set(sides):
+            raise ReviewError(409, f"the dispute is between {', '.join(sides)} now, so keep and remove must name each of them")
+        stay = ", ".join(side for side in sides if side in keep)
         why = f"settled by {review._one_line(name)}" + (f": {reason}" if reason else "")
-        removes = {loser: f"lost a dispute with {keep}, {why}" for loser in losers}
+        removes = {side: f"lost a dispute with {stay}, {why}" if stay else f"removed with every claim in its dispute, {why}" for side in sides if side in remove}
         try:
             return _settle(space, pages, claim_id, rivals, removes, f"Knowr-Decision: {why}", datetime.now().astimezone())
         except EditError as error:
