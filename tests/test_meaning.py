@@ -134,3 +134,24 @@ def test_items_with_every_word_come_first_then_meaning_outranks_words():
     exact, partial, both, near = item("exact", has_all=True), item("partial"), item("both"), item("near", by_meaning=True)
     merged = _merged([exact, partial, both], [near, item("both", by_meaning=True), item("exact", by_meaning=True)])
     assert [(found.claim_id, found.by_meaning) for found in merged] == [("exact", False), ("both", False), ("near", True), ("partial", False)]
+
+
+def test_weak_matches_are_left_out_even_with_room_in_the_budget(space, search_model):
+    menu = "The data on Friday sales is on the lunch menu board."
+    commit(space, {"pages/reference/notes.md": page(("Disks", "k111111", DISK, None), title="Office"), "pages/reference/sales.md": page(("Menu", "k222222", menu, None), title="Sales Data")})
+    index = Index(space)
+    found = answer(index, REWORDED)
+    assert ids(found) == ["k111111"] and found.found == 1 and "sales.md" not in found.text
+    assert set(ids(answer(index, "data"))) == {"k222222"}
+    assert "k222222" in ids(answer(index, "Friday sales data"))
+
+
+def test_words_nothing_mentions_are_named(notes):
+    _, index = notes
+    text = ask(index, "BitLocker laptops zeppelin quagga")
+    assert text.endswith("\n\nNot mentioned anywhere: zeppelin, quagga")
+    assert "Not mentioned" not in ask(index, "BitLocker laptops")
+    assert "Not mentioned" not in ask(index, "BitLocker k222222")
+    assert "Not mentioned" not in answer(index, "BitLocker laptops zeppelin", min_terms=2).text
+    many = ask(index, "BitLocker " + " ".join(f"zq{number}x" for number in range(12)))
+    assert many.endswith("zq9x, and 2 more")

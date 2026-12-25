@@ -2,7 +2,7 @@
 
 **Request:**
 - `space`: defaults to the token's only space, or `me` locally.
-- `query`: text to search for. Words are matched separately and ranked, and claims are also matched by meaning (below). Agents should still add synonyms and related terms ("container images registry tags builds"). Leave it empty for a map of the whole space.
+- `query`: text to search for. Words are matched separately and ranked, and claims are also matched by meaning (below). Each call should ask about one topic, in plain words ("how container images are tagged"). Leave it empty for a map of the whole space.
 - `page`: a page path to fetch whole, instead of a query. A raw source's path works too, and returns the source with its origin.
 - `map`: return matching pages and sections instead of passages (below).
 - `budget`: in tokens (characters divided by 4), from 1 to 100,000; defaults to `default_budget`. It covers everything below the answer's first line.
@@ -14,6 +14,7 @@
 2. Results are grouped by page in score order, and in page order within a page. Each claim shows its ID, strength, and dates: `from` and `until` when the footnote gives them, otherwise the date it was recorded. Recorded and received dates are in the service's time zone ([02-deploy.md](02-deploy.md)).
 3. If `include_unprocessed` is on, matching lines from unprocessed and waiting sources follow in their own section, labeled as unprocessed, with their origin and the date they were received. A source that a newer one from the same origin replaces (the newer one's `previous` names it) is left out, so a file that changed shows only its latest version; `--page` still fetches the older one by its path. A deletion record from the vacuum is left out too, and since it names the file's last version, a deleted file isn't shown at all ([11-vacuum.md](11-vacuum.md)).
 4. Results stop at the budget, followed by a "More" line listing what matched but didn't fit: each page with its number of matches ("2 more matches" for a page that's partly shown), and unprocessed sources.
+5. Last, "Not mentioned anywhere" lists up to 10 of the query's words that nothing in the space has. It's left out when `min_terms` is above 1 and when nothing matched.
 
 No language model is involved; the calling agent reasons over the briefing.
 
@@ -38,6 +39,7 @@ A query also finds claims that say the same thing in other words. A search model
 - **What it finds:** the 20 claims closest to the query, down to the model's cutoff, or its `notes_cutoff` when `min_terms` is above 1, as for notes on a prompt. Those claims don't need `min_terms` words.
 - **Cutoffs:** 0.25 and 0.40 for the model in the image. For another, knowr compares sample questions with sample passages, and puts the cutoffs 25% and 70% of the way from the average score of those that don't belong together to that of those that do. `cutoff` and `notes_cutoff` in the model's entry replace them.
 - **Order:** claims and text with every word of the query come first, ranked by words. The rest are merged by their rank in each list, with meaning counting 8 times as much as words.
+- **Weak matches:** a claim less than 70% as close to the query as the closest one is left out, even if there's room in the budget. When no claim reaches the cutoff, the cutoff takes the closest one's place. A claim with every word of the query stays, and so do claims the model hasn't read yet, uncited text, and unprocessed sources.
 - **Tag:** a claim found only by meaning says `by meaning` in its tag, so an agent can tell a loose match from an exact one.
 - **Words only:** uncited text, unprocessed sources, `map`, and `as_of`.
 - **While claims are read:** new claims are read in the background when there are more than 256, or when a server runs the model. Until then, `ask` finds by meaning the ones that have been read.

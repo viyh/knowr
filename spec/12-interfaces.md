@@ -44,7 +44,7 @@ MCP runs over stdio or HTTP. `knowr mcp` starts the MCP adapter, `knowr-mcp`, ov
 
 The server instructions, loaded at session start:
 
-> knowr is the knowledge base for this space. Call ask before working on a topic, with synonyms and related terms in the query; call it with no query for the space's standing rules and what it covers. When you learn something durable (a fact, decision, preference, procedure, or change in status), call tell with the text. To turn unprocessed sources into claims, call process, fill in the worksheet it returns, and call process again with the operations. knowr decides what applies; only people review or undo changes. If tell fails because knowr is down, keep the text in your own memory files instead; knowr's vacuum can pick it up from there.
+> knowr is the knowledge base for this space. Call ask before working on a topic: one topic a call, in plain words; call it with no query for the space's standing rules and what it covers. When you learn something durable (a fact, decision, preference, procedure, or change in status), call tell with the text. To turn unprocessed sources into claims, call process, fill in the worksheet it returns, and call process again with the operations. knowr decides what applies; only people review or undo changes. If tell fails because knowr is down, keep the text in your own memory files instead; knowr's vacuum can pick it up from there.
 
 With `map.summary` on, knowr adds one line per space after these instructions ([10-ask.md](10-ask.md)). The adapter fetches them from the service when it starts, so they always match the service.
 

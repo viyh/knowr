@@ -184,7 +184,7 @@ Each claim has a strength: `reviewed` (a person approved it), `agent`, or `impor
 
 ## Finding things: ask and the topic map
 
-`ask` ranks claims, page text, titles, headings, and keywords, groups the results by page, and stops at a token budget:
+`ask` ranks claims, page text, titles, headings, and keywords, leaves out weak matches, groups the results by page, and stops at a token budget. It ends with the query's words that nothing mentions:
 
 ```
 ask "python packages" (budget 2000, used 310)

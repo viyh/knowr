@@ -25,8 +25,8 @@ FALLBACK = "keep the text in your own memory files instead; knowr's vacuum can p
 
 ASK = (
     "Search the knowledge base. With a query, returns the best-matching claims, page text, and unprocessed sources, "
-    "grouped by page, each with its source and dates, within a token budget; put synonyms and related terms in the "
-    "query. With no query, returns the space's standing rules, the claims on its policy pages, then its topic map: "
+    "grouped by page, each with its source and dates, within a token budget, and names the query's words "
+    "that nothing mentions. Ask about one topic a call, in plain words, and call again for another topic. With no query, returns the space's standing rules, the claims on its policy pages, then its topic map: "
     "its folders, pages, sections, keywords, and unprocessed sources. With map and a query, returns only the map entries that match. With page, returns that page or raw "
     "source whole. With as_of, a date, returns the claims as they stood then, and what became of each since."
 )

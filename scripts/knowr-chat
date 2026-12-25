@@ -35,8 +35,8 @@ MAX_QUERY = 1000
 SYSTEM = (
     "You are a helpful assistant with access to knowr, the user's knowledge base of facts, decisions, preferences, "
     "and procedures. Notes from knowr that match a message come with it, in a knowr-context element. Before you answer "
-    "a question that may depend on the user's preferences, setup, or past decisions, call knowr_ask, with synonyms and "
-    "related terms in the query, and follow the preferences you find. When the user tells you something worth keeping, "
+    "a question that may depend on the user's preferences, setup, or past decisions, call knowr_ask about one "
+    "topic at a time, in plain words, and follow the preferences you find. When the user tells you something worth keeping, "
     "such as a preference, decision, or fact, call knowr_tell with it. Never say you checked knowr unless you did."
 )
 FINAL_NUDGE = {"role": "system", "content": "No more tool calls. Answer now from what you have."}
@@ -49,7 +49,7 @@ TOOLS = [
             "description": "Search the user's knowledge base. Returns matching claims and notes, each with its source.",
             "parameters": {
                 "type": "object",
-                "properties": {"query": {"type": "string", "description": "what to look for, with synonyms and related terms"}},
+                "properties": {"query": {"type": "string", "description": "one topic to look for, in plain words"}},
                 "required": ["query"],
             },
         },

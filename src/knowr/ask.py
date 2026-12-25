@@ -30,6 +30,10 @@ MEANING_TOP = 20
 """The most claims a query finds by meaning."""
 MEANING_WEIGHT = 8.0
 """How much a claim's rank by meaning counts, next to its rank by words."""
+CLOSE_SHARE = 0.7
+"""How close to the query's meaning a claim must be, as a share of the closest one."""
+GAPS_LIMIT = 10
+"""The most words an answer lists as found nowhere."""
 RANK_OFFSET = 60
 """Added to each rank before taking its reciprocal."""
 PROJECT_PAGES = 10
@@ -154,7 +158,9 @@ def answer(
             if model and vector and snapshot.vectors == model.name:
                 near = _near(snapshot, vector, model.cutoff(min_terms > 1), asked, keeps)
                 match.items = _merged(match.items, near)
-            body, shown = _passages(snapshot, match, budget)
+                _drop_weak(snapshot, match, vector, model.cutoff(min_terms > 1))
+            gaps = _gaps(snapshot, match) if min_terms == 1 and not narrow.exact else []
+            body, shown = _passages(snapshot, match, budget, gaps)
             header, found = f'ask "{query}"', len(match.items)
     return Answer(f"{header} (budget {budget}, used {tokens(body)})\n\n{body}", found, shown)
 
@@ -503,6 +509,31 @@ def _merged(items: list[Item], near: list[Item]) -> list[Item]:
     return [item for item in items if item.has_all] + [found[place] for place in rest]
 
 
+def _drop_weak(snapshot: Snapshot, match: Match, vector: list[float], cutoff: float) -> None:
+    """Drops claims much further from the query's meaning than the closest one. A claim with every word of the query
+    stays, and so do claims the search model hasn't read yet and text that isn't a claim."""
+    claims = list({item.claim_id for item in match.items if item.claim_id})
+    close = dict(
+        snapshot.con.execute(
+            """
+            SELECT d.claim_id, max(list_inner_product(v.v, ?::FLOAT[])) FROM doc d JOIN vector v ON v.passage = d.passage AND len(v.v) = ?
+            WHERE d.kind = 'claim' AND list_contains(?, d.claim_id) GROUP BY d.claim_id
+            """,
+            [vector, len(vector), claims],
+        ).fetchall()
+    )
+    least = CLOSE_SHARE * max([cutoff, *close.values()])
+    match.items = [item for item in match.items if item.has_all or close.get(item.claim_id, least) >= least]
+
+
+def _gaps(snapshot: Snapshot, match: Match) -> list[str]:
+    """The query's words that nothing in the space has, in the query's order. A claim's ID isn't one."""
+    words, stems = [word for word, _ in match.terms], [term for _, term in match.terms]
+    known = {term for (term,) in snapshot.con.execute("SELECT term FROM fts_main_doc.dict WHERE list_contains(?, term)", [stems]).fetchall()}
+    claims = {claim for (claim,) in snapshot.con.execute("SELECT claim_id FROM fact_claim_version WHERE list_contains(?, claim_id)", [words]).fetchall()}
+    return [word for word, term in match.terms if term not in known and word not in claims]
+
+
 def _size(snapshot: Snapshot) -> int:
     """Pages plus unprocessed sources: what the map lists."""
     (pages,) = snapshot.con.execute("SELECT count(*) FROM page").fetchone()
@@ -510,21 +541,22 @@ def _size(snapshot: Snapshot) -> int:
     return pages + sources
 
 
-def _passages(snapshot: Snapshot, match: Match, budget: int) -> tuple[str, tuple[Item, ...]]:
+def _passages(snapshot: Snapshot, match: Match, budget: int, gaps: list[str]) -> tuple[str, tuple[Item, ...]]:
     """The best-scoring items that fit in the budget, as text, and those items, best first."""
     candidates = match.items[:MAX_ITEMS]
     if not candidates:
         return "No matches.", ()
-    view = _PassageView(snapshot, match, candidates)
+    view = _PassageView(snapshot, match, candidates, gaps)
     count = _fit_count(view.render, len(candidates), budget)
     return view.render(count), tuple(candidates[:count])
 
 
 class _PassageView:
-    """Renders the best-scoring items, grouped by page, with a More line for the rest."""
+    """Renders the best-scoring items, grouped by page, with a More line for the rest and a line for words found nowhere."""
 
-    def __init__(self, snapshot: Snapshot, match: Match, candidates: list[Item]):
+    def __init__(self, snapshot: Snapshot, match: Match, candidates: list[Item], gaps: list[str] | None = None):
         self.match = match
+        self.gaps = gaps or []
         self.candidates = candidates
         con = snapshot.con
         claim_ids = sorted({item.claim_id for item in candidates if item.claim_id})
@@ -600,6 +632,9 @@ class _PassageView:
         more = self._more(rest, {item.page or SOURCES for item in shown})
         if more:
             blocks.append(more)
+        if self.gaps:
+            extra = len(self.gaps) - GAPS_LIMIT
+            blocks.append("Not mentioned anywhere: " + ", ".join(self.gaps[:GAPS_LIMIT]) + (f", and {extra} more" if extra > 0 else ""))
         return "\n\n".join(blocks)
 
     def _tag(self, claim_id: str | None, by_meaning: bool) -> str:
