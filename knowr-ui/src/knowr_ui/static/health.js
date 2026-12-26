@@ -338,7 +338,7 @@ function searching(health) {
 const EVERY_UNITS = { h: "hour", d: "day", w: "week" };
 
 /** How much a defrag would look at. */
-const left = ({ gather, strays, similar, organize }) => gather + strays + similar + organize;
+const left = ({ gather, strays, similar, organize }) => (gather ? 1 : 0) + strays + similar + organize;
 
 const DOING = { gather: "Gathering", strays: "Gathering", similar: "Merging", organize: "Organizing" };
 const waits = (health) => !["Ready", "Working"].includes(STATUS.distilling(health)[2]);
@@ -369,7 +369,7 @@ function defrag(health) {
     h("table", { class: "stages" },
       h("thead", null, h("tr", null, ["Stage", "To look at", "So far"].map((name) => h("th", { scope: "col" }, name)))),
       h("tbody", null,
-        stage("gather", [gather && count(gather, "page"), strays && count(strays, "stray claim")], `${count(gathered, "page")} joined`),
+        stage("gather", [gather && `1 gathering of ${count(gather, "page")}`, strays && count(strays, "stray claim")], `${count(gathered, "page")} joined`),
         stage("merge", [similar && count(similar, "group")], `${count(merged, "claim")} merged`),
         stage("organize", [organize && count(organize, "big page")], `${count(subpages, "subpage")} now`))),
     facts([
