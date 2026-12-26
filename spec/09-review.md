@@ -2,7 +2,7 @@
 
 ## Approval rules
 
-After each processing run, knowr decides, records the decision in the page commit (`Knowr-Approvals`), and applies at once what the approval rules allow, adding `Knowr-Decision: auto`. By default only one thing waits for a person, in any space: a change to a `policy` page from a project's own files (`project_rules`). Otherwise knowr keeps its best current version of the truth on its own, and each case resolves itself ([Resolving on its own](#resolving-on-its-own)). A person reads what applied with `knowr recent` and undoes a mistake with `knowr undo`. A space can still make changes wait by turning `wait` settings or `review` rules on; anything waiting resolves itself after `apply_after`, but for `project_rules`.
+After each processing run, knowr decides, records the decision in the page commit (`Knowr-Approvals`), and applies at once what the approval rules allow, adding `Knowr-Decision: auto`. By default two things wait for a person, in any space: a rule from a project's own files that would reach other projects (`project_rules`), and claims merged into one that leaves out some of their words (`merge`). Otherwise knowr keeps its best current version of the truth on its own, and each case resolves itself ([Resolving on its own](#resolving-on-its-own)). A person reads what applied with `knowr recent` and undoes a mistake with `knowr undo`. A space can still make changes wait by turning `wait` settings or `review` rules on; anything waiting resolves itself after `apply_after`, but for `project_rules`.
 
 The trailer is `applied (<reasons>)` when the approval rules apply a change and `waiting (<reasons>)` when they make one wait. If the apply itself fails, such as on a conflict with main, the change waits as `waiting (applying it automatically failed: <why>)`. Reasons name the page, its kind, and the rule's action, or the `wait` setting, such as `replaces kp2r8tc (reviewed) with agent text`. An applied change's reasons start with the notes the approval rules made, such as `redacts a secret`, and end with the rule that let it apply.
 
@@ -25,6 +25,7 @@ wait:
   left_out: false
   truncated: false
   share: false
+  merge: true
   project_rules: true
 
 apply_after: 1d
@@ -54,21 +55,22 @@ rules:
     stale_after: 365d
 ```
 
-- **Matching:** a rule can match on `kind` and on `path` (a glob such as `pages/*/work/**`). For each page a change touches, the last matching rule wins, as in CODEOWNERS. Across pages, the strictest action wins: `review` over `auto-if-additive` over `auto`.
+- **Matching:** a rule can match on `kind` and on `path` (a glob such as `pages/*/work/**`). For each page a change touches, the last matching rule wins, as in CODEOWNERS. A `reference` page's `Rules`, `Steps`, and `Status` sections match as `policy`, `procedure`, and `status` when their claims change, as well as the page itself. Across pages, the strictest action wins: `review` over `auto-if-additive` over `auto`.
 - **`auto`:** apply if validation passes.
 - **`auto-if-additive`:** apply only if every operation is `create_page`, `add_claim`, or `add_source`.
 - **`review`:** wait for a person, until `apply_after`.
-- **`wait`, whatever the rules say:** each is off (`false`, the default for all but `project_rules`: the case resolves on its own, with a note) or on (`true`: the change waits for a person, until `apply_after`):
+- **`wait`, whatever the rules say:** each is off (`false`, the default for all but `merge` and `project_rules`: the case resolves on its own, with a note) or on (`true`: the change waits for a person, until `apply_after`):
   - `conflict`: any `flag_conflict`. Off, it becomes a dispute.
   - `stronger_claim`: any `replace_claim` of a claim stronger than the source's trust (any agent's source against a reviewed claim). One that cites a newer version of a file the claim came from doesn't count, since the file's author updated it. Off by default.
   - `removal`: any `remove_claim` from a source weaker than `reviewed`. Off by default.
   - `late_fact`: a `replace_claim` whose `valid_from` is earlier than the target claim's `valid_from` (an older fact arriving late). Off, `late_facts` decides. For a target claim with no `valid_from`, `undated_since` picks the date: `source`, the default, takes its newest source's, each source dated by when the file was last modified if the vacuum saw it ([11-vacuum.md](11-vacuum.md)), or else by when knowr received it, and falls back to the day the claim was recorded when no source date is known; `recorded` always takes the day it was recorded, which after a backlog applies can be much later than the fact.
   - `instruction`: any `skipped` entry with reason `instruction`, since the source may be trying to steer an agent. Off, the lines are skipped and the rest applies with a note. Skips in a `lint` source don't count, since knowr wrote its task lines ([13-index-lint.md](13-index-lint.md)).
   - `secret`: any `skipped` entry with reason `secret`. The value never reaches a page either way. Off by default.
-  - `left_out`: operations left out, or skip notes cleared, on the last try because they failed their checks, or lines still neither cited nor skipped ([07-tell-process.md](07-tell-process.md)). Off by default.
+  - `left_out`: operations left out, or skip notes cleared, on the last try because they failed their checks, or lines still neither cited nor skipped ([07-tell-process.md](07-tell-process.md)). Operations left out of a defrag don't count, since their claims stay as they are. Off by default.
   - `truncated`: a worksheet whose budget left out claims on pages its sources name or citing earlier versions of their files ([07-tell-process.md](07-tell-process.md#choosing-context-deterministic)). Off by default.
   - `share`: any source that came on channel `share`. Off by default.
-  - `project_rules`: any change to a `policy` page with a source from a project's own files (origin tool `projects`, [11-vacuum.md](11-vacuum.md#projects)), since every agent gets policy pages in every project. On by default. It waits until a person decides: `apply_after` doesn't apply it.
+  - `merge`: claims merged into one that leaves out some of their words ([13-index-lint.md](13-index-lint.md#defrag)). On by default.
+  - `project_rules`: any change to a `policy` page with a source from a project's own files (origin tool `projects`, [11-vacuum.md](11-vacuum.md#projects)), since every agent gets policy pages in every project; or to the `Rules` section of a page whose file isn't named for that project's folder, since another project's sessions get those. Claims from those files that a defrag moves or merges count the same way. On by default. It waits until a person decides: `apply_after` doesn't apply it.
 - **`apply_after`:** how long a waiting change waits, as `30m`, `6h`, or `1d` (the default). Upkeep then applies it whatever it waited for, but for `project_rules`, its reasons kept as notes, under `waited past apply_after`; one whose apply fails goes back to be processed again.
 - **`personal_data`:** what happens at intake to text that looks like personal data ([03-security.md](03-security.md#personal-data)). `mode` is `redact`, `approve`, or `allow` (the default; a space made with `--team` gets `redact`), `kinds` sets a mode for `email`, `phone`, `ip`, `home_path`, or `local_name`, and `allow` lists regular expressions whose full matches don't count, such as a team's own email domain (`'.*@crew\.example'`).
 
@@ -101,8 +103,8 @@ Each rewrite adds a note to the change's reasons, such as `a new claim disputes 
 - `knowr recent [--since 7d]` lists the changes that applied in that time (hours, days, or weeks), settled disputes included, newest first: the change, when, the files its sources came from, counts of new pages and claims added, replaced, removed, and given new sources, and a flag for anything worth a look: a note the approval rules made (a skipped secret, operations left out), replaced or removed claims, or an undo.
 - `knowr show <change> [--source]` shows one change on the review screen, open or applied. An applied one shows how it applied, the notes the approval rules made, and how to undo it, or the undo that did.
 - `knowr undo <change> --reason TEXT [--redo]` undoes an applied change in a new commit on main, so history keeps both:
-  - claims it added go (recorded as removed, with the reason), claims it replaced, edited, gave new sources, or removed come back as they were, a heading it added goes once nothing is left under it, and a page it created goes once it has no claims left;
-  - a claim changed since by a later change or a person is left as it is and named in the output and the commit;
+  - claims it added go (recorded as removed, with the reason), claims it replaced, edited, gave new sources, or removed come back as they were, claims it moved go back to their page and section, a heading it added goes once nothing is left under it, and a page it created goes once it has no claims left;
+  - a claim changed since by a later change or a person, or moved on to another page, is left as it is and named in the output and the commit;
   - for a settled dispute, the claims it removed come back, the claims that stayed aren't touched, and the dispute with those stays closed; a dispute whose claims were all kept, or between claims that were all removed, is open again, for another `disputes.settle_after`;
   - the commit records `Knowr-Undo: <change>` and `Knowr-Decision: undone by <name>: <reason>`;
   - its source stays on main and isn't processed again. With `--redo`, the source moves from main to a new change, to be processed again; that's refused when a claim was left as it is, since the claim would cite a source that's gone, and when the change has no sources.
@@ -115,9 +117,9 @@ Each rewrite adds a note to the change's reasons, such as `a new claim disputes 
   - where each source came from, and what the change would change, in counts;
   - notes from the processing run: lines skipped (by source line number; lines skipped as not durable share one note), conflicts, operations left out, and lines missed;
   - each source, numbered as claims cite it, folded past 15 lines (`f` shows it whole), with redactions shown;
-  - the changes by page: each claim added, replaced (with what it said and why), given new sources, edited, or removed (with why), under its section, with the source lines it cites.
+  - the changes by page: each claim added, replaced (with what it said and why), given new sources, edited, moved (with where it was), merged (with what each claim said), or removed (with why), under its section, with the source lines it cites.
 - Headings are bold, and claims added, replaced, and removed are green, yellow, and red, unless `NO_COLOR` is set.
-- **Actions:** approve (apply), reject (with a reason; the branch moves to `knowr/rejected/<id>`), or skip. An unprocessed change's worksheet can be printed, so a session can fill it in.
+- **Actions:** approve (apply), reject (with a reason; the branch moves to `knowr/rejected/<id>`), process again (a waiting change is unprocessed again), or skip. An unprocessed change's worksheet can be printed, so a session can fill it in.
 - `knowr recheck [--dry-run]` decides each waiting change again under the approval rules and config as they are now, after either changes. It works from what the page commit records (the operations' names, the lines skipped, the pages and their kinds, and the reasons that depended on claims as they stood), so nothing is processed again. One that now passes applies as `auto`; one still waiting gets its new reasons. `--dry-run` only lists what would change.
 - The web UI ([12-interfaces.md](12-interfaces.md#web-ui)) shows the same things and does the same actions: approve, reject, redo, and undo, recorded as done by `owner`. It also settles disputes, which the CLI doesn't.
 - Review, recent, show, undo, and recheck aren't offered over MCP or the network API. The CLI does them all, where review requires an interactive terminal, and the web UI does all but recheck, for a browser that signed in.

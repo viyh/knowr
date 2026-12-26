@@ -10,6 +10,8 @@ from knowr import projects
 from knowr.changes import first_line
 from knowr.index import Index, Snapshot, local_time, stored_time
 from knowr.meaning import Model, Unavailable
+from knowr.pages import claim_kind, main_page
+from knowr.words import plural
 
 MAX_BUDGET = 100_000
 MAX_ITEMS = 2000
@@ -23,6 +25,7 @@ SUMMARY_LIMIT = 400
 RULES_SHARE = 0.5
 """The share of a no-query answer's budget the standing rules may use; the table of contents gets the rest."""
 RULES_HEAD = "Standing rules, from the space's policy pages:"
+PROJECT_RULES_HEAD = "Standing rules, from this project's own page and the space's policy pages:"
 KEYWORD_WEIGHT = 2.0
 PROJECT_WEIGHT = 1.25
 """How much more what belongs to the session's project scores."""
@@ -139,7 +142,7 @@ def answer(
         elif page is not None:
             header, body = f"ask --page {page}", _whole_page(snapshot, page, budget)
         elif not query:
-            rules, shown = _rules(snapshot, math.floor(budget * RULES_SHARE))
+            rules, shown = _rules(snapshot, math.floor(budget * RULES_SHARE), project)
             rest = budget - tokens(rules) - 1 if rules else budget
             contents = _contents(snapshot, rest, project) if map_on else MAP_OFF
             header, body = "ask", f"{rules}\n\n{contents}" if rules else contents
@@ -163,7 +166,6 @@ def answer(
             body, shown = _passages(snapshot, match, budget, gaps)
             header, found = f'ask "{query}"', len(match.items)
     return Answer(f"{header} (budget {budget}, used {tokens(body)})\n\n{body}", found, shown)
-
 
 
 def _as_of(snapshot: Snapshot, query: str, day: date, budget: int) -> tuple[str, int]:
@@ -206,7 +208,7 @@ def _as_of(snapshot: Snapshot, query: str, day: date, budget: int) -> tuple[str,
                 lines.append(f"- {_clip(row[3])} {_then_tag(row)}")
             blocks.append("\n".join(lines))
         if count < len(rows):
-            blocks.append(f"More: {_count(len(rows) - count, 'claim')}")
+            blocks.append(f"More: {plural(len(rows) - count, 'claim')}")
         return "\n\n".join(blocks)
 
     return _fit(render, len(rows), budget), len(rows)
@@ -243,7 +245,7 @@ def summary(index: Index) -> str | None:
         line = f"{snapshot.space}: {description}" if description else f"{snapshot.space}:"
         listed = []
         for folder, count in sorted(folders.items(), key=lambda item: (-item[1], item[0])):
-            candidate = listed + [f"{folder} ({_count(count, 'page')})"]
+            candidate = listed + [f"{folder} ({plural(count, 'page')})"]
             if len(f"{line} Largest folders: {', '.join(candidate)}.") > SUMMARY_LIMIT:
                 break
             listed = candidate
@@ -417,7 +419,7 @@ def _keeps(snapshot: Snapshot, narrow: Narrow) -> Callable[[Item], bool]:
     if narrow.since:
         since = stored_time(narrow.since)
         recent = {
-            "claim": those("SELECT claim_id FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL AND recorded_from >= ?", since),
+            "claim": those("SELECT claim_id FROM current_claim WHERE recorded_from >= ?", since),
             "prose": those("SELECT path FROM page WHERE changed >= ?", since),
             "source": those("SELECT path FROM raw_source WHERE CAST(received_at AS TIMESTAMPTZ) >= CAST(? AS TIMESTAMPTZ)", narrow.since.isoformat()),
         }
@@ -564,15 +566,15 @@ class _PassageView:
             row[0]: row[1:]
             for row in con.execute(
                 """
-                SELECT claim_id, strength, valid_from, valid_until, recorded_from, disputes FROM fact_claim_version
-                WHERE status = 'current' AND recorded_to IS NULL AND list_contains(?, claim_id)
+                SELECT claim_id, strength, valid_from, valid_until, recorded_from, disputes FROM current_claim
+                WHERE list_contains(?, claim_id)
                 """,
                 [claim_ids],
             ).fetchall()
         }
         self.disputed: dict[str, list[str]] = {}
         for claim_id, disputes in con.execute(
-            "SELECT claim_id, disputes FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL AND len(disputes) > 0"
+            "SELECT claim_id, disputes FROM current_claim WHERE len(disputes) > 0"
         ).fetchall():
             for other in disputes:
                 self.disputed.setdefault(other, []).append(claim_id)
@@ -664,7 +666,7 @@ class _PassageView:
             key = item.page or SOURCES
             counts[key] = counts.get(key, 0) + 1
         entries = [
-            f"{key} ({_count(count, 'more match', 'more matches') if key in shown else _count(count, 'match', 'matches')})"
+            f"{key} ({plural(count, 'more match', 'more matches') if key in shown else plural(count, 'match', 'matches')})"
             for key, count in counts.items()
         ]
         return _more_line(entries)
@@ -688,9 +690,9 @@ def _map(snapshot: Snapshot, query: str, budget: int) -> str:
         sections = [key for key in match.section_scores if key[0] == page and key in match.section_words]
         for key in sorted(sections, key=lambda key: (-match.section_scores[key], key[1])):
             path, claims, _ = details[page]["sections"][key[1]]
-            lines.append(f"  - {' > '.join(path)} ({_count(claims, 'claim')})" + _matched(match.section_words[key], words, order))
+            lines.append(f"  - {' > '.join(path)} ({plural(claims, 'claim')})" + _matched(match.section_words[key], words, order))
         entries.append("\n".join(lines))
-    tail = f"Unprocessed sources: {_count(sources, 'match', 'matches')}" if sources else ""
+    tail = f"Unprocessed sources: {plural(sources, 'match', 'matches')}" if sources else ""
 
     def render(count: int) -> str:
         blocks = ["\n".join(entries[:count])] if count else []
@@ -708,18 +710,27 @@ def _matched(found: set[str], words: dict[str, str], order: list[str]) -> str:
     return f", matched: {', '.join(dict.fromkeys(shown))}" if shown else ""
 
 
-def _rules(snapshot: Snapshot, budget: int) -> tuple[str, tuple[Item, ...]]:
-    """The claims of policy pages, in page order, that fit in the budget, as text, and those claims; nothing if none fit."""
+def _rules(snapshot: Snapshot, budget: int, project: projects.Project | None = None) -> tuple[str, tuple[Item, ...]]:
+    """The rules that fit in the budget, as text, and those claims; nothing if none fit. The project's own
+    rules, from Rules sections, come first, then the claims of policy pages, each in page order."""
     rows = snapshot.con.execute(
         """
-        SELECT d.page, d.section, d.claim_id, d.line_from, d.text FROM doc d JOIN page p ON p.path = d.page
-        WHERE d.kind = 'claim' AND p.kind = 'policy' ORDER BY d.page, d.section, d.line_from
+        SELECT d.page, d.section, d.claim_id, d.line_from, d.text, p.kind, s.path FROM doc d JOIN page p ON p.path = d.page
+        LEFT JOIN section s ON s.page = d.page AND s.ordinal = d.section
+        WHERE d.kind = 'claim' ORDER BY d.page, d.section, d.line_from
         """
     ).fetchall()
-    items = [Item("claim", page, section, claim_id, None, line, text, 0.0) for page, section, claim_id, line, text in rows]
+    rules = [
+        row for row in rows
+        if row[5] == "policy" or (project and claim_kind(row[5], row[6] or ()) == "policy" and project.rules(row[0], row[2]))
+    ]  # fmt: skip
+    rules.sort(key=lambda row: row[5] == "policy")
+    items = [Item("claim", page, section, claim_id, None, line, text, 0.0) for page, section, claim_id, line, text, *_ in rules]
     if not items:
         return "", ()
     view = _RulesView(snapshot, Match(items, {}, {}, {}, {}, []), items)
+    if rules[0][5] != "policy":
+        view.head = PROJECT_RULES_HEAD
     count = _fit_count(view.render, len(items), budget)
     if count == 0 and tokens(view.render(0)) > budget:
         return "", ()
@@ -729,8 +740,10 @@ def _rules(snapshot: Snapshot, budget: int) -> tuple[str, tuple[Item, ...]]:
 class _RulesView(_PassageView):
     """Renders standing rules, grouped by page, with a More line counting the rules left out."""
 
+    head = RULES_HEAD
+
     def render(self, count: int) -> str:
-        return f"{RULES_HEAD}\n\n{super().render(count)}"
+        return f"{self.head}\n\n{super().render(count)}"
 
     def _more(self, rest: list[Item], shown: set[str]) -> str:
         if not rest:
@@ -738,7 +751,7 @@ class _RulesView(_PassageView):
         counts: dict[str, int] = {}
         for item in rest:
             counts[item.page] = counts.get(item.page, 0) + 1
-        entries = [f"{page} ({_count(count, 'more rule' if page in shown else 'rule')})" for page, count in counts.items()]
+        entries = [f"{page} ({plural(count, 'more rule' if page in shown else 'rule')})" for page, count in counts.items()]
         return _more_line(entries)
 
 
@@ -804,8 +817,8 @@ def _sources_block(sources: list[tuple], count: int) -> str:
             sources[source] = sources.get(source, 0) + 1
         ranked = sorted(sources.items(), key=lambda item: (-item[1], item[0]))
         named = ", ".join(f"{source} ({number})" for source, number in ranked[:MORE_SOURCES])
-        others = f", and {_count(len(ranked) - MORE_SOURCES, 'other source')}" if len(ranked) > MORE_SOURCES else ""
-        lines.append(f"More: {_count(len(rest), 'more unprocessed source')}, from {named}{others}")
+        others = f", and {plural(len(ranked) - MORE_SOURCES, 'other source')}" if len(ranked) > MORE_SOURCES else ""
+        lines.append(f"More: {plural(len(rest), 'more unprocessed source')}, from {named}{others}")
     return "\n".join(lines)
 
 
@@ -818,8 +831,8 @@ def _page_contents(snapshot: Snapshot, budget: int, project: projects.Project | 
     (unprocessed,) = con.execute(f"SELECT count(*) FROM raw_source WHERE status IN ('unprocessed', 'waiting') AND path NOT IN ({HIDDEN})").fetchone()
     description = snapshot.config["description"].strip()
     head = [f"{snapshot.space}: {description}" if description else f"{snapshot.space}:"]
-    counts = f"{_count(len(paths), 'page')}, {_count(claims, 'claim')}"
-    head.append(counts + (f", {_count(unprocessed, 'unprocessed source')}" if unprocessed else ""))
+    counts = f"{plural(len(paths), 'page')}, {plural(claims, 'claim')}"
+    head.append(counts + (f", {plural(unprocessed, 'unprocessed source')}" if unprocessed else ""))
     intro = "\n".join(head)
     folders: dict[str, list[str]] = {}
     for path in paths:
@@ -839,7 +852,7 @@ def _page_contents(snapshot: Snapshot, budget: int, project: projects.Project | 
                     for path_parts, section_claims, keywords in detail["sections"].values():
                         if path_parts:
                             extra = f", keywords: {', '.join(keywords)}" if keywords else ""
-                            lines.append(f"  - {' > '.join(path_parts)} ({_count(section_claims, 'claim')}){extra}")
+                            lines.append(f"  - {' > '.join(path_parts)} ({plural(section_claims, 'claim')}){extra}")
             blocks.append("\n".join(lines))
         return "\n\n".join(blocks)
 
@@ -858,7 +871,7 @@ def _page_contents(snapshot: Snapshot, budget: int, project: projects.Project | 
         if count:
             blocks.append("\n".join(folder_lines[name] for name in names[:count]))
         if count < len(names):
-            blocks.append(f"More: {_count(len(names) - count, 'folder')}")
+            blocks.append(f"More: {plural(len(names) - count, 'folder')}")
         return "\n\n".join(blocks)
 
     return _fit(summarized, len(names) + len(own), budget)
@@ -868,8 +881,8 @@ def _project_pages(con, project: projects.Project) -> list[str]:
     """The project's pages: those named for it, then those with the most claims collected from it."""
     rows = con.execute(
         """
-        SELECT page, count(*) FROM fact_claim_version
-        WHERE status = 'current' AND recorded_to IS NULL AND list_contains(?, claim_id) GROUP BY page
+        SELECT page, count(*) FROM current_claim
+        WHERE list_contains(?, claim_id) GROUP BY page
         """,
         [sorted(project.claims)],
     ).fetchall()
@@ -885,7 +898,7 @@ def _page_details(con, paths: list[str]) -> dict[str, dict]:
         "SELECT path, title, kind, claims, changed, keywords FROM page WHERE list_contains(?, path) ORDER BY path", [paths]
     ).fetchall()
     for path, title, kind, claims, changed, frontmatter in rows:
-        details[path] = {"path": path, "title": title, "kind": kind, "claims": claims, "changed": changed,
+        details[path] = {"path": path, "title": title, "kind": kind, "claims": claims, "changed": changed and local_time(changed),
                          "keywords": list(frontmatter), "sections": {}}  # fmt: skip
     sections = con.execute(
         """
@@ -910,21 +923,21 @@ def _page_details(con, paths: list[str]) -> dict[str, dict]:
 
 def _page_line(detail: dict) -> str:
     changed = f", changed {detail['changed']:%Y-%m-%d}" if detail["changed"] else ""
-    return f"{detail['path']}: {detail['title']} ({detail['kind']}, {_count(detail['claims'], 'claim')}{changed})"
+    return f"{detail['path']}: {detail['title']} ({detail['kind']}, {plural(detail['claims'], 'claim')}{changed})"
 
 
 def _folder_line(folder: str, details: list[dict]) -> str:
     claims = sum(detail["claims"] for detail in details)
     dates = [detail["changed"] for detail in details if detail["changed"]]
     changed = f", changed {max(dates):%Y-%m-%d}" if dates else ""
-    return f"{folder} ({_count(len(details), 'page')}, {_count(claims, 'claim')}{changed})"
+    return f"{folder} ({plural(len(details), 'page')}, {plural(claims, 'claim')}{changed})"
 
 
 def _whole_page(snapshot: Snapshot, path: str, budget: int) -> str:
     con = snapshot.con
     row = con.execute("SELECT text FROM page WHERE path = ?", [path]).fetchone()
     if row is not None:
-        head = _page_line(_page_details(con, [path])[path])
+        head = _page_line(_page_details(con, [path])[path]) + _around(con, path)
         text = row[0]
     else:
         found = con.execute(
@@ -943,6 +956,17 @@ def _whole_page(snapshot: Snapshot, path: str, budget: int) -> str:
         return "\n\n".join(blocks)
 
     return _fit(render, len(lines), budget)
+
+
+def _around(con, path: str) -> str:
+    """The rest of a page's subject: its subpages, or for a subpage, its main page."""
+    paths = [row[0] for row in con.execute("SELECT path FROM page ORDER BY path").fetchall()]
+    main = main_page(path, paths)
+    beside = [main] if main != path else [other for other in paths if other != path and main_page(other, paths) == path]
+    if not beside:
+        return ""
+    lines = [_page_line(detail) for detail in _page_details(con, beside).values()]
+    return "\n" + "\n".join(["Part of:" if main != path else "Subpages:", *(f"- {line}" for line in lines)])
 
 
 def _fit(render, total: int, budget: int) -> str:
@@ -991,10 +1015,6 @@ def _source_label(channel, tool, source, status, received_at) -> str:
 def _folder(path: str) -> str:
     parent = PurePosixPath(path).parent.as_posix()
     return "./" if parent == "." else parent + "/"
-
-
-def _count(number: int, singular: str, plural: str | None = None) -> str:
-    return f"{number} {singular if number == 1 else plural or singular + 's'}"
 
 
 def _clip(text: str) -> str:

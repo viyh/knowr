@@ -1,22 +1,47 @@
 # Connecting agents
 
-knowr speaks MCP over stdio and over HTTP, and gives every agent the same `ask`, `tell`, and `process` tools. `knowr connect` prints what to run or paste for each agent, and the web UI's Health page shows the same under Connections; neither changes an agent's config itself.
+knowr gives every agent the same three tools, over [MCP](https://modelcontextprotocol.io/): `ask`, `tell`, and `process`. `knowr connect` prints what to run or paste for an agent, and changes nothing itself. **Connect an agent**, on the web UI's Health page, shows the same.
 
 ```bash
 docker exec knowr knowr connect claude-code
 ```
 
-It knows `claude-code`, `claude-desktop`, `codex`, and `agy`. `--container` and `--port` match a container or port other than `knowr` and `8765`.
+| Agent | Connects | Tools | Hooks |
+|---|---|---|---|
+| Claude Code | `knowr connect claude-code` | Yes | Yes |
+| Codex | `knowr connect codex` | Yes | Yes |
+| agy | `knowr connect agy` | Yes | Yes |
+| Claude Desktop | `knowr connect claude-desktop` | Yes | No |
+| Ollama | [`knowr-chat`](#chat-with-a-local-model) | Yes | Built in |
+| Any other MCP client | `docker exec -i knowr knowr mcp`, over stdio | Yes | No |
 
-## Over stdio
+Agents on this computer connect through `docker exec` and need no token. One that can't run `docker` connects [over HTTP](#over-http).
 
-An agent on this machine that can run `docker` starts `docker exec -i knowr knowr mcp` and needs no token. This is the simplest way, and the one `knowr connect` prints by default:
+## Hooks
+
+An agent calls `ask` when it decides to. Hooks make that automatic in Claude Code, Codex, and agy: each session starts with your standing rules (the project's own, then the claims on your `policy` pages) and a map of what knowr covers, and each prompt gets the notes that match it.
+
+`knowr connect` prints what to add for your agent:
+
+| Agent | Where the hooks go | Also in |
+|---|---|---|
+| Claude Code | `~/.claude/settings.json` | [claude-code-hooks.json](../scripts/claude-code-hooks.json) |
+| Codex | `~/.codex/hooks.json`; then run `/hooks` in Codex and trust them | [codex-hooks.json](../scripts/codex-hooks.json) |
+| agy | `~/.gemini/config/hooks.json` | [agy-hooks.json](../scripts/agy-hooks.json) |
+
+Codex skips a new or changed hook, without a message, until you trust it.
+
+- **What matches:** a note that has at least two of your prompt's words (`--min-terms`), in its text, its headings, or its page's title or `keywords`, or a claim close to your prompt in meaning. Notes need a closer match than `ask` does, so a loosely worded prompt may still need `ask`, which the agent calls through MCP.
+- **Your project comes first:** notes about the project you're in rank higher. knowr finds them by the session's folder: pages named for it, and facts collected from it. If your prompt names another project, nothing is moved up.
+- **It stays out of the way:** nothing is added when nothing matches, and if knowr isn't running, your prompt goes through as usual.
+
+**To try them first,** this runs one Claude Code session with the hooks and knowr's tools, from any folder, without changing your settings:
 
 ```bash
-claude mcp add --scope user knowr -- docker exec -i knowr knowr mcp
+claude --settings ~/knowr-repo/scripts/claude-code-hooks.json --mcp-config ~/knowr-repo/scripts/claude-code-mcp.json
 ```
 
-To also start each session with your standing rules and add the notes that match each prompt, see [Hooks](hooks.md).
+## agy in print mode
 
 In print mode (`agy -p`), agy denies tool calls it can't ask you about. To let it use knowr there, add these rules under `permissions.allow` in agy's `settings.json`, or pass them with `--settings` for one run:
 
@@ -24,9 +49,26 @@ In print mode (`agy -p`), agy denies tool calls it can't ask you about. To let i
 {"permissions": {"allow": ["mcp(knowr/ask)", "mcp(knowr/tell)"]}}
 ```
 
+## Chat with a local model
+
+`scripts/knowr-chat` chats with an Ollama model that uses knowr. The chat starts with your standing rules and knowr's topic map, and each message gets the notes that match it, as [hooks](#hooks) do. The model can also call `knowr_ask` to search further, and `knowr_tell` to save what you ask it to keep. Notes come with each message because not every model calls a tool when it should.
+
+It runs on the host with [uv](https://docs.astral.sh/uv/), and needs only Python's standard library:
+
+```bash
+./scripts/knowr-chat muse-glimmer-1.5:30b
+./scripts/knowr-chat muse-glimmer-1.5:30b "How do I add a Python package?"
+```
+
+With no question, it starts a chat: `/clear` starts over, and `/bye` exits. What it asks and tells knowr is shown as it happens, and what it tells knowr carries the note `knowr-chat with MODEL`.
+
+- `--space` picks the space (default: `me`).
+- `KNOWR_CONTAINER` names knowr's container (default: `knowr`).
+- `OLLAMA_HOST` is where Ollama answers, as Ollama reads it (default: `127.0.0.1:11434`).
+
 ## Over HTTP
 
-An agent that can't run `docker` connects to `http://127.0.0.1:8765/mcp` with a token. Publish the port on loopback first (see [Network access and tokens](security.md#network-access-and-tokens)). `knowr connect CLIENT --http` prints three steps: make a `write` token named after the agent, keep it in the macOS Keychain, and add knowr so the agent reads the token from the Keychain when it runs:
+An agent that can't run `docker` connects to `http://127.0.0.1:8765/mcp` with a token. [Publish the port](security.md#network-access-and-tokens) on loopback first. Then this prints the steps for Claude Code or Codex on macOS, which keep the token in the Keychain:
 
 ```bash
 docker exec knowr knowr connect claude-code --http
@@ -34,8 +76,9 @@ docker exec knowr knowr connect claude-code --http
 
 - **Claude Code** runs a `headersHelper` command at each connection, which prints the token from the Keychain as an `Authorization` header. Nothing is cached in its config.
 - **Codex** reads the token from `KNOWR_TOKEN`, which the printed command sets from the Keychain when you start it.
+- **On Linux, or with another client,** make a token with `knowr token create NAME --scope write`, keep it in your secret store, and send it as `Authorization: Bearer TOKEN`.
 
-Over HTTP an agent can do what its token allows: `read` tokens can `ask`, and `write` tokens can also `tell` and `process`. knowr records the token's name with each source. Revoke one with `knowr token revoke NAME`, or on the web UI's Health page, which shows the agents that are connected.
+`read` tokens can `ask`, and `write` tokens can also `tell` and `process`. knowr records the token's name with each source. Revoke one on the Health page, or with `knowr token revoke NAME`.
 
 ## While knowr is down
 
@@ -45,5 +88,3 @@ Over HTTP an agent can do what its token allows: `read` tokens can `ask`, and `w
 - **An agent that starts while knowr is down** gets no knowr tools and no instructions. For Claude Code, `knowr connect claude-code` prints a line to add to `~/.claude/CLAUDE.md` that covers this case.
 
 A memory file that's deleted before the vacuum sends it, or rewritten without the fact before it's processed, takes the fact with it.
-
-**Ollama:** see [Chatting with a local model](chat.md).

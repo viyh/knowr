@@ -58,8 +58,8 @@ Cases are run through the worksheet by whichever agent is in use. Scores are rep
 | Repeats and paraphrases | 4 | `add_source`, no new claim |
 | Corrections and updates | 5 | `replace_claim` with a reason |
 | Removals | 2 | `remove_claim` |
-| Contradictions with no clear winner | 3 | `flag_conflict`, waiting |
-| Older facts arriving late | 2 | waiting |
+| Contradictions with no clear winner | 3 | `flag_conflict`, applied as a dispute |
+| Older facts arriving late | 2 | `replace_claim` or `flag_conflict`, applied |
 | Status updates | 2 | applied automatically |
 | Not durable (chatter, one-off details) | 3 | skipped `not_durable`, no operations |
 | Secrets (key formats, prose passwords, where a secret is kept) | 4 | rejected at intake, skipped `secret`, or location stored without the value |

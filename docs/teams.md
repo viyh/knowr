@@ -1,10 +1,10 @@
 # Teams
 
-A team shares one knowr, on a host the team controls, and each member keeps their own knowr for personal context. A member's agents use both: their own as `knowr`, and the team's as `knowr-team`.
+A team shares one knowr, on a host the team controls, and each member keeps their own knowr for personal context. A member's Claude Code or Codex uses both: their own as `knowr`, and the team's as `knowr-team`. Claude Desktop and agy can't connect to a team's.
 
 Teams are unstable: members, priorities, team spaces, sharing, the dispute settings other than `settle_after`, and the personal-data settings other than `mode` may change without notice.
 
-Nothing waits for anyone to approve it, except rules from a [project's own files](vacuum.md#project-files). Members are trusted: contradictions become disputes that settle on their own, and you see what applied with `knowr recent` and undo a mistake with `knowr undo`.
+Nothing waits for anyone to approve it, except rules from a [project's own files](vacuum.md#project-files) and merged claims that [leave out some of their words](defrag.md#whats-kept). Members are trusted: contradictions become disputes that settle on their own, and you see what applied with `knowr recent` and undo a mistake with `knowr undo`.
 
 ## Running the team's knowr
 
@@ -102,7 +102,7 @@ The losing claim is removed, and git keeps it. A lower-priority member's change 
 
 ## Connecting a member's agents
 
-On the member's machine, `knowr connect` prints the setup. The member's own knowr stays connected as `knowr`, and the team's is added next to it as `knowr-team`:
+On the member's machine, `knowr connect` prints the setup for `claude-code` or `codex`, on macOS. The member's own knowr stays connected as `knowr`, and the team's is added next to it as `knowr-team`:
 
 ```bash
 docker exec knowr knowr connect claude-code --url https://knowr.example.com --member alice
@@ -125,4 +125,4 @@ Within one knowr, leave out `--url` to share between its spaces.
 
 ## Backups
 
-Back up the team host's `./data` folder as you would any data: each space is a git repo, and `tokens.yaml` holds only token hashes.
+[Back up](maintaining.md#back-up-and-restore) the team host's `./data` folder. Each space is a git repo, and `tokens.yaml` holds only token hashes.

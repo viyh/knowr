@@ -1,6 +1,16 @@
-# Processing with a local model
+# Processing
 
-Any agent can process: Claude Code through the MCP `process` tool, a person with `knowr process --worksheet`, or a model backend that knowr calls for you. Add one under Models on the web UI's Configuration page, or in `models.yaml` in the data folder (`~/knowr/models.yaml` with `-v ~/knowr:/data`). For Ollama on your computer:
+What knowr is told starts out as a **source**. Processing reads it, and turns what's worth keeping into **claims** on the right pages. knowr checks each answer, and your [approval rules](reference.md#approvals) decide what applies on its own.
+
+These can process:
+
+- **A local model,** such as one in Ollama. Free, and nothing leaves your computer.
+- **A hosted model,** or a command-line one such as Claude Code. What it processes is sent to its provider.
+- **A connected agent,** when you tell it to "process what's waiting in knowr".
+
+## Set up a model
+
+**1. Add it** on the web UI's Configuration page, under **Models**, or in `models.yaml` in the data folder. For Ollama on your computer:
 
 ```yaml
 version: 0
@@ -15,25 +25,45 @@ models:
       keep_alive: 0
 ```
 
-Then:
+**2. Try it** on what's waiting, and see what it did:
 
 ```bash
-./scripts/knowr process --model glimmer --all
-./scripts/knowr review
+docker exec knowr knowr process --model glimmer --all
+docker exec knowr knowr recent
 ```
 
-The container reaches your computer at `host.docker.internal`. Docker Desktop and Colima provide that name; with Docker Engine on Linux, add `--add-host=host.docker.internal:host-gateway` to knowr's run command (the watcher below adds it to its own container). Any OpenAI-compatible server works the same way (LM Studio, llama.cpp, vLLM, or a hosted API, whose key goes in an environment variable named by `api_key_env` or a file named by `api_key_file`; the Configuration page offers the files in the data folder whose names end in `.key`), and so does any program that reads the prompt on standard input (`adapter: command`, only in `models.yaml`). Everything a backend processes stays on your computer only if the backend does. [spec/04-store.md](../spec/04-store.md#model-backends) has the details.
+**3. Leave it running,** as described next.
 
-The same list holds [search models](search.md), which have an adapter of their own and can't process.
+`host.docker.internal` is how the container reaches your computer. Docker Desktop and Colima provide that name. With Docker Engine on Linux, add `--add-host=host.docker.internal:host-gateway` to knowr's run command. The watcher below adds it for itself.
 
-## Without a model
+## Processing unattended
 
-knowr works without a model. Everything told or vacuumed is searchable right away, and `ask` shows it under "Unprocessed sources" (unless you turn off **Include unprocessed sources**).
+`knowr-process`, one of [the scripts](getting-started.md#the-scripts), starts a watcher that processes each new change with the model you name. It runs in its own container, checks every minute, and starts again with Docker. knowr's data has to be in a folder (`-v ~/knowr:/data`):
 
-- **Agents can still turn sources into claims,** with the MCP `process` tool.
-- **Until one does,** a source adds no claims or pages, and notes that disagree both show up with nothing linking them.
+```bash
+./scripts/knowr-process glimmer
+docker logs -f knowr-process
+```
 
-You can add a model later, and it processes what's there.
+- **To switch models,** pick another on the Health or Configuration page, or run `knowr model use NAME`. The watcher finishes the change it's on first.
+- **To pause it,** use the buttons on the Health page, or `knowr pause process` and `knowr resume process`. `docker stop knowr-process` stops it.
+- **To cap what it spends,** set `daily_limit` for the model: the most requests in a day, defrags included. The count starts over when the watcher restarts.
+- **After adding a model with a new key,** run `./scripts/knowr-process` again, so the watcher gets the key's file.
+- **If a change fails every try,** it's under **Needs you** on Home, with what went wrong. It isn't tried again until you choose **Try again**, its source changes, or processing restarts.
+- **If the model is down,** the watcher keeps trying, once a minute.
+
+Once a day, when nothing else waits, it also does a [defrag](defrag.md).
+
+**What it can reach:** knowr's socket, `models.yaml`, and the models' key files, all read-only. It can write only to `failed-processes` in the data folder, where it keeps the newest answers that failed every try, which can quote your sources. Its log has one line for each change, and never what a source says.
+
+## Other models
+
+- **Any server with an OpenAI-compatible API** works like Ollama: LM Studio, llama.cpp, vLLM, or a hosted one.
+- **A hosted model's key** goes in a file in the data folder whose name ends in `.key`, named by `api_key_file`. The Configuration page lists those files. `api_key_env` names an environment variable instead, but unattended processing can't use one.
+- **Any program** that reads the prompt on standard input and prints the answer works with `adapter: command`, which can only be set in `models.yaml`.
+- **[Search models](search.md)** are in the same list, but can't process.
+
+[The spec](../spec/04-store.md#model-backends) has every field.
 
 ## A command-line model on your computer
 
@@ -52,7 +82,7 @@ Then start the runner in a terminal, and leave it running:
 ./scripts/knowr-runner
 ```
 
-The runner is a uv script that answers knowr on loopback and runs the tool. It needs no setup: it knows `claude-code`, and makes its key, `runner.key`, in knowr's data folder. What Claude Code processes goes to Anthropic and counts against your plan or API account, so set `daily_limit` for unattended processing.
+The runner is a [uv](https://docs.astral.sh/uv/) script that answers knowr on loopback and runs the tool. It needs no setup: it knows `claude-code`, and makes its key, `runner.key`, in knowr's data folder. What Claude Code processes goes to Anthropic and counts against your plan or API account, so set `daily_limit` for unattended processing.
 
 To add a tool, or change a setting, write `~/.config/knowr/runner.yaml`, which no container can see or change. Every field but `version` is optional:
 
@@ -77,29 +107,12 @@ runner:
   url: http://host.docker.internal:9123
 ```
 
-## Processing unattended
+## Without a model
 
-`scripts/knowr-process` starts a watcher in its own container that processes each new unprocessed change with the model you choose, checking every minute unless you set another time, and restarts with Docker. Your approval rules still decide what waits for review. It reads `models.yaml` from the data folder, so knowr needs `-v ~/knowr:/data`:
+Everything told or vacuumed can be searched right away. Until an agent or a model processes it:
 
-```bash
-./scripts/knowr-process glimmer
-docker logs -f knowr-process
-```
+- it adds no claims or pages, and is shown as unprocessed;
+- notes that disagree both show up, with nothing linking them;
+- nothing is gathered or merged, since a [defrag](defrag.md) needs a model.
 
-**To switch models,** pick another in the web UI, on the Health or Configuration page, or run `docker exec knowr knowr model use NAME`. The watcher finishes the change it's on, then starts again with the new model, and stays paused if it was. `models.yaml` only lists the models; the choice is kept in `config.yaml` in the data folder, which you can also edit:
-
-```yaml
-process:
-  model: glimmer
-```
-
-`./scripts/knowr-process` without a name starts the watcher with the model chosen before.
-
-- **What it sees:** knowr's socket, `models.yaml`, and the key file of every model in it that processes, all read-only. Keys come only from a file. After you add a model with a new key, run `./scripts/knowr-process` again so the watcher gets it.
-- **With a command-line model:** it says so if the runner isn't running, and keeps trying until it is.
-- **What it logs:** one line per change, with its tries, how many problems of each kind the failed ones had, counts, and the approval rules' reasons, never what a source says.
-- **When a model misses lines:** knowr asks again about each line the answer neither used nor skipped. Any still missed after the last try are listed on the change.
-- **When a processing run fails:** a change whose tries run out isn't tried again until it changes, or until you click **Try again** on it, under Needs you on the [web UI's](commands.md#web-ui) Home page, which also says what went wrong. A backend that's down is tried again every minute and logged once.
-- **What it spends:** for a backend that costs money or quota, set `daily_limit` to cap its requests a day. The count starts over when the watcher restarts.
-
-`docker exec knowr knowr pause process` makes it wait after the change it's on, and `resume` lets it go on; the web UI's Health page has buttons for both. `docker stop knowr-process` stops it. Editing `models.yaml` restarts it with the new file.
+You can add a model later, and it processes what's there.

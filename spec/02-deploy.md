@@ -16,14 +16,21 @@ docker run -d --name knowr viyh/knowr
     config.yaml      settings for the whole instance, such as the timezone and the model that processes
     spaces/
       me/            a git repo: pages, raw sources, and .knowr/ config (04-store.md)
+    models.yaml      the models that can process or search, once one is added (04-store.md)
+    vacuum.yaml      the folders the vacuum collects, once one is added (11-vacuum.md)
+    collected.yaml   those folders as knowr last checked them (11-vacuum.md)
+    *.key            models' keys, and runner.key, the host runner's (03-security.md)
+    members.yaml     members' priorities, once one is set (03-security.md)
     tokens.yaml      hashed network tokens (03-security.md)
     sessions.json    hashes of the web UI's session keys, once a browser has signed in (03-security.md)
     paused.yaml      which watchers and vacuum folders are paused, once one has been (12-interfaces.md)
+    failed-processes/
+                     replies and problems of failed runs, once knowr-process has run
   ```
 
 - With no `-v`, `/data` is a volume Docker creates for the container: it survives restarts and `docker rm`, but `docker rm -v` deletes it, and a new container starts with a new, empty one. Bind-mounting a folder (`-v ~/knowr:/data`) keeps the spaces as readable Markdown in git that outlives the container, and `knowr-process` needs one. A named volume (`-v knowr:/data`) works for everything else.
 - **Its name:** a container can't see its own name, so knowr takes it from `KNOWR_CONTAINER` (default `knowr`) for the commands it shows in the web UI and in `knowr connect`. The host scripts read the same variable. A value that isn't a container name stops the start.
-- **Restarting:** `POST restart` ([12-interfaces.md](12-interfaces.md)) checks `config.yaml` and `tokens.yaml` first, then stops the service and starts it again in the same process, with the environment the container was given. It can't change the image, ports, or mounts. It reads `config.yaml` again, so that's when a new time zone takes effect.
+- **Restarting:** `POST restart` ([12-interfaces.md](12-interfaces.md)) checks `config.yaml`, `tokens.yaml`, and `paused.yaml` first, then stops the service and starts it again in the same process, with the environment the container was given. It can't change the image, ports, or mounts. It reads `config.yaml` again, so that's when a new time zone takes effect.
 - **knowr never runs as root.** Without `--user`, it runs as the image's own user, 10001. With a bind-mounted folder, start it as yourself, with `--user "$(id -u):$(id -g)"`: Docker on Linux keeps the folder's real owner, so user 10001 can't write there, and files knowr makes belong to you. Make the folder first, since Docker makes a missing one as root. knowr won't start as root, with a data folder it can't write to, or with a space another user owns, which git refuses, and says so.
 - The DuckDB index lives in `/var/cache/knowr` inside the container. It needs no volume: knowr rebuilds it from git on start when it's missing or stale. Large instances can mount a volume there to skip rebuilds. Kingfisher's compiled rules are cached there too; without that cache, the first scan after a start compiles them.
 - The search model is in the image, at `KNOWR_SEARCH_MODEL` ([10-ask.md](10-ask.md#searching-by-meaning)). It loads the first time a space needs it and stays in memory. A new index has it read every claim, in the background when there are many.

@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from knowr import __version__, cli
+from knowr import __version__, cli, screen
 from knowr.client import Unreachable
 
 
@@ -42,11 +42,11 @@ def test_mcp_without_the_adapter(monkeypatch, capsys):
 
 
 def test_cli_constants_match_the_core():
-    from knowr import instance, service, tokens
+    from knowr import api, instance, tokens
 
     assert cli.DEFAULT_SPACE == instance.DEFAULT_SPACE
     assert cli.SCOPES == tokens.SCOPES
-    assert cli.SCHEMAS == service.SCHEMAS
+    assert cli.SCHEMAS == api.SCHEMAS
 
 
 def test_token_generate_needs_no_service(monkeypatch, tmp_path, capsys):
@@ -108,25 +108,25 @@ def test_the_review_screen_shows_why_where_from_and_changes_by_page(monkeypatch)
         "pages": [{"page": "pages/procedure/x.md", "status": "changed", "kind": "procedure", "title": "X", "keywords": [], "notes": [], "claims": claims}],
     }  # fmt: skip
     monkeypatch.setenv("NO_COLOR", "1")
-    out = cli._render(shown, 2, 5, cli._Look())
+    out = screen.render(shown, 2, 5, screen.Look())
     assert "CHANGE 2 of 5 · c1 · waiting" in out and "    • the config sends what the vacuum collects to review (tell.vacuum_action)" in out and "Main has 2 newer commits" in out
     assert "    Source 1: ~/.claude/CLAUDE.md (claude-code, vacuum)" in out and "secret lines hidden" in out and "newer version of raw/old.md" in out
     assert "    1 changed page, 1 replaced, 1 removed.\n" in out and "    • Skipped source 1 line 3 as a secret\n" in out
     assert "    • Skipped as not durable: lines 1:1-2, 2:1\n" in out and "    • Left out add_claim pages/procedure/x.md\n" in out
     assert "    • Missed source 1 lines 4-5: neither cited nor skipped\n" in out
-    assert "Main has 1 newer commit;" in cli._render({**shown, "behind": 1}, 2, 5, cli._Look())
+    assert "Main has 1 newer commit;" in screen.render({**shown, "behind": 1}, 2, 5, screen.Look())
     assert "  SOURCE 1 (claims cite these line numbers)" in out and "  15  line 15" in out and "line 16" not in out
     assert "  … 5 more lines: type f to see them all" in out and "  SOURCE 2 (claims" in out and "  1  one" in out
     assert "  pages/procedure/x.md  (changed)\n    Steps\n      ~ New. [1:2-3, 2:1] (from 2026-12-12)\n        was: Old.\n        why: Changed.\n      - Gone.\n" in out
-    assert cli._folded(shown) and "  20  line 20" in "\n".join(cli._sources(shown, cli._Look(), full=True))
+    assert screen.folded(shown) and "  20  line 20" in "\n".join(screen.source_lines(shown, screen.Look(), full=True))
     monkeypatch.delenv("NO_COLOR")
-    out = cli._render(shown, 2, 5, cli._Look())
+    out = screen.render(shown, 2, 5, screen.Look())
     assert "\033[1m  CHANGE 2 of 5" in out and "\033[33m      ~ New." in out and "\033[31m      - Gone." in out
 
 
 def test_times_are_shown_in_the_local_time_zone(pacific):
-    assert cli._when("2026-12-16T05:09:00Z") == "2026-12-15 21:09"
-    assert cli._when("2026-12-15T21:09:30-08:00") == "2026-12-15 21:09"
+    assert screen.local_minute("2026-12-16T05:09:00Z") == "2026-12-15 21:09"
+    assert screen.local_minute("2026-12-15T21:09:30-08:00") == "2026-12-15 21:09"
 
 
 class Answers:
@@ -148,7 +148,7 @@ def test_a_watcher_takes_the_services_time_zone_unless_tz_is_set(monkeypatch):
         assert os.environ["TZ"] == ""
         cli._service_timezone(Answers({"timezone": "America/Los_Angeles"}))
         assert os.environ["TZ"] == "America/Los_Angeles"
-        assert cli._when("2026-12-16T05:09:00Z") == "2026-12-15 21:09"
+        assert screen.local_minute("2026-12-16T05:09:00Z") == "2026-12-15 21:09"
         cli._service_timezone(Answers({"timezone": "Europe/Berlin"}))
         assert os.environ["TZ"] == "America/Los_Angeles"
     finally:
@@ -158,4 +158,4 @@ def test_a_watcher_takes_the_services_time_zone_unless_tz_is_set(monkeypatch):
 
 def test_a_citation_says_when_it_is_for_something_kept():
     sources = [{"path": "raw/new.md", "from": 1, "to": 2, "kept": False}, {"path": "raw/old.md", "from": 3, "to": 3, "kept": True}]
-    assert cli._cite(sources, {"raw/new.md": 1}, False) == " [1-2, kept from raw/old.md#L3]"
+    assert screen.cite(sources, {"raw/new.md": 1}, False) == " [1-2, kept from raw/old.md#L3]"

@@ -15,7 +15,7 @@ from typing import Any
 from knowr import changes, choice, edit, files, models, searching, secrets, vacuum
 from knowr.git import GitError
 from knowr.instance import Instance, Space, check_timezone, seconds
-from knowr.review import ReviewError, _fast_forward
+from knowr.review import ReviewError, fast_forward
 
 VACUUM = "vacuum.yaml"
 COLLECTED = "collected.yaml"
@@ -52,6 +52,7 @@ FILES = {
             "description", "ask.default_budget", "ask.include_unprocessed", "map.enabled", "map.keywords", "map.summary",
             "tell.worksheet_budget", "tell.max_operations", "tell.max_submissions", "tell.max_claim_length",
             "tell.vacuum_action", "tell.uncollected", "lint.old_after",
+            "defrag.enabled", "defrag.every", "defrag.limit", "defrag.similar", "defrag.page_size",
             "channels.ui", "channels.mcp", "channels.http", "channels.cli", "channels.vacuum", "channels.lint", "channels.share",
         ),
     ),
@@ -60,7 +61,7 @@ FILES = {
         ".knowr/approvals.yaml",
         (
             "defaults.action", "defaults.stale_after", "wait.conflict", "wait.stronger_claim", "wait.removal", "wait.late_fact",
-            "wait.instruction", "wait.secret", "wait.left_out", "wait.truncated", "wait.share", "wait.project_rules", "apply_after", "disputes.lead",
+            "wait.instruction", "wait.secret", "wait.left_out", "wait.truncated", "wait.share", "wait.merge", "wait.project_rules", "apply_after", "disputes.lead",
             "disputes.settle_after", "disputes.lower_priority", "late_facts", "undated_since", "own_instructions", "personal_data.mode",
             "personal_data.kinds.email", "personal_data.kinds.phone", "personal_data.kinds.ip", "personal_data.kinds.home_path",
             "personal_data.kinds.local_name", "personal_data.allow", "rules",
@@ -231,8 +232,10 @@ def _loosened(name: str, before: dict, after: dict) -> list[str]:
         if raised("defaults.action", ACTIONS):
             found.append("More changes apply without you.")
         found += [f"{WAITS[key]} no longer wait for you." for key, on in before["wait"].items() if on and not after["wait"][key]]
-        if before["rules"] != after["rules"] and any(rule.get("action") in ACTIONS[:2] and rule not in after["rules"] for rule in before["rules"]):
+        if any(rule.get("action") in ACTIONS[:2] and rule not in after["rules"] for rule in before["rules"]):
             found.append("A rule that made some changes wait for you is changed or gone.")
+        if _overrides(before, after):
+            found.append("A new or moved rule can let through changes that waited for you.")
         if added("own_instructions"):
             found.append(f"Instructions in {', '.join(added('own_instructions'))} are treated as your own.")
         modes = {kind: (_mode(before, kind), _mode(after, kind)) for kind in PERSONAL_KINDS}
@@ -249,6 +252,14 @@ def _loosened(name: str, before: dict, after: dict) -> list[str]:
     return found
 
 
+def _overrides(before: dict, after: dict) -> bool:
+    """Whether a rule that's looser than another, or than the default, is new or comes later than it did: the last rule that matches decides."""
+    strictest = min([before["defaults"]["action"], *(rule["action"] for rule in before["rules"] if "action" in rule)], key=ACTIONS.index)
+    kept = [rule for rule in before["rules"] if rule in after["rules"]]
+    looser = [rule for rule in after["rules"] if "action" in rule and ACTIONS.index(rule["action"]) > ACTIONS.index(strictest)]
+    return any(rule not in before["rules"] for rule in looser) or (bool(looser) and [rule for rule in after["rules"] if rule in kept] != kept)
+
+
 WAITS = {
     "conflict": "Claims that contradict another",
     "stronger_claim": "Changes that replace a claim from a stronger source",
@@ -259,6 +270,7 @@ WAITS = {
     "left_out": "Operations left out, or lines missed, after the last try",
     "truncated": "Worksheets that were too long to show everything",
     "share": "Sources shared from another space",
+    "merge": "Merged claims that leave out words",
     "project_rules": "Rules from a project's own files",
 }
 PERSONAL_KINDS = {"email": "email addresses", "phone": "phone numbers", "ip": "IP addresses", "home_path": "home folder paths", "local_name": ".local names"}
@@ -279,7 +291,7 @@ def _brief(value: Any) -> str:
 
 
 def commit(space: Space, texts: dict[str, bytes], subject: str, notes: list[str]) -> None:
-    """Commits changed files on main, unless they have changes on disk that aren't committed."""
+    """Commits changed files on main, unless they have changes on disk that aren't committed. The caller holds the space's write lock."""
     repo = space.repo
     main = repo.resolve(changes.MAIN)
     assert main is not None
@@ -290,7 +302,7 @@ def commit(space: Space, texts: dict[str, bytes], subject: str, notes: list[str]
             raise SettingsError(409, f"spaces/{space.name}/{path} has changes that aren't committed; commit or undo them first")
     message = f"{subject}\n\n" + "\n".join(notes) + "\n\nChanged by owner in the web UI.\n"
     try:
-        _fast_forward(space, repo.make_commit(main, texts, message, datetime.now().astimezone().replace(microsecond=0).isoformat()))
+        fast_forward(space, repo.make_commit(main, texts, message, datetime.now().astimezone().replace(microsecond=0).isoformat()))
     except ReviewError as error:
         raise SettingsError(409, str(error)) from None
     except GitError as error:
@@ -460,8 +472,8 @@ def save_vacuum(instance: Instance, wanted: dict, version: str | None) -> dict:
     return show_vacuum(instance)
 
 
-def vacuum_change(instance: Instance) -> tuple[vacuum.VacuumFile, vacuum.VacuumFile] | None:
-    """The vacuum's list as knowr last knew it, and as it is now, when they differ; None while the file can't be used."""
+def vacuum_change(instance: Instance) -> tuple[vacuum.VacuumFile, vacuum.VacuumFile, str] | None:
+    """The vacuum's list as knowr last knew it, as it is now, and its text now, when they differ; None while the file can't be used."""
     path, known = instance.root / VACUUM, instance.root / COLLECTED
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     if not known.is_file():
@@ -476,15 +488,14 @@ def vacuum_change(instance: Instance) -> tuple[vacuum.VacuumFile, vacuum.VacuumF
     except (vacuum.VacuumError, files.FileError):
         return None
     try:
-        return vacuum.parse_folders(before, name=COLLECTED) if before else nothing, now
+        return vacuum.parse_folders(before, name=COLLECTED) if before else nothing, now, text
     except (vacuum.VacuumError, files.FileError):
-        return nothing, now
+        return nothing, now, text
 
 
-def vacuum_known(instance: Instance) -> None:
-    """Remembers the vacuum's list as it is now."""
-    path = instance.root / VACUUM
-    edit.write(instance.root / COLLECTED, path.read_text(encoding="utf-8") if path.is_file() else "")
+def vacuum_known(instance: Instance, text: str) -> None:
+    """Remembers the text of the vacuum's list that was handled."""
+    edit.write(instance.root / COLLECTED, text)
 
 
 def vacuum_text(instance: Instance) -> dict:

@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from conftest import FAKES, build_history  # noqa: E402
 
-from knowr import process, files, intake, models, changes  # noqa: E402
+from knowr import answers, changes, files, intake, models, process  # noqa: E402
 from knowr.git import Repo  # noqa: E402
 from knowr.index import Index  # noqa: E402
 from knowr.instance import Space  # noqa: E402
@@ -176,7 +176,7 @@ def run_model(name: str, entry: dict, cases: list[dict], label: str) -> int:
                 outcomes, error = [], None
                 for change in built.changes:
                     try:
-                        outcomes.append(models.process(client, built.space.name, name, entry, change, guide, schema))
+                        outcomes.append(answers.process(client, built.space.name, name, entry, change, guide, schema))
                     except models.ModelError as failure:
                         error = str(failure)
                     except Exception as failure:

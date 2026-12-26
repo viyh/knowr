@@ -6,15 +6,17 @@ rules say; the others apply with a note.
 """
 
 import contextlib
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePosixPath
 
+from knowr.projects import named_for
+
 STRICTNESS = {"auto": 0, "auto-if-additive": 1, "review": 2}
 ADDITIVE = ("create_page", "add_claim", "add_source")
 RANK = {"imported": 0, "agent": 1, "reviewed": 2, "owner": 2}
-WAITS = {"conflict": False, "stronger_claim": False, "removal": False, "late_fact": False, "instruction": False, "secret": False, "left_out": False, "truncated": False, "share": False, "project_rules": True}
+WAITS = {"conflict": False, "stronger_claim": False, "removal": False, "late_fact": False, "instruction": False, "secret": False, "left_out": False, "truncated": False, "share": False, "merge": True, "project_rules": True}
 OWN_INSTRUCTIONS = ("user-instructions", "user-rules", "auto-memory")
 UNDATED_SINCE = "source"
 CONFLICT = "flags a conflict for a person to decide"
@@ -24,6 +26,7 @@ SHARE = "shares text from another space"
 PROJECTS = "projects"
 """The tool the vacuum names for files it reads in a project's own folder."""
 PROJECT_RULES = "changes a policy page from a project's own files:"
+OTHER_RULES = "changes rules on a page that isn't the project's own, from its files:"
 INSTRUCTION = "skipped lines that read as instructions to an agent"
 OWN_INSTRUCTION = "skipped lines that read as instructions to an agent, in your own files"
 
@@ -41,10 +44,17 @@ class ClaimInfo:
     """The files its sources are versions of, as the vacuum names them."""
     origins: frozenset[str] = frozenset()
     """Where each of its sources came from: the file it's a version of, or else the source."""
+    projects: frozenset[str] = frozenset()
+    """The projects whose own files its sources came from."""
     tokens: frozenset[str] = frozenset()
     """The tokens that sent its sources; an empty string for one sent with none."""
     dated: datetime | None = None
     """When its newest source was last modified, or else received, if knowr knows."""
+
+
+def reasons_in(trailer: str) -> list[str]:
+    """The reasons in a decision's trailer."""
+    return [reason for reason in trailer.partition("(")[2].removesuffix(")").split("; ") if reason]
 
 
 def newest(moments: Iterable[str | None]) -> datetime | None:
@@ -63,7 +73,7 @@ class Decision:
 
     def trailer(self) -> str:
         """The Knowr-Approvals trailer: applied or waiting, with the reasons."""
-        return ("applied (" if self.apply else "waiting (") + "; ".join(self.reasons) + ")"
+        return ("applied (" if self.apply else "waiting (") + "; ".join(reason.replace("; ", ", ") for reason in self.reasons) + ")"
 
 
 def decide(
@@ -76,13 +86,15 @@ def decide(
     vacuum_action: str,
     skipped: Sequence[Mapping],
     files: Mapping[str, str | None] | None = None,
-    tools: Iterable[str | None] = (),
+    origins: Iterable[Mapping | None] = (),
+    sections: Collection[tuple[str, str]] = (),
 ) -> Decision:
     """The decision for a submission. pages maps each page it changes to the page's kind; a skipped entry marked own
     is from one of the user's own files (see own); files maps each source's ref to the file it's a version of. A claim
     replaced from a newer version of a file it came from isn't counted as stronger: the file's author updated it.
-    Each removal from a source weaker than reviewed is counted, so it waits or is noted. tools names what collected
-    each source."""
+    Each removal from a source weaker than reviewed is counted, so it waits or is noted. origins says
+    where each source was collected; sections has the pages with changed claims in a section that
+    counts as another kind, each with that kind."""
     found: list[tuple[str | None, str]] = []
     if any(operation["op"] == "flag_conflict" for operation in operations):
         found.append(("conflict", CONFLICT if waits(approvals)["conflict"] else CONFLICT_NOTE))
@@ -101,14 +113,14 @@ def decide(
         if RANK.get(info.strength, 0) > RANK.get(trust, 0) and not same_file:
             found.append(("stronger_claim", f"replaces {claim_id} ({info.strength}) with {trust} text"))
         if operation.get("valid_from"):
-            since, dated = _since(approvals, info)
+            since, dated = dated_since(approvals, info)
             if operation["valid_from"] < since:
                 found.append(("late_fact", f"{LATE} {claim_id} {dated} {since}, the new claim from {operation['valid_from']}"))
-    found += skips(skipped) + project_rules(tools, pages)
-    return conclude(approvals, found, [operation["op"] for operation in operations], pages, from_vacuum, vacuum_action)
+    found += skips(skipped) + project_rules(origins, pages, sections)
+    return conclude(approvals, found, [operation["op"] for operation in operations], pages, from_vacuum, vacuum_action, sections)
 
 
-def _since(approvals: Mapping, info: ClaimInfo) -> tuple[str, str]:
+def dated_since(approvals: Mapping, info: ClaimInfo) -> tuple[str, str]:
     """The date a claim holds from, and how to say where it came from: its own date, or for a claim with none, the
     date undated_since names, its newest source's or the day it was recorded."""
     if info.valid_from:
@@ -132,15 +144,21 @@ def skips(skipped: Sequence[Mapping]) -> list[tuple[str | None, str]]:
     return found
 
 
-def project_rules(tools: Iterable[str | None], pages: Mapping[str, str]) -> list[tuple[str | None, str]]:
-    """What a change to policy pages, the rules every agent gets, raises when a source is one of a project's own files."""
+def project_rules(origins: Iterable[Mapping | None], pages: Mapping[str, str], sections: Collection[tuple[str, str]] = ()) -> list[tuple[str | None, str]]:
+    """What a project's own files raise when they change rules that agents outside the project get: a policy page's, or
+    the Rules section of a page that isn't named for the project."""
+    folders = [origin.get("project") or "" for origin in origins if origin and origin.get("tool") == PROJECTS]
+    if not folders:
+        return []
     changed = [path for path, kind in sorted(pages.items()) if kind == "policy"]
-    return [("project_rules", f"{PROJECT_RULES} {', '.join(changed)}")] if changed and PROJECTS in tools else []
+    others = [path for path, kind in sorted(sections) if kind == "policy" and not all(named_for(path, folder) for folder in folders)]
+    found: list[tuple[str | None, str]] = [("project_rules", f"{PROJECT_RULES} {', '.join(changed)}")] if changed else []
+    return found + ([("project_rules", f"{OTHER_RULES} {', '.join(others)}")] if others else [])
 
 
 def held(approvals: Mapping, reasons: Iterable[str]) -> bool:
     """Whether a waiting change with these reasons waits for a person however long that is, past apply_after."""
-    return waits(approvals)["project_rules"] and any(reason.startswith(PROJECT_RULES) for reason in reasons)
+    return waits(approvals)["project_rules"] and any(reason.startswith((PROJECT_RULES, OTHER_RULES)) for reason in reasons)
 
 
 def own(approvals: Mapping, origin: Mapping | None) -> bool:
@@ -150,10 +168,11 @@ def own(approvals: Mapping, origin: Mapping | None) -> bool:
 
 
 def conclude(
-    approvals: Mapping, found: Sequence[tuple[str | None, str]], operations: Sequence[str], pages: Mapping[str, str], from_vacuum: bool, vacuum_action: str
+    approvals: Mapping, found: Sequence[tuple[str | None, str]], operations: Sequence[str], pages: Mapping[str, str], from_vacuum: bool, vacuum_action: str,
+    sections: Collection[tuple[str, str]] = (),
 ) -> Decision:
     """The decision, from the cases found (each a case's name in the wait section, or None for a note, and the reason), the names of the
-    operations, and the pages changed: a case that's on makes the change wait, one that's off becomes a note,
+    operations, and the pages changed, with sections that count as another kind: a case that's on makes the change wait, one that's off becomes a note,
     and then the rules decide."""
     wait = waits(approvals)
     waiting = [reason for kind, reason in found if kind and wait[kind]]
@@ -167,7 +186,7 @@ def conclude(
 
     defaults = approvals.get("defaults") or {}
     strictest, where = "auto", None
-    for path, kind in sorted(pages.items()):
+    for path, kind in sorted({*pages.items(), *sections}):
         action = defaults.get("action", "review")
         for rule in approvals.get("rules") or []:
             if "action" in rule and _matches(rule, path, kind):

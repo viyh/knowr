@@ -1,6 +1,6 @@
-# Pulling in memories: the vacuum
+# The vacuum
 
-The vacuum copies existing memories and docs into a space. It runs in its own short-lived container, which sees only what it's allowed to read:
+The vacuum copies the memories and docs your agents already have into knowr, and watches them for changes. It runs in its own container, which sees only what it's allowed to read:
 
 ```mermaid
 ---
@@ -47,7 +47,7 @@ flowchart LR
 
 ```
 
-See what it would send for Claude Code, then start it and leave it watching:
+It's one of [the scripts](getting-started.md#the-scripts). See what it would send for Claude Code, then start it and leave it watching:
 
 ```bash
 ./scripts/knowr-vacuum claude-code --dry-run
@@ -109,7 +109,7 @@ folders:
     projects: [~/src/orchard, ~/src/press]
 ```
 
-**List only projects whose files you trust.** A repository cloned from someone else has that person's rules in it. So a change that would put anything from a project's files on a policy page, whose rules every agent gets in every project, waits until you decide, however long that is. To let those apply on their own, turn off **Rules from a project's own files** under Approvals on the Configuration page.
+**List only projects whose files you trust.** A repository cloned from someone else has that person's rules in it. So a change that would put anything from a project's files on a policy page, whose rules every agent gets in every project, waits until you decide, however long that is. So does one that would change the rules on another project's page. A project's rules on its own page reach only sessions in that project, so they don't wait. To let those apply on their own, turn off **Rules from a project's own files** under Approvals on the Configuration page.
 
 ### When you stop collecting something
 
@@ -125,6 +125,6 @@ A file that's deleted while its folder is still on the list is different: search
 - **Deleted files stop showing.** A memory deleted from its folder is recorded as deleted, so `ask` and the hooks stop showing it. The record applies on its own, without processing. Its earlier versions stay in git, readable by path.
 - **It can wait.** `docker exec knowr knowr pause vacuum` stops it sending until `resume`, when it sends what changed in the meantime. Add `--folder NAME` to pause or resume one folder and leave the rest running. The web UI's Health page shows what it's doing, has the same buttons, and lists each folder when there's more than one.
 - **knowr skips files with secrets it recognizes.** The summary names the file and the line, and the rest of the batch is stored. It can miss some, so don't share folders that hold secrets.
-- **Processed on its own.** Vacuumed sources are searchable at once, and claims made from them apply as your approval rules decide; set `vacuum_action: review` to make them all wait for a person. Only the newest waiting version of a file is processed.
+- **Searchable at once.** A [model that processes](processing.md) then turns them into claims, which apply as your approval rules decide; set `vacuum_action: review` to make them all wait for a person. Only the newest waiting version of a file is processed.
 
 What a tool's preset mounts and reads is data in the image, one YAML file per tool; `knowr schema preset` prints the format. The Configuration page keeps its list in `vacuum.yaml` in knowr's data folder, which you can also write yourself. `--folders FILE` uses a file from somewhere else. Only one vacuum watches at a time, so to watch several tools, list them all. To push to knowr on another machine, add `--remote https://... --token-file FILE` with a `write` token, and name a preset or a file. Details are in [spec/11-vacuum.md](../spec/11-vacuum.md).

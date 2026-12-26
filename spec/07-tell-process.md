@@ -23,7 +23,7 @@ Pushing a source and interpreting it are separate steps. Pushing is cheap and ma
 
 ## process: interpret
 
-- `process(space)` returns a worksheet for the oldest unprocessed change; `process(space, change)` picks one. A waiting change already has operations and waits for review, so it gets no worksheet.
+- `process(space)` returns a worksheet for the oldest unprocessed change that isn't a defrag; `process(space, change)` picks one. A waiting change already has operations and waits for review, so it gets no worksheet.
 - The agent fills in operations and calls `process(space, worksheet, operations)`.
 - knowr validates the operations ([08-operations.md](08-operations.md)). If they fail, it returns the errors, and the agent may resubmit up to `max_submissions` times. On the last try, operations that still fail are left out, skip notes that still fail are cleared or dropped, lines still missed are listed, and the rest is kept, with a note, or waiting for review when the `wait.left_out` setting is on ([08-operations.md](08-operations.md#validation)); if that leaves nothing, the change stays `unprocessed` and shows up in review.
 - knowr applies valid operations as one commit on the change branch and evaluates the approval rules ([09-review.md](09-review.md)). The change is then `applied` or `waiting`.
@@ -34,7 +34,7 @@ Any agent can process at any time: the one that pushed, a stronger model later, 
 
 `knowr process --watch` processes each unprocessed change as it arrives, with the backend chosen with `knowr model use` ([04-store.md](04-store.md#model-backends)), through the service's API like any other client. The approval rules decide what waits for review, as for every processing run.
 
-- **Every interval** (`--interval`, or else `process.interval` in `/data/config.yaml`, 60 seconds by default), it lists the unprocessed changes and processes them one at a time, oldest first. The service gives the watcher `process.interval` in its answer to each report, so a change takes effect without a restart.
+- **Every interval** (`--interval`, or else `process.interval` in `/data/config.yaml`, 60 seconds by default), it lists the unprocessed changes and processes them one at a time, oldest first, with defrags ([13-index-lint.md](13-index-lint.md#defrag)) after the rest. The service gives the watcher `process.interval` in its answer to each report, so a change takes effect without a restart.
 - **A retry** sends the last answer and its problems and asks for only the fixes: each corrected operation by its index, or null to leave one out. The watcher works them into the last answer before submitting it again, so a long answer isn't written again for a few problems. For lines the answer missed, it also asks for new operations in `add` and lines to skip in `skip`, which go after the last answer's own. A whole new answer is accepted too. A fix for an operation the last answer doesn't have is left out. When the fixes stay unusable, the last answer is submitted again as it was, so the last try can still keep what passes.
 - **A split worksheet** (one with `parts`) is asked for a part at a time: each request shows only that part's lines, with the pages earlier parts create, and the answers are joined into one submission, with the first summary. A retry goes to each part that has problems, with that part's answer and its problems numbered as in that answer; missed lines go to the parts they're in. An answer that stops at the output limit has its part's lines split in two, or the whole worksheet's when it has no parts, and each half is asked for on its own.
 - **A change whose tries run out** isn't tried again until it changes or someone clicks **Try again** in the web UI, which puts it first, and its log line gives the last problems or why the last answer was unusable. The watcher remembers that in memory, so after a restart each such change gets one more go.
@@ -55,7 +55,7 @@ Any agent can process at any time: the one that pushed, a stronger model later, 
   "schema": "knowr.worksheet/0",
   "worksheet": "w3k9d2m7q",
   "space": "me: Personal knowledge: home systems, projects, and how I work.",
-  "instructions": "interpret/0.10",
+  "instructions": "interpret/0.11",
   "today": "2026-12-12",
   "sources": [
     {
@@ -69,6 +69,7 @@ Any agent can process at any time: the one that pushed, a stronger model later, 
   "pages": [
     {"path": "pages/reference/ssh.md", "kind": "reference", "title": "SSH", "sections": ["Keys", "Key exchange"]}
   ],
+  "other_pages": ["pages/reference/boat.md: Boat", "pages/policy/writing.md: Writing rules"],
   "claims": [
     {"id": "kp2r8tc", "page": "pages/reference/ssh.md", "section": "Key exchange", "text": "The build box uses curve25519-sha256 for key exchange.", "strength": "agent", "from": null, "until": null, "recorded": "2026-11-02"}
   ],
@@ -81,6 +82,7 @@ Any agent can process at any time: the one that pushed, a stronger model later, 
 - **`sources`** are numbered by line as `ask` numbers them. **`origin`** says how each arrived, and for the vacuum, which file it came from.
 - **A new version of a file already processed** also has `earlier`, the newest earlier version on main; `changed`, the line ranges that are new or different; and `removed`, the earlier version's lines that are gone, numbered as they were. Blank lines don't count. The agent writes operations only for the changed lines, so an edit to a long file costs a few operations, not the whole file again. An earlier version still waiting in a change is passed over, since its claims aren't in the space yet, and a source that records a deletion gets none of these, since a deleted file's claims stay as they are.
 - **`pages`** list each page's sections as heading paths (`Keys > Rotation`), the form `add_claim` takes.
+- **`other_pages`** lists the space's other pages, each as its path and title, up to 500, so a claim can go on its subject's page even when nothing on that page matches the source. It doesn't count against the budget.
 - **`instructions`** names the version of the interpretation guide ([08-operations.md](08-operations.md)). The guide's text is in the `process` tool's description, and `knowr schema instructions` prints it, so worksheets don't repeat it.
 - **The operations schema** is the `process` tool's input schema over MCP; `knowr schema operations` prints it.
 - A vacuum change's worksheet holds several sources (`s1`, `s2`, ...).
@@ -90,7 +92,7 @@ Any agent can process at any time: the one that pushed, a stronger model later, 
 
 1. Claims the source names by ID, then pages whose paths appear in the source, with all their claims. A `lint` source names each claim's page only to say where it is, so its pages don't count.
 2. Claims that cite an earlier version of the same origin (files the vacuum sent before), in three groups: those whose cited lines this source changes or removes, then those whose cited lines were already gone from the version before it, then the rest. Cited lines are followed from the version a claim cites to the version before the source. Within each group, claims are ranked by BM25.
-3. Claims and pages ranked by BM25: claims first, then page titles and headings.
+3. Claims ranked by BM25 and by meaning together, as `ask` ranks them ([10-ask.md](10-ask.md)), then page titles and headings ranked by BM25. For meaning, each line to write operations for is compared, after the heading above it, up to 400 lines, and a claim counts when it's as close to one of them as a search needs. Without a search model, or before the index has read the claims, the ranking is by BM25 alone.
 
 BM25 queries the changed and removed lines of a new version of a file, and the whole text of any other source.
 

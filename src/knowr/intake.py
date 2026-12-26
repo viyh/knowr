@@ -5,6 +5,7 @@ Logs and commit messages name sources by hash and change, never by path or conte
 since a path's slug comes from the source's first line.
 """
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -18,14 +19,16 @@ from pathlib import PurePosixPath
 
 from knowr import personal, changes, secrets
 from knowr.files import FileError, check
+from knowr.git import GitError
 from knowr.instance import Space
+from knowr.words import plural
 
 log = logging.getLogger("knowr.intake")
 
 MAX_SOURCE_BYTES = 1_000_000
 MAX_NOTE = 2000
 EXTENSIONS = {"text/markdown": "md", "text/plain": "txt"}
-CHANNELS = ("mcp", "http", "cli", "ui", "vacuum", "lint", "share")
+CHANNELS = ("mcp", "http", "cli", "ui", "vacuum", "lint", "share", "defrag")
 SLUG_LENGTH = 40
 
 
@@ -64,10 +67,11 @@ def tell(
     """Stores a source on a new change branch and returns a receipt; returns the earlier receipt for a duplicate.
     refers names raw sources on main that its worksheet shows beside it. Text that looks like personal data is kept,
     redacted, or refused until the sender confirms it, as the space's personal_data settings say; lint sources quote
-    claims already in the space and aren't checked."""
+    claims already in the space and aren't checked. A defrag's source is never a duplicate, since it looks at what's
+    there now."""
     if channel not in CHANNELS:
         raise ValueError(f"unknown channel {channel!r}")
-    text, note, marks = (text, note, {}) if channel == "lint" else _personal(space, text, note, confirm_personal_data, can_ask=channel != "vacuum")
+    text, note, marks = (text, note, {}) if channel in ("lint", "defrag") else _personal(space, text, note, confirm_personal_data, can_ask=channel != "vacuum")
     data = _check(text, media_type, note)
     _scan(space, text, note)
 
@@ -78,7 +82,7 @@ def tell(
     repo = space.repo
     with repo.write_lock():
         stored = changes.stored_sources(repo)
-        earlier = _find(repo, stored, checksum)
+        earlier = None if channel == "defrag" else _find(repo, stored, checksum)
         if earlier is not None:
             receipt = _receipt(repo, earlier)
             log.info("tell: source sha256:%s is already in space %s (%s)", checksum[:12], space.name, receipt["status"])
@@ -90,9 +94,9 @@ def tell(
         envelope = _envelope(space, checksum, media_type, received, channel, client, token, note, origin, refers, marks)
         change = changes.new_id(repo)
         message = f"knowr: add source\n\nKnowr-Change: {change}\nKnowr-Source: sha256:{checksum}\n"
-        files = {path: data, _envelope_path(path): (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()}
-        repo.commit_files(changes.UNPROCESSED_PREFIX.removeprefix("refs/heads/") + change, base, files, message, received.isoformat())
-        unprocessed = sum(1 for item in changes.open_changes(repo) if item.status == "unprocessed")
+        files = {path: data, changes.envelope_path(path): (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()}
+        changes.start(repo, change, base, files, message, received.isoformat())
+        unprocessed = changes.unprocessed(repo)
     log.info("tell: stored source sha256:%s in space %s as change %s", checksum[:12], space.name, change)
     return {"schema": "knowr.receipt/0", "source": path, "change": change, "status": "unprocessed", "unprocessed": unprocessed}
 
@@ -147,10 +151,10 @@ def tell_batch(
                 repeats[position] = first[checksum]
                 continue
             first[checksum] = position
-            earlier = _find(repo, stored, checksum)
-            if earlier is not None:
-                results[position] = {"status": "duplicate", "receipt": _receipt(repo, earlier)}
-                continue
+            with contextlib.suppress(GitError, StopIteration):  # a change that closed meanwhile; it's checked again under the lock
+                if (earlier := _find(repo, stored, checksum)) is not None:
+                    results[position] = {"status": "duplicate", "receipt": _receipt(repo, earlier)}
+                    continue
             envelope = _envelope(space, checksum, item.media_type, received, channel, client, token, item.note, item.origin, marks=marks)
             _scan(space, item.text, item.note)
         except SourceRejected as error:
@@ -184,13 +188,13 @@ def tell_batch(
             trailers = ""
             for position, path, data, checksum, envelope in group:
                 files[path] = data
-                files[_envelope_path(path)] = (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()
+                files[changes.envelope_path(path)] = (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()
                 trailers += f"Knowr-Source: sha256:{checksum}\n"
                 results[position] = {"status": "stored", "receipt": {"schema": "knowr.receipt/0", "source": path, "change": change, "status": "unprocessed"}}
-            message = f"knowr: add {_count(len(group))}\n\nKnowr-Change: {change}\n{trailers}"
-            repo.commit_files(changes.UNPROCESSED_PREFIX.removeprefix("refs/heads/") + change, base, files, message, received.isoformat())
+            message = f"knowr: add {plural(len(group), 'source')}\n\nKnowr-Change: {change}\n{trailers}"
+            changes.start(repo, change, base, files, message, received.isoformat())
             created.append(change)
-        unprocessed = sum(1 for item in changes.open_changes(repo) if item.status == "unprocessed")
+        unprocessed = changes.unprocessed(repo)
     for position, original in repeats.items():
         result = results[original]
         results[position] = {"status": "duplicate", "receipt": result["receipt"]} if result and "receipt" in result else result
@@ -218,10 +222,6 @@ def _groups(writing: list[tuple], budget: int) -> list[list[tuple]]:
             groups.append([entry])
             size = tokens
     return groups
-
-
-def _count(number: int) -> str:
-    return f"{number} source" if number == 1 else f"{number} sources"
 
 
 def _rejection(error: SourceRejected) -> dict:
@@ -257,7 +257,7 @@ def _envelope(
         "channel": channel,
         "client": client[:200] if client else None,
         "token": token,
-        "trust": space.config["channels"][channel],
+        "trust": space.config["channels"].get(channel, "agent"),
         "note": note,
         "origin": dict(origin) if origin is not None else None,
     }
@@ -359,7 +359,7 @@ def _find(repo, stored: list[changes.StoredSource], checksum: str) -> changes.St
     for item in stored:
         hex_part = PurePosixPath(item.path).stem.rsplit("-", 1)[-1]
         if len(hex_part) >= 8 and checksum.startswith(hex_part):
-            envelope = json.loads(repo.show(item.ref, _envelope_path(item.path)))
+            envelope = json.loads(repo.show(item.ref, changes.envelope_path(item.path)))
             if checksum in (envelope.get("sha256"), envelope.get("redacted_from")):
                 return item
     return None
@@ -389,7 +389,3 @@ def source_path(text: str, checksum: str, received: datetime, origin: Mapping | 
         if path not in taken:
             return path
         length += 1
-
-
-def _envelope_path(path: str) -> str:
-    return str(PurePosixPath(path).with_suffix(".json"))

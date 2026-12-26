@@ -37,9 +37,11 @@ const NAV = [
   ["guide", "How it works", "guide"],
 ];
 
-export const state = { space: null, spaces: [], overview: null, open: [], problems: 0, paused: false, view: null, args: [], keys: null };
+export const state = { space: null, spaces: [], overview: null, open: [], problems: 0, paused: false, view: null, args: [], keys: {} };
 let frame = null;
 let shown = 0;
+let asked = 0;
+let answered = 0;
 
 export const link = (view, ...args) => "#/" + [state.space, view, ...args].map(encodeURIComponent).join("/");
 export const go = (view, ...args) => {
@@ -59,9 +61,28 @@ export function toast(message, { action, run, bad } = {}) {
   setTimeout(end, bad ? 9000 : 6000);
 }
 
+/** Does what a button asks for, with the button off meanwhile, and says how it went: the message, or one made from the answer. */
+export async function press(button, send, message) {
+  button.disabled = true;
+  try {
+    const found = await send();
+    toast(typeof message === "function" ? message(found) : message);
+    return true;
+  } catch (error) {
+    toast(error.message, { bad: true });
+    return false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 /** Reloads the counts and the queue, and redraws the sidebar if they changed. */
 export async function refresh() {
+  const space = state.space;
+  const turn = ++asked;
   const [overview, open, health] = await Promise.all([api.overview(state.space), api.changes(state.space), api.health()]);
+  if (space !== state.space || turn < answered) return false;
+  answered = turn;
   const problems = health.problems.length;
   const paused = holding(health);
   const changed = JSON.stringify([overview, open, problems, paused]) !== JSON.stringify([state.overview, state.open, state.problems, state.paused]);
@@ -138,6 +159,22 @@ const dark = () => {
 
 let filter = "";
 const folded = new Set(JSON.parse(localStorage.getItem("knowr-folded") ?? "[]"));
+const unfolded = new Set(JSON.parse(localStorage.getItem("knowr-unfolded") ?? "[]"));
+
+/** A page in the sidebar, with its subpages under it. They show when they're unfolded, searched for, or one of them or their main page is open. */
+function branch(page, subpages, searching) {
+  const entry = (item, look = "") => h("a", { href: link("page", item.path), class: `${look} ${here("page", item.path) ?? ""}`, title: item.path }, item.title);
+  if (subpages.length === 0) return entry(page);
+  const inside = [page, ...subpages].some((item) => here("page", item.path));
+  const box = h("details", { class: "subject", open: searching || inside || unfolded.has(page.path) },
+    h("summary", { title: count(subpages.length, "subpage") }, icon("chevron"), entry(page)), subpages.map((item) => entry(item, "subpage")));
+  box.addEventListener("toggle", () => {
+    if (searching || inside) return;
+    unfolded[box.open ? "add" : "delete"](page.path);
+    localStorage.setItem("knowr-unfolded", JSON.stringify([...unfolded]));
+  });
+  return box;
+}
 
 function drawSidebar() {
   if (!frame || !state.overview) return;
@@ -150,7 +187,7 @@ function drawSidebar() {
     fill(tree, groups.map(({ kind, name, pages }) => {
       const box = h("details", { open: wanted !== "" || !folded.has(kind) },
         h("summary", null, icon("chevron"), h("span", null, name), h("span", { class: "number" }, pages.length)),
-        pages.map((page) => h("a", { href: link("page", page.path), class: here("page", page.path), title: page.path }, page.title)));
+        pages.filter((page) => !page.main).map((page) => branch(page, pages.filter((other) => other.main?.path === page.path), wanted !== "")));
       box.addEventListener("toggle", () => {
         if (filter) return;
         folded[box.open ? "delete" : "add"](kind);
@@ -203,7 +240,7 @@ export async function draw() {
   const turn = ++shown;
   const moved = space !== state.space;
   const stayed = !moved && view === state.view && String(args) === String(state.args);
-  Object.assign(state, { space, view, args, keys: null });
+  Object.assign(state, { space, view, args, keys: {} });
   document.body.classList.remove("menu-open");
   closeDrawer();
   if (view === "search") {
@@ -211,6 +248,7 @@ export async function draw() {
   } else frame.search.value = "";
   try {
     if (moved || !state.overview) await refresh();
+    if (turn !== shown) return;
     drawSidebar();
     const content = await VIEWS[view](...args);
     if (turn !== shown || !frame) return;
@@ -263,7 +301,7 @@ window.addEventListener("keydown", (event) => {
   } else if (event.key === "n") {
     event.preventDefault();
     openAdd();
-  } else if (state.keys?.[event.key]) {
+  } else if (state.keys[event.key]) {
     event.preventDefault();
     state.keys[event.key]();
   }

@@ -3,7 +3,6 @@ it at all, are kept in config.yaml in the data folder, for every space."""
 
 import contextlib
 import hashlib
-import http.client
 import json
 import logging
 import math
@@ -112,10 +111,7 @@ class Served(meaning.Model):
 
     def _request(self, texts: list[str], wait: int) -> list[list[float]]:
         body = {**self._entry["settings"], "model": self._entry["model"], "input": [text[:LONGEST] for text in texts]}
-        try:
-            answer = models.post(self._name, self._entry, "/embeddings", body, wait)
-        except http.client.HTTPException:
-            raise models.ModelError(f"{self._name}: {self._entry['url']} stopped in the middle of its answer") from None
+        answer = models.post(self._name, self._entry, "/embeddings", body, wait)
         try:
             items = sorted(answer["data"], key=lambda item: item["index"])
             if [item["index"] for item in items] != list(range(len(texts))):

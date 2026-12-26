@@ -64,7 +64,7 @@ flowchart LR
 ```
 
 - **One container, one data folder.** No database server and no queue. The service starts the MCP adapter, and the web UI when it's on, as child processes.
-- **Local by default.** The Unix socket needs no token, because anything that can run `docker exec` already administers the instance. The HTTP port isn't published by default; when you publish it, every request needs a token. The [web UI](commands.md#web-ui) is off by default and has a port of its own, where a browser signs in with a one-time link.
+- **Local by default.** The Unix socket needs no token, because anything that can run `docker exec` already administers the instance. The HTTP port isn't published by default; when you publish it, every request needs a token. The [web UI](using-knowr.md#the-web-ui) has a port of its own, which isn't reachable either until you publish it, and a browser signs in with a one-time link.
 - **Every part reports in.** The vacuum, the models that process, and MCP sessions tell knowr how they're doing through the same socket, and the web UI's Health page shows it live. Nothing needs access to Docker.
 - **Git is the source of truth.** Each space is a git repo of Markdown pages and raw sources. The DuckDB index is a cache: delete it, and knowr rebuilds it from git.
 - **Search runs inside, and interpreting doesn't.** Search is full-text (BM25), plus a small model in the image that finds claims [by meaning](search.md), on the CPU and with no network, unless you choose one that a server runs. Interpreting sources is done by the calling agent, or by a model backend you name, guided by a worksheet, and knowr checks and applies the answer.
@@ -144,31 +144,43 @@ stateDiagram-v2
 
 ```
 
-By default only one thing waits for you: a rule from a [project's own files](vacuum.md#project-files) that would go on a policy page. For the rest, `knowr recent` lists what applied, and `knowr undo` undoes a mistake. That includes replacing or removing claims you approved: knowr keeps its best current version on its own, and each removal is noted in `knowr recent`. Problems settle themselves. A contradiction keeps both claims, marked as disputed, until a third source or a day settles it (or, on a [team](teams.md), which is unstable, the member with the higher priority). An older fact arriving late is kept as history, an older file doesn't overwrite a claim from a newer one, and lines that read as instructions to an agent are skipped with a note. Each of these can be made to wait for a person instead in `approvals.yaml`, and anything waiting still resolves itself after a day (`apply_after`), except those project rules, which wait until you decide. Review happens in the CLI, in an interactive terminal, or in the [web UI](commands.md#web-ui), and never over MCP or the network API, so an agent can't approve its own changes by accident.
+**What waits for you.** By default, only two things: a rule from a [project's own files](vacuum.md#project-files) that would go on a policy page or another project's page, and merged claims that [leave out some of their words](defrag.md#whats-kept). [Approvals](reference.md#approvals) can make more of them wait. Anything waiting applies on its own after a day, except those project rules.
 
-`knowr lint` checks the space: stale claims, claims whose source file has since changed or been deleted, sources that are missing or don't back their claim, duplicates, broken links, and old changes. `knowr lint --worksheet` turns the findings that need judgment into unprocessed changes, which a processing run resolves like any other: a claim gets new sources where the newest version of its file still says it, is replaced where it says something new, is removed where it was wrong or duplicates another, and gets an end date (`until`) where it was true and has ended. A claim with an end date is kept as history, and lint leaves it alone.
+**The rest settles itself:**
+
+- **A contradiction** keeps both claims, marked as disputed, until another source or a day settles it.
+- **An older fact** that arrives late is kept as history, and an older file doesn't overwrite a claim from a newer one.
+- **Lines that tell an agent what to do** are skipped with a note, unless they're your own rules.
+
+**Nothing is final.** `knowr recent` lists what applied, and `knowr undo` undoes it, claims it replaced or removed included.
+
+**Only people review.** That happens in the web UI or an interactive terminal, never over MCP or the network API, so an agent can't approve its own changes by accident.
+
+## Keeping it current
+
+Once a day, a [defrag](defrag.md) gathers what's about one subject, merges claims that say the same, and organizes big pages.
+
+`knowr lint` checks the space: stale claims, claims whose source file has since changed or been deleted, sources that are missing or don't back their claim, duplicates, broken links, and old changes. `knowr lint --worksheet` turns the findings that need judgment into unprocessed changes, which a processing run resolves like any other: a claim gets new sources where the newest version of its file still says it, is replaced where it says something new, is removed where it was wrong, and gets an end date (`until`) where it was true and has ended. A claim with an end date is kept as history, and lint leaves it alone.
 
 ## Spaces, pages, and claims
 
 A space is a git repo you can read, edit, and back up like any other:
 
 ```
-~/knowr/
-  config.yaml          settings, such as the time zone and the model that processes
-  tokens.yaml          hashed network tokens
-  vacuum.yaml          the folders the vacuum collects
-  collected.yaml       that list as knowr last saw it, to notice what's no longer on it
-  paused.yaml          which watchers and vacuum folders are paused, once you've paused one
-  spaces/
-    me/                the default space
-      .knowr/          config.yaml, approvals.yaml, and optional secret rules
-      raw/2026/12/     every source, unchanged, with a JSON envelope
-      pages/           Markdown pages, in a folder for each kind:
-        policy/        standing rules and preferences to follow
-        procedure/     how to do something
-        status/        what's true now and will change
-        reference/     facts and decisions
+~/knowr/spaces/me/     the default space
+  .knowr/              config.yaml, approvals.yaml, and optional secret rules
+  raw/2026/12/         every source, unchanged, with a JSON envelope
+  pages/               Markdown pages, in a folder for each kind:
+    reference/         one page per subject: a project, a device, a person,
+                       with a folder of subpages beside it when it's big
+    policy/            rules and preferences that apply everywhere
+    procedure/         steps that belong to no one subject
+    status/            what's true now, for no one subject
 ```
+
+The [rest of the data folder](reference.md#the-data-folder) holds knowr's own settings.
+
+A subject's page holds everything about it, with its own rules, steps, and current state in the sections `Rules`, `Steps`, and `Status`. Agents working in a project get that page's rules at the start of each session, along with the policy pages.
 
 Pages are plain Markdown, and knowr never edits the prose people write. It adds, replaces, and removes **claims**: single-line list items whose footnote cites a source.
 
@@ -199,4 +211,21 @@ ask "python packages" (budget 2000, used 310)
 More: pages/reference/projects.md (2 matches)
 ```
 
-An agent that knows nothing about a space can call `ask` with no query to get its **standing rules**, the claims on its `policy` pages, within half the budget, and then its **topic map**: its folders, pages, and sections, with claim counts, dates, and keywords, then its unprocessed sources, newest first, one line each. Keywords come from each page's frontmatter and from the words most particular to it, so a broad query such as "python tooling dependencies environments" lands on the right pages. The map is on by default; set `map.enabled: false` in a space's `.knowr/config.yaml` to turn it off.
+An agent that knows nothing about a space can call `ask` with no query to get its **standing rules**, the claims on its `policy` pages (and in a project, that project's own rules first), within half the budget, and then its **topic map**: its folders, pages, and sections, with claim counts, dates, and keywords, then its unprocessed sources, newest first, one line each. Keywords come from each page's frontmatter and from the words most particular to it, so a broad query such as "python tooling dependencies environments" lands on the right pages. The map is on by default; set `map.enabled: false` in a space's `.knowr/config.yaml` to turn it off.
+
+## Words knowr uses
+
+| Word | Means |
+|---|---|
+| **Source** | Text knowr was given: something you or an agent told it, or a file the vacuum collected. Kept as it arrived. |
+| **Claim** | One statement knowr holds as true, with its sources and earlier versions |
+| **Page** | Everything about one subject, made of claims |
+| **Space** | A separate set of pages and sources, in its own git repo. The first is `me`. |
+| **Processing** | A model or an agent turning sources into claims |
+| **Worksheet** | What it's given: the source, with related pages and claims |
+| **Operation** | One change to a page in its answer, such as adding or replacing a claim |
+| **Change** | A source and its operations, which apply, wait, or are undone together |
+| **Dispute** | Claims that contradict each other, until one side wins |
+| **Defrag** | Gathering, merging, and organizing the claims that are there |
+| **Vacuum** | What collects the memory files your agents keep |
+| **Standing rules** | The claims on `policy` pages, which agents get at the start of each session |

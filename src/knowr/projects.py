@@ -19,6 +19,10 @@ class Project:
     sources: frozenset[str]
     others: frozenset[str]
 
+    def rules(self, page: str, claim_id: str) -> bool:
+        """Whether a claim in a page's Rules section is one of this project's rules."""
+        return claim_id in self.claims or named_for(page, self.name)
+
     def holds(self, page: str | None, claim_id: str | None, raw_path: str | None) -> bool:
         return page in self.pages or claim_id in self.claims or raw_path in self.sources
 
@@ -26,6 +30,12 @@ class Project:
         """Whether a query can be about this project: it names no project beside it."""
         text = f" {_plain(query)} "
         return not any(f" {name} " in text for name in self.others)
+
+
+def named_for(page: str, folder: str) -> bool:
+    """Whether a page's file is named for a project's folder, so its Rules section holds that project's rules."""
+    name = _plain(PurePosixPath(folder).name)
+    return bool(name) and _plain(PurePosixPath(page).stem) == name
 
 
 def find(con, folder: str) -> Project | None:

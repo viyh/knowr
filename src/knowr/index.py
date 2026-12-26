@@ -8,10 +8,10 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from itertools import batched
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import duckdb
 
@@ -22,7 +22,7 @@ from knowr.pages import Page, parse_page
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "9"
+SCHEMA_VERSION = "10"
 FILE_MODES = ("100644", "100755")
 VECTOR_BATCH = 64
 QUICK = 256
@@ -42,6 +42,7 @@ CREATE TABLE keyword (page VARCHAR, section INTEGER, term VARCHAR, weight DOUBLE
 CREATE TABLE fact_claim_version (claim_id VARCHAR, page VARCHAR, section VARCHAR[], text VARCHAR,
     valid_from VARCHAR, valid_until VARCHAR, recorded_from TIMESTAMP, recorded_to TIMESTAMP, status VARCHAR,
     replaced_by VARCHAR, reason VARCHAR, strength VARCHAR, reviewer VARCHAR, commit VARCHAR, disputes VARCHAR[]);
+CREATE VIEW current_claim AS SELECT * FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL;
 CREATE TABLE claim_source (claim_id VARCHAR, raw_path VARCHAR, line_from INTEGER, line_to INTEGER, kept BOOLEAN);
 CREATE TABLE raw_source (path VARCHAR, blob VARCHAR, sha256 VARCHAR, received_at VARCHAR, channel VARCHAR,
     trust VARCHAR, origin_tool VARCHAR, origin_label VARCHAR, origin_path VARCHAR, origin_previous VARCHAR, origin_project VARCHAR,
@@ -53,6 +54,10 @@ CREATE TABLE doc (id BIGINT NOT NULL, kind VARCHAR, page VARCHAR, section INTEGE
 CREATE SEQUENCE doc_id;
 CREATE TABLE vector (passage VARCHAR, v FLOAT[]);
 """
+
+
+READ = "SELECT passage FROM doc WHERE passage IS NOT NULL UNION SELECT text FROM doc WHERE kind = 'claim'"
+"""What the search model reads of each claim: its passage, for searches, and its text alone, to compare claims with each other."""
 
 
 class IndexBuildError(Exception):
@@ -148,7 +153,8 @@ class History:
             state = self.pages[page][claim_id]
             current = self.open.get(claim_id)
             if current is not None and current.status == "current":
-                if (current.page, current.state) == (page, state):
+                if current.state is not None and replace(current.state, section=state.section) == state:
+                    current.page, current.section, current.state = page, state.section, state
                     continue
                 strength, reviewer = current.strength, current.reviewer
             elif current is not None and commit.decision.startswith("undone by "):
@@ -358,7 +364,8 @@ class Index:
             if meta.get("changes") != changes_key:
                 self._update_changes(con, open_changes)
             con.execute(FTS)
-            self._update_keywords(con)
+            if meta.get("main") != main:
+                self._update_keywords(con)
             con.execute("DELETE FROM meta WHERE key IN ('main', 'changes', 'config', 'model')")
             con.executemany(
                 "INSERT INTO meta VALUES (?, ?)",
@@ -385,8 +392,7 @@ class Index:
         self._replay(history, commits)
         con.execute("DELETE FROM fact_claim_version WHERE recorded_to IS NULL")
         rows = [version.row() for version in history.closed] + [history.open[key].row() for key in sorted(history.open)]
-        if rows:
-            _insert(con, "fact_claim_version", rows)
+        _insert(con, "fact_claim_version", rows)
         con.execute("DELETE FROM claim_source")
         sources = [
             (claim_id, path, start, end, kept)
@@ -394,8 +400,7 @@ class Index:
             if version.status == "current" and version.state
             for path, start, end, kept in version.state.sources
         ]
-        if sources:
-            con.executemany("INSERT INTO claim_source VALUES (?, ?, ?, ?, ?)", sources)
+        _insert(con, "claim_source", sources)
         self._update_pages(con, tree, config, history.changed)
         self._update_applied_sources(con, tree)
         return config
@@ -519,7 +524,7 @@ class Index:
                     docs.append(("claim", path, ordinal, claim.id, None, claim.line, claim.line, claim.text, _passage(page.title, section.path, claim.text)))
         _insert(con, "page", page_rows)
         _insert(con, "section", section_rows)
-        _insert_docs(con, docs)
+        _insert(con, "doc", docs)
 
     def _update_applied_sources(self, con, tree: dict[str, tuple[str, str]]) -> None:
         con.execute("DELETE FROM raw_source WHERE status = 'applied'")
@@ -528,7 +533,7 @@ class Index:
             for path, (mode, blob) in tree.items()
             if path.startswith("raw/") and not path.endswith(".json") and mode in FILE_MODES
         }
-        envelopes = {path: tree.get(_envelope_path(path), ("", None))[1] for path in sources}
+        envelopes = {path: tree.get(changes.envelope_path(path), ("", None))[1] for path in sources}
         data = self.repo.read_blobs(blob for blob in envelopes.values() if blob)
         rows = [_source_row(path, blob, data.get(envelopes[path] or ""), None, "applied") for path, blob in sorted(sources.items())]
         _insert(con, "raw_source", rows)
@@ -552,26 +557,28 @@ class Index:
             paths = changes.added_sources(self.repo, item.head)
             if not paths:
                 continue
-            listed = self.repo.tree(item.head, [*paths, *map(_envelope_path, paths)])
+            listed = self.repo.tree(item.head, [*paths, *map(changes.envelope_path, paths)])
             blobs = {path: blob for path, (_, blob) in listed.items()}
             data = self.repo.read_blobs(blobs.values())
             rows, docs = [], []
             for path in sorted(paths):
-                envelope = data.get(blobs.get(_envelope_path(path), ""))
+                envelope = data.get(blobs.get(changes.envelope_path(path), ""))
                 rows.append(_source_row(path, blobs[path], envelope, item.id, item.status))
+                if rows[-1][4] == "defrag":
+                    continue
                 text = data[blobs[path]].decode("utf-8", "replace")
                 for number, line in enumerate(text.split("\n"), start=1):
                     line = line.removesuffix("\r")
                     if line.strip():
                         docs.append(("source", None, None, None, path, number, number, line, None))
             _insert(con, "raw_source", rows)
-            _insert_docs(con, docs)
+            _insert(con, "doc", docs)
 
     def _update_vectors(self, con, model: meaning.Model | None, indexed: str | None) -> None:
         """Drops the vectors that no claim has or that another model made, and has a quick model read a few new claims."""
         if model is None or model.name != indexed:
             con.execute("DELETE FROM vector")
-        con.execute("DELETE FROM vector WHERE passage NOT IN (SELECT passage FROM doc WHERE passage IS NOT NULL)")
+        con.execute("DELETE FROM vector WHERE passage NOT IN (" + READ + ")")
         self._count(con, model)
         if model and model.quick and self._unread and self._unread <= QUICK:
             for batch in batched(_unread(con), VECTOR_BATCH):
@@ -579,8 +586,11 @@ class Index:
             self._count(con, model)
 
     def _count(self, con, model: meaning.Model | None) -> None:
-        (claims,) = con.execute("SELECT count(DISTINCT passage) FROM doc").fetchone()
-        (read,) = con.execute("SELECT count(*) FROM vector").fetchone()
+        """Counts the claims, and those the model has read in full."""
+        claims, read = con.execute(
+            "SELECT count(DISTINCT passage), count(DISTINCT passage) FILTER (WHERE passage IN (SELECT passage FROM vector) AND text IN (SELECT passage FROM vector)) "
+            "FROM doc WHERE kind = 'claim'"
+        ).fetchone()
         self.progress = read, claims
         self._unread = claims - read if model else 0
 
@@ -694,15 +704,13 @@ def _remove(path: Path) -> None:
 
 
 def _insert(con, table: str, rows: list[tuple]) -> None:
-    if rows:
-        marks = ", ".join("?" * len(rows[0]))
-        con.executemany(f"INSERT INTO {table} VALUES ({marks})", rows)
-
-
-def _insert_docs(con, docs: Iterable[tuple]) -> None:
-    rows = list(docs)
-    if rows:
-        con.executemany("INSERT INTO doc VALUES (nextval('doc_id'), ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    """Adds rows in one statement. Rows of doc come without their ID."""
+    if not rows:
+        return
+    types = [row[2] for row in con.execute(f"PRAGMA table_info('{table}')").fetchall()]
+    number = "nextval('doc_id'), " if table == "doc" else ""
+    columns = ", ".join(f"unnest(?::{kind}[])" for kind in (types[1:] if number else types))
+    con.execute(f"INSERT INTO {table} SELECT {number}* FROM (SELECT {columns})", [list(column) for column in zip(*rows, strict=True)])
 
 
 def _passage(title: str, headings: tuple[str, ...], text: str) -> str:
@@ -729,7 +737,7 @@ def _size(con) -> int | None:
 def _unread(con, limit: int | None = None) -> list[str]:
     """Passages without a vector."""
     rows = con.execute(
-        "SELECT DISTINCT passage FROM doc WHERE passage IS NOT NULL AND passage NOT IN (SELECT passage FROM vector) ORDER BY passage"
+        f"SELECT passage FROM ({READ}) WHERE passage NOT IN (SELECT passage FROM vector) ORDER BY passage"
         + (f" LIMIT {limit}" if limit else "")
     ).fetchall()
     return [passage for (passage,) in rows]
@@ -740,10 +748,6 @@ def _add_vectors(con, passages: Iterable[str], vectors: list[list[float]]) -> No
         "INSERT INTO vector SELECT p, v FROM (SELECT unnest(?::VARCHAR[]) AS p, unnest(?::FLOAT[][]) AS v) WHERE p NOT IN (SELECT passage FROM vector)",
         [list(passages), vectors],
     )
-
-
-def _envelope_path(path: str) -> str:
-    return str(PurePosixPath(path).with_suffix(".json"))
 
 
 def _source_row(path: str, blob: str, envelope: bytes | None, change: str | None, status: str) -> tuple:

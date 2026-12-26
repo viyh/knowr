@@ -2,7 +2,9 @@
 
 import re
 import secrets
+from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 
 from knowr.git import Repo
 
@@ -38,6 +40,22 @@ def new_id(repo: Repo) -> str:
             return candidate
 
 
+def start(repo: Repo, change_id: str, base: str, files: Mapping[str, bytes | None], message: str, when: str) -> None:
+    """Commits files on top of base as a new change's branch."""
+    repo.commit_files(UNPROCESSED_PREFIX.removeprefix("refs/heads/") + change_id, base, files, message, when)
+
+
+def envelope_path(path: str) -> str:
+    """Where a raw source's envelope is."""
+    return str(PurePosixPath(path).with_suffix(".json"))
+
+
+def op_counts(text: str) -> dict[str, int]:
+    """A Knowr-Ops trailer's operations, with how many of each."""
+    parts = (part.partition("=") for part in text.split(", "))
+    return {op: int(count) for op, _, count in parts if count.isdigit()}
+
+
 def open_changes(repo: Repo) -> list[Change]:
     """Unprocessed and waiting changes, oldest first. A change is waiting once approval rules have said so."""
     fields = "%(refname)%00%(objectname)%00%(committerdate:unix)%00%(trailers:key=Knowr-Approvals,valueonly,separator=%x2C)"
@@ -49,6 +67,11 @@ def open_changes(repo: Repo) -> list[Change]:
             status = "waiting" if approvals.strip().startswith("waiting") else "unprocessed"
             found.append(Change(change_id, status, head, int(updated)))
     return sorted(found, key=lambda change: (change.updated, change.id))
+
+
+def unprocessed(repo: Repo) -> int:
+    """How many changes are unprocessed."""
+    return sum(change.status == "unprocessed" for change in open_changes(repo))
 
 
 def stored_sources(repo: Repo) -> list[StoredSource]:

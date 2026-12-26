@@ -175,7 +175,7 @@ def test_the_claude_code_files_match_the_docs():
     assert settings == {"mcpServers": {"knowr": {"command": "docker", "args": ["exec", "-i", "knowr", "knowr", "mcp"]}}}
     readme = (SCRIPTS.parent / "README.md").read_text()
     assert "claude mcp add --scope user knowr -- docker exec -i knowr knowr mcp" in readme
-    hooks = (SCRIPTS.parent / "docs" / "hooks.md").read_text()
+    hooks = (SCRIPTS.parent / "docs" / "connecting-agents.md").read_text()
     assert "--settings ~/knowr-repo/scripts/claude-code-hooks.json --mcp-config ~/knowr-repo/scripts/claude-code-mcp.json" in hooks
 
 

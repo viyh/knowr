@@ -10,7 +10,7 @@ from knowr.process import ProcessError
 from knowr.git import GitError
 from knowr.index import Index
 from knowr.approvals import OWN_INSTRUCTION, ClaimInfo, Decision, decide, waits, own
-from knowr.worksheets import Worksheets, envelope_path
+from knowr.worksheets import Worksheets
 from tests.test_operations import skip_rest
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00-08:00")
@@ -67,7 +67,7 @@ def test_a_valid_submission_adds_a_page_commit_and_the_change_waits(setup):
     assert found["Knowr-Channel"] == "mcp (tester)"
     assert found["Knowr-Trust"] == "agent"
     assert found["Knowr-Agent"] == "gemma4:26b"
-    assert found["Knowr-Instructions"] == "interpret/0.10"
+    assert found["Knowr-Instructions"] == "interpret/0.11"
     assert found["Knowr-Ops"] == "replace_claim=1"
     assert found["Knowr-Approvals"] == "waiting (the rules apply only additions to pages/reference/ssh.md (reference))"
     assert "Knowr-Change" not in found
@@ -238,13 +238,13 @@ def test_lines_skipped_as_secret_are_redacted_and_the_source_is_still_a_duplicat
     space, index, sheets, change = setup
     sheet = process.worksheet(index, sheets)
     path = sheet.sources["s1"][0]
-    original = json.loads(space.repo.show(sheet.head, envelope_path(path)))
+    original = json.loads(space.repo.show(sheet.head, changes.envelope_path(path)))
     skip = {"source": "s1", "from": 3, "to": 3, "reason": "secret", "note": None}
     result = process.submit(space, index, sheets, sheet.id, submission(sheet, replace(), skipped=[skip]))
     head = result["commit"]
     text = space.repo.show(head, path).decode()
     assert text == SOURCE.replace("Old password was hunter2.", "[redacted: secret]")
-    envelope = json.loads(space.repo.show(head, envelope_path(path)))
+    envelope = json.loads(space.repo.show(head, changes.envelope_path(path)))
     assert envelope["redacted_from"] == original["sha256"] and envelope["sha256"] != original["sha256"]
     assert "redacts a secret" in trailers(space.repo, head)["Knowr-Approvals"]
     assert "hunter2" not in space.repo.run("log", "-p", "--all", f"{sheet.base}..{head}")
@@ -403,7 +403,7 @@ def test_the_wait_section_switches_each_reason_on_or_off():
     assert (conflict.apply, conflict.reasons) == (True, ("flags a conflict with no claim to weigh against it", "pages/status/now.md (status) is auto"))
     secret = decide(switched, [], pages, CLAIMS, "agent", False, "review", [{"reason": "secret"}])
     assert (secret.apply, secret.reasons) == (False, ("redacts a secret",))
-    assert waits({}) == {"conflict": False, "stronger_claim": False, "removal": False, "late_fact": False, "instruction": False, "secret": False, "left_out": False, "truncated": False, "share": False, "project_rules": True}
+    assert waits({}) == {"conflict": False, "stronger_claim": False, "removal": False, "late_fact": False, "instruction": False, "secret": False, "left_out": False, "truncated": False, "share": False, "merge": True, "project_rules": True}
 
 
 def test_late_fact_dates_a_claim_with_no_date_by_its_newest_source():
@@ -499,7 +499,7 @@ def test_a_failed_automatic_apply_leaves_the_change_waiting_with_the_reason(setu
     repo.run("checkout", "-q", "-b", "elsewhere")
     sheet = process.worksheet(index, sheets)
     result = process.submit(space, index, sheets, sheet.id, submission(sheet, new_claim()))
-    expected = "waiting (applying it automatically failed: the space's working tree is on elsewhere, not main; switch it back first)"
+    expected = "waiting (applying it automatically failed: the space's working tree is on elsewhere, not main, switch it back first)"
     assert result["status"] == "waiting" and result["approvals"] == expected
     assert repo.resolve(changes.MAIN) == main
     assert repo.resolve(changes.UNPROCESSED_PREFIX + change) == result["commit"]
@@ -607,3 +607,11 @@ def test_the_last_try_keeps_what_passes_beside_garbage(setup):
     assert [entry["op"] for entry in result["dropped"]] == [None, None]
     message = space.repo.run("log", "-1", "--format=%B", result["commit"])
     assert "Left out an operation that isn't a JSON object" in message and "Left out an operation with no op" in message
+
+
+def test_a_rule_for_policy_pages_covers_a_subject_pages_rules():
+    add, page = [{"op": "add_claim"}], {"pages/reference/a.md": "reference"}
+    held = {"defaults": {"action": "auto"}, "rules": [{"kind": "policy", "action": "review"}]}
+    assert decide(held, add, page, CLAIMS, "agent", False, "review", []).apply is True
+    decision = decide(held, add, page, CLAIMS, "agent", False, "review", [], sections={("pages/reference/a.md", "policy")})
+    assert (decision.apply, decision.reasons) == (False, ("the rules review pages/reference/a.md (policy)",))

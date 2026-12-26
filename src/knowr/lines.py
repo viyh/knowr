@@ -5,6 +5,14 @@ import difflib
 Blocks = list[tuple[int, int, int]]
 
 
+def split(text: str) -> list[str]:
+    """A source's lines, as claims cite them: only a line feed ends one, and nothing follows the last."""
+    lines = [line.removesuffix("\r") for line in text.split("\n")]
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
 def kept(old: list[str], new: list[str]) -> Blocks:
     """The runs of lines the new version keeps unchanged, as (start in old, start in new, length), counted from 0."""
     return [(a, b, size) for a, b, size in difflib.SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks() if size]

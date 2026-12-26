@@ -142,7 +142,7 @@ def test_each_command_runs_in_an_empty_folder(runner):
 
 def test_failures_say_why(runner):
     assert runner.post(chat("failing", ("user", "hi"))) == (502, {"error": {"message": "failing: the command exited with 3: model crashed"}})
-    assert runner.post(chat("missing", ("user", "hi"))) == (502, {"error": {"message": "missing: can't run /nonexistent/model"}})
+    assert runner.post(chat("missing", ("user", "hi"))) == (502, {"error": {"message": "missing: can't run /nonexistent/model: No such file or directory"}})
     assert runner.post(chat("big", ("user", "hi"))) == (502, {"error": {"message": "big: the answer is larger than 1000000 bytes"}})
     started = time.monotonic()
     assert runner.post(chat("slow", ("user", "hi"))) == (504, {"error": {"message": "slow: no answer within 2 seconds"}})

@@ -24,6 +24,7 @@ from knowr import __version__, files
 from knowr.client import Client, ServiceError, Unreachable
 from knowr.health import stamp
 from knowr.intake import MAX_SOURCE_BYTES
+from knowr.words import plural
 
 FOLDERS_ROOT = Path("/folders")
 BATCH_BYTES = 4_000_000
@@ -620,7 +621,8 @@ def plan(client: Client, space: str, folders: Iterable[Folder]) -> Plan:
                 result.changed.append(found)
             else:
                 result.unchanged.append(found)
-        result.deleted += [row for path, row in sorted(shown(known, folder).items()) if path not in seen]
+    rows = {path: row for folder in folders for path, row in shown(known, folder).items() if path not in seen}
+    result.deleted += [row for _, row in sorted(rows.items())]
     return result
 
 
@@ -742,17 +744,13 @@ def _report(sent: list[Sent]) -> list[str]:
         duplicates = sum(1 for _, result in batch.results if result["status"] == "duplicate")
         parts = []
         if stored:
-            parts.append(f"{_count(len(stored), 'source')} in {', '.join(f'change {p}' for p in batch.changes)}")
+            parts.append(f"{plural(len(stored), 'source')} in {', '.join(f'change {p}' for p in batch.changes)}")
         if duplicates:
             parts.append(f"{duplicates} already stored")
         if parts:
             lines.append(f"Sent {batch.batch}: {'; '.join(parts)}")
         lines += [f"Rejected {found.candidate.display}: {result['error']}" for found, result in batch.results if result["status"] == "rejected"]
     return lines
-
-
-def _count(number: int, noun: str) -> str:
-    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
 @dataclass
@@ -944,7 +942,7 @@ def _send_ready(
         if isinstance(error, ServiceError) and error.status < 500:
             raise
         unsent = len(found) - sum(len(batch.results) for batch in sent)
-        problem = f"couldn't send {_count(unsent, 'file')}, will try again: {error}"
+        problem = f"couldn't send {plural(unsent, 'file')}, will try again: {error}"
         _log(out, problem)
     for line in _report(sent):
         _log(out, line)
@@ -957,7 +955,7 @@ def _record_gone(client: Client, space: str, origins: list[dict], stored: dict[s
     except (Unreachable, ServiceError) as error:
         if isinstance(error, ServiceError) and error.status < 500:
             raise
-        _log(out, f"couldn't record {_count(len(origins), 'deletion')}, will try again: {error}")
+        _log(out, f"couldn't record {plural(len(origins), 'deletion')}, will try again: {error}")
         return
     for origin in origins:
         stored.pop(origin["path"], None)

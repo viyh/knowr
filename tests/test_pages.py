@@ -3,7 +3,7 @@
 import pytest
 
 from knowr.edits import format_footnote
-from knowr.pages import Source, page_path, parse_footnote, parse_page
+from knowr.pages import Source, page_path, parse_footnote, parse_page, claim_kind
 
 PAGE = """\
 ---
@@ -227,3 +227,10 @@ def test_a_footnote_names_the_sources_of_what_it_keeps():
     assert format_footnote("kaaaaa1", footnote) == f"[^kaaaaa1]: {body}"
     for wrong, message in (("keeps raw/a.md#L1 | keeps raw/b.md#L1", "'keeps' appears more than once"), ("keeps raw/a.md", "isn't a source"), ("keeps raw/a.md#L4-2", "backwards")):
         assert message in parse_footnote(f"raw/new.md#L2 | {wrong}")[1]
+
+
+def test_a_subject_pages_sections_count_as_other_kinds():
+    assert [claim_kind("reference", section) for section in (("Rules", "Style"), ("STEPS",), ("Status",), ("Hosts", "Rules"), ())] == [
+        "policy", "procedure", "status", "reference", "reference",
+    ]  # fmt: skip
+    assert claim_kind("status", ("Rules",)) == "status"

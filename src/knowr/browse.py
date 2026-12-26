@@ -16,7 +16,6 @@ SEARCH_BUDGET = 6000
 MAX_HISTORY = 50
 QUOTES = "\"\u201c\u201d"
 WAITING = f"status IN ('unprocessed', 'waiting') AND path NOT IN ({HIDDEN})"
-CURRENT = "status = 'current' AND recorded_to IS NULL"
 
 
 class BrowseError(Exception):
@@ -29,7 +28,7 @@ def overview(space: Space, index: Index) -> dict:
     with index.reading() as snapshot:
         rows = snapshot.con.execute("SELECT path, title, kind, claims, changed, keywords FROM page ORDER BY path").fetchall()
         (sources,) = snapshot.con.execute(f"SELECT count(*) FROM raw_source WHERE {WAITING}").fetchone()
-        (disputed,) = snapshot.con.execute(f"SELECT count(*) FROM fact_claim_version WHERE {CURRENT} AND list_has_any(disputes, (SELECT list(claim_id) FROM fact_claim_version WHERE {CURRENT}))").fetchone()
+        (disputed,) = snapshot.con.execute("SELECT count(*) FROM current_claim WHERE list_has_any(disputes, (SELECT list(claim_id) FROM current_claim))").fetchone()
         description = " ".join(snapshot.config["description"].split())
     pages = [
         {"path": path, "title": title, "kind": kind, "claims": claims, "changed": _iso(changed), "keywords": list(keywords or ())}
@@ -170,9 +169,9 @@ def raw_source(index: Index, path: str) -> dict:
             raise BrowseError(f"there's no source {path}")
         text = snapshot.repo.read_blobs([row[0]])[row[0]].decode("utf-8", "replace")
         cited = snapshot.con.execute(
-            f"""
+            """
             SELECT s.line_from, s.line_to, v.claim_id, v.page, v.text FROM claim_source s
-            JOIN (SELECT * FROM fact_claim_version WHERE {CURRENT}) v ON v.claim_id = s.claim_id
+            JOIN current_claim v ON v.claim_id = s.claim_id
             WHERE s.raw_path = ? ORDER BY s.line_from, v.claim_id
             """,
             [path],
@@ -225,7 +224,7 @@ def disputes(space: Space, index: Index) -> list[dict]:
     wait = timedelta(seconds=approvals.wait_seconds((space.approvals.get("disputes") or {}).get("settle_after", "1d")))
     with index.reading() as snapshot:
         rows = snapshot.con.execute(
-            f"SELECT claim_id, recorded_from, disputes FROM fact_claim_version WHERE {CURRENT} AND len(disputes) > 0 ORDER BY recorded_from, claim_id"
+            "SELECT claim_id, recorded_from, disputes FROM current_claim WHERE len(disputes) > 0 ORDER BY recorded_from, claim_id"
         ).fetchall()
         ids = [claim_id for row in rows for claim_id in (row[0], *row[2])]
         claims = _claims(snapshot, ids)
@@ -247,15 +246,15 @@ def _claims(snapshot: Snapshot, ids: list[str]) -> dict[str, dict]:
     if not wanted:
         return {}
     rows = snapshot.con.execute(
-        f"""
+        """
         SELECT claim_id, page, section, text, strength, valid_from, valid_until, recorded_from, disputes, reviewer
-        FROM fact_claim_version WHERE {CURRENT} AND list_contains(?, claim_id)
+        FROM current_claim WHERE list_contains(?, claim_id)
         """,
         [wanted],
     ).fetchall()
     against: dict[str, set[str]] = {row[0]: set(row[8] or ()) for row in rows}
     for claim_id, rivals in snapshot.con.execute(
-        f"SELECT claim_id, disputes FROM fact_claim_version WHERE {CURRENT} AND len(disputes) > 0"
+        "SELECT claim_id, disputes FROM current_claim WHERE len(disputes) > 0"
     ).fetchall():
         for rival in rivals:
             if rival in against:

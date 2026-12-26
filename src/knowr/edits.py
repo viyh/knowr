@@ -173,6 +173,32 @@ def replace_claim(
     return _add_definition(newline.join(lines), path, new_id, footnote)
 
 
+def merge_claims(text: str, path: str, claim_id: str, claim_text: str, others: Sequence[Claim], reason: str) -> str:
+    """Makes a claim say what it and others say: it keeps its place and ID, gets the new text and all their sources, holds
+    from the earliest date any of them gives, and names the others as replaced."""
+    _one_line(claim_text)
+    page, lines, newline = _open(text, path)
+    claim = _claim(page, path, claim_id)
+    notes = [other.footnote for other in others if other.footnote]
+    if claim.footnote is None or claim_id not in page.footnote_lines:
+        raise EditError(f"claim {claim_id} in {path} has no footnote to add sources to")
+    match = CLAIM.match(lines[claim.line - 1])
+    assert match is not None
+    lines[claim.line - 1] = lines[claim.line - 1][: match.start("text")] + claim_text + f"[^{claim_id}]"
+    sources = tuple(dict.fromkeys(source for note in (claim.footnote, *notes) for source in note.sources))
+    keeps = tuple(dict.fromkeys(source for note in (claim.footnote, *notes) for source in note.keeps if source not in sources))
+    footnote = replace(
+        claim.footnote,
+        sources=sources,
+        keeps=keeps,
+        valid_from=min(filter(None, (note.valid_from for note in (claim.footnote, *notes))), default=None),
+        replaces=(*claim.footnote.replaces, *(other.id for other in others)),
+        reason=f"{claim.footnote.reason}; {reason}" if claim.footnote.reason and not claim.footnote.reason.endswith(reason) else reason,
+    )
+    lines[page.footnote_lines[claim_id] - 1] = format_footnote(claim_id, footnote)
+    return newline.join(lines)
+
+
 def set_disputes(text: str, path: str, claim_id: str, disputes: Sequence[str]) -> str:
     """Sets the claims a claim disputes, rewriting its footnote; an empty list ends its dispute."""
     page, lines, newline = _open(text, path)

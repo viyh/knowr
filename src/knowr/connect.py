@@ -73,7 +73,7 @@ def setups(container: str) -> list[dict]:
         {
             "client": "ollama",
             "name": "Ollama",
-            "docs": "chat.md",
+            "docs": "connecting-agents.md#chat-with-a-local-model",
             "steps": [{"say": "Chat with a local model that uses knowr. Run this in a copy of knowr's repository.", "copy": f"{prefix}./scripts/knowr-chat muse-glimmer-1.5:30b"}],
         },
     ]

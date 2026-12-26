@@ -73,7 +73,9 @@ export const search = (space, text, filters) => send("GET", path("s", space, "br
 export const disputes = async (space) => (await send("GET", path("s", space, "browse", "disputes"))).disputes;
 export const settle = (space, claim, body) => send("POST", path("s", space, "disputes", claim), body);
 export const tell = (space, body) => send("POST", path("s", space, "tell"), body);
-export const recent = async (space, since) => (await send("GET", path("s", space, "recent") + query({ since }))).changes;
+export const fragmentation = (space) => send("GET", path("s", space, "defrag"));
+export const defrag = (space) => send("POST", path("s", space, "defrag"), {});
+export const recent = async (space, since, limit = "") => (await send("GET", path("s", space, "recent") + query({ since, limit }))).changes;
 export const changes = async (space) => (await send("GET", path("s", space, "changes"))).changes;
 export const change = (space, id) => send("GET", path("s", space, "changes", id));
 export const decide = (space, id, action, body) => send("POST", path("s", space, "changes", id, action), body);

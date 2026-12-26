@@ -7,7 +7,7 @@
 | [src/knowr/](../src/knowr/) | The service and the CLI |
 | [knowr-mcp/](../knowr-mcp/) | The MCP adapter, a separate package |
 | [knowr-ui/](../knowr-ui/) | The web UI, a separate package |
-| [scripts/](../scripts/) | Host scripts: `knowr`, `knowr-vacuum`, `knowr-runner`, `knowr-process`, `knowr-chat`, and `dev`, `claude-code-hooks.json`, `codex-hooks.json`, and `agy-hooks.json` for each agent's hooks, and `claude-code-mcp.json` for trying knowr in Claude Code |
+| [scripts/](../scripts/) | Scripts that run on the host: `knowr`, `knowr-vacuum`, `knowr-process`, `knowr-runner`, and `knowr-chat` for using knowr, `dev` and `eval` for working on it, and each agent's hooks as JSON |
 | [tests/](../tests/) | Tests for the core and the host scripts |
 | [spec/](../spec/README.md) | How knowr works, one topic per file. Where the code and the spec differ, the spec wins. |
 | [src/knowr/schemas/](../src/knowr/schemas/) | JSON Schemas for knowr's files and contracts |

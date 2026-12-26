@@ -70,6 +70,19 @@ tell:
   # only from them, or keep them.
   uncollected: remove
 
+defrag:
+  # Gather what's about one subject, merge claims that say the same, and organize big pages,
+  # when no source waits to be processed. The model that processes does it.
+  enabled: true
+  # How often, and the most changes in each stage.
+  every: 1d
+  limit: 20
+  # How close in meaning two claims must be to look at them together, from 0.5 to 1.
+  similar: 0.85
+  # A page with more claims than this is organized into a main page and subpages. Policy
+  # pages stay whole.
+  page_size: 50
+
 lint:
   # How long a change can stay unprocessed or waiting before knowr lint lists it.
   old_after: 14d
@@ -121,6 +134,9 @@ wait:
   truncated: false
   # Text shared from another space with knowr share.
   share: false
+  # Claims merged into one that leaves out some of their words. Names, numbers, dates,
+  # and every source are kept either way.
+  merge: true
   # A change to a policy page, whose rules every agent gets, from a project's own
   # files. It waits until a person decides, however long that is.
   project_rules: true
@@ -193,6 +209,10 @@ tokens: []
 
 class SpaceError(Exception):
     """A space that doesn't exist or can't be used."""
+
+
+class SpaceTaken(SpaceError):
+    """A new space's name that another space has."""
 
 
 @dataclass(frozen=True)
@@ -273,7 +293,7 @@ class Instance:
         """Makes a new space; a team space redacts text that looks like personal data."""
         root = self.spaces_dir / _space_name(name)
         if root.exists():
-            raise SpaceError(f"there's already a space named {name!r}")
+            raise SpaceTaken(f"there's already a space named {name!r}")
         create_space(root, description, team)
         return Space(name, root, self.cache)
 

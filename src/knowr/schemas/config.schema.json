@@ -49,6 +49,19 @@
         "old_after": {"type": "string", "title": "a duration such as 14d, 2w, or 1y", "pattern": "^[1-9][0-9]{0,4}[dwy]$", "default": "14d"}
       }
     },
+    "defrag": {
+      "type": "object",
+      "description": "Gathering what's about one subject, merging claims that say the same, and organizing big pages.",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "enabled": {"type": "boolean", "default": true},
+        "every": {"type": "string", "title": "a duration such as 12h, 1d, or 1w", "pattern": "^[1-9][0-9]{0,4}[hdw]$", "default": "1d"},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 20, "description": "The most changes each stage of a run can start."},
+        "similar": {"type": "number", "minimum": 0.5, "maximum": 1, "default": 0.85, "description": "How close in meaning two claims must be to look at them together."},
+        "page_size": {"type": "integer", "minimum": 20, "maximum": 1000, "default": 50, "description": "A page with more claims than this is organized into a main page and subpages. Policy pages stay whole."}
+      }
+    },
     "channels": {
       "type": "object",
       "additionalProperties": false,

@@ -44,6 +44,13 @@ tell:
   vacuum_action: rules
   uncollected: remove
 
+defrag:
+  enabled: true
+  every: 1d
+  limit: 20
+  similar: 0.85
+  page_size: 50
+
 lint:
   old_after: 14d
 
@@ -62,6 +69,7 @@ channels:
 - `tell.max_claim_length` is the most characters a claim can have, from 500 to 5,000 ([08-operations.md](08-operations.md#validation)).
 - `tell.vacuum_action` decides what happens to vacuumed sources once they're processed: `rules`, the default, lets the space's approval rules decide, and `review` makes them all wait for a person ([09-review.md](09-review.md)).
 - `tell.uncollected` decides what happens to the claims that came only from files the vacuum's list no longer has: `remove`, the default, or `keep` ([11-vacuum.md](11-vacuum.md)).
+- `defrag` controls gathering, merging, and organizing claims ([13-index-lint.md](13-index-lint.md#defrag)). `enabled` lets it run on its own, and `every` is the least time between two runs, in hours, days, or weeks. `limit` is the most changes each stage of a run opens, `similar` how alike two claims must be to be looked at together (from 0.5 to 1), and `page_size` how many claims a page can have before it's organized into subpages.
 - `lint.old_after` is how long a change can stay open before lint lists it ([13-index-lint.md](13-index-lint.md)).
 - `channels` sets the trust each channel's sources get ([06-sources.md](06-sources.md)).
 
@@ -110,7 +118,7 @@ runner:                      # optional: where the runner answers
 - **`embeddings`:** a search model ([10-ask.md](10-ask.md#searching-by-meaning)). knowr posts to `<url>/embeddings` with the model, a list of texts as `input`, and `settings`. The entry also takes the key fields, `timeout` (default 30), the prefixes, and the cutoffs. It can't process.
 - **`built-in`:** the search model in the image. It's the adapter of the entry named `built-in`, which is there without being written, and takes only `description` and the cutoffs.
 - **Any other name** is a tool the host runner knows ([02-deploy.md](02-deploy.md#host-backends-opt-in)). knowr posts to `/v1/chat/completions` at `runner.url` with the adapter, the model, and the messages, and the key in `runner.key`, next to `models.yaml`. The entry takes only `model`, `description`, `timeout` (default 900), and `daily_limit`. `POST /v1/check` with an adapter and a model says whether the runner allows them, and runs nothing.
-- **The prompt** is the same for every backend: the interpretation guide, then the operations schema, then the worksheet as JSON.
+- **The prompt** is the same for every backend: the interpretation guide, then the operations schema, then the worksheet as JSON. For a defrag, it's the defrag guide and the operations its worksheet can be answered with ([13-index-lint.md](13-index-lint.md#defrag)).
 - **Tries:** knowr submits each answer and sends problems back until one passes or `max_submissions` is used up. An answer that isn't a JSON object is sent back without a submission, up to 3 times. One that stops at the cap has its lines split in two, each asked for on its own; only a single line is asked for again, more tersely. A change whose answers keep failing stays unprocessed. Each retry sends the prompt with only the last answer and its problems, so the conversation stays within the model's context.
 - **One at a time:** the CLI uses one backend per run and processes changes one after another.
 - **Size:** the default cap is 16384 tokens, enough for most batches of several sources. A local model's context must hold the prompt, the last answer on a retry, and the new answer: about 32K tokens with the default worksheet budget.
@@ -128,7 +136,7 @@ The web UI's Configuration page and the admin routes behind it ([12-interfaces.m
 - **Only what changed is rewritten.** Comments and everything else stay as they are. The result has to pass the file's schema and differ only in the values that were sent, or nothing is written.
 - **A space's settings are committed** to main as one commit, `knowr: change settings`, which lists each setting with its old and new value. A file with edits that aren't committed is refused.
 - **Nothing is overwritten:** each request names the version it was shown, and a file that has changed since is refused.
-- **A change that loosens a check** answers 409 with the reasons in `confirm`, and is made once it's sent again with `confirm: true`: less waiting for a person, longer sign-ins to the web UI, more trust for a channel, more personal data kept, a new exception, a changed or removed secret rule, or text or a key going to another address.
+- **A change that loosens a check** answers 409 with the reasons in `confirm`, and is made once it's sent again with `confirm: true`: less waiting for a person, longer sign-ins to the web UI, more trust for a channel, more personal data kept, a new exception, a changed or removed secret rule, a new label for your own instructions, a higher daily limit for a model whose text may leave the computer, or text or a key going to another address.
 - **The models that process and search** can't be removed until another one is chosen. A model can't change from one use to the other.
 
 ## Formats
@@ -160,8 +168,10 @@ keywords: [cryptography, remote access]
 
 Other frontmatter fields are kept as they are and ignored.
 
-- Page identity is its path, relative to the space root. Renames are followed through git's rename detection.
-- **A page's kind is its folder:** `pages/policy/`, `pages/procedure/`, `pages/status/`, or `pages/reference/`. Nothing in the page repeats it, so moving a page to another of these folders changes its kind. Topic folders go inside, such as `pages/reference/health/`. A subject can have a page of more than one kind: `pages/policy/git.md` for its rules, and `pages/reference/git.md` for facts about it.
+- Page identity is its path, relative to the space root. A renamed page is a new page, but its claims keep their IDs, and with them their history and the dates they were recorded.
+- **A page's kind is its folder:** `pages/policy/`, `pages/procedure/`, `pages/status/`, or `pages/reference/`. Nothing in the page repeats it, so moving a page to another of these folders changes its kind. Topic folders go inside, such as `pages/reference/health/`.
+- **One page per subject:** a `reference` page holds everything about its subject, such as a project, a device, or a person. Its top sections `Rules`, `Steps`, and `Status`, in any case, count as `policy`, `procedure`, and `status`: for how long their claims stay fresh, for the approval rules, and, for `Rules`, for the standing rules of sessions in that project ([10-ask.md](10-ask.md)). A `policy` page is for rules that apply everywhere.
+- **Subpages:** a page in the folder named for another page beside it is its subpage, as `pages/reference/boat/repairs.md` is of `pages/reference/boat.md`, its main page. Together they're one subject. The main page has the overview, rules, steps, and status, and each subpage one topic. A defrag makes them when a page gets big ([13-index-lint.md](13-index-lint.md#defrag)). A folder with no page beside it only groups pages.
 - A page anywhere else in the repo, such as an existing `docs/` folder, is read as `reference`.
 - knowr puts each new page in its kind's folder ([08-operations.md](08-operations.md)). Claims can be added to any existing page.
 - Sections are addressed by heading text, joined with ` > ` for nesting (`Keys > Rotation`). An ambiguous heading path fails validation.

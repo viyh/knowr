@@ -1,0 +1,109 @@
+# Maintaining knowr
+
+## Check that it's working
+
+The web UI's **Health** page shows each part's status, live. From a terminal:
+
+```bash
+docker logs knowr
+docker logs knowr-process
+docker logs knowr-vacuum
+```
+
+The last two exist only if you started [unattended processing](processing.md#processing-unattended) and [the vacuum](vacuum.md). Logs never hold token values or what a source says.
+
+## Update
+
+Your data stays in `~/knowr`. Get the new image, then replace the container, with the options you started it with (on Linux, `--user` too):
+
+```bash
+docker pull viyh/knowr
+docker rm -f -v knowr
+docker run -d --name knowr --restart unless-stopped -v ~/knowr:/data -p 127.0.0.1:8767:8767 viyh/knowr
+```
+
+`-v` in `docker rm` removes the container's own volumes. **If you started knowr without `-v ~/knowr:/data`, one of them is your data,** so [move it to a folder](#move-your-data-to-a-folder) first.
+
+Then update the scripts, and start the watchers again if you use them, since they run the same image:
+
+```bash
+git -C ~/knowr-repo pull
+cd ~/knowr-repo
+./scripts/knowr-process
+./scripts/knowr-vacuum --watch
+```
+
+If you started the vacuum with a tool's name, such as `claude-code`, give it again.
+
+## Change a port or another option
+
+Docker sets these when it makes a container, so remove it and run it again with the new options, as in [Update](#update). For another web UI port, give the same number in all three places:
+
+```bash
+docker run -d --name knowr --restart unless-stopped -v ~/knowr:/data -e KNOWR_UI_PORT=9767 -p 127.0.0.1:9767:9767 viyh/knowr
+```
+
+To turn the web UI off, use `-e KNOWR_UI_PORT=` and leave out `-p`.
+
+## Back up and restore
+
+Everything that can't be rebuilt is in `~/knowr`. Stop knowr while you copy it, so no file changes partway:
+
+```bash
+docker stop knowr
+cp -Rp ~/knowr ~/knowr-backup
+docker start knowr
+```
+
+- **To restore,** stop knowr, put the copy back at `~/knowr`, and start it.
+- **To move to another computer,** copy the folder there, and [start knowr](getting-started.md#1-start-knowr) on it.
+- **Keep copies private.** The folder holds everything knowr knows, and any API keys you put there in `.key` files.
+
+Each space is a git repo, so you can also push `~/knowr/spaces/me` to a private remote. It has your pages, sources, and that space's settings, but not your models or tokens.
+
+## Move your data to a folder
+
+If you started knowr without `-v`, your data is in a volume that belongs to the container. Copy it out **before** you remove the container:
+
+```bash
+docker stop knowr
+docker cp knowr:/data ~/knowr
+docker rm -f -v knowr
+```
+
+Then [start knowr](getting-started.md#1-start-knowr) with `-v ~/knowr:/data`. On Linux, make the files yours first, with `sudo chown -R "$(id -u):$(id -g)" ~/knowr`.
+
+## Keep claims current
+
+- **`knowr lint`** lists stale claims, claims whose file has changed or gone, broken links, and changes that have been open too long. `knowr lint --worksheet` hands the ones that need judgment to the model that processes.
+- **[Defrag](defrag.md)** gathers scattered claims and merges repeated ones. It runs on its own once a day if a model processes.
+
+## Rebuild the index
+
+knowr keeps its search index current by itself, and rebuilds it when it's missing or damaged. To do it by hand:
+
+```bash
+docker exec knowr knowr index --rebuild
+```
+
+## Remove knowr
+
+1. Remove it from each agent you connected, along with any [hooks](connecting-agents.md#hooks) you added:
+
+   ```bash
+   claude mcp remove --scope user knowr
+   codex mcp remove knowr
+   agy mcp remove knowr
+   ```
+
+   For Claude Desktop, take `knowr` out of its config file.
+2. Remove the containers. If your data isn't in a folder, [copy it out](#move-your-data-to-a-folder) first:
+
+   ```bash
+   docker rm -f knowr-vacuum knowr-process
+   docker rm -f -v knowr
+   ```
+
+3. Your spaces stay in `~/knowr`, as Markdown in git, until you delete it.
+
+knowr never changes your memory files, agent configs, or anything else outside its data folder.

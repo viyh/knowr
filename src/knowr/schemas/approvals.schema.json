@@ -32,6 +32,7 @@
         "left_out": {"type": "boolean", "default": false, "description": "Operations left out, or skip notes cleared, on the last try because they failed their checks, or lines still neither cited nor skipped."},
         "truncated": {"type": "boolean", "default": false, "description": "A worksheet whose budget left out claims on pages its sources name or citing earlier versions of their files."},
         "share": {"type": "boolean", "default": false, "description": "Text shared from another space."},
+        "merge": {"type": "boolean", "default": true, "description": "Claims merged into one that leaves out some of their words."},
         "project_rules": {"type": "boolean", "default": true, "description": "A change to a policy page from a project's own files. It waits until a person decides, past apply_after."}
       }
     },

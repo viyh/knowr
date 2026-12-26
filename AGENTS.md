@@ -5,12 +5,12 @@ knowr is a self-hosted knowledge base that a person's AI agents share: what one 
 ## Set it up
 
 ```bash
-docker run -d --name knowr -v ~/knowr:/data -p 127.0.0.1:8767:8767 viyh/knowr
+docker run -d --name knowr --restart unless-stopped -v ~/knowr:/data -p 127.0.0.1:8767:8767 viyh/knowr
 docker exec knowr knowr ui
 docker exec knowr knowr connect claude-code
 ```
 
-The second command prints a sign-in link for the person to open. The third prints how to connect an agent (`claude-code`, `claude-desktop`, `codex`, or `agy`) and changes nothing itself. On Linux, see [Starting knowr](docs/commands.md#starting-knowr) first.
+The second command prints a sign-in link for the person to open. The third prints how to connect an agent (`claude-code`, `claude-desktop`, `codex`, or `agy`) and changes nothing itself. On Linux, see [Getting started](docs/getting-started.md#1-start-knowr) first.
 
 ## Use it
 
@@ -34,14 +34,16 @@ Commands run in the container, as `docker exec knowr knowr COMMAND`. If the cont
 | See the models, and which one processes | `knowr model list` |
 | Pause or resume processing or the vacuum | `knowr pause process`, `knowr resume vacuum` |
 | Look for stale claims and other problems | `knowr lint` |
+| Gather scattered claims and merge repeated ones | `knowr defrag` |
 
-[Commands and settings](docs/commands.md) has the rest.
+The [reference](docs/reference.md) has every command and setting, and [Maintaining knowr](docs/maintaining.md) covers updating, backing up, and removing it.
 
 ## When something's wrong
 
 1. Open the web UI's Health page, which shows each part's status and what's wrong with it.
 2. Read the logs: `docker logs knowr`, and `knowr-process` or `knowr-vacuum` if they're running.
 3. If knowr doesn't start, the last lines of its log name the file and the setting it can't use.
+4. [Troubleshooting](docs/troubleshooting.md) lists common problems and what to do.
 
 ## Ask the person first
 

@@ -20,16 +20,17 @@ What one agent learns, every other agent knows:
 - **Self-hosted.** Runs on your machine or your server, with no cloud service or account. Your data is Markdown in git.
 - **Cited and reversible.** Every claim links to its source, and any change can be undone.
 - **Automatic.** Changes apply on their own. Look them over whenever you like, or have some wait for your approval.
+- **Keeps itself tidy.** Notes about one subject are gathered on one page, repeated ones are merged, and big pages are split.
 - **Finds what you mean.** Search matches words, and claims that say the same thing in other words. It runs on the CPU, with no network and nothing to set up.
 - **Any model, or none.** Search and storage need none. To organize what it's told, use a local one through Ollama, or a paid one.
 - **Safe by default.** Nothing is open to your network, there are no passwords to set, and knowr refuses secrets it recognizes.
 
 ## Quick start
 
-**1. Start knowr.** Your data stays in `~/knowr`. On Linux, [run it as your user](docs/commands.md#starting-knowr).
+**1. Start knowr.** Your data stays in `~/knowr`. On Linux, [run it as your user](docs/getting-started.md#1-start-knowr).
 
 ```bash
-docker run -d --name knowr -v ~/knowr:/data -p 127.0.0.1:8767:8767 viyh/knowr
+docker run -d --name knowr --restart unless-stopped -v ~/knowr:/data -p 127.0.0.1:8767:8767 viyh/knowr
 ```
 
 **2. Open the web UI** with the link this prints.
@@ -51,15 +52,15 @@ codex mcp add knowr -- docker exec -i knowr knowr mcp
 agy mcp add knowr -- docker exec -i knowr knowr mcp
 ```
 
-For Ollama, see [chatting with a local model](docs/chat.md).
-
 **4. Give it something to remember.** In any project, tell your agent:
 
 ```
 > Remember to always install Python packages with uv.
 ```
 
-Your agent tells knowr, and from then on every agent you connect knows it.
+From then on, every agent you connect can find it.
+
+**Next,** choose [a model to organize](docs/processing.md) what knowr is told, and [bring in the memories](docs/vacuum.md) your agents already have.
 
 ## Web UI
 
@@ -71,17 +72,30 @@ Your agent tells knowr, and from then on every agent you connect knows it.
 
 ## Docs
 
-- [How it works](docs/how-it-works.md)
-- [Commands, settings, and the web UI](docs/commands.md)
-- [Connecting agents](docs/connecting-agents.md)
-- [Pulling in memories](docs/vacuum.md) your agents already have
-- [Processing with a local model](docs/processing.md), to organize what knowr is told
-- [Searching by meaning](docs/search.md), and using another search model
-- [Chatting with a local model](docs/chat.md)
-- [Hooks for Claude Code, Codex, and agy](docs/hooks.md)
+**Start**
+
+- [Getting started](docs/getting-started.md): install knowr, connect an agent, and what to do next
+- [Using knowr](docs/using-knowr.md): the web UI, searching, reviewing, and undoing
+- [How it works](docs/how-it-works.md): the pieces, and the words knowr uses
+
+**Set up**
+
+- [Connecting agents](docs/connecting-agents.md): Claude Code, Codex, agy, Claude Desktop, and Ollama, with hooks
+- [Processing](docs/processing.md): a local or hosted model that turns notes into claims
+- [The vacuum](docs/vacuum.md): bringing in the memories your agents already have
+- [Defrag](docs/defrag.md): how knowr keeps itself tidy
+- [Searching by meaning](docs/search.md): the search model, and using another
+
+**Run**
+
+- [Maintaining knowr](docs/maintaining.md): update, back up, move, and remove it
 - [Security and network access](docs/security.md)
+- [Troubleshooting](docs/troubleshooting.md)
 - [Teams](docs/teams.md) (unstable)
-- [Development and building](docs/development.md)
-- [Design spec](spec/README.md)
+
+**Look up**
+
+- [Reference](docs/reference.md): every command, setting, file, and environment variable
+- [Development](docs/development.md) and the [design spec](spec/README.md)
 
 knowr is pre-release and [MIT licensed](LICENSE). Its image includes [mdbr-leaf-ir](https://huggingface.co/MongoDB/mdbr-leaf-ir), MongoDB's search model, under the [Apache 2.0 license](https://www.apache.org/licenses/LICENSE-2.0).

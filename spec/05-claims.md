@@ -27,7 +27,7 @@ date     = YYYY-MM-DD
 ```
 
 - `from` and `until` give valid time: when the claim is true in the world. Leaving them out means "since it was recorded, until replaced."
-- `replaces` names only the claim that this one directly replaced, with the reason.
+- `replaces` names the claims that this one directly replaced, with the reason: one for a replacement, and for a merge, each claim merged into it, after any it had replaced before.
 - `keeps` lists the sources of what the claim keeps from the one it replaced and its own sources don't say. They show where those words came from; they don't count as support in a dispute, or toward how new the claim's sources are.
 - `disputes` names claims this one contradicts. Both stand until the dispute is settled; then the loser is removed and the winner's `disputes` goes ([09-review.md](09-review.md#resolving-on-its-own)).
 - Recorded time, status, strength, and the commit that made a change come from git and the index. They're never written into the page.

@@ -1,0 +1,206 @@
+"""Starting knowr, running its listeners and children, and stopping them."""
+
+import asyncio
+import contextlib
+import logging
+import os
+import signal
+import socket
+import stat
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+
+from knowr import __version__, connect
+from knowr.children import Adapter, WebUI
+from knowr.client import SOCKET
+from knowr.instance import DEFAULT_SPACE, Instance, use_timezone
+from knowr.listeners import LOCAL_HOSTS, build_app
+from knowr.service import Service, StartError, check_files, log
+from knowr.tokens import BOOTSTRAP, TOKEN, TokenStore
+
+PORT = 8765
+UPKEEP_INTERVAL = 300.0
+
+
+class _Server(uvicorn.Server):
+    """A uvicorn server that leaves signals to serve(), which stops both servers together."""
+
+    @contextlib.contextmanager
+    def capture_signals(self):
+        yield
+
+
+def serve() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("uvicorn.error").setLevel(logging.WARNING)
+    environ = dict(os.environ)
+    try:
+        service, unix, tcp, socket_path, hosts, ui = _start()
+    except StartError as error:
+        log.error("%s", error)
+        return 1
+    try:
+        asyncio.run(_run(service, unix, tcp, hosts, ui))
+    finally:
+        unix.close()
+        tcp.close()
+        with contextlib.suppress(FileNotFoundError):
+            socket_path.unlink()
+        service.close()
+    if service.restarting:
+        log.info("restarting")
+        os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], environ)
+    log.info("stopped")
+    return 0
+
+
+def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ...], "WebUI | None"]:
+    if os.geteuid() == 0:
+        raise StartError('knowr doesn\'t run as root; start it with --user "$(id -u):$(id -g)" as another user, or without --user')
+    instance = Instance.from_env()
+    try:
+        created = instance.init()
+    except PermissionError as error:
+        raise StartError(f"user {os.geteuid()} can't write to {error.filename}; start knowr as the folder's owner, with --user \"$(id -u):$(id -g)\"") from None
+    for name in instance.space_names():
+        folder = instance.spaces_dir / name
+        if (owner := folder.stat().st_uid) != os.geteuid():
+            raise StartError(f"{folder} belongs to user {owner}, not {os.geteuid()}, so git won't use it; start knowr as user {owner}, or change the data folder's owner")
+    tokens = TokenStore(instance.tokens_file)
+    check_files(instance, tokens)
+    zone = use_timezone(instance)
+    for item in created:
+        log.info("created %s", item)
+    if zone in ("UTC", "UTC0", "Etc/UTC"):
+        log.info("time zone UTC; set timezone in config.yaml in the data folder to use another")
+    else:
+        log.info("time zone %s", zone)
+    bootstrap(tokens)
+    port_text = os.environ.get("KNOWR_PORT", str(PORT))
+    if not port_text.isdigit() or not 0 < int(port_text) < 65536:
+        raise StartError("KNOWR_PORT must be a port number")
+    extra = os.environ.get("KNOWR_ALLOWED_HOSTS", "")
+    hosts = LOCAL_HOSTS + tuple(host.strip().lower() for host in extra.split(",") if host.strip())
+    socket_path = Path(os.environ.get("KNOWR_SOCKET", SOCKET))
+    ui = WebUI.from_env(socket_path, int(port_text), instance.sessions_file)
+    unix = bind_unix(socket_path)
+    try:
+        tcp = socket.create_server(("0.0.0.0", int(port_text)))
+    except OSError as error:
+        unix.close()
+        socket_path.unlink()
+        raise StartError(f"can't listen on port {port_text}: {error.strerror}") from None
+    try:
+        service = Service(instance, tokens)
+    except connect.ConnectError as error:
+        unix.close()
+        tcp.close()
+        socket_path.unlink()
+        raise StartError(str(error)) from None
+    return service, unix, tcp, socket_path, hosts, ui
+
+
+def bootstrap(tokens: TokenStore) -> None:
+    """Registers the token in KNOWR_BOOTSTRAP_TOKEN_FILE as a write token for the default space."""
+    path = os.environ.get("KNOWR_BOOTSTRAP_TOKEN_FILE")
+    if not path:
+        return
+    try:
+        value = Path(path).read_text(encoding="utf-8").strip()
+    except OSError as error:
+        raise StartError(f"can't read KNOWR_BOOTSTRAP_TOKEN_FILE: {error.strerror}") from None
+    except UnicodeDecodeError:
+        raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE isn't UTF-8 text") from None
+    if not TOKEN.fullmatch(value):
+        raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE doesn't hold a knowr token; make one with knowr token generate")
+    tokens.register(BOOTSTRAP, value, [DEFAULT_SPACE], "write")
+
+
+def bind_unix(path: Path) -> socket.socket:
+    """Binds the local socket with mode 0600, replacing a stale one but never a live one or another kind of file."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        existing = path.lstat()
+    except FileNotFoundError:
+        existing = None
+    if existing is not None:
+        if not stat.S_ISSOCK(existing.st_mode):
+            raise StartError(f"{path} exists and isn't a socket")
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            probe.connect(str(path))
+        except ConnectionRefusedError:
+            path.unlink()
+        else:
+            raise StartError(f"another knowr is already serving on {path}")
+        finally:
+            probe.close()
+    unix = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    old = os.umask(0o177)
+    try:
+        unix.bind(str(path))
+    finally:
+        os.umask(old)
+    os.chmod(path, 0o600)
+    return unix
+
+
+def _upkeep_interval() -> float:
+    """Seconds between rounds of upkeep: KNOWR_UPKEEP_INTERVAL, or 5 minutes."""
+    try:
+        value = float(os.environ.get("KNOWR_UPKEEP_INTERVAL", UPKEEP_INTERVAL))
+    except ValueError:
+        value = UPKEEP_INTERVAL
+    return value if value > 0 else UPKEEP_INTERVAL
+
+
+async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts: tuple[str, ...], ui: "WebUI | None" = None) -> None:
+    options: dict[str, Any] = {
+        "lifespan": "off",
+        "access_log": False,
+        "log_config": None,
+        "proxy_headers": False,
+        "server_header": False,
+        "ws": "none",
+        "timeout_graceful_shutdown": 10,
+    }
+    adapter = Adapter.find(Path(unix.getsockname()).parent / "mcp.sock", Path(unix.getsockname()), tcp.getsockname()[1])
+    servers = [
+        _Server(uvicorn.Config(build_app(service, local=True, ui=ui), **options)),
+        _Server(uvicorn.Config(build_app(service, local=False, hosts=hosts, adapter=adapter), **options)),
+    ]
+
+    def stop() -> None:
+        for server in servers:
+            if server.should_exit:
+                server.force_exit = True
+            server.should_exit = True
+
+    loop = asyncio.get_running_loop()
+    for number in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(number, stop)
+    service.stop = stop
+    threading.Thread(target=service.warm, name="warm", daemon=True).start()
+    stopping = threading.Event()
+    threading.Thread(target=service.keep_up, args=(stopping, _upkeep_interval()), name="upkeep", daemon=True).start()
+    threading.Thread(target=service.health.keep_up, args=(stopping,), name="health", daemon=True).start()
+    log.info("knowr %s serving on %s and port %d", __version__, unix.getsockname(), tcp.getsockname()[1])
+    if adapter:
+        adapter.start()
+        service.health.children["MCP over HTTP"] = adapter.running
+    if ui:
+        ui.start()
+        service.health.children["The web UI"] = ui.running
+        log.info("the web UI is on port %d; knowr ui prints a link to sign in", ui.port)
+    try:
+        await asyncio.gather(servers[0].serve([unix]), servers[1].serve([tcp]))
+    finally:
+        stopping.set()
+        if adapter:
+            adapter.stop()
+        if ui:
+            ui.stop()

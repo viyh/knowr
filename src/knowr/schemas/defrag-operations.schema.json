@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:defrag-operations:0",
+  "title": "knowr defrag operations",
+  "description": "Changes proposed for a defrag worksheet. Every field is required; null means not set.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "worksheet", "summary", "operations"],
+  "properties": {
+    "schema": {"type": "string", "enum": ["knowr.operations/0"]},
+    "worksheet": {"type": "string", "description": "ID of the worksheet being answered."},
+    "summary": {"type": "string", "description": "One line describing the change."},
+    "operations": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {"$ref": "#/$defs/merge_claims"},
+          {"$ref": "#/$defs/move_claims"},
+          {"$ref": "#/$defs/dispute_claims"},
+          {"$ref": "#/$defs/create_page"},
+          {"$ref": "#/$defs/join_pages"}
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "claims": {"type": "array", "items": {"type": "string"}, "description": "Claim IDs from the worksheet."},
+    "join_pages": {
+      "type": "object",
+      "description": "One subject, with every page about it. The claims of all of them go to its main page.",
+      "additionalProperties": false,
+      "required": ["op", "title", "pages"],
+      "properties": {
+        "op": {"type": "string", "enum": ["join_pages"]},
+        "title": {"type": "string", "description": "The subject's name, short, such as Boat. Its main page is the one with this name, or a new one."},
+        "pages": {"type": "array", "items": {"type": "string"}, "description": "Every page about the subject, even if it's only one."}
+      }
+    },
+    "merge_claims": {
+      "type": "object",
+      "description": "Make claims that say the same into one. The first stays where it is, with the sources of them all.",
+      "additionalProperties": false,
+      "required": ["op", "claims", "text"],
+      "properties": {
+        "op": {"type": "string", "enum": ["merge_claims"]},
+        "claims": {"$ref": "#/$defs/claims"},
+        "text": {"type": "string", "description": "One self-contained sentence with everything the claims say, and nothing more."}
+      }
+    },
+    "move_claims": {
+      "type": "object",
+      "description": "Move claims to a section of a page, as they are; a missing section is created.",
+      "additionalProperties": false,
+      "required": ["op", "claims", "page", "section"],
+      "properties": {
+        "op": {"type": "string", "enum": ["move_claims"]},
+        "claims": {"$ref": "#/$defs/claims"},
+        "page": {"type": "string"},
+        "section": {"type": "string", "description": "Heading path, nested with ' > '."}
+      }
+    },
+    "dispute_claims": {
+      "type": "object",
+      "description": "Two claims can't both be true.",
+      "additionalProperties": false,
+      "required": ["op", "claims", "note"],
+      "properties": {
+        "op": {"type": "string", "enum": ["dispute_claims"]},
+        "claims": {"$ref": "#/$defs/claims"},
+        "note": {"type": "string", "description": "What they disagree on."}
+      }
+    },
+    "create_page": {
+      "type": "object",
+      "description": "Create a page under the space's pages folder, for claims that move there.",
+      "additionalProperties": false,
+      "required": ["op", "page", "kind", "title", "sections", "keywords"],
+      "properties": {
+        "op": {"type": "string", "enum": ["create_page"]},
+        "page": {"type": "string", "description": "Path relative to the space root, ending in .md."},
+        "kind": {"type": "string", "enum": ["reference", "status", "procedure", "policy"]},
+        "title": {"type": "string"},
+        "sections": {"type": "array", "items": {"type": "string"}, "description": "H2 headings, in order."},
+        "keywords": {
+          "anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}],
+          "description": "Search terms the page's text may not contain; null for none."
+        }
+      }
+    }
+  }
+}

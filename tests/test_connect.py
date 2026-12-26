@@ -46,7 +46,10 @@ def test_the_web_ui_offers_the_same_commands_as_the_cli():
     for client, (path, _) in HOOKS.items():
         assert path in agents[client]["steps"][-1]["say"] and agents[client]["steps"][-1]["copy"] == hooks_config(client, "knowr")
         assert agents[client]["steps"][-1]["copy"] in snippet(client)
-    assert all((Path(__file__).parents[1] / "docs" / agent["docs"]).is_file() for agent in agents.values())
+    for agent in agents.values():
+        page, _, heading = agent["docs"].partition("#")
+        titles = [line.strip("# ").lower().replace(" ", "-") for line in (Path(__file__).parents[1] / "docs" / page).read_text().splitlines() if line.startswith("#")]
+        assert not heading or heading in titles
 
 
 @pytest.mark.parametrize("client", list(HOOKS))

@@ -15,8 +15,11 @@ import pytest
 from knowr import __version__, files
 from knowr.instance import create_space
 from knowr import service as service_module
-from knowr.service import INSTRUCTIONS, MAX_BODY, SignIns, host_name
-from knowr.tokens import TOKEN, process, generate
+from knowr import serving
+from knowr.api import MAX_BODY
+from knowr.listeners import host_name
+from knowr.service import INSTRUCTIONS, SignIns
+from knowr.tokens import TOKEN, digest, generate
 
 
 NAMES = itertools.count(1)
@@ -97,7 +100,7 @@ def test_host_name():
 def test_a_read_token_asks_and_can_be_revoked(served):
     token = make_token(served, "laptop", "read")
     text = (served.root / "data" / "tokens.yaml").read_text()
-    assert token not in text and process(token) in text
+    assert token not in text and digest(token) in text
     assert stat.S_IMODE((served.root / "data" / "tokens.yaml").stat().st_mode) == 0o600
 
     answer = served.http("POST", "/v0/s/me/ask", {"query": "anything"}, token=token)
@@ -698,8 +701,8 @@ def test_browsing_and_web_ui_sign_in_are_only_on_the_socket(served):
 
 def test_knowr_does_not_start_as_root(monkeypatch):
     monkeypatch.setattr(os, "geteuid", lambda: 0)
-    with pytest.raises(service_module.StartError, match="doesn't run as root"):
-        service_module._start()
+    with pytest.raises(serving.StartError, match="doesn't run as root"):
+        serving._start()
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
@@ -708,8 +711,8 @@ def test_a_data_folder_knowr_cannot_write_to_stops_the_start(tmp_path, monkeypat
     data.mkdir(mode=0o500)
     monkeypatch.setenv("KNOWR_DATA", str(data))
     monkeypatch.setenv("KNOWR_CACHE", str(tmp_path / "cache"))
-    with pytest.raises(service_module.StartError, match=f"user {os.geteuid()} can't write to {data}"):
-        service_module._start()
+    with pytest.raises(serving.StartError, match=f"user {os.geteuid()} can't write to {data}"):
+        serving._start()
 
 
 def test_a_space_someone_else_owns_stops_the_start(tmp_path, monkeypatch):
@@ -717,5 +720,5 @@ def test_a_space_someone_else_owns_stops_the_start(tmp_path, monkeypatch):
     monkeypatch.setenv("KNOWR_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("KNOWR_CACHE", str(tmp_path / "cache"))
     monkeypatch.setattr(os, "geteuid", lambda: 12345)
-    with pytest.raises(service_module.StartError, match="spaces/me belongs to user .*, not 12345"):
-        service_module._start()
+    with pytest.raises(serving.StartError, match="spaces/me belongs to user .*, not 12345"):
+        serving._start()

@@ -722,6 +722,22 @@ def test_a_folder_without_a_preset_matches_its_globs(service, tmp_path, capsys):
     }
 
 
+def test_a_file_another_folder_reads_isnt_recorded_as_deleted(service, tmp_path, capsys):
+    root = tmp_path / "notes"
+    for name in ("top.md", "work/plan.md"):
+        _write(root / name, f"Overlapping note {name}.\n")
+    folders = [
+        vacuum.Folder("notes", root, "~/overlap", None, ("*.md",), (), "reference"),
+        vacuum.Folder("work", root / "work", "~/overlap/work", None, ("**/*.md",), (), "reference"),
+    ]
+    assert vacuum.run(Client(), "me", folders, sys.stdout) == 0
+    assert vacuum.run(Client(), "me", folders, sys.stdout) == 0
+    assert "Recorded as deleted" not in capsys.readouterr().out
+    (root / "work/plan.md").unlink()
+    assert vacuum.run(Client(), "me", folders, sys.stdout) == 0
+    assert capsys.readouterr().out.count("Recorded as deleted: ~/overlap/work/plan.md") == 1
+
+
 @pytest.mark.parametrize(
     "text, error",
     [

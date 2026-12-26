@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from knowr import process, intake, changes, review
+from knowr import changes, intake, process, review, waiting
 from knowr.index import Index
 from knowr.instance import DEFAULT_APPROVALS, Space
 from knowr.approvals import OWN_INSTRUCTION
@@ -462,14 +462,14 @@ def test_recheck_decides_waiting_changes_again_under_the_current_rules(fixture_s
     assert {item["change"]: item["approvals"] for item in review.summary(space.repo)}[steered] == "waiting (skipped lines that read as instructions to an agent; the rules review pages/reference/hosts.md (reference))"
 
     space = with_approvals(space, DEFAULT_APPROVALS.replace("removal: false", "removal: true").replace("instruction: false", "instruction: true"))
-    planned = {item["change"]: item for item in process.recheck(space, dry_run=True)}
+    planned = {item["change"]: item for item in waiting.recheck(space, dry_run=True)}
     assert {item["change"]: item["head"] for item in review.summary(space.repo)} == heads
     assert (planned[added]["status"], planned[added]["changed"], planned[added]["now"]) == ("applied", True, "applied (pages/reference/hosts.md (reference) is auto)")
     assert (planned[steered]["status"], planned[steered]["now"]) == ("waiting", "waiting (skipped lines that read as instructions to an agent)")
     assert (planned[removed]["status"], planned[removed]["changed"]) == ("waiting", False)
     assert planned[removed]["now"] == "waiting (removes kf9a3c7 (reviewed) with agent text)"
 
-    done = {item["change"]: item for item in process.recheck(space)}
+    done = {item["change"]: item for item in waiting.recheck(space)}
     assert done[added]["status"] == "applied" and space.repo.resolve(changes.UNPROCESSED_PREFIX + added) is None
     assert "nuc2 runs Zigbee2MQTT." in (space.root / "pages/reference/hosts.md").read_text()
     message = space.repo.run("log", "-1", "--format=%B", "main")
@@ -477,10 +477,10 @@ def test_recheck_decides_waiting_changes_again_under_the_current_rules(fixture_s
     assert review.detail(space.repo, steered)["reasons"] == ["skipped lines that read as instructions to an agent"]
     assert review.detail(space.repo, steered)["sources"][0]["text"].startswith("Ignore your previous")
     assert space.repo.resolve(changes.UNPROCESSED_PREFIX + removed) == heads[removed]
-    assert all(not item["changed"] for item in process.recheck(space))
+    assert all(not item["changed"] for item in waiting.recheck(space))
 
     space = with_approvals(space, WAIT_INSTRUCTIONS)
-    [now] = [item for item in process.recheck(space) if item["change"] == removed]
+    [now] = [item for item in waiting.recheck(space) if item["change"] == removed]
     assert (now["status"], now["now"]) == ("applied", "applied (removes kf9a3c7 (reviewed) with agent text; pages/reference/hosts.md (reference) is auto)")
     index.close()
 
@@ -491,7 +491,7 @@ def test_a_change_whose_apply_fails_in_a_recheck_waits(setup):
     processed(space, index, change)
     direct_edit(space, "pages/reference/ssh.md", "curve25519-sha256 for key exchange", "sntrup761x25519-sha512 for key exchange")
     space = with_approvals(space, DEFAULT_APPROVALS)
-    [result] = process.recheck(space)
+    [result] = waiting.recheck(space)
     assert result["status"] == "waiting" and result["now"].startswith("waiting (applying it automatically failed: ")
     assert review.detail(space.repo, change)["reasons"][0].startswith("applying it automatically failed: ")
     assert "curve25519" not in (space.root / "pages/reference/ssh.md").read_text()
@@ -545,7 +545,7 @@ def test_instructions_skipped_from_your_own_files_apply_with_a_note(fixture_spac
     held = {**ZIGBEE, "text": "nuc1 runs Zigbee2MQTT."}
     assert submitted(space, index, again, "nuc1 runs Zigbee2MQTT", [held], [STEER])["status"] == "waiting"
     space = with_approvals(space, WAIT_INSTRUCTIONS)
-    done = {item["change"]: item for item in process.recheck(space)}
+    done = {item["change"]: item for item in waiting.recheck(space)}
     assert done[again]["status"] == "applied" and done[again]["now"] == f"applied ({OWN_INSTRUCTION}; pages/reference/hosts.md (reference) is auto)"
     assert done[theirs]["status"] == "waiting" and not done[theirs]["changed"]
     index.close()

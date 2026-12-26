@@ -62,6 +62,10 @@ FAILURES = {
     "format": "badly formed",
     "secret": "secret",
     "consistency": "contradictory",
+    "lost": "lost words",
+    "added": "added words",
+    "misplaced": "misplaced",
+    "big": "still too big",
     "duplicate": "duplicate",
     "apply": "couldn't apply",
 }
@@ -114,6 +118,8 @@ class Applied:
     added: list[str] = field(default_factory=list)
     replaced: dict[str, str] = field(default_factory=dict)
     removed: dict[str, str] = field(default_factory=dict)
+    gone: list[str] = field(default_factory=list)
+    """The pages that go, with nothing left on them."""
 
 
 class OperationError(Exception):

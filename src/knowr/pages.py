@@ -5,6 +5,7 @@ rest of the page is still read. Only knowr's own files fail outright.
 """
 
 import re
+from collections.abc import Container, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import PurePosixPath
@@ -15,6 +16,8 @@ CLAIM_ID = r"k[0-9a-hjkmnp-tv-z]{6}"
 KINDS = ("reference", "status", "procedure", "policy")
 PAGES = "pages"
 """The folder for new pages, with a folder inside it for each kind."""
+SECTION_KINDS = {"rules": "policy", "steps": "procedure", "status": "status"}
+"""Top sections of a reference page whose claims count as another kind's, so one page can hold everything about its subject."""
 
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
@@ -104,6 +107,18 @@ def page_kind(path: str) -> str:
     """A page's kind: the folder it's in under pages/, or reference for a page anywhere else."""
     parts = path.split("/")
     return parts[1] if len(parts) > 2 and parts[0] == PAGES and parts[1] in KINDS else "reference"
+
+
+def main_page(path: str, paths: Container[str]) -> str:
+    """The main page of a page's subject: for a subpage such as boat/repairs.md, boat.md beside its folder, if there
+    is one, or else the page itself."""
+    folders = list(PurePosixPath(path).parents)
+    return next((f"{folder}.md" for folder in reversed(folders) if f"{folder}.md" in paths), path)
+
+
+def claim_kind(kind: str, section: Sequence[str]) -> str:
+    """What a claim is for: its page's kind, or for a reference page, the one its top section stands for."""
+    return SECTION_KINDS.get(section[0].strip().lower(), kind) if kind == "reference" and section else kind
 
 
 def page_path(name: str, kind: str) -> str:

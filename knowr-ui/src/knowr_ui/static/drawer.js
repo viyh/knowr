@@ -14,8 +14,10 @@ const CHANNELS = {
   vacuum: "collected from a file",
   share: "shared from another space",
   lint: "found by a check",
+  defrag: "defrag",
 };
 let opener = null;
+let unsent = { text: "", note: "" };
 let showsClaim = false;
 let pressedInside = false;
 
@@ -65,8 +67,8 @@ export function openAdd() {
   showsClaim = false;
   document.getElementById("toasts").replaceChildren();
   drawer.hidden = false;
-  const text = h("textarea", { rows: "9", placeholder: "A fact, a decision, a preference, or how something is done", "aria-label": "What to add", id: "add-text" });
-  const note = h("input", { type: "text", id: "add-context", placeholder: "Where it's from, or what it's about", maxlength: state.overview.limits.note });
+  const text = h("textarea", { rows: "9", placeholder: "A fact, a decision, a preference, or how something is done", "aria-label": "What to add", id: "add-text", oninput: () => (unsent.text = text.value) }, unsent.text);
+  const note = h("input", { type: "text", id: "add-context", placeholder: "Where it's from, or what it's about", maxlength: state.overview.limits.note, value: unsent.note, oninput: () => (unsent.note = note.value) });
   const problem = h("p", { class: "problem", hidden: true, role: "alert" });
   const save = h("button", { class: "primary", onclick: () => submit(false) }, icon("check"), "Add");
   const anyway = h("button", { hidden: true, onclick: () => submit(true) }, "Add it anyway");
@@ -77,6 +79,7 @@ export function openAdd() {
     try {
       const receipt = await api.tell(state.space, { source: text.value.trim() + "\n", ...(note.value.trim() ? { note: note.value.trim() } : {}), confirm_personal_data: confirmed });
       const known = receipt.status !== "unprocessed" || state.open.some((item) => item.change === receipt.change);
+      unsent = { text: "", note: "" };
       closeDrawer();
       toast(known ? "knowr had that already." : "Added. You can search for it now, and it becomes claims once it's processed.", { action: "View", run: () => go("change", receipt.change) });
       await refresh();
@@ -116,9 +119,10 @@ export async function openClaim(id, from) {
   try {
     claim = await api.claim(state.space, id);
   } catch (error) {
-    fill(drawer, head, h("p", { class: "problem" }, error.message));
+    if (head.isConnected) fill(drawer, head, h("p", { class: "problem" }, error.message));
     return;
   }
+  if (!head.isConnected) return;
   const [now, ...earlier] = claim.versions;
   fill(drawer, head,
     h("p", { class: "lead" }, inline(now.text)),

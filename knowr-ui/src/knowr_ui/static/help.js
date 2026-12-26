@@ -5,14 +5,14 @@ import { CONTAINER, fill, h, icon } from "./dom.js";
 export const TERMS = {
   source: ["Source", "Text knowr was given: something you added, something an agent told it, or a file it collected. It's kept as it arrived, so every claim can be traced back to it."],
   claim: ["Claim", "One statement knowr holds as true, such as \"The backup runs at 02:00.\" Each claim keeps its sources and its earlier versions. Click one to see them."],
-  page: ["Page", "A document on one topic, made of claims. Pages are grouped by what they're for: policy, procedure, status, and reference."],
-  policy: ["Policy", "Standing rules and preferences to follow, such as \"Never force-push.\" Agents get these at the start of every session."],
-  procedure: ["Procedure", "Steps for getting something done."],
-  status: ["Status", "What's true right now and expected to change, such as where a project stands."],
-  reference: ["Reference", "Facts and decisions. Agents find them by searching when they need them."],
+  page: ["Page", "Everything about one subject, such as a project or a device, made of claims. Its own rules, steps, and status are sections of it."],
+  policy: ["Policy", "Rules and preferences that apply everywhere, such as \"Never force-push.\" Agents get these at the start of every session."],
+  procedure: ["Procedure", "Steps for getting something done, for no one subject."],
+  status: ["Status", "What's true right now and expected to change, for no one subject."],
+  reference: ["Reference", "A page for each subject. Agents find them by searching when they need them."],
   process: ["Process", "A model or an agent reads a source and turns it into claims on the right pages. Until then, the source can be found by searching, but it hasn't changed any page."],
   waiting: ["Waiting for you", "Changes that need your decision before they reach your pages. Approve makes them, Reject drops them, and Process again has a model redo them from the same source."],
-  held: ["Waits until you decide", "It changes a Policy page, a rule for every agent in every project, and comes from a project's own files. Configuration > Approvals has a setting for this."],
+  held: ["Waits until you decide", "It has rules from a project's own files that would reach other projects, on a Policy page or another project's page. Configuration > Approvals has a setting for this."],
   automatic: ["Applies automatically", "If you don't decide by then, knowr makes these changes for you. You can still undo them in Recent."],
   recent: ["Recent", "Changes made to your pages. Most happen without asking you. Open one to see what changed or to undo it."],
   dispute: ["Dispute", "Claims that contradict each other. Until it's settled, agents see all of them, marked as disputed. If you don't choose in time, knowr keeps the one with more sources, or the one with the newer source if it's a tie."],
@@ -25,6 +25,11 @@ export const TERMS = {
   notes: ["Notes cutoff", "The same for the notes that hooks add to prompts. It's higher, so that prompts about something else get no notes."],
   vacuum: ["Vacuum", "Watches your agents' memory files and sends knowr each one that's new or changed, once it has stayed the same for a few minutes. Pause makes it wait until you resume it, and it sends what changed in the meantime then. With several folders, each can also be paused on its own."],
   connections: ["Connections", "Agents that use knowr right now. One that connects over HTTP doesn't stay connected, so it shows when its token was last used. Disconnect ends a session, but its agent can connect again, because anything on this computer that can run Docker can. Revoke ends a token's access for good."],
+  defrag: ["Defrag", "Gathers the pages about one subject, merges claims that say the same, and organizes big pages into a main page and subpages. The model that processes decides what goes where. Sources, dates, and names are always kept, and each change can be undone in Recent. It runs on its own when nothing else waits to be processed."],
+  gather: ["Gather", "Joins the pages about one subject into one main page, with its rules, steps, and status, and moves over claims that ended up on another subject's page. A joined page becomes a section."],
+  merge: ["Merge", "Makes one claim of the ones that say the same, with every source, name, number, and date they have. One that would lose other words can wait for you, and claims that disagree become a dispute."],
+  organize: ["Organize", "Moves the topics of a big page to subpages. The main page keeps the overview, rules, steps, and status. The Defrag settings say how many claims make a page big."],
+  fragmentation: ["Fragmentation", "How scattered your claims are: the share whose closest claim in meaning is about another subject. A main page and its subpages are one subject. Lower is better, but it's never 0%, because related subjects have pages of their own."],
   resources: ["Resources", "What knowr has used over the last hour, with its containers added together. For CPU, 100% is one full core. The model that processes runs outside knowr, so it has its own row when Ollama runs it on this computer. Ollama says how much memory it uses, but not its CPU or GPU use."],
   activity: ["Activity", "What knowr and its parts did lately. It starts over when knowr restarts; Recent keeps every change to your pages."],
   unprocessed: ["Unprocessed", "Sources that haven't been turned into claims yet. You can already find them by searching."],
@@ -34,7 +39,7 @@ export const TERMS = {
   speed: ["Processing speed", "How many tokens the model writes in a second, on average since it last started. A token is a short word or a piece of one."],
   pace: ["Time per change", "How long the model takes to finish one change, on average since it last started."],
   vacuumed: ["Vacuumed", "How many files the vacuum sent in the last hour because they were new or had changed."],
-  tries: ["Why tries failed", "knowr checks each answer and sends it back with what to fix. These are the problems it found, counted at every failed try since processing started. Too long is usually a claim over the longest allowed, set in Configuration under Processing. Missed is a passage the answer neither used nor skipped."],
+  tries: ["Why tries failed", "knowr checks each answer and sends it back with what to fix. These are the problems it found, counted at every failed try since processing started. Too long is usually a claim over the longest allowed, set in Configuration under Processing. Missed is a passage the answer neither used nor skipped. In a defrag, lost words is a merged claim that left some out, misplaced is a claim or page put where it doesn't belong, and still too big is a page that could be split further."],
   failed: ["Failed every try", "Changes the model couldn't finish. Each stays unprocessed until you choose Try again on it, under Needs you on Home, its source changes, or processing restarts."],
   unread: ["Skipped", `Files the vacuum found but couldn't use, such as one that's too large or isn't text. Its log names each one and says why: docker logs ${CONTAINER}-vacuum.`],
   refused: ["Refused requests", "Requests over the network that knowr turned away, because they had no valid token or one that doesn't allow what was asked."],
@@ -47,9 +52,18 @@ export const TERMS = {
 /** What pages are for, in the order and with the names every view uses. */
 export const KINDS = { policy: "Policy", procedure: "Procedure", status: "Status", reference: "Reference" };
 
-/** Pages by what they're for, then by title. */
+/** A page's main page, for a subpage such as boat/repairs.md of boat.md. */
+export function mainPage(path, pages) {
+  const folders = path.split("/").slice(0, -1);
+  return folders.map((_, index) => pages.find((page) => page.path === `${folders.slice(0, index + 1).join("/")}.md`)).find(Boolean);
+}
+
+/** Pages by what they're for, in order of title, with each main page's subpages after it, marked with their main page. */
 export function grouped(pages) {
-  const found = Map.groupBy([...pages].sort((a, b) => a.title.localeCompare(b.title)), (page) => page.kind);
+  const placed = pages.map((page) => ({ ...page, main: mainPage(page.path, pages) }));
+  const order = (page) => [page.main?.title ?? page.title, page.main?.path ?? page.path, page.main ? page.title : ""];
+  const compare = (a, b) => order(a).reduce((found, text, index) => found || text.localeCompare(order(b)[index]), 0);
+  const found = Map.groupBy(placed.sort(compare), (page) => page.kind);
   return Object.entries(KINDS).filter(([kind]) => found.has(kind)).map(([kind, name]) => ({ kind, name, pages: found.get(kind) }));
 }
 

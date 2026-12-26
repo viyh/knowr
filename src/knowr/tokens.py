@@ -1,14 +1,12 @@
 """Network tokens: random values shown once, stored only as SHA-256 hashes in /data/tokens.yaml."""
 
 import base64
-import contextlib
 import hashlib
 import hmac
 import logging
 import os
 import re
 import secrets
-import tempfile
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -17,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from knowr import files, members
+from knowr import edit, files, members
 from knowr.instance import SPACE_NAME
 
 log = logging.getLogger("knowr.tokens")
@@ -42,10 +40,6 @@ class Token:
     spaces: tuple[str, ...]
     scope: str
 
-    @property
-    def member(self) -> str:
-        return member(self.name)
-
     def can_read(self, space: str) -> bool:
         return space in self.spaces
 
@@ -64,7 +58,7 @@ def generate() -> str:
     return "knowr_" + base64.b32encode(secrets.token_bytes(32)).decode().rstrip("=").lower()
 
 
-def process(token: str) -> str:
+def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -86,7 +80,7 @@ class TokenStore:
         """Returns the token's grant, or None. Hashes are compared in constant time, every entry each time."""
         if not TOKEN.fullmatch(presented):
             return None
-        wanted = process(presented)
+        wanted = digest(presented)
         with self._lock:
             entries = self._load()
             found = None
@@ -99,7 +93,10 @@ class TokenStore:
             last = found.get("last_used")
             if last is None or now - datetime.fromisoformat(last) >= TOUCH_INTERVAL:
                 found["last_used"] = _stamp(now)
-                self._save(entries)
+                try:
+                    self._save(entries)
+                except OSError as error:
+                    log.warning("couldn't record that token %s was used: %s", found["name"], error)
             return Token(found["name"], tuple(found["spaces"]), found["scope"])
 
     def create(self, name: str, spaces: Iterable[str], scope: str) -> str:
@@ -111,7 +108,7 @@ class TokenStore:
             if any(entry["name"] == name for entry in entries):
                 raise TokenError(f"there's already a token named {name!r}")
             entries.append(
-                {"name": name, "sha256": process(token), "spaces": spaces, "scope": scope, "created": _stamp(self._now()), "last_used": None}
+                {"name": name, "sha256": digest(token), "spaces": spaces, "scope": scope, "created": _stamp(self._now()), "last_used": None}
             )
             self._save(entries)
         log.info("token %s created: %s, spaces %s", name, scope, ", ".join(spaces))
@@ -122,7 +119,7 @@ class TokenStore:
         spaces = _check(name, spaces, scope)
         if not TOKEN.fullmatch(token):
             raise TokenError("that isn't a knowr token; make one with knowr token generate")
-        hashed = process(token)
+        hashed = digest(token)
         with self._lock:
             entries = self._load()
             for entry in entries:
@@ -175,17 +172,7 @@ class TokenStore:
 
     def _save(self, entries: list[dict]) -> None:
         text = HEADER + yaml.safe_dump({"version": 0, "tokens": entries}, sort_keys=False, allow_unicode=True)
-        descriptor, temporary = tempfile.mkstemp(dir=self.path.parent, prefix=".tokens-", suffix=".yaml")
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                handle.write(text)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, self.path)
-        except BaseException:
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(temporary)
-            raise
+        edit.write(self.path, text, 0o600)
         status = os.stat(self.path)
         self._seen = (status.st_ino, status.st_mtime_ns, status.st_size)
         self._entries = entries

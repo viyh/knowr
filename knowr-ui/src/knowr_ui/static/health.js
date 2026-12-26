@@ -1,10 +1,10 @@
 // The Health page: what each part of knowr is doing now. It asks every few seconds and redraws only what changed.
 
 import * as api from "./api.js";
-import { link, refresh, state, toast } from "./app.js";
+import { link, press, refresh, state } from "./app.js";
 import { connecting, guide } from "./connect.js";
 import { box, count, day, fill, full, h, icon, script, time } from "./dom.js";
-import { info } from "./help.js";
+import { TERMS, info } from "./help.js";
 
 const EVERY = 3000;
 const HOUR = 3600;
@@ -19,7 +19,6 @@ const SIGNS = {
   source: ["plus", "in"], applied: ["check", "good"], waiting: ["review", "wait"], unprocessed: ["redo", ""], rejected: ["close", ""], undone: ["undo", "bad"],
   model: ["restart", ""], pause: ["pause", "wait"], resume: ["play", "good"], restart: ["restart", ""], again: ["redo", ""], problem: ["alert", "bad"], part: ["health", ""], token: ["key", ""], "sign-in": ["key", ""], setting: ["sliders", ""],
 };
-const RESULTS = { applied: "Applied", waiting: "Waiting", unprocessed: "Failed" };
 
 let offset = 0;
 const opened = new Set();
@@ -66,7 +65,8 @@ const tick = (node) => {
 const sentence = (text) => `${text.replace(/^./, (letter) => letter.toUpperCase()).replace(/[.\s]+$/, "")}.`;
 const facts = (rows, look = "") => h("dl", { class: `facts-list ${look}` }, rows.filter(Boolean).map(([name, ...value]) => h("div", null, h("dt", null, name), h("dd", null, value))));
 const none = (...text) => h("p", { class: "none" }, text);
-const changeLink = (space, change) => h("a", { href: `#/${encodeURIComponent(space)}/change/${encodeURIComponent(change)}`, class: "path" }, change);
+/** A change by its name, or by its ID when it has none, with a link to it. */
+const changeLink = ({ space, change, name }) => h("a", { href: `#/${encodeURIComponent(space)}/change/${encodeURIComponent(change)}`, class: name ? "" : "path", title: name || null }, name?.replace(/\.$/, "") || change);
 
 /** A part's status: its icon, its look, and its words. */
 function judge(part, busy, next) {
@@ -83,7 +83,7 @@ const standing = (...about) => sign(judge(...about));
 const worst = (all) => all.reduce((one, other) => (RANKS.indexOf(other[1]) < RANKS.indexOf(one[1]) ? other : one));
 
 /** The page of the documentation about each component, and what it covers. */
-export const GUIDES = { processing: ["processing.md", "How processing works"], searching: ["search.md", "How searching by meaning works, and adding a model"], vacuum: ["vacuum.md", "How the vacuum works, and what it can collect"] };
+export const GUIDES = { processing: ["processing.md", "How processing works"], defrag: ["defrag.md", "How defrag works"], searching: ["search.md", "How searching by meaning works, and adding a model"], vacuum: ["vacuum.md", "How the vacuum works, and what it can collect"] };
 const LOOKS = { pause: "mark-hold", resume: "mark-go", restart: "mark-again" };
 
 /** Pause or Resume, and Restart, for a watcher, or without Restart, for one folder of the vacuum. */
@@ -93,13 +93,7 @@ function controls(part, body, name, update, restarts = true) {
     "data-act": `${action} ${name}`,
     "aria-label": `${label} ${name}`,
     onclick: async (event) => {
-      event.currentTarget.disabled = true;
-      try {
-        await api.control(action, body);
-        toast(message);
-      } catch (error) {
-        toast(error.message, { bad: true });
-      }
+      await press(event.currentTarget, () => api.control(action, body), message);
       await update();
     },
   }, icon(sign), label);
@@ -129,7 +123,7 @@ const STATUS = {
     : health.services.some((service) => service.name.startsWith("MCP")) ? ["check", "good", "Ready"] : OFF,
 };
 
-const TILES = { processing: "Processing", searching: "Search", vacuum: "Vacuum", connections: "MCP" };
+const TILES = { vacuum: "Vacuum", processing: "Processing", searching: "Search", connections: "MCP" };
 /** The status of each component, in a tile that leads to its box on the Health page. */
 export const tiles = (health) => Object.entries(TILES).map(([box, name]) => {
   const [picture, look, words] = STATUS[box](health);
@@ -156,10 +150,24 @@ function vacuumStatus(health, update) {
   return [sign(STATUS.vacuum(health)), parts.length > 0 && controls(parts.find((part) => part.status === "running") ?? parts[0], { part: "vacuum" }, "the vacuum", update)];
 }
 
+/** A question before something is done: what it is, what it means, and its two buttons. */
+const question = (title, about, act, yes, run, cancel) => h("div", { class: "switch", role: "group", "aria-label": title },
+  h("div", null, h("strong", null, `${title}?`), h("p", null, about)),
+  h("div", { class: "controls" }, h("button", { class: "primary", "data-act": act, onclick: run }, yes), h("button", { onclick: cancel }, "Cancel")));
+
+/** A list of models to choose one from. Those that can't be used yet can't be picked. */
+const modelList = (act, models, chosen, wanted, named, pick, missing) => h("div", { class: "chooser" }, h("label", null, h("span", null, "Model"),
+  h("select", { "data-act": act, onchange: (event) => pick(event.target.value) },
+    missing !== null && h("option", { value: chosen ?? "", selected: !wanted, disabled: true }, missing),
+    models.map((item) => h("option", { value: item.name, selected: item.name === (wanted?.name ?? chosen), disabled: Boolean(item.problem) && item.name !== chosen }, named(item))))));
+
+/** Why each model that can't be chosen can't be. */
+const reasonsNot = (models, chosen) => models.filter((item) => item.problem && item.name !== chosen).map((item) => h("p", { class: "why" }, `${item.name} can't be chosen yet: ${item.problem}.`));
+
 /** The model that processes, in a list to choose another from, and what a switch means before it's made. */
 export function chooser(health, redraw, update, { reasons = true } = {}) {
-  const { model: chosen, models } = health.processing;
-  if (!models.length) return [];
+  const { model: chosen, models, problem } = health.processing;
+  if (!models.length) return [problem && h("p", { class: "problem" }, sentence(problem))];
   const parts = watchers(health);
   const part = parts.find((item) => item.status === "running");
   const wanted = models.find((item) => item.name === switching && item.name !== chosen);
@@ -168,52 +176,44 @@ export function chooser(health, redraw, update, { reasons = true } = {}) {
     redraw();
   };
   const change = async (event) => {
-    event.currentTarget.disabled = true;
-    try {
-      await api.useModel(wanted.name);
-      toast(part ? `Switching to ${wanted.name}` : `${wanted.name} is chosen`);
-    } catch (error) {
-      toast(error.message, { bad: true });
-    }
+    await press(event.currentTarget, () => api.useModel(wanted.name), part ? `Switching to ${wanted.name}` : `${wanted.name} is chosen`);
     switching = null;
     await update();
     redraw();
   };
   const waiting = part?.state.queue ?? 0;
   return [
-    h("div", { class: "chooser" }, h("label", null, h("span", null, "Model"),
-      h("select", { "data-act": "choose a model", onchange: (event) => pick(event.target.value) },
-        chosen === null && h("option", { value: "", selected: !wanted, disabled: true }, "Choose a model"),
-        models.map(({ name, model, problem }) => h("option", { value: name, selected: name === (wanted?.name ?? chosen), disabled: Boolean(problem) && name !== chosen },
-          name === model ? name : `${name} (${model})`))))),
-    reasons && models.filter((item) => item.problem && item.name !== chosen).map((item) => h("p", { class: "why" }, `${item.name} can't be chosen yet: ${item.problem}.`)),
-    wanted && h("div", { class: "switch", role: "group", "aria-label": `Switch to ${wanted.name}` },
-      h("div", null,
-        h("strong", null, `Switch to ${wanted.name}?`),
-        h("p", null, [
-          part?.state.working && `${part.state.name} finishes the change it's on first.`,
-          waiting > 0 && `${count(waiting, "change")} ${waiting === 1 ? "is" : "are"} waiting to be processed.`,
-          part?.paused && "Processing stays paused until you resume it.",
-          wanted.leaves && "The text it processes may be sent remotely.",
-          wanted.limit ? `It makes at most ${count(wanted.limit, "request")} a day.` : wanted.leaves && "It has no daily limit on requests.",
-        ].filter(Boolean).join(" "))),
-      h("div", { class: "controls" },
-        h("button", { class: "primary", "data-act": "switch the model", onclick: change }, "Switch"),
-        h("button", { onclick: () => pick(null) }, "Cancel"))),
+    problem && h("p", { class: "problem" }, sentence(problem)),
+    modelList("choose a model", models, chosen, wanted, ({ name, model }) => name === model ? name : `${name} (${model})`, pick, chosen === null ? "Choose a model" : null),
+    reasons && reasonsNot(models, chosen),
+    wanted && question(`Switch to ${wanted.name}`, [
+      part?.state.working && `${part.state.name} finishes the change it's on first.`,
+      waiting > 0 && `${count(waiting, "change")} ${waiting === 1 ? "is" : "are"} waiting to be processed.`,
+      part?.paused && "Processing stays paused until you resume it.",
+      wanted.leaves && "The text it processes may be sent remotely.",
+      wanted.limit ? `It makes at most ${count(wanted.limit, "request")} a day.` : wanted.leaves && "It has no daily limit on requests.",
+    ].filter(Boolean).join(" "), "switch the model", "Switch", change, () => pick(null)),
   ];
 }
 
-const FAILURES = { length: "too long", missed: "missed", ungrounded: "not in the cited lines", reference: "wrong reference", format: "badly formed", secret: "secret", consistency: "contradictory", duplicate: "duplicate", apply: "couldn't apply" };
+const FAILURES = { length: "too long", missed: "missed", ungrounded: "not in the cited lines", reference: "wrong reference", format: "badly formed", secret: "secret", consistency: "contradictory", lost: "lost words", added: "added words", misplaced: "misplaced", big: "still too big", duplicate: "duplicate", apply: "couldn't apply" };
 
 /** How many problems of each kind failed tries had, most first. */
 const failures = (counts) => Object.entries(counts ?? {}).sort((a, b) => b[1] - a[1]).map(([kind, number]) => `${number.toLocaleString()} ${FAILURES[kind] ?? kind}`).join(", ");
+
+/** How processing a change went, by its ID: its tries, its time, and why any failed, for the latest ones. */
+export const went = (health, change) => {
+  const run = watchers(health).flatMap((part) => part.state.runs ?? []).find((item) => item.space === state.space && item.change === change);
+  const why = run && failures(run.failed);
+  return run ? `${count(run.tries, "try", "tries")}${why ? ` (${why})` : ""}, ${seconds(run.seconds)}` : "";
+};
 
 function processing(health) {
   const { model: chosen, models } = health.processing;
   const parts = watchers(health);
   if (!parts.length) return none("No model is running. New sources are searchable right away, and agents can turn them into claims. To do that automatically, start a model with ", h("code", null, script("knowr-process")), ".");
   return parts.map((part) => {
-    const { name, model, working, queue, checked, interval, totals, runs, limit, used, problem, given_up: failed } = part.state;
+    const { name, model, working, queue, checked, interval, totals, limit, used, problem, given_up: failed } = part.state;
     const next = replaced(health, part);
     const done = totals.applied + totals.waiting + totals.unprocessed;
     return h("div", { class: "part-now" },
@@ -221,8 +221,9 @@ function processing(health) {
       next && part.status === "running" && h("p", { class: "now" }, working ? `${chosen} takes over once this change is done.` : `${chosen} takes over in a few seconds.`),
       problem && h("p", { class: "problem" }, sentence(problem)),
       part.status === "running" ? h("p", { class: "now" }, working
-        ? ["Working on ", changeLink(working.space, working.change), " for ", since(working.since), working.requests > 1 && `, on request ${working.requests} to the model`]
+        ? ["Working on: ", changeLink(working), ", for ", since(working.since), working.requests > 1 && `, on request ${working.requests} to the model`]
         : part.paused ? "New sources stay unprocessed until you resume it."
+        : queue === 0 && health.defrag?.running && !health.defrag.open ? "Defrag: starting the next stage."
         : checked ? ["Nothing to do. Checked ", since(checked, " ago"), `, and checks every ${seconds(interval)}.`] : "Starting.")
         : h("p", { class: "now" }, "Last reported ", since(part.seen, " ago")),
       facts([
@@ -235,13 +236,7 @@ function processing(health) {
         limit && ["Requests today", `${used} of ${limit}`],
         part.status === "running" && ["Running for", since(part.started)],
       ]),
-      failures(totals.failed) && facts([[["Why tries failed", info("tries")], failures(totals.failed)]], "wide"),
-      runs.length > 0 && h("table", { class: "runs" },
-        h("thead", null, h("tr", null, ["Change", "Result", "Tries", "Why tries failed", "Took", "Finished"].map((title) => h("th", { scope: "col" }, title)))),
-        h("tbody", null, runs.slice(0, 5).map((run) => h("tr", null,
-          h("td", null, changeLink(run.space, run.change)),
-          h("td", null, h("span", { class: `status ${run.status === "unprocessed" ? "undone" : run.status}` }, RESULTS[run.status])),
-          h("td", null, run.tries), h("td", { class: "faint" }, failures(run.failed)), h("td", null, seconds(run.seconds)), h("td", null, time(run.when)))))));
+      failures(totals.failed) && facts([[["Why tries failed", info("tries")], failures(totals.failed)]], "wide"));
   });
 }
 
@@ -262,70 +257,43 @@ function reindexing({ search }, redraw, update) {
     redraw();
   };
   const start = async (event) => {
-    event.currentTarget.disabled = true;
-    try {
-      await api.reindex();
-      toast("Reindexing every claim");
-    } catch (error) {
-      toast(error.message, { bad: true });
-    }
+    await press(event.currentTarget, api.reindex, "Reindexing every claim");
     resending = false;
     await update();
     redraw();
   };
   return {
     button: h("button", { "data-act": "reindex", disabled: status === "reading" || resending, class: "mark-again", onclick: used?.leaves ? () => ask(true) : start }, icon("restart"), "Reindex"),
-    question: resending && used?.leaves && h("div", { class: "switch", role: "group", "aria-label": "Reindex" },
-      h("div", null, h("strong", null, "Reindex every claim?"),
-        h("p", null, `All ${claims.toLocaleString()} are sent to ${used.host} again, which may cost money. Until it's done, searches match words, and the claims it has read.`)),
-      h("div", { class: "controls" },
-        h("button", { class: "primary", "data-act": "reindex every claim", onclick: start }, "Reindex"),
-        h("button", { onclick: () => ask(false) }, "Cancel"))),
+    question: resending && used?.leaves && question("Reindex every claim", `All ${claims.toLocaleString()} are sent to ${used.host} again, which may cost money. Until it's done, searches match words, and the claims it has read.`,
+      "reindex every claim", "Reindex", start, () => ask(false)),
   };
 }
 
 export const searchStatus = (health) => sign(STATUS.searching(health));
 
 /** The model that searches, in a list to choose another from, and what a switch means before it's made. */
-export function searchChooser(health, redraw, update, { question } = {}) {
+export function searchChooser(health, redraw, update, { asked } = {}) {
   const { model: chosen, models, enabled } = health.search;
   const wanted = models.find((item) => item.name === finding && item.name !== chosen);
-  const known = models.some((item) => item.name === chosen);
   const pick = (name) => {
     finding = name;
     redraw();
   };
   const change = async (event) => {
-    event.currentTarget.disabled = true;
     event.currentTarget.textContent = "Trying it...";
-    try {
-      await api.useSearchModel(wanted.name);
-      toast(enabled ? `Switching to ${wanted.name}` : `${wanted.name} is chosen`);
-    } catch (error) {
-      toast(error.message, { bad: true });
-    }
+    await press(event.currentTarget, () => api.useSearchModel(wanted.name), enabled ? `Switching to ${wanted.name}` : `${wanted.name} is chosen`);
     finding = null;
     await update();
     redraw();
   };
   return [
-    h("div", { class: "chooser" }, h("label", null, h("span", null, "Model"),
-      h("select", { "data-act": "choose a search model", onchange: (event) => pick(event.target.value) },
-        !known && h("option", { value: chosen, selected: !wanted, disabled: true }, chosen),
-        models.map((item) => h("option", { value: item.name, selected: item.name === (wanted?.name ?? chosen), disabled: Boolean(item.problem) && item.name !== chosen },
-          `${item.name === "built-in" ? "Built in" : item.name} (${item.model})`))))),
-    question,
-    models.filter((item) => item.problem && item.name !== chosen).map((item) => h("p", { class: "why" }, `${item.name} can't be chosen yet: ${item.problem}.`)),
-    wanted && h("div", { class: "switch", role: "group", "aria-label": `Switch to ${wanted.name}` },
-      h("div", null,
-        h("strong", null, `Switch to ${wanted.name}?`),
-        h("p", null, [
-          wanted.host && `Every claim, and everything searched for, is sent to ${wanted.host}.`,
-          enabled && "It reads every claim first. Until it's done, searches match words, and the claims it has read.",
-        ].filter(Boolean).join(" "))),
-      h("div", { class: "controls" },
-        h("button", { class: "primary", "data-act": "switch the search model", onclick: change }, "Switch"),
-        h("button", { onclick: () => pick(null) }, "Cancel"))),
+    modelList("choose a search model", models, chosen, wanted, (item) => `${item.name === "built-in" ? "Built in" : item.name} (${item.model})`, pick, models.some((item) => item.name === chosen) ? null : chosen),
+    asked,
+    reasonsNot(models, chosen),
+    wanted && question(`Switch to ${wanted.name}`, [
+      wanted.host && `Every claim, and everything searched for, is sent to ${wanted.host}.`,
+      enabled && "It reads every claim first. Until it's done, searches match words, and the claims it has read.",
+    ].filter(Boolean).join(" "), "switch the search model", "Switch", change, () => pick(null)),
   ];
 }
 
@@ -346,6 +314,49 @@ function searching(health) {
       ["Time added", average === null ? "-" : `${Math.max(1, Math.round(average * 1000))} ms`],
       [["Search cutoff", info("cutoff")], cutoffs ? cutoffs[0].toFixed(2) : "-"],
       [["Notes cutoff", info("notes")], cutoffs ? cutoffs[1].toFixed(2) : "-"],
+    ], "single"));
+}
+
+const EVERY_UNITS = { h: "hour", d: "day", w: "week" };
+
+/** How much a defrag would look at. */
+const left = ({ gather, strays, similar, organize }) => gather + strays + similar + organize;
+
+const DOING = { gather: "Gathering", strays: "Gathering", similar: "Merging", organize: "Organizing" };
+const waits = (health) => !["Ready", "Working"].includes(STATUS.processing(health)[2]);
+/** What defrag is doing now: its stage, or whether it waits. */
+const defragStatus = (health) => {
+  const { open, running, stage, enabled } = health.defrag;
+  return !running ? (enabled ? ["check", "good", "Ready"] : ["off", "", "Manual"]) : waits(health) ? ["pause", "wait", "Waiting"] : ["health", "good", open ? DOING[stage] : "Working"];
+};
+
+/** Starts a defrag, unless one is under way or there's nothing to look at. */
+function defragging({ defrag: now }, update) {
+  const start = async (event) => {
+    if (await press(event.currentTarget, () => api.defrag(state.space), ({ started }) => started ? `Defragging: ${count(started, "change")} to process` : "There's nothing to defrag")) await refresh();
+    await update();
+  };
+  return h("button", { "data-act": "defrag", class: "mark-again", disabled: now.open > 0 || left(now) === 0, onclick: start }, icon("restart"), "Defrag now");
+}
+
+function defrag(health) {
+  if (!health.defrag) return h("p", { class: "faint" }, "Comparing claims...");
+  const { fragmentation, claims, gather, strays, similar, organize, gathered, merged, subpages, open, done, running, last, enabled, every } = health.defrag;
+  const [, number, unit] = every.match(/^(\d+)(\w)$/);
+  const stage = (term, wanted, done) => h("tr", null, h("td", null, h("strong", null, TERMS[term][0]), " ", info(term)), h("td", null, wanted.filter(Boolean).join(", ") || "-"), h("td", null, done));
+  return h("div", { class: "part-now" },
+    h("p", { class: "now" }, open ? [done > 0 && `${done} of ${done + open} done in this stage, `, h("a", { href: link("home", "queue") }, `${open.toLocaleString()} left`), done > 0 ? "." : " in this stage.", waits(health) && ` Processing is ${STATUS.processing(health)[2].toLowerCase()}, so they wait.`]
+      : running ? "Starting the next stage." : left(health.defrag) ? "The next run looks at these." : "Nothing to defrag right now."),
+    h("table", { class: "stages" },
+      h("thead", null, h("tr", null, ["Stage", "To look at", "So far"].map((name) => h("th", { scope: "col" }, name)))),
+      h("tbody", null,
+        stage("gather", [gather && count(gather, "page"), strays && count(strays, "stray claim")], `${count(gathered, "page")} joined`),
+        stage("merge", [similar && count(similar, "group")], `${count(merged, "claim")} merged`),
+        stage("organize", [organize && count(organize, "big page")], `${count(subpages, "subpage")} now`))),
+    facts([
+      [["Fragmentation", info("fragmentation")], fragmentation !== null ? `${Math.round(fragmentation * 100)}%` : claims < 2 ? "-" : health.search.status === "off" ? "Needs a search model" : "Not known yet"],
+      ["Last run", last ? since(last, " ago") : "None yet"],
+      ["Runs on its own", [enabled ? `Every ${number === "1" ? "" : `${number} `}${EVERY_UNITS[unit]}${number === "1" ? "" : "s"}` : "Off", " ", h("a", { href: link("configuration", "defrag") }, "Change")]],
     ], "single"));
 }
 
@@ -404,13 +415,7 @@ const sessions = (health) => health.parts.filter((part) => part.part === "mcp");
 
 function connections(health, redraw, update) {
   const act = async (event, run, message) => {
-    event.currentTarget.disabled = true;
-    try {
-      await run();
-      toast(message);
-    } catch (error) {
-      toast(error.message, { bad: true });
-    }
+    await press(event.currentTarget, run, message);
     revoking = null;
     await update();
     redraw();
@@ -517,7 +522,7 @@ function activity(health, redraw) {
   if (!health.events.length) return none("Nothing yet.");
   return longList("activity", MANY, health.events, (shown) => h("ol", { class: "log" }, shown.map((event) => {
     const [sign, look] = SIGNS[event.kind] ?? ["info", ""];
-    return h("li", null, h("span", { class: `sign ${look}` }, icon(sign)), h("div", null, event.text, event.change && event.kind !== "rejected" && [" ", changeLink(event.space, event.change)]),
+    return h("li", null, h("span", { class: `sign ${look}` }, icon(sign)), h("div", null, event.text, event.change && event.kind !== "rejected" && [" ", changeLink(event)]),
       h("time", { datetime: event.when, title: full(event.when), class: "faint" }, day(event.when) === "Today" ? time(event.when) : `${day(event.when)}, ${time(event.when)}`));
   })), redraw);
 }
@@ -531,12 +536,12 @@ function metrics(health) {
   const [took, tokens, done] = [sum("seconds"), sum("tokens"), sum("applied", "waiting", "unprocessed")];
   const open = sessions(health).length;
   const recent = health.tokens.filter((token) => elapsed(token.last) < HOUR).length;
-  const cell = (name, about, value, note, target) => h("div", null, h("dt", null, target ? h("a", { href: link(target) }, name) : name, about), h("dd", null, h("strong", null, value), h("span", null, note)));
+  const cell = (name, about, value, note, ...target) => h("div", null, h("dt", null, target.length ? h("a", { href: link(...target) }, name) : name, about), h("dd", null, h("strong", null, value), h("span", null, note)));
   return [
     h("dl", null,
       cell("Pages", info("page"), pages.length.toLocaleString(), "in this space", "pages"),
       cell("Claims", info("claim"), claims.toLocaleString(), "on those pages"),
-      cell("Unprocessed", info("unprocessed"), unprocessed.toLocaleString(), unprocessed === 1 ? "source" : "sources", "home"),
+      cell("Unprocessed", info("unprocessed"), unprocessed.toLocaleString(), unprocessed === 1 ? "source" : "sources", "home", "queue"),
       cell("Waiting", info("waiting"), waiting.toLocaleString(), "for you", "review"),
       cell("Disputes", info("dispute"), disputes.toLocaleString(), "open", "disputes"),
       cell("Data", info("data"), size(storage.used), storage.low ? h("span", { class: "problem" }, `Only ${size(storage.free)} free`) : `${size(storage.free)} free`)),
@@ -561,12 +566,10 @@ export async function read() {
 
 /** Runs update every few seconds for as long as a page is shown, and keeps its times counting. */
 export function follow(page, update, failed) {
-  let shown = false;
   let asked = Date.now();
   let asking = false;
   const timer = setInterval(async () => {
-    if (page.isConnected) shown = true;
-    else if (shown) return clearInterval(timer);
+    if (!page.isConnected) return clearInterval(timer);
     if (document.hidden) return;
     page.querySelectorAll("[data-since]").forEach(tick);
     if (asking || Date.now() - asked < EVERY) return;
@@ -590,9 +593,10 @@ export async function healthView(wanted) {
   const boxes = {
     metrics: [h("div", { class: "metrics" }), metrics, (now) => [now.storage, now.searches, now.vacuumed, now.tokens, now.parts.map((part) => [part.part, part.state.totals]), state.overview, state.open]],
     model: [h("div"), (now) => chooser(now, () => draw("model"), update), (now) => [now.processing, watchers(now).map((part) => [part.id, part.status, part.paused, part.state.name, Boolean(part.state.working), switching && part.state.queue])]],
-    processing: [h("div"), processing, (now) => [now.processing, watchers(now)]],
-    finder: [h("div"), (now) => searchChooser(now, () => draw("finder"), update, { question: reindexing(now, redrawSearch, update).question }), (now) => [now.search.model, now.search.models, now.search.enabled, now.search.status]],
+    processing: [h("div"), processing, (now) => [now.processing, watchers(now), now.defrag?.open, now.defrag?.running]],
+    finder: [h("div"), (now) => searchChooser(now, () => draw("finder"), update, { asked: reindexing(now, redrawSearch, update).question }), (now) => [now.search.model, now.search.models, now.search.enabled, now.search.status]],
     searching: [h("div"), searching, (now) => now.search],
+    defrag: [h("div"), defrag, (now) => [now.defrag, now.search.status, STATUS.processing(now)]],
     vacuum: [h("div"), (now) => vacuum(now, update), vacuums],
     connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.tokens, now.services, now.refused]],
     resources: [h("div"), resources, (now) => now.resources],
@@ -601,6 +605,7 @@ export async function healthView(wanted) {
   const heads = {
     processing: [h("div", { class: "status-row" }), (now) => processingStatus(now, update), (now) => [STATUS.processing(now), now.processing.model, watchers(now).map((part) => [part.id, part.status, part.paused, part.restarting, part.state.name, Boolean(part.state.problem), Boolean(part.state.working)])]],
     searching: [h("div", { class: "status-row" }), (now) => [searchStatus(now), h("div", { class: "controls" }, reindexing(now, redrawSearch, update).button)], (now) => [now.search.model, now.search.models, now.search.status]],
+    defrag: [h("div", { class: "status-row" }), (now) => now.defrag && [sign(defragStatus(now)), h("div", { class: "controls" }, defragging(now, update))], (now) => [now.defrag, STATUS.processing(now)]],
     vacuum: [h("div", { class: "status-row" }), (now) => vacuumStatus(now, update), (now) => [STATUS.vacuum(now), ...vacuums(now).map((part) => [part.id, part.status, part.paused, part.held, part.restarting, Boolean(part.state.problem)])]],
     connections: [h("div", { class: "status-row" }), (now) => sign(STATUS.connections(now)), (now) => STATUS.connections(now)],
   };
@@ -610,12 +615,20 @@ export async function healthView(wanted) {
     draw("searching status");
   };
   const drawn = {};
-  const update = async () => {
-    health = await read();
+  const reread = async () => {
+    const now = await read();
+    health = { ...now, defrag: health.defrag };
     if (health.events[0]?.when !== drawn.latest) await refresh();
     drawn.latest = health.events[0]?.when;
     draw();
   };
+  /** Defrag's numbers take longer after a change applies, so the rest of the page doesn't wait for them. */
+  const measure = async () => {
+    const found = await api.fragmentation(state.space);
+    health = { ...health, defrag: found };
+    draw();
+  };
+  const update = () => Promise.all([reread(), measure()]);
   const draw = (only) => {
     for (const [name, [box, build, uses]] of Object.entries(boxes)) {
       const key = JSON.stringify(uses(health));
@@ -633,7 +646,8 @@ export async function healthView(wanted) {
   const page = h("div", { class: "column wide health" },
     h("header", { class: "heading" }, h("div", null, h("h1", null, "Health"), live)),
     box("Metrics", {}, boxes.metrics[0]),
-    section("processing", "Processing"), section("searching", "Search"), section("vacuum", "Vacuum"), section("connections", "Connections"), section("resources", "Resources"), section("activity", "Activity"));
+    section("vacuum", "Vacuum"), section("processing", "Processing"), section("defrag", "Defrag"), section("searching", "Search"), section("connections", "Connections"), section("resources", "Resources"), section("activity", "Activity"));
+  measure().catch(() => {});
   follow(page, update, (error) => {
     fill(live, h("span", { class: "dot" }), "Not updating: ", error.message);
     live.classList.add("stale");

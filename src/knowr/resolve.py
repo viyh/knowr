@@ -138,11 +138,11 @@ class _Resolver:
         target = named[0]
         if mine - theirs >= self.lead:
             replace = {"op": "replace_claim", "claim": target, "text": operation["text"], "sources": operation["sources"],
-                       "reason": reason, "valid_from": operation.get("valid_from"), "valid_until": None, "keeps": operation.get("keeps", ())}  # fmt: skip
+                       "reason": reason, "valid_from": operation.get("valid_from"), "valid_until": operation.get("valid_until"), "keeps": operation.get("keeps", ())}  # fmt: skip
             return [replace], [f"replaced {target}: the new claim has more support ({mine} to {theirs})"]
         if theirs - mine >= self.lead:
             return [], [f"left out a claim disputing {target}, which has more support ({theirs} to {mine})"]
-        return [self.added(operation, target, disputes=named)], [f"a new claim disputes {', '.join(named)} ({mine} to {theirs})"]
+        return [self.added(operation, target, disputes=named, valid_until=operation.get("valid_until"))], [f"a new claim disputes {', '.join(named)} ({mine} to {theirs})"]
 
     def conflict(self, operation: dict) -> tuple[list[dict], list[str]]:
         named = [claim_id for claim_id in operation["claims"] if claim_id in self.base.claims]
@@ -166,7 +166,7 @@ class _Resolver:
         target = operation["claim"]
         info = self.claims.get(target)
         if info is not None and operation.get("valid_from") and not self.wait["late_fact"]:
-            since, _ = approvals._since(self.approvals, info)
+            since, _ = approvals.dated_since(self.approvals, info)
             if operation["valid_from"] < since:
                 if self.late == "history":
                     kept = self.added(operation, target, valid_from=operation["valid_from"], valid_until=since)

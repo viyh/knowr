@@ -27,7 +27,7 @@ class ServiceError(Exception):
         super().__init__(message)
 
 
-class _UnixConnection(http.client.HTTPConnection):
+class UnixConnection(http.client.HTTPConnection):
     def __init__(self, path: str, timeout: float):
         super().__init__("localhost", timeout=timeout)
         self.socket_path = path
@@ -89,7 +89,7 @@ class Client:
         return parsed
 
     def _connection(self) -> http.client.HTTPConnection:
-        return _UnixConnection(self.path, self.timeout)
+        return UnixConnection(self.path, self.timeout)
 
     def _headers(self) -> dict[str, str]:
         return {}

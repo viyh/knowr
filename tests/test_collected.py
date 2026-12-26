@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from knowr import intake, process, review, settings
+from knowr import intake, process, review, settings, waiting
 from knowr.pages import parse_page
 from knowr.service import Service
 from knowr.tokens import TokenStore
@@ -41,7 +41,8 @@ def listing(service, projects: list[str], **more) -> dict:
 
 def sent(service, text: str, path: str) -> dict:
     """A file the vacuum sends: its result, and the change it's in."""
-    [result] = service.batch(service.instance.space("me"), [intake.Item(text, "text/markdown", None, origin(path))], "test", None)["results"]
+    project = next((folder for folder in (ORCHARD, PRESS) if path.startswith(folder)), None)
+    [result] = service.batch(service.instance.space("me"), [intake.Item(text, "text/markdown", None, origin(path, project=project))], "test", None)["results"]
     return result
 
 
@@ -54,12 +55,16 @@ def processed(service, change: str, *operations: dict) -> dict:
     return result
 
 
+def section(path: str) -> str:
+    return "Shed" if path == HOSTS else "Rules"
+
+
 def page(path: str) -> dict:
-    return {"op": "create_page", "page": path, "kind": path.split("/")[1], "title": "Orchard", "sections": ["Rules"], "keywords": None}
+    return {"op": "create_page", "page": path, "kind": path.split("/")[1], "title": "Orchard", "sections": [section(path)], "keywords": None}
 
 
 def claim(path: str, text: str, line: int = 1) -> dict:
-    return {"op": "add_claim", "page": path, "section": "Rules", "text": text, "sources": [{"source": "s1", "from": line, "to": line}], "valid_from": None, "valid_until": None}
+    return {"op": "add_claim", "page": path, "section": section(path), "text": text, "sources": [{"source": "s1", "from": line, "to": line}], "valid_from": None, "valid_until": None}
 
 
 def rules(service, setting: bool) -> None:
@@ -130,11 +135,11 @@ def test_the_rest_of_a_page_stays(service):
     processed(service, change, page(HOSTS), claim(HOSTS, GLOVES), claim(HOSTS, PORT, 2))
     space = service.instance.space("me")
     file = space.root / HOSTS
-    file.write_text(file.read_text().replace("## Rules", "Written by hand.\n\n## Rules"))
+    file.write_text(file.read_text().replace("## Shed", "Written by hand.\n\n## Shed"))
     space.repo.run("commit", "--quiet", "-am", "a direct edit")
     assert listing(service, [PRESS]) == 2
     left = file.read_text()
-    assert "Written by hand." in left and "Rules" not in left and "[^k" not in left
+    assert "Written by hand." in left and "Shed" not in left and "[^k" not in left
 
 
 def test_an_exclude_counts_and_a_deleted_file_doesnt(service):
@@ -197,8 +202,8 @@ def test_a_projects_rules_wait_for_a_person_however_long_that_is(service):
     assert result["status"] == "waiting"
     assert result["approvals"].startswith(f"waiting (changes a policy page from a project's own files: {POLICY}")
     [item] = review.summary(space.repo)
-    assert process.held(space, item)
-    assert process.expire(space, datetime.now().astimezone() + timedelta(days=400)) == []
+    assert waiting.held(space, item)
+    assert waiting.expire(space, datetime.now().astimezone() + timedelta(days=400)) == []
     review.approve(space, change, "alice")
     assert len(claims(service, POLICY)) == 1
 
@@ -213,9 +218,9 @@ def test_a_space_can_apply_a_projects_rules_on_its_own(service):
 def test_turning_the_setting_off_lets_a_waiting_change_go(service):
     change = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["receipt"]["change"]
     processed(service, change, page(POLICY), claim(POLICY, GLOVES))
-    assert [item["status"] for item in process.recheck(service.instance.space("me"))] == ["waiting"]
+    assert [item["status"] for item in waiting.recheck(service.instance.space("me"))] == ["waiting"]
     rules(service, False)
-    assert [item["status"] for item in process.recheck(service.instance.space("me"))] == ["applied"]
+    assert [item["status"] for item in waiting.recheck(service.instance.space("me"))] == ["applied"]
 
 
 def test_other_pages_and_your_own_files_dont_wait(service):
@@ -224,3 +229,16 @@ def test_other_pages_and_your_own_files_dont_wait(service):
     own = intake.Item(PORT + "\n", "text/markdown", None, origin("~/.claude/CLAUDE.md", "claude-code", "user-instructions"))
     [result] = service.batch(space, [own], "test", None)["results"]
     assert processed(service, result["receipt"]["change"], page(POLICY), claim(POLICY, PORT))["status"] == "applied"
+
+
+def test_a_projects_own_page_takes_its_rules_but_another_projects_page_waits(service):
+    space = service.instance.space("me")
+    change = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["receipt"]["change"]
+    assert processed(service, change, page("pages/reference/orchard.md"), claim("pages/reference/orchard.md", GLOVES))["status"] == "applied"
+    change = sent(service, "Sharpen the shears weekly.\n", f"{ORCHARD}/docs/AGENTS.md")["receipt"]["change"]
+    result = processed(service, change, page("pages/reference/press.md"), claim("pages/reference/press.md", "Sharpen the shears weekly."))
+    assert result["approvals"].startswith("waiting (changes rules on a page that isn't the project's own, from its files: pages/reference/press.md")
+    [item] = review.summary(space.repo)
+    assert waiting.held(space, item)
+    [again] = waiting.recheck(space, dry_run=True)
+    assert again["now"] == again["was"]

@@ -4,28 +4,48 @@ import difflib
 import json
 import re
 import secrets
+import textwrap
 import threading
 from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from knowr.ask import tokens
-from knowr.index import Snapshot
-from knowr.lines import carry, kept, touched
-from knowr.pages import CLAIM_ID
+from knowr import changes, close
+from knowr.ask import MEANING_WEIGHT, RANK_OFFSET, tokens
+from knowr.index import Snapshot, local_time
+from knowr.lines import carry, kept, split, touched
+from knowr.pages import CLAIM_ID, main_page
 from knowr.changes import ALPHABET
 
-INSTRUCTIONS = "interpret/0.10"
+INSTRUCTIONS = "interpret/0.11"
+DEFRAG = "defrag"
+"""The channel of sources that name claims and pages to defrag, instead of text to interpret."""
+DEFRAG_INSTRUCTIONS = "defrag/0.1"
+DEFRAG_OPS = {
+    "gather": ("join_pages",),
+    "join": ("create_page", "move_claims"),
+    "strays": ("move_claims",),
+    "similar": ("merge_claims", "dispute_claims"),
+    "organize": ("create_page", "move_claims"),
+}
+"""The operations an answer can have, by what the change looks at."""
 # Open changes whose sources all record deleted files.
 DELETIONS_ONLY = "SELECT change FROM raw_source WHERE change IS NOT NULL GROUP BY change HAVING bool_and(origin_deleted)"
 KEPT = 500
+OTHER_PAGES = 500
+"""The most pages a worksheet lists besides those it shows."""
+SAYS = 3
+"""The most claims, and files, that a page's outline has."""
+SAYS_LIMIT = 160
+"""The most characters of each of those claims."""
+READ_LINES = 400
+"""The most lines of a worksheet's sources that are compared with claims by meaning."""
 NAMED = re.compile(rf"\b{CLAIM_ID}\b")
 REFERRED = "Already on main, shown for claims to cite: write no operations for its lines."
 CURRENT_CLAIMS = """
     SELECT v.claim_id, v.page, v.section, v.text, v.strength, v.valid_from, v.valid_until,
-           CAST(v.recorded_from AS DATE), coalesce(d.line_from, 0), v.disputes
-    FROM fact_claim_version v LEFT JOIN doc d ON d.kind = 'claim' AND d.claim_id = v.claim_id AND d.page = v.page
-    WHERE v.status = 'current' AND v.recorded_to IS NULL
+           v.recorded_from, coalesce(d.line_from, 0), v.disputes
+    FROM current_claim v LEFT JOIN doc d ON d.kind = 'claim' AND d.claim_id = v.claim_id AND d.page = v.page
 """
 
 
@@ -51,6 +71,8 @@ class Worksheet:
     """The refs of sources already on main that a source refers to, shown for claims to cite."""
     lint: frozenset[str] = frozenset()
     """The refs of sources knowr lint wrote."""
+    group: close.Group | None = None
+    """For a defrag, the claims to look at."""
     failed: Counter[str] = field(default_factory=Counter)
     """How many problems of each kind its failed submissions had, together."""
 
@@ -81,12 +103,36 @@ class Worksheets:
             return self._items.get(worksheet_id)
 
 
-def build(snapshot: Snapshot, worksheet_id: str, change: str | None = None) -> Worksheet | None:
+def passages(document: dict) -> list[str]:
+    """The lines of a worksheet that operations are for, each after the heading above it, to compare with claims by meaning."""
+    found = []
+    for entry in document["sources"]:
+        if entry["note"] == REFERRED:
+            continue
+        wanted = {number for start, end in entry["changed"] for number in range(start, end + 1)} if "changed" in entry else None
+        heading = ""
+        for number, shown in enumerate(entry["text"].split("\n")[:-1], start=1):
+            line = shown.split(": ", 1)[1].strip() if ": " in shown else ""
+            if title := re.match(r"#{1,6}\s+(.+)", line):
+                heading = title.group(1)
+            elif any(character.isalnum() for character in line) and (wanted is None or number in wanted):
+                found.append(f"{heading}: {line}" if heading else line)
+    return list(dict.fromkeys(found))[:READ_LINES]
+
+
+def build(
+    snapshot: Snapshot, worksheet_id: str, change: str | None = None, vectors: list[list[float]] | None = None, cutoff: float = 0.0
+) -> Worksheet | None:
     """A worksheet for an unprocessed change, or the oldest one; None when nothing is unprocessed. A change that only
-    records deleted files applies without processing, so it gets none."""
+    records deleted files applies without processing, so it gets none, and a defrag gets one only when it's named. With vectors, those of its passages, claims at
+    least cutoff close to one of them count as matches too."""
     con = snapshot.con
     if change is None:
-        row = con.execute(f"SELECT id, head FROM change WHERE status = 'unprocessed' AND id NOT IN ({DELETIONS_ONLY}) ORDER BY updated, id LIMIT 1").fetchone()
+        row = con.execute(
+            f"SELECT id, head FROM change WHERE status = 'unprocessed' AND id NOT IN ({DELETIONS_ONLY}) "
+            "AND id NOT IN (SELECT change FROM raw_source WHERE change IS NOT NULL AND channel = ?) ORDER BY updated, id LIMIT 1",
+            [DEFRAG],
+        ).fetchone()
         if row is None:
             return None
     else:
@@ -109,9 +155,11 @@ def build(snapshot: Snapshot, worksheet_id: str, change: str | None = None) -> W
     ).fetchall()
     if not rows:
         raise WorksheetError(f"change {change_id} has no sources")
+    if rows[0][3] == DEFRAG:
+        return _defrag(snapshot, worksheet_id, change_id, base, head, rows[0][0], rows[0][1], rows[0][2][:10])
     earlier = _earlier_versions(con, rows)
     blobs = snapshot.repo.read_blobs([row[1] for row in rows] + [blob for _, blob in earlier.values()])
-    listed = snapshot.repo.tree(head, [envelope_path(row[0]) for row in rows])
+    listed = snapshot.repo.tree(head, [changes.envelope_path(row[0]) for row in rows])
     data = snapshot.repo.read_blobs(blob for _, blob in listed.values())
     envelopes = {path: json.loads(data[blob]) for path, (_, blob) in listed.items()}
 
@@ -119,8 +167,8 @@ def build(snapshot: Snapshot, worksheet_id: str, change: str | None = None) -> W
     versions: dict[str, tuple[str, list[str], list[str]]] = {}
     for number, (path, blob, received_at, channel, tool, source, origin_path, project, deleted, _) in enumerate(rows, start=1):
         ref = f"s{number}"
-        lines = _lines(blobs[blob].decode("utf-8", "replace"))
-        envelope = envelopes.get(envelope_path(path), {})
+        lines = split(blobs[blob].decode("utf-8", "replace"))
+        envelope = envelopes.get(changes.envelope_path(path), {})
         entry = {
             "ref": ref,
             "raw": path,
@@ -131,7 +179,7 @@ def build(snapshot: Snapshot, worksheet_id: str, change: str | None = None) -> W
         query = lines
         if path in earlier:
             earlier_path, earlier_blob = earlier[path]
-            old = _lines(blobs[earlier_blob].decode("utf-8", "replace"))
+            old = split(blobs[earlier_blob].decode("utf-8", "replace"))
             entry.update(_changes(earlier_path, old, lines))
             versions[path] = (earlier_path, old, lines)
             changed = [lines[number - 1] for start, end in entry["changed"] for number in range(start, end + 1)]
@@ -154,7 +202,7 @@ def build(snapshot: Snapshot, worksheet_id: str, change: str | None = None) -> W
         if found is None:
             raise WorksheetError(f"change {change_id} refers to {path}, which isn't on main")
         blob, channel, tool, source, origin_path, project, deleted = found
-        lines = _lines(snapshot.repo.read_blobs([blob])[blob].decode("utf-8", "replace"))
+        lines = split(snapshot.repo.read_blobs([blob])[blob].decode("utf-8", "replace"))
         ref = f"s{len(sources) + 1}"
         sources.append({
             "ref": ref,
@@ -168,7 +216,10 @@ def build(snapshot: Snapshot, worksheet_id: str, change: str | None = None) -> W
     today = max(row[2] for row in rows)[:10]
 
     named_pages = any(row[3] != "lint" for row in rows)
-    pages, claims, truncated, left_out = _context(snapshot, [row[0] for row in rows], "\n".join(texts), "\n".join(queries), versions, named_pages)
+    meant = close.to_texts(con, vectors or [], cutoff)
+    pages, claims, truncated, left_out = _context(snapshot, [row[0] for row in rows], "\n".join(texts), "\n".join(queries), versions, named_pages, meant)
+    shown = {page["path"] for page in pages}
+    others = [f"{path}: {title}" for path, title in con.execute("SELECT path, title FROM page ORDER BY path").fetchall() if path not in shown]
     document = {
         "schema": "knowr.worksheet/0",
         "worksheet": worksheet_id,
@@ -177,6 +228,7 @@ def build(snapshot: Snapshot, worksheet_id: str, change: str | None = None) -> W
         "today": today,
         "sources": sources,
         "pages": pages,
+        "other_pages": others[:OTHER_PAGES],
         "claims": claims,
         "truncated": truncated,
     }
@@ -185,6 +237,99 @@ def build(snapshot: Snapshot, worksheet_id: str, change: str | None = None) -> W
         document["parts"] = parts
     lint = frozenset(f"s{number}" for number, row in enumerate(rows, start=1) if row[3] == "lint")
     return Worksheet(worksheet_id, snapshot.space, change_id, base, head, refs, document, left_out=left_out, referred=frozenset(referred), lint=lint)
+
+
+def _defrag(snapshot: Snapshot, worksheet_id: str, change_id: str, base: str, head: str, path: str, blob: str, today: str) -> Worksheet:
+    """The worksheet for a defrag: the claims its source names that are still there, and the pages they're on or
+    may move to, or for a gather, an outline of every page."""
+    text = snapshot.repo.read_blobs([blob])[blob].decode("utf-8", "replace")
+    group = close.read(text)
+    if group is None:
+        raise WorksheetError(f"change {change_id} doesn't name what to defrag")
+    details = _page_entries(snapshot.con)
+    document = {
+        "schema": "knowr.worksheet/0",
+        "worksheet": worksheet_id,
+        "space": f"{snapshot.space}: {snapshot.config['description']}",
+        "instructions": DEFRAG_INSTRUCTIONS,
+        "today": today,
+        "answer_with": list(DEFRAG_OPS[group.kind]),
+        "sources": [{"ref": "s1", "raw": path, "origin": "knowr", "note": None, "text": f"1: {text.strip()}\n"}],
+    }
+    if group.kind in ("gather", "join"):
+        shown = [page for page in group.pages if page in details]
+        if not shown:
+            raise WorksheetError(f"change {change_id} has nothing left to defrag: its pages are gone")
+        document |= {"pages": _outline(snapshot, shown, details) if group.kind == "gather" else [details[page] for page in shown], "apart": []}
+        claims = []
+    else:
+        current = {row[0]: row for row in snapshot.con.execute(CURRENT_CLAIMS).fetchall()}
+        claims = [_claim_entry(current[claim_id]) for claim_id in group.claims if claim_id in current]
+        if len(claims) < (2 if group.kind == "similar" else 1):
+            raise WorksheetError(f"change {change_id} has nothing left to defrag: its claims have changed since")
+        about = {main_page(page, details) for page in (*(claim["page"] for claim in claims), group.into) if page}
+        shown = [page for page in details if main_page(page, details) in about]
+        document["pages"] = [details[page] for page in shown]
+    document |= {
+        "other_pages": [f"{page}: {entry['title']}" for page, entry in details.items() if page not in shown][:OTHER_PAGES],
+        "claims": claims,
+        "truncated": False,
+    }
+    return Worksheet(worksheet_id, snapshot.space, change_id, base, head, {"s1": (path, 1)}, document, lint=frozenset({"s1"}), group=group)
+
+
+def _outline(snapshot: Snapshot, pages: list[str], details: dict[str, dict]) -> list[dict]:
+    """What tells which pages are about the same subject: what each one says most, the files its claims come from, and
+    the pages its claims are closest to."""
+    study = close.study(close.claims(snapshot.con), snapshot.config["defrag"]["similar"])
+    texts = dict(snapshot.con.execute("SELECT claim_id, text FROM doc WHERE kind = 'claim'").fetchall())
+    files: dict[str, list[str]] = {}
+    for page, origin in snapshot.con.execute(
+        """
+        SELECT d.page, r.origin_path FROM doc d JOIN claim_source s ON s.claim_id = d.claim_id JOIN raw_source r ON r.path = s.raw_path
+        WHERE d.kind = 'claim' AND r.origin_path IS NOT NULL GROUP BY ALL ORDER BY d.page, count(*) DESC, r.origin_path
+        """
+    ).fetchall():
+        files.setdefault(page, []).append("/".join(PurePosixPath(origin).parts[-2:]))
+    outline = []
+    for page in pages:
+        claims = study.pages.get(page, ())
+        outline.append({
+            **{key: details[page][key] for key in ("path", "title", "sections")},
+            "claims": len(claims),
+            "says": [textwrap.shorten(texts[claim_id], SAYS_LIMIT, placeholder="...") for claim_id in study.typical.get(page, claims)[:SAYS]],
+            "files": list(dict.fromkeys(files.get(page, [])))[:SAYS],
+            "near": [f"{main} {share:.0%}" for main, share in study.near.get(page, ())],
+        })  # fmt: skip
+    return outline
+
+
+def _page_entries(con) -> dict[str, dict]:
+    """Every page as a worksheet shows it, by path."""
+    sections: dict[str, list[str]] = {}
+    for page, path in con.execute("SELECT page, path FROM section ORDER BY page, ordinal").fetchall():
+        if path:
+            sections.setdefault(page, []).append(" > ".join(path))
+    return {
+        path: {"path": path, "kind": kind, "title": title, "sections": sections.get(path, [])}
+        for path, kind, title in con.execute("SELECT path, kind, title FROM page ORDER BY path").fetchall()
+    }
+
+
+def _claim_entry(row: tuple) -> dict:
+    """A claim as a worksheet shows it, from a row of CURRENT_CLAIMS."""
+    claim_id, page, section, text, strength, valid_from, valid_until, recorded, _, disputes = row
+    return {
+        "id": claim_id,
+        "page": page,
+        "section": " > ".join(section),
+        "text": text,
+        "strength": strength,
+        "from": valid_from,
+        "until": valid_until,
+        "recorded": local_time(recorded).date().isoformat(),
+        **({"disputes": list(disputes)} if disputes else {}),
+    }
 
 
 def _parts(work: list[tuple[str, int, str]], budget: int) -> list[list[dict]]:
@@ -295,18 +440,17 @@ def _context(
     query: str,
     versions: dict[str, tuple[str, list[str], list[str]]],
     named_pages: bool = True,
+    meant: dict[str, float] | None = None,
 ) -> tuple[list[dict], list[dict], bool, int]:
     """Pages and claims in the spec's order, up to the worksheet budget: claims the source names by ID, pages it names, claims that cite
     earlier versions of the same files (those whose cited lines the source changes or removes first, then those
-    whose lines were already gone, then the rest, each ranked by BM25), then claims, pages, and headings ranked by
-    BM25. The query is the changed and removed lines of a new version of a file, and the whole of any other source.
+    whose lines were already gone, then the rest, each ranked by BM25), then claims ranked by BM25 and by meaning
+    together, as ask ranks them, then pages and headings ranked by BM25. The query is the changed and removed lines
+    of a new version of a file, and the whole of any other source. meant has each claim close in meaning, closest first.
     Also returns how many claims of the first two kinds the budget left out."""
     con = snapshot.con
     current = {row[0]: row for row in con.execute(CURRENT_CLAIMS + " ORDER BY v.page, 9, v.claim_id").fetchall()}
-    page_rows = {row[0]: row for row in con.execute("SELECT path, kind, title FROM page ORDER BY path").fetchall()}
-    sections: dict[str, list[str]] = {}
-    for page, path in con.execute("SELECT page, path FROM section WHERE len(path) > 0 ORDER BY page, ordinal").fetchall():
-        sections.setdefault(page, []).append(" > ".join(path))
+    page_rows = _page_entries(con)
 
     ranked = con.execute(
         """
@@ -349,7 +493,11 @@ def _context(
         candidates += [("claim", claim_id) for claim_id in sorted(cited, key=lambda key: (tiers[key], -claim_scores.get(key, 0.0), order[key]))]
     wanted = {key for kind, key in candidates if kind == "claim"}
 
-    candidates += [("claim", claim_id) for claim_id in sorted(claim_scores, key=lambda key: (-claim_scores[key], key)) if claim_id in current]
+    ranks: dict[str, float] = {}
+    for listed, weight in ((sorted(claim_scores, key=lambda key: (-claim_scores[key], key)), 1.0), (list(meant or {}), MEANING_WEIGHT)):
+        for rank, claim_id in enumerate(listed, start=1):
+            ranks[claim_id] = ranks.get(claim_id, 0.0) + weight / (RANK_OFFSET + rank)
+    candidates += [("claim", claim_id) for claim_id in sorted(ranks, key=lambda key: -ranks[key]) if claim_id in current]
     candidates += [("page", path) for path in sorted(page_scores, key=lambda key: (-page_scores[key], key)) if path in page_rows]
 
     budget = snapshot.config["tell"]["worksheet_budget"]
@@ -363,27 +511,9 @@ def _context(
         adding = []
         page = current[key][1] if kind == "claim" else key
         if page not in pages:
-            page_kind, title = page_rows[page][1], page_rows[page][2]
-            adding.append(("page", page, {"path": page, "kind": page_kind, "title": title, "sections": sections.get(page, [])}))
+            adding.append(("page", page, page_rows[page]))
         if kind == "claim":
-            claim_id, page, section, claim_text, strength, valid_from, valid_until, recorded, _, disputes = current[key]
-            adding.append(
-                (
-                    "claim",
-                    claim_id,
-                    {
-                        "id": claim_id,
-                        "page": page,
-                        "section": " > ".join(section),
-                        "text": claim_text,
-                        "strength": strength,
-                        "from": valid_from,
-                        "until": valid_until,
-                        "recorded": recorded.isoformat(),
-                        **({"disputes": list(disputes)} if disputes else {}),
-                    },
-                )
-            )
+            adding.append(("claim", key, _claim_entry(current[key])))
         cost = sum(tokens(json.dumps(entry, ensure_ascii=False)) for _, _, entry in adding)
         if used + cost > budget:
             truncated = True
@@ -403,7 +533,7 @@ def _tiers(
     paths = sorted({raw_path for sources in cited.values() for raw_path, _, _ in sources})
     stored = dict(snapshot.con.execute("SELECT path, blob FROM raw_source WHERE list_contains(?, path)", [paths]).fetchall())
     data = snapshot.repo.read_blobs(stored.values())
-    texts = {path: _lines(data[blob].decode("utf-8", "replace")) for path, blob in stored.items()}
+    texts = {path: split(data[blob].decode("utf-8", "replace")) for path, blob in stored.items()}
     hit = {path: touched(old, new) for path, (_, old, new) in versions.items()}
     blocks: dict[tuple[str, str], list] = {}
     found: dict[str, int] = {}
@@ -427,18 +557,6 @@ def _tiers(
                 tier = 0
         found[claim_id] = tier
     return found
-
-
-def envelope_path(path: str) -> str:
-    return str(PurePosixPath(path).with_suffix(".json"))
-
-
-def _lines(text: str) -> list[str]:
-    """A source's lines, numbered as the index numbers them."""
-    lines = [line.removesuffix("\r") for line in text.split("\n")]
-    if lines and lines[-1] == "":
-        lines.pop()
-    return lines
 
 
 def _origin(channel, client, tool, source, path, project, deleted) -> str:

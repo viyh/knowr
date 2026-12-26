@@ -60,9 +60,6 @@ class Repo:
         self.root.mkdir(parents=True, exist_ok=True)
         self.run("init", "--quiet", "--initial-branch=main")
 
-    def is_repo(self) -> bool:
-        return (self.root / ".git").is_dir()
-
     def commit_all(self, message: str) -> str:
         """Commits every change in the working tree and returns the new commit's ID."""
         self.run("add", "--all")

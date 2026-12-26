@@ -94,7 +94,7 @@ def test_a_served_model_finds_claims_by_meaning(near, server):
     assert found(index) == ["k111111"] and found(index, min_terms=5) == ["k111111"]
     path, key, body = server.asked[-1]
     assert (path, key) == ("/v1/embeddings", None) and body == {"dimensions": 11, "model": "tiny", "input": [f"query: {QUERY}"]}
-    assert any(body["input"][0].startswith("passage: Office > ") for _, _, body in server.asked)
+    assert any(text.startswith("passage: Office > ") for _, _, body in server.asked for text in body["input"])
     status = search.status([index.progress])
     assert (status["status"], status["read"], status["claims"], status["dimensions"], status["searches"]) == ("ready", 2, 2, 11, 2)
 

@@ -17,18 +17,18 @@ def save(space: Space, index: Index, path: str, wanted: Sequence[str], shown: Se
     """Commits a page's new keywords on main and returns them. shown is what the page had when the person saw it."""
     browse.page(index, path)
     words = _checked(space, wanted)
-    main = space.repo.resolve(changes.MAIN)
-    assert main is not None
-    text = space.repo.show(main, path).decode("utf-8")
-    page = parse_page(text, path)
-    if list(page.keywords) != list(shown):
-        raise SettingsError(409, "this page's keywords have changed since it was shown; reload to see them")
-    if any(finding.code == "frontmatter" for finding in page.findings):
-        raise SettingsError(409, "knowr can't read the settings at the top of this page's file; fix them by hand first")
-    if words == list(page.keywords):
-        return words
-    note = f"{path} keywords: {', '.join(page.keywords) or 'none'} -> {', '.join(words) or 'none'}"
-    settings.commit(space, {path: with_keywords(text, words).encode()}, "knowr: change keywords", [note])
+    with space.repo.write_lock():
+        main = space.repo.resolve(changes.MAIN)
+        assert main is not None
+        text = space.repo.show(main, path).decode("utf-8")
+        page = parse_page(text, path)
+        if list(page.keywords) != list(shown):
+            raise SettingsError(409, "this page's keywords have changed since it was shown; reload to see them")
+        if any(finding.code == "frontmatter" for finding in page.findings):
+            raise SettingsError(409, "knowr can't read the settings at the top of this page's file; fix them by hand first")
+        if words != list(page.keywords):
+            note = f"{path} keywords: {', '.join(page.keywords) or 'none'} -> {', '.join(words) or 'none'}"
+            settings.commit(space, {path: with_keywords(text, words).encode()}, "knowr: change keywords", [note])
     return words
 
 

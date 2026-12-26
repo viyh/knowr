@@ -8,9 +8,11 @@ from datetime import datetime
 
 import pytest
 
-from knowr import models
+from knowr import watcher
 from knowr.client import ServiceError, Unreachable
-from knowr.models import STALE_EXIT, ModelError, Outcome
+from knowr.answers import Outcome
+from knowr.models import ModelError
+from knowr.watcher import STALE_EXIT
 
 ENTRY = {"adapter": "command", "command": ["true"], "daily_limit": None}
 NOON = datetime(2026, 12, 13, 12).timestamp()
@@ -55,14 +57,14 @@ def processes(monkeypatch):
         detail = "waiting (review)" if status == "waiting" else "not checked"
         return Outcome(change, status, 1, 0 if status == "unprocessed" else 2, 0.5, detail, answer.get("replies", []), answer.get("submissions", []), answer.get("failed", {}))
 
-    monkeypatch.setattr(models, "process", process)
+    monkeypatch.setattr(watcher, "process", process)
     return calls, table
 
 
 def run(client, entry=ENTRY, **options):
     out = io.StringIO()
     options.setdefault("sleep", lambda seconds: None)
-    code = models.watch(client, "me", "m", entry, out, **options)
+    code = watcher.watch(client, "me", "m", entry, out, **options)
     return code, out.getvalue()
 
 
@@ -239,6 +241,14 @@ def test_a_refused_change_that_wasnt_replaced_is_a_problem(processes):
     assert state["problem"] == "p1: still unprocessed: worksheet w1 has had its 3 tries"
 
 
+def test_a_problem_with_a_change_ends_when_the_change_is_gone(processes):
+    client, reports = FakeClient(p1="a"), []
+    processes[1]["p1"] = {"refused": "not now"}
+    run(client, cycles=2, sleep=lambda _: client.unprocessed.clear(), report=lambda **values: reports.append(values))
+    problems = [report["problem"] for report in reports if "problem" in report]
+    assert "not now" in problems[0] and problems[-1] is None
+
+
 def test_a_failing_backend_ends_the_round_and_is_logged_once(processes):
     calls, table = processes
     client = FakeClient(p1="h1")
@@ -324,7 +334,7 @@ def test_a_failed_process_is_saved_for_a_person_and_removed_once_it_processes(pr
 
 def test_only_the_newest_failed_processes_are_kept(processes, tmp_path, monkeypatch):
     calls, table = processes
-    monkeypatch.setattr(models, "KEEP_FAILED", 2)
+    monkeypatch.setattr(watcher, "KEEP_FAILED", 2)
     for name, age in (("caaaaaaaa.json", 2000), ("cbbbbbbbb.json", 1000)):
         (tmp_path / name).write_text("{}")
         os.utime(tmp_path / name, (NOON - age, NOON - age))
@@ -336,8 +346,8 @@ def test_only_the_newest_failed_processes_are_kept(processes, tmp_path, monkeypa
 
 def test_a_change_that_isnt_a_change_id_is_never_saved(tmp_path):
     outcome = Outcome("../escape", "unprocessed", 1, 0, 0.5, "not checked")
-    models.save_failed(tmp_path / "failed", "me", "m", outcome, datetime.fromtimestamp(NOON))
-    models.forget_failed(tmp_path, "../escape")
+    watcher.save_failed(tmp_path / "failed", "me", "m", outcome, datetime.fromtimestamp(NOON))
+    watcher.forget_failed(tmp_path, "../escape")
     assert list(tmp_path.iterdir()) == []
 
 
@@ -364,9 +374,9 @@ def test_with_spaces_each_round_covers_every_space(monkeypatch):
         unprocessed[space].pop(change)
         return Outcome(change, "applied", 1, 1, 0.5, "applied (auto)", [], [])
 
-    monkeypatch.setattr(models, "process", process)
+    monkeypatch.setattr(watcher, "process", process)
     out = io.StringIO()
-    code = models.watch(SpacesClient(), "me", "m", ENTRY, out, sleep=lambda seconds: None, cycles=2, spaces=lambda: ["crew", "me"])
+    code = watcher.watch(SpacesClient(), "me", "m", ENTRY, out, sleep=lambda seconds: None, cycles=2, spaces=lambda: ["crew", "me"])
     assert code == 0 and sorted(calls) == ["crew/pa1", "crew/pb2", "me/pa1"]
     lines = out.getvalue().splitlines()
     assert lines[0].endswith("processing unprocessed changes in every space with m every 60s")

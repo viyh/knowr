@@ -4,7 +4,7 @@ from datetime import datetime
 import pytest
 
 from knowr import process, intake
-from knowr.ask import MAP_OFF, RULES_HEAD, AskError, answer, ask, summary, tokens
+from knowr.ask import MAP_OFF, PROJECT_RULES_HEAD, RULES_HEAD, AskError, answer, ask, summary, tokens
 from knowr.index import Index
 from knowr.worksheets import Worksheets
 
@@ -625,3 +625,18 @@ def test_folder_works_only_with_a_query_or_alone(library, extra):
         answer(library, folder="/srv", **extra)
     with pytest.raises(AskError, match="must be an absolute path"):
         answer(library, "ci", folder="srv")
+
+
+def test_a_projects_own_rules_come_first_in_its_sessions(basic):
+    space, index = basic
+    text = (space.root / "pages/reference/ssh.md").read_text()
+    for name, rule, claim_id in (("orchard", "Prune the trees in winter.", "k111111"), ("press", "Clean the press daily.", "k222222")):
+        body_text = f"---\ntitle: {name.title()}\n---\n\n## Rules\n\n- {rule}[^{claim_id}]\n\n[^{claim_id}]: {re.search(r'raw/[^ |]+', text).group(0)}\n"
+        (space.root / f"pages/reference/{name}.md").write_text(body_text)
+    space.repo.run("add", "--all")
+    space.repo.run("commit", "--quiet", "--message", "projects")
+    inside = answer(index, folder="/home/alice/src/orchard").text
+    assert PROJECT_RULES_HEAD in inside
+    assert inside.index("Prune the trees") < inside.index("Commit messages start")
+    assert "- Clean the press daily." not in inside
+    assert "- Prune the trees in winter." not in answer(index).text

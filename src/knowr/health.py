@@ -14,7 +14,6 @@ import os
 import re
 import secrets
 import shutil
-import tempfile
 import threading
 import time
 from collections import deque
@@ -26,7 +25,7 @@ from typing import Any
 
 import yaml
 
-from knowr import __version__, files
+from knowr import __version__, edit, files
 
 PARTS = ("process", "vacuum", "mcp")
 WATCHERS = ("process", "vacuum")
@@ -92,15 +91,7 @@ def save_paused(path: Path, paused: set[str]) -> None:
     """Writes paused.yaml atomically."""
     data = {"version": 0, "vacuum": "vacuum" in paused, "vacuum_folders": _folders(paused), "process": "process" in paused}
     text = PAUSED_HEADER + yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
-    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".paused-", suffix=".yaml")
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.chmod(temporary, 0o644)
-        os.replace(temporary, path)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+    edit.write(path, text)
 
 
 def _folders(paused: set[str]) -> list[str]:

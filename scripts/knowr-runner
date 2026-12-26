@@ -207,8 +207,8 @@ def answer(config: dict, name: str, model: str, body: dict) -> str:
     with tempfile.TemporaryDirectory(prefix="knowr-runner-") as empty:
         try:
             done = subprocess.run(argv, input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=empty, timeout=config["timeout"])
-        except FileNotFoundError:
-            raise Failure(502, f"{name}: can't run {argv[0]}") from None
+        except OSError as error:
+            raise Failure(502, f"{name}: can't run {argv[0]}: {error.strerror}") from None
         except subprocess.TimeoutExpired:
             raise Failure(504, f"{name}: no answer within {config['timeout']} seconds") from None
     if done.returncode != 0:

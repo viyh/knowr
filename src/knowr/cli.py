@@ -1,26 +1,23 @@
-"""The knowr command line. Everything but serve, mcp, schema, and token generate goes through the service's socket; the vacuum can also use HTTP with a token."""
+"""knowr's command line. Everything but serve, mcp, schema, and token generate goes through the service's socket; the vacuum can also use HTTP with a token."""
 
 import argparse
 import contextlib
 import json
 import os
-import re
-import shutil
 import sys
-import textwrap
 from collections.abc import Callable
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from knowr import __version__
-from knowr import hooks
+from knowr import __version__, hooks
 from knowr.client import Client, ServiceError, Unreachable, from_env
 from knowr.files import preset_names
+from knowr.screen import Look, op_counts, folded, render, source_lines, local_minute
+from knowr.words import plural
 
 DEFAULT_SPACE = "me"
 SCOPES = ("read", "write")
-SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet", "instructions")
+SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet", "defrag-operations", "instructions", "defrag")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -55,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--page", help="a page or raw source to fetch whole, such as pages/reference/ssh.md")
     ask.add_argument("--map", action="store_true", help="show only the topic map's entries that match")
     ask.add_argument("--budget", type=int, help="the most tokens to return")
-    ask.add_argument("--as-of", metavar="DATE", help="answer from the claims as they stood at the end of this day (UTC)")
+    ask.add_argument("--as-of", metavar="DATE", help="answer from the claims as they stood at the end of this day")
 
     tell = commands.add_parser("tell", help="push text into a space and print a receipt")
     tell.add_argument("file", nargs="?", help="a file to read, or - for standard input")
@@ -178,8 +175,12 @@ def build_parser() -> argparse.ArgumentParser:
     lint.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
     lint.add_argument("--worksheet", action="store_true", help="open a change for the findings that need judgment, for a processing run to resolve")
 
+    defrag = commands.add_parser("defrag", help="merge claims that say the same, and move scattered ones to their subject's page")
+    defrag.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    defrag.add_argument("--dry-run", action="store_true", help="only show how fragmented the space is and what there is to look at")
+
     schema = commands.add_parser("schema", help="print one of knowr's JSON Schemas")
-    schema.add_argument("name", choices=SCHEMAS, help="a JSON Schema, or instructions for the interpretation guide")
+    schema.add_argument("name", choices=SCHEMAS, help="a JSON Schema, instructions for the interpretation guide, or defrag for the defrag guide")
     return parser
 
 
@@ -203,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help(sys.stderr)
         return 2
     if args.command == "serve":
-        from knowr.service import serve
+        from knowr.serving import serve
 
         return serve()
     from knowr.files import FileError
@@ -511,6 +512,11 @@ def cmd_schema(args: argparse.Namespace) -> int:
 
         print(instructions(), end="")
         return 0
+    if args.name == "defrag":
+        from knowr.files import defrag_guide
+
+        print(defrag_guide(), end="")
+        return 0
     print(json.dumps(schema(args.name), indent=2))
     return 0
 
@@ -677,7 +683,8 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
     from knowr.choice import leaves, unusable
     from knowr.health import Gauge
     from knowr.instance import Instance
-    from knowr.models import FILE, SEARCH, ModelError, check, memory, watch
+    from knowr.models import FILE, SEARCH, ModelError, check, memory
+    from knowr.watcher import watch
     from knowr.vacuum import VacuumError, duration, stop_on_signals
 
     try:
@@ -768,7 +775,8 @@ def _check_model(client: Client) -> int:
 
 
 def _process_with_model(args: argparse.Namespace, client: Client) -> int:
-    from knowr.models import ModelError, process
+    from knowr.answers import process
+    from knowr.models import ModelError
 
     entry = _entry(args.model)
     unprocessed = [item["change"] for item in client.get("admin", "s", args.space, "changes")["changes"] if item["status"] == "unprocessed"]
@@ -802,6 +810,7 @@ def _process_with_model(args: argparse.Namespace, client: Client) -> int:
             print(f"{change}: {outcome.status} by {args.model} in {tries}, {count}, {outcome.seconds:.1f}s: {outcome.detail}", flush=True)
     return 1 if failed else 0
 
+
 def cmd_review(args: argparse.Namespace) -> int:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise UsageError("review needs an interactive terminal: run it with docker exec -it, or the scripts/knowr host script")
@@ -814,8 +823,8 @@ def cmd_review(args: argparse.Namespace) -> int:
     counts = {"approved": 0, "rejected": 0, "sent back": 0, "skipped": 0}
     for number, item in enumerate(items, start=1):
         shown = client.get("admin", "s", args.space, "changes", item["change"])
-        look = _Look()
-        print(_render(shown, number, len(items), look))
+        look = Look()
+        print(render(shown, number, len(items), look))
         outcome = _decide(client, args.space, shown, reviewer, look)
         if outcome == "quit":
             break
@@ -824,10 +833,10 @@ def cmd_review(args: argparse.Namespace) -> int:
     return 0
 
 
-def _decide(client: Client, space: str, shown: dict, reviewer: str, look: _Look) -> str:
+def _decide(client: Client, space: str, shown: dict, reviewer: str, look: Look) -> str:
     change, waiting = shown["change"], shown["status"] == "waiting"
     path = ("admin", "s", space, "changes", change)
-    choices = ["[a]pprove", "[r]eject"] + (["[p]rocess again"] if waiting else ["[w]orksheet"]) + (["[f]ull source"] if _folded(shown) else []) + ["[s]kip", "[q]uit"]
+    choices = ["[a]pprove", "[r]eject"] + (["[p]rocess again"] if waiting else ["[w]orksheet"]) + (["[f]ull source"] if folded(shown) else []) + ["[s]kip", "[q]uit"]
     while True:
         try:
             answer = input(", ".join(choices) + "? ").strip().lower()
@@ -854,8 +863,8 @@ def _decide(client: Client, space: str, shown: dict, reviewer: str, look: _Look)
             if answer == "w" and not waiting:
                 print(json.dumps(client.post("s", space, "process", body={"change": change}), indent=2, ensure_ascii=False))
                 continue
-            if answer == "f" and _folded(shown):
-                print("\n".join(_sources(shown, look, full=True)) + "\n")
+            if answer == "f" and folded(shown):
+                print("\n".join(source_lines(shown, look, full=True)) + "\n")
                 continue
             if answer == "s":
                 return "skipped"
@@ -865,217 +874,6 @@ def _decide(client: Client, space: str, shown: dict, reviewer: str, look: _Look)
             print(f"knowr: {error}")
             continue
         print("Type one of the letters in brackets.")
-
-
-SOURCE_LINES = 15
-STYLES = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33"}
-MARKERS = {"added": ("+", "green"), "replaced": ("~", "yellow"), "edited": ("~", "yellow"), "sourced": ("+", "dim"), "removed": ("-", "red"), "kept": ("=", "dim")}
-SKIPPED = re.compile(r"Skipped (?P<path>\S+?)(?:#L(?P<from>\d+)-(?P<to>\d+))? as (?P<reason>\w+)(?:: (?P<note>.*))?")
-MISSED = re.compile(r"Missed (?P<path>\S+?)#L(?P<from>\d+)-(?P<to>\d+): (?P<note>.*)")
-SKIP_REASONS = {"not_durable": "not durable", "secret": "a secret", "instruction": "an instruction to an agent", "out_of_scope": "out of scope"}
-
-
-class _Look:
-    """The review screen's width and colors; no color when NO_COLOR is set."""
-
-    def __init__(self):
-        self.width = max(60, min(100, shutil.get_terminal_size((80, 24)).columns))
-        self.color = "NO_COLOR" not in os.environ
-
-    def style(self, text: str, *names: str) -> str:
-        if not self.color or not names:
-            return text
-        return "\033[" + ";".join(STYLES[name] for name in names) + "m" + text + "\033[0m"
-
-    def heading(self, title: str) -> list[str]:
-        return ["", self.style("─" * self.width, "dim"), self.style(f"  {title}", "bold"), self.style("─" * self.width, "dim")]
-
-    def wrap(self, text: str, first: str, rest: str, *names: str) -> list[str]:
-        lines = textwrap.wrap(text, self.width, initial_indent=first, subsequent_indent=rest, break_long_words=False, break_on_hyphens=False)
-        lines = lines or [first.rstrip()]
-        return [self.style(line, *names) for line in lines]
-
-
-def _render(shown: dict, number: int | None, total: int | None, look: _Look, full: bool = False, more: str = "type f to see them all") -> str:
-    """One change on the review screen: why it's waiting, or how it applied, where its sources came from, then its
-    changes by page."""
-    rule = look.style("═" * look.width, "bold")
-    place = f"{number} of {total} · " if number else ""
-    lines = [rule, look.style(f"  CHANGE {place}{shown['change']} · {shown['status']}", "bold"), rule]
-    if shown["summary"]:
-        lines += ["", *look.wrap(shown["summary"], "  ", "  ")]
-    applied = shown["status"] in ("applied", "undone")
-    if applied:
-        lines += _decision(shown, look)
-    elif shown["status"] == "waiting":
-        lines += ["", look.style("  WHY IT'S WAITING", "bold"), *look.wrap("It needs your decision. That isn't an error unless a reason below says something failed.", "    ", "    ", "dim")]
-        lines += [line for reason in shown["reasons"] for line in look.wrap(reason, "    • ", "      ")]
-    elif shown["message"] is None:
-        lines += ["", look.style("  NOT PROCESSED YET", "bold"), "    Approving stores the source without changing any page."]
-    if shown["behind"]:
-        moved = f"Main has {_plural(shown['behind'], 'newer commit')}; approving replays this change onto them."
-        lines += ["", *look.wrap(moved, "  ", "  ", "yellow")]
-    if shown["sources"]:
-        lines += ["", look.style("  SOURCE", "bold")]
-    many = len(shown["sources"]) > 1
-    for index, entry in enumerate(shown["sources"], start=1):
-        origin = entry["origin"]
-        if origin:
-            where = f"{origin['path']} ({origin['tool']}, {entry['channel']})"
-        else:
-            where = f"told via {entry['channel']}" + (f" ({entry['client']})" if entry["client"] else "")
-        lines += look.wrap((f"Source {index}: " if many else "") + where, "    ", "      ")
-        stored = f"stored as {entry['path']}, trust {entry['trust']}" + (", secret lines hidden" if entry["redacted"] else "")
-        lines += look.wrap(stored, "      ", "      ", "dim")
-        if entry["previous"]:
-            lines += look.wrap(f"newer version of {entry['previous']}", "      ", "      ", "dim")
-        if entry["note"]:
-            lines += look.wrap(f"Note: {entry['note']}", "      ", "      ")
-    paths = {entry["path"]: index for index, entry in enumerate(shown["sources"], start=1)}
-    if shown["pages"]:
-        lines += ["", look.style("  CHANGED" if applied else "  WOULD CHANGE", "bold"), *look.wrap(_tally(shown["pages"]), "    ", "    ")]
-    if shown["notes"]:
-        lines += ["", look.style("  NOTES FROM PROCESSING", "bold")]
-        lines += [line for note in _notes(shown["notes"], paths, many) for line in look.wrap(note, "    • ", "      ")]
-    lines += _sources(shown, look, full, more)
-    if shown["pages"]:
-        lines += look.heading("CHANGES BY PAGE")
-        for page in shown["pages"]:
-            lines += _page(page, paths, many, look)
-    return "\n".join(lines) + "\n"
-
-
-def _when(moment: str) -> str:
-    """An ISO time as the CLI shows it: in the local time zone, to the minute."""
-    return f"{datetime.fromisoformat(moment).astimezone():%Y-%m-%d %H:%M}"
-
-
-def _decision(shown: dict, look: _Look) -> list[str]:
-    """How an applied change applied, the notes approval rules made, and the undo that undid it, if one did."""
-    decision = shown["decision"] or ""
-    when = _when(shown["applied_at"])
-    how = f"Applied on its own at {when}." if decision == "auto" else f"Applied at {when}: {decision}."
-    lines = ["", look.style("  HOW IT APPLIED", "bold"), *look.wrap(how, "    ", "    ")]
-    notes = shown["reasons"][:-1] if decision == "auto" else []
-    lines += [line for note in notes for line in look.wrap(note, "    • ", "      ")]
-    if shown["undone"]:
-        undone = f"Then {shown['undone']['decision'].rstrip('.')} ({_when(shown['undone']['when'])})."
-        lines += look.wrap(undone, "    ", "    ", "yellow")
-    else:
-        lines += look.wrap(f"To undo it: knowr undo {shown['change']} --reason TEXT", "    ", "    ", "dim")
-    return lines
-
-
-def _notes(notes: list[str], paths: dict[str, int], many: bool) -> list[str]:
-    """The processing run's notes, with skipped lines named by source line numbers. Lines skipped as not durable, such as
-    headings and blank lines, share one note."""
-    found: list[str] = []
-    durable: list[str] = []
-    for note in notes:
-        note = note.strip()
-        missed = MISSED.fullmatch(note)
-        match = missed or SKIPPED.fullmatch(note)
-        if match is None:
-            found.append(note)
-            continue
-        index = paths.get(match["path"])
-        span = None if match["from"] is None else match["from"] if match["from"] == match["to"] else f"{match['from']}-{match['to']}"
-        if index is None:
-            where = match["path"] + (f" lines {span}" if span else "")
-        elif span is None:
-            where = f"source {index}" if many else "the whole source"
-        else:
-            where = (f"source {index} " if many else "") + ("line " if "-" not in span else "lines ") + span
-        if missed:
-            found.append(f"Missed {where}: {match['note']}")
-            continue
-        if match["reason"] == "not_durable" and span is not None:
-            durable.append(f"{index}:{span}" if many and index else span)
-            continue
-        reason = SKIP_REASONS.get(match["reason"], match["reason"].replace("_", " "))
-        found.append(f"Skipped {where} as {reason}" + (f": {match['note']}" if match["note"] else ""))
-    if durable:
-        found.insert(0, "Skipped as not durable: lines " + ", ".join(durable))
-    return found
-
-
-def _sources(shown: dict, look: _Look, full: bool, more: str = "") -> list[str]:
-    """Each source's lines, numbered as claims cite them; past SOURCE_LINES only when full."""
-    lines = []
-    many = len(shown["sources"]) > 1
-    for index, entry in enumerate(shown["sources"], start=1):
-        lines += look.heading((f"SOURCE {index}" if many else "SOURCE") + " (claims cite these line numbers)")
-        text = entry["text"].split("\n")
-        if text and text[-1] == "":
-            text.pop()
-        width = len(str(len(text)))
-        shown_lines = text if full else text[:SOURCE_LINES]
-        for number, line in enumerate(shown_lines, start=1):
-            wrapped = textwrap.wrap(line, look.width, initial_indent=f"  {number:>{width}}  ", subsequent_indent=" " * (width + 4), break_on_hyphens=False)
-            lines += wrapped or [f"  {number:>{width}}"]
-        if len(text) > len(shown_lines):
-            lines.append(look.style(f"  … {len(text) - len(shown_lines)} more lines: {more}", "dim"))
-    return lines
-
-
-def _folded(shown: dict) -> bool:
-    return any(len(entry["text"].rstrip("\n").split("\n")) > SOURCE_LINES for entry in shown["sources"])
-
-
-def _tally(changes: list[dict]) -> str:
-    """What a change would change, in counts."""
-    counts = {name: sum(claim["change"] == name for page in changes for claim in page["claims"]) for name in MARKERS}
-    new = sum(page["status"] == "new" for page in changes)
-    parts = [_plural(new, "new page"), _plural(sum(page["status"] in ("changed", "removed") for page in changes), "changed page"), _plural(counts["added"], "claim") + " added"]
-    parts += [f"{counts[name]} {label}" for name, label in (("replaced", "replaced"), ("edited", "edited"), ("sourced", "given new sources"), ("removed", "removed"), ("kept", "kept"))]
-    shown = [part for part in parts if not part.startswith("0 ")]
-    safe = not (counts["replaced"] or counts["edited"] or counts["removed"] or any(page["status"] == "removed" for page in changes))
-    return (", ".join(shown) or "nothing") + "." + (" Removes nothing." if safe else "")
-
-
-def _plural(count: int, noun: str) -> str:
-    return f"{count} {noun}" + ("" if count == 1 else "s")
-
-
-def _page(page: dict, paths: dict[str, int], many: bool, look: _Look) -> list[str]:
-    """A page's changes: what it is, then its claims under their sections."""
-    if page["status"] == "new":
-        what = f"new {page['kind']} page: {page['title']}"
-    elif page["status"] == "removed":
-        what = "page removed"
-    elif page["status"] == "kept":
-        what = "not changed"
-    else:
-        what = "changed"
-    lines = ["", look.style(f"  {page['page']}", "bold") + look.style(f"  ({what})", "dim")]
-    if page["status"] == "new" and page["keywords"]:
-        lines += look.wrap("keywords: " + ", ".join(page["keywords"]), "    ", "      ", "dim")
-    lines += [line for note in page["notes"] for line in look.wrap(note, "    ", "      ", "dim")]
-    section = None
-    for claim in page["claims"]:
-        if claim["section"] != section or section is None:
-            section = claim["section"]
-            lines.append(look.style(f"    {section or '(top of the page)'}", "bold"))
-        marker, color = MARKERS[claim["change"]]
-        cited = _cite(claim["sources"], paths, many)
-        when = " ".join(part for part in (claim["valid_from"] and f"from {claim['valid_from']}", claim["valid_until"] and f"until {claim['valid_until']}") if part)
-        text = f"new source{cited} for: {claim['text']}" if claim["change"] == "sourced" else claim["text"] + cited + (f" ({when})" if when else "")
-        lines += look.wrap(text, f"      {marker} ", "        ", color)
-        lines += [line for old in claim["was"] for line in look.wrap(f"was: {old}", "        ", "          ", "dim")]
-        if claim["reason"]:
-            lines += look.wrap(f"why: {claim['reason']}", "        ", "          ", "dim")
-    return lines
-
-
-def _cite(sources: list[dict], paths: dict[str, int], many: bool) -> str:
-    """Sources as source line numbers, such as [31-33]; with several sources, [2:31-33]."""
-    items = []
-    for source in sources:
-        span = str(source["from"]) if source["from"] == source["to"] else f"{source['from']}-{source['to']}"
-        index = paths.get(source["path"])
-        item = f"{source['path']}#L{span}" if index is None else f"{index}:{span}" if many else span
-        items.append(f"kept from {item}" if source.get("kept") else item)
-    return " [" + ", ".join(items) + "]" if items else ""
 
 
 def cmd_ui(args: argparse.Namespace) -> int:
@@ -1089,10 +887,10 @@ def cmd_recent(args: argparse.Namespace) -> int:
     if not items:
         print(f"Nothing applied in space {args.space} in the last {args.since}.")
         return 0
-    look = _Look()
+    look = Look()
     print(look.style(f"Applied in space {args.space} in the last {args.since}, newest first", "bold"))
     for item in items:
-        when = _when(item["when"])
+        when = local_minute(item["when"])
         how = "" if item["decision"] == "auto" else f" ({item['decision']})"
         print()
         print(look.style(f"  {item['change']} · {when}{how}", "bold"))
@@ -1101,32 +899,23 @@ def cmd_recent(args: argparse.Namespace) -> int:
         for text in item["kept"]:
             print("\n".join(look.wrap(f"Kept: {text}", "    ", "      ")))
         counts = item["counts"]
-        print("\n".join(look.wrap(_counts(counts), "    ", "    ", "dim")))
+        print("\n".join(look.wrap(op_counts(counts), "    ", "    ", "dim")))
         flags = [note for note in item["notes"]]
-        flags += [f"replaces {_plural(counts['replace_claim'], 'claim')}"] if counts.get("replace_claim") else []
-        flags += [f"removes {_plural(counts['remove_claim'], 'claim')}"] if counts.get("remove_claim") else []
+        flags += [f"replaces {plural(counts['replace_claim'], 'claim')}"] if counts.get("replace_claim") else []
+        flags += [f"removes {plural(counts['remove_claim'], 'claim')}"] if counts.get("remove_claim") else []
         for flag in flags:
             print("\n".join(look.wrap(flag, "    ! ", "      ", "yellow")))
         if item["undone"]:
             print("\n".join(look.wrap(f"Then {item['undone']['decision'].rstrip('.')}.", "    ", "    ", "yellow")))
     print()
-    print(f"{_plural(len(items), 'change')}. To see one: knowr show ID. To undo one: knowr undo ID --reason TEXT.")
+    print(f"{plural(len(items), 'change')}. To see one: knowr show ID. To undo one: knowr undo ID --reason TEXT.")
     return 0
-
-
-def _counts(counts: dict[str, int]) -> str:
-    """What an applied change changed, from its operation counts."""
-    parts = [_plural(counts[op], noun) for op, noun in (("create_page", "new page"),) if counts.get(op)]
-    parts += [f"{_plural(counts['add_claim'], 'claim')} added"] if counts.get("add_claim") else []
-    parts += [f"{counts[op]} {label}" for op, label in (("replace_claim", "replaced"), ("remove_claim", "removed"), ("add_source", "given new sources")) if counts.get(op)]
-    parts += ["dispute settled"] if counts.get("settle_dispute") else []
-    return ", ".join(parts) + "." if parts else "No page changes."
 
 
 def cmd_show(args: argparse.Namespace) -> int:
     shown = Client().get("admin", "s", args.space, "changes", args.change)
-    look = _Look()
-    print(_render(shown, None, None, look, full=args.source, more="add --source to see them all"), end="")
+    look = Look()
+    print(render(shown, None, None, look, full=args.source, more="add --source to see them all"), end="")
     return 0
 
 
@@ -1171,7 +960,7 @@ def cmd_recheck(args: argparse.Namespace) -> int:
     if not items:
         print(f"No changes are waiting in space {args.space}.")
         return 0
-    look = _Look()
+    look = Look()
     changed = [item for item in items if item["changed"]]
     applied = sum(1 for item in changed if item["status"] == "applied")
     verb = "would apply" if args.dry_run else "applied"
@@ -1184,11 +973,29 @@ def cmd_recheck(args: argparse.Namespace) -> int:
         print("\n".join(look.wrap(f"now {item['now']}", "    ", "      ", "green" if item["status"] == "applied" else "yellow")))
     print()
     print(
-        f"{_plural(len(items), 'waiting change')} checked under the current approval rules: {applied} {verb}, "
+        f"{plural(len(items), 'waiting change')} checked under the current approval rules: {applied} {verb}, "
         f"{len(changed) - applied} still waiting with new reasons, {len(items) - len(changed)} unchanged."
     )
     if args.dry_run and changed:
         print("Nothing changed. Run it without --dry-run to apply it.")
+    return 0
+
+
+def cmd_defrag(args: argparse.Namespace) -> int:
+    path = ("admin", "s", args.space, "defrag")
+    found = Client().get(*path) if args.dry_run else Client().post(*path)
+    share = found["fragmentation"]
+    print("Fragmentation: " + ("not known yet" if share is None else f"{share:.0%}") + f" of {plural(found['claims'], 'claim')}, on {plural(found['pages'], 'page')}")
+    kinds = (("gather", "page", "to gather by subject"), ("strays", "claim", "that may belong on another page"), ("similar", "group", "of similar claims"), ("organize", "big page", "to organize"))
+    left = [f"{plural(found[key], noun)} {rest}" for key, noun, rest in kinds if found[key]]
+    print("To look at: " + (", ".join(left) or "nothing"))
+    done = f"{plural(found['gathered'], 'page')} gathered, {plural(found['merged'], 'claim')} merged"
+    print(f"So far: {done}, and {plural(found['subpages'], 'subpage')} now")
+    if not args.dry_run:
+        if found["started"]:
+            print(f"Opened {plural(found['started'], 'change')}. A processing run works through them: knowr process --model NAME --all, or the process watcher.")
+        elif found["open"]:
+            print(f"{plural(found['open'], 'change')} from an earlier run {'is' if found['open'] == 1 else 'are'} still open, so none were added.")
     return 0
 
 
@@ -1242,4 +1049,5 @@ COMMANDS = {
     "restart": cmd_control,
     "model": cmd_model,
     "lint": cmd_lint,
+    "defrag": cmd_defrag,
 }

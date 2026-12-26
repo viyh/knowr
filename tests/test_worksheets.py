@@ -6,12 +6,12 @@ from datetime import datetime
 import jsonschema
 import pytest
 
-from knowr import files, intake
+from knowr import changes, files, intake
 from knowr.ask import tokens
 from knowr.index import Index
 from knowr.instance import Space
 from knowr.changes import UNPROCESSED_PREFIX, open_changes
-from knowr.worksheets import Worksheet, WorksheetError, Worksheets, _parts, build, envelope_path, halve
+from knowr.worksheets import Worksheet, WorksheetError, Worksheets, _parts, build, halve, passages
 from tests.test_operations import skip_rest
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00-08:00")
@@ -53,7 +53,7 @@ def test_the_correction_example_matches_the_spec(basic):
     assert document["schema"] == "knowr.worksheet/0"
     assert document["worksheet"] == "w00000000"
     assert document["space"] == "basic: Personal knowledge: home systems, projects, and how I work."
-    assert document["instructions"] == "interpret/0.10"
+    assert document["instructions"] == "interpret/0.11"
     assert document["today"] == "2026-12-12"
     assert document["sources"] == [
         {
@@ -354,7 +354,7 @@ def spread_memory(space) -> None:
         "note": None,
         "origin": {"tool": "claude-code", "label": "auto-memory", "path": MEMORY_PATH, "project": "-Users-alice-Code-widgets", "previous": None},
     }
-    (root / envelope_path(MEMORY_RAW)).write_text(json.dumps(envelope, indent=2) + "\n")
+    (root / changes.envelope_path(MEMORY_RAW)).write_text(json.dumps(envelope, indent=2) + "\n")
     for group in range(4):
         numbers = range(group * 6 + 1, group * 6 + 7)
         claims = "".join(f"- Widget {n} runs on host h{n} with setting s{n}.[^k0000{n:02d}]\n" for n in numbers)
@@ -389,7 +389,7 @@ def test_claims_whose_lines_were_already_gone_come_after_those_the_source_change
     middle = _memory("The deploy image is viyh/knowr.").replace("Widget 3 runs on host h3", "Widget 3 moved to host h9")
     record = intake.tell(space, middle, channel="vacuum", origin=origin, now=NOW)
     sheet = worksheet(index)
-    from knowr import process
+    from knowr import process, waiting
 
     sheets = Worksheets()
     sheets.add(sheet)
@@ -413,7 +413,7 @@ def test_other_claims_on_earlier_versions_are_ranked_by_what_changed(basic):
 
 
 def test_a_worksheet_that_left_claims_out_says_so_and_can_wait(basic):
-    from knowr import process, review
+    from knowr import process, review, waiting
 
     space, index = basic
     spread_memory(space)
@@ -446,7 +446,7 @@ def test_a_worksheet_that_left_claims_out_says_so_and_can_wait(basic):
     assert result["status"] == "waiting" and result["approvals"].startswith("waiting (the worksheet's budget left out ")
 
     with_wait("false")
-    [done] = process.recheck(space)
+    [done] = waiting.recheck(space)
     assert (done["change"], done["status"]) == (second["change"], "applied")
     assert review.summary(space.repo) == []
 
@@ -461,3 +461,20 @@ def test_a_lint_source_names_claims_not_pages(basic):
     claims = [claim["id"] for claim in sheet.document["claims"]]
     assert claims[:4] == ["k000001", "k000007", "k000013", "k000019"]
     assert sheet.left_out == 0
+
+
+def test_the_other_pages_are_listed_by_title(basic):
+    space, index = basic
+    intake.tell(space, "Something new about kp2r8tc.\n", channel="mcp", now=NOW)
+    document = worksheet(index).document
+    shown = {page["path"] for page in document["pages"]}
+    assert document["other_pages"] and not shown & {entry.partition(": ")[0] for entry in document["other_pages"]}
+    with index.reading() as snapshot:
+        assert len(shown) + len(document["other_pages"]) == snapshot.con.execute("SELECT count(*) FROM page").fetchone()[0]
+
+
+def test_the_lines_compared_by_meaning_carry_their_heading():
+    text = "1: # Boats\n2: \n3: Tern is at pier 9.\n4: ---\n5: ## Crew\n6: Sam steers.\n"
+    source = {"note": None, "text": text}
+    assert passages({"sources": [source]}) == ["Boats: Tern is at pier 9.", "Crew: Sam steers."]
+    assert passages({"sources": [{**source, "changed": [[6, 6]]}]}) == ["Crew: Sam steers."]

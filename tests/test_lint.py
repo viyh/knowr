@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from knowr import changes
+from knowr import changes, lines
 from knowr.index import Index
 from knowr.lint import lint
 
@@ -197,6 +197,16 @@ def test_claims_whose_cited_lines_a_newer_version_changed(space):
     assert found == [("source-changed", "pages/reference/projects/atlas.md", 20, f"claim kh7n3pz cites lines that the newest version of {memory} ({newest}) changed or removed")]
 
 
+def test_the_newest_version_is_the_latest_in_any_time_zone(space):
+    newer_atlas(space, lambda lines: [line + " Gone." if line else line for line in lines], "2027-11-07T01:50:00-07:00")
+    newer_atlas(space, lambda lines: [*lines, "One more line."], "2027-11-07T01:10:00-08:00")
+    assert [item for item in findings(space) if item[0] == "source-changed"] == []
+
+
+def test_a_form_feed_in_a_source_doesnt_end_a_line():
+    assert lines.split("one\x0ctwo\r\nthree\u2028four\n") == ["one\x0ctwo", "three\u2028four"]
+
+
 def test_a_claim_citing_the_newest_version_or_an_unversioned_source_is_not_source_changed(space):
     newer_atlas(space, lambda lines: lines[:8])
     page_text = (space.root / "pages/reference/projects/atlas.md").read_text()
@@ -295,16 +305,6 @@ def test_a_claim_that_has_ended_is_given_an_end_date_and_lint_leaves_it(space):
     assert [item for item in findings(space) if item[0] == "source-changed"] == []
 
 
-def test_a_lint_worksheet_asks_to_remove_a_duplicate_not_end_it():
-    from knowr.lint import Finding, _worksheet_text
-
-    duplicate = Finding("duplicate", "pages/reference/a.md", 3, "claim k111111 says the same as k222222 on pages/reference/b.md")
-    stale = Finding("stale", "pages/reference/a.md", 4, "claim k333333 is 400 days old")
-    texts = {"k111111": "A.", "k333333": "B."}
-    assert "remove_claim it" in _worksheet_text("2026-12-12", None, [], [duplicate, stale], texts)
-    assert "duplicate" not in _worksheet_text("2026-12-12", None, [], [stale], texts)
-
-
 def test_kept_sources_back_a_claims_words(space):
     path = "pages/reference/hosts.md"
     text = (space.root / path).read_text()
@@ -317,3 +317,12 @@ def test_kept_sources_back_a_claims_words(space):
     assert [item[0] for item in findings(space)] == ["grounding"]
     commit(space, {path: text.replace(old, f"[^kf9a3c7]: {SSH_NOTES}#L4-5 | keeps raw/gone.md#L1").encode()})
     assert "source-missing" in [item[0] for item in findings(space)]
+
+
+def test_a_status_section_goes_stale_like_a_status_page(space):
+    path = space.root / "pages/reference/ssh.md"
+    assert "pages/reference/ssh.md" not in {item[1] for item in findings(space, date(2027, 3, 1)) if item[0] == "stale"}
+    text = path.read_text()
+    first = next(line for line in text.splitlines() if line.startswith("## "))
+    commit(space, {"pages/reference/ssh.md": text.replace(first, "## Status", 1).encode()})
+    assert "pages/reference/ssh.md" in {item[1] for item in findings(space, date(2027, 3, 1)) if item[0] == "stale"}

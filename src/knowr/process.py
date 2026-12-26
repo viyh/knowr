@@ -6,6 +6,7 @@ changes go in a second commit on top. Unprocessed branches are never pushed, so 
 redaction, the unredacted original is purged from git and the index is rebuilt in a new file.
 """
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -15,20 +16,20 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any
 
-from knowr import edits, intake, approvals, changes, resolve, review, secrets
+from knowr import __version__, approvals, changes, close, defrag, edits, intake, resolve, review, secrets
+from knowr.approvals import RANK, ClaimInfo, Decision
 from knowr.git import GitError, Repo
 from knowr.index import Index, local_time
 from knowr.instance import Space, is_page_path
+from knowr.meaning import Unavailable
 from knowr.operations import Applied, Base, OperationError, Problem, apply_operations, failures, keep_passing, keep_sources, missed, tidy, validate
-from knowr.pages import page_kind, parse_page
-from knowr.approvals import RANK, ClaimInfo, Decision
-from knowr.worksheets import INSTRUCTIONS, Worksheet, Worksheets, build, envelope_path
+from knowr.pages import Page, claim_kind, page_kind, parse_page
+from knowr.words import one_line, plural
+from knowr.worksheets import Worksheet, WorksheetError, Worksheets, build, passages
 
 log = logging.getLogger("knowr.process")
-
 REDACTED = "[redacted: secret]"
 AUTO_DECISION = "Knowr-Decision: auto"
-# Each current claim, with the date of its newest source (when the vacuum saw the file last modified, or else
 # when knowr received it), the files its sources are versions of, where each source came from (its file, or else
 # the source), the tokens that sent them ('' for none), and when each was last modified, or else received. Sources of
 # what a claim keeps from the one it replaced don't count as its own.
@@ -38,13 +39,21 @@ SELECT v.claim_id, v.strength, v.valid_from, v.recorded_from,
     list(DISTINCT r.origin_path) FILTER (WHERE r.origin_path IS NOT NULL),
     list(DISTINCT coalesce(r.origin_path, s.raw_path)) FILTER (WHERE s.raw_path IS NOT NULL),
     list(DISTINCT coalesce(r.token, '')) FILTER (WHERE s.raw_path IS NOT NULL),
-    list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE s.raw_path IS NOT NULL)
-FROM fact_claim_version v
+    list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE s.raw_path IS NOT NULL),
+    list(DISTINCT coalesce(r.origin_project, '')) FILTER (WHERE r.origin_tool = 'projects')
+FROM current_claim v
 LEFT JOIN claim_source s ON s.claim_id = v.claim_id AND NOT s.kept
 LEFT JOIN raw_source r ON r.path = s.raw_path
-WHERE v.status = 'current' AND v.recorded_to IS NULL
 GROUP BY ALL
 """
+
+
+def known(con) -> dict[str, ClaimInfo]:
+    """What the approval rules need to know about each current claim."""
+    return {
+        claim_id: ClaimInfo(strength, valid_from, local_time(recorded).date().isoformat(), sourced, frozenset(files or ()), frozenset(origins or ()), frozenset(projects or ()), frozenset(tokens or ()), approvals.newest(dates or ()))
+        for claim_id, strength, valid_from, recorded, sourced, files, origins, tokens, dates, projects in con.execute(CLAIMS).fetchall()
+    }
 
 
 class ProcessError(Exception):
@@ -58,13 +67,46 @@ def worksheet(index: Index, worksheets: Worksheets, change: str | None = None) -
     """A new worksheet for an unprocessed change, or for the oldest one; None when nothing is unprocessed."""
     with index.reading() as snapshot:
         sheet = build(snapshot, worksheets.new_id(), change)
+        indexed = snapshot.vectors
+    model = index.model()
+    if sheet is not None and sheet.group is None and model and indexed == model.name:
+        with contextlib.suppress(Unavailable, WorksheetError):
+            vectors = model.passages(passages(sheet.document))
+            with index.reading() as snapshot:
+                sheet = build(snapshot, sheet.id, sheet.change, vectors, model.cutoff(False)) or sheet
     if sheet is not None:
+        if sheet.group is not None and sheet.group.kind == "gather":
+            with index.reading() as snapshot:
+                sheet.document["apart"] = sorted(sorted(pair) for pair in defrag.past(index.space, defrag.earlier(snapshot.con)).apart)
         worksheets.add(sheet)
     return sheet
 
 
+def join_pages(space: Space, index: Index, worksheets: Worksheets, agent: str | None = None) -> int:
+    """Joins the pages that gathers put together, each subject in a change of its own, without a model. Returns how
+    many changes that processed."""
+    with index.reading() as snapshot:
+        rows = snapshot.con.execute("SELECT change, blob FROM raw_source WHERE channel = ? AND status = 'unprocessed'", [defrag.CHANNEL]).fetchall()
+        texts = space.repo.read_blobs([blob for _, blob in rows])
+    done = 0
+    for change, blob in rows:
+        group = close.read(texts[blob].decode("utf-8", "replace"))
+        if group is None or group.kind != "join":
+            continue
+        try:
+            sheet = worksheet(index, worksheets, change)
+            assert sheet is not None
+            submit(space, index, worksheets, sheet.id, None, agent)
+        except (ProcessError, WorksheetError, review.ReviewError) as error:
+            log.warning("process: change %s couldn't join its pages: %s", change, error)
+            continue
+        done += 1
+    return done
+
+
 def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str, submission: Any, agent: str | None = None) -> dict:
-    """Checks a submission and, if it passes, commits it; returns the problems or what was committed."""
+    """Checks a submission and, if it passes, commits it; returns the problems or what was committed. The answer for a
+    join is always the one knowr works out, without the claims that can't move."""
     sheet = worksheets.get(worksheet_id)
     if sheet is None or sheet.space != space.name:
         raise ProcessError(404, f"there's no worksheet {worksheet_id} in space {space.name}; ask for a new one")
@@ -74,10 +116,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             raise ProcessError(409, f"change {sheet.change} changed or closed since worksheet {sheet.id}; ask for a new worksheet")
         with index.reading() as snapshot:
             config = snapshot.config
-            claims = {
-                row[0]: ClaimInfo(row[1], row[2], local_time(row[3]).date().isoformat(), row[4], frozenset(row[5] or ()), frozenset(row[6] or ()), frozenset(row[7] or ()), approvals.newest(row[8] or ()))
-                for row in snapshot.con.execute(CLAIMS).fetchall()
-            }
+            claims = known(snapshot.con)
             taken = {row[0] for row in snapshot.con.execute("SELECT DISTINCT claim_id FROM fact_claim_version").fetchall()}
         tries = config["tell"]["max_submissions"]
         if sheet.submissions >= tries:
@@ -86,13 +125,16 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         base = Base.load(repo, sheet.base)
         extra = space.secret_rules
         scanner = secrets.scanner(space.cache, extra["rules"], extra["allow"])
-        submission = tidy(submission, base, sheet)
-        last = sheet.submissions >= tries
-        problems = validate(sheet, submission, base, config, scanner.scan)
+        ours, joins = sheet.group is not None, sheet.group is not None and sheet.group.kind == "join"
+        if joins:
+            submission = defrag.join_answer(sheet, base)
+        submission = defrag.tidy(submission, base, sheet) if ours else tidy(submission, base, sheet)
+        last = joins or sheet.submissions >= tries
+        problems = (defrag.check if ours else validate)(sheet, submission, base, config, scanner.scan)
         dropped: list[tuple[dict, list[Problem]]] = []
         cleared = 0
         if problems and last:
-            kept = keep_passing(sheet, submission, problems, base, config, scanner.scan)
+            kept = (defrag.keep_passing if ours else keep_passing)(sheet, submission, problems, base, config, scanner.scan)
             if kept is not None:
                 (submission, dropped, cleared), problems = kept, []
                 log.info(
@@ -105,6 +147,8 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         unused = missed(submission, sheet, [operation for operation, _ in dropped])
         if not last:
             problems += unused
+        if ours and not problems and sheet.submissions == 1 and not last:
+            problems = defrag.second_look(submission["operations"], base, sheet, config["defrag"]["page_size"])
         if problems:
             left = tries - sheet.submissions
             kinds = Counter(problem.kind for problem in problems)
@@ -119,29 +163,36 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
                 "tries_left": left,
                 "failed": dict(sheet.failed),
             }
+        if ours and sheet.group.kind == "organize":
+            submission = defrag.spread(submission, base, sheet, config["defrag"]["page_size"])
+        submission.setdefault("skipped", [])
         taken |= set(base.claims) | _claims_on_open_branches(repo, sheet.change)
         source_commit, refs, envelopes = _source_commit(repo, sheet, submission["skipped"])
-        ordered = sorted(refs.items(), key=lambda item: int(item[0][1:]))
-        origins = {ref: (envelope.get("origin") or {}).get("path") or path for (ref, (path, _)), envelope in zip(ordered, envelopes)}
-        senders = {ref: envelope.get("token") for (ref, _), envelope in zip(ordered, envelopes)}
-        dates = {ref: approvals.newest([(envelope.get("origin") or {}).get("modified_at") or envelope.get("received_at")]) for (ref, _), envelope in zip(ordered, envelopes)}
-        submission = {**submission, "operations": keep_sources(submission["operations"], sheet, base, repo)}
-        resolved = resolve.resolve(submission["operations"], base, claims, space.approvals, space.members, senders, origins, dates)
-        try:
-            applied = apply_operations(base, resolved.operations, refs, lambda: edits.new_claim_id(taken))
-        except OperationError:
-            log.warning("process: change %s: the settled operations didn't apply, so they're applied as the agent sent them", sheet.change)
+        origins = {ref: (envelope.get("origin") or {}).get("path") or refs[ref][0] for ref, envelope in envelopes.items()}
+        senders = {ref: envelope.get("token") for ref, envelope in envelopes.items()}
+        dates = {ref: approvals.newest([(envelope.get("origin") or {}).get("modified_at") or envelope.get("received_at")]) for ref, envelope in envelopes.items()}
+        if ours:
             resolved = resolve.Resolved(list(submission["operations"]))
-            applied = apply_operations(base, resolved.operations, refs, lambda: edits.new_claim_id(taken))
+            applied = Applied() if sheet.group.kind == "gather" else defrag.apply(base, resolved.operations)
+        else:
+            submission = {**submission, "operations": keep_sources(submission["operations"], sheet, base, repo)}
+            resolved = resolve.resolve(submission["operations"], base, claims, space.approvals, space.members, senders, origins, dates)
+            try:
+                applied = apply_operations(base, resolved.operations, refs, lambda: edits.new_claim_id(taken))
+            except OperationError:
+                log.warning("process: change %s: the settled operations didn't apply, so they're applied as the agent sent them", sheet.change)
+                resolved = resolve.Resolved(list(submission["operations"]))
+                applied = apply_operations(base, resolved.operations, refs, lambda: edits.new_claim_id(taken))
         submission = {**submission, "operations": resolved.operations}
-        own = {ref for ref, envelope in zip(sorted(refs, key=lambda ref: int(ref[1:])), envelopes) if approvals.own(space.approvals, envelope.get("origin"))}
+        own = {ref for ref, envelope in envelopes.items() if approvals.own(space.approvals, envelope.get("origin"))}
         decision = _decide(space.approvals, submission, applied, base, claims, envelopes, config, own)
         wait = approvals.waits(space.approvals)
-        extra = [("left_out", f"left out {_failed(len(dropped), 'operation')}")] if dropped else []
+        extra = [("left_out", f"left out {_failed(len(dropped), 'operation')}")] if dropped and not ours else []
+        extra += [("merge", reason) for reason in defrag.losses(submission["operations"], base)] if ours else []
         extra += [("left_out", f"cleared {_failed(cleared, 'skip note')}")] if cleared else []
-        extra += [("left_out", f"missed {_count(unused)}, neither cited nor skipped")] if unused else []
+        extra += [("left_out", f"missed {plural(len(unused), 'passage')}, neither cited nor skipped")] if unused else []
         extra += [("truncated", truncation(sheet.left_out))] if sheet.left_out else []
-        if any(envelope.get("channel") == "share" for envelope in envelopes):
+        if any(envelope.get("channel") == "share" for envelope in envelopes.values()):
             extra.append(("share", approvals.SHARE))
         if decision.apply and any(wait[kind] for kind, _ in extra):
             decision = Decision(False, tuple(reason for _, reason in extra))
@@ -150,7 +201,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         if resolved.notes:
             decision = Decision(decision.apply, (*resolved.notes, *decision.reasons))
         message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped, unused)
-        files = {path: text.encode("utf-8") for path, text in applied.texts.items()}
+        files: dict[str, bytes | None] = {path: text.encode("utf-8") for path, text in applied.texts.items()} | dict.fromkeys(applied.gone)
         when = datetime.now().astimezone().replace(microsecond=0).isoformat()
         commit = repo.make_commit(source_commit, files, message, when)
         repo.update_ref(changes.UNPROCESSED_PREFIX + sheet.change, commit, sheet.head)
@@ -168,8 +219,16 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             repo.purge(changes.UNPROCESSED_PREFIX + sheet.change)
             index.rebuild()
             log.info("process: purged the unredacted source of change %s from git and the index", sheet.change)
-        unprocessed = sum(1 for item in changes.open_changes(repo) if item.status == "unprocessed")
+        unprocessed = changes.unprocessed(repo)
     log.info("process: change %s %s by worksheet %s (%s)", sheet.change, status, sheet.id, _ops(submission["operations"]))
+    if ours and sheet.group.kind == "gather":
+        for operation in submission["operations"]:
+            if not operation["pages"]:
+                continue
+            title = "" if operation["page"] in base.texts else operation["title"]
+            group = close.Group("join", into=operation["page"], pages=tuple(operation["pages"]), title=title)
+            intake.tell(space, group.text(), channel=defrag.CHANNEL, client=f"knowr defrag {__version__}")
+        join_pages(space, index, worksheets, agent)
     return {
         "schema": "knowr.process/0",
         "status": status,
@@ -228,9 +287,9 @@ def _claims_on_open_branches(repo: Repo, skip: str) -> set[str]:
     return found
 
 
-def _source_commit(repo: Repo, sheet: Worksheet, skipped: list[dict]) -> tuple[str, dict[str, tuple[str, int]], list[dict]]:
+def _source_commit(repo: Repo, sheet: Worksheet, skipped: list[dict]) -> tuple[str, dict[str, tuple[str, int]], dict[str, dict]]:
     """The change's source commit on the worksheet's base, with secret lines redacted; returns it, the
-    worksheet refs mapped to the sources' paths (a redacted name can change), and the sources' envelopes."""
+    worksheet refs mapped to the sources' paths (a redacted name can change), and each ref's envelope."""
     head = sheet.head
     parent = repo.run("rev-parse", f"{head}^").strip()
     message, author_date, committer_date = repo.run("log", "-1", "--format=%B%x00%aI%x00%cI", head).rsplit("\0", 2)
@@ -253,7 +312,7 @@ def _source_commit(repo: Repo, sheet: Worksheet, skipped: list[dict]) -> tuple[s
             original = data[path]
             assert original is not None
             text = _redact(original.decode("utf-8"), numbers)
-            envelope = json.loads(data[envelope_path(path)] or b"{}")
+            envelope = json.loads(data[changes.envelope_path(path)] or b"{}")
             raw = text.encode("utf-8")
             checksum = hashlib.sha256(raw).hexdigest()
             envelope["redacted_from"] = envelope.get("redacted_from") or envelope["sha256"]
@@ -265,15 +324,15 @@ def _source_commit(repo: Repo, sheet: Worksheet, skipped: list[dict]) -> tuple[s
                 new_path = intake.source_path(text, checksum, received, None, PurePosixPath(path).suffix.lstrip("."), taken)
                 taken.add(new_path)
                 data[path] = None
-                data[envelope_path(path)] = None
+                data[changes.envelope_path(path)] = None
             data[new_path] = raw
-            data[envelope_path(new_path)] = (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()
+            data[changes.envelope_path(new_path)] = (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()
             refs[ref] = (new_path, count)
             log.info("process: redacted %d lines of a source in change %s", len(numbers), sheet.change)
-    envelopes = [
-        json.loads((data[envelope_path(refs[ref][0])] if ref not in sheet.referred else repo.show(sheet.base, envelope_path(refs[ref][0]))) or b"{}")
+    envelopes = {
+        ref: json.loads((data[changes.envelope_path(refs[ref][0])] if ref not in sheet.referred else repo.show(sheet.base, changes.envelope_path(refs[ref][0]))) or b"{}")
         for ref in sorted(refs, key=lambda ref: int(ref[1:]))
-    ]
+    }
     if parent == sheet.base and not lines:
         return head, refs, envelopes
     return repo.make_commit(sheet.base, data, message, author_date.strip(), committer_date.strip()), refs, envelopes
@@ -287,7 +346,7 @@ def _redact(text: str, numbers: set[int]) -> str:
     return "\n".join(parts)
 
 
-def _knowr_wrote(entry: Mapping, lint: bool) -> bool:
+def knowr_wrote(entry: Mapping, lint: bool) -> bool:
     """Whether a skip is of lines knowr wrote itself: a lint source's task, which reads as instructions to an agent."""
     return lint and entry["reason"] == "instruction"
 
@@ -298,19 +357,33 @@ def _decide(
     applied: Applied,
     base: Base,
     claims: dict[str, ClaimInfo],
-    envelopes: list[dict],
+    envelopes: dict[str, dict],
     config: dict,
     own: set[str],
 ) -> Decision:
     """The approval rules decision for a submission; own names the worksheet refs of sources that are the user's own files."""
-    kinds = {path: page_kind(path) for path in applied.texts}
-    trust = min((envelope.get("trust", "imported") for envelope in envelopes), key=lambda value: RANK.get(value, 0))
-    from_vacuum = any(envelope.get("channel") == "vacuum" for envelope in envelopes)
-    lint = {f"s{number}" for number, envelope in enumerate(envelopes, 1) if envelope.get("channel") == "lint"}
-    skipped = [{**entry, "own": entry["source"] in own} for entry in submission["skipped"] if not _knowr_wrote(entry, entry["source"] in lint)]
-    files = {f"s{number}": (envelope.get("origin") or {}).get("path") for number, envelope in enumerate(envelopes, 1)}
-    tools = {(envelope.get("origin") or {}).get("tool") for envelope in envelopes}
-    return approvals.decide(approvals_doc, submission["operations"], kinds, claims, trust, from_vacuum, config["tell"]["vacuum_action"], skipped, files, tools)
+    kinds = {path: page_kind(path) for path in (*applied.texts, *applied.gone)}
+    from_vacuum = any(envelope.get("channel") == "vacuum" for envelope in envelopes.values())
+    lint = {ref for ref, envelope in envelopes.items() if envelope.get("channel") == "lint"}
+    skipped = [{**entry, "own": entry["source"] in own} for entry in submission["skipped"] if not knowr_wrote(entry, entry["source"] in lint)]
+    files = {ref: (envelope.get("origin") or {}).get("path") for ref, envelope in envelopes.items()}
+    origins = [envelope.get("origin") for envelope in envelopes.values()]
+    moved = {claim_id for operation in submission["operations"] if operation["op"] in ("move_claims", "merge_claims") for claim_id in operation["claims"]}
+    origins += [{"tool": approvals.PROJECTS, "project": project} for claim_id in moved if claim_id in claims for project in claims[claim_id].projects]
+    sections = {part for path, text in applied.texts.items() for part in _section_kinds(base.pages.get(path), parse_page(text, path))}
+    return approvals.decide(approvals_doc, submission["operations"], kinds, claims, _trust(envelopes), from_vacuum, config["tell"]["vacuum_action"], skipped, files, origins, sections)
+
+
+def _trust(envelopes: dict[str, dict]) -> str:
+    """The least trust any of the sources has."""
+    return min((envelope.get("trust", "imported") for envelope in envelopes.values()), key=lambda value: RANK.get(value, 0), default="imported")
+
+
+def _section_kinds(before: Page | None, after: Page) -> set[tuple[str, str]]:
+    """A page's path with each other kind that sections with changed claims count as."""
+    old = {(claim.id, claim.section, claim.text) for claim in before.claims} if before else set()
+    new = {(claim.id, claim.section, claim.text) for claim in after.claims}
+    return {(after.path, claim_kind(after.kind, section)) for _, section, _ in old ^ new} - {(after.path, after.kind)}
 
 
 def _message(
@@ -318,7 +391,7 @@ def _message(
     submission: dict,
     applied: Applied,
     decision: Decision,
-    envelopes: list[dict],
+    envelopes: dict[str, dict],
     refs: dict[str, tuple[str, int]],
     agent: str | None,
     dropped: Sequence[tuple[dict, list[Problem]]] = (),
@@ -330,36 +403,36 @@ def _message(
     for operation in submission["operations"]:
         if operation["op"] == "flag_conflict":
             named = ", ".join(operation["claims"]) or "no existing claim"
-            body.append(f"Conflict with {named}: {_one_line(operation['note'])}")
+            body.append(f"Conflict with {named}: {one_line(operation['note'])}")
             if operation["text"]:
-                body.append(f"  Proposed: {_one_line(operation['text'])} ({_cite(operation['sources'], refs)})")
+                body.append(f"  Proposed: {one_line(operation['text'])} ({_cite(operation['sources'], refs)})")
+        if operation["op"] == "dispute_claims":
+            body.append(f"Conflict between {' and '.join(operation['claims'])}: {one_line(operation['note'])}")
     for entry in submission["skipped"]:
         path = refs[entry["source"]][0]
         where = path if entry["from"] is None else f"{path}#L{entry['from']}-{entry['to']}"
-        body.append(f"Skipped {where} as {entry['reason']}" + (f": {_one_line(entry['note'])}" if entry["note"] else ""))
+        body.append(f"Skipped {where} as {entry['reason']}" + (f": {one_line(entry['note'])}" if entry["note"] else ""))
     body += [_left_out(operation, problems, refs) for operation, problems in dropped]
     for problem in unused:
         ref, _, lines = problem.field.partition("#")
         body.append(f"Missed {refs[ref][0]}#{lines}: {problem.message}")
-    first = envelopes[0] if envelopes else {}
+    first = next(iter(envelopes.values()), {})
     channel = first.get("channel", "unknown") + (f" ({first['client']})" if first.get("client") else "")
-    trust = min((envelope.get("trust", "imported") for envelope in envelopes), key=lambda value: RANK.get(value, 0)) if envelopes else "imported"
-    own = [envelope for ref, envelope in zip(sorted(refs, key=lambda ref: int(ref[1:])), envelopes) if ref not in sheet.referred]
-    trailers = [f"Knowr-Source: sha256:{envelope['sha256']}" for envelope in own]
+    trailers = [f"Knowr-Source: sha256:{envelope['sha256']}" for ref, envelope in envelopes.items() if ref not in sheet.referred]
     trailers += [
         f"Knowr-Worksheet: {sheet.id}",
         f"Knowr-Base: {sheet.base}",
         f"Knowr-Channel: {channel}",
-        f"Knowr-Trust: {trust}",
+        f"Knowr-Trust: {_trust(envelopes)}",
     ]
     if agent:
-        trailers.append(f"Knowr-Agent: {_one_line(agent)}")
+        trailers.append(f"Knowr-Agent: {one_line(agent)}")
     trailers += [
-        f"Knowr-Instructions: {INSTRUCTIONS}",
+        f"Knowr-Instructions: {sheet.document['instructions']}",
         f"Knowr-Ops: {_ops(submission['operations'])}",
         f"Knowr-Approvals: {decision.trailer()}",
     ]
-    trailers += [f"Knowr-Remove: {claim_id}: {_one_line(reason)}" for claim_id, reason in applied.removed.items()]
+    trailers += [f"Knowr-Remove: {claim_id}: {one_line(reason)}" for claim_id, reason in applied.removed.items()]
     parts = [submission["summary"].strip()]
     if body:
         parts.append("\n".join(body))
@@ -377,7 +450,7 @@ def _left_out(operation: Any, problems: list[Problem], refs: dict[str, tuple[str
         return line + f": withheld, it touched a secret ({', '.join(dict.fromkeys(problem.field for problem in problems))})"
     fields = operation if isinstance(operation, dict) else {}
     if isinstance(fields.get("text"), str):
-        line += f": {_one_line(fields['text'])}"
+        line += f": {one_line(fields['text'])}"
     listed = fields.get("sources")
     sources = [
         source
@@ -386,157 +459,24 @@ def _left_out(operation: Any, problems: list[Problem], refs: dict[str, tuple[str
     ]
     if sources:
         line += f" ({_cite(sources, refs)})"
-    return line + "\n  " + "\n  ".join(f"{problem.field}: {_one_line(problem.message)}" for problem in problems)
+    return line + "\n  " + "\n  ".join(f"{problem.field}: {one_line(problem.message)}" for problem in problems)
 
 
 def truncation(count: int) -> str:
     """The reason recorded when the worksheet's budget left out claims tied to its sources."""
-    return f"{TRUNCATED}{count} claim{'' if count == 1 else 's'} tied to its sources"
+    return f"{TRUNCATED}{plural(count, 'claim')} tied to its sources"
 
 
 def _failed(count: int, thing: str) -> str:
     return f"1 {thing} that failed its checks" if count == 1 else f"{count} {thing}s that failed their checks"
 
 
-def _count(unused: Sequence[Problem]) -> str:
-    """How many places in the sources the submission missed."""
-    return "1 passage" if len(unused) == 1 else f"{len(unused)} passages"
-
-
 def _ops(operations: list[dict]) -> str:
-    counts: dict[str, int] = {}
-    for operation in operations:
-        counts[operation["op"]] = counts.get(operation["op"], 0) + 1
-    return ", ".join(f"{op}={count}" for op, count in counts.items()) or "none"
+    return ", ".join(f"{op}={count}" for op, count in Counter(operation["op"] for operation in operations).items()) or "none"
 
 
 def _cite(sources: list[dict], refs: dict[str, tuple[str, int]]) -> str:
     return ", ".join(f"{refs[source['source']][0]}#L{source['from']}-{source['to']}" for source in sources)
 
 
-def _one_line(text: str) -> str:
-    return " ".join(text.split())
-
-
-def problems_text(problems: list[Problem]) -> str:
-    return "\n".join(f"operation {p.index}, {p.field}: {p.message}" if p.index is not None else f"{p.field}: {p.message}" for p in problems)
-
-
-CARRIED = (
-    ("replaces ", "stronger_claim"),
-    ("removes ", "removal"),
-    (approvals.LATE, "late_fact"),
-    (approvals.SHARE, "share"),
-)
-LEFT_OUT = ("left out ", "cleared ", "missed ")
 TRUNCATED = "the worksheet's budget left out "
-
-
-def recheck(space: Space, dry_run: bool = False) -> list[dict]:
-    """Decides each waiting change again under the space's approval rules and config as they are now, from what its page
-    commit records: the operations' names, the lines skipped, the pages it changes and their kinds, and the
-    reasons that depended on claims as they stood. One that now passes applies; one still waiting gets its new
-    reasons. With dry_run, nothing changes."""
-    repo = space.repo
-    results = []
-    with repo.write_lock():
-        for item in review.summary(repo):
-            if item["status"] != "waiting":
-                continue
-            shown = review.detail(repo, item["change"])
-            decision = _redecide(space.approvals, space.config, shown)
-            result = {"change": item["change"], "summary": shown["summary"], "was": item["approvals"], "now": decision.trailer(), "status": "waiting"}
-            if decision.apply:
-                result["status"] = "applied"
-            if dry_run or decision.trailer() == item["approvals"]:
-                result["changed"] = decision.trailer() != item["approvals"]
-                results.append(result)
-                continue
-            head = _restamp(repo, item["change"], shown["head"], decision)
-            if decision.apply:
-                try:
-                    review.apply(space, item["change"], head, AUTO_DECISION)
-                except review.ReviewError as error:
-                    failed = Decision(False, (f"applying it automatically failed: {error.message}",))
-                    _restamp(repo, item["change"], head, failed)
-                    result.update(status="waiting", now=failed.trailer())
-            result["changed"] = True
-            log.info("recheck: change %s %s (was %s)", item["change"], result["now"], item["approvals"])
-            results.append(result)
-    return results
-
-
-def held(space: Space, item: Mapping) -> bool:
-    """Whether a waiting change, as review.summary lists it, waits for a person however long that is."""
-    return approvals.held(space.approvals, item["approvals"].partition("(")[2].split("; "))
-
-
-def expire(space: Space, now: datetime | None = None) -> list[dict]:
-    """Applies each waiting change that has waited longer than apply_after, whatever it waited for, with its reasons kept as
-    notes, but one that waits for a person however long that is. One whose apply failed, or fails now, goes back to be
-    processed again."""
-    setting = space.approvals.get("apply_after", "1d")
-    wait = approvals.wait_seconds(setting)
-    now = now or datetime.now().astimezone()
-    repo = space.repo
-    results = []
-    with repo.write_lock():
-        for item in review.summary(repo):
-            if item["status"] != "waiting" or held(space, item) or (now - datetime.fromisoformat(item["updated"])).total_seconds() < wait:
-                continue
-            shown = review.detail(repo, item["change"])
-            result = {"change": item["change"], "summary": shown["summary"], "was": item["approvals"]}
-            if not any(reason.startswith("applying it automatically failed") for reason in shown["reasons"]):
-                decision = Decision(True, (f"waited past apply_after ({setting})", *shown["reasons"]))
-                head = _restamp(repo, item["change"], shown["head"], decision)
-                try:
-                    review.apply(space, item["change"], head, AUTO_DECISION)
-                    results.append({**result, "status": "applied", "now": decision.trailer()})
-                    log.info("expire: change %s applied after waiting past apply_after (was %s)", item["change"], item["approvals"])
-                    continue
-                except review.ReviewError:
-                    shown = review.detail(repo, item["change"])
-            processed = review._page_commit(repo, shown["head"])
-            if processed is not None:
-                repo.update_ref(changes.UNPROCESSED_PREFIX + item["change"], repo.run("rev-parse", f"{processed}^").strip(), shown["head"])
-            results.append({**result, "status": "unprocessed", "now": "unprocessed (waited past apply_after and couldn't apply, so it's processed again)"})
-            log.info("expire: change %s waited past apply_after and couldn't apply; it's unprocessed again", item["change"])
-    return results
-
-
-def _redecide(approvals_doc: Mapping, config: Mapping, shown: dict) -> Decision:
-    """The decision for a processed change under the given approval rules and config, from what its page commit records."""
-    stored = shown["message"] or ""
-    counts = next((line.removeprefix("Knowr-Ops: ") for line in stored.splitlines() if line.startswith("Knowr-Ops: ")), "")
-    operations = [part.partition("=")[0] for part in counts.split(", ") if "=" in part]
-    left = [("left_out", reason) for reason in shown["reasons"] if reason.startswith(LEFT_OUT)]
-    left += [("truncated", reason) for reason in shown["reasons"] if reason.startswith(TRUNCATED)]
-    conflict = approvals.CONFLICT if approvals.waits(approvals_doc)["conflict"] else approvals.CONFLICT_NOTE
-    found = left + ([("conflict", conflict)] if "flag_conflict" in operations else [])
-    found += [(kind, reason) for reason in shown["reasons"] for prefix, kind in CARRIED if reason.startswith(prefix)]
-    origins = {entry["path"]: entry["origin"] for entry in shown["sources"]}
-    lint = {entry["path"] for entry in shown["sources"] if entry["channel"] == "lint"}
-    skipped = []
-    for note in shown["notes"]:
-        if note.startswith("Skipped ") and " as " in note:
-            where, _, rest = note.removeprefix("Skipped ").partition(" as ")
-            path = where.split("#", 1)[0]
-            entry = {"reason": rest.split(":", 1)[0], "own": approvals.own(approvals_doc, origins.get(path))}
-            if not _knowr_wrote(entry, path in lint):
-                skipped.append(entry)
-    found += approvals.skips(skipped)
-    pages = {change["page"]: change["kind"] for change in shown["pages"] if change["kind"]}
-    found += approvals.project_rules({(entry["origin"] or {}).get("tool") for entry in shown["sources"]}, pages)
-    from_vacuum = any(entry["channel"] == "vacuum" for entry in shown["sources"])
-    return approvals.conclude(approvals_doc, found, operations, pages, from_vacuum, config["tell"]["vacuum_action"])
-
-
-def _restamp(repo: Repo, change_id: str, head: str, decision: Decision) -> str:
-    """Replaces the page commit's Knowr-Approvals trailer with the decision, keeping its tree, parent, and date."""
-    message, date = repo.run("log", "-1", "--format=%B%x00%aI", head).rsplit("\0", 1)
-    lines = [f"Knowr-Approvals: {decision.trailer()}" if line.startswith("Knowr-Approvals: ") else line for line in message.rstrip("\n").splitlines()]
-    tree = repo.run("rev-parse", f"{head}^{{tree}}").strip()
-    parent = repo.run("rev-parse", f"{head}^").strip()
-    commit = repo.run("commit-tree", tree, "-p", parent, input="\n".join(lines) + "\n", env={"GIT_AUTHOR_DATE": date.strip()}).strip()
-    repo.update_ref(changes.UNPROCESSED_PREFIX + change_id, commit, head)
-    return commit

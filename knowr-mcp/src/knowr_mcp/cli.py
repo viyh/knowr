@@ -49,5 +49,6 @@ def main(argv: list[str] | None = None) -> int:
         listener.bind(args.http)
     finally:
         os.umask(old)
+    listener.listen()
     uvicorn.run(app, fd=listener.fileno(), log_level="warning", access_log=False, proxy_headers=False, server_header=False, ws="none")
     return 0

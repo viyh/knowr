@@ -4,31 +4,16 @@ past apply_after apply. A person can settle a dispute sooner."""
 import logging
 from datetime import datetime
 
-from knowr import process, edits, approvals, changes, review
+from knowr import approvals, changes, edits, process, review, waiting
 from knowr.edits import EditError
 from knowr.index import Index, local_time
 from knowr.instance import Space
-from knowr.approvals import ClaimInfo
 from knowr.pages import parse_page
 from knowr.resolve import side_of, weigh
 from knowr.review import ReviewError
+from knowr.words import one_line
 
 log = logging.getLogger("knowr.settle")
-
-# Each current claim, with the members' tokens ('' for none), the places its sources came from, and when each was last
-# modified, or else received, leaving out sources of what a claim keeps from the one it replaced.
-DISPUTED = """
-SELECT v.claim_id, v.page, v.disputes, v.recorded_from,
-    list(DISTINCT coalesce(r.token, '')) FILTER (WHERE s.raw_path IS NOT NULL),
-    list(DISTINCT coalesce(r.origin_path, s.raw_path)) FILTER (WHERE s.raw_path IS NOT NULL),
-    list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE s.raw_path IS NOT NULL)
-FROM fact_claim_version v
-LEFT JOIN claim_source s ON s.claim_id = v.claim_id AND NOT s.kept
-LEFT JOIN raw_source r ON r.path = s.raw_path
-WHERE v.status = 'current' AND v.recorded_to IS NULL
-GROUP BY ALL
-"""
-
 
 def settle_disputes(space: Space, index: Index, now: datetime | None = None) -> list[dict]:
     """Settles each dispute that has lasted longer than disputes.settle_after: the side with more support wins, or on
@@ -38,12 +23,12 @@ def settle_disputes(space: Space, index: Index, now: datetime | None = None) -> 
     wait = approvals.wait_seconds(setting)
     now = now or datetime.now().astimezone()
     with index.reading() as snapshot:
-        rows = snapshot.con.execute(DISPUTED).fetchall()
+        rows = snapshot.con.execute("SELECT claim_id, page, disputes, recorded_from FROM current_claim").fetchall()
+        facts = process.known(snapshot.con)
     current = {row[0]: (row[1], local_time(row[3])) for row in rows}
     pages = {row[0]: row[1] for row in rows}
-    sides = {row[0]: side_of(ClaimInfo("", None, "", tokens=frozenset(row[4] or ()), origins=frozenset(row[5] or ()))) for row in rows}
+    sides = {claim_id: side_of(info) for claim_id, info in facts.items()}
     table = space.members
-    dated = {row[0]: approvals.newest(row[6] or ()) for row in rows}
     late = {row[0] for row in rows if (now - local_time(row[3])).total_seconds() >= wait}
     due = [(row[0], list(row[2])) for row in rows if row[2] and (row[0] in late or any(other not in current for other in row[2]))]
     settled: list[dict] = []
@@ -59,7 +44,7 @@ def settle_disputes(space: Space, index: Index, now: datetime | None = None) -> 
             removes: dict[str, str] = {}
             for other in rivals:
                 mine, theirs = weigh([sides[claim_id], sides[other]], table)
-                ours, others = dated[claim_id], dated[other]
+                ours, others = facts[claim_id].dated, facts[other].dated
                 by_source = ours is not None and others is not None and ours != others
                 newer = ours > others if by_source else current[claim_id][1] >= current[other][1]  # type: ignore[operator]
                 winner, loser = (claim_id, other) if mine > theirs or (mine == theirs and newer) else (other, claim_id)
@@ -104,7 +89,7 @@ def _settle(space: Space, pages: dict[str, str], claim_id: str, rivals: list[str
     trailers += [f"Knowr-Remove: {loser}: {reason}" for loser, reason in removes.items()]
     files = {page: text.encode("utf-8") for page, text in texts.items() if text != before[page]}
     commit = repo.make_commit(main, files, summary + "\n\n" + "\n".join([*trailers, decision]) + "\n", now.replace(microsecond=0).isoformat())
-    review._fast_forward(space, commit)
+    review.fast_forward(space, commit)
     return {"change": change, "kept": kept, "removed": list(removes), "commit": commit}
 
 
@@ -130,7 +115,7 @@ def _end_disputes(space: Space, pages: dict[str, str], disputes: dict[str, list[
     if lines:
         message = "knowr: end disputes\n\n" + "\n".join(lines) + f"\n\n{process.AUTO_DECISION}\n"
         commit = repo.make_commit(main, {page: text.encode("utf-8") for page, text in texts.items()}, message, now.replace(microsecond=0).isoformat())
-        review._fast_forward(space, commit)
+        review.fast_forward(space, commit)
 
 
 def decide(space: Space, index: Index, claim_id: str, keep: list[str], remove: list[str], name: str, reason: str = "") -> dict:
@@ -138,11 +123,11 @@ def decide(space: Space, index: Index, claim_id: str, keep: list[str], remove: l
     those in remove go. Together they name every claim in the dispute, so one that changed since it was shown is refused."""
     if both := set(keep) & set(remove):
         raise ReviewError(400, f"{', '.join(sorted(both))} can't be both kept and removed")
-    reason = review._one_line(reason)
+    reason = one_line(reason)
     if len(reason) > review.REASON_LIMIT:
         raise ReviewError(400, f"the reason is {len(reason)} characters; the most is {review.REASON_LIMIT}")
     with index.reading() as snapshot:
-        pages = {row[0]: row[1] for row in snapshot.con.execute(DISPUTED).fetchall()}
+        pages = dict(snapshot.con.execute("SELECT claim_id, page FROM current_claim").fetchall())
     repo = space.repo
     with repo.write_lock():
         main = repo.resolve(changes.MAIN)
@@ -156,7 +141,7 @@ def decide(space: Space, index: Index, claim_id: str, keep: list[str], remove: l
         if {*keep, *remove} != set(sides):
             raise ReviewError(409, f"the dispute is between {', '.join(sides)} now, so keep and remove must name each of them")
         stay = ", ".join(side for side in sides if side in keep)
-        why = f"settled by {review._one_line(name)}" + (f": {reason}" if reason else "")
+        why = f"settled by {one_line(name)}" + (f": {reason}" if reason else "")
         removes = {side: f"lost a dispute with {stay}, {why}" if stay else f"removed with every claim in its dispute, {why}" for side in sides if side in remove}
         try:
             return _settle(space, pages, claim_id, rivals, removes, f"Knowr-Decision: {why}", datetime.now().astimezone())
@@ -167,5 +152,5 @@ def decide(space: Space, index: Index, claim_id: str, keep: list[str], remove: l
 def upkeep(space: Space, index: Index, now: datetime | None = None) -> dict:
     """One round of upkeep for a space: disputes settled by time, then waiting changes past apply_after."""
     settled = settle_disputes(space, index, now)
-    expired = process.expire(space, now)
+    expired = waiting.expire(space, now)
     return {"settled": settled, "expired": expired}

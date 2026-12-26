@@ -54,9 +54,6 @@ class Client:
     def post(self, *parts: str, body: dict | None = None) -> Any:
         return self.request("POST", parts, body or {})
 
-    def delete(self, *parts: str) -> Any:
-        return self.request("DELETE", parts)
-
     def request(
         self, method: str, parts: tuple[str, ...], body: dict | None = None, headers: dict[str, str] | None = None, query: str = ""
     ) -> Any:
@@ -72,10 +69,10 @@ class Client:
             connection.request(method, url, body=payload, headers=headers)
             response = connection.getresponse()
             data = response.read()
-        except (FileNotFoundError, ConnectionRefusedError):
-            raise Unreachable(f"can't reach the knowr service at {where}; is it running?") from None
         except PermissionError:
             raise Unreachable(f"no permission to use {self.path}; run as the knowr user") from None
+        except (OSError, http.client.HTTPException):
+            raise Unreachable(f"can't reach the knowr service at {where}; is it running?") from None
         finally:
             connection.close()
         try:

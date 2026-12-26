@@ -6,19 +6,18 @@ import { link, refresh, state, toast } from "./app.js";
 import { copyable, guide } from "./connect.js";
 import { box, count, fill, h, icon, script } from "./dom.js";
 import { chooser, follow, GUIDES, processingStatus, read, searchChooser, searchProblem, searchStatus, since } from "./health.js";
-import { info } from "./help.js";
+import { info, KINDS } from "./help.js";
 import { heading } from "./views.js";
 
-const TABS = { general: "General", processing: "Processing", search: "Search", approvals: "Approvals", privacy: "Privacy", models: "Models", vacuum: "Vacuum" };
+const TABS = { general: "General", vacuum: "Vacuum", processing: "Processing", defrag: "Defrag", search: "Search", approvals: "Approvals", privacy: "Privacy", models: "Models" };
 
 const TRUST = { imported: "Imported (least)", agent: "Agent", owner: "Owner (most)" };
 const MODES = { allow: "Keep it", approve: "Ask the sender first", redact: "Remove it" };
 const RULE_ACTIONS = { "": "As set above", auto: "Apply", "auto-if-additive": "Apply if it only adds", review: "Wait for me" };
-const PAGE_KINDS = { policy: "Policy", procedure: "Procedure", status: "Status", reference: "Reference" };
 const WAIT_UNITS = { m: "minutes", h: "hours", d: "days" };
 const LONG_UNITS = { d: "days", w: "weeks", y: "years" };
 const TIME_UNITS = { s: "seconds", m: "minutes", h: "hours" };
-const SIGN_IN_UNITS = { h: "hours", d: "days", w: "weeks" };
+const RUN_UNITS = { h: "hours", d: "days", w: "weeks" };
 
 /** What a search model does, which one is chosen, and where to change it. */
 function searchModel({ search }) {
@@ -38,7 +37,7 @@ const SETTINGS = {
     ]],
     ["knowr", [
       ["instance.timezone", "Time zone", "For the dates and times knowr records and shows. It changes when knowr restarts. If the container sets TZ, that's used instead.", { zones: true }],
-      ["instance.web_ui.sign_in_lasts", "Stay signed in for", "How long a browser stays signed in to this web UI. A change applies from its next sign-in.", { units: SIGN_IN_UNITS }],
+      ["instance.web_ui.sign_in_lasts", "Stay signed in for", "How long a browser stays signed in to this web UI. A change applies from its next sign-in.", { units: RUN_UNITS }],
     ]],
   ],
   search: [
@@ -64,6 +63,17 @@ const SETTINGS = {
       ["config.tell.max_claim_length", "Longest claim", "A claim over this is sent back to be shortened, which takes one of its tries.", { unit: "characters" }],
     ]],
   ],
+  defrag: [
+    ["When it runs", [
+      ["config.defrag.enabled", "Run on its own", "Gathers what's about one subject, merges claims that say the same, and organizes big pages, when nothing else waits to be processed. The model that processes does it, within its daily limit. You can also start it on the Health page."],
+      ["config.defrag.every", "Run every", "The least time between two runs.", { units: RUN_UNITS }],
+    ]],
+    ["What it looks at", [
+      ["config.defrag.limit", "Most changes", "The most changes each stage of a run can start. The rest are left for the next run.", { unit: "changes" }],
+      ["config.defrag.similar", "How similar", "How close in meaning two claims must be for the model to compare them, up to 1. Lower finds more, and takes longer.", { step: 0.01 }],
+      ["config.defrag.page_size", "Big page", "A page with more claims than this is organized into a main page and subpages. Policy pages stay whole.", { unit: "claims" }],
+    ]],
+  ],
   approvals: [
     ["What applies on its own", [
       ["approvals.defaults.action", "Changes to pages", "What happens to a change when no rule below says otherwise.", { choices: { auto: "Apply", "auto-if-additive": "Apply if it only adds", review: "Wait for me" } }],
@@ -75,12 +85,13 @@ const SETTINGS = {
       ["approvals.wait.conflict", "Claims that contradict another", "Otherwise the two become a dispute."],
       ["approvals.wait.stronger_claim", "Replacing a claim from a stronger source", "Reviewed is strongest, then Agent, then Imported."],
       ["approvals.wait.removal", "Removing a claim", "Unless it comes from you."],
+      ["approvals.wait.merge", "Merging claims when words are lost", "Names, numbers, dates, and sources are kept either way."],
       ["approvals.wait.late_fact", "Facts older than the claim they replace", "Otherwise they're kept as an earlier version."],
       ["approvals.wait.instruction", "Lines skipped as instructions", "Text that tells an agent what to do, which isn't a fact."],
       ["approvals.wait.secret", "Lines skipped as secrets", "The secret itself never reaches a page either way."],
       ["approvals.wait.left_out", "Operations left out, or lines missed, after the last try", "Parts of an answer that never passed their checks, and lines it neither used nor skipped."],
       ["approvals.wait.truncated", "Worksheets that were too long", "When some related claims didn't fit, so the model didn't see them."],
-      ["approvals.wait.project_rules", "Rules from a project's own files", "Policy pages are rules for every agent in every project. These wait until you decide, however long that is."],
+      ["approvals.wait.project_rules", "Rules from a project's own files", "Ones that would reach other projects, on a Policy page or another project's page. These wait until you decide, however long that is."],
       ["approvals.wait.share", "Sources shared from another space", "Text sent here with knowr share."],
     ]],
     ["Rules", [
@@ -153,7 +164,7 @@ const RULES = {
       const one = (value) => (Array.isArray(value) && value.length === 1 ? value[0] : value);
       const kinds = [rule.kind ?? []].flat();
       return [
-        h("div", { class: "cell" }, h("span", null, "Pages for"), h("div", { class: "filter-chips" }, Object.entries(PAGE_KINDS).map(([kind, name]) =>
+        h("div", { class: "cell" }, h("span", null, "Pages for"), h("div", { class: "filter-chips" }, Object.entries(KINDS).map(([kind, name]) =>
           h("button", { type: "button", class: "filter-chip", "aria-pressed": String(kinds.includes(kind)), onclick: () => set("kind", one(kinds.includes(kind) ? kinds.filter((item) => item !== kind) : [...kinds, kind])) }, name)))),
         h("label", { class: "cell" }, h("span", null, "Paths"), h("input", { value: [rule.path ?? []].flat().join(", "), placeholder: "Any, or pages/status/**", onchange: (event) => set("path", one(event.target.value.split(",").map((item) => item.trim()).filter(Boolean))) })),
         h("label", { class: "cell" }, h("span", null, "Changes"), h("select", { onchange: (event) => set("action", event.target.value) }, options(RULE_ACTIONS, rule.action ?? ""))),
@@ -215,8 +226,8 @@ function field(key, label, setting, extra, value, change) {
       extra.unset && h("option", { value: "", selected: value === null }, extra.unset),
       setting.choices.map((choice) => h("option", { value: choice, selected: choice === value }, extra.choices[choice])));
   }
-  if (setting.type === "integer") {
-    return h("div", { class: "quantity" }, h("input", { ...named, type: "number", min: setting.minimum, max: setting.maximum, value, oninput: (event) => change(event.target.value === "" ? null : Number(event.target.value)) }), h("span", null, extra.unit));
+  if (setting.type === "integer" || setting.type === "number") {
+    return h("div", { class: "quantity" }, h("input", { ...named, type: "number", min: setting.minimum, max: setting.maximum, step: extra.step, value, oninput: (event) => change(event.target.value === "" ? null : Number(event.target.value)) }), extra.unit && h("span", null, extra.unit));
   }
   return h("input", { ...named, value: value ?? "", list: extra.zones ? "zones" : null, placeholder: extra.zones ? "UTC" : null, spellcheck: "false", oninput: (event) => change(event.target.value.trim() || null) });
 }
@@ -462,7 +473,13 @@ async function modelsTab() {
       searchProblem(health.search));
   };
   const update = async () => {
+    const used = ({ processing, search }) => [processing.model, search.model].join();
+    const before = used(health);
     health = await read();
+    if (used(health) !== before) {
+      found = await api.models();
+      if (editing === null) draw();
+    }
     drawChoice();
     drawFinder();
   };
@@ -632,12 +649,12 @@ export async function configurationView(tab = "general") {
     api.settings(state.space), tab === "general" || tab === "search" ? read() : null, tab === "models" ? modelsTab() : tab === "vacuum" ? vacuumTab() : [[], null],
   ]);
   const [bar, changed] = saving(found, reload);
-  const guides = { processing: GUIDES.processing, search: GUIDES.searching };
+  const guides = { processing: GUIDES.processing, defrag: GUIDES.defrag, search: GUIDES.searching };
   const page = h("div", { class: "column wide configuration" },
     heading("Configuration", state.spaces.length > 1 ? `Settings for the ${state.space} space, and for knowr itself.` : null),
     h("nav", { class: "tabs", "aria-label": "Settings" }, Object.entries(TABS).map(([name, title]) => h("a", { href: link("configuration", name), class: name === tab ? "here" : null, "aria-current": name === tab ? "page" : null }, title))),
     own && SETTINGS[tab].map(([title, list], index) => box(title, { beside: index === 0 && guides[tab] && guide(...guides[tab]) }, list.map((item) => row(found, typeof item[2] === "function" ? item.with(2, item[2](health)) : item, changed)))),
     tab === "general" && [server(health), zones()], content, bar);
-  if (update) follow(page, update);
+  follow(page, update ?? (() => {}));
   return page;
 }

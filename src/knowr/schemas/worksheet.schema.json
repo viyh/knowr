@@ -5,7 +5,7 @@
   "description": "What process hands an agent: the sources to interpret and the context to interpret them against.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "worksheet", "space", "instructions", "today", "sources", "pages", "claims", "truncated"],
+  "required": ["schema", "worksheet", "space", "instructions", "today", "sources", "pages", "other_pages", "claims", "truncated"],
   "properties": {
     "schema": {"const": "knowr.worksheet/0"},
     "worksheet": {"type": "string", "pattern": "^w[0-9a-hjkmnp-tv-z]{8}$"},
@@ -48,6 +48,11 @@
           "sections": {"type": "array", "items": {"type": "string"}}
         }
       }
+    },
+    "other_pages": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "The space's other pages, each as its path and title."
     },
     "claims": {
       "type": "array",

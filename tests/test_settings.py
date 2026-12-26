@@ -57,7 +57,7 @@ def test_every_setting_shows_its_value_default_and_what_it_takes(instance):
     assert found["config.ask.default_budget"] == {"value": 2000, "default": 2000, "type": "integer", "minimum": 100, "maximum": 100000}
     assert found["approvals.defaults.action"]["choices"] == ["auto", "auto-if-additive", "review"]
     assert found["approvals.personal_data.kinds.email"]["value"] is None and found["instance.timezone"]["value"] is None
-    assert all(item["type"] in ("choice", "integer", "boolean", "string", "array") for item in found.values())
+    assert all(item["type"] in ("choice", "integer", "number", "boolean", "string", "array") for item in found.values())
 
 
 def test_every_setting_in_the_schemas_is_on_the_page_or_kept_off_it():
@@ -133,6 +133,8 @@ def test_a_wrong_value_changes_nothing(instance, values, message):
     ({"config.tell.vacuum_action": "review"}, {"config.tell.vacuum_action": "rules"}, "vacuum collects no longer"),
     ({"config.channels.mcp": "imported"}, {"config.channels.mcp": "agent"}, "Sources from mcp are trusted more"),
     ({"approvals.rules": [{"kind": "policy", "action": "review"}]}, {"approvals.rules": []}, "changed or gone"),
+    ({"approvals.rules": [{"kind": "policy", "action": "review"}]}, {"approvals.rules": [{"kind": "policy", "action": "review"}, {"kind": "policy", "action": "auto"}]}, "let through changes"),
+    ({"approvals.rules": [{"kind": "policy", "action": "auto"}, {"kind": "policy", "action": "review"}]}, {"approvals.rules": [{"kind": "policy", "action": "review"}, {"kind": "policy", "action": "auto"}]}, "let through changes"),
     ({"instance.web_ui.sign_in_lasts": "12h"}, {"instance.web_ui.sign_in_lasts": "1d"}, "signed in longer"),
     ({"config.map.keywords": 3}, {"secrets.allow": ["x+"]}, "no longer kept out as a secret"),
     ({"config.map.keywords": 3}, {"approvals.own_instructions": ["user-instructions", "user-rules", "auto-memory", "team"]}, "team are treated as your own"),

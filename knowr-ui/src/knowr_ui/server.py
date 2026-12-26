@@ -48,11 +48,11 @@ ROUTES = [
     ("GET", re.compile(rf"{SPACE}/settings")),
     ("POST", re.compile(rf"{SPACE}/settings")),
     ("GET", re.compile(rf"{SPACE}/browse(/(page|source|search|disputes)|/claims/[^/]+)?")),
-    ("GET", re.compile(rf"{SPACE}/recent")),
+    ("GET", re.compile(rf"{SPACE}/(recent|defrag)")),
     ("GET", re.compile(rf"{SPACE}/changes(/[^/]+)?")),
     ("POST", re.compile(rf"{SPACE}/changes/[^/]+/(approve|reject|redo|undo)")),
     ("POST", re.compile(rf"{SPACE}/disputes/[^/]+")),
-    ("POST", re.compile(rf"{SPACE}/(tell|keywords)")),
+    ("POST", re.compile(rf"{SPACE}/(tell|keywords|defrag)")),
 ]
 """The administration requests a signed-in browser can make, by method and path under /v0/admin."""
 

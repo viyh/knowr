@@ -43,11 +43,13 @@ def rewrite(text: str, changes: Sequence[tuple[Path_, Any]], comments: Mapping[s
 
 
 def write(path: Path, text: str, mode: int = 0o644) -> None:
-    """Replaces a file in one step."""
+    """Replaces a file in one step, once the new text is on disk."""
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=path.suffix)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.chmod(temporary, mode)
         os.replace(temporary, path)
     except BaseException:

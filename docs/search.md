@@ -31,7 +31,7 @@ models:
 
 Then choose it under Search, on the Models tab or the Health page, or with `docker exec knowr knowr model use --search multilingual`. knowr tries it first, and doesn't switch if it can't answer.
 
-- **What it's sent:** every claim, with its page's title and headings, and everything that's searched for, including the prompts that [hooks](hooks.md) search with. With a hosted model, all of that leaves your computer, and knowr asks before you add one.
+- **What it's sent:** every claim, with its page's title and headings, and everything that's searched for, including the prompts that [hooks](connecting-agents.md#hooks) search with. With a hosted model, all of that leaves your computer, and knowr asks before you add one.
 - **Text before each search and claim:** some models expect it, and find less without it. The model's page says so.
 - **Switching** has the new model read every claim. Until it's done, searches match words, and the claims it has read.
 - **If the server doesn't answer,** searches match words only, the Health page says so, and knowr tries again with the next search, and every few minutes.

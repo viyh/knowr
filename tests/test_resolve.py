@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from knowr import browse, process, intake, members, review, settle
+from knowr import browse, intake, members, process, review, settle, waiting
 from knowr.index import Index
 from knowr.instance import Space
 from knowr.pages import parse_page
@@ -90,6 +90,14 @@ def test_a_lower_priority_change_follows_the_setting(space, setting, outcome):
         assert result["added"] == [] and "kp2r8tc" in now
     else:
         assert result["replaced"] == {"kp2r8tc": result["added"][0]} and "kp2r8tc" not in now
+
+
+def test_a_disputing_claim_keeps_the_day_it_ends(space):
+    older = {"op": "replace_claim", "claim": "kp2r8tc", "text": CLAIM, "sources": LINE, "reason": "Older setup.", "valid_from": "2025-06-01", "valid_until": "2025-09-01"}
+    (space.root / ".knowr" / "approvals.yaml").write_text("version: 0\ndefaults:\n  action: auto\nlate_facts: dispute\n")
+    space.repo.run("commit", "--quiet", "-am", "dispute late facts")
+    [added] = processed(space, KEX, older)["added"]
+    assert claims(space)[added].footnote.valid_until == "2025-09-01"
 
 
 def test_a_third_source_settles_a_dispute(space):
@@ -210,8 +218,8 @@ def test_a_waiting_change_applies_once_it_is_past_apply_after(space):
     space.repo.run("commit", "--quiet", "-am", "hold conflicts")
     held = processed(space, KEX, conflict())
     assert held["status"] == "waiting"
-    assert process.expire(space, datetime.now().astimezone() + timedelta(hours=1)) == []
-    [expired] = process.expire(space, datetime.now().astimezone() + timedelta(hours=7))
+    assert waiting.expire(space, datetime.now().astimezone() + timedelta(hours=1)) == []
+    [expired] = waiting.expire(space, datetime.now().astimezone() + timedelta(hours=7))
     assert (expired["change"], expired["status"]) == (held["change"], "applied")
     assert expired["now"] == "applied (waited past apply_after (6h); flags a conflict for a person to decide)"
     assert space.repo.resolve(f"refs/heads/knowr/c/{held['change']}") is None

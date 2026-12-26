@@ -5,9 +5,10 @@ import time
 
 import pytest
 
-from knowr import meaning
+from knowr import intake, meaning, process
 from knowr.ask import Item, _merged, answer, ask
 from knowr.index import Index
+from knowr.worksheets import Worksheets
 from tests.test_index import commit, page
 
 REWORDED = "what keeps data safe if my notebook gets stolen"
@@ -71,11 +72,11 @@ def test_a_minimum_of_words_needs_close_meaning_instead(notes):
 def test_only_new_and_changed_claims_are_read_again(notes, monkeypatch):
     space, index = notes
     before = vectors(index)
-    assert set(before) == {f"Office > Disks: {DISK}", f"Office > Food: {LUNCH}"}
+    assert set(before) == {f"Office > Disks: {DISK}", f"Office > Food: {LUNCH}", DISK, LUNCH}
     read = watch(monkeypatch)
     commit(space, {"pages/reference/more.md": page(("Desks", "k333333", "Desks are booked by the day.", None), title="Rooms")})
     after = vectors(index)
-    assert read == ["Rooms > Desks: Desks are booked by the day."]
+    assert read == ["Desks are booked by the day.", "Rooms > Desks: Desks are booked by the day."]
     assert {passage: after[passage] for passage in before} == before
 
 
@@ -84,7 +85,7 @@ def test_removed_claims_lose_their_vectors_and_a_new_title_is_read_again(notes, 
     vectors(index)
     read = watch(monkeypatch)
     commit(space, {"pages/reference/notes.md": page(("Disks", "k111111", DISK, None), title="Workplace")})
-    assert set(vectors(index)) == {f"Workplace > Disks: {DISK}"} and read == [f"Workplace > Disks: {DISK}"]
+    assert set(vectors(index)) == {f"Workplace > Disks: {DISK}", DISK} and read == [f"Workplace > Disks: {DISK}"]
 
 
 def test_a_rebuild_gives_the_same_vectors(notes):
@@ -99,7 +100,7 @@ def test_an_index_built_without_the_model_gets_vectors_once_it_has_one(notes, se
     monkeypatch.delenv("KNOWR_SEARCH_MODEL")
     assert vectors(index) == {}
     monkeypatch.setenv("KNOWR_SEARCH_MODEL", search_model)
-    assert len(vectors(index)) == 2
+    assert len(vectors(index)) == 4
 
 
 def test_a_model_that_cant_load_leaves_word_search(notes, tmp_path, monkeypatch, caplog):
@@ -155,3 +156,10 @@ def test_words_nothing_mentions_are_named(notes):
     assert "Not mentioned" not in answer(index, "BitLocker laptops zeppelin", min_terms=2).text
     many = ask(index, "BitLocker " + " ".join(f"zq{number}x" for number in range(12)))
     assert many.endswith("zq9x, and 2 more")
+
+
+def test_a_worksheet_shows_claims_that_say_it_in_other_words(notes):
+    space, index = notes
+    intake.tell(space, REWORDED + "\n", channel="mcp")
+    [claim] = [claim for claim in process.worksheet(index, Worksheets()).document["claims"] if claim["id"] == "k111111"]
+    assert claim["text"] == DISK

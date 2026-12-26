@@ -4,12 +4,14 @@ import * as api from "./api.js";
 import { draw, go, link, refresh, state, titleOf, toast } from "./app.js";
 import { count, date, day, difference, fill, full, h, icon, inline, marked, near, prose, short, time } from "./dom.js";
 import { arrival, openClaim, origin, quote, strength } from "./drawer.js";
-import { info, KINDS } from "./help.js";
+import { info, KINDS, mainPage } from "./help.js";
 
 const CHANGES = {
   added: ["+", "Added"],
   replaced: ["~", "Replaced"],
   edited: ["~", "Reworded"],
+  merged: ["&", "Merged"],
+  moved: [">", "Moved"],
   sourced: ["+", "New source"],
   removed: ["-", "Removed"],
   kept: ["=", "Kept"],
@@ -20,6 +22,10 @@ const COUNTS = {
   replace_claim: ["change", "replaced"],
   flag_conflict: ["dispute", "disputed"],
   remove_claim: ["remove", "removed"],
+  merge_claims: ["change", "merge", "merges"],
+  move_claims: ["plain", "move", "moves"],
+  join_pages: ["plain", "subject", "subjects"],
+  dispute_claims: ["dispute", "disputed"],
   add_source: ["plain", "source added", "sources added"],
 };
 const PAGE_TAGS = { new: "New page", removed: "Page removed" };
@@ -32,6 +38,7 @@ const kind = (name) => h("span", { class: `kind ${name}` }, KINDS[name] ?? name)
 // Review
 
 export async function reviewView(chosen) {
+  const { keys } = state;
   const waiting = state.open.filter((item) => item.status === "waiting");
   if (!waiting.length) {
     return h("div", { class: "column" }, heading("Review"), empty("You're all caught up", "Nothing is waiting for you. Changes that need your decision show up here.", h("a", { class: "button", href: link("recent") }, "See recent changes")));
@@ -41,7 +48,7 @@ export async function reviewView(chosen) {
     const next = waiting[waiting.indexOf(current) + by];
     if (next) go("review", next.change);
   };
-  state.keys = { j: () => step(1), k: () => step(-1) };
+  Object.assign(keys, { j: () => step(1), k: () => step(-1) });
   const row = (item) => h("a", { href: link("review", item.change), class: item === current ? "row here" : "row", "aria-current": item === current ? "true" : null },
     h("strong", null, title(item)),
     h("span", { class: "faint" }, applies(item)));
@@ -113,6 +120,7 @@ function troubles({ operations, skipped, other }) {
 
 /** One change: why it waits or how it applied, what it changes with the evidence for each change, and what can be done. */
 async function change(id, after) {
+  const { keys } = state;
   const shown = await api.change(state.space, id);
   const sources = new Map(shown.sources.map((entry) => [entry.path, entry]));
   const listed = state.open.find((item) => item.change === id);
@@ -126,11 +134,11 @@ async function change(id, after) {
       h("h1", null, shown.summary ?? (listed ? title(listed) : "Not processed yet"))),
     shown.status === "waiting" && shown.reasons.length > 0 && h("div", { class: "callout" }, h("strong", null, "Why it's waiting"), h("ul", null, shown.reasons.map((reason) => h("li", null, plain(reason))))),
     models && unfinished(models),
-    shown.status === "undone" && h("div", { class: "callout" }, h("strong", null, `Undone ${day(shown.undone.when).toLowerCase()}`)),
+    shown.status === "undone" && h("div", { class: "callout" }, h("strong", null, `Undone ${day(shown.undone.when).replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase())}`)),
     shown.pages.length > 0 && h("section", null, shown.pages.map((page) => changed(page, sources))),
     shown.notes.length > 0 && h("section", null, h("h2", null, "Left out ", info("skipped")), h("ul", { class: "notes" }, shown.notes.map((note) => h("li", null, skipped(note, sources))))),
     shown.sources.length > 0 && h("section", null, h("h2", null, shown.sources.length === 1 ? "Source " : "Sources ", info("source")), shown.sources.map((entry) => source(entry, !shown.pages.length && shown.sources.length === 1))),
-    actions(shown, done, after, models));
+    actions(shown, done, after, models, keys));
   return body;
 }
 
@@ -170,7 +178,9 @@ function changed(page, sources) {
         h("span", { class: "sign", title: name, "aria-label": name }, sign),
         h("div", null,
           claim.section && h("p", { class: "faint" }, claim.section),
+          claim.from && h("p", { class: "faint" }, "Moved from ", claim.from.endsWith(".md") ? titleOf(claim.from) : claim.from),
           h("p", { class: "words" }, claim.was.length === 1 ? difference(was, claim.text) : inline(claim.text)),
+          claim.change === "merged" && h("p", { class: "faint" }, "Merged from"),
           claim.was.length > 1 && claim.was.map((text) => h("p", { class: "words" }, h("del", null, text))),
           claim.valid_from && h("p", { class: "faint" }, `True from ${date(claim.valid_from)}`, claim.valid_until && ` until ${date(claim.valid_until)}`),
           claim.reason && h("p", { class: "faint" }, plain(claim.reason)),
@@ -203,7 +213,7 @@ function numbered(text, from = 0, to = from, claims = []) {
   }));
 }
 
-function actions(shown, done, after, models) {
+function actions(shown, done, after, models, keys) {
   const bar = h("footer", { class: "actions" });
   const note = h("p", { class: "problem", hidden: true, role: "alert" });
   const run = (action, body, message, options) => act(() => api.decide(state.space, shown.change, action, body), message, options, action === "reject");
@@ -246,7 +256,7 @@ function actions(shown, done, after, models) {
   const choices = () => h("div", { class: "choices" },
     models.failed.some((item) => !item.again) && choice(button("Try again", "redo", again, "primary"), "Has the model start over on these sources."),
     choice(button("Keep without claims", "check", approve, "tinted"), "Files the sources as finished. You can search them, but no page changes."),
-    choice(button("Reject", "close", reject, "danger", "r"), `Drops the sources from knowr. ${shown.sources.some((entry) => entry.channel === "vacuum") ? "Your own files aren't touched, and the vacuum can send them again." : "Nothing else changes."}`));
+    choice(button("Reject", "close", reject, "danger", "r"), `The sources won't reach a page or a search, but git history keeps them. ${shown.sources.some((entry) => entry.channel === "vacuum") ? "Your own files aren't touched, and the vacuum can send them again." : "Nothing else changes."}`));
   const plainBar = () => {
     const buttons = shown.status === "waiting"
       ? [button("Approve", "check", approve, "primary", "a"), button("Reject", "close", reject, "danger", "r"), button("Process again", "redo", redo, "again")]
@@ -257,7 +267,7 @@ function actions(shown, done, after, models) {
     bar.hidden = buttons.length === 0;
   };
   plainBar();
-  if (!done) state.keys = { ...state.keys, r: reject, ...(shown.status === "waiting" ? { a: approve } : {}) };
+  if (!done) Object.assign(keys, { r: reject, ...(shown.status === "waiting" ? { a: approve } : {}) });
   return bar;
 }
 
@@ -276,15 +286,18 @@ export async function recentView(since = "7d") {
 }
 
 /** A change that applied, with what it changed. */
-export function event(item, dated = false) {
+/** An applied change: a defrag's by what it looked at, any other by its summary. how says how processing it went. */
+export function event(item, dated = false, how = "") {
+  const idle = Boolean(item.name) && Object.keys(item.counts).length === 0;
   return h("a", { class: item.undone ? "event undone" : "event", href: link("change", item.change) },
     moment(item.when, dated),
     h("div", null,
-      h("strong", null, item.summary ?? "Kept a source without changing any page"),
-      item.sources.length > 0 && h("p", { class: "faint" }, origins(item.sources)),
+      h("strong", null, item.name ?? item.summary ?? "Kept a source without changing any page"),
+      item.name && item.summary && !/^no changes\.?$/i.test(item.summary) && h("p", null, item.summary),
+      (item.sources.length > 0 || how) && h("p", { class: "faint" }, [item.sources.length > 0 && origins(item.sources), how].filter(Boolean).join(", ")),
       item.kept.map((text) => h("p", { class: "faint kept" }, "Kept: ", inline(text))),
       item.notes.map((note) => h("p", { class: "faint" }, plain(note)))),
-    h("div", { class: "chips" }, item.undone && h("span", { class: "chip remove" }, "undone"), !item.undone && item.decision !== "auto" && h("span", { class: "chip plain" }, item.decision.match(/^settled (by [^:]+)/)?.[1] ?? "approved"), Object.entries(item.counts).filter(([op]) => op !== "settle_dispute").map(([op, number]) => {
+    h("div", { class: "chips" }, idle && h("span", { class: "chip plain" }, "no changes"), item.undone && h("span", { class: "chip remove" }, "undone"), !item.undone && item.decision !== "auto" && h("span", { class: "chip plain" }, item.decision.match(/^settled (by [^:]+)/)?.[1] ?? "approved"), Object.entries(item.counts).filter(([op]) => op !== "settle_dispute").map(([op, number]) => {
       const [look, one, many] = COUNTS[op] ?? ["plain", op];
       return h("span", { class: `chip ${look}` }, `${number} ${number === 1 ? one : (many ?? one)}`);
     })));
@@ -372,12 +385,21 @@ function conflict(item, items) {
 
 // Pages
 
+/** Links to the rest of a page's subject: its subpages, or for a subpage, its main page. */
+function around(path) {
+  const { pages } = state.overview;
+  const main = mainPage(path, pages);
+  const beside = main ? [main] : pages.filter((page) => mainPage(page.path, pages)?.path === path);
+  return beside.length > 0 && h("p", { class: "facts" }, main ? "Part of" : "Subpages", beside.map((page) => h("a", { href: link("page", page.path) }, page.title)));
+}
+
 export async function pageView(path) {
   const page = await api.page(state.space, path);
   return h("div", { class: "column" },
     h("header", { class: "heading page" }, h("div", null,
       h("p", { class: "path" }, page.path), h("h1", null, page.title),
       h("p", { class: "facts" }, h("span", { class: "with-info" }, kind(page.kind), info(page.kind)), page.changed && h("span", { title: full(page.changed) }, `Changed ${date(page.changed)}`)),
+      around(page.path),
       page.kind === "policy" && h("p", { class: "faint" }, "Agents get these rules at the start of every session."),
       keywordRow(page))),
     page.sections.map((section) => h("section", { class: "part" },

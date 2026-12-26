@@ -1,5 +1,6 @@
 """Model backends: knowr process --model against a fake OpenAI-compatible server and a fake command."""
 
+import http.client
 import io
 import json
 import signal
@@ -14,11 +15,12 @@ from pathlib import Path
 
 import pytest
 
-from knowr import choice
+from knowr import answers, choice, watcher
 from knowr import models as backends
-from knowr.client import Client
+from knowr.client import Client, ServiceError
 from knowr.files import FileError
-from knowr.models import Reply, _parse, prompt
+from knowr.answers import _parse, prompt
+from knowr.models import Reply
 
 KNOWR = str(Path(sys.executable).with_name("knowr"))
 pytestmark = pytest.mark.usefixtures("reviewing")
@@ -147,7 +149,7 @@ def test_the_watcher_says_why_tries_failed(served, fake, models, monkeypatch):
     fake.answers += [ops("pages/reference/model-35.md", time="03:00"), json.dumps({"fixes": [{"index": 1, "operation": good}]})]
     entry = backends.load(served.root / "data")["fake"]
     out, state = io.StringIO(), {}
-    assert backends.watch(Client(str(served.socket)), "me", "fake", entry, out, sleep=lambda seconds: None, cycles=1, report=lambda **values: state.update(values)) == 0
+    assert watcher.watch(Client(str(served.socket)), "me", "fake", entry, out, sleep=lambda seconds: None, cycles=1, report=lambda **values: state.update(values)) == 0
     assert f"{change}: waiting by fake in 2 tries (1 not in the cited lines), 2 operations, " in out.getvalue()
     assert state["totals"]["failed"] == {"ungrounded": 1} == state["runs"][0]["failed"]
 
@@ -219,7 +221,7 @@ def test_an_answer_cut_off_at_the_limit_has_its_lines_split_in_two(served, fake,
 
 def test_a_single_line_cut_off_at_the_limit_is_asked_for_again_more_tersely(monkeypatch):
     sheet = {
-        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.10", "today": "2026-12-14",
+        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.11", "today": "2026-12-14",
         "sources": [{"ref": "s1", "raw": "raw/x.md", "origin": "tell via cli", "note": None, "text": "1: The pool is tank.\n"}],
         "pages": [], "claims": [], "truncated": False,
     }  # fmt: skip
@@ -235,8 +237,8 @@ def test_a_single_line_cut_off_at_the_limit_is_asked_for_again_more_tersely(monk
         def post(self, *path, body):
             return sheet if "change" in body else {"status": "waiting", "approvals": "waiting (review)"}
 
-    monkeypatch.setattr(backends, "backend", lambda name, entry: complete)
-    outcome = backends.process(Service(), "me", "fake", {"adapter": "command", "max_tokens": 16384}, "p1", "Guide.", {"type": "object"})
+    monkeypatch.setattr(answers, "backend", lambda name, entry: complete)
+    outcome = answers.process(Service(), "me", "fake", {"adapter": "command", "max_tokens": 16384}, "p1", "Guide.", {"type": "object"})
     assert (outcome.status, outcome.tries) == ("waiting", 1)
     assert [len(messages) for messages in sent] == [2, 4] and sent[1][3]["content"].startswith("That answer stopped at the output limit")
 
@@ -277,7 +279,7 @@ def test_retries_ask_for_only_the_fixes(served, fake, models):
     assert result.stdout.startswith(f"{change}: waiting by fake in 2 tries, 2 operations, ")
     sent = [request["body"]["messages"] for request in fake.requests]
     assert [len(messages) for messages in sent] == [2, 4, 6]
-    assert sent[1][3]["content"].endswith(backends.FIXES)
+    assert sent[1][3]["content"].endswith(answers.FIXES)
     assert sent[2][:4] == sent[1] and sent[2][4]["content"] == unusable
     assert sent[2][5]["content"] == "fixes[0] needs the index of an operation in the last answer, 0 to 1. Answer again with only the JSON object."
     shown = served.local("GET", f"/v0/admin/s/me/changes/{change}").body
@@ -300,7 +302,7 @@ def test_a_retry_asks_for_missed_lines_and_adds_what_comes_back(served, fake, mo
     assert result.stdout.startswith(f"{change}: waiting by fake in 2 tries, 3 operations, ")
     assert "failed" not in fake.requests[1]["body"]["messages"][3]["content"]
     feedback = fake.requests[1]["body"]["messages"][3]["content"]
-    assert '"s1#L3-4"' in feedback and feedback.endswith(backends.ADDITIONS)
+    assert '"s1#L3-4"' in feedback and feedback.endswith(answers.ADDITIONS)
     message = served.local("GET", f"/v0/admin/s/me/changes/{change}").body["message"]
     assert "Knowr-Ops: create_page=1, add_claim=2" in message and "#L4-4 as not_durable" in message and "Missed" not in message
 
@@ -309,16 +311,16 @@ def test_additions_go_after_the_last_answers_own():
     first, second = {"op": "add_claim", "text": "One."}, {"op": "add_claim", "text": "Two."}
     old, new = {"source": "s1", "from": 9, "to": 9, "note": "Old."}, {"source": "s1", "from": 4, "to": 4}
     current = {"summary": "Old", "operations": [first], "skipped": [old]}
-    assert backends._combine(current, {"add": [second], "skip": [new]}) == ({"summary": "Old", "operations": [first, second], "skipped": [old, {**new, "note": None}]}, "")
-    assert backends._combine(current, {"fixes": [{"index": 0, "operation": None}], "add": [second]})[0]["operations"] == [second]
-    assert backends._combine(current, {"add": second}) == (None, '"add" needs a list of operations.')
-    assert backends._combine(current, {"fixes": [], "skip": ["s1"]}) == (None, '"skip" needs a list of lines to skip.')
+    assert answers._combine(current, {"add": [second], "skip": [new]}) == ({"summary": "Old", "operations": [first, second], "skipped": [old, {**new, "note": None}]}, "")
+    assert answers._combine(current, {"fixes": [{"index": 0, "operation": None}], "add": [second]})[0]["operations"] == [second]
+    assert answers._combine(current, {"add": second}) == (None, '"add" needs a list of operations.')
+    assert answers._combine(current, {"fixes": [], "skip": ["s1"]}) == (None, '"skip" needs a list of lines to skip.')
 
 
 def test_missed_lines_go_to_the_parts_theyre_in():
     parts = [[{"source": "s1", "from": 1, "to": 10}], [{"source": "s1", "from": 11, "to": 20}, {"source": "s2", "from": 1, "to": 5}]]
     problems = [{"index": None, "field": "s1#L9-12", "message": "m"}, {"index": None, "field": "s2#L2-2", "message": "m"}]
-    grouped = backends._by_part(problems, [{"operations": []}, {"operations": []}], parts)
+    grouped = answers._by_part(problems, [{"operations": []}, {"operations": []}], parts)
     assert {number: [problem["field"] for problem in found] for number, found in grouped.items()} == {0: ["s1#L9-10"], 1: ["s1#L11-12", "s2#L2-2"]}
 
 
@@ -327,11 +329,11 @@ def test_a_skipped_list_or_summary_inside_fixes_counts_as_beside_them():
     current = {"summary": "Old", "operations": [first, second], "skipped": [{"source": "s1", "from": 9, "to": 9}]}
     better = {**second, "text": "Two, corrected."}
     for entry in ({"skipped": []}, {"index": None, "skipped": []}, {"index": None, "operation": None, "skipped": []}):
-        assert backends._combine(current, {"fixes": [{"index": 1, "operation": better}, entry]}) == ({"summary": "Old", "operations": [first, better], "skipped": []}, "")
+        assert answers._combine(current, {"fixes": [{"index": 1, "operation": better}, entry]}) == ({"summary": "Old", "operations": [first, better], "skipped": []}, "")
     both = {"fixes": [{"summary": "Inside", "skipped": []}], "summary": "Beside"}
-    assert backends._combine(current, both) == ({"summary": "Beside", "operations": [first, second], "skipped": []}, "")
+    assert answers._combine(current, both) == ({"summary": "Beside", "operations": [first, second], "skipped": []}, "")
     for entry in ({"index": None, "operation": better}, {"index": None, "operation": better, "skipped": []}, {"index": None}):
-        assert backends._combine(current, {"fixes": [entry]})[0] is None
+        assert answers._combine(current, {"fixes": [entry]})[0] is None
 
 
 def three_ops(page):
@@ -409,6 +411,15 @@ def keyed(served, fake, **fields):
     path.write_text(path.read_text() + f"  keyed:\n    adapter: openai\n    url: {fake.url}\n    model: fake-1\n    max_tokens: 1000\n{lines}")
 
 
+def test_an_answer_that_stops_in_the_middle_is_a_problem_to_report(monkeypatch):
+    def cut_off(*_, **__):
+        raise http.client.IncompleteRead(b"{")
+
+    monkeypatch.setattr("urllib.request.urlopen", cut_off)
+    with pytest.raises(backends.ModelError, match="stopped in the middle of its answer"):
+        backends.post("m", {"url": "http://127.0.0.1:1/v1", "api_key_env": None, "api_key_file": None}, "/chat", {}, 1)
+
+
 def test_a_key_file_is_read_for_each_request(served, fake, models):
     keyed(served, fake, api_key_file="keys/fake.key")
     key = served.root / "data" / "keys" / "fake.key"
@@ -476,7 +487,7 @@ def test_the_watcher_processes_with_a_backend_and_logs_no_content(served, fake, 
     fake.answers.append(ops("pages/reference/model-twelve.md"))
     entry = backends.load(served.root / "data")["fake"]
     out = io.StringIO()
-    assert backends.watch(Client(str(served.socket)), "me", "fake", entry, out, sleep=lambda seconds: None, cycles=2) == 0
+    assert watcher.watch(Client(str(served.socket)), "me", "fake", entry, out, sleep=lambda seconds: None, cycles=2) == 0
     lines = out.getvalue().splitlines()
     assert len(fake.requests) == 1 and len(lines) == 2
     assert lines[1].split(" ", 1)[1].startswith(f"{change}: waiting by fake in 1 try, 2 operations, ")
@@ -562,7 +573,7 @@ def test_the_watcher_switches_models(served, models, unchosen):
     try:
         assert "with script every 1s" in process.stdout.readline()
         assert served.cli("model", "use", "failing").returncode == 0
-        assert process.wait(timeout=20) == backends.STALE_EXIT
+        assert process.wait(timeout=20) == watcher.STALE_EXIT
         process.stdout.close()
         process = subprocess.Popen(command, env=served.env, stdout=subprocess.PIPE, text=True)
         assert "with failing every 1s" in process.stdout.readline()
@@ -658,14 +669,14 @@ def test_work_lines_are_a_parts_lines_or_each_sources_changed_lines():
     text = "1: # Storage\n2: The pool is tank.\n3: \n4: It scrubs on Sundays.\n"
     sheet = {"sources": [{"ref": "s1", "text": text}, {"ref": "s2", "text": "1: Old.\n2: New: yes.\n", "changed": [[2, 2]]}]}
     whole = [("s1", 1, "# Storage"), ("s1", 2, "The pool is tank."), ("s1", 3, ""), ("s1", 4, "It scrubs on Sundays."), ("s2", 2, "New: yes.")]
-    assert backends.work_lines(sheet, None) == whole
-    assert backends.work_lines(sheet, [{"source": "s1", "from": 3, "to": 4}]) == [("s1", 3, ""), ("s1", 4, "It scrubs on Sundays.")]
+    assert answers.work_lines(sheet, None) == whole
+    assert answers.work_lines(sheet, [{"source": "s1", "from": 3, "to": 4}]) == [("s1", 3, ""), ("s1", 4, "It scrubs on Sundays.")]
 
 
 def test_a_split_worksheet_is_asked_for_a_part_at_a_time(monkeypatch):
     text = "1: # Storage\n2: The pool is tank.\n3: ## Scrubs\n4: It scrubs on Sundays.\n"
     sheet = {
-        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.10", "today": "2026-12-14",
+        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.11", "today": "2026-12-14",
         "sources": [{"ref": "s1", "raw": "raw/x.md", "origin": "tell via cli", "note": None, "text": text}],
         "pages": [], "claims": [], "truncated": False,
         "parts": [[{"source": "s1", "from": 1, "to": 2}], [{"source": "s1", "from": 3, "to": 4}]],
@@ -701,9 +712,9 @@ def test_a_split_worksheet_is_asked_for_a_part_at_a_time(monkeypatch):
                 return {"status": "invalid", "problems": problems, "tries_left": 2}
             return {"status": "waiting", "approvals": "waiting (review)"}
 
-    monkeypatch.setattr(backends, "backend", lambda name, entry: complete)
+    monkeypatch.setattr(answers, "backend", lambda name, entry: complete)
     service = Service()
-    outcome = backends.process(service, "me", "fake", {"adapter": "command"}, "p1", "Guide.", {"type": "object"})
+    outcome = answers.process(service, "me", "fake", {"adapter": "command"}, "p1", "Guide.", {"type": "object"})
     assert (outcome.status, outcome.tries, outcome.operations) == ("waiting", 2, 3)
     assert [len(messages) for messages in sent] == [2, 4, 2, 4]
     assert sent[1][3]["content"] == 'That answer had no "operations" list. Answer again with only the JSON object.'
@@ -794,3 +805,19 @@ def test_a_server_that_isnt_ollama_is_told_apart_from_one_that_doesnt_answer(mon
     for error in (urllib.error.URLError("refused"), TimeoutError(), urllib.error.HTTPError("http://localhost:9/api/ps", 503, "Busy", None, None)):
         monkeypatch.setattr(urllib.request, "urlopen", fail(error))
         assert backends.memory(entry) is None
+
+
+def test_the_watcher_defrags_after_everything_else(monkeypatch):
+    class Listing:
+        def get(self, *path, **options):
+            return {"text": "", "changes": [{"change": change, "head": "h", "status": "unprocessed", "origins": [origin]} for change, origin in (("c1", "told via defrag"), ("c2", "told via mcp"))]}
+
+    seen = []
+
+    def record(client, space, name, entry, change, *rest, **options):
+        seen.append(change)
+        raise ServiceError(500, "not now")
+
+    monkeypatch.setattr(watcher, "process", record)
+    watcher.watch(Listing(), "me", "script", {"adapter": "command", "command": ["true"]}, io.StringIO(), sleep=lambda seconds: None, cycles=1)
+    assert seen == ["c2", "c1"]

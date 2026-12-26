@@ -5,7 +5,7 @@ import { link, refresh, state } from "./app.js";
 import { connecting, copyable, docs } from "./connect.js";
 import { box, count, fill, h, icon, script } from "./dom.js";
 import { openAdd } from "./drawer.js";
-import { follow, read, since, statuses, tiles, troubles } from "./health.js";
+import { follow, read, since, statuses, tiles, troubles, went } from "./health.js";
 import { info } from "./help.js";
 import { applies, arrived, event, heading, title } from "./views.js";
 
@@ -96,15 +96,16 @@ const welcome = (health, agents) => h("ol", { class: "steps" },
 
 const isNew = () => state.overview.pages.length === 0 && state.open.length === 0;
 
-export async function homeView() {
-  let [health, changes, agents] = await Promise.all([read(), api.recent(state.space, "7d"), api.setups()]);
+/** Home, or with `queue`, Home at what isn't processed yet. */
+export async function homeView(at) {
+  let [health, changes, agents] = await Promise.all([read(), api.recent(state.space, "7d", FEW), api.setups()]);
   all = false;
   const parts = [
     [h("div"), needs, () => [waiting(), failed(health), state.overview.disputes, health.problems, troubles(health), Math.floor(Date.now() / 60000)]],
-    [h("div"), () => [processing(health), vacuum(health)], () => [state.open, health.processing.model, health.parts.filter((part) => part.part !== "mcp").map(({ id, status, paused, restarting, again, state: { working, folders, problem } }) => [id, status, paused, restarting, again, working, problem, folders?.map((folder) => [folder.files, folder.last_sent])])]],
-    [h("div"), () => (changes.length ? changes.slice(0, FEW).map((item) => event(item, true)) : h("p", { class: "none" }, "No changes in the last week.")), () => changes.slice(0, FEW)],
+    [h("div"), () => [vacuum(health), processing(health)], () => [state.open, health.processing.model, health.parts.filter((part) => part.part !== "mcp").map(({ id, status, paused, restarting, again, state: { working, folders, problem } }) => [id, status, paused, restarting, again, working, problem, folders?.map((folder) => [folder.files, folder.last_sent])])]],
+    [h("div"), () => (changes.length ? changes.map((item) => event(item, true, went(health, item.change))) : h("p", { class: "none" }, "No changes in the last week.")), () => changes.map((item) => [item, went(health, item.change)])],
     [h("div"), (now) => welcome(now, agents), () => health.parts.map((part) => [part.part, part.status])],
-    [h("div"), () => queued(health, () => draw(true)), () => [queue(health), all, running(health, "process").length]],
+    [h("div", at === "queue" ? { "data-reveal": "start" } : null), () => queued(health, () => draw(true)), () => [queue(health), all, running(health, "process").length]],
     [h("div", { class: "tiles", role: "group", "aria-label": "Status" }), tiles, () => statuses(health)],
   ];
   const drawn = [];
@@ -127,9 +128,9 @@ export async function homeView() {
     health = await read();
     if (health.events[0]?.when !== latest) {
       latest = health.events[0]?.when;
-      [, changes] = await Promise.all([refresh(), api.recent(state.space, "7d")]);
+      [, changes] = await Promise.all([refresh(), api.recent(state.space, "7d", FEW)]);
     }
-    if (fresh !== isNew()) return dispatchEvent(new HashChangeEvent("hashchange"));
+    if (fresh !== isNew() && !document.querySelector("textarea")) return dispatchEvent(new HashChangeEvent("hashchange"));
     draw();
   });
   return page;

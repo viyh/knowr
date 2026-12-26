@@ -5,22 +5,33 @@
 - **Nothing to lock down after install.** There's no default password, no anonymous network access, and no setting that turns authentication off.
 - **knowr refuses secrets it recognizes.** It checks everything you send before storing it. If it finds a password, key, or token, it stores nothing and tells you which line to fix, without repeating the secret. The model also looks for secrets when it processes your notes, and knowr redacts the lines it finds. Neither catches everything, so don't put secrets in your notes.
 - **Non-destructive.** Sources are mounted read-only and copied in, and knowr writes only to its own data folder.
-- **The web UI is only on this computer.** Its port isn't reachable until you publish it, and the commands here publish it on `127.0.0.1` only. There's no password: a sign-in link comes from `docker exec`, works once, and expires in 10 minutes, and a browser then stays signed in for 30 days, or as long as you set, unless you sign out there or everywhere. It answers only on local host names, refuses requests from other sites, and can't create or list tokens or manage members or spaces. [Commands and settings](commands.md#web-ui) shows how to change its port or turn it off.
+- **The web UI is only on this computer.** Its port isn't reachable until you publish it, and the commands here publish it on `127.0.0.1` only. There's no password: a sign-in link comes from `docker exec`, works once, and expires in 10 minutes, and a browser then stays signed in for 30 days, or as long as you set, unless you sign out there or everywhere. It answers only on local host names, refuses requests from other sites, and can't create or list tokens or manage members or spaces. [Maintaining knowr](maintaining.md#change-a-port-or-another-option) shows how to change its port or turn it off.
 - **A signed-in browser manages knowr.** It can change settings, models, and the vacuum's folders, revoke a token, disconnect a local session, and restart knowr. It asks first when a change loosens a check or sends text or a key to another address. It can't show a key, add a model that runs a program, or give the vacuum a folder: that takes running `knowr-vacuum` on your computer.
 - **Quiet logs.** Logs record token names, request types, and decisions, never token values or source text.
 - **Encryption at rest** is the storage layer's job: FileVault, LUKS, or an encrypted volume.
 
 Details are in [spec/03-security.md](../spec/03-security.md).
 
+## What stays in git
+
+Each space is a git repo, so what was in it can still be read there:
+
+- **Undone and replaced claims** stay in the history of the space's `main` branch.
+- **Rejected changes** keep their sources on branches named `knowr/rejected/...`. Pushing only `main` to a remote leaves those out.
+
+If a password or key gets in anyway, change it wherever it's used. Rejecting or undoing the change isn't enough.
+
 ## Network access and tokens
 
 Local clients need no secrets. For anything that can't run `docker exec`, publish the port on loopback and give each client its own token:
 
 ```bash
-mkdir -p ~/knowr
-docker run -d --name knowr --user "$(id -u):$(id -g)" -p 127.0.0.1:8765:8765 -v ~/knowr:/data viyh/knowr
-docker exec -it knowr knowr token create claude-desktop --space me --scope write
+docker rm -f -v knowr
+docker run -d --name knowr --restart unless-stopped -v ~/knowr:/data -p 127.0.0.1:8767:8767 -p 127.0.0.1:8765:8765 viyh/knowr
+docker exec -it knowr knowr token create my-script --space me --scope write
 ```
+
+The first line removes the running container, so its options can change. Your data stays in `~/knowr`, unless you started knowr without `-v ~/knowr:/data`; then [copy it out](maintaining.md#move-your-data-to-a-folder) first. On Linux, add the `--user` option from [Getting started](getting-started.md#1-start-knowr).
 
 ```mermaid
 ---
@@ -63,4 +74,4 @@ flowchart LR
 
 ## Teams
 
-The same image runs under Docker Compose or Kubernetes: `/data` on a persistent volume, the port behind your TLS ingress, and `knowr` commands through `kubectl exec`. A first token can come from a mounted secret, so no one has to exec in. Team spaces, members' tokens, and sharing, all unstable, are in [teams.md](teams.md). Nothing waits for a person by default, and there's no review by separate identities.
+The same image runs under Docker Compose or Kubernetes: `/data` on a persistent volume, the port behind your TLS ingress, and `knowr` commands through `kubectl exec`. A first token can come from a mounted secret, so no one has to exec in. Team spaces, members' tokens, and sharing, all unstable, are in [teams.md](teams.md). Little [waits for a person](how-it-works.md#what-happens-to-a-source) by default, and there's no review by separate identities.

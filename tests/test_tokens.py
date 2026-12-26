@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from knowr import files, secrets
-from knowr.tokens import TOKEN, Token, TokenError, TokenStore, process, generate
+from knowr.tokens import TOKEN, Token, TokenError, TokenStore, digest, generate
 
 START = datetime(2026, 12, 12, 15, 0, tzinfo=timezone.utc)
 
@@ -40,7 +40,7 @@ def test_create_stores_only_a_hash(store):
     token = store.create("laptop", ["me"], "read")
     text = store.path.read_text()
     assert token not in text
-    assert process(token) in text
+    assert digest(token) in text
     assert text.startswith("# Network tokens")
     assert stat.S_IMODE(os.stat(store.path).st_mode) == 0o600
     assert files.load_yaml(store.path, "tokens")["tokens"][0]["name"] == "laptop"

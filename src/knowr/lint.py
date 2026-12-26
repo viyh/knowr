@@ -5,6 +5,8 @@ Pages and raw files are read from git; dates, sources, and open changes come fro
 
 import re
 from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import PurePosixPath
 
@@ -13,9 +15,9 @@ from knowr.git import Repo
 from knowr.index import Index, local_time
 from knowr.instance import Space, is_page_path
 from knowr.intake import tell
-from knowr.lines import Blocks, carry, kept
+from knowr.lines import Blocks, carry, kept, split
 from knowr.operations import normalize, ungrounded
-from knowr.pages import CLAIM_ID, KINDS, PAGES, Claim, Finding, Page, Source, parse_page
+from knowr.pages import CLAIM_ID, KINDS, PAGES, Claim, Finding, Page, Source, claim_kind, parse_page
 
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\)")
 DAYS = {"d": 1, "w": 7, "y": 365}
@@ -51,17 +53,18 @@ def lint(space: Space, index: Index, today: date | None = None) -> list[Finding]
         recorded = {
             row[0]: local_time(row[1]).date()
             for row in snapshot.con.execute(
-                "SELECT claim_id, recorded_from FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL"
+                "SELECT claim_id, recorded_from FROM current_claim"
             ).fetchall()
         }
         sources = snapshot.con.execute(
             "SELECT path, origin_tool, origin_path, origin_deleted, received_at, change, status FROM raw_source"
         ).fetchall()
     findings += _sources(repo, main, pages, present, received)
-    findings += _stale(space.approvals, pages, recorded, _refreshed(repo, main, pages, sources), today)
+    files = _files(row[:5] for row in sources if row[6] == "applied")
+    findings += _stale(space.approvals, pages, recorded, _refreshed(repo, main, pages, files), today)
     findings += _duplicates(pages)
-    findings += _source_changed(repo, main, pages, present, sources)
-    findings += _deleted_origins(pages, sources)
+    findings += _source_changed(repo, main, pages, present, files)
+    findings += _deleted_origins(pages, files)
     findings += _old_changes(sources, today, _days(space.config["lint"]["old_after"]))
     return sorted(findings, key=lambda finding: (finding.path, finding.line or 0, finding.code, finding.message))
 
@@ -100,7 +103,7 @@ def _sources(repo, main: str, pages: dict[str, Page], present: set[str], receive
     sources, checked as the processing run checks them, with the files a claim cites as its sources."""
     cited = sorted({source.path for page in pages.values() for claim in page.claims if claim.footnote for source in claim.footnote.cited})
     blobs = repo.read_blobs(f"{main}:{path}" for path in cited if path in present)
-    lines = {path: blobs[f"{main}:{path}"].decode("utf-8", "replace").splitlines() for path in cited if path in present}
+    lines = {path: split(blobs[f"{main}:{path}"].decode("utf-8", "replace")) for path in cited if path in present}
     found = []
     for page in pages.values():
         for claim in page.claims:
@@ -132,16 +135,17 @@ def _sources(repo, main: str, pages: dict[str, Page], present: set[str], receive
 
 
 def _stale(rules: dict, pages: dict[str, Page], recorded: dict[str, date], refreshed: dict[str, date], today: date) -> list[Finding]:
-    """Current claims unchanged for longer than their page's stale_after. A new source records a new version of a
-    claim, so the date its current version was recorded is also when its newest source was added. A newer version of
-    a cited file that keeps the cited lines unchanged counts as a new source too."""
+    """Current claims unchanged for longer than their page's stale_after, or the rules' for what the claim is for.
+    A new source records a new version of a claim, so the date its current version was recorded is also when its
+    newest source was added. A newer version of a cited file that keeps the cited lines unchanged counts as a new
+    source too."""
     found = []
     for page in pages.values():
-        limit = page.stale_after or approvals.stale_after(rules, page.path, page.kind)
-        days = _days(limit)
         for claim in page.claims:
             if claim.footnote is None or claim.footnote.valid_until is not None or claim.id not in recorded:
                 continue
+            limit = page.stale_after or approvals.stale_after(rules, page.path, claim_kind(page.kind, claim.section))
+            days = _days(limit)
             last = max(recorded[claim.id], refreshed.get(claim.id, recorded[claim.id]))
             if (today - last).days > days:
                 found.append(Finding("stale", page.path, claim.line, f"claim {claim.id} has had no new source since {last.isoformat()} ({limit} on this page)"))
@@ -162,30 +166,51 @@ def _duplicates(pages: dict[str, Page]) -> list[Finding]:
     return found
 
 
-def _refreshed(repo: Repo, main: str, pages: dict[str, Page], sources: list[tuple]) -> dict[str, date]:
+@dataclass
+class Files:
+    """The files sources came from, by tool and path, with their versions on main."""
+
+    of: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """Each source's file."""
+    versions: dict[tuple[str, str], list[tuple[datetime, str, bool]]] = field(default_factory=lambda: defaultdict(list))
+    """Each file's sources: when each came in, its path, and whether it records that the file was deleted."""
+
+    def newest(self, file: tuple[str, str]) -> tuple[datetime, str, bool]:
+        return max(self.versions[file], key=lambda version: version[0])
+
+    def records(self) -> set[str]:
+        """The sources that record that a file was deleted."""
+        return {path for versions in self.versions.values() for _, path, deleted in versions if deleted}
+
+
+def _files(rows: Iterable[tuple]) -> Files:
+    """The files of applied sources, from each one's path, its tool, the path it came from, whether it records a deletion, and when it came in."""
+    found = Files()
+    for path, tool, origin_path, deleted, received_at in rows:
+        if origin_path:
+            found.of[path] = (tool or "", origin_path)
+            found.versions[found.of[path]].append((datetime.fromisoformat(received_at), path, bool(deleted)))
+    return found
+
+
+def _refreshed(repo: Repo, main: str, pages: dict[str, Page], files: Files) -> dict[str, date]:
     """For each claim, the day the newest version of a file it cites arrived on main with the cited lines unchanged,
     when that's later than the cited version. An edit elsewhere in a file leaves the claim's lines confirmed."""
-    versions: dict[tuple[str, str], list[tuple[datetime, str]]] = defaultdict(list)
-    origin_of: dict[str, tuple[tuple[str, str], datetime]] = {}
-    for path, tool, origin_path, deleted, received_at, _change, status in sources:
-        if origin_path and status == "applied" and not deleted:
-            key, received = (tool or "", origin_path), datetime.fromisoformat(received_at)
-            versions[key].append((received, path))
-            origin_of[path] = (key, received)
+    versions = {file: sorted(((when, path) for when, path, deleted in all_ if not deleted), reverse=True) for file, all_ in files.versions.items()}
+    received_at = {path: when for all_ in versions.values() for when, path in all_}
     wanted: list[tuple[str, Source, list[tuple[datetime, str]]]] = []
     for page in pages.values():
         for claim in page.claims:
             for source in claim.footnote.sources if claim.footnote else ():
-                if source.path in origin_of:
-                    key, received = origin_of[source.path]
-                    later = sorted((item for item in versions[key] if item[0] > received), reverse=True)
+                if source.path in received_at:
+                    later = [version for version in versions[files.of[source.path]] if version[0] > received_at[source.path]]
                     if later:
                         wanted.append((claim.id, source, later))
     if not wanted:
         return {}
     paths = {source.path for _, source, _ in wanted} | {path for _, _, later in wanted for _, path in later}
     blobs = repo.read_blobs(f"{main}:{path}" for path in paths)
-    lines = {path: [line.removesuffix("\r") for line in blobs[f"{main}:{path}"].decode("utf-8", "replace").split("\n")] for path in paths}
+    lines = {path: split(blobs[f"{main}:{path}"].decode("utf-8", "replace")) for path in paths}
     blocks: dict[tuple[str, str], Blocks] = {}
     found: dict[str, date] = {}
     for claim_id, source, later in wanted:
@@ -198,29 +223,21 @@ def _refreshed(repo: Repo, main: str, pages: dict[str, Page], sources: list[tupl
     return found
 
 
-def _source_changed(repo: Repo, main: str, pages: dict[str, Page], present: set[str], sources: list[tuple]) -> list[Finding]:
+def _source_changed(repo: Repo, main: str, pages: dict[str, Page], present: set[str], files: Files) -> list[Finding]:
     """Current claims none of whose cited lines are still in the newest version of their file, for files the vacuum
     sent as versions. A claim that also cites a source with no versions, or a file whose newest version records its
     deletion (origin-deleted covers those), isn't checked."""
-    origin_of: dict[str, tuple[str, str]] = {}
-    newest: dict[tuple[str, str], tuple[str, str, bool]] = {}
-    for path, tool, origin_path, deleted, received_at, _change, status in sources:
-        if not origin_path or status != "applied":
-            continue
-        key = (tool or "", origin_path)
-        if not deleted:
-            origin_of[path] = key
-        if key not in newest or received_at > newest[key][0]:
-            newest[key] = (received_at, path, bool(deleted))
+    newest = {path: files.newest(file) for path, file in files.of.items()}
+    records = files.records()
     wanted: list[tuple[Page, Claim, str]] = []
     for page in pages.values():
         for claim in page.claims:
             if claim.footnote is None or claim.footnote.valid_until is not None or not claim.footnote.sources:
                 continue
             sources = claim.footnote.sources
-            if any(source.path not in origin_of or source.path not in present for source in sources):
+            if any(source.path not in newest or source.path in records or source.path not in present for source in sources):
                 continue
-            latest = [newest[origin_of[source.path]] for source in sources]
+            latest = [newest[source.path] for source in sources]
             if any(deleted or path == source.path for (_, path, deleted), source in zip(latest, sources)):
                 continue
             if any(path not in present for _, path, _ in latest):
@@ -229,45 +246,36 @@ def _source_changed(repo: Repo, main: str, pages: dict[str, Page], present: set[
     if not wanted:
         return []
     paths = {source.path for _, claim, _ in wanted for source in claim.footnote.sources}
-    paths |= {newest[origin_of[source.path]][1] for _, claim, _ in wanted for source in claim.footnote.sources}
+    paths |= {newest[source.path][1] for _, claim, _ in wanted for source in claim.footnote.sources}
     data = repo.read_blobs(f"{main}:{path}" for path in paths)
-    lines = {path: [line.removesuffix("\r") for line in data[f"{main}:{path}"].decode("utf-8", "replace").split("\n")] for path in paths}
+    lines = {path: split(data[f"{main}:{path}"].decode("utf-8", "replace")) for path in paths}
     blocks: dict[tuple[str, str], Blocks] = {}
     found = []
     for page, claim, first in wanted:
         survives = False
         for source in claim.footnote.sources:
-            latest = newest[origin_of[source.path]][1]
+            latest = newest[source.path][1]
             if (source.path, latest) not in blocks:
                 blocks[(source.path, latest)] = kept(lines[source.path], lines[latest])
             if carry(source.start, source.end, blocks[(source.path, latest)]) is not None:
                 survives = True
                 break
         if not survives:
-            origin = origin_of[claim.footnote.sources[0].path][1]
+            origin = files.of[claim.footnote.sources[0].path][1]
             found.append(Finding("source-changed", page.path, claim.line, f"claim {claim.id} cites lines that the newest version of {origin} ({first}) changed or removed"))
     return found
 
 
-def _deleted_origins(pages: dict[str, Page], sources: list[tuple]) -> list[Finding]:
+def _deleted_origins(pages: dict[str, Page], files: Files) -> list[Finding]:
     """Claims citing a source whose source file the vacuum has since reported deleted."""
-    latest: dict[tuple[str, str], tuple[str, bool]] = {}
-    origin_of: dict[str, tuple[str, str]] = {}
-    for path, tool, origin_path, deleted, received_at, _change, status in sources:
-        if not origin_path or status != "applied":
-            continue
-        key = (tool or "", origin_path)
-        origin_of[path] = key
-        if key not in latest or received_at > latest[key][0]:
-            latest[key] = (received_at, bool(deleted))
-    gone = {key for key, (_, deleted) in latest.items() if deleted}
+    gone = {file for file in files.versions if files.newest(file)[2]}
     found = []
     for page in pages.values():
         for claim in page.claims:
             if claim.footnote is None or claim.footnote.valid_until is not None:
                 continue
             for source in claim.footnote.sources:
-                key = origin_of.get(source.path)
+                key = files.of.get(source.path)
                 if key in gone:
                     found.append(Finding("origin-deleted", page.path, claim.line, f"claim {claim.id} cites {source.path}, and its source {key[1]} was deleted"))
                     break
@@ -293,7 +301,7 @@ def _old_changes(sources: list[tuple], today: date, limit: int) -> list[Finding]
 
 
 # Findings that need judgment, which lint --worksheet hands to a processing run.
-JUDGED = ("source-changed", "origin-deleted", "stale", "duplicate", "grounding")
+JUDGED = ("source-changed", "origin-deleted", "stale", "grounding")
 # The most claims one lint change lists, so each stays reviewable and fits a worksheet.
 BATCH = 25
 NAMED = re.compile(rf"^claim ({CLAIM_ID}) ")
@@ -310,35 +318,28 @@ def open_worksheets(space: Space, index: Index, today: date | None = None, now: 
         return []
     with index.reading() as snapshot:
         con = snapshot.con
-        texts = dict(con.execute("SELECT claim_id, text FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL").fetchall())
+        texts = dict(con.execute("SELECT claim_id, text FROM current_claim").fetchall())
         cited: dict[str, list[str]] = defaultdict(list)
         for claim_id, raw_path in con.execute("SELECT claim_id, raw_path FROM claim_source WHERE NOT kept ORDER BY claim_id, raw_path").fetchall():
             cited[claim_id].append(raw_path)
-        sources = con.execute("SELECT path, blob, origin_tool, origin_path, origin_deleted, received_at, status, channel, change FROM raw_source").fetchall()
-        waiting = [blob for _path, blob, *_rest, status, channel, _change in sources if status != "applied" and channel == "lint"]
+        sources = con.execute("SELECT path, origin_tool, origin_path, origin_deleted, received_at, status, channel, blob FROM raw_source").fetchall()
+        waiting = [blob for *_, status, channel, blob in sources if status != "applied" and channel == "lint"]
         listed = set()
         for data in snapshot.repo.read_blobs(waiting).values():
             listed |= set(re.findall(rf"\b{CLAIM_ID}\b", data.decode("utf-8", "replace")))
-    origin_of: dict[str, tuple[str, str]] = {}
-    newest: dict[tuple[str, str], tuple[str, str, bool]] = {}
-    for path, _blob, tool, origin_path, deleted, received_at, status, _channel, _change in sources:
-        if not origin_path or status != "applied":
-            continue
-        key = (tool or "", origin_path)
-        origin_of[path] = key
-        if key not in newest or received_at > newest[key][0]:
-            newest[key] = (received_at, path, bool(deleted))
+    files = _files(row[:5] for row in sources if row[5] == "applied")
     groups: dict[tuple[str, str] | None, list[Finding]] = defaultdict(list)
     for item in findings:
         claim_id = NAMED.match(item.message).group(1)
         if claim_id in listed:
             continue
-        keys = [origin_of[path] for path in cited.get(claim_id, []) if path in origin_of]
+        keys = [files.of[path] for path in cited.get(claim_id, []) if path in files.of]
         groups[keys[0] if keys else None].append(item)
     day = (today or date.today()).isoformat()
     receipts = []
     for key in sorted(groups, key=lambda key: (key is None, key or ("", ""))):
-        refers = [newest[key][1]] if key is not None and not newest[key][2] else []
+        _, newest, deleted = files.newest(key) if key is not None else (None, "", True)
+        refers = [] if deleted else [newest]
         for start in range(0, len(groups[key]), BATCH):
             text = _worksheet_text(day, key, refers, groups[key][start : start + BATCH], texts)
             receipts.append(tell(space, text, channel="lint", client=f"knowr lint {__version__}", refers=refers, now=now))
@@ -366,11 +367,6 @@ def _worksheet_text(day: str, key: tuple[str, str] | None, refers: list[str], fi
         f"in s1 as the source, and valid_until set to when it ended, or {when} if nothing says."
     )
     lines = [head, task, history]
-    if any(item.code == "duplicate" for item in findings):
-        lines.append(
-            "A claim marked duplicate says the same as another claim: remove_claim it, citing its line in s1, "
-            "and leave the other claim as it is. Don't end a duplicate with valid_until."
-        )
     lines.append("")
     for item in findings:
         claim_id = NAMED.match(item.message).group(1)
