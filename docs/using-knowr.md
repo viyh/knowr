@@ -51,7 +51,7 @@ Don't include passwords or keys. knowr refuses the ones it recognizes.
 
 ## Correct something
 
-Tell knowr what's true now, in your own words. Distilling replaces the old claim and keeps it as an earlier version. To edit a page yourself, change its Markdown in `~/knowr/spaces/me/pages` and commit it with git.
+If it came from one of your own files, such as a CLAUDE.md, change that file: the [vacuum](vacuum.md#when-you-change-or-delete-something) picks it up. For anything else, tell knowr what's true now, in your own words. Either way, the old claim is replaced and kept as an earlier version. To edit a page yourself, change its Markdown in `~/knowr/spaces/me/pages` and commit it with git. An agent's note never replaces what you wrote there.
 
 ## Review what's waiting
 
@@ -98,8 +98,12 @@ Archiving doesn't erase anything, so it's no way to [remove a password](security
 
 ## Settle a dispute
 
-When two claims contradict each other, knowr keeps both and marks them as disputed. In **Disputes**, choose which to keep. If you don't, the one with more sources wins after a day, or on a tie, the one with the newer source.
+When two claims contradict each other, knowr keeps both and marks them as disputed. In **Disputes**, choose which to keep. If you don't, the one with the newer source wins after a day. Something you wrote wins over an agent's note at once, with no dispute.
 
 ## Help agents find a page
 
 A page's keywords are other words for what it covers, such as broader topics and other names. Change them at the top of the page.
+
+## See a page's file
+
+Choose **Raw** at the top of a page to see its Markdown as it's stored, with the footnotes that name each claim's sources, and a button to copy it. **Page** goes back.

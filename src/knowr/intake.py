@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePosixPath
 
-from knowr import personal, changes, secrets
+from knowr import approvals, personal, changes, secrets
 from knowr.files import FileError, check
 from knowr.git import GitError
 from knowr.instance import Space
@@ -28,7 +28,9 @@ log = logging.getLogger("knowr.intake")
 MAX_SOURCE_BYTES = 1_000_000
 MAX_NOTE = 2000
 EXTENSIONS = {"text/markdown": "md", "text/plain": "txt"}
-CHANNELS = ("mcp", "http", "cli", "ui", "vacuum", "lint", "share", "defrag")
+CHANNELS = ("mcp", "http", "cli", "ui", "vacuum", "lint", "share", "defrag", "check")
+OWN_CHANNELS = ("lint", "defrag", "check")
+"""The channels of sources knowr writes itself."""
 SLUG_LENGTH = 40
 
 
@@ -71,7 +73,7 @@ def tell(
     there now."""
     if channel not in CHANNELS:
         raise ValueError(f"unknown channel {channel!r}")
-    text, note, marks = (text, note, {}) if channel in ("lint", "defrag") else _personal(space, text, note, confirm_personal_data, can_ask=channel != "vacuum")
+    text, note, marks = (text, note, {}) if channel in OWN_CHANNELS else _personal(space, text, note, confirm_personal_data, can_ask=channel != "vacuum")
     data = _check(text, media_type, note)
     _scan(space, text, note)
 
@@ -82,7 +84,7 @@ def tell(
     repo = space.repo
     with repo.write_lock():
         stored = changes.stored_sources(repo)
-        earlier = None if channel == "defrag" else _find(repo, stored, checksum)
+        earlier = None if channel in ("defrag", "check") else _find(repo, stored, checksum)
         if earlier is not None:
             receipt = _receipt(repo, earlier)
             log.info("tell: source sha256:%s is already in space %s (%s)", checksum[:12], space.name, receipt["status"])
@@ -121,11 +123,13 @@ def tell_batch(
     token: str | None = None,
     now: datetime | None = None,
     gone: Collection[str] = (),
+    newest: Mapping[tuple[str, str], str] | None = None,
 ) -> dict:
     """Stores several sources as changes of at most `budget` tokens each, checking each source on its own. Records
     of deleted files go in changes of their own. gone names stored sources whose files are gone; one with the same
-    text as a new source doesn't make it a duplicate.
-
+    text as a new source doesn't make it a duplicate. newest names each collected file's newest source, by tool and
+    path: a file with one is a duplicate only of that one, so text that comes back is stored again. A file that a person
+    writes is never a duplicate of another file.
     Checks run in order: size, duplicates, then secrets, so a source stored before isn't scanned again.
     A rejected source is reported and the others are stored. Returns one result per item, in order.
     """
@@ -140,19 +144,32 @@ def tell_batch(
     first: dict[str, int] = {}
     fresh: list[tuple[int, bytes, str, dict]] = []
     repo = space.repo
-    stored = [item for item in changes.stored_sources(repo) if item.path not in gone]
+    everything = changes.stored_sources(repo)
+    stored = [item for item in everything if item.path not in gone]
+    places = {item.path: item for item in everything}
+    labels = approvals.your_files(space.approvals)
+
+    def rivals(origin: Mapping | None) -> list[changes.StoredSource] | None:
+        """The stored sources that a file can be a duplicate of; None for all of them, and those in this batch."""
+        key = (origin.get("tool"), origin.get("path")) if origin else None
+        if newest is not None and key in newest:
+            return [places[newest[key]]] if newest[key] in places else []
+        return [] if origin and origin.get("label") in labels else None
+
     for position, item in enumerate(items):
         try:
             text, note, marks = _personal(space, item.text, item.note, False, can_ask=False)
             item = items[position] = Item(text, item.media_type, note, item.origin)
             data = _check(item.text, item.media_type, item.note)
             checksum = hashlib.sha256(data).hexdigest()
-            if checksum in first:
-                repeats[position] = first[checksum]
-                continue
-            first[checksum] = position
+            among = rivals(item.origin)
+            if among is None:
+                if checksum in first:
+                    repeats[position] = first[checksum]
+                    continue
+                first[checksum] = position
             with contextlib.suppress(GitError, StopIteration):  # a change that closed meanwhile; it's checked again under the lock
-                if (earlier := _find(repo, stored, checksum)) is not None:
+                if (earlier := _find(repo, stored if among is None else among, checksum)) is not None:
                     results[position] = {"status": "duplicate", "receipt": _receipt(repo, earlier)}
                     continue
             envelope = _envelope(space, checksum, item.media_type, received, channel, client, token, item.note, item.origin, marks=marks)
@@ -166,7 +183,7 @@ def tell_batch(
     with repo.write_lock():
         stored = changes.stored_sources(repo)
         taken = {item.path for item in stored}
-        stored = [item for item in stored if item.path not in gone]
+        stored = [item for item in stored if item.path not in places]
         writing = []
         for position, data, checksum, envelope in fresh:
             earlier = _find(repo, stored, checksum)

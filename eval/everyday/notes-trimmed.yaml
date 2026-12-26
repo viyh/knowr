@@ -1,0 +1,32 @@
+id: notes-trimmed
+about: Lines an agent trims from its own notes aren't decisions, so their facts stay, and a corrected line is corrected.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/setup.md: |
+        ---
+        name: setup
+        description: How the boathouse is set up
+        metadata:
+          type: project
+        ---
+
+        - The boathouse database is Postgres 15.
+        - Backups go to the shed drive every night.
+        - The boathouse logo is a green heron.
+    expect:
+      says: ["Postgres 15", "shed drive", "heron"]
+  - at: 2026-12-10
+    write:
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/setup.md: |
+        ---
+        name: setup
+        description: How the boathouse is set up
+        metadata:
+          type: project
+        ---
+
+        - The boathouse database is Postgres 17.
+    expect:
+      says: ["Postgres 17", "shed drive", "heron"]
+      never: ["Postgres 15"]

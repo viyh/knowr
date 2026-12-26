@@ -1,0 +1,75 @@
+id: long-file
+about: In a long file of instructions, one line changed, one deleted, and one added change only their own claims.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Working with Rowan
+
+        ## About me
+        - I teach pottery and run the studio's website.
+        - I live in Lisbon.
+        - My students are mostly beginners.
+
+        ## How to answer
+        - End every report with a table.
+        - Use metric units.
+        - Answer in British English.
+        - Spell out numbers under ten.
+        - Put the answer first and the reasons after.
+
+        ## Code
+        - Indent with four spaces.
+        - Limit lines to 88 characters.
+        - Prefer composition over inheritance.
+        - Start the names of booleans with is or has.
+        - Put constants at the top of the file.
+        - Log in JSON.
+
+        ## Database
+        - Target Postgres 17.
+        - Name columns in snake_case.
+        - Add an index for every foreign key.
+        - Store prices in cents.
+
+        ## Web
+        - Support the last two versions of each browser.
+        - Serve images as AVIF.
+        - Keep every page under 200 KB.
+        - Test with a screen reader before a launch.
+
+        ## Git
+        - Start branch names with the ticket's number.
+        - Squash commits before merging.
+        - Tag every release.
+        - Delete a branch once it's merged.
+
+        ## Studio
+        - Never publish a student's name.
+        - Classes run from Tuesday to Saturday.
+        - The kiln belongs to the studio next door.
+
+        ## Files
+        - Keep scripts in the tools folder.
+        - Compress logs older than a week.
+        - Name photos after the boat they show.
+      ~/.codex/memories/MEMORY.md: |
+        # Rowan
+
+        - Rowan's sites target Postgres 17, and Rowan indents with four spaces.
+        - Rowan tags every release and squashes commits.
+    expect:
+      says: ["Lisbon", "four spaces", "Postgres 17", "British", "AVIF", "[Ss]quash", "\\btag", "Tuesday", "88"]
+  - at: 2026-12-10
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["Target Postgres 17.", "Target Postgres 18."]
+        - ["- Tag every release.\n", ""]
+        - ["- Store prices in cents.", "- Store prices in cents.\n- Set a timeout on every query."]
+    expect:
+      says: ["Postgres 18", "timeout", "Lisbon", "four spaces", "British", "AVIF", "[Ss]quash", "Tuesday", "88", "cents"]
+      never: ["Postgres 17", "\\btag"]
+      sessions:
+        ~/Code/anything:
+          says: ["Postgres 18", "timeout", "four spaces"]
+          never: ["Postgres 17"]

@@ -50,6 +50,10 @@ class Setup:
     operations: dict
 
 
+TOOLS = ("claude-code", "codex", "agy")
+"""The agents that ask is told about, so standing rules they load themselves come last: how their clients' names start."""
+
+
 def build(client: Client, setup: Setup) -> MCPServer:
     """An MCP server whose tools call the API through the client."""
     server = MCPServer("knowr", instructions=setup.instructions, version=__version__, log_level="WARNING")
@@ -69,6 +73,7 @@ def build(client: Client, setup: Setup) -> MCPServer:
         space: Space = DEFAULT_SPACE,
     ) -> str:
         body = {"query": query, "page": page, "map": map or None, "budget": budget, "as_of": as_of, "archived": archived or None}
+        body["tool"] = next((tool for tool in TOOLS if (client_name(ctx) or "").lower().startswith(tool)), None)
         result = await _call(client, ("s", space, "ask"), {key: value for key, value in body.items() if value is not None}, ctx)
         return result["text"]
 

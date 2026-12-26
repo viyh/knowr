@@ -33,6 +33,12 @@ scripts/eval --model my-model
 KNOWR_RUNNER_KEY=$(cat ~/knowr/runner.key) scripts/eval --model sonnet alias conflict
 ```
 
+`scripts/everyday` tests a person's week instead: files change, and the vacuum, the model, and upkeep do the rest. It runs the cases in `eval/everyday`:
+
+```bash
+scripts/everyday --model my-model --jobs 3
+```
+
 A CLI on the host, such as Claude Code, answers through `scripts/knowr-runner` ([distilling.md](distill.md#a-command-line-model-on-your-computer)). The eval takes the runner's key from `KNOWR_RUNNER_KEY`, which `scripts/eval` passes into the container.
 
 - **Three packages, one lockfile.** `knowr` is the service and CLI. `knowr-mcp` is the MCP adapter: it talks to knowr only through the HTTP API, so it can move to its own repo. `knowr-ui`, the web UI, works the same way. Tests fail if either imports `knowr`.

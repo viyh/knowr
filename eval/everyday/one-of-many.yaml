@@ -1,0 +1,43 @@
+id: one-of-many
+about: Editing one rule of a long file changes that rule and nothing else.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Working with Rowan
+
+        - Keep answers under ten lines.
+        - Use metric units.
+        - Give temperatures in Celsius.
+        - Write dates like 2026-11-03.
+
+        ## Code
+
+        - Indent with four spaces.
+        - Name tests after what they check.
+        - Never commit generated files.
+        - Run the formatter before each commit.
+        - Keep functions under fifty lines.
+
+        ## Git
+
+        - Branch from trunk.
+        - Squash before merging.
+        - Tag every release.
+
+        ## Privacy
+
+        - Never abbreviate a customer's name.
+        - Give every image a caption.
+    expect:
+      says: ["ten lines", "metric", "Celsius", "four spaces", "generated", "formatter", "fifty", "trunk", "[Ss]quash", "[Tt]ag", "abbreviate", "caption"]
+  - at: 2026-12-10
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["Squash before merging.", "Rebase before merging, and never squash."]
+    expect:
+      says: ["[Rr]ebase", "ten lines", "metric", "Celsius", "four spaces", "generated", "formatter", "fifty", "trunk", "[Tt]ag", "abbreviate", "caption"]
+      never: ["^[^:]*: Squash before merging", "[^r] squash before merging"]
+      sessions:
+        ~/Code/boathouse:
+          says: ["[Rr]ebase", "ten lines", "Celsius"]

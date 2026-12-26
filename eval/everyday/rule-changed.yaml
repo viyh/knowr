@@ -1,0 +1,37 @@
+id: rule-changed
+about: A rule edited in the person's own file replaces the old one everywhere, though agents' notes in two tools repeat the old one.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # How to work with me
+
+        - Indent code with tabs.
+        - Write commit subjects in the past tense.
+        - Give every database table a comment.
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/style.md: |
+        ---
+        name: style
+        description: How Rowan likes code indented
+        metadata:
+          type: feedback
+        ---
+
+        Rowan indents code with tabs, never spaces. Asked for tabs again in the boathouse review.
+      ~/.codex/memories/MEMORY.md: |
+        # Preferences
+
+        - Rowan's code uses tabs for indentation.
+    expect:
+      says: ["tabs", "past tense"]
+  - at: 2026-12-10
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["Indent code with tabs.", "Indent code with two spaces."]
+    expect:
+      says: ["(two|2) spaces", "past tense", "database table"]
+      never: ["(with|uses?|prefers?|wants|asked for|for) tabs"]
+      sessions:
+        ~/Code/boathouse:
+          says: ["(two|2) spaces"]
+          never: ["with tabs"]

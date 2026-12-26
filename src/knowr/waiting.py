@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from datetime import datetime
 
-from knowr import approvals, changes, defrag, review
+from knowr import approvals, changes, close, review
 from knowr.approvals import Decision
 from knowr.git import Repo
 from knowr.instance import Space
@@ -117,8 +117,9 @@ def _redecide(approvals_doc: Mapping, config: Mapping, shown: dict) -> Decision:
         for change in shown["pages"] if change["kind"]
         for claim in change["claims"] if claim["change"] not in ("sourced", "kept")
     } - set(pages.items())  # fmt: skip
-    found += approvals.project_rules([entry["origin"] for entry in shown["sources"]], pages, sections)
-    if any(entry["channel"] == defrag.CHANNEL for entry in shown["sources"]):
+    sourced = {change["page"] for change in shown["pages"] if change["claims"] and all(claim["change"] in ("sourced", "kept") for claim in change["claims"])}
+    found += approvals.project_rules([entry["origin"] for entry in shown["sources"]], pages, sections, sourced)
+    if any(entry["channel"] in close.CHANNELS for entry in shown["sources"]):
         found += [("project_rules", reason) for reason in shown["reasons"] if reason.startswith((approvals.PROJECT_RULES, approvals.OTHER_RULES))]
     from_vacuum = any(entry["channel"] == "vacuum" for entry in shown["sources"])
     return approvals.conclude(approvals_doc, found, operations, pages, from_vacuum, config["tell"]["vacuum_action"], sections)

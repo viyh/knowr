@@ -1,0 +1,34 @@
+id: file-rewritten
+about: A file reorganized under new headings keeps what it still says, changes what changed, and drops what's gone.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Preferences
+
+        - Reply in short paragraphs.
+        - Use metric units.
+        - Name branches after the ticket, such as BOAT-12.
+        - Run the linter before every commit.
+        - Keep functions under 40 lines.
+        - Put screenshots in docs/shots.
+    expect:
+      says: ["metric", "BOAT-12", "40 lines", "docs/shots"]
+  - at: 2026-12-10
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Working together
+
+        ## Writing
+
+        - Use metric units everywhere.
+        - Keep replies to short paragraphs.
+
+        ## Code
+
+        - Functions stay under 60 lines.
+        - Run the linter before every commit.
+        - Branches are named for their ticket, such as BOAT-12.
+    expect:
+      says: ["metric", "short paragraphs", "60 lines", "linter", "BOAT-12"]
+      never: ["40 lines", "docs/shots"]

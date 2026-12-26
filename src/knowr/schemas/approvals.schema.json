@@ -72,6 +72,12 @@
       "default": ["user-instructions", "user-rules", "auto-memory"],
       "items": {"type": "string", "minLength": 1}
     },
+    "your_files": {
+      "type": "array",
+      "description": "The origin labels of the files a person writes, as the vacuum names them. What they say wins over what agents noted, and claims whose lines go from them go too.",
+      "default": ["user-instructions", "user-rules", "project-instructions", "project-rules"],
+      "items": {"type": "string", "minLength": 1}
+    },
     "undated_since": {
       "enum": ["source", "recorded"],
       "description": "For late_fact, the date of a claim with no date of its own: source, its newest source's (when the file was last modified, if the vacuum saw it, or else when knowr received it), or recorded, the day the claim was recorded. source falls back to recorded when no source date is known.",

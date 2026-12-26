@@ -1,0 +1,27 @@
+id: rule-in-two-places
+about: A rule deleted from the main file stays in the project whose own file still has it.
+projects: ["~/Code/boathouse"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Rules
+
+        - Sign every commit.
+        - Use metric units.
+      ~/Code/boathouse/CLAUDE.md: |
+        # Boathouse
+
+        - Sign every commit.
+        - The API listens on port 4100.
+    expect:
+      says: ["[Ss]ign", "metric", "4100"]
+  - at: 2026-12-10
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["- Sign every commit.\n", ""]
+    expect:
+      says: ["[Ss]ign", "metric", "4100"]
+      sessions:
+        ~/Code/boathouse:
+          says: ["[Ss]ign", "metric"]

@@ -1,0 +1,41 @@
+id: first-day
+about: When knowr first reads a pile of old notes and the person's own file together, the person's file and the newest notes win.
+days:
+  - at: 2026-10-05
+    again_before_distilling: true
+    write:
+      ~/.codex/memories/MEMORY.md: |
+        # Preferences
+
+        - Rowan indents with tabs.
+        - Rowan writes commit messages in the past tense.
+
+        # orchard
+
+        - The orchard's pump runs at 05:00 each day.
+        - The orchard has 40 pear trees.
+  - at: 2026-11-03
+    again_before_distilling: true
+    write:
+      ~/.claude/projects/-home-rowan-Code-orchard/memory/pump.md: |
+        ---
+        name: pump
+        description: The orchard's pump
+        metadata:
+          type: project
+        ---
+
+        The orchard's pump now runs at 21:00 each day, not at 05:00.
+  - at: 2026-12-10
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Working with Rowan
+
+        - Indent with four spaces, never tabs.
+        - Write commit messages in the imperative.
+    expect:
+      says: ["four spaces", "imperative", "21:00", "40 pear trees"]
+      never: ["indents with tabs", "past tense", "(runs|run) at 05:00"]
+      sessions:
+        ~/Code/orchard:
+          says: ["four spaces", "imperative"]

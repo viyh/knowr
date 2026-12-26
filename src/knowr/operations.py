@@ -37,6 +37,7 @@ TEXTS = ("add_claim", "replace_claim", "flag_conflict")
 """Operations that can carry a claim's text."""
 PUNCTUATION = string.punctuation + "“”‘’«»…"
 INSIDE = re.compile(r"[^.\-_/:@][.\-_/:@]+[^.\-_/:@]")
+PARTS = re.compile(r"([.\-_/:@]+)")
 BACKTICKS = re.compile(r"`([^`]+)`")
 NAMED = re.compile(r"(?<=[\w,;] )[A-Z]\w+")
 """A word with a capital letter that doesn't start a sentence, such as a person's name."""
@@ -63,6 +64,7 @@ FAILURES = {
     "secret": "secret",
     "consistency": "contradictory",
     "lost": "lost words",
+    "unlike": "source says something else",
     "added": "added words",
     "misplaced": "misplaced",
     "big": "still too big",
@@ -616,7 +618,7 @@ def _grounding(operations: Sequence[dict], worksheet: Worksheet, base: Base) -> 
             missing = [token for token in _missing(claim.text, cited, worksheet) if not WHEN.fullmatch(token)]
             if missing and not _repeats(claim.text, cited):
                 listed = "; ".join(_where(token, worksheet) for token in dict.fromkeys(missing))
-                hint = "Cite lines that say what the claim says, or replace the claim with replace_claim in the source's words"
+                hint = "Cite lines that say what the claim says, or use add_claim for what these lines say. Use replace_claim only when they show that the claim is wrong now, and keep the rest of it as worded"
                 problems.append(Problem(index, "sources", f"the cited lines don't have the claim's {listed}. {hint}"))
             continue
         if operation["op"] not in TEXTS or operation.get("text") is None:
@@ -640,11 +642,11 @@ def _unsupported(operation: dict, worksheet: Worksheet, base: Base) -> list[str]
 
 def _repeats(claim: str, cited: str) -> bool:
     """Whether lines say part of what a claim says and nothing that differs from it: they share a word of four or more
-    letters with it, and it has every checkable token, name, and number word in them."""
-    said, words = set(_words(claim)), _words(cited)
-    if not {word for word in words if len(word) > 3} & said:
+    letters or a token with a digit, and the claim has every checkable token, name, and number word in them."""
+    said, words, tokens = set(_words(claim)), _words(cited), checkable_tokens(cited)
+    if not all(_appears(token, claim) for token in [*tokens, *NAMED.findall(cited)]):
         return False
-    if not all(_appears(token, claim) for token in [*checkable_tokens(cited), *NAMED.findall(cited)]):
+    if not {word for word in words if len(word) > 3} & said and not any(char.isdigit() for token in tokens for char in token):
         return False
     return all(word in said or _appears(NUMBERS[word], claim) for word in words if word in NUMBERS and word != "one")
 
@@ -677,21 +679,38 @@ def _claim(base: Base, claim_id: str) -> Claim | None:
 
 
 def kept(old: Claim | None, text: str, worksheet: Worksheet, operation: dict) -> list[str]:
-    """What a replacement keeps from the claim it replaces that its cited lines don't have: checkable tokens, and runs
-    of KEPT_RUN or more words. Nothing when the old claim has no sources to cite for it, or when the replacement
-    takes no new word from the cited lines, since it then updates nothing."""
+    """What a replacement keeps from the claim it replaces that its cited lines don't have: checkable tokens, whole or
+    with a part changed to theirs, and runs of KEPT_RUN or more words. Nothing when the old claim has no sources to cite
+    for it, or when the replacement takes no new word from the cited lines, since it then updates nothing."""
     if old is None or old.footnote is None:
         return []
     cited = _cited_text(operation, worksheet)
     before, after, source = _words(old.text), _words(text), set(_words(cited))
-    if not (set(after) & source) - set(before):
+    missing = list(dict.fromkeys(_missing(text, cited, worksheet)))
+    changed = {token for token in missing if _part_changed(token, old.text, cited)}
+    if not changed and not (set(after) & source) - set(before):
         return []
-    found = [token for token in dict.fromkeys(_missing(text, cited, worksheet)) if _appears(token, old.text)]
+    found = [token for token in missing if token in changed or _appears(token, old.text)]
     for block in difflib.SequenceMatcher(None, before, after, autojunk=False).get_matching_blocks():
         run = before[block.a : block.a + block.size]
         if block.size >= KEPT_RUN and not set(run) <= source:
             found.append(" ".join(run))
     return found
+
+
+def _part_changed(token: str, old: str, cited: str) -> bool:
+    """Whether a token, such as an address with a port, is one in the old text but for parts of two or more characters
+    that the cited lines have. One with no letters, such as a date, isn't."""
+    parts = PARTS.split(token.lower())
+    if not any(char.isalpha() for char in token):
+        return False
+    for other in checkable_tokens(old):
+        theirs = PARTS.split(other.lower())
+        if len(parts) == len(theirs) and parts[1::2] == theirs[1::2]:
+            new = [part for part, before in zip(parts[::2], theirs[::2]) if part != before]
+            if new and len(new) < len(parts[::2]) and all(len(part) > 1 and _appears(part, cited) for part in new):
+                return True
+    return False
 
 
 def _words(text: str) -> list[str]:
@@ -864,7 +883,7 @@ def _cited_and_skipped(submission: dict, worksheet: Worksheet) -> list[Problem]:
 def missed(submission: Any, worksheet: Worksheet, left_out: Sequence[dict] = ()) -> list[Problem]:
     """A problem for each run of lines that the submission neither cites nor skips, its field naming them like s1#L23-24.
     Only the lines to write operations for count, without sources already on main and those knowr lint wrote, and only
-    lines that say something (see _content). A line that an operation in left_out cites isn't missed."""
+    lines that say something (see content_lines). A line that an operation in left_out cites isn't missed."""
     if not isinstance(submission, dict) or not isinstance(submission.get("operations"), list):
         return []
     cited, skipped = _cited([*submission["operations"], *left_out], worksheet), _skipped(submission.get("skipped"), worksheet)
@@ -876,7 +895,7 @@ def missed(submission: Any, worksheet: Worksheet, left_out: Sequence[dict] = ())
         lines = source_lines(worksheet, ref)
         wanted = {line for start, end in entry["changed"] for line in range(start, end + 1)} if "changed" in entry else set(range(1, len(lines) + 1))
         open_lines = wanted - cited.get(ref, set()) - skipped.get(ref, set())
-        content = _content(lines) & open_lines
+        content = content_lines(lines) & open_lines
         run: list[int] = []
         for number in range(1, len(lines) + 2):
             if number in content:
@@ -887,7 +906,7 @@ def missed(submission: Any, worksheet: Worksheet, left_out: Sequence[dict] = ())
     return problems
 
 
-def _content(lines: list[str]) -> set[int]:
+def content_lines(lines: list[str]) -> set[int]:
     """The numbers of the lines that say something on their own: not front matter, a heading, a code fence, a line
     without a letter or digit, or a label of up to LABEL_WORDS words, such as "Why:"."""
     start = 0

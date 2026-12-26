@@ -232,7 +232,7 @@ main { flex: 1; overflow-y: auto; outline: none; padding: 8px 20px 60px; }
 .claim:active { transform: none; }
 .claim.disputed { border-left-color: var(--dispute); }
 .claim.set-aside .words { color: var(--soft); }
-.heading.page > button { align-self: flex-start; }
+.heading.page > .controls { align-self: flex-start; }
 .aside { margin-top: 10px; }
 .archived > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .archived > summary h2 { margin: 0; }
@@ -541,7 +541,7 @@ button.info .icon, summary button.info .icon { width: 15px; height: 15px; color:
 .controls { display: flex; gap: 6px; }
 td .controls { flex-wrap: wrap; align-items: center; justify-content: flex-end; }
 .controls:empty { display: none; }
-.controls button { min-height: 30px; padding: 0 10px; border-radius: 8px; font-size: 13px; }
+.controls button, .controls .button { min-height: 30px; padding: 0 10px; border-radius: 8px; font-size: 13px; }
 .chooser { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 9px; font-size: 14px; }
 .chooser label { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .chooser label span { color: var(--soft); }
@@ -632,10 +632,11 @@ input[role="switch"]:checked::after { transform: translateX(17px); background: v
 .rule .controls, .ending .controls { justify-content: flex-end; }
 .parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px 18px; align-items: start; }
 .cell, .setting label.cell { display: grid; gap: 4px; align-content: start; font-size: 14px; font-weight: 400; }
-.cell > span { font-size: 13px; font-weight: 560; color: var(--soft); }
+.cell > span, .cell.check > div > span { font-size: 13px; font-weight: 560; color: var(--soft); }
 .cell small { font-size: 12.5px; color: var(--faint); }
 .cell.long { grid-column: 1 / -1; }
 .cell.check { display: flex; align-items: center; gap: 10px; align-self: center; }
+.cell.check > div { display: grid; gap: 2px; }
 .cell .quantity select { flex: 1; }
 .editor { margin: 10px 0; }
 .editor h3 { font-size: 15px; color: var(--ink); }

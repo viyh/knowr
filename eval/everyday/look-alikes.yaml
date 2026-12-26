@@ -1,0 +1,30 @@
+id: look-alikes
+about: When one of several things that are described alike changes, the others stay as they were.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/boats.md: |
+        ---
+        name: boats
+        description: The club's boats
+        metadata:
+          type: project
+        ---
+
+        - The Heron is a double scull, kept on rack 2, and seats two.
+        - The Plover is a double scull, kept on rack 3, and seats two.
+        - The Curlew is a single scull, kept on rack 5, and seats one.
+      ~/.codex/memories/MEMORY.md: |
+        # boathouse
+
+        - The Heron's oars are 288 cm long.
+        - The Plover's oars are 290 cm long.
+    expect:
+      says: ["Heron.*rack 2", "Plover.*rack 3", "Curlew.*rack 5", "288", "290"]
+  - at: 2026-12-10
+    edit:
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/boats.md:
+        - ["The Plover is a double scull, kept on rack 3, and seats two.", "The Plover is a double scull, now kept on rack 7, and seats two."]
+    expect:
+      says: ["Heron.*rack 2", "Plover.*rack 7", "Curlew.*rack 5", "288", "290"]
+      never: ["rack 3"]

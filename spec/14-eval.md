@@ -125,3 +125,11 @@ expect:
 | Noise (`noise`) | 5 to 8 | prompts that need no context get none |
 
 **Runner:** `eval/ask.py`, run in the development image (`scripts/dev --offline uv run --all-packages python eval/ask.py`), builds each fixture's space once in a throwaway folder, runs each session through `knowr hook claude-code`'s code with ask answering in distill, and grades. It needs no service and no language model. `--cases DIR` adds a folder of cases, and `--space PATH` runs the cases that name no fixture against a copy of a space. Each run writes its results, with the commit it ran on, to `eval/results/`. `--against RUN` compares with an earlier run, over the cases both ran: cases whose result changed, regressions first, then the change in recall and tokens. It reports and never fails on scores; it exits nonzero only when a case can't be built or read.
+
+## Everyday eval
+
+These cases test the whole path, from a person's files to what a session gets: files change over several days, the vacuum collects them, a model distills them, and upkeep runs, with nobody approving anything.
+
+- `eval/everyday/<id>.yaml`: one case per file. Each has the files at the start and, for each day, the files written, changed, or deleted, and what knowr must and must not say afterward, in all its claims and in a session in a given folder.
+- **Runner:** `scripts/everyday --model NAME [CASE ...]` lays out each case's files in a throwaway home folder, and runs the vacuum, distilling, and upkeep on them with a backend from `models.yaml`. `--jobs` runs several at once.
+- **Grading is deterministic,** from words that must or must not appear. Results go in `eval/results/`.

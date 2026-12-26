@@ -279,7 +279,7 @@ def test_grounding_needs_names_numbers_and_versions_from_the_cited_lines(setup):
 def test_a_new_source_must_have_the_claims_names_and_numbers(setup):
     found = messages(check(setup, submission(add_source("kp2r8tc", [source(2)]), add_source("k5h2w8e", [source(2)]))))
     assert found == [
-        (0, "sources", "the cited lines don't have the claim's curve25519-sha256 (not in any source). Cite lines that say what the claim says, or replace the claim with replace_claim in the source's words"),
+        (0, "sources", "the cited lines don't have the claim's curve25519-sha256 (not in any source). Cite lines that say what the claim says, or use add_claim for what these lines say. Use replace_claim only when they show that the claim is wrong now, and keep the rest of it as worded"),
     ]
 
 

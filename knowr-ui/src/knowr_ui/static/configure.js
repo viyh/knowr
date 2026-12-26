@@ -78,8 +78,16 @@ const SETTINGS = {
     ["What applies on its own", [
       ["approvals.defaults.action", "Changes to pages", "What happens to a change when no rule below says otherwise.", { choices: { auto: "Apply", "auto-if-additive": "Apply if it only adds", review: "Wait for me" } }],
       ["config.tell.vacuum_action", "What the vacuum collects", "Whether it follows the same rules, or always waits.", { choices: { rules: "Same rules", review: "Wait for me" } }],
-      ["config.tell.uncollected", "When you stop collecting a folder", "What happens to claims that came only from it. Undo brings removed ones back.", { choices: { remove: "Remove its claims", keep: "Keep its claims" } }],
       ["approvals.apply_after", "Stop waiting after", "A change that has waited this long is settled without you, except rules from a project's own files.", { units: WAIT_UNITS }],
+    ]],
+    ["When your files change", [
+      ["config.tell.deleted", "When you delete a line", "What happens to the claims that came from it, even if an agent noted the same. Undo brings removed ones back.", { choices: { remove: "Remove its claims", keep: "Keep its claims" } }],
+      ["config.tell.uncollected", "When you stop collecting a folder", "What happens to claims that came only from it. Undo brings removed ones back.", { choices: { remove: "Remove its claims", keep: "Keep its claims" } }],
+      ["config.check.enabled", "Check related claims", "When a claim is new or changed, the model compares it with others that are close in meaning, and takes out what's outdated."],
+      ["config.check.similar", "How similar", "How close in meaning two claims must be to compare them, up to 1. Lower finds more, and takes longer.", { step: 0.01 }],
+      ["config.check.same_page", "How similar on one page", "The same, for two claims on the same page, which are more often about one thing.", { step: 0.01 }],
+      ["config.check.limit", "Most checks", "The most checks to start at a time. The rest follow.", { unit: "checks" }],
+      ["approvals.your_files", "Files you write", "Labels of collected files that you write yourself. They win over what agents note. One on each line.", { lines: true }],
     ]],
     ["Always wait for me", [
       ["approvals.wait.conflict", "Claims that contradict another", "Otherwise the two become a dispute."],
@@ -98,8 +106,8 @@ const SETTINGS = {
       ["approvals.rules", "Rules for some pages", "The last rule that matches a page decides for it.", { rows: "rule" }],
     ]],
     ["Disputes and dates", [
-      ["approvals.disputes.lead", "Lead that settles a dispute", "How many more sources one side needs to win on its own.", { unit: "ahead" }],
-      ["approvals.disputes.settle_after", "Settle a dispute after", "Then the side with more sources wins, or on a tie the one with the newer source.", { units: WAIT_UNITS }],
+      ["approvals.disputes.lead", "Lead that settles a dispute", "How much more support one side needs to win on its own. Only matters when the space has several members.", { unit: "ahead" }],
+      ["approvals.disputes.settle_after", "Settle a dispute after", "Then the side with more support wins, or on a tie the one with the newer source. What you wrote wins over an agent's note at once.", { units: WAIT_UNITS }],
       ["approvals.disputes.lower_priority", "When a lower-priority member disagrees", "Only matters when the space has several members.", { choices: { dispute: "Make it a dispute", replace: "Replace the claim", note: "Leave it out, with a note" } }],
       ["approvals.late_facts", "Older facts that arrive late", "What to do with a fact older than the claim it would replace.", { choices: { history: "Keep as an earlier version", dispute: "Make it a dispute" } }],
       ["approvals.undated_since", "Date of a claim without one", "What an older fact is compared with.", { choices: { source: "Its newest source's date", recorded: "The day it was recorded" } }],
@@ -520,7 +528,8 @@ async function modelsTab() {
 
 const PRESETS = { "claude-code": "Claude Code", codex: "Codex", agy: "agy", projects: "Project files" };
 const ORDER = Object.keys(PRESETS);
-const OPTIONS = { rollout_summaries: "Session summaries" };
+const OPTIONS = { rollout_summaries: "Session summaries", new_projects: "New projects on their own" };
+const ABOUT_OPTIONS = { new_projects: "Finds a new project's memory without starting the vacuum again. The vacuum can then see all of ~/.claude/projects, transcripts too, but has no network and still reads only the files below." };
 
 /** What a type of folder reads, straight from its preset. */
 const reads = (preset) => h("div", { class: "cell long" }, h("span", null, "What it reads"),
@@ -537,7 +546,8 @@ function folderForm(found, item, index, close, save) {
   const include = field({ value: (entry.include ?? []).join(", "), placeholder: "**/*.md" });
   const exclude = field({ value: (entry.exclude ?? []).join(", "), placeholder: "Optional" });
   const kind = field({ value: entry.kind ?? "", placeholder: "Optional, such as reference" });
-  const projects = h("textarea", { rows: 3, spellcheck: "false", placeholder: "~/Code/orchard" }, (entry.projects ?? []).join("\n"));
+  const lines = (key, placeholder) => h("textarea", { rows: 2, spellcheck: "false", placeholder }, (entry[key] ?? []).join("\n"));
+  const [find, projects, owners, mine, notMine] = [lines("find", "~/Code"), lines("projects", "~/Work/orchard"), lines("owners", "github.com/rowan"), lines("mine", "Optional"), lines("not_mine", "Optional")];
   const enabled = new Set(entry.enable ?? []);
   const parts = h("div", { class: "parts" });
   const draw = () => {
@@ -545,9 +555,14 @@ function folderForm(found, item, index, close, save) {
     path.placeholder = chosen?.path ?? "~/notes";
     name.placeholder = chosen?.name ?? "notes";
     fill(parts, part("Collects", null, preset), part("Name", "Lowercase letters, digits, and dashes.", name),
-      chosen?.projects ? part("Projects", "One folder on each line. List only projects whose files you trust: a copy of someone else's has their rules in it.", projects, true) : part("Folder", chosen ? "Leave it empty for the usual place." : "A folder on this computer, in full or starting with ~/.", path),
-      !chosen && part("Files", "Patterns, separated by commas.", include), part("Leave out", "Patterns, separated by commas.", exclude), !chosen && part("What they're for", "A hint for the model.", kind),
-      chosen?.options.map((option) => h("label", { class: "cell check" }, h("input", { type: "checkbox", role: "switch", checked: enabled.has(option), onchange: (event) => enabled[event.target.checked ? "add" : "delete"](option) }), h("span", null, OPTIONS[option] ?? option))),
+      chosen?.projects ? [
+        part("Folders that hold your projects", "Each folder in one of these is a project, and new ones are found on their own. The vacuum can see everything in them, but has no network and reads only the files below. One on each line.", find, true),
+        part("Your repositories", "Whose repositories are yours. knowr asks about a project from anyone else's before it reads it. One on each line.", owners, true),
+        part("Single projects", "Project folders somewhere else. The vacuum sees only the files below in these. List only ones whose files you trust. One on each line.", projects, true),
+        part("Also yours", "Projects from someone else's repository that count as yours.", mine, true), part("Leave out", "Projects to never read.", notMine, true),
+      ] : part("Folder", chosen ? "Leave it empty for the usual place." : "A folder on this computer, in full or starting with ~/.", path),
+      !chosen && part("Files", "Patterns, separated by commas.", include), part(chosen?.projects ? "Leave out files" : "Leave out", "Patterns, separated by commas.", exclude), !chosen && part("What they're for", "A hint for the model.", kind),
+      chosen?.options.map((option) => h("label", { class: ABOUT_OPTIONS[option] ? "cell check long" : "cell check" }, h("input", { type: "checkbox", role: "switch", checked: enabled.has(option), onchange: (event) => enabled[event.target.checked ? "add" : "delete"](option) }), h("div", null, h("span", null, OPTIONS[option] ?? option), ABOUT_OPTIONS[option] && h("small", null, ABOUT_OPTIONS[option])))),
       chosen && reads(chosen));
   };
   preset.addEventListener("change", draw);
@@ -557,10 +572,11 @@ function folderForm(found, item, index, close, save) {
     const chosen = found.presets.find((one) => one.name === preset.value);
     const wanted = {
       name: name.value.trim() || chosen?.name, preset: chosen?.name, path: chosen?.projects ? "" : path.value.trim().replace(/(.)\/+$/, "$1"), enable: chosen ? [...enabled].filter((option) => chosen.options.includes(option)) : [],
-      projects: chosen?.projects ? split(projects.value) : [], include: chosen ? [] : list(include).length ? list(include) : ["**/*.md"], exclude: list(exclude), kind: chosen ? "" : kind.value.trim(),
+      ...Object.fromEntries(Object.entries({ find, projects, owners, mine, not_mine: notMine }).map(([key, field]) => [key, chosen?.projects ? split(field.value).map((line) => line.replace(/(.)\/+$/, "$1")) : []])), include: chosen ? [] : list(include).length ? list(include) : ["**/*.md"], exclude: list(exclude), kind: chosen ? "" : kind.value.trim(),
     };
     if (!wanted.name) throw new Error("Give the folder a name.");
-    if (chosen?.projects && !wanted.projects.length) throw new Error("List at least one project folder.");
+    if (chosen?.projects && !wanted.find.length && !wanted.projects.length) throw new Error("Name a folder that holds your projects, or a single project.");
+    if (!wanted.find.length) wanted.owners = wanted.mine = wanted.not_mine = [];
     const folder = Object.fromEntries(Object.entries(wanted).filter(([, value]) => value?.length));
     await save({ folders: item ? found.folders.with(index, folder) : [...found.folders, folder] }, `Saved ${folder.name}`);
   });
@@ -571,6 +587,7 @@ async function vacuumTab() {
   let [found, health] = await Promise.all([api.vacuum(), read()]);
   let editing = null;
   const list = h("div");
+  const asked = h("div");
   const times = h("div");
   const command = h("div");
   const running = () => health.parts.find((item) => item.part === "vacuum" && item.status === "running" && item.state.file);
@@ -587,12 +604,28 @@ async function vacuumTab() {
       : missing.length ? [h("p", null, `The vacuum can't see ${missing.join(" and ")} yet. Docker lets it read a new folder only when it starts, so run this in a copy of knowr's repository:`), copyable(script("knowr-vacuum --watch"))]
       : h("p", { class: "good" }, icon("check"), "The vacuum is running with these settings."));
   };
+  let questions = null;
+  const drawAsked = () => {
+    const waiting = found.folders.flatMap((folder) => (running()?.state.folders.find((one) => one.name === folder.name)?.asking ?? []).map((one) => ({ folder, ...one })))
+      .filter(({ folder, project, owner }) => ![...(folder.mine ?? []), ...(folder.not_mine ?? [])].includes(project) && !(folder.owners ?? []).includes(owner));
+    const key = JSON.stringify(waiting);
+    if (key === questions) return;
+    questions = key;
+    const settle = (folder, change, message) => save({ folders: found.folders.map((one) => one.name === folder.name ? { ...one, ...change } : one) }, message).catch((error) => toast(error.message, { bad: true }));
+    const add = (folder, key, value) => ({ [key]: [...(folder[key] ?? []), value] });
+    fill(asked, waiting.length > 0 && box(["Are these yours? ", info("projects")], {}, h("div", null, waiting.map(({ folder, project, owner }) => h("div", { class: "entry" },
+      h("div", null, h("div", { class: "named" }, h("strong", null, project)), h("p", null, "Its repository belongs to ", h("code", null, owner), ".")),
+      h("div", { class: "controls" }, h("button", { onclick: () => settle(folder, add(folder, "mine", project), `knowr will read ${project}`) }, "Mine"),
+        owner.includes("/") && h("button", { onclick: () => settle(folder, add(folder, "owners", owner), `knowr will read every project from ${owner}`) }, `All from ${owner.split("/").at(-1)}`),
+        h("button", { onclick: () => settle(folder, add(folder, "not_mine", project), `knowr won't read ${project}`) }, "Not mine")))))));
+  };
   const save = async (values, message) => {
     found = await api.saveVacuum({ ...values, version: found.version });
     editing = null;
     toast(found.removed ? `${message}, and removed ${count(found.removed, "claim")} that came only from there. You can undo that in Recent.` : message);
     draw();
     drawCommand();
+    drawAsked();
   };
   const close = () => {
     editing = null;
@@ -610,12 +643,13 @@ async function vacuumTab() {
     fill(list, editing === "" && folderForm(found, null, null, close, save),
       found.folders.map((item, index) => editing === index ? folderForm(found, item, index, close, save) : h("div", { class: "entry" },
         h("div", null, h("div", { class: "named" }, h("strong", null, item.name), item.preset && h("span", { class: "pill" }, PRESETS[item.preset] ?? item.preset)),
-          h("p", null, h("code", null, item.projects?.join(", ") ?? item.path ?? found.presets.find((one) => one.name === item.preset)?.path), item.include && `, ${item.include.join(", ")}`, item.exclude && `, except ${item.exclude.join(", ")}`,
+          h("p", null, h("code", null, [...(item.find ?? []).map((folder) => `${folder}/*`), ...(item.projects ?? [])].join(", ") || item.path || found.presets.find((one) => one.name === item.preset)?.path), item.include && `, ${item.include.join(", ")}`, item.exclude && `, except ${item.exclude.join(", ")}`,
             item.enable && `, with ${item.enable.map((option) => (OPTIONS[option] ?? option).toLowerCase()).join(", ")}`)),
         h("div", { class: "controls" },
           asking("Remove", "danger", `Stop collecting ${item.name}?${found.uncollected === "remove" ? " Claims that came only from it go too. You can undo that in Recent." : ""}`, "Remove", () => save({ folders: found.folders.toSpliced(index, 1) }, `Removed ${item.name}`)),
           h("button", { "aria-label": `Edit ${item.name}`, onclick: () => { editing = index; draw(); } }, "Edit")))),
-      found.folders.length === 0 && editing !== "" && h("p", { class: "none" }, "No folders yet. Add the agents whose memory knowr should collect."));
+      found.folders.length === 0 && editing !== "" && h("p", { class: "none" }, "No folders yet. Add the agents whose memory knowr should collect."),
+      found.folders.length > 0 && editing !== "" && !found.folders.some((folder) => folder.preset === "projects") && h("p", { class: "none" }, "knowr doesn't read your projects' own files, such as AGENTS.md. Add Project files to collect them."));
     fill(times, found.folders.length > 0 && box("Timing", {},
       watch("interval", "Check every", "How often it looks for new and changed files."),
       watch("settle", "Wait until unchanged for", "So a file you're still editing isn't sent halfway."),
@@ -624,12 +658,15 @@ async function vacuumTab() {
   };
   draw();
   drawCommand();
+  drawAsked();
   return [[
+    asked,
     box(["Folders ", info("vacuum")], { beside: [add, guide(...GUIDES.vacuum)] }, list, h("div", { class: "vacuum-now" }, command)),
     times,
   ], async () => {
     health = await read();
     drawCommand();
+    drawAsked();
   }];
 }
 

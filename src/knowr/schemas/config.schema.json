@@ -38,7 +38,8 @@
         "max_submissions": {"type": "integer", "minimum": 1, "maximum": 20, "default": 3},
         "max_claim_length": {"type": "integer", "minimum": 500, "maximum": 5000, "default": 1000},
         "vacuum_action": {"enum": ["review", "rules"], "default": "rules"},
-        "uncollected": {"enum": ["remove", "keep"], "default": "remove"}
+        "uncollected": {"enum": ["remove", "keep"], "default": "remove"},
+        "deleted": {"enum": ["remove", "keep"], "default": "remove", "description": "What happens to claims whose lines a person deletes from their own files."}
       }
     },
     "lint": {
@@ -60,6 +61,18 @@
         "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 20, "description": "The most changes each stage of a run can start."},
         "similar": {"type": "number", "minimum": 0.5, "maximum": 1, "default": 0.85, "description": "How close in meaning two claims must be to look at them together."},
         "page_size": {"type": "integer", "minimum": 20, "maximum": 1000, "default": 50, "description": "A page with more claims than this is organized into a main page and subpages. Policy pages stay whole."}
+      }
+    },
+    "check": {
+      "type": "object",
+      "description": "Checking claims that are close in meaning against each other, so an outdated one doesn't stay beside a new one.",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "enabled": {"type": "boolean", "default": true},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 20, "description": "The most changes a round can start."},
+        "similar": {"type": "number", "minimum": 0.5, "maximum": 1, "default": 0.75, "description": "How close in meaning two claims must be to check them against each other."},
+        "same_page": {"type": "number", "minimum": 0.5, "maximum": 1, "default": 0.65, "description": "The same, for two claims on one page."}
       }
     },
     "channels": {

@@ -1,0 +1,29 @@
+id: same-file-twice
+about: AGENTS.md copied to CLAUDE.md counts as both files, so changing both changes it, and removing one loses nothing.
+projects: ["~/Code/boathouse"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/Code/boathouse/AGENTS.md: &first |
+        # Boathouse
+
+        - The API listens on port 4100.
+        - Never deploy during a regatta.
+      ~/Code/boathouse/CLAUDE.md: *first
+    expect:
+      once: ["4100", "regatta"]
+  - at: 2026-12-10
+    write:
+      ~/Code/boathouse/AGENTS.md: &second |
+        # Boathouse
+
+        - The API listens on port 4250.
+        - Never deploy during a regatta.
+      ~/Code/boathouse/CLAUDE.md: *second
+    expect:
+      once: ["4250", "regatta"]
+      never: ["4100"]
+  - at: 2026-12-12
+    delete: ["~/Code/boathouse/AGENTS.md"]
+    expect:
+      once: ["4250", "regatta"]

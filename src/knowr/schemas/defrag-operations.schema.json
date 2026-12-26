@@ -17,6 +17,8 @@
           {"$ref": "#/$defs/merge_claims"},
           {"$ref": "#/$defs/move_claims"},
           {"$ref": "#/$defs/dispute_claims"},
+          {"$ref": "#/$defs/remove_claim"},
+          {"$ref": "#/$defs/replace_claim"},
           {"$ref": "#/$defs/create_page"},
           {"$ref": "#/$defs/join_pages"}
         ]
@@ -25,6 +27,7 @@
   },
   "$defs": {
     "claims": {"type": "array", "items": {"type": "string"}, "description": "Claim IDs from the worksheet."},
+    "by": {"anyOf": [{"type": "string"}, {"type": "null"}], "description": "The ID of the claim that makes it outdated, or null when a line in the source marked Taken out does."},
     "join_pages": {
       "type": "object",
       "description": "One subject, with every page about it. The claims of all of them go to its main page.",
@@ -68,6 +71,31 @@
         "op": {"type": "string", "enum": ["dispute_claims"]},
         "claims": {"$ref": "#/$defs/claims"},
         "note": {"type": "string", "description": "What they disagree on."}
+      }
+    },
+    "remove_claim": {
+      "type": "object",
+      "description": "All of a claim is outdated.",
+      "additionalProperties": false,
+      "required": ["op", "claim", "by", "reason"],
+      "properties": {
+        "op": {"type": "string", "enum": ["remove_claim"]},
+        "claim": {"type": "string", "description": "The outdated claim's ID."},
+        "by": {"$ref": "#/$defs/by"},
+        "reason": {"type": "string", "description": "What changed, in one line."}
+      }
+    },
+    "replace_claim": {
+      "type": "object",
+      "description": "Part of a claim is outdated: say only the rest.",
+      "additionalProperties": false,
+      "required": ["op", "claim", "text", "by", "reason"],
+      "properties": {
+        "op": {"type": "string", "enum": ["replace_claim"]},
+        "claim": {"type": "string", "description": "The claim's ID."},
+        "text": {"type": "string", "description": "The claim without its outdated part, in its own words, with nothing added."},
+        "by": {"$ref": "#/$defs/by"},
+        "reason": {"type": "string", "description": "What changed, in one line."}
       }
     },
     "create_page": {

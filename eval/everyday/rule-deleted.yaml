@@ -1,0 +1,29 @@
+id: rule-deleted
+about: A rule deleted from the person's own file is gone everywhere, though an agent's note repeats it.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # How to work with me
+
+        - Write commit subjects in the past tense.
+        - Put a limerick at the top of every README.
+        - Give every database table a comment.
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/readme.md: |
+        ---
+        name: readme
+        description: READMEs open with a limerick
+        metadata:
+          type: feedback
+        ---
+
+        Every README Rowan owns opens with a limerick. The boathouse one is about a leaky canoe.
+    expect:
+      says: ["limerick"]
+  - at: 2026-12-10
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["- Put a limerick at the top of every README.\n", ""]
+    expect:
+      says: ["past tense", "database table"]
+      never: ["(every|each|all) README.*limerick", "limerick.*(every|each|all) README", "opens about"]

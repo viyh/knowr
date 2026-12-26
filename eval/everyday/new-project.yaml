@@ -1,0 +1,43 @@
+id: new-project
+about: A project started later is found in the parent folder, its files are read, and its rules stay its own.
+find: ["~/Code"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # How to work with me
+
+        - Write commit subjects in the past tense.
+      ~/Code/boathouse/AGENTS.md: |
+        # Boathouse
+
+        - Never deploy during a regatta.
+    expect:
+      says: ["regatta", "past tense"]
+  - at: 2026-12-10
+    write:
+      ~/Code/kiln/AGENTS.md: |
+        # Kiln
+
+        Logs firings of the studio kiln.
+
+        - Store temperatures in Celsius.
+        - Never open the door above 120 degrees.
+      ~/.claude/projects/-home-rowan-Code-kiln/memory/probe.md: |
+        ---
+        name: probe
+        description: The kiln's probe
+        metadata:
+          type: reference
+        ---
+
+        The kiln's probe is a type K thermocouple.
+    expect:
+      says: ["Celsius", "120", "type K", "regatta"]
+      sessions:
+        ~/Code/kiln:
+          says: ["Celsius", "120", "past tense"]
+          never: ["regatta"]
+        ~/Code/boathouse:
+          says: ["regatta", "past tense"]
+          never: ["Celsius"]

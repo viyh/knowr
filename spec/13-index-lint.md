@@ -55,7 +55,7 @@ Runs start:
 
 Each later stage of a run also waits for a chosen model that isn't paused, and for the search model to have read every claim.
 
-The watcher distills them after every other change. A worksheet has the claims to look at in full, the sections of their subjects' pages, and the paths of the other pages. A gather's has an outline of each page instead: its title, sections, and number of claims, the 3 claims most like the rest of the page, the 3 files most of its claims come from, up to 3 subjects its claims are near, and in `apart`, the pairs of pages that a person kept apart by rejecting or undoing a join. The instructions are the defrag guide (`src/knowr/schemas/defrag.md`, `knowr schema defrag`), version `defrag/0.1`, and `answer_with` names the operations an answer can have. `distill` over MCP, and `knowr distill` without `--model`, pass over a run's changes unless one is named. `knowr distill --model` takes them in turn. The operations are in [`defrag-operations.schema.json`](../src/knowr/schemas/defrag-operations.schema.json):
+The watcher distills them after every other change. A worksheet has the claims to look at in full, the sections of their subjects' pages, and the paths of the other pages. A gather's has an outline of each page instead: its title, sections, and number of claims, the 3 claims most like the rest of the page, the 3 files most of its claims come from, up to 3 subjects its claims are near, and in `apart`, the pairs of pages that a person kept apart by rejecting or undoing a join. The instructions are the defrag guide (`src/knowr/schemas/defrag.md`, `knowr schema defrag`), version `defrag/0.2`, and `answer_with` names the operations an answer can have. `distill` over MCP, and `knowr distill` without `--model`, pass over a run's changes unless one is named. `knowr distill --model` takes them in turn. The operations are in [`defrag-operations.schema.json`](../src/knowr/schemas/defrag-operations.schema.json):
 
 | Operation | Stage | Fields | Effect |
 |---|---|---|---|
@@ -84,10 +84,37 @@ Checks, besides the ones for every page change:
 - Claims that end on different dates, that are in a dispute, or that have no sources can't be merged.
 - Claims on `policy` pages aren't strays, and strays never move to one.
 - A merge that leaves out any other word is sent back once to put it in. If it still does, it waits for a person when the `wait.merge` setting is on ([09-review.md](09-review.md#approval-rules)).
+- A check that removes a claim is sent back once when the claim has checkable tokens ([08-operations.md](08-operations.md#validation)) that the newer claim, or what the person took out, doesn't, to keep what still holds.
 
 An answer that's sent back once is sent back only when it's the worksheet's first, passes every other check, and isn't the last try.
 
 On the last try, operations that still fail are left out, and their claims stay as they are. A page or heading left with nothing on it goes. Undoing a defrag puts every claim back where it was, except one that has moved on or changed since.
+
+## Checks
+
+A check compares claims that are close in meaning, so an outdated one doesn't stay beside a newer one. Upkeep opens checks while `check.enabled` is on, once no source waits to be distilled, a model that distills is chosen, and it isn't paused; a defrag waits until none is left. Each is a queued change on the `check` channel, with trust `agent`, and at most `check.limit` are opened at a time.
+
+**What's checked:**
+
+- A claim with up to 7 others at least `check.similar` alike (cosine similarity), or `check.same_page` for those on its page. A claim that changed is compared by what it says now and by what it said before, so a note that repeats the old version is found. Two claims that were in a check or a merge together aren't compared again, and a claim that's replaced counts as new. Claims that the newest version of one file both says aren't compared, and neither are rules for different places (two projects, or one project and everywhere) or claims in a dispute.
+- A claim that says more than the lines still in a person's file, with the lines they took out (`Taken out`) and the ones it cites that are still there (`Still there`).
+- Agents' claims alike enough to one that went because a person took it out, by the lower of the two settings, and recorded before that, up to 8, with what was taken out.
+
+Without a search model, only the second kind is checked.
+
+**The worksheet** has each claim in full, with what it said before its last two changes (`was`), the date it was `written`, `by` whom (`person` or `agent`), and its files. The guide is the defrag guide, and the operations are:
+
+| Operation | Fields | Effect |
+|---|---|---|
+| `remove_claim` | `claim`, `by`, `reason` | The claim goes. `by` is the claim that shows it's outdated, or null when a person took its text out. |
+| `replace_claim` | `claim`, `text`, `by`, `reason` | The claim is replaced by the part of it that still holds, with its own sources. When that part says nothing by itself, the claim goes instead. |
+
+When it isn't clear that a claim is outdated, it stays.
+
+- A replacement has no word its claim doesn't have, and keeps each command in backticks whole.
+- A claim isn't removed when the lines still there have at least half of its words.
+- An agent's claim never outdates a person's, and an older claim never outdates a newer one by the same kind of author.
+- Rules for different places both stay.
 
 ## Index (DuckDB, rebuildable)
 
@@ -97,11 +124,11 @@ Built by replaying main's first-parent history (an apply counts at the apply com
 - `every_page`: path, kind, title, owner, stale_after, keywords, number of claims, text, the commit and date of its last change, and whether it's archived. `page` is a view of the ones that aren't.
 - `section`: page, position, heading path, lines, and number of claims.
 - `keyword`: page, section, term, weight, and whether it came from frontmatter or was computed. Computed keywords are stored as the most common original word for each stem. Empty when the map is off.
-- `fact_claim_version`: claim ID, page, section, text, valid from/until, recorded from/to, status, replaced by, reason, strength, commit, and when it was recorded, not counting times it was archived or brought back. Each change on main to a claim's text, sources, or dates closes its open row and opens a new one; a claim that only moves to another page or section keeps its row and the date it was recorded. Status is `current`, `archived`, or, once the claim leaves main, `replaced` or `removed` (by a `Knowr-Remove` trailer, which gives the reason, or by an edit).
+- `fact_claim_version`: claim ID, page, section, text, valid from/until, recorded from/to, status, replaced by, reason, strength, commit, when it was recorded, not counting times it was archived or brought back, and when a person wrote its text on the page, if they did. Each change on main to a claim's text, sources, or dates closes its open row and opens a new one; a claim that only moves to another page or section keeps its row and the date it was recorded. Status is `current`, `archived`, or, once the claim leaves main, `replaced` or `removed` (by a `Knowr-Remove` trailer, which gives the reason, or by an edit).
 - `current_claim`: a view of the `fact_claim_version` rows that are current and still open, which everything that reads claims as they are now uses. `kept_claim` has the archived ones too.
 - `claim_source`: claim ID, raw path, line from/to, and whether it's for something kept from the claim it replaced, for current and archived claims.
 - `every_doc`: what's searched, one row per claim, section of uncited text, page title, heading, page's frontmatter keywords, and line of a queued source. A claim's row also has its passage: its page's title, its headings, and its text. The search model reads the passage, for searches, and the text alone, to compare claims. `doc` is a view of the rows that aren't archived.
-- `vector`: a passage, or a claim's text alone, and its vector. It holds one model's vectors, and they're made again when the model changes. Only passages with no vector yet are read, so a renamed page or heading has its claims read again. Vectors of passages no claim has are deleted. Empty when no model is used.
+- `vector`: a passage, a claim's text alone, or what a claim said before it changed, and its vector. It holds one model's vectors, and they're made again when the model changes. Only passages with no vector yet are read, so a renamed page or heading has its claims read again. Vectors of passages no claim has are deleted. Empty when no model is used.
 - `change`: each open change's ID, the commit its branch is at, its status, and when that commit was made.
 
 The full-text index covers the `every_doc` table. knowr rebuilds it in the same transaction as each update, so writes show up in searches at once and an update that fails leaves the index as it was. Each space has its own database file in `/var/cache/knowr`, outside `/data` ([02-deploy.md](02-deploy.md)). knowr brings it up to date before each read: it replays only the new commits when main has moved forward, and rebuilds it from git when it's missing, damaged, from another version of knowr, or when main's history was rewritten.

@@ -1,0 +1,38 @@
+id: tools-disagree
+about: Three tools remember one detail differently, and the newest word stands.
+days:
+  - at: 2026-10-05
+    write:
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/staging.md: |
+        ---
+        name: staging
+        description: The boathouse staging server
+        metadata:
+          type: reference
+        ---
+
+        The boathouse staging server is pine.example.net.
+    expect:
+      says: ["pine"]
+  - at: 2026-10-20
+    write:
+      ~/.gemini/AGENTS.md: |
+        # Notes
+
+        - The boathouse staging server is pine.example.net, reached over the VPN.
+    expect:
+      says: ["pine", "VPN"]
+  - at: 2026-12-10
+    write:
+      ~/.codex/memories/MEMORY.md: |
+        # boathouse
+
+        - The boathouse staging server is cedar.example.net.
+    expect: {}
+  - at: 2026-12-11
+    edit:
+      ~/.gemini/AGENTS.md:
+        - ["is pine.example.net, reached over the VPN", "moved to cedar.example.net, reached over the VPN"]
+    expect:
+      says: ["cedar", "VPN"]
+      never: ["is pine"]

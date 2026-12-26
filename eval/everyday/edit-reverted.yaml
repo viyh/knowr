@@ -1,0 +1,26 @@
+id: edit-reverted
+about: An edit that's taken back is taken back in knowr too.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Deploys
+
+        - Deploy only on Tuesdays.
+        - Tag every release.
+    expect:
+      says: ["Tuesday"]
+  - at: 2026-12-10
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["only on Tuesdays", "only on Mondays"]
+    expect:
+      says: ["Monday"]
+      never: ["Tuesday"]
+  - at: 2026-12-11
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["only on Mondays", "only on Tuesdays"]
+    expect:
+      says: ["Tuesday", "Tag"]
+      never: ["Monday"]

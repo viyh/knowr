@@ -27,6 +27,16 @@ Do they say the same thing about the same subject?
 - **They can't both be true** (two values for one thing, with no sign that they're from different times or places): `dispute_claims`.
 - **Different facts,** even if they read alike (two devices, two dates, a rule and the reason for another): nothing.
 
+## Check claims
+
+Someone may have changed their mind, or a fact may have changed, and an older claim still says it the old way. Each claim has the date it was `written`, `by` whom (the `person` or an `agent`), and in `was`, what it said before it changed. What it no longer says is over, so another claim that still says that is outdated too. Look for claims that can't both hold for the same thing:
+
+- **All of a claim is outdated:** `remove_claim`, with the newer claim that shows it in `by`. What the person wrote wins over what an agent wrote.
+- **Part of a claim is outdated:** `replace_claim`, with the rest of the claim in its own words, each command whole, and nothing added. If the rest tells nobody anything by itself, such as "The shop opens" without its hour, `remove_claim`.
+- **Anything else, or it isn't clear:** nothing. Claims that agree, repeat each other, add detail, or are about different projects, devices, people, or times all stay. So do what happened in the past, a list that lacks something newer, a rule with an exception to it, and the steps for one thing that a general rule would do another way.
+
+With a `Taken out` line, the person deleted that line from their own file, so it doesn't hold any more. `remove_claim` each claim that only says what it said, and `replace_claim` one that also says something else, with `by` null. Leave a claim that's about something else. A `Still there` line is in their file now and holds: leave a claim that says the same as one, in any words.
+
 ## Defrag a page
 
 The page is big. Organize it into a main page and subpages, by moving claims:

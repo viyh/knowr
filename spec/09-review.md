@@ -44,6 +44,8 @@ personal_data:
 
 own_instructions: [user-instructions, user-rules, auto-memory]
 
+your_files: [user-instructions, user-rules, project-instructions, project-rules]
+
 undated_since: source
 
 rules:
@@ -70,13 +72,14 @@ rules:
   - `truncated`: a worksheet whose budget left out claims on pages its sources name or citing earlier versions of their files ([07-tell-distill.md](07-tell-distill.md#choosing-context-deterministic)). Off by default.
   - `share`: any source that came on channel `share`. Off by default.
   - `merge`: claims merged into one that leaves out some of their words ([13-index-lint.md](13-index-lint.md#defrag)). On by default.
-  - `project_rules`: any change to a `policy` page with a source from a project's own files (origin tool `projects`, [11-vacuum.md](11-vacuum.md#projects)), since every agent gets policy pages in every project; or to the `Rules` section of a page whose file isn't named for that project's folder, since another project's sessions get those. Claims from those files that a defrag moves or merges count the same way. On by default. It waits until a person decides: `apply_after` doesn't apply it.
+  - `project_rules`: any change to a `policy` page with a source from a project's own files (origin tool `projects`, [11-vacuum.md](11-vacuum.md#projects)), since every agent gets policy pages in every project; or to the `Rules` section of a page whose file isn't named for that project's folder, since another project's sessions get those. Claims from those files that a defrag moves or merges count the same way. A project's rules normally go on its own page ([Project rules](#project-rules)), so this holds the ones that would still reach others. On by default. It waits until a person decides: `apply_after` doesn't apply it.
 - **`apply_after`:** how long a waiting change waits, as `30m`, `6h`, or `1d` (the default). Upkeep then applies it whatever it waited for, but for `project_rules`, its reasons kept as notes, under `waited past apply_after`; one whose apply fails goes back to be distilled again.
 - **`personal_data`:** what happens at intake to text that looks like personal data ([03-security.md](03-security.md#personal-data)). `mode` is `redact`, `approve`, or `allow` (the default; a space made with `--team` gets `redact`), `kinds` sets a mode for `email`, `phone`, `ip`, `home_path`, or `local_name`, and `allow` lists regular expressions whose full matches don't count, such as a team's own email domain (`'.*@crew\.example'`).
 
 - **Unstable:** the team surface may change or go without notice: `disputes.lead` and `disputes.lower_priority`, `late_facts`, `personal_data.kinds` and `personal_data.allow`, the `wait.share` setting, and the team features in [03-security.md](03-security.md#members) (members and priorities, sharing, team spaces, `undo --member`, `token revoke --member`, `connect --url`, `distill --every-space`). The behavior they tune stays; their defaults are what every space gets. The `wait` settings, `apply_after`, `disputes.settle_after`, and `personal_data.mode` are stable.
 
 - **Your own instructions:** files you write as instructions to agents, such as a CLAUDE.md or an agent's memories, read as instructions by design. When lines are skipped as instructions only from sources whose origin label `own_instructions` lists (as the vacuum names them, [11-vacuum.md](11-vacuum.md)), the change applies with a note, whatever `instruction` says; no claim may cite the lines either way. The default lists `user-instructions`, `user-rules`, and `auto-memory`; an empty list treats them like any other source.
+- **Your files:** `your_files` lists the origin labels of the files a person writes. A claim is a person's when one of its sources is such a file or has trust `owner`, or when a person last wrote its text on the page and committed it; every other claim is an agent's. [Resolving on its own](#resolving-on-its-own) and [What a person takes out](#what-a-person-takes-out) depend on it.
 - **Vacuum:** what the vacuum sends waits while `tell.vacuum_action` is `review`; with `rules`, the default, the rules decide ([04-store.md](04-store.md)).
 - **No operations:** a submission with no operations touches no pages, so it applies (recording the raw source on main) unless a `wait` setting applies.
 - **Strength:** a claim applied after a person approves it is `reviewed`. A claim applied automatically takes its source's trust (`agent` or `imported`; `owner` gives `reviewed`), so a person's reviewed claims always outrank it. A claim a person adds by editing main directly is `reviewed`. Later changes to a claim, such as an edit or a new source, keep its strength, and so does a claim an undo puts back.
@@ -85,10 +88,13 @@ rules:
 
 Before the operations are applied, knowr rewrites the ones whose case would wait for a person, unless that case's `wait` setting is on.
 
-**Support.** Each side of a dispute has support: the weight of each member behind it, counted once, where a member is behind a claim if one of their tokens sent one of its sources, and a member's weight is their `priority` in the instance's `members.yaml` plus 1, never below 0 ([03-security.md](03-security.md#members)). When one member is behind every side, as in a personal space, a side's support is instead the number of different places its sources came from (a file, or a told source). Sources in a claim's `keeps` don't count. A side wins once its support is `disputes.lead` (default 1) ahead of every other's.
+**Support.** Each side of a dispute has support: the weight of each member behind it, counted once, where a member is behind a claim if one of their tokens sent one of its sources, and a member's weight is their `priority` in the instance's `members.yaml` plus 1, never below 0 ([03-security.md](03-security.md#members)). A side wins once its support is `disputes.lead` (default 1) ahead of every other's. When one member is behind every side, as in a personal space, a side has support 1 if a person wrote one of its sources and 0 if not, so a side that a person wrote wins at once over one that only agents noted, however many did. Sources in a claim's `keeps` don't count.
+
+- **What a person wrote stands.** In a space with one member, an agent's source doesn't replace, remove, or dispute a person's claim: the operation is left out with a note. It can still add to one: a `replace_claim` that keeps every word of it applies, and keeps the claim's sources.
+- **The newer of two things a person wrote** replaces the older.
 
 - **A conflict becomes a dispute.** A `flag_conflict` with text is weighed against the claims it names: the source's side is its senders and sources. If either side wins, the source replaces the claim or is left out; otherwise it's added next to the claim, marked `disputes <id>` in its footnote ([05-claims.md](05-claims.md)), and `ask` and worksheets show both as disputed. One that names two claims and no text removes the losers if one claim wins, or else marks the newer as disputing the others. One that names a claim and no text, so there's nothing to weigh, applies as a note.
-- **New support settles a dispute.** An `add_source` for one side adds its senders and sources to that side, and the side wins once it's far enough ahead: the others are removed and its `disputes` goes. A member already behind the side adds nothing, so no one settles their own dispute by telling knowr again.
+- **New support settles a dispute.** An `add_source` for one side adds its senders to that side, and the side wins once it's far enough ahead: the others are removed and its `disputes` goes. A member already behind the side adds nothing, so no one settles their own dispute by telling knowr again.
 - **A lower-priority member changing a higher-priority member's claim:** `disputes.lower_priority` decides: `dispute` (the default) weighs the change as a conflict, `replace` lets it replace the claim, and `note` leaves it out with a note.
 - **A late fact:** `late_facts` decides: `history` (the default) adds the older fact as a past version, ending (`until`) the day the current claim began, and leaves the current claim as it is; `dispute` weighs it as a conflict.
 - **An older source:** a `replace_claim` whose sources are all older than the claim's newest one is left out, with a note, or weighed as a conflict when `late_facts` is `dispute`. A `remove_claim` like that is left out. A source's age is when its file was last modified, or else when knowr received it.
@@ -96,11 +102,29 @@ Before the operations are applied, knowr rewrites the ones whose case would wait
 - **Time settles the rest.** Upkeep, every 5 minutes (`KNOWR_UPKEEP_INTERVAL` seconds), settles each dispute older than `disputes.settle_after` (default `1d`): the side with more support stays, or on a tie the claim whose newest source is newer (or else the one recorded later), and the other is removed, with `Knowr-Decision: auto`. A dispute with a claim that's gone, because it was replaced or removed, ends at the next upkeep with nothing removed, in a commit on main, `knowr: end disputes`, and the web UI doesn't show it. A claim replaced or removed in a change isn't disputed by the same change.
 - **Each settled dispute is a change of its own:** one commit on main with a change ID, no sources, and a `Knowr-Settled: <claim> <page>` for each claim that stayed. It's listed, shown, and undone like any other change.
 
-Each rewrite adds a note to the change's reasons, such as `a new claim disputes kp2r8tc (1 to 1)` or `kept an older fact about kp2r8tc as history, until 2026-11-02`.
+Each rewrite adds a note to the change's reasons, such as `a new claim disputes kp2r8tc` or `kept an older fact about kp2r8tc as history, until 2026-11-02`.
+
+### Project rules
+
+A rule from a project's own files holds only in that project, and a rule from any other file a person writes holds everywhere:
+
+- An `add_claim` from a project's files on a `policy` page, or in the `Rules` of a page that isn't the project's, goes to the `Rules` of the project's own page instead: the page named for its folder, or a new `reference` page.
+- A project's change to a rule that isn't its own leaves that rule as it is, and adds the project's to its own page.
+- A project's file that repeats another project's own rule gets the rule on its own page, worded for it, so a change in one project leaves the other as it was.
+- A general file's change to a project's own rule leaves that rule as it is, and adds the general one to the page of general rules.
+
+### What a person takes out
+
+A line that a person deletes from one of their files takes its claims with it. Upkeep does this once no source waits to be distilled, while `tell.deleted` is `remove` ([04-store.md](04-store.md)):
+
+- **A claim goes** when the newest version of its file no longer says any of the lines it cites that a person wrote. A line counts as still there when that file, or another file a person writes, has its words, whatever its list mark, heading level, wrapping, or case. A deleted file says nothing. An agent's note that repeats the line doesn't keep the claim, and a line gone from an agent's own file removes nothing.
+- **A claim with only some of its lines left** is checked ([13-index-lint.md](13-index-lint.md#checks)) if it says more than those lines do.
+- **A rule on a `policy` page that only one project's own file still says** moves to that project's page.
+- It's one change on main, with a `Knowr-Remove` line for each claim, listed and undone like any other. A claim brought back by an undo stays, and so does one a person wrote on the page themselves.
 
 ## What applied, and undoing it
 
-- `knowr recent [--since 7d]` lists the changes that applied in that time (hours, days, or weeks), settled disputes included, newest first: the change, when, the files its sources came from, counts of new pages and claims added, replaced, removed, and given new sources, and a flag for anything worth a look: a note the approval rules made (a skipped secret, operations left out), replaced or removed claims, or an undo.
+- `knowr recent [--since 7d]` lists the changes that applied in that time (hours, days, or weeks), settled disputes included, newest first, but for checks that changed nothing: the change, when, the files its sources came from, counts of new pages and claims added, replaced, removed, and given new sources, and a flag for anything worth a look: a note the approval rules made (a skipped secret, operations left out), replaced or removed claims, or an undo.
 - `knowr show <change> [--source]` shows one change on the review screen, open or applied. An applied one shows how it applied, the notes the approval rules made, and how to undo it, or the undo that did.
 - `knowr undo <change> --reason TEXT [--redo]` undoes an applied change in a new commit on main, so history keeps both:
   - claims it added go (recorded as removed, with the reason), claims it replaced, edited, gave new sources, or removed come back as they were, claims it moved go back to their page and section, a heading it added goes once nothing is left under it, and a page it created goes once it has no claims left;

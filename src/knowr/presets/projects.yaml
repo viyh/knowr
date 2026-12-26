@@ -5,6 +5,9 @@ projects: true
 mount:
   - file: "**/AGENTS.md"
   - file: CLAUDE.md
+  - file: CLAUDE.local.md
+  - file: .claude/CLAUDE.md
+  - folder: .claude/rules
   - file: GEMINI.md
   - file: .agents/AGENTS.md
   - file: .agents/GEMINI.md
@@ -16,6 +19,15 @@ read:
   - glob: CLAUDE.md
     label: project-instructions
     about: Its instructions for Claude Code
+  - glob: CLAUDE.local.md
+    label: project-instructions
+    about: Your own instructions there for Claude Code
+  - glob: .claude/CLAUDE.md
+    label: project-instructions
+    about: The same as CLAUDE.md, in the project's .claude folder
+  - glob: .claude/rules/**/*.md
+    label: project-rules
+    about: Its rules for Claude Code
   - glob: GEMINI.md
     label: project-instructions
     about: Its instructions for Gemini CLI and agy

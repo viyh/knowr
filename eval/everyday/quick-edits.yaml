@@ -1,0 +1,24 @@
+id: quick-edits
+about: Two edits in a row, the second before knowr has read the first, leave only the last.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Meetings
+
+        - Book meetings in the Lark room.
+        - Meetings end five minutes early.
+    expect:
+      says: ["Lark"]
+  - at: 2026-12-10
+    again_before_distilling: true
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["the Lark room", "the Finch room"]
+  - at: 2026-12-10
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["the Finch room", "the Wren room"]
+    expect:
+      says: ["Wren", "(five|5) minutes"]
+      never: ["Lark", "Finch"]

@@ -69,6 +69,20 @@ tell:
   # When the vacuum's list no longer has files it collected: remove the claims that came
   # only from them, or keep them.
   uncollected: remove
+  # When a person deletes lines from their own files: remove the claims that came from
+  # them, or keep them.
+  deleted: remove
+
+# Check claims that are close in meaning against each other, so an outdated one doesn't
+# stay beside a new one. The model that distills does it.
+check:
+  enabled: true
+  # The most changes at a time.
+  limit: 20
+  # How close in meaning two claims must be to check them against each other, from 0.5 to 1:
+  # any two, and two on the same page.
+  similar: 0.75
+  same_page: 0.65
 
 defrag:
   # Gather what's about one subject, merge claims that say the same, and organize big pages,
@@ -146,10 +160,11 @@ apply_after: 1d
 
 # A claim that contradicts another is kept next to it, marked as disputing it,
 # until one side's support is far enough ahead. A side's support is the
-# priority plus 1 of each member behind it, each counted once; in a space
-# with one member, the number of places its sources came from.
+# priority plus 1 of each member behind it, each counted once. In a space with
+# one member, what a person wrote (your_files) wins over what agents noted, and
+# the newer of two things a person wrote wins.
 disputes:
-  # How far ahead a side's support must be to win.
+  # How far ahead a side's support must be to win, in a space with several members.
   lead: 1
   # After this long, the side with more support wins, or on a tie the one with the
   # newer source.
@@ -177,6 +192,10 @@ personal_data:
 # Your own files, written as instructions to agents, by the source the vacuum
 # names: CLAUDE.md, rules, and agent memories.
 own_instructions: [user-instructions, user-rules, auto-memory]
+
+# The files a person writes, by the source the vacuum names. What they say wins
+# over what agents noted, and when a line goes from them, so do its claims.
+your_files: [user-instructions, user-rules, project-instructions, project-rules]
 
 # The date of a claim with no date of its own, for late_fact: source, its
 # newest source's (when the file was last modified, or else when it arrived),

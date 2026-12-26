@@ -19,7 +19,7 @@ Agents on this computer connect through `docker exec` and need no token. One tha
 
 ## Hooks
 
-An agent calls `ask` when it decides to. Hooks make that automatic in Claude Code, Codex, and agy: each session starts with your standing rules (the project's own, then the claims on your `policy` pages) and a map of what knowr covers, and each prompt gets the notes that match it.
+An agent calls `ask` when it decides to. Hooks make that automatic in Claude Code, Codex, and agy: each session starts with your standing rules (the project's own, what your instruction files say, and the other claims on your `policy` pages, with the ones the agent loads itself last) and a map of what knowr covers, and each prompt gets the notes that match it.
 
 `knowr connect` prints what to add for your agent:
 

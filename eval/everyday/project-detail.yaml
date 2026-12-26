@@ -1,0 +1,35 @@
+id: project-detail
+about: A detail corrected in a project's own file wins over agents' older notes about the project.
+projects: ["~/Code/boathouse"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/Code/boathouse/CLAUDE.md: |
+        # Boathouse
+
+        A booking site for rowing boats.
+
+        - The API listens on port 4100.
+        - Run tests with `make check`.
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/api.md: |
+        ---
+        name: api
+        description: How to reach the boathouse API
+        metadata:
+          type: project
+        ---
+
+        The boathouse API is at http://localhost:4100. Health check: /ping.
+      ~/.codex/memories/MEMORY.md: |
+        # boathouse
+
+        - The API runs on port 4100 behind Caddy.
+    expect:
+      says: ["4100", "make check"]
+  - at: 2026-12-10
+    edit:
+      ~/Code/boathouse/CLAUDE.md:
+        - ["port 4100", "port 4250"]
+    expect:
+      says: ["4250", "make check", "/ping", "Caddy"]
+      never: ["4100"]

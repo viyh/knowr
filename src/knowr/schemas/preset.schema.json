@@ -34,7 +34,8 @@
         "properties": {
           "file": {"$ref": "#/$defs/mount_path"},
           "folder": {"$ref": "#/$defs/mount_path"},
-          "option": {"$ref": "#/$defs/name"}
+          "option": {"$ref": "#/$defs/name"},
+          "whole": {"$ref": "#/$defs/name", "description": "The option that mounts the folder before the first * instead."}
         },
         "oneOf": [{"required": ["file"]}, {"required": ["folder"]}]
       }

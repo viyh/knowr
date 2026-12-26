@@ -1,0 +1,22 @@
+id: outside-a-project
+about: A session outside any project gets the general rules and no project's own.
+projects: ["~/Code/boathouse"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Rules
+
+        - Keep answers under ten lines.
+        - Use metric units.
+      ~/Code/boathouse/CLAUDE.md: |
+        # Boathouse
+
+        - Never deploy during a regatta.
+    expect:
+      sessions:
+        ~/Downloads:
+          says: ["ten lines", "metric"]
+          never: ["regatta"]
+        ~/Code/boathouse:
+          says: ["ten lines", "metric", "regatta"]

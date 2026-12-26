@@ -21,6 +21,10 @@ SIMILAR_CLAIMS = 6
 """The most claims in a group of similar ones."""
 PAGE_CLAIMS = 150
 """The most claims of a big page in a group."""
+CHECK_CLAIMS = 8
+"""The most claims checked against each other at a time."""
+CHANNELS = ("defrag", "check")
+"""The channels of sources that name claims to look at."""
 ROWS = 1000
 
 
@@ -32,7 +36,8 @@ class Group:
     - join: pages whose claims go to the page into, which gets title when it's new
     - strays: claims on other pages that may belong on the page into
     - similar: claims that may say the same
-    - organize: the claims of a big page"""
+    - organize: the claims of a big page
+    - check: claims that one of them may make outdated, or that may still say what's in gone"""
 
     kind: str
     claims: tuple[str, ...] = ()
@@ -40,6 +45,10 @@ class Group:
     into: str = ""
     pages: tuple[str, ...] = ()
     title: str = ""
+    gone: tuple[str, ...] = ()
+    """Lines that a person took out of their files."""
+    still: tuple[str, ...] = ()
+    """Lines that they still have, and that say some of a claim whose other lines are gone."""
 
     def text(self) -> str:
         """The group as a defrag's source says it."""
@@ -50,6 +59,7 @@ class Group:
             "strays": f"Defrag stray claims into {into}: {ids}",
             "similar": f"Defrag similar claims: {ids}",
             "organize": f"Defrag {page}: {ids}",
+            "check": f"Check claims: {ids}" + "".join(f"\nTaken out: {line}" for line in self.gone) + "".join(f"\nStill there: {line}" for line in self.still),
         }[self.kind] + "\n"
 
     def name(self) -> str:
@@ -64,6 +74,7 @@ class Group:
             "strays": f"Look at {len(self.claims)} stray claim{'' if len(self.claims) == 1 else 's'} for {short(self.into)}",
             "similar": f"Merge {len(self.claims)} similar claims",
             "organize": f"Organize {short(self.page)}",
+            "check": f"Check {len(self.claims)} claim{'' if len(self.claims) == 1 else 's'} against " + ("what you took out" if self.gone else "each other"),
         }[self.kind]
 
 
@@ -82,8 +93,16 @@ SOURCES = {
 }
 
 
+MERGED = "says the same"
+"""How the reason ends when a claim was merged into another."""
+CHECKED = re.compile(r"Check claims: (?P<claims>[^:\n]+)(?P<gone>(?:\nTaken out: .+)*)(?P<still>(?:\nStill there: .+)*)")
+
+
 def read(text: str) -> Group | None:
     """The group a defrag's source names."""
+    if match := CHECKED.fullmatch(text.strip()):
+        gone, still = re.findall(r"^Taken out: (.+)$", match["gone"], re.M), re.findall(r"^Still there: (.+)$", match["still"], re.M)
+        return Group("check", tuple(re.findall(rf"\b{CLAIM_ID}\b", match["claims"])), gone=tuple(gone), still=tuple(still))
     for kind, pattern in SOURCES.items():
         if match := pattern.fullmatch(text.strip()):
             found = match.groupdict()
@@ -123,6 +142,25 @@ def claims(con) -> list[tuple]:
         WHERE d.kind = 'claim' ORDER BY d.page, d.line_from
         """
     ).fetchall()
+
+
+def reworded(con) -> list[tuple]:
+    """What claims said before they changed, as claims() has them, newest first, each under the ID of the claim there
+    now. A claim merged into another counts for none."""
+    rows = con.execute(
+        "SELECT f.claim_id, f.replaced_by, f.page, f.text, v.v, f.reason FROM fact_claim_version f LEFT JOIN vector v ON v.passage = f.text "
+        "WHERE f.status = 'replaced' AND f.recorded_to IS NULL AND f.replaced_by IS NOT NULL ORDER BY f.recorded_from DESC, f.claim_id"
+    ).fetchall()
+    after = {row[0]: row[1] for row in rows}
+    found = []
+    for claim_id, by, page, text, vector, reason in rows:
+        if not (reason or "").endswith(MERGED):
+            seen = {claim_id}
+            while by in after and by not in seen:
+                seen.add(by)
+                by = after[by]
+            found.append((by, page, text, vector, None))
+    return found
 
 
 def study(rows: list[tuple], similar: float) -> Study:

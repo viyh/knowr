@@ -1,0 +1,27 @@
+id: events-kept
+about: Dated events of the same kind are each kept, because a later one doesn't make an earlier one untrue.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/projects/-home-rowan-Code-press/memory/repairs.md: |
+        ---
+        name: repairs
+        description: Repairs to the letterpress
+        metadata:
+          type: project
+        ---
+
+        - The letterpress got new rollers on 2026-10-05.
+        - The letterpress is oiled every Friday.
+    expect:
+      says: ["rollers", "Friday"]
+  - at: 2026-12-10
+    write:
+      ~/.codex/memories/MEMORY.md: |
+        # press
+
+        - The letterpress got a new drive belt on 2026-12-08.
+        - The letterpress is now oiled every Monday, not every Friday.
+    expect:
+      says: ["rollers.*2026-10-05|2026-10-05.*rollers", "belt.*2026-12-08|2026-12-08.*belt", "Monday"]
+      never: ["oiled every Friday"]

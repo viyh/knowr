@@ -715,7 +715,7 @@ def test_the_health_page_says_what_is_being_distilled_and_the_stage(instance, mo
 def test_a_name_is_how_a_source_starts():
     assert review.starts("# Harbor notes\n\nIt closes at dusk.\n") == "Harbor notes"
     assert review.starts("Defrag pages: pages/reference/boat.md\n") == "Defrag pages: pages/reference/boat.md"
-    assert review.starts(PAGES.text(), defrag=True) == "Gather 3 pages by subject"
+    assert review.starts(PAGES.text(), ours=True) == "Gather 3 pages by subject"
 
 
 def test_the_log_says_what_a_defrag_looked_at(boats):

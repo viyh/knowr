@@ -58,7 +58,7 @@ def summary(repo: Repo) -> list[dict]:
             "updated": datetime.fromtimestamp(item.updated).astimezone().isoformat(),
             "sources": paths,
             "origins": origins,
-            "starts": starts(text, origins == ["told via defrag"]),
+            "starts": starts(text, origins in [[f"told via {channel}"] for channel in close.CHANNELS]),
             "summary": repo.run("log", "-1", "--format=%s", item.head).strip() if distilled else None,
             "approvals": _trailer(repo, item.head, "Knowr-Approvals") if distilled else None,
             "arrived": int(repo.run("log", "-1", "--format=%at", f"{item.head}^" if distilled else item.head).strip()),
@@ -67,9 +67,9 @@ def summary(repo: Repo) -> list[dict]:
     return found
 
 
-def starts(text: str, defrag: bool = False) -> str:
-    """How a source starts, in one line, or what a defrag's looks at."""
-    group = close.read(text) if defrag else None
+def starts(text: str, ours: bool = False) -> str:
+    """How a source starts, in one line, or what a defrag's or a check's looks at."""
+    group = close.read(text) if ours else None
     return shorten(MARKER.sub("", group.name() if group else changes.first_line(text.splitlines())), STARTS_LIMIT, placeholder="...")
 
 
@@ -77,7 +77,7 @@ def name(repo: Repo, change_id: str) -> str | None:
     """What an open change is called: how its first source starts."""
     head = repo.resolve(changes.QUEUED_PREFIX + change_id) if changes.CHANGE_ID.fullmatch(change_id) else None
     for path in changes.added_sources(repo, head)[:1] if head else ():
-        return starts(repo.show(head, path).decode("utf-8", "replace"), json.loads(repo.show(head, changes.envelope_path(path)))["channel"] == "defrag")
+        return starts(repo.show(head, path).decode("utf-8", "replace"), json.loads(repo.show(head, changes.envelope_path(path)))["channel"] in close.CHANNELS)
     return None
 
 
@@ -298,14 +298,14 @@ def requeue(repo: Repo, change_id: str, head: str) -> str | None:
 def applied_changes(repo: Repo) -> list[dict]:
     """Every change that applied into main, oldest first: where it starts and ends there, when it applied, its
     decision, summary, operation counts, and the approval rules, the claims that stayed if it settled a dispute, each
-    with its page, and the undo that undid it, if one did."""
-    keys = ("Knowr-Change", "Knowr-Decision", "Knowr-Ops", "Knowr-Approvals", "Knowr-Settled", "Knowr-Undo")
+    with its page, the undo that undid it, if one did, and whether it's a check that changed nothing."""
+    keys = ("Knowr-Change", "Knowr-Decision", "Knowr-Ops", "Knowr-Approvals", "Knowr-Settled", "Knowr-Undo", "Knowr-Channel")
     fields = "%x1e%H%x1f%cI%x1f%s" + "".join(f"%x1f%(trailers:key={key},valueonly,separator=%x1d)" for key in keys)
     found: list[dict] = []
     by_id: dict[str, dict] = {}
     current, base, previous = None, None, None
     for record in repo.run("log", "--first-parent", "--reverse", f"--format={fields}", changes.MAIN).split("\x1e")[1:]:
-        commit, when, subject, change_id, decision, ops, approvals, settled, undone = (part.strip() for part in record.split("\x1f"))
+        commit, when, subject, change_id, decision, ops, approvals, settled, undone, channel = (part.strip() for part in record.split("\x1f"))
         if undone:
             if undone in by_id:
                 by_id[undone]["undone"] = {"commit": commit, "when": when, "decision": decision}
@@ -317,6 +317,7 @@ def applied_changes(repo: Repo) -> list[dict]:
                     "change": current, "base": base, "last": commit, "when": when, "decision": decision,
                     "summary": subject if ops else None, "ops": ops, "approvals": approvals, "undone": None,
                     "settled": dict(line.split(" ", 1) for line in settled.split("\x1d") if line),
+                    "quiet": ops == "none" and channel.startswith("check"),
                 }  # fmt: skip
                 found.append(entry)
                 by_id[current] = entry
@@ -352,15 +353,16 @@ def added(repo: Repo, entries: Sequence[dict]) -> dict[str, list[str]]:
 
 def recent(repo: Repo, since: datetime, limit: int | None = None) -> list[dict]:
     """Changes that applied since a time, newest first, and at most limit of them: when, the files their sources came
-    from, what a defrag's looked at, counts of what they changed, their decision, the notes approval rules made when
-    it applied them on its own, and what the claims that stayed say, for a settled dispute."""
-    entries = [entry for entry in applied_changes(repo) if datetime.fromisoformat(entry["when"]) >= since]
+    from, what a defrag's or a check's looked at, counts of what they changed, their decision, the notes approval rules
+    made when it applied them on its own, and what the claims that stayed say, for a settled dispute. Checks that
+    changed nothing are left out."""
+    entries = [entry for entry in applied_changes(repo) if datetime.fromisoformat(entry["when"]) >= since and not entry["quiet"]]
     entries = entries[-limit:] if limit else entries
     sources = added(repo, entries)
     blobs = repo.read_blobs(f"{entry['last']}:{changes.envelope_path(path)}" for entry in entries for path in sources[entry["change"]])
     looked = {
         entry["change"]: f"{entry['last']}:{path}"
-        for entry in entries for path in sources[entry["change"]] if json.loads(blobs[f"{entry['last']}:{changes.envelope_path(path)}"])["channel"] == "defrag"
+        for entry in entries for path in sources[entry["change"]] if json.loads(blobs[f"{entry['last']}:{changes.envelope_path(path)}"])["channel"] in close.CHANNELS
     }  # fmt: skip
     texts = repo.read_blobs(looked.values())
     pages = repo.read_blobs({f"{entry['last']}:{page}" for entry in entries for page in entry["settled"].values()})

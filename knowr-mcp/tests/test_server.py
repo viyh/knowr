@@ -19,8 +19,9 @@ import pytest
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
+from mcp.types import Implementation
 
-from knowr_mcp import cli
+from knowr_mcp import cli, server
 
 BIN = Path(sys.executable).parent
 
@@ -352,3 +353,22 @@ def test_mcp_over_http_acts_with_the_callers_token(service):
     envelope = json.loads(shown.stdout)
     assert (envelope["channel"], envelope["token"], envelope["note"]) == ("mcp", "http-writer", "over HTTP")
     assert envelope["client"]
+
+
+@pytest.mark.parametrize("name, tool", [("claude-code", "claude-code"), ("codex-mcp-client", "codex"), ("leaver", None)])
+def test_ask_says_which_agent_asks(socket_path, name, tool):
+    bodies = []
+
+    class Service(server.Client):
+        def request(self, method, parts, body=None, *args, **options):
+            if parts[-1] == "ask":
+                bodies.append(body)
+            return super().request(method, parts, body, *args, **options)
+
+    async def run():
+        client = Service(str(socket_path))
+        async with Client(server.build(client, server.connect(client, 5)), client_info=Implementation(name=name, version="1")) as session:
+            return await session.call_tool("ask", {})
+
+    assert not asyncio.run(run()).is_error
+    assert bodies[0].get("tool") == tool

@@ -15,14 +15,14 @@ from typing import Any
 
 import jsonschema
 
-from knowr import __version__, changes, close, edits, intake, review
+from knowr import __version__, approvals, changes, close, edits, intake, projects, review
 from knowr.close import Group
 from knowr.edits import EditError
 from knowr.files import schema
 from knowr.git import Repo
 from knowr.index import Index
 from knowr.instance import Space
-from knowr.operations import MAX_KEYWORDS, NOTE_LIMIT, SUMMARY_LEFT_OUT, SUMMARY_LIMIT, Applied, Base, OperationError, Problem, _appears, _filed, _page_path, _shorten, _text, checkable_tokens
+from knowr.operations import BACKTICKS, MAX_KEYWORDS, NOTE_LIMIT, SUMMARY_LEFT_OUT, SUMMARY_LIMIT, Applied, Base, OperationError, Problem, _appears, _filed, _page_path, _shorten, _text, checkable_tokens
 from knowr.pages import KINDS, SECTION_KINDS, Claim, claim_kind, main_page, page_kind, page_path, parse_page
 from knowr.secrets import SecretFinding
 from knowr.words import plural
@@ -46,7 +46,6 @@ SECTIONS = {"policy": "Rules", "procedure": "Steps", "status": "Status"}
 NO_SUBJECT = frozenset({*KINDS, *SECTION_KINDS, *(f"{kind}-pages" for kind in KINDS), "policies", "procedures", "general", "general-policy", "general-policies", "general-rules", "preferences", "notes", "other", "misc"})
 """Names that say what kind of page it is, not what it's about."""
 STRENGTHS = {"imported": 0, "agent": 1, "reviewed": 2}
-MERGED = "says the same"
 NEW_SHARE = 0.2
 """How much of a page must be new since a defrag looked at it, for it to be looked at again."""
 WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)?")
@@ -80,9 +79,9 @@ class Past:
     """What the queued changes of a run look at."""
 
 
-def earlier(con) -> list[tuple]:
+def earlier(con, channels: Sequence[str] = (CHANNEL,)) -> list[tuple]:
     """The sources of defrags that applied or are still open: each one's blob, when it came in, and its status."""
-    return con.execute("SELECT blob, received_at, status FROM raw_source WHERE channel = ?", [CHANNEL]).fetchall()
+    return con.execute("SELECT blob, received_at, status FROM raw_source WHERE list_contains(?, channel)", [list(channels)]).fetchall()
 
 
 def past(space: Space, rows: list[tuple]) -> Past:
@@ -248,15 +247,22 @@ class State:
         }
 
 
+def apart(rules: Mapping[str, str], first: str, other: str) -> bool:
+    """Whether two claims are rules for different places, by projects.rules: two projects, or one and everywhere."""
+    return first in rules and other in rules and rules[first] != rules[other]
+
+
 def look(space: Space, index: Index) -> State:
     """Works out a space's state from its index, which is only held while its rows are read."""
     with index.reading() as snapshot:
         con, settings = snapshot.con, snapshot.config["defrag"]
         claims, sources, disputes = close.claims(con), earlier(con), disputed(con)
+        rules = projects.rules(con, approvals.your_files(space.approvals))
         rows = con.execute("SELECT status, channel = ? FROM raw_source WHERE change IS NOT NULL", [CHANNEL]).fetchall()
         (last,) = con.execute("SELECT max(received_at) FROM raw_source WHERE channel = ?", [CHANNEL]).fetchone()
-        (merged,) = con.execute("SELECT count(DISTINCT claim_id) FROM fact_claim_version WHERE status = 'replaced' AND recorded_to IS NULL AND (reason = ? OR ends_with(reason, ?))", [MERGED, f"; {MERGED}"]).fetchone()
+        (merged,) = con.execute("SELECT count(DISTINCT claim_id) FROM fact_claim_version WHERE status = 'replaced' AND recorded_to IS NULL AND (reason = ? OR ends_with(reason, ?))", [close.MERGED, f"; {close.MERGED}"]).fetchone()
     study, before = close.study(claims, settings["similar"]), past(space, sources)
+    study = replace(study, pairs=tuple(pair for pair in study.pairs if not apart(rules, pair[0], pair[1])))
     waiting = [ours for status, ours in rows if status == "queued"]
     return State(
         study.fragmentation, groups(study, before, settings, disputes), sum(map(len, study.pages.values())), len(study.pages), sum(waiting),
@@ -318,7 +324,7 @@ def tidy(submission: Any, base: Base, worksheet: Worksheet) -> Any:
     rules, and puts first the claim that stays in a merge: a rule, then the strongest."""
     if not isinstance(submission, dict) or not isinstance(submission.get("operations"), list):
         return submission
-    strength = {claim["id"]: STRENGTHS[claim["strength"]] for claim in worksheet.document["claims"]}
+    strength = {claim["id"]: STRENGTHS[claim["strength"]] for claim in worksheet.document["claims"] if "strength" in claim}
     operations = []
     paths = _paths(submission["operations"], base)
     for operation in _filed(submission["operations"], base):
@@ -424,7 +430,7 @@ def check(worksheet: Worksheet, submission: Any, base: Base, config: dict, scan:
     seen: dict[tuple[str, str], int] = {}
     in_dispute = {claim_id for page in base.pages.values() for claim in page.claims if claim.footnote for claim_id in ((claim.id, *claim.footnote.disputes) if claim.footnote.disputes else ())}
     for index, operation in enumerate(operations):
-        op, ids = operation["op"], operation.get("claims", [])
+        op, ids = operation["op"], operation.get("claims") or [name for name in (operation.get("claim"),) if name]
         for claim_id in ids:
             if claim_id not in shown or claim_id not in base.claims:
                 problems.append(Problem(index, "claims", f"the worksheet has no claim {claim_id}", kind="reference"))
@@ -444,11 +450,13 @@ def check(worksheet: Worksheet, submission: Any, base: Base, config: dict, scan:
             problems.append(Problem(index, "claims", "name at least one claim", kind="format"))
         if op == "merge_claims":
             problems += _merge(index, operation, base, config["tell"]["max_claim_length"], in_dispute)
+        if op in ("remove_claim", "replace_claim"):
+            problems += _outdated(index, operation, base, worksheet, config["tell"]["max_claim_length"], in_dispute)
         if op == "dispute_claims":
             problems += _text(index, "note", operation["note"], NOTE_LIMIT, one_line=False)
             if len(ids) != 2 or len(set(ids)) != 2 or set(ids) & in_dispute:
                 problems.append(Problem(index, "claims", "name two claims that aren't in a dispute already", kind="format"))
-        for name in ("text", "note"):
+        for name in ("text", "note", "reason"):
             if isinstance(operation.get(name), str) and scan(operation[name]):
                 problems.append(Problem(index, name, "looks like it holds a secret", True, "secret"))
     if not problems:
@@ -623,6 +631,42 @@ def _merge(index: int, operation: dict, base: Base, limit: int, in_dispute: set[
     return problems
 
 
+def _outdated(index: int, operation: dict, base: Base, worksheet: Worksheet, limit: int, in_dispute: set[str]) -> list[Problem]:
+    """What's wrong with removing or rewriting a claim that a check says is outdated. A newer claim outdates an older
+    one, and what a person wrote outdates an agent's note, never the other way around. The text left of a claim has only
+    words it had, and its commands whole."""
+    assert worksheet.group is not None
+    problems = _text(index, "reason", operation["reason"], NOTE_LIMIT, one_line=False)
+    claim_id, by = operation["claim"], operation["by"]
+    shown = {claim["id"] for claim in worksheet.document["claims"]}
+    if by is None and not worksheet.group.gone:
+        problems.append(Problem(index, "by", "name the claim that makes this one outdated", kind="format"))
+    if by is not None and (by not in shown or by not in base.claims or by == claim_id):
+        problems.append(Problem(index, "by", f"the worksheet has no other claim {by}", kind="reference"))
+    if {claim_id, by} & in_dispute:
+        problems.append(Problem(index, "claim", f"{claim_id} or {by} is in a dispute already", kind="format"))
+    if by is not None and not problems:
+        mine, theirs = (next(claim for claim in worksheet.document["claims"] if claim["id"] == name) for name in (claim_id, by))
+        why = f"the person wrote {claim_id}" if (mine["by"], theirs["by"]) == ("person", "agent") else f"{claim_id} is newer" if mine["by"] == theirs["by"] and mine["written"] > theirs["written"] else ""
+        if why:
+            problems.append(Problem(index, "claim", f"{why}, so {by} doesn't make it outdated. If only one of them can hold, change {by} instead, with {claim_id} in by. If both can, leave both", kind="consistency"))
+    if operation["op"] == "remove_claim" and worksheet.group.still and not problems:
+        words = lost_words("", [_claim(base, claim_id).text])
+        if 2 * len(lost_words(" ".join(worksheet.group.still), words)) <= len(words):
+            problems.append(Problem(index, "claim", f"the person's file still says some of {claim_id}: {' / '.join(worksheet.group.still)}. Use replace_claim to take out only the rest, or leave it if that says the same", kind="consistency"))
+    if operation["op"] == "replace_claim" and not problems:
+        problems += _text(index, "text", operation["text"], limit)
+        whole = BACKTICKS.findall(_claim(base, claim_id).text)
+        if cut := [span for span in BACKTICKS.findall(operation["text"]) if span not in whole]:
+            problems.append(Problem(index, "text", f"cuts a command short: {cut[0]}. Keep each command whole, or leave it out", kind="added"))
+        words = [_claim(base, claim_id).text]
+        if added := lost_words(" ".join(words), [operation["text"]]):
+            problems.append(Problem(index, "text", f"has words that {claim_id} doesn't: {', '.join(added)}. Take out only what's outdated, and keep the rest as it is", kind="added"))
+        elif " ".join(operation["text"].split()) == " ".join(words[0].split()):
+            problems.append(Problem(index, "text", f"is what {claim_id} says already", kind="duplicate"))
+    return problems
+
+
 def _claim(base: Base, claim_id: str) -> Claim:
     return next(claim for claim in base.pages[base.claims[claim_id]].claims if claim.id == claim_id)
 
@@ -648,9 +692,26 @@ def lost_words(text: str, claims: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _says_more(operations: Sequence[dict], base: Base, worksheet: Worksheet) -> list[Problem]:
+    """The claims a check removes that have something checkable, such as a path or a number, that what outdates them
+    doesn't."""
+    found = []
+    for index, operation in enumerate(operations):
+        if operation["op"] == "remove_claim":
+            claim_id, by = operation["claim"], operation["by"]
+            text, said = _claim(base, claim_id).text, _claim(base, by).text if by else " ".join(worksheet.group.gone)
+            if not all(_appears(token, said) for token in checkable_tokens(text)):
+                message = f"{claim_id} also says: {', '.join(lost_words(said, [text]))}. If that has a fact of its own that still holds, use replace_claim and keep only that fact, in the claim's own words. If it's just the rest of the outdated sentence, keep this"
+                found.append(Problem(index, "claim", message, kind="lost"))
+    return found
+
+
 def second_look(operations: Sequence[dict], base: Base, worksheet: Worksheet, size: int) -> list[Problem]:
     """What a first try is sent back for once, though it can stay as it is: pages of one name in different subjects,
-    merges that leave out words, and a page that stays over the size with topics big enough for a subpage."""
+    merges that leave out words, a page that stays over the size with topics big enough for a subpage, and an outdated
+    claim that also says something else."""
+    if worksheet.group.kind == "check":
+        return _says_more(operations, base, worksheet)
     if worksheet.group.kind == "gather":
         return _split_names(operations)
     if worksheet.group.kind == "organize":
@@ -831,8 +892,10 @@ def _section_for(section: tuple[str, ...], title: str, kind: str, main: str, mai
     return tuple(kept[:3])
 
 
-def apply(base: Base, operations: Sequence[dict]) -> Applied:
-    """Applies checked operations in order to the base's pages. A page left with nothing on it goes, as None."""
+def apply(base: Base, operations: Sequence[dict], new_id: Callable[[], str] | None = None) -> Applied:
+    """Applies checked operations in order to the base's pages. A page left with nothing on it goes, as None. new_id makes
+    the ID of a claim that's rewritten."""
+    new_id = new_id or (lambda: edits.new_claim_id(set(base.claims)))
     texts: dict[str, str] = dict(base.texts)
     where = dict(base.claims)
     left: dict[str, set[tuple[str, ...]]] = {}
@@ -870,8 +933,23 @@ def apply(base: Base, operations: Sequence[dict]) -> Applied:
             elif op == "merge_claims":
                 first, *others = operation["claims"]
                 taken = [take(claim_id, index)[0] for claim_id in others]
-                texts[where[first]] = edits.merge_claims(texts[where[first]], where[first], first, operation["text"], taken, MERGED)
+                texts[where[first]] = edits.merge_claims(texts[where[first]], where[first], first, operation["text"], taken, close.MERGED)
                 applied.replaced |= dict.fromkeys(others, first)
+            elif op == "remove_claim":
+                take(operation["claim"], index)
+                applied.removed[operation["claim"]] = operation["reason"]
+            elif op == "replace_claim":
+                old, new = operation["claim"], new_id()
+                page = where.pop(old)
+                claim = next(claim for claim in parse_page(texts[page], page).claims if claim.id == old)
+                if claim.footnote is None:
+                    raise OperationError(Problem(index, "claim", f"{old} has no sources, so leave it as it is"))
+                texts[page] = edits.replace_claim(
+                    texts[page], page, old, new, operation["text"], claim.footnote.sources, operation["reason"], claim.footnote.valid_from, claim.footnote.valid_until, claim.footnote.keeps
+                )  # fmt: skip
+                where[new] = page
+                applied.added.append(new)
+                applied.replaced[old] = new
             else:
                 first, other = operation["claims"]
                 texts[where[first]] = edits.set_disputes(texts[where[first]], where[first], first, [other])

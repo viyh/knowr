@@ -144,11 +144,13 @@ stateDiagram-v2
 
 ```
 
-**What waits for you.** By default, only two things: a rule from a [project's own files](vacuum.md#project-files) that would go on a policy page or another project's page, and merged claims that [leave out some of their words](defrag.md#whats-kept). [Approvals](reference.md#approvals) can make more of them wait. Anything waiting applies on its own after a day, except those project rules.
+**What waits for you.** By default, only two things: a rule from a [project's own files](vacuum.md#project-files) that would reach other projects, and merged claims that [leave out some of their words](defrag.md#whats-kept). [Approvals](reference.md#approvals) can make more of them wait. Anything waiting applies on its own after a day, except those project rules.
 
 **The rest settles itself:**
 
-- **A contradiction** keeps both claims, marked as disputed, until another source or a day settles it.
+- **What you write wins** over what an agent noted, and the newer of two things you wrote wins over the older.
+- **What you delete** from your own files goes from knowr too.
+- **A contradiction** between agents' notes keeps both claims, marked as disputed, and after a day the newer one stays.
 - **An older fact** that arrives late is kept as history, and an older file doesn't overwrite a claim from a newer one.
 - **Lines that tell an agent what to do** are skipped with a note, unless they're your own rules.
 
@@ -157,6 +159,8 @@ stateDiagram-v2
 **Only people review.** That happens in the web UI or an interactive terminal, never over MCP or the network API, so an agent can't approve its own changes by accident.
 
 ## Keeping it current
+
+When a claim is new, knowr checks it against the claims closest to it in meaning, wherever they are, and updates or removes the ones it makes outdated. So a change to one line in your CLAUDE.md also reaches what your agents noted about it.
 
 Once a day, a [defrag](defrag.md) gathers what's about one subject, merges claims that say the same, and organizes big pages.
 
@@ -211,7 +215,7 @@ ask "python packages" (budget 2000, used 310)
 More: pages/reference/projects.md (2 matches)
 ```
 
-An agent that knows nothing about a space can call `ask` with no query to get its **standing rules**, the claims on its `policy` pages (and in a project, that project's own rules first), within half the budget, and then its **topic map**: its folders, pages, and sections, with claim counts, dates, and keywords, then its queued sources, newest first, one line each. Keywords come from each page's frontmatter and from the words most particular to it, so a broad query such as "python tooling dependencies environments" lands on the right pages. The map is on by default; set `map.enabled: false` in a space's `.knowr/config.yaml` to turn it off.
+An agent that knows nothing about a space can call `ask` with no query to get its **standing rules**: in a project, that project's own rules, then what you wrote in your instruction files, then the other claims on its `policy` pages, within half the budget, and then its **topic map**: its folders, pages, and sections, with claim counts, dates, and keywords, then its queued sources, newest first, one line each. Keywords come from each page's frontmatter and from the words most particular to it, so a broad query such as "python tooling dependencies environments" lands on the right pages. The map is on by default; set `map.enabled: false` in a space's `.knowr/config.yaml` to turn it off.
 
 ## Words knowr uses
 
@@ -229,4 +233,4 @@ An agent that knows nothing about a space can call `ask` with no query to get it
 | **Archive** | Setting a claim or page aside, so searches and agents leave it out |
 | **Defrag** | Gathering, merging, and organizing the claims that are there |
 | **Vacuum** | What collects the memory files your agents keep |
-| **Standing rules** | The claims on `policy` pages, which agents get at the start of each session |
+| **Standing rules** | The claims on `policy` pages, and those from your own instruction files, which agents get at the start of each session |

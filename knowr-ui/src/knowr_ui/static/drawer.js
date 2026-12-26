@@ -15,6 +15,7 @@ const CHANNELS = {
   share: "shared from another space",
   lint: "found by a check",
   defrag: "defrag",
+  check: "a check",
 };
 let opener = null;
 let unsent = { text: "", note: "" };

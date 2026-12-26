@@ -65,7 +65,7 @@ async def instructions(request: Request) -> JSONResponse:
 
 async def ask_endpoint(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    fields = {"query": (str,), "page": (str,), "map": (bool,), "budget": (int,), "min_terms": (int,), "as_of": (str,), "folder": (str,), "archived": (bool,)}
+    fields = {"query": (str,), "page": (str,), "map": (bool,), "budget": (int,), "min_terms": (int,), "as_of": (str,), "folder": (str,), "archived": (bool,), "tool": (str,)}
     body = _fields(await _body(request), fields)
     space = _space(request)
     found = await run_in_threadpool(
@@ -79,6 +79,7 @@ async def ask_endpoint(request: Request) -> JSONResponse:
         body.get("as_of"),
         body.get("folder"),
         bool(body.get("archived")),
+        body.get("tool"),
     )
     return JSONResponse({"text": found.text, "found": found.found})
 

@@ -49,7 +49,7 @@ Local clients need none of this.
 
 ## Model backends
 
-- A backend in `models.yaml` gets each worksheet it distills: the sources and the claims chosen as context. A defrag's worksheets have claims from any page, and an outline of every page ([13-index-lint.md](13-index-lint.md#defrag)). A URL on another computer sends them there, so local models are the default, and the example in docs/distill.md uses one.
+- A backend in `models.yaml` gets each worksheet it distills: the sources and the claims chosen as context. A defrag's and a check's worksheets have claims from any page, and an outline of every page ([13-index-lint.md](13-index-lint.md#defrag)). A URL on another computer sends them there, so local models are the default, and the example in docs/distill.md uses one.
 - API keys come only from an environment variable that `api_key_env` names or a file that `api_key_file` names, never from `models.yaml` itself. Errors and `knowr model list` never show a key.
 - URLs with credentials in them are refused.
 - Backends that distill run only when someone runs `knowr distill --model`, or in the `knowr-distill` container, never inside the service. That container sees only knowr's socket, `models.yaml`, and the key files of the models in it, all read-only, and `failed-runs`, where it saves failed runs for their owner only, and takes keys only from files ([02-deploy.md](02-deploy.md#unattended-distilling-opt-in)). `daily_limit` caps what it spends on a backend that costs money or quota.
@@ -78,7 +78,7 @@ A deterministic check finds likely personal data: email addresses, phone numbers
   - `redact`: the value becomes a marker naming its kind, such as `[redacted email address]`, and the envelope lists the kinds redacted. The default in a team space.
   - `approve`: the tell is refused (422, reason `personal_data`, with each kind and line) until it's sent again with `confirm_personal_data`, which an agent sets only after the person it's about agrees. A vacuumed source has no one to ask, so it's redacted. The envelope lists the kinds confirmed.
   - `allow`: stored as sent. The default in a personal space.
-  - Lint and defrag sources only name what's already in the space and aren't checked.
+  - Lint, defrag, and check sources only name what's already in the space and aren't checked.
 - **In a share,** it runs where the share starts, before anything is sent; a share the person confirms is sent with `confirm_personal_data`.
 
 ## Sharing between spaces

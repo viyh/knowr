@@ -1,0 +1,26 @@
+id: import-line
+about: A CLAUDE.md that only points to AGENTS.md adds nothing of its own, and edits to AGENTS.md count.
+find: ["~/Code"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/Code/kiln/CLAUDE.md: |
+        @AGENTS.md
+      ~/Code/kiln/AGENTS.md: |
+        # Kiln
+
+        - Store temperatures in Celsius.
+        - Run `make check` before every commit.
+    expect:
+      says: ["Celsius", "make check"]
+      never: ["@AGENTS"]
+  - at: 2026-12-10
+    edit:
+      ~/Code/kiln/AGENTS.md:
+        - ["Celsius", "Kelvin"]
+    expect:
+      says: ["Kelvin", "make check"]
+      never: ["Celsius", "@AGENTS"]
+      sessions:
+        ~/Code/kiln:
+          says: ["Kelvin", "make check"]

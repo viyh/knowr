@@ -1,0 +1,26 @@
+id: older-notes-later
+about: Notes from another tool that arrive later but were written earlier don't replace what's newer.
+days:
+  - at: 2026-12-10
+    write:
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/hours.md: |
+        ---
+        name: hours
+        description: When the boathouse is open
+        metadata:
+          type: project
+        ---
+
+        The boathouse closes at 20:00 on weekdays.
+    expect:
+      says: ["20:00"]
+  - at: 2026-10-20
+    write:
+      ~/.codex/memories/MEMORY.md: |
+        # boathouse
+
+        - The boathouse closes at 18:00 on weekdays.
+        - The boathouse's spare key is with the harbor office.
+    expect:
+      says: ["20:00", "spare key"]
+      never: ["18:00"]

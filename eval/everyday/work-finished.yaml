@@ -1,0 +1,31 @@
+id: work-finished
+about: Work that was planned and then finished stops being a plan, in every tool's notes.
+projects: ["~/Code/boathouse"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/Code/boathouse/AGENTS.md: |
+        # Boathouse
+
+        - Bookings are stored in SQLite.
+        - Status: moving bookings from SQLite to Postgres, planned for December.
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/status.md: |
+        ---
+        name: status
+        description: What's going on in the boathouse
+        metadata:
+          type: project
+        ---
+
+        The move of the bookings from SQLite to Postgres hasn't started. Rowan plans it for December.
+    expect:
+      says: ["SQLite", "planned|plans|December"]
+  - at: 2026-12-20
+    write:
+      ~/Code/boathouse/AGENTS.md: |
+        # Boathouse
+
+        - Bookings are stored in Postgres, moved from SQLite on 2026-12-18.
+    expect:
+      says: ["Postgres"]
+      never: ["stored in SQLite", "hasn't started", "not started", "plan(s|ned)?\\b.*December", "will (be )?move"]

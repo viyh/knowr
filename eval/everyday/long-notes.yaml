@@ -1,0 +1,31 @@
+id: long-notes
+about: A newer note outdates one fact in an older, longer note from another project.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/projects/-home-rowan-Code-greenhouse/memory/sensors.md: |
+        ---
+        name: sensors
+        description: How the greenhouse sensors report
+        metadata:
+          type: reference
+        ---
+
+        Since October every greenhouse sensor reports to the hub over Zigbee on channel 15 (coordinator GH-COORD-10); spare sensors are in the blue crate.
+        The hub runs on wren and keeps a month of readings; the pump runs at 06:00.
+    expect:
+      says: ["Zigbee", "wren", "06:00"]
+  - at: 2026-12-10
+    write:
+      ~/.claude/projects/-home-rowan-Code-labels/memory/thread.md: |
+        ---
+        name: thread
+        description: The greenhouse moved to Thread
+        metadata:
+          type: project
+        ---
+
+        The greenhouse moved to Thread on 2026-12-08: every sensor now joins the network named orchid through the border router on the shelf, with its code taped inside the lid. Zigbee is switched off and its coordinator is unplugged.
+    expect:
+      says: ["Thread", "wren", "06:00"]
+      never: ["reports? to the hub over Zigbee"]

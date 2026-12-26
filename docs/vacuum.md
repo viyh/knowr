@@ -54,7 +54,7 @@ It's one of [the scripts](getting-started.md#the-scripts). See what it would sen
 ./scripts/knowr-vacuum claude-code --watch
 ```
 
-For Codex or agy, use `codex` or `agy` in place of `claude-code`. For [project files](#project-files), list the projects first.
+For Codex or agy, use `codex` or `agy` in place of `claude-code`. For [project files](#project-files), say where your projects are first.
 
 To collect from several places, add them under Vacuum on the web UI's Configuration page, then start it without a name:
 
@@ -87,6 +87,9 @@ Each folder in the vacuum's list has a type, which decides what's read. Any file
 | | `~/.gemini/config/rules/**/*.md` | Your rules |
 | **Project files** | `**/AGENTS.md` | The project's instructions for any agent, and those of its subfolders |
 | | `CLAUDE.md` | Its instructions for Claude Code |
+| | `CLAUDE.local.md` | Your own instructions there for Claude Code |
+| | `.claude/CLAUDE.md` | The same as CLAUDE.md, in the project's .claude folder |
+| | `.claude/rules/**/*.md` | Its rules for Claude Code |
 | | `GEMINI.md` | Its instructions for Gemini CLI and agy |
 | | `.agents/AGENTS.md` | The same as AGENTS.md, in the project's .agents folder |
 | | `.agents/GEMINI.md` | The same as GEMINI.md, in the project's .agents folder |
@@ -94,28 +97,42 @@ Each folder in the vacuum's list has a type, which decides what's read. Any file
 | **Other files** | Any folder you choose | Only the files that match the patterns you give |
 
 - **Claude Code, Codex, and agy** each read only their own folder, never your projects.
-- **Project files** are read only in the projects you list, whichever agents you use there. `AGENTS.md` is the [open format](https://agents.md/) for telling any agent how to work on a project. As the format describes, one in a subfolder counts too, but not in a hidden folder, `node_modules`, or `vendor`.
+- **Project files** are read only in [your own projects](#project-files), whichever agents you use there. `AGENTS.md` is the [open format](https://agents.md/) for telling any agent how to work on a project. As the format describes, one in a subfolder counts too, but not in a hidden folder, `node_modules`, or `vendor`.
+- **Claude Code** makes a memory folder for each project you use it in. To have knowr find new ones without starting the vacuum again, turn on New projects on their own on the Configuration page, or list `enable: [new_projects]` in `vacuum.yaml`. The vacuum can then see all of `~/.claude/projects`, transcripts too, though it still reads only the memory files and has no network. It's off unless you turn it on.
 - **Codex** uses `$CODEX_HOME` in place of `~/.codex` when that's set. It keeps memories only with `memories = true` under `[features]` in its config, and writes them hours after a session. Its session summaries are close to transcripts, so they're off unless you turn on Session summaries on the Configuration page, or list `enable: [rollout_summaries]` in `vacuum.yaml`.
 
 ### Project files
 
-Add **Project files** on the Configuration page and list each project's folder, or do the same in `vacuum.yaml`:
+Add **Project files** on the Configuration page and name the folder that holds your projects. knowr finds each project in it, and new ones as you add them. The same in `vacuum.yaml`:
 
 ```yaml
 version: 0
 folders:
   - name: projects
     preset: projects
-    projects: [~/src/orchard, ~/src/press]
+    find: [~/src]
+    owners: [github.com/rowan]
 ```
 
-**List only projects whose files you trust.** A repository cloned from someone else has that person's rules in it. So a change that would put anything from a project's files on a policy page, whose rules every agent gets in every project, waits until you decide, however long that is. So does one that would change the rules on another project's page. A project's rules on its own page reach only sessions in that project, so they don't wait. To let those apply on their own, turn off **Rules from a project's own files** under Approvals on the Configuration page.
+**Only your own projects are read.** A repository cloned from someone else has that person's rules in it. A project counts as yours when it has no remote repository, or when its remote's owner is one you list as yours. knowr leaves any other project alone and asks you once, on the Configuration page, whether it's yours.
+
+**A project's rules stay in that project.** They go on the project's own page, which only sessions in that project get. When one differs from your general rules, both stay: the project's applies there, and the general one everywhere else.
+
+**The vacuum's container can see the whole folder,** read-only and with no network, since Docker can't mount a file that isn't there yet. It still reads only the files in the table above, and which repository each project comes from. To give it less, list single projects under `projects` instead of `find`: then only their instruction files are mounted, and new projects aren't found.
 
 ### When you stop collecting something
 
 When you take a folder or a project off the list, or exclude some of its files, searches stop showing those files, and the claims that came only from them are removed. A claim with a source from anywhere else stays. It's one change in Recent, so you can undo it. To keep the claims, set **When you stop collecting a folder** under Approvals. If you add the folder again, its files are sent and distilled again.
 
-A file that's deleted while its folder is still on the list is different: searches stop showing it, but its claims stay.
+### When you change or delete something
+
+Edit your files as you always do. knowr picks up the change, and what you write wins over anything an agent noted:
+
+- **Change a line,** and its claims change, along with related claims that it makes outdated.
+- **Delete a line or a file,** and its claims go, unless another of your own files still says it. An agent's note that repeats it doesn't keep it. To keep such claims, set **When you delete a line** under Approvals.
+- **When an agent's file loses a line,** its claims stay, since agents trim their notes to save space.
+
+Each of these is a change in Recent, so you can undo it. Your files are your instructions, your rules, and your project files; `your_files` in the [approval rules](reference.md#approvals) lists them.
 
 ## How it works
 

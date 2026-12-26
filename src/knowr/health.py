@@ -412,6 +412,10 @@ class Health:
                 found.append(_sentence(f"{part.name} stopped to restart, and hasn't started again"))
             elif part.status == "running" and part.state.get("problem"):
                 found.append(_sentence(f"{part.name}: {part.state['problem']}"))
+            if part.kind == "vacuum" and part.status == "running":
+                for folder in part.state.get("folders") or []:
+                    if asking := folder.get("asking"):
+                        found.append(f"{'A project needs' if len(asking) == 1 else f'{len(asking)} projects need'} you to say if {'it is' if len(asking) == 1 else 'they are'} yours, on the Vacuum tab of the Configuration page")
             if part.status == "running" and part.state.get("given_up"):
                 count = part.state["given_up"]
                 found.append(f"{count} {'change' if count == 1 else 'changes'} failed every try and {'stays' if count == 1 else 'stay'} queued")

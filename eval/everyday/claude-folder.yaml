@@ -1,0 +1,33 @@
+id: claude-folder
+about: A project's instructions in its .claude folder and the person's own local file count, and nothing else in there does.
+find: ["~/Code"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/Code/labels/.claude/CLAUDE.md: |
+        # Labels
+
+        Prints labels for jam jars.
+
+        - Print labels at 300 dpi.
+      ~/Code/labels/.claude/rules/testing.md: |
+        # Testing
+
+        - Run `just proof` before printing.
+      ~/Code/labels/CLAUDE.local.md: |
+        - The label printer on my desk is named magpie.
+      ~/Code/labels/.claude/agents/reviewer.md: |
+        You review label layouts for the Zephyr team.
+    expect:
+      says: ["300 dpi", "just proof", "magpie"]
+      never: ["Zephyr"]
+      sessions:
+        ~/Code/labels:
+          says: ["300 dpi", "just proof"]
+  - at: 2026-12-10
+    edit:
+      ~/Code/labels/.claude/rules/testing.md:
+        - ["just proof", "just check"]
+    expect:
+      says: ["300 dpi", "just check"]
+      never: ["just proof"]

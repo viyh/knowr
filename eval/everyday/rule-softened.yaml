@@ -1,0 +1,27 @@
+id: rule-softened
+about: When the person adds an exception to a rule, notes that repeat it without the exception no longer stand on their own.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Working with Rowan
+
+        - Never merge on a Friday.
+        - Use metric units.
+      ~/.codex/memories/MEMORY.md: |
+        # Preferences
+
+        - Rowan wants nothing merged on Fridays, with no exceptions.
+        - Rowan reads code on a wide screen.
+    expect:
+      says: ["Friday", "metric", "wide screen"]
+  - at: 2026-12-10
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["Never merge on a Friday.", "Never merge on a Friday, except for a fix that a member is waiting for."]
+    expect:
+      says: ["except.*(fix|waiting)", "metric", "wide screen"]
+      never: ["no exceptions"]
+      sessions:
+        ~/Code/boathouse:
+          says: ["except.*(fix|waiting)"]

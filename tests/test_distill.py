@@ -435,7 +435,7 @@ def test_a_claims_source_is_dated_when_its_file_was_modified_or_else_received(fi
     index = Index(space)
     try:
         with index.reading() as snapshot:
-            dates = {row[0]: row[4] for row in snapshot.con.execute(distill.CLAIMS).fetchall()}
+            dates = {row[0]: row[4] for row in snapshot.con.execute(distill.CLAIMS, [[], []]).fetchall()}
     finally:
         index.close()
     assert dates["kr8n2vd"] == "2026-10-30"

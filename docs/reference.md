@@ -109,6 +109,11 @@ In `.knowr/config.yaml` in the space's folder, such as `~/knowr/spaces/me`. If y
 | `tell.max_claim_length` | `1000` | The longest claim, in characters |
 | `tell.vacuum_action` | `rules` | Whether vacuumed changes follow the approval rules, or always wait (`review`) |
 | `tell.uncollected` | `remove` | What happens to claims from a folder you stop collecting: `remove` or `keep` |
+| `tell.deleted` | `remove` | What happens to claims whose lines you [delete from your own files](vacuum.md#when-you-change-or-delete-something): `remove` or `keep` |
+| `check.enabled` | `true` | Whether claims close in meaning are checked against each other, so an outdated one doesn't stay |
+| `check.limit` | `20` | The most checks to start at a time |
+| `check.similar` | `0.75` | How close in meaning two claims must be to be checked, from `0.5` to `1` |
+| `check.same_page` | `0.65` | The same, for two claims on one page |
 | `lint.old_after` | `14d` | How long a change can stay open before lint lists it |
 | `defrag` | on | See [Defrag](defrag.md#settings) |
 | `channels` | `agent`, but `owner` for the web UI and `imported` for the vacuum | How far each way in is trusted: `mcp`, `http`, `cli`, `ui`, `vacuum`, `lint`, and `share` |
@@ -123,7 +128,8 @@ In `.knowr/approvals.yaml`, next to the space's `config.yaml`:
 | `defaults.stale_after` | `180d` | How long a claim goes without a new source before lint lists it |
 | `apply_after` | `1d` | How long a change waits for you before it applies on its own |
 | `rules` | none | An action or `stale_after` for some pages, by `kind` or `path`. The last rule that matches wins. |
-| `disputes.lead` | `1` | How many more sources one side needs to win a dispute at once |
+| `your_files` | your instruction files and rules, and those of your projects | Which collected files you write yourself. What they say wins over what agents noted. |
+| `disputes.lead` | `1` | On a [team](teams.md#when-members-disagree), how much more support one side needs to win a dispute at once |
 | `disputes.settle_after` | `1d` | How long a dispute stays open before knowr settles it |
 | `disputes.lower_priority` | `dispute` | On a [team](teams.md#when-members-disagree), what a lower-priority member's change to a higher-priority member's claim does: `dispute`, `replace`, or `note` |
 | `late_facts` | `history` | What to do with a fact older than the claim it would replace: keep it as `history`, or make it a `dispute` |

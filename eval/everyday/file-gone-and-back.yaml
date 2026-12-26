@@ -1,0 +1,21 @@
+id: file-gone-and-back
+about: A file that disappears and comes back, as when a home folder is restored, ends up as it was.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: &text |
+        # Deploys
+
+        - Never deploy on Fridays.
+        - Tag every release.
+    expect:
+      once: ["Friday", "Tag"]
+  - at: 2026-12-10
+    delete: ["~/.claude/CLAUDE.md"]
+    expect:
+      never: ["Friday"]
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: *text
+    expect:
+      once: ["Friday", "Tag"]

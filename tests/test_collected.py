@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from knowr import distill, intake, review, settings, waiting
+from knowr import close, distill, intake, review, settings, waiting
 from knowr.pages import parse_page
 from knowr.service import Service
 from knowr.tokens import TokenStore
@@ -15,6 +15,8 @@ ORCHARD = "~/Code/orchard"
 PRESS = "~/Code/press"
 POLICY = "pages/policy/orchard.md"
 HOSTS = "pages/reference/hosts.md"
+OWN = "pages/reference/orchard.md"
+GENERAL = "pages/policy/general.md"
 GLOVES = "Every orchard helper wears purple gloves."
 PORT = "The orchard API listens on port 8443."
 
@@ -195,29 +197,43 @@ def test_what_no_list_named_is_left_alone(service):
 # Rules from a project's own files
 
 
-def test_a_projects_rules_wait_for_a_person_however_long_that_is(service):
+def gathered(service) -> dict:
+    """A defrag that merges a project's rule into a general one, which every project gets."""
     space = service.instance.space("me")
     change = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["receipt"]["change"]
-    result = distilled(service, change, page(POLICY), claim(POLICY, GLOVES))
-    assert result["status"] == "waiting"
-    assert result["approvals"].startswith(f"waiting (changes a policy page from a project's own files: {POLICY}")
+    [made] = distilled(service, change, page(OWN), claim(OWN, GLOVES))["added"]
+    own = intake.Item("Every helper wears gloves.\n", "text/markdown", None, origin("~/.claude/CLAUDE.md", "claude-code", "user-instructions"))
+    [result] = service.batch(space, [own], "test", None)["results"]
+    [general] = distilled(service, result["receipt"]["change"], page(GENERAL), claim(GENERAL, "Every helper wears gloves."))["added"]
+    group = close.Group("similar", (general, made))
+    receipt = intake.tell(space, group.text(), channel="defrag")
+    sheet = distill.worksheet(service.index(space), service.worksheets, receipt["change"])
+    merge = {"op": "merge_claims", "claims": [general, made], "text": GLOVES}
+    payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Gather", "operations": [merge]}
+    return distill.submit(space, service.index(space), service.worksheets, sheet.id, payload)
+
+
+def test_a_projects_rules_wait_for_a_person_however_long_that_is(service):
+    space = service.instance.space("me")
+    result = gathered(service)
+    change = result["change"]
+    assert result["status"] == "waiting", result
+    assert result["approvals"].startswith(f"waiting (changes a policy page from a project's own files: {GENERAL}")
     [item] = review.summary(space.repo)
     assert waiting.held(space, item)
     assert waiting.expire(space, datetime.now().astimezone() + timedelta(days=400)) == []
     review.approve(space, change, "alice")
-    assert len(claims(service, POLICY)) == 1
+    assert len(claims(service, GENERAL)) == 1
 
 
 def test_a_space_can_apply_a_projects_rules_on_its_own(service):
     rules(service, False)
-    change = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["receipt"]["change"]
-    result = distilled(service, change, page(POLICY), claim(POLICY, GLOVES))
+    result = gathered(service)
     assert result["status"] == "applied" and "from a project's own files" in result["approvals"]
 
 
 def test_turning_the_setting_off_lets_a_waiting_change_go(service):
-    change = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["receipt"]["change"]
-    distilled(service, change, page(POLICY), claim(POLICY, GLOVES))
+    gathered(service)
     assert [item["status"] for item in waiting.recheck(service.instance.space("me"))] == ["waiting"]
     rules(service, False)
     assert [item["status"] for item in waiting.recheck(service.instance.space("me"))] == ["applied"]
@@ -231,14 +247,11 @@ def test_other_pages_and_your_own_files_dont_wait(service):
     assert distilled(service, result["receipt"]["change"], page(POLICY), claim(POLICY, PORT))["status"] == "applied"
 
 
-def test_a_projects_own_page_takes_its_rules_but_another_projects_page_waits(service):
+def test_a_projects_rules_go_on_its_own_page_and_never_on_another_projects(service):
     space = service.instance.space("me")
     change = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["receipt"]["change"]
     assert distilled(service, change, page("pages/reference/orchard.md"), claim("pages/reference/orchard.md", GLOVES))["status"] == "applied"
     change = sent(service, "Sharpen the shears weekly.\n", f"{ORCHARD}/docs/AGENTS.md")["receipt"]["change"]
     result = distilled(service, change, page("pages/reference/press.md"), claim("pages/reference/press.md", "Sharpen the shears weekly."))
-    assert result["approvals"].startswith("waiting (changes rules on a page that isn't the project's own, from its files: pages/reference/press.md")
-    [item] = review.summary(space.repo)
-    assert waiting.held(space, item)
-    [again] = waiting.recheck(space, dry_run=True)
-    assert again["now"] == again["was"]
+    assert result["approvals"].startswith("applied (put a rule from ~/Code/orchard on its own page, pages/reference/orchard.md; ")
+    assert len(claims(service, OWN)) == 2 and not (space.root / "pages/reference/press.md").exists()

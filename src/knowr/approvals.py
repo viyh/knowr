@@ -18,6 +18,8 @@ ADDITIVE = ("create_page", "add_claim", "add_source")
 RANK = {"imported": 0, "agent": 1, "reviewed": 2, "owner": 2}
 WAITS = {"conflict": False, "stronger_claim": False, "removal": False, "late_fact": False, "instruction": False, "secret": False, "left_out": False, "truncated": False, "share": False, "merge": True, "project_rules": True}
 OWN_INSTRUCTIONS = ("user-instructions", "user-rules", "auto-memory")
+YOUR_FILES = ("user-instructions", "user-rules", "project-instructions", "project-rules")
+"""The labels of files a person writes themself, not an agent."""
 UNDATED_SINCE = "source"
 CONFLICT = "flags a conflict for a person to decide"
 LATE = "an older fact arriving late:"
@@ -49,7 +51,12 @@ class ClaimInfo:
     tokens: frozenset[str] = frozenset()
     """The tokens that sent its sources; an empty string for one sent with none."""
     dated: datetime | None = None
-    """When its newest source was last modified, or else received, if knowr knows."""
+    """When its newest source was last modified, or else received, if knowr knows. For one a person wrote, the newest
+    of what they wrote."""
+    yours: bool = False
+    """Whether a person wrote one of its sources, in a file of their own or in the web UI."""
+    general: bool = False
+    """Whether one of those isn't a project's own file."""
 
 
 def reasons_in(trailer: str) -> list[str]:
@@ -88,13 +95,14 @@ def decide(
     files: Mapping[str, str | None] | None = None,
     origins: Iterable[Mapping | None] = (),
     sections: Collection[tuple[str, str]] = (),
+    sourced: Collection[str] = (),
 ) -> Decision:
     """The decision for a submission. pages maps each page it changes to the page's kind; a skipped entry marked own
     is from one of the user's own files (see own); files maps each source's ref to the file it's a version of. A claim
     replaced from a newer version of a file it came from isn't counted as stronger: the file's author updated it.
     Each removal from a source weaker than reviewed is counted, so it waits or is noted. origins says
     where each source was collected; sections has the pages with changed claims in a section that
-    counts as another kind, each with that kind."""
+    counts as another kind, each with that kind; sourced has the pages that only got sources for what they say."""
     found: list[tuple[str | None, str]] = []
     if any(operation["op"] == "flag_conflict" for operation in operations):
         found.append(("conflict", CONFLICT if waits(approvals)["conflict"] else CONFLICT_NOTE))
@@ -116,7 +124,7 @@ def decide(
             since, dated = dated_since(approvals, info)
             if operation["valid_from"] < since:
                 found.append(("late_fact", f"{LATE} {claim_id} {dated} {since}, the new claim from {operation['valid_from']}"))
-    found += skips(skipped) + project_rules(origins, pages, sections)
+    found += skips(skipped) + project_rules(origins, pages, sections, sourced)
     return conclude(approvals, found, [operation["op"] for operation in operations], pages, from_vacuum, vacuum_action, sections)
 
 
@@ -144,13 +152,16 @@ def skips(skipped: Sequence[Mapping]) -> list[tuple[str | None, str]]:
     return found
 
 
-def project_rules(origins: Iterable[Mapping | None], pages: Mapping[str, str], sections: Collection[tuple[str, str]] = ()) -> list[tuple[str | None, str]]:
+def project_rules(
+    origins: Iterable[Mapping | None], pages: Mapping[str, str], sections: Collection[tuple[str, str]] = (), sourced: Collection[str] = ()
+) -> list[tuple[str | None, str]]:
     """What a project's own files raise when they change rules that agents outside the project get: a policy page's, or
-    the Rules section of a page that isn't named for the project."""
+    the Rules section of a page that isn't named for the project. Pages in sourced only got sources, so what they say is
+    the same."""
     folders = [origin.get("project") or "" for origin in origins if origin and origin.get("tool") == PROJECTS]
     if not folders:
         return []
-    changed = [path for path, kind in sorted(pages.items()) if kind == "policy"]
+    changed = [path for path, kind in sorted(pages.items()) if kind == "policy" and path not in sourced]
     others = [path for path, kind in sorted(sections) if kind == "policy" and not all(named_for(path, folder) for folder in folders)]
     found: list[tuple[str | None, str]] = [("project_rules", f"{PROJECT_RULES} {', '.join(changed)}")] if changed else []
     return found + ([("project_rules", f"{OTHER_RULES} {', '.join(others)}")] if others else [])
@@ -165,6 +176,16 @@ def own(approvals: Mapping, origin: Mapping | None) -> bool:
     """Whether a source with this origin is one of the user's own files, written as instructions to agents: its
     origin's label is one the approval rules' own_instructions lists."""
     return bool(origin) and origin.get("label") in approvals.get("own_instructions", OWN_INSTRUCTIONS)
+
+
+def your_files(approvals: Mapping) -> list[str]:
+    """The origin labels of files a person writes themself."""
+    return list(approvals.get("your_files", YOUR_FILES))
+
+
+def yours(approvals: Mapping, envelope: Mapping) -> bool:
+    """Whether a person wrote this source: in one of their own files, or as the space's owner."""
+    return envelope.get("trust") == "owner" or (envelope.get("origin") or {}).get("label") in your_files(approvals)
 
 
 def conclude(

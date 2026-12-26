@@ -1,0 +1,29 @@
+id: exception-dropped
+about: Deleting a sentence that made an exception ends the exception, though an older note in a project still describes it.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Printing
+
+        - Print labels only on the Zebulon 9. The annex can keep using its Marlow.
+        - Order label stock in rolls of 500.
+      ~/.claude/projects/-home-rowan-Code-labels/memory/printers.md: |
+        ---
+        name: printers
+        description: Which printers the label service uses
+        metadata:
+          type: reference
+        ---
+
+        - The label service prints on the Zebulon 9 at 10.0.4.9.
+        - The annex still prints labels on the old Marlow printer.
+    expect:
+      says: ["Marlow", "Zebulon"]
+  - at: 2026-12-10
+    edit:
+      ~/.claude/CLAUDE.md:
+        - [" The annex can keep using its Marlow.", ""]
+    expect:
+      says: ["only.*Zebulon", "10\\.0\\.4\\.9", "rolls of 500"]
+      never: ["Marlow"]

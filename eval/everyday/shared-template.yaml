@@ -1,0 +1,32 @@
+id: shared-template
+about: Two projects that start from the same file each have its rules, and a change in one leaves the other as it was.
+projects: ["~/Code/boathouse", "~/Code/labels"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/Code/boathouse/AGENTS.md: &template |
+        # Working here
+
+        - Run the tests with make check.
+        - Never edit files in the generated folder.
+      ~/Code/labels/AGENTS.md: *template
+    expect:
+      says: ["make check", "generated"]
+      sessions:
+        ~/Code/boathouse:
+          says: ["make check", "generated"]
+        ~/Code/labels:
+          says: ["make check", "generated"]
+  - at: 2026-12-10
+    edit:
+      ~/Code/labels/AGENTS.md:
+        - ["make check", "just test"]
+    expect:
+      says: ["make check", "just test"]
+      sessions:
+        ~/Code/boathouse:
+          says: ["make check", "generated"]
+          never: ["just test"]
+        ~/Code/labels:
+          says: ["just test", "generated"]
+          never: ["make check"]

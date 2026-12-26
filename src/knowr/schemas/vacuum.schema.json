@@ -25,8 +25,22 @@
             "type": "array",
             "title": "for the projects preset, the project folders on the host, each absolute or starting with ~/",
             "uniqueItems": true,
-            "items": {"type": "string", "pattern": "^(/|~/)[^\\t\\n\\r]*[^/\\t\\n\\r]$"}
+            "items": {"$ref": "#/$defs/project"}
           },
+          "find": {
+            "type": "array",
+            "title": "for the projects preset, folders on the host that hold projects; each folder in one of them is a project, now or later",
+            "uniqueItems": true,
+            "items": {"$ref": "#/$defs/project"}
+          },
+          "owners": {
+            "type": "array",
+            "title": "with find, whose repositories are yours, such as github.com/rowan",
+            "uniqueItems": true,
+            "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]+(:[0-9]+)?(/[A-Za-z0-9._~-]+)+$"}
+          },
+          "mine": {"type": "array", "title": "with find, projects that are yours, whoever's repository they came from", "uniqueItems": true, "items": {"$ref": "#/$defs/project"}},
+          "not_mine": {"type": "array", "title": "with find, projects to leave out", "uniqueItems": true, "items": {"$ref": "#/$defs/project"}},
           "include": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/glob"}},
           "exclude": {"type": "array", "items": {"$ref": "#/$defs/glob"}},
           "kind": {"type": "string", "minLength": 1, "maxLength": 64}
@@ -43,6 +57,7 @@
     }
   },
   "$defs": {
+    "project": {"type": "string", "title": "a folder on the host, absolute or starting with ~/", "pattern": "^(/|~/)[^\\t\\n\\r]*[^/\\t\\n\\r]$"},
     "glob": {"type": "string", "title": "a relative glob such as **/*.md", "pattern": "^[^/\\t\\n\\r][^\\t\\n\\r]*$", "not": {"pattern": "(^|/)\\.\\.(/|$)"}},
     "duration": {"type": "string", "title": "a duration such as 90s, 5m, or 1h", "pattern": "^[0-9]+(\\.[0-9]+)?[smh]?$"}
   }

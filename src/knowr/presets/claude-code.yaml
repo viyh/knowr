@@ -6,6 +6,7 @@ mount:
   - file: CLAUDE.md
   - folder: rules
   - folder: projects/*/memory
+    whole: new_projects
 read:
   - glob: CLAUDE.md
     label: user-instructions

@@ -5,6 +5,7 @@ import io
 import json
 import os
 import secrets
+import shutil
 import signal
 import ssl
 import subprocess
@@ -18,6 +19,7 @@ import pytest
 from knowr import vacuum
 from knowr.cli import main
 from knowr.client import Client, RemoteClient, ServiceError, Unreachable, from_env
+from knowr.projects import unread
 
 MARKER = "DECOY-" + secrets.token_hex(8)
 ALPHA = "-Users-alice-Code-alpha"
@@ -897,6 +899,19 @@ def test_codex_session_summaries_are_an_option(codex, tmp_path):
     assert "memories_v2/rollout_summaries/deeper/old.md" not in found
 
 
+def test_new_projects_is_an_option_that_reads_nothing_more(tree):
+    text = "version: 0\nfolders:\n  - name: claude-code\n    preset: claude-code\n"
+    (plain,) = vacuum.parse_folders(text, tree.mounts).folders
+    (whole,) = vacuum.parse_folders(text + "    enable: [new_projects]\n", tree.mounts).folders
+    assert vacuum.mounts([plain]).splitlines()[-1].endswith("folder\tprojects/*/memory") and vacuum.mounts([whole]).splitlines()[-1].endswith("folder\tprojects")
+    assert vacuum.mounted([plain]) != vacuum.mounted([whole])
+    assert [candidate.relative for candidate in vacuum.candidates(whole)] == [candidate.relative for candidate in vacuum.candidates(plain)]
+    _write(tree.root / "projects/-home-rowan-Code-garden/memory/water.md", "Water at dawn.\n")
+    _write(tree.root / "projects/-home-rowan-Code-garden/session.jsonl", "{}\n")
+    found = [candidate.relative for candidate in vacuum.candidates(whole) if "garden" in candidate.relative]
+    assert found == ["projects/-home-rowan-Code-garden/memory/water.md"]
+
+
 def test_codex_host_variable_is_listed_for_the_script(capsys):
     assert main(["vacuum", "codex", "--mounts"]) == 0
     assert capsys.readouterr().out == "folder\tcodex\tcodex\t~/.codex\tCODEX_HOME\t\n" + CODEX_MOUNTS
@@ -954,6 +969,9 @@ def projects(tmp_path):
         "0/AGENTS.md": "# Orchard\n\n- Deploy with Docker Compose on press-02.\n",
         "0/packages/api/AGENTS.md": "- The API listens on port 8443.\n",
         "0/CLAUDE.md": "- Run the tests before a commit.\n",
+        "0/CLAUDE.local.md": "- The shears hang by the door.\n",
+        "0/.claude/CLAUDE.md": "- Water the seedlings first.\n",
+        "0/.claude/rules/ladders.md": "- Fold every ladder.\n",
         "0/.agents/AGENTS.md": "- The orchard gate opens at dawn.\n",
         "0/.agents/rules/imports.md": "- Nightly imports run from systemd timers.\n",
         "1/GEMINI.md": "# Press\n\n- press-01 is retired.\n",
@@ -962,6 +980,9 @@ def projects(tmp_path):
         "0/README.md",
         "0/src/main.md",
         "0/.agents/workflows/deploy.md",
+        "0/.claude/settings.local.json",
+        "0/.claude/agents/pruner.md",
+        "0/.claude/skills/graft/SKILL.md",
         "0/.git/config",
         "0/.git/AGENTS.md",
         "0/node_modules/left/AGENTS.md",
@@ -1013,7 +1034,7 @@ def test_projects_send_their_agent_files_and_read_nothing_else(service, projects
     seen = list(watched)
     lines = capsys.readouterr().out.splitlines()
 
-    assert lines[0] == "vacuum: 6 files in projects: 6 new, 0 changed, 0 unchanged"
+    assert lines[0] == "vacuum: 9 files in projects: 9 new, 0 changed, 0 unchanged"
     assert sorted(line.split(":")[0] for line in lines if line.startswith("Sent ")) == [f"Sent project {PRESS}", f"Sent project {ORCHARD}"]
     assert lines[-1] == f"Skipped {ORCHARD}/.agents/rules/link.md: symbolic link"
     origins = {path: (e["origin"]["tool"], e["origin"]["label"], e["origin"]["project"]) for path, e in by_path(envelope for group in stored(service).values() for envelope in group).items()}
@@ -1021,6 +1042,9 @@ def test_projects_send_their_agent_files_and_read_nothing_else(service, projects
         f"{ORCHARD}/AGENTS.md": ("projects", "project-instructions", ORCHARD),
         f"{ORCHARD}/packages/api/AGENTS.md": ("projects", "project-instructions", ORCHARD),
         f"{ORCHARD}/CLAUDE.md": ("projects", "project-instructions", ORCHARD),
+        f"{ORCHARD}/CLAUDE.local.md": ("projects", "project-instructions", ORCHARD),
+        f"{ORCHARD}/.claude/CLAUDE.md": ("projects", "project-instructions", ORCHARD),
+        f"{ORCHARD}/.claude/rules/ladders.md": ("projects", "project-rules", ORCHARD),
         f"{ORCHARD}/.agents/AGENTS.md": ("projects", "project-instructions", ORCHARD),
         f"{ORCHARD}/.agents/rules/imports.md": ("projects", "project-rules", ORCHARD),
         f"{PRESS}/GEMINI.md": ("projects", "project-instructions", PRESS),
@@ -1033,13 +1057,13 @@ def test_projects_send_their_agent_files_and_read_nothing_else(service, projects
 
 def test_what_a_projects_folder_mounts_and_leaves_out(projects):
     (listed,) = vacuum.parse_folders(PROJECTS, projects.mounts).folders
-    kinds = [("file", "**/AGENTS.md"), ("file", "CLAUDE.md"), ("file", "GEMINI.md"), ("file", ".agents/AGENTS.md"), ("file", ".agents/GEMINI.md"), ("folder", ".agents/rules")]
+    kinds = [("file", "**/AGENTS.md"), ("file", "CLAUDE.md"), ("file", "CLAUDE.local.md"), ("file", ".claude/CLAUDE.md"), ("folder", ".claude/rules"), ("file", "GEMINI.md"), ("file", ".agents/AGENTS.md"), ("file", ".agents/GEMINI.md"), ("folder", ".agents/rules")]
     assert vacuum.mounts([listed]) == "folder\tprojects\tprojects\t-\t-\t\n" + "".join(
         f"mount\tprojects\t{place}\t{number}\t{kind}\t{pattern}\n" for number, place in enumerate((ORCHARD, PRESS)) for kind, pattern in kinds
     )
-    assert vacuum.single_files(listed) == [projects.root / name for name in ("0/AGENTS.md", "0/packages/api/AGENTS.md", "0/CLAUDE.md", "0/.agents/AGENTS.md", "1/GEMINI.md")]
+    assert vacuum.single_files(listed) == [projects.root / name for name in ("0/AGENTS.md", "0/packages/api/AGENTS.md", "0/CLAUDE.md", "0/CLAUDE.local.md", "0/.claude/CLAUDE.md", "0/.agents/AGENTS.md", "1/GEMINI.md")]
     excluded = vacuum.Folder("projects", projects.root, None, "projects", exclude=("packages/**",), projects=(ORCHARD,))
-    assert [candidate.display for candidate in vacuum.candidates(excluded) if not candidate.skip] == [f"{ORCHARD}/{name}" for name in ("AGENTS.md", "CLAUDE.md", ".agents/AGENTS.md", ".agents/rules/imports.md")]
+    assert [candidate.display for candidate in vacuum.candidates(excluded) if not candidate.skip] == [f"{ORCHARD}/{name}" for name in ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules/ladders.md", ".agents/AGENTS.md", ".agents/rules/imports.md")]
 
 
 def test_what_a_folder_collects_is_known_from_the_path_alone(projects):
@@ -1052,6 +1076,115 @@ def test_what_a_folder_collects_is_known_from_the_path_alone(projects):
     assert codex.collects("codex", "~/.codex/memories_v2/MEMORY.md") and not codex.collects("codex", "~/.codex/memories_v2/rollout_summaries/a.md")
     (notes,) = vacuum.parse_folders("version: 0\nfolders:\n  - {name: notes, path: ~/notes, include: ['**/*.md'], exclude: ['drafts/**']}\n").folders
     assert notes.collects("files", "~/notes/a/b.md") and not notes.collects("files", "~/notes/drafts/b.md")
+
+
+FINDING = "version: 0\nfolders:\n  - {name: projects, preset: projects, find: [~/Code], owners: [git.example.org/rowan]%s}\n"
+
+
+@pytest.fixture
+def code(tmp_path):
+    """A folder of projects, mounted whole: ones that are the person's, one that isn't, and folders that are neither."""
+    root = tmp_path / "folders" / "projects" / "0"
+    remotes = {
+        "orchard": None,
+        "press": "git@git.example.org:rowan/press.git",
+        "kiln": "https://token:x@git.example.org/Rowan/kiln.git",
+        "widgets": "https://git.example.org/widget-foundation/widgets.git",
+    }
+    for name, url in remotes.items():
+        _write(root / name / "AGENTS.md", f"- Rules for {name}.\n")
+        _write(root / name / ".git" / "config", "[core]\n\tbare = false\n" + (f'[remote "origin"]\n\turl = {url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n' if url else ""))
+    _write(root / "plain" / "CLAUDE.md", "- Rules for plain.\n")
+    _write(root / "press-copy" / "AGENTS.md", "- Rules for press.\n")
+    _write(root / "press-copy" / ".git", "gitdir: /home/rowan/Code/press/.git/worktrees/press-copy\n")
+    _write(root / "orchard" / "tools" / "borrowed" / "AGENTS.md", "- Someone else's rules.\n")
+    _write(root / "orchard" / "tools" / "borrowed" / ".git" / "HEAD", "ref: refs/heads/main\n")
+    _write(root / "photos" / "readme.txt", "No rules here.\n")
+    _write(root / ".hidden" / "AGENTS.md", "- Hidden rules.\n")
+    (root / "linked").symlink_to(root / "orchard")
+    return root
+
+
+def finding(code, more: str = "") -> vacuum.Folder:
+    (folder,) = vacuum.parse_folders(FINDING % more, code.parent.parent).folders
+    return folder
+
+
+def test_projects_are_found_in_a_folder_that_holds_them(code):
+    found = {project.path: (project.owner, project.mine) for project in vacuum.found_projects(finding(code))}
+    assert found == {
+        "~/Code/kiln": ("git.example.org/Rowan", True),
+        "~/Code/orchard": (None, True),
+        "~/Code/plain": (None, True),
+        "~/Code/press": ("git.example.org/rowan", True),
+        "~/Code/widgets": ("git.example.org/widget-foundation", False),
+    }
+    read = [(candidate.display, candidate.project) for candidate in vacuum.candidates(finding(code))]
+    assert read == [(f"~/Code/{name}/{file}", f"~/Code/{name}") for name, file in (("kiln", "AGENTS.md"), ("orchard", "AGENTS.md"), ("plain", "CLAUDE.md"), ("press", "AGENTS.md"))]
+    _write(code / "later" / "AGENTS.md", "- Rules for later.\n")
+    assert "~/Code/later" in {project.path for project in vacuum.found_projects(finding(code)) if project.mine}
+
+
+def test_a_person_says_whose_a_project_is_once(code):
+    def read(more: str) -> set[str | None]:
+        return {candidate.project for candidate in vacuum.candidates(finding(code, more))}
+
+    assert "~/Code/widgets" in read(", mine: [~/Code/widgets]")
+    left = finding(code, ", not_mine: [~/Code/widgets, ~/Code/kiln]")
+    assert {project.path for project in vacuum.found_projects(left)} == {"~/Code/orchard", "~/Code/plain", "~/Code/press"}
+    assert not left.collects("projects", "~/Code/kiln/AGENTS.md") and left.collects("projects", "~/Code/orchard/packages/api/AGENTS.md")
+    assert not left.collects("projects", "~/Code/orchard/README.md") and not left.collects("projects", "~/Code/AGENTS.md")
+    assert vacuum.mounts([left]) == "folder\tprojects\tprojects\t-\t-\t\nmount\tprojects\t~/Code\t0\tfolder\t.\n" == vacuum.mounts([finding(code)])
+    assert vacuum.single_files(left) == []
+
+
+def test_a_project_knowr_already_reads_stays_when_its_repository_moves(service, code, capsys):
+    folder = finding(code)
+    assert vacuum.run(Client(), "me", [folder], sys.stdout) == 0
+    (code / "orchard" / ".git" / "config").write_text('[remote "origin"]\n\turl = https://git.example.org/guild/orchard.git\n')
+    capsys.readouterr()
+    assert vacuum.run(Client(), "me", [folder], sys.stdout, dry_run=True) == 0
+    out = capsys.readouterr().out
+    assert "4 files in projects: 0 new, 0 changed, 4 unchanged" in out and "deleted" not in out
+
+
+def test_a_deleted_project_is_recorded_but_an_empty_folder_of_projects_isnt(service, code, capsys):
+    folder = finding(code)
+    assert vacuum.run(Client(), "me", [folder], sys.stdout) == 0
+    shutil.rmtree(code / "plain")
+    capsys.readouterr()
+    assert vacuum.run(Client(), "me", [folder], sys.stdout, dry_run=True) == 0
+    assert "Would record as deleted: ~/Code/plain/CLAUDE.md" in capsys.readouterr().out
+    for path in list(code.iterdir()):
+        path.unlink() if path.is_symlink() else shutil.rmtree(path)
+    assert vacuum.run(Client(), "me", [folder], sys.stdout, dry_run=True) == 0
+    assert "deleted" not in capsys.readouterr().out
+    out = io.StringIO()
+    vacuum.watch(Client(), "me", [folder], out, cycles=2, settle=0, sleep=lambda _: None)
+    assert "deleted" not in out.getvalue()
+
+
+def test_the_health_page_hears_which_projects_wait_for_an_answer(service, code):
+    told = []
+    vacuum.watch(Client(), "me", [finding(code)], io.StringIO(), cycles=1, sleep=lambda _: None, report=lambda **values: told.append(values))
+    assert told[-1]["folders"][0]["asking"] == [{"project": "~/Code/widgets", "owner": "git.example.org/widget-foundation"}]
+
+
+def test_projects_known_only_from_notes_are_counted():
+    noted = ["-home-rowan-Code-orchard", "-Users-rowan-Code-press-api", "-home-rowan-Work-kiln", "-home-rowan", "-root-lamp"]
+    assert unread(noted, [], []) == 4
+    assert unread(noted, ["~/Code/orchard", "~/Code/press"], []) == 2
+    assert unread(noted, ["~/lamp"], ["~/Code"]) == 1
+
+
+@pytest.mark.parametrize("entry, problem", [
+    ("{name: projects, preset: projects}", "needs find"),
+    ("{name: projects, preset: projects, projects: [~/Code/orchard], owners: [git.example.org/rowan]}", "which goes with find"),
+    ("{name: codex, preset: codex, find: [~/Code]}", "which only the projects preset takes"),
+])  # fmt: skip
+def test_what_finding_projects_needs(entry, problem):
+    with pytest.raises(vacuum.VacuumError, match=problem):
+        vacuum.parse_folders(f"version: 0\nfolders:\n  - {entry}\n")
 
 
 def test_a_file_deleted_from_a_project_is_recorded(service, projects, capsys):
@@ -1135,7 +1268,7 @@ def test_watching_several_folders_names_each_batch(service, codex, projects):
     [
         ("{name: a, preset: claude-code, projects: [~/x]}", "folder 'a' lists projects, which only the projects preset takes"),
         ("{name: a, path: ~/a, include: ['*.md'], projects: [~/x]}", "folder 'a' lists projects"),
-        ("{name: a, preset: projects}", "folder 'a' needs projects"),
+        ("{name: a, preset: projects}", "folder 'a' needs find"),
         ("{name: a, preset: projects, path: ~/x, projects: [~/x]}", "takes no path"),
         ("{name: a, preset: projects, projects: [x]}", "projects"),
         ("{name: a, preset: projects, projects: [~/x/]}", "projects"),

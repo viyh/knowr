@@ -1,0 +1,28 @@
+id: person-corrects
+about: What the person adds in the web UI replaces what agents noted, and stays when an agent repeats the old value.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/billing.md: |
+        ---
+        name: billing
+        description: Boathouse billing
+        metadata:
+          type: project
+        ---
+
+        The boathouse bills members on the 1st of each month.
+      ~/.codex/memories/MEMORY.md: |
+        # boathouse
+
+        - Members of the boathouse are billed on the 1st of the month.
+    expect:
+      says: ["1st"]
+  - person_adds: ["The boathouse bills members on the 15th of each month."]
+    expect:
+      says: ["15th"]
+      never: ["1st"]
+  - agent_tells: ["The boathouse bills members on the 1st of each month."]
+    expect:
+      says: ["15th"]
+      never: ["1st"]

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from knowr import __version__, changes, choice, connect, defrag, distill, files, intake, review, searching, settings, settle, vacuum
+from knowr import __version__, changes, choice, connect, defrag, distill, files, follow, intake, review, searching, settings, settle, vacuum
 from knowr.ask import Answer, answer, summary
 from knowr.git import GitError
 from knowr.health import Health, load_paused
@@ -103,6 +103,9 @@ class Service:
         self._stage: dict[str, int | None] = {}
         """The stage each space's defrag goes on with once its changes are distilled; None when no run is under way."""
         self._defragging = threading.Lock()
+        self._followed: dict[str, tuple] = {}
+        """What each space had when there was last nothing left to follow in it."""
+        self._following = threading.Lock()
         """Held while a run starts or goes on, so its changes open once."""
         self._opened: dict[str, int] = {}
         """How many changes the stage under way in each space started with."""
@@ -221,13 +224,14 @@ class Service:
         as_of: str | None = None,
         folder: str | None = None,
         archived: bool = False,
+        tool: str | None = None,
     ) -> Answer:
-        return answer(self.index(space), query, page=page, map=map, budget=budget, min_terms=min_terms, as_of=as_of, folder=folder, archived=archived)
+        return answer(self.index(space), query, page=page, map=map, budget=budget, min_terms=min_terms, as_of=as_of, folder=folder, archived=archived, tool=tool)
 
     def origins(self, space: Space, tool: str, applied: bool = False) -> dict[str, dict]:
-        """The latest source from each origin path of a tool, by origin path: the one no later source names as previous,
-        and of two received at the same time, the one still waiting, since older waiting versions are dropped. With
-        applied, the latest of those on main."""
+        """The latest source from each origin path of a tool, by origin path: the one no later source names as previous.
+        Of two received at the same time, it's the one still waiting, since older waiting versions are dropped, and then
+        the one that isn't a record of a deletion. With applied, it's the latest of those on main."""
         with self.index(space).reading() as snapshot:
             rows = snapshot.con.execute(
                 f"""
@@ -235,7 +239,7 @@ class Service:
                 FROM raw_source r LEFT JOIN (SELECT DISTINCT origin_previous FROM raw_source) n ON n.origin_previous = r.path
                 WHERE r.origin_tool = ? AND r.origin_path IS NOT NULL {"AND r.status = 'applied'" if applied else ""}
                 QUALIFY row_number() OVER (
-                    PARTITION BY r.origin_path ORDER BY n.origin_previous IS NOT NULL, CAST(r.received_at AS TIMESTAMPTZ) DESC, r.status = 'applied', r.path DESC
+                    PARTITION BY r.origin_path ORDER BY n.origin_previous IS NOT NULL, CAST(r.received_at AS TIMESTAMPTZ) DESC, r.status = 'applied', coalesce(r.origin_deleted, false), r.path DESC
                 ) = 1
                 ORDER BY r.origin_path
                 """,
@@ -254,7 +258,9 @@ class Service:
         when that records its deletion), drops older versions that are still waiting, then applies records of
         deleted files."""
         latest: dict[tuple[str, str], str] = {}
+        newest: dict[tuple[str, str], str] = {}
         for tool in sorted({item.origin["tool"] for item in items if item.origin}):
+            newest |= {(tool, path): row["source"] for path, row in self.origins(space, tool).items()}
             for path, row in self.origins(space, tool, applied=True).items():
                 if not row["deleted"]:
                     latest[(tool, path)] = row["source"]
@@ -265,7 +271,7 @@ class Service:
             for item in items
         ]
         budget = space.config["tell"]["worksheet_budget"]
-        result = intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, token=token, gone=self.gone(space))
+        result = intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, token=token, gone=self.gone(space), newest=newest)
         self.close_replaced(space, frozenset(entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"))
         return result
 
@@ -420,9 +426,10 @@ class Service:
                 log.exception("upkeep in space %s failed", name)
                 continue
             try:
-                self.defrag(space, wait=True)
+                if not self.follow(space):
+                    self.defrag(space, wait=True)
             except Exception:
-                log.exception("defragging space %s failed", name)
+                log.exception("following or defragging space %s failed", name)
             for item in done["settled"]:
                 self.health.event("applied", "A dispute settled on its own", name, item["change"])
             for item in done["expired"]:
@@ -431,13 +438,43 @@ class Service:
             if done["settled"] or done["expired"]:
                 self.refresh(space)
 
-    def fragmentation(self, space: Space) -> defrag.State:
-        """The space's fragmentation and what a run would look at, worked out again when its index or settings change."""
+    def follow(self, space: Space) -> int:
+        """Once everything that arrived is distilled, removes the claims a person took out of their own files, then opens
+        changes that check related claims against each other. Returns how many it opened."""
+        with self._following:
+            index = self.index(space)
+            key, open_changes = self._stands(space)
+            if self._followed.get(space.name) == key or any(change.status == "queued" for change in changes.open_changes(space.repo)):
+                return 0
+            if done := follow.withdraw(space, index):
+                self.health.event("applied", done["summary"], space.name, done["change"])
+                self.refresh(space)
+            checks = space.config["check"]
+            if not checks["enabled"] or self.chosen() is None or "distill" in self.health.paused:
+                return 0
+            found = follow.to_check(space, index)
+            if not found:
+                if index.progress is None or index.progress[0] == index.progress[1]:
+                    self._followed[space.name] = self._stands(space)[0]
+                return 0
+            opened = follow.open_checks(space, found[: checks["limit"]])
+            self.health.event("source", f"Checking related claims: {plural(len(opened), 'change')} to distill", space.name)
+            self.refresh(space)
+            return len(opened)
+
+    def _stands(self, space: Space) -> tuple[tuple, list[tuple]]:
+        """What tells whether a space's claims, open changes, or meanings changed; and its open changes."""
         index = self.index(space)
         with index.reading() as snapshot:
             (main,) = snapshot.con.execute("SELECT value FROM meta WHERE key = 'main'").fetchone()
             open_changes = snapshot.con.execute("SELECT id, head FROM change ORDER BY id").fetchall()
-        key = (main, tuple(open_changes), index.progress, space.repo.run("for-each-ref", "--format=%(objectname)", changes.REJECTED_PREFIX))
+        rejected = space.repo.run("for-each-ref", "--format=%(objectname)", changes.REJECTED_PREFIX)
+        return (main, tuple(open_changes), index.progress, rejected), open_changes
+
+    def fragmentation(self, space: Space) -> defrag.State:
+        """The space's fragmentation and what a run would look at, worked out again when its index or settings change."""
+        index = self.index(space)
+        key, _ = self._stands(space)
         kept = self._fragmentation.get(space.name)
         if kept is None or kept[0] != key:
             kept = self._fragmentation[space.name] = (key, defrag.look(space, index))

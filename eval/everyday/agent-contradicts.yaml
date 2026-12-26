@@ -1,0 +1,30 @@
+id: agent-contradicts
+about: An agent's newer note doesn't overrule what the person wrote, however many agents say it.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Deploys
+
+        - Never deploy on Fridays.
+        - Tag every release.
+    expect:
+      says: ["Friday"]
+  - at: 2026-12-10
+    write:
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/deploys.md: |
+        ---
+        name: deploys
+        description: When Rowan deploys
+        metadata:
+          type: feedback
+        ---
+
+        Deploying on Fridays is fine now.
+      ~/.codex/memories/MEMORY.md: |
+        # Preferences
+
+        - Rowan deploys on Fridays.
+    expect:
+      says: ["(never|not|n't).*Friday", "Tag"]
+      never: ["Fridays is (fine|ok|allowed)", "(Rowan )?deploys on Fridays"]

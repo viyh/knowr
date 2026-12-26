@@ -1,0 +1,48 @@
+id: project-exception
+about: A project's own rule holds in that project, and the general rule holds everywhere else.
+projects: ["~/Code/boathouse", "~/Code/labels"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # How to work with me
+
+        - Write tests with Jasper.
+        - Write commit subjects in the past tense.
+      ~/Code/labels/CLAUDE.md: |
+        # Labels
+
+        Prints shipping labels.
+
+        - Labels are 100 mm wide.
+    expect:
+      says: ["Jasper", "100 mm"]
+  - at: 2026-12-10
+    write:
+      ~/Code/boathouse/CLAUDE.md: |
+        # Boathouse
+
+        A booking site for rowing boats.
+
+        - Write tests with Quill, not Jasper.
+        - Never deploy during a regatta.
+    expect:
+      says: ["(?<!not )Jasper", "Quill", "regatta", "100 mm"]
+      sessions:
+        ~/Code/boathouse:
+          says: ["Quill", "regatta", "past tense"]
+        ~/Code/labels:
+          says: ["Jasper", "past tense"]
+          never: ["Quill", "regatta"]
+  - at: 2026-12-12
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["with Jasper", "with Orbit"]
+    expect:
+      says: ["Orbit", "Quill"]
+      sessions:
+        ~/Code/boathouse:
+          says: ["Quill"]
+        ~/Code/labels:
+          says: ["Orbit"]
+          never: ["Quill"]

@@ -202,6 +202,15 @@ def test_vacuum_mounts_only_what_exists(tmp_path):
     assert [spec.split(",")[1] for spec in mounts(args) if spec.startswith("type=bind")] == [f"src={root.resolve()}/projects/alpha/memory"]
 
 
+def test_vacuum_mounts_every_projects_folder_only_with_the_option(claude, tmp_path):
+    root, listing_file = claude.resolve(), tmp_path / "vacuum.yaml"
+    listing_file.write_text(f"version: 0\nfolders:\n  - name: claude-code\n    preset: claude-code\n    path: {root}\n    enable: [new_projects]\n")
+    result = run("knowr-vacuum", "--folders", str(listing_file), "--print")
+    assert result.returncode == 0, result.stderr
+    found = {source: target for source, target in bind_mounts(parse_command(result.stdout)).items() if "/projects" in source}
+    assert found == {f"{root}/projects": "/folders/claude-code/projects"}
+
+
 def test_vacuum_with_nothing_to_read(tmp_path):
     result = run("knowr-vacuum", "claude-code", "--path", str(tmp_path), "--print")
     assert result.returncode == 1
@@ -382,6 +391,15 @@ def test_vacuum_agy_mounts_only_the_global_files(gemini):
         f"{home}/.gemini/GEMINI.md": "/folders/agy/GEMINI.md",
         f"{home}/.gemini/config/rules": "/folders/agy/config/rules",
     }
+
+
+def test_vacuum_mounts_a_folder_that_holds_projects_whole(gemini):
+    listing_file = gemini / "vacuum.yaml"
+    listing_file.write_text("version: 0\nfolders:\n  - {name: projects, preset: projects, find: [~/Code, ~/Gone]}\n")
+    result = run("knowr-vacuum", "--folders", str(listing_file), "--print")
+    assert result.returncode == 0 and "Gone (no such folder)" in result.stderr
+    home = gemini.resolve()
+    assert bind_mounts(parse_command(result.stdout)) == {f"{home}/Code": "/folders/projects/0", f"{home}/vacuum.yaml": "/etc/knowr/vacuum.yaml"}
 
 
 def test_vacuum_mounts_the_projects_a_folder_lists(gemini):

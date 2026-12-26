@@ -22,7 +22,7 @@ Envelope (`<name>.json`):
 }
 ```
 
-- **`channel`:** `mcp`, `http`, `cli`, `ui` (what a person adds in the web UI), `vacuum`, `share`, `lint` (`knowr lint --worksheet`, [13-index-lint.md](13-index-lint.md)), or `defrag` ([13-index-lint.md](13-index-lint.md#defrag)).
+- **`channel`:** `mcp`, `http`, `cli`, `ui` (what a person adds in the web UI), `vacuum`, `share`, `lint` (`knowr lint --worksheet`, [13-index-lint.md](13-index-lint.md)), `defrag` ([13-index-lint.md](13-index-lint.md#defrag)), or `check` ([13-index-lint.md](13-index-lint.md#checks)).
 - **`client`:** the MCP client's reported name and version, or the HTTP `User-Agent`.
 - **`token`:** the name of the network token used, or null for local channels.
 - **`trust`:** comes from the channel's setting in the space's config, never from the request. The values are `owner`, `agent`, and `imported`. Every channel maps to `agent` or `imported` except `ui`, which is `owner` unless the config says otherwise.
@@ -34,9 +34,9 @@ Envelope (`<name>.json`):
 ## Intake
 
 1. **Size:** at most 1 MB (1,000,000 bytes of UTF-8) per source, and 2,000 characters for its note.
-2. **Personal data:** the space's `personal_data` mode decides whether it's kept, redacted, or refused ([03-security.md](03-security.md#personal-data)). Sources from `lint` and `defrag` aren't checked.
+2. **Personal data:** the space's `personal_data` mode decides whether it's kept, redacted, or refused ([03-security.md](03-security.md#personal-data)). Sources from `lint`, `defrag`, and `check` aren't checked.
 3. **Secrets:** scanned before anything is written (below). If the scanner finds something, knowr stores nothing and returns an error naming the rule and the line, never the value.
-4. **Idempotency:** a source whose SHA-256 matches an existing raw source in the space (applied, queued, or waiting) isn't stored again; `tell` returns the earlier receipt. A defrag's source always is. In a batch, this comes before the secret scan.
+4. **Idempotency:** a source whose SHA-256 matches an existing raw source in the space (applied, queued, or waiting) isn't stored again; `tell` returns the earlier receipt. A defrag's or a check's source always is. A file from the vacuum is compared with its own newest version, so a file changed back to an earlier text is stored again; an agent's file is also compared with every other source, and a person's file isn't, so the same text in two projects counts for both. In a batch, this comes before the secret scan.
 5. **Storing:** the source and its envelope are committed to a new change branch, and the source is indexed ([07-tell-distill.md](07-tell-distill.md)).
 
 Logs and commit messages name a source by its hash and change, never by its path or content, since the path's slug comes from the source's first line.

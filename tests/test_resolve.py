@@ -61,7 +61,7 @@ def ranks(space, **priorities: int) -> None:
 def test_a_conflict_becomes_a_dispute_that_keeps_both_claims(space):
     result = distilled(space, KEX, conflict())
     assert result["status"] == "applied"
-    assert result["approvals"].startswith("applied (a new claim disputes kp2r8tc (1 to 1); ")
+    assert result["approvals"].startswith("applied (a new claim disputes kp2r8tc; ")
     [added] = result["added"]
     now = claims(space)
     assert "kp2r8tc" in now and now[added].footnote.disputes == ("kp2r8tc",)
@@ -100,10 +100,10 @@ def test_a_disputing_claim_keeps_the_day_it_ends(space):
     assert claims(space)[added].footnote.valid_until == "2025-09-01"
 
 
-def test_a_third_source_settles_a_dispute(space):
-    disputed = distilled(space, KEX, conflict())["added"][0]
+def test_a_third_member_settles_a_dispute(space):
+    disputed = distilled(space, KEX, conflict(), token="bob.codex")["added"][0]
     backed = {"op": "add_source", "claim": disputed, "sources": LINE}
-    result = distilled(space, "Confirmed: " + KEX, backed)
+    result = distilled(space, "Confirmed: " + KEX, backed, token="carol.codex")
     now = claims(space)
     assert "kp2r8tc" not in now and now[disputed].footnote.disputes == ()
     assert result["removed"] == ["kp2r8tc"]
@@ -225,11 +225,12 @@ def test_a_waiting_change_applies_once_it_is_past_apply_after(space):
     assert space.repo.resolve(f"refs/heads/knowr/c/{held['change']}") is None
 
 
-def test_the_owners_own_tokens_count_as_one_member(space):
+def test_the_owners_own_tokens_count_as_one_member_however_many_sources_a_side_has(space):
     old = {"op": "add_source", "claim": "kp2r8tc", "sources": LINE}
     distilled(space, "Checked again: the build box uses curve25519-sha256 for key exchange.\n", old)
-    result = distilled(space, KEX, conflict(), token="codex")
-    assert result["added"] == [] and "left out a claim disputing kp2r8tc, which has more support (2 to 1)" in result["approvals"]
+    [disputed] = distilled(space, KEX, conflict(), token="codex")["added"]
+    backed = {"op": "add_source", "claim": disputed, "sources": LINE}
+    assert distilled(space, "Again: " + KEX, backed)["removed"] == [] and {"kp2r8tc", disputed} <= set(claims(space))
 
 
 def test_a_member_cant_settle_their_own_dispute_by_telling_again(space):
@@ -439,7 +440,7 @@ def test_kept_sources_dont_count_as_support_or_date_the_claim(space):
     index = Index(space)
     try:
         with index.reading() as snapshot:
-            rows = {row[0]: row for row in snapshot.con.execute(distill.CLAIMS).fetchall()}
+            rows = {row[0]: row for row in snapshot.con.execute(distill.CLAIMS, [[], []]).fetchall()}
             stored = snapshot.con.execute("SELECT raw_path, kept FROM claim_source WHERE claim_id = ? ORDER BY kept", [new]).fetchall()
         shown = browse.claim(index, new)["sources"]
     finally:

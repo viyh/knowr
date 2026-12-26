@@ -1,7 +1,7 @@
 """ask: passages, the topic map, and whole pages from the index, within a token budget."""
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import PurePosixPath
@@ -11,7 +11,7 @@ from knowr.changes import first_line
 from knowr.index import Index, Snapshot, local_time, stored_time
 from knowr.meaning import Model, Unavailable
 from knowr.pages import claim_kind, main_page
-from knowr.words import plural
+from knowr.words import plural, series
 
 MAX_BUDGET = 100_000
 MAX_ITEMS = 2000
@@ -24,8 +24,8 @@ MORE_LIMIT = 10
 SUMMARY_LIMIT = 400
 RULES_SHARE = 0.5
 """The share of a no-query answer's budget the standing rules may use; the table of contents gets the rest."""
-RULES_HEAD = "Standing rules, from the space's policy pages:"
-PROJECT_RULES_HEAD = "Standing rules, from this project's own page and the space's policy pages:"
+RULES = ("this project's own page", "the person's own instructions", "the space's policy pages", "the person's instructions that you already have")
+"""Where standing rules come from, in the order they're shown."""
 KEYWORD_WEIGHT = 2.0
 PROJECT_WEIGHT = 1.25
 """How much more what belongs to the session's project scores."""
@@ -103,12 +103,14 @@ def answer(
     folder: str | None = None,
     narrow: Narrow | None = None,
     archived: bool = False,
+    tool: str | None = None,
 ) -> Answer:
     """ask, with a count of what it found. With min_terms, a query matches only items that have that many of its words,
     in their text, their headings, or their page's title or keywords, or claims close to it in meaning. With as_of, a
     date, it answers from the claims as they stood then. With folder, the one an agent's session is in, what belongs to
     that project ranks higher. With narrow, a query keeps only some of what it finds. With archived, a query also
-    finds archived claims, and a page is shown with them."""
+    finds archived claims, and a page is shown with them. tool names the session's agent, such as codex, so the standing
+    rules it loads itself come last."""
     query = " ".join((query or "").split())
     if page is not None and (query or map):
         raise AskError("ask takes a page or a query, not both")
@@ -148,7 +150,7 @@ def answer(
         elif page is not None:
             header, body = f"ask --page {page}", _whole_page(snapshot, page, budget, archived)
         elif not query:
-            rules, shown = _rules(snapshot, math.floor(budget * RULES_SHARE), project)
+            rules, shown = _rules(snapshot, math.floor(budget * RULES_SHARE), project, tool)
             rest = budget - tokens(rules) - 1 if rules else budget
             contents = _contents(snapshot, rest, project) if map_on else MAP_OFF
             header, body = "ask", f"{rules}\n\n{contents}" if rules else contents
@@ -737,9 +739,16 @@ def _matched(found: set[str], words: dict[str, str], order: list[str]) -> str:
     return f", matched: {', '.join(dict.fromkeys(shown))}" if shown else ""
 
 
-def _rules(snapshot: Snapshot, budget: int, project: projects.Project | None = None) -> tuple[str, tuple[Item, ...]]:
-    """The rules that fit in the budget, as text, and those claims; nothing if none fit. The project's own
-    rules, from Rules sections, come first, then the claims of policy pages, each in page order."""
+def rules_head(ranks: Collection[int]) -> str:
+    """The line above the standing rules. ranks has the place in RULES of each kind there are."""
+    return f"Standing rules, from {series([RULES[rank] for rank in sorted(ranks)])}:"
+
+
+def _rules(snapshot: Snapshot, budget: int, project: projects.Project | None = None, tool: str | None = None) -> tuple[str, tuple[Item, ...]]:
+    """The rules that fit in the budget, as text, and those claims; nothing if none fit. They come in the order of RULES,
+    each kind in page order: the project's own, from Rules sections; what a person wrote in the project's own files or
+    for every project, on any page, or told knowr as a rule; the rest of the policy pages; and what the person wrote in
+    the instructions that the session's tool loads itself."""
     rows = snapshot.con.execute(
         """
         SELECT d.page, d.section, d.claim_id, d.line_from, d.text, p.kind, s.path FROM doc d JOIN page p ON p.path = d.page
@@ -747,17 +756,24 @@ def _rules(snapshot: Snapshot, budget: int, project: projects.Project | None = N
         WHERE d.kind = 'claim' ORDER BY d.page, d.section, d.line_from
         """
     ).fetchall()
-    rules = [
-        row for row in rows
-        if row[5] == "policy" or (project and claim_kind(row[5], row[6] or ()) == "policy" and project.rules(row[0], row[2]))
-    ]  # fmt: skip
-    rules.sort(key=lambda row: row[5] == "policy")
-    items = [Item("claim", page, section, claim_id, None, line, text, 0.0) for page, section, claim_id, line, text, *_ in rules]
+    wrote = projects.wrote(snapshot.con, snapshot.your_files, project, tool)
+
+    def rank(row: tuple) -> int | None:
+        where, policy = wrote.get(row[2]), row[5] == "policy"
+        if not policy and project and claim_kind(row[5], row[6] or ()) == "policy" and project.rules(row[0], row[2]):
+            return 0
+        if where == projects.LOADED:
+            return 3
+        if where == projects.INSTRUCTED or (where == projects.TOLD and policy):
+            return 1
+        return 2 if policy else None
+
+    ranked = sorted(((place, row) for row in rows if (place := rank(row)) is not None), key=lambda item: item[0])
+    items = [Item("claim", page, section, claim_id, None, line, text, 0.0) for _, (page, section, claim_id, line, text, *_) in ranked]
     if not items:
         return "", ()
     view = _RulesView(snapshot, Match(items, {}, {}, {}, {}, []), items)
-    if rules[0][5] != "policy":
-        view.head = PROJECT_RULES_HEAD
+    view.head = rules_head({place for place, _ in ranked})
     count = _fit_count(view.render, len(items), budget)
     if count == 0 and tokens(view.render(0)) > budget:
         return "", ()
@@ -767,7 +783,7 @@ def _rules(snapshot: Snapshot, budget: int, project: projects.Project | None = N
 class _RulesView(_PassageView):
     """Renders standing rules, grouped by page, with a More line counting the rules left out."""
 
-    head = RULES_HEAD
+    head = ""
 
     def render(self, count: int) -> str:
         return f"{self.head}\n\n{super().render(count)}"

@@ -15,14 +15,14 @@ from pathlib import Path
 
 import duckdb
 
-from knowr import changes, files, meaning
+from knowr import approvals, changes, files, meaning
 from knowr.git import Repo
 from knowr.instance import Space, is_page_path
 from knowr.pages import Page, parse_page
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "12"
+SCHEMA_VERSION = "13"
 FILE_MODES = ("100644", "100755")
 VECTOR_BATCH = 64
 QUICK = 256
@@ -42,14 +42,15 @@ CREATE TABLE section (page VARCHAR, ordinal INTEGER, path VARCHAR[], heading_lin
 CREATE TABLE keyword (page VARCHAR, section INTEGER, term VARCHAR, weight DOUBLE, source VARCHAR, rank INTEGER);
 CREATE TABLE fact_claim_version (claim_id VARCHAR, page VARCHAR, section VARCHAR[], text VARCHAR,
     valid_from VARCHAR, valid_until VARCHAR, recorded_from TIMESTAMP, recorded_to TIMESTAMP, status VARCHAR,
-    replaced_by VARCHAR, reason VARCHAR, strength VARCHAR, reviewer VARCHAR, commit VARCHAR, disputes VARCHAR[], said_from TIMESTAMP);
+    replaced_by VARCHAR, reason VARCHAR, strength VARCHAR, reviewer VARCHAR, commit VARCHAR, disputes VARCHAR[], said_from TIMESTAMP,
+    edited TIMESTAMP);
 CREATE VIEW current_claim AS SELECT * REPLACE (said_from AS recorded_from) FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL;
 CREATE VIEW kept_claim AS SELECT * REPLACE (said_from AS recorded_from) FROM fact_claim_version WHERE status IN ('current', 'archived') AND recorded_to IS NULL;
 CREATE TABLE claim_source (claim_id VARCHAR, raw_path VARCHAR, line_from INTEGER, line_to INTEGER, kept BOOLEAN);
 CREATE TABLE raw_source (path VARCHAR, blob VARCHAR, sha256 VARCHAR, received_at VARCHAR, channel VARCHAR,
     trust VARCHAR, origin_tool VARCHAR, origin_label VARCHAR, origin_path VARCHAR, origin_previous VARCHAR, origin_project VARCHAR,
     origin_modified_at VARCHAR,
-    origin_deleted BOOLEAN, change VARCHAR, status VARCHAR, token VARCHAR);
+    origin_deleted BOOLEAN, origin_uncollected BOOLEAN, change VARCHAR, status VARCHAR, token VARCHAR);
 CREATE TABLE change (id VARCHAR, head VARCHAR, status VARCHAR, updated TIMESTAMP);
 CREATE TABLE every_doc (id BIGINT NOT NULL, kind VARCHAR, page VARCHAR, section INTEGER, claim_id VARCHAR,
     raw_path VARCHAR, line_from INTEGER, line_to INTEGER, text VARCHAR, passage VARCHAR, archived BOOLEAN);
@@ -59,8 +60,9 @@ CREATE TABLE vector (passage VARCHAR, v FLOAT[]);
 """
 
 
-READ = "SELECT passage FROM every_doc WHERE passage IS NOT NULL UNION SELECT text FROM every_doc WHERE kind = 'claim'"
-"""What the search model reads of each claim: its passage, for searches, and its text alone, to compare claims with each other."""
+READ = "SELECT passage FROM every_doc WHERE passage IS NOT NULL UNION SELECT text FROM every_doc WHERE kind = 'claim' UNION SELECT text FROM fact_claim_version WHERE status = 'replaced' AND recorded_to IS NULL"
+"""What the search model reads of each claim: its passage, for searches, and its text alone and what it said before, to
+compare claims with each other."""
 
 
 class IndexBuildError(Exception):
@@ -106,6 +108,8 @@ class Version:
     reason: str | None = None
     said_from: datetime | None = None
     """When it was recorded, not counting times it was archived or brought back."""
+    edited: datetime | None = None
+    """When a person wrote its text on the page themselves, if they did."""
 
     def row(self, archived: Container[str] = ()) -> tuple:
         """The version as the index holds it. A dispute with an archived claim is left out."""
@@ -113,7 +117,7 @@ class Version:
             self.claim_id, self.page, list(self.section), self.text, self.valid_from, self.valid_until,
             self.recorded_from, self.recorded_to, self.status, self.replaced_by, self.reason, self.strength, self.reviewer, self.commit,
             [other for other in self.state.disputes if other not in archived] if self.state else [],
-            self.said_from or self.recorded_from,
+            self.said_from or self.recorded_from, self.edited,
         )  # fmt: skip
 
 
@@ -174,6 +178,10 @@ class History:
             else:
                 strength, reviewer = commit_strength(commit), commit_reviewer(commit)
             version = _version(claim_id, page, state, commit, "archived" if state.archived else "current", strength, reviewer)
+            if current is not None and current.text == state.text:
+                version.edited = current.edited
+            elif not commit.decision:
+                version.edited = commit.time
             if current is not None:
                 if current.status in KEPT and current.state and replace(current.state, section=state.section, archived=state.archived) == state:
                     version.said_from = current.said_from or current.recorded_from
@@ -265,6 +273,8 @@ class Snapshot:
     repo: Repo
     vectors: str = ""
     """The name of the search model the index's vectors come from; empty without one."""
+    your_files: tuple[str, ...] = ()
+    """The origin labels of the files a person writes, by the approval rules on main."""
 
 
 class Index:
@@ -280,6 +290,7 @@ class Index:
         self._lock = threading.Lock()
         self._con: duckdb.DuckDBPyConnection | None = None
         self._config: dict = {}
+        self._your_files: tuple[str, ...] = ()
         self.model = model
         """The search model to use now, or None."""
         self._reading = False
@@ -294,7 +305,7 @@ class Index:
         with self._lock:
             self._refresh()
             assert self._con is not None
-            yield Snapshot(self._con, self.space.name, self._config, self.repo, _indexed(self._con))
+            yield Snapshot(self._con, self.space.name, self._config, self.repo, _indexed(self._con), self._your_files)
 
     def refresh(self) -> None:
         with self._lock:
@@ -366,7 +377,7 @@ class Index:
         if model and model.dimensions and _size(con) not in (None, model.dimensions):
             meta["model"] = None
         if meta.get("main") == main:
-            self._config = json.loads(meta["config"])
+            self._config, self._your_files = json.loads(meta["config"]), tuple(json.loads(meta["your_files"]))
             if meta.get("changes") == changes_key and meta["model"] == _model_name(model):
                 if self._unread is None:
                     self._count(con, model)
@@ -382,10 +393,13 @@ class Index:
             con.execute(FTS)
             if meta.get("main") != main:
                 self._update_keywords(con)
-            con.execute("DELETE FROM meta WHERE key IN ('main', 'changes', 'config', 'model')")
+            con.execute("DELETE FROM meta WHERE key IN ('main', 'changes', 'config', 'your_files', 'model')")
             con.executemany(
                 "INSERT INTO meta VALUES (?, ?)",
-                [("main", main), ("changes", changes_key), ("config", json.dumps(self._config, sort_keys=True)), ("model", _model_name(model))],
+                [
+                    ("main", main), ("changes", changes_key), ("config", json.dumps(self._config, sort_keys=True)),
+                    ("your_files", json.dumps(self._your_files)), ("model", _model_name(model)),
+                ],
             )
             con.commit()
         except BaseException:
@@ -396,7 +410,8 @@ class Index:
 
     def _update_main(self, con: duckdb.DuckDBPyConnection, old: str | None, new: str) -> dict:
         tree = self.repo.tree(new)
-        config = self._read_config(new, tree)
+        config = self._read_file(tree, "config")
+        self._your_files = tuple(approvals.your_files(self._read_file(tree, "approvals")))
         history = None
         if old and self.repo.is_ancestor(old, new):
             commits = self._log([f"{old}..{new}"])
@@ -422,24 +437,24 @@ class Index:
         self._update_applied_sources(con, tree)
         return config
 
-    def _read_config(self, commit: str, tree: dict[str, tuple[str, str]]) -> dict:
-        name = f"{self.space.name}/.knowr/config.yaml"
-        entry = tree.get(".knowr/config.yaml")
+    def _read_file(self, tree: dict[str, tuple[str, str]], kind: str) -> dict:
+        name = f"{self.space.name}/.knowr/{kind}.yaml"
+        entry = tree.get(f".knowr/{kind}.yaml")
         if entry is None:
             raise IndexBuildError(f"{name} is missing on main")
         text = self.repo.read_blobs([entry[1]])[entry[1]].decode("utf-8", "replace")
-        return files.parse_yaml(text, "config", name)
+        return files.parse_yaml(text, kind, name)
 
     def _history_at(self, con: duckdb.DuckDBPyConnection, commit: str) -> History | None:
         """Main's claims at an indexed commit, from its pages and the open versions; None if they disagree."""
         pages = {path: claim_states(page) for path, page in self._read_pages(self.repo.tree(commit)).items()}
         pages = {path: claims for path, claims in pages.items() if claims}
         history = History(pages=pages)
-        columns = "claim_id, page, section, text, valid_from, valid_until, recorded_from, status, strength, reviewer, commit, replaced_by, reason, said_from"
+        columns = "claim_id, page, section, text, valid_from, valid_until, recorded_from, status, strength, reviewer, commit, replaced_by, reason, said_from, edited"
         for row in con.execute(f"SELECT {columns} FROM fact_claim_version WHERE recorded_to IS NULL").fetchall():
-            claim_id, page, section, text, valid_from, valid_until, recorded, status, strength, reviewer, made, by, reason, said = row
+            claim_id, page, section, text, valid_from, valid_until, recorded, status, strength, reviewer, made, by, reason, said, edited = row
             version = Version(claim_id, page, tuple(section), text, valid_from, valid_until, recorded, status, strength, reviewer, made)
-            version.replaced_by, version.reason, version.said_from = by, reason, said
+            version.replaced_by, version.reason, version.said_from, version.edited = by, reason, said, edited
             if status in KEPT:
                 version.state = pages.get(page, {}).get(claim_id)
                 if version.state is None:
@@ -581,7 +596,7 @@ class Index:
             for path in sorted(paths):
                 envelope = data.get(blobs.get(changes.envelope_path(path), ""))
                 rows.append(_source_row(path, blobs[path], envelope, item.id, item.status))
-                if rows[-1][4] == "defrag":
+                if rows[-1][4] in ("defrag", "check"):
                     continue
                 text = data[blobs[path]].decode("utf-8", "replace")
                 for number, line in enumerate(text.split("\n"), start=1):
@@ -778,5 +793,5 @@ def _source_row(path: str, blob: str, envelope: bytes | None, change: str | None
     return (
         path, blob, fields.get("sha256"), fields.get("received_at"), fields.get("channel"), fields.get("trust"),
         origin.get("tool"), origin.get("label"), origin.get("path"), origin.get("previous"), origin.get("project"), origin.get("modified_at"),
-        origin.get("deleted") is True, change, status, fields.get("token"),
+        origin.get("deleted") is True, origin.get("uncollected") is True, change, status, fields.get("token"),
     )  # fmt: skip

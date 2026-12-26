@@ -7,10 +7,12 @@ import secrets
 import textwrap
 import threading
 from collections import Counter, OrderedDict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from knowr import changes, close
+from knowr.approvals import ClaimInfo
 from knowr.ask import MEANING_WEIGHT, RANK_OFFSET, tokens
 from knowr.index import Snapshot, local_time
 from knowr.lines import carry, kept, split, touched
@@ -20,13 +22,16 @@ from knowr.changes import ALPHABET
 INSTRUCTIONS = "interpret/0.11"
 DEFRAG = "defrag"
 """The channel of sources that name claims and pages to defrag, instead of text to interpret."""
-DEFRAG_INSTRUCTIONS = "defrag/0.1"
+CHECK = "check"
+"""The channel of sources that name claims to check against each other."""
+DEFRAG_INSTRUCTIONS = "defrag/0.2"
 DEFRAG_OPS = {
     "gather": ("join_pages",),
     "join": ("create_page", "move_claims"),
     "strays": ("move_claims",),
     "similar": ("merge_claims", "dispute_claims"),
     "organize": ("create_page", "move_claims"),
+    "check": ("remove_claim", "replace_claim"),
 }
 """The operations an answer can have, by what the change looks at."""
 # Open changes whose sources all record deleted files.
@@ -34,6 +39,8 @@ DELETIONS_ONLY = "SELECT change FROM raw_source WHERE change IS NOT NULL GROUP B
 KEPT = 500
 OTHER_PAGES = 500
 """The most pages a worksheet lists besides those it shows."""
+WAS = 2
+"""The most earlier versions a check shows of each claim."""
 SAYS = 3
 """The most claims, and files, that a page's outline has."""
 SAYS_LIMIT = 160
@@ -121,7 +128,8 @@ def passages(document: dict) -> list[str]:
 
 
 def build(
-    snapshot: Snapshot, worksheet_id: str, change: str | None = None, vectors: list[list[float]] | None = None, cutoff: float = 0.0
+    snapshot: Snapshot, worksheet_id: str, change: str | None = None, vectors: list[list[float]] | None = None, cutoff: float = 0.0,
+    facts: Mapping[str, ClaimInfo] | None = None,
 ) -> Worksheet | None:
     """A worksheet for a queued change, or the oldest one; None when nothing is queued. A change that only
     records deleted files applies without distilling, so it gets none, and a defrag gets one only when it's named. With vectors, those of its passages, claims at
@@ -130,8 +138,8 @@ def build(
     if change is None:
         row = con.execute(
             f"SELECT id, head FROM change WHERE status = 'queued' AND id NOT IN ({DELETIONS_ONLY}) "
-            "AND id NOT IN (SELECT change FROM raw_source WHERE change IS NOT NULL AND channel = ?) ORDER BY updated, id LIMIT 1",
-            [DEFRAG],
+            "AND id NOT IN (SELECT change FROM raw_source WHERE change IS NOT NULL AND channel IN (?, ?)) ORDER BY updated, id LIMIT 1",
+            [DEFRAG, CHECK],
         ).fetchone()
         if row is None:
             return None
@@ -155,8 +163,8 @@ def build(
     ).fetchall()
     if not rows:
         raise WorksheetError(f"change {change_id} has no sources")
-    if rows[0][3] == DEFRAG:
-        return _defrag(snapshot, worksheet_id, change_id, base, head, rows[0][0], rows[0][1], rows[0][2][:10])
+    if rows[0][3] in (DEFRAG, CHECK):
+        return _defrag(snapshot, worksheet_id, change_id, base, head, rows[0][0], rows[0][1], rows[0][2][:10], facts or {})
     earlier = _earlier_versions(con, rows)
     blobs = snapshot.repo.read_blobs([row[1] for row in rows] + [blob for _, blob in earlier.values()])
     listed = snapshot.repo.tree(head, [changes.envelope_path(row[0]) for row in rows])
@@ -239,7 +247,7 @@ def build(
     return Worksheet(worksheet_id, snapshot.space, change_id, base, head, refs, document, left_out=left_out, referred=frozenset(referred), lint=lint)
 
 
-def _defrag(snapshot: Snapshot, worksheet_id: str, change_id: str, base: str, head: str, path: str, blob: str, today: str) -> Worksheet:
+def _defrag(snapshot: Snapshot, worksheet_id: str, change_id: str, base: str, head: str, path: str, blob: str, today: str, facts: Mapping[str, ClaimInfo]) -> Worksheet:
     """The worksheet for a defrag: the claims its source names that are still there, and the pages they're on or
     may move to, or for a gather, an outline of every page."""
     text = snapshot.repo.read_blobs([blob])[blob].decode("utf-8", "replace")
@@ -254,7 +262,7 @@ def _defrag(snapshot: Snapshot, worksheet_id: str, change_id: str, base: str, he
         "instructions": DEFRAG_INSTRUCTIONS,
         "today": today,
         "answer_with": list(DEFRAG_OPS[group.kind]),
-        "sources": [{"ref": "s1", "raw": path, "origin": "knowr", "note": None, "text": f"1: {text.strip()}\n"}],
+        "sources": [{"ref": "s1", "raw": path, "origin": "knowr", "note": None, "text": "".join(f"{number}: {line}\n" for number, line in enumerate(text.strip().split("\n"), start=1))}],
     }
     if group.kind in ("gather", "join"):
         shown = [page for page in group.pages if page in details]
@@ -265,13 +273,18 @@ def _defrag(snapshot: Snapshot, worksheet_id: str, change_id: str, base: str, he
     else:
         current = {row[0]: row for row in snapshot.con.execute(CURRENT_CLAIMS).fetchall()}
         claims = [_claim_entry(current[claim_id]) for claim_id in group.claims if claim_id in current]
-        if len(claims) < (2 if group.kind == "similar" else 1):
+        if len(claims) < (2 if group.kind == "similar" or (group.kind == "check" and not group.gone) else 1):
             raise WorksheetError(f"change {change_id} has nothing left to defrag: its claims have changed since")
         about = {main_page(page, details) for page in (*(claim["page"] for claim in claims), group.into) if page}
         shown = [page for page in details if main_page(page, details) in about]
         document["pages"] = [details[page] for page in shown]
+    if group.kind == "check":
+        was: dict[str, list[str]] = {}
+        for claim_id, _, text, _, _ in close.reworded(snapshot.con):
+            was.setdefault(claim_id, []).append(text)
+        claims = [_told(entry, facts, was.get(entry["id"], [])[:WAS]) for entry in claims if entry["id"] in facts]
     document |= {
-        "other_pages": [f"{page}: {entry['title']}" for page, entry in details.items() if page not in shown][:OTHER_PAGES],
+        "other_pages": [f"{page}: {entry['title']}" for page, entry in details.items() if page not in shown][:OTHER_PAGES] if group.kind != "check" else [],
         "claims": claims,
         "truncated": False,
     }
@@ -329,6 +342,22 @@ def _claim_entry(row: tuple) -> dict:
         "until": valid_until,
         "recorded": local_time(recorded).date().isoformat(),
         **({"disputes": list(disputes)} if disputes else {}),
+    }
+
+
+def _told(entry: dict, facts: Mapping[str, ClaimInfo], was: list[str]) -> dict:
+    """A claim as a check's worksheet shows it: with what it said before, who wrote it, when, and the files that say it."""
+    info = facts[entry["id"]]
+    return {
+        "id": entry["id"],
+        "page": entry["page"],
+        "section": entry["section"],
+        "text": entry["text"],
+        **({"was": was} if was else {}),
+        "written": info.dated.date().isoformat() if info.dated else info.recorded,
+        "by": "person" if info.yours else "agent",
+        "files": sorted("/".join(PurePosixPath(path).parts[-2:]) for path in info.files),
+        **({"from": entry["from"]} if entry["from"] else {}),
     }
 
 

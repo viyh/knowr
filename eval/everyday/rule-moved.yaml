@@ -1,0 +1,34 @@
+id: rule-moved
+about: A rule moved from one of the person's files to another stays, once.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # How to work with me
+
+        - Write commit subjects in the past tense.
+        - Spell it "grey", never "gray".
+        - Give every database table a comment.
+    expect:
+      once: ["grey"]
+  - at: 2026-12-10
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["- Spell it \"grey\", never \"gray\".\n", ""]
+    write:
+      ~/.claude/rules/spelling.md: |
+        # Spelling
+
+        - Spell it "grey", never "gray".
+    expect:
+      once: ["grey"]
+      says: ["past tense", "database table"]
+  - at: 2026-12-12
+    write:
+      ~/.claude/CLAUDE.md: |
+        # How to work with me
+
+        - Give every database table a comment.
+        - Write commit subjects in the past tense.
+    expect:
+      once: ["grey", "past tense", "database table"]

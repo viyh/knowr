@@ -214,7 +214,7 @@ export function chooser(health, redraw, update, { reasons = true } = {}) {
   ];
 }
 
-const FAILURES = { length: "too long", missed: "missed", ungrounded: "not in the cited lines", reference: "wrong reference", format: "badly formed", secret: "secret", consistency: "contradictory", lost: "lost words", added: "added words", misplaced: "misplaced", big: "still too big", duplicate: "duplicate", apply: "couldn't apply" };
+const FAILURES = { length: "too long", missed: "missed", ungrounded: "not in the cited lines", reference: "wrong reference", format: "badly formed", secret: "secret", consistency: "contradictory", lost: "lost words", unlike: "source says something else", added: "added words", misplaced: "misplaced", big: "still too big", duplicate: "duplicate", apply: "couldn't apply" };
 
 /** How many problems of each kind failed tries had, most first. */
 const failures = (counts) => Object.entries(counts ?? {}).sort((a, b) => b[1] - a[1]).map(([kind, number]) => `${number.toLocaleString()} ${FAILURES[kind] ?? kind}`).join(", ");
@@ -383,7 +383,7 @@ function vacuum(health, update) {
   const parts = vacuums(health);
   if (!parts.length) return none("No vacuum is reporting. Start one with ", h("code", null, script("knowr-vacuum")), " to collect your agents' memory files.");
   return parts.map((part) => {
-    const { folders, checked, interval, settle, problem } = part.state;
+    const { folders, checked, interval, settle, problem, unread } = part.state;
     const sum = (key) => folders.reduce((all, folder) => all + folder[key], 0);
     const [files, settling, skipped, sent] = ["files", "settling", "skipped", "sent"].map(sum);
     const last = folders.map((folder) => folder.last_sent).filter(Boolean).sort((a, b) => b.when.localeCompare(a.when))[0];
@@ -392,6 +392,7 @@ function vacuum(health, update) {
     return h("div", { class: "part-now" },
       (parts.length > 1 || !several) && h("header", null, h("h3", null, several ? count(folders.length, "folder") : folders[0].name), parts.length > 1 && standing(part, false)),
       problem && h("p", { class: "problem" }, sentence(problem)),
+      folders.flatMap((folder) => folder.asking ?? []).map(({ project }) => h("p", { class: "problem" }, `Is ${project} yours? knowr doesn't read it until you say. `, h("a", { href: link("configuration", "vacuum") }, "Answer"))),
       h("p", { class: "now" }, part.paused ? "New and changed files aren't sent until you resume it." : checked ? ["Checked ", since(part.status === "running" ? checked : part.seen, " ago"), `, and checks every ${seconds(interval)}.`] : "Starting."),
       facts([
         ["Files watched", files.toLocaleString()],
@@ -399,6 +400,7 @@ function vacuum(health, update) {
         ["Last sent", last ? [count(last.files, "file"), ", ", since(last.when, " ago")] : "Nothing yet"],
         ["Sent in all", sent.toLocaleString()],
         skipped > 0 && [["Skipped", info("unread")], count(skipped, "file")],
+        unread > 0 && [["Unread projects", info("noted")], [unread.toLocaleString(), h("a", { href: link("configuration", "vacuum"), class: "change" }, "Read their files")]],
         part.status === "running" && ["Running for", since(part.started)],
       ]),
       (several || alone) && h("table", { class: "folders" },

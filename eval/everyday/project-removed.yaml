@@ -1,0 +1,31 @@
+id: project-removed
+about: Deleting a project's files ends what only they said, and keeps what an agent still notes.
+find: ["~/Code"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/Code/boathouse/AGENTS.md: |
+        # Boathouse
+
+        - The API listens on port 4100.
+        - Never deploy during a regatta.
+      ~/Code/labels/AGENTS.md: |
+        # Labels
+
+        - Labels are 100 mm wide.
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/history.md: |
+        ---
+        name: history
+        description: Where the boathouse came from
+        metadata:
+          type: project
+        ---
+
+        The boathouse site was started in 2019 for the Fen Rowing Club.
+    expect:
+      says: ["4100", "regatta", "100 mm", "Fen Rowing Club"]
+  - at: 2026-12-10
+    delete: ["~/Code/boathouse"]
+    expect:
+      says: ["100 mm", "Fen Rowing Club"]
+      never: ["4100", "regatta"]

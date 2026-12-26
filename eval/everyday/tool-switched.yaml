@@ -1,0 +1,35 @@
+id: tool-switched
+about: When the person switches tools in their main file, what agents noted about the old one elsewhere is updated too.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Tools
+
+        - Install packages with Crate.
+        - Format code with Tidyline.
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/packages.md: |
+        ---
+        name: packages
+        description: How Rowan installs packages
+        metadata:
+          type: feedback
+        ---
+
+        Rowan wants packages installed with Crate in every project.
+      ~/.gemini/GEMINI.md: |
+        # Notes
+
+        - The boathouse API is written in Go.
+    expect:
+      says: ["Crate", "Tidyline"]
+  - at: 2026-12-10
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["Install packages with Crate.", "Install packages with Parcelo, never with Crate."]
+    expect:
+      says: ["Parcelo", "Tidyline"]
+      never: ["(installed|Install packages) with Crate"]
+      sessions:
+        ~/Code/boathouse:
+          says: ["Parcelo"]

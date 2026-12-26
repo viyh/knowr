@@ -1,0 +1,22 @@
+id: project-renamed
+about: Renaming a project's folder keeps what its files say.
+find: ["~/Code"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/Code/boathouse/AGENTS.md: |
+        # Boathouse
+
+        A booking site for rowing boats.
+
+        - The API listens on port 4100.
+        - Never deploy during a regatta.
+    expect:
+      says: ["4100", "regatta"]
+  - at: 2026-12-10
+    move: {"~/Code/boathouse": "~/Code/riverside"}
+    expect:
+      once: ["4100", "regatta"]
+      sessions:
+        ~/Code/riverside:
+          says: ["regatta"]

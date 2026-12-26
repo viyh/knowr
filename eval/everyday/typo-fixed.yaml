@@ -1,0 +1,27 @@
+id: typo-fixed
+about: Fixing a typo and rewrapping a paragraph changes no facts.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Rehearsals
+
+        The choir reherses on Thursdays at 19:30 in the chapel. Doors open fifteen minutes earlier, and
+        late singers wait in the porch until the warm-up ends.
+
+        - Email the score to singers by Tuesday noon.
+    expect:
+      says: ["Thursdays", "porch", "Tuesday"]
+  - at: 2026-12-10
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Rehearsals
+
+        The choir rehearses on Thursdays at 19:30 in the chapel. Doors open
+        fifteen minutes earlier, and late singers wait in the porch until the
+        warm-up ends.
+
+        - Email the score to singers by Tuesday noon.
+    expect:
+      once: ["Thursdays", "porch", "Tuesday"]
+      says: ["19:30", "(fifteen|15) minutes"]

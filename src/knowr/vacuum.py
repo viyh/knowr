@@ -20,7 +20,7 @@ from typing import IO
 
 import yaml
 
-from knowr import __version__, files
+from knowr import __version__, files, projects
 from knowr.client import Client, ServiceError, Unreachable
 from knowr.health import stamp
 from knowr.intake import MAX_SOURCE_BYTES
@@ -40,6 +40,13 @@ SKIPPED_FOLDERS = ("node_modules", "vendor")
 CLIENT = f"knowr vacuum {__version__}"
 
 
+REMOTE = re.compile(r'^\s*\[remote "(?P<name>[^"\n]+)"\]\s*\n(?:(?!\s*\[).*\n)*?\s*url\s*=\s*(?P<url>.+)$', re.M)
+"""A remote and its address in a repository's config file."""
+ADDRESS = re.compile(r"(?:[a-z+]+://)?(?:[^@/\s]+@)?(?P<host>[A-Za-z0-9.-]+)(?::\d+(?=/))?[:/]/?(?P<owner>[A-Za-z0-9._~-]+)/.+")
+UNKNOWN_OWNER = "somewhere else"
+"""The owner of a repository whose address doesn't name one."""
+
+
 class VacuumError(Exception):
     """A vacuum file or option the vacuum can't use."""
 
@@ -50,11 +57,13 @@ class VacuumError(Exception):
 @dataclass(frozen=True)
 class Mount:
     """A file or folder knowr-vacuum may mount, relative to the folder; * stands for one name, and ** at the start for
-    any number of folders."""
+    any number of folders. With the option in whole, the folder before the first * is mounted instead, so the vacuum sees
+    folders made later."""
 
     kind: str
     pattern: str
     option: str | None = None
+    whole: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,7 +97,7 @@ class Preset:
 
     @property
     def options(self) -> frozenset[str]:
-        return frozenset(entry.option for entry in (*self.mounts, *self.rules) if entry.option)
+        return frozenset(entry.option for entry in (*self.mounts, *self.rules) if entry.option) | {entry.whole for entry in self.mounts if entry.whole}
 
 
 def preset_names() -> tuple[str, ...]:
@@ -121,7 +130,7 @@ def load_preset(name: str) -> Preset:
 
 
 def _mounts(entries: list[dict]) -> tuple[Mount, ...]:
-    return tuple(Mount("file" if "file" in entry else "folder", entry.get("file") or entry["folder"], entry.get("option")) for entry in entries)
+    return tuple(Mount("file" if "file" in entry else "folder", entry.get("file") or entry["folder"], entry.get("option"), entry.get("whole")) for entry in entries)
 
 
 def _rule(entry: dict, label: str) -> Rule:
@@ -149,12 +158,18 @@ class Folder:
     """The preset's options this folder turns on."""
     projects: tuple[str, ...] = ()
     """Host folders of the projects it reads, for a preset that reads projects; the nth is mounted at n."""
+    find: tuple[str, ...] = ()
+    """Host folders whose own folders are projects; each is mounted whole, after the projects."""
+    owners: tuple[str, ...] = ()
+    """Whose repositories count as the person's among the projects it finds, such as github.com/rowan."""
+    mine: tuple[str, ...] = ()
+    not_mine: tuple[str, ...] = ()
 
     @property
     def places(self) -> tuple[tuple[str, str], ...]:
         """Each place its files are: under root, and on the host."""
         if self.display is None:
-            return tuple((str(index), project) for index, project in enumerate(self.projects))
+            return tuple((str(index), project) for index, project in enumerate((*self.projects, *self.find)))
         return (("", self.display),)
 
     @property
@@ -166,9 +181,14 @@ class Folder:
         """Whether it reads files with this origin path, whether or not the file is there."""
         if tool != self.tool:
             return False
+        if any(path.startswith(f"{project}/") for project in self.not_mine):
+            return False
+        parents = {f"{parent}/" for parent in self.find}
         for prefix in self.prefixes:
             relative = path.removeprefix(prefix)
-            if relative == path or _excluded(self, relative):
+            if relative != path and prefix in parents and not any(path.startswith(f"{project}/") for project in self.projects):
+                relative = relative.partition("/")[2]
+            if relative in ("", path) or _excluded(self, relative):
                 continue
             globs, never = self.include, ()
             if self.preset:
@@ -250,20 +270,81 @@ class Skipped:
 # Finding files
 
 
-def candidates(folder: Folder) -> list[Candidate]:
+def candidates(folder: Folder, found: Collection["Project"] | None = None) -> list[Candidate]:
+    """The files a folder allows. found has the projects there are in the folders it finds them in, if they're known."""
     if folder.preset:
-        return _preset_candidates(folder)
+        return _preset_candidates(folder, found_projects(folder) if found is None else found)
     return _matching(folder)
 
 
-def _preset_candidates(folder: Folder) -> list[Candidate]:
+@dataclass(frozen=True)
+class Project:
+    """A project in a folder that holds projects."""
+
+    path: str
+    """Its folder on the host."""
+    owner: str | None
+    """Whose repository it is, by the address it's fetched from, such as github.com/rowan; None without one."""
+    mine: bool
+    """Whether it's the person's, or else it waits for them to say."""
+    files: tuple[Candidate, ...]
+
+
+def found_projects(folder: Folder, collected: Collection[str] = ()) -> list[Project]:
+    """The projects in the folders that a folder finds them in: each folder with files the preset reads, but not one
+    that's listed on its own or left out, a link, or another working tree of a repository. A project is the person's
+    if they said so, knowr has files from it, its repository is one of their own, or it isn't anyone else's."""
+    preset = load_preset(folder.preset) if folder.find and folder.preset else None
+    found = []
+    for number, parent in enumerate(folder.find, start=len(folder.projects)):
+        try:
+            names = sorted(entry.name for entry in os.scandir(folder.root / str(number)) if entry.is_dir(follow_symlinks=False) and not entry.name.startswith("."))
+        except OSError:
+            continue
+        for name in names:
+            path, place = f"{parent}/{name}", f"{number}/{name}"
+            base = folder.root / place
+            if path in folder.projects or path in folder.not_mine or path in folder.find or _is_file(base / ".git"):
+                continue
+            allowed = tuple(candidate for candidate in _mounted(folder, preset, place, path) if not _nested(base, candidate.path))
+            if allowed:
+                owner = _owner(base)
+                mine = path in folder.mine or path in collected or owner is None or any(owner.lower() == one.lower() for one in folder.owners)
+                found.append(Project(path, owner, mine, allowed))
+    return found
+
+
+def _nested(project: Path, path: Path) -> bool:
+    """Whether a file is in another repository inside a project."""
+    return any((parent / ".git").exists() for parent in path.parents if parent != project and parent.is_relative_to(project))
+
+
+def _owner(project: Path) -> str | None:
+    """The host and owner in the address a project's repository is fetched from: its origin, or else its first remote."""
+    path = project / ".git" / "config"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace") if _is_file(path) and _is_dir(project / ".git") else ""
+    except OSError:
+        return UNKNOWN_OWNER
+    remotes = {match["name"]: match["url"].strip() for match in REMOTE.finditer(text)}
+    if not remotes:
+        return None
+    match = ADDRESS.fullmatch(remotes.get("origin") or next(iter(remotes.values())))
+    return f"{match['host'].lower()}/{match['owner']}" if match else UNKNOWN_OWNER
+
+
+def _preset_candidates(folder: Folder, found: Collection["Project"]) -> list[Candidate]:
     """What a preset folder's read rules allow, in its mounts' order, never through a link, less what it excludes.
 
     A link inside a mounted folder is reported as skipped; one at a mount's own path is left to knowr-vacuum,
     which reports it on the host and doesn't mount it. For a folder that lists projects, each project's files follow
-    the last one's, named by the project's host path, which is also their project, and the excludes apply to each."""
+    the last one's, named by the project's host path, which is also their project, and the excludes apply to each. The
+    projects it finds, but for those that wait for the person to say whose they are, come after the ones it lists."""
     preset = load_preset(folder.preset or "")
-    return [candidate for prefix, display in folder.places for candidate in _mounted(folder, preset, prefix, display if preset.projects else None)]
+    listed = folder.places[: len(folder.projects)] if folder.find else folder.places
+    return [candidate for prefix, display in listed for candidate in _mounted(folder, preset, prefix, display if preset.projects else None)] + [
+        candidate for project in found if project.mine for candidate in project.files
+    ]
 
 
 def _mounted(folder: Folder, preset: Preset, prefix: str, project: str | None) -> list[Candidate]:
@@ -504,12 +585,15 @@ def _folders(data: dict, root: Path) -> VacuumFile:
             unknown = sorted(set(enable) - load_preset(preset).options)
             if unknown:
                 raise VacuumError(f"folder {name!r}: preset {preset} has no option named {', '.join(unknown)}")
-        projects = tuple(entry.get("projects", ()))
+        projects, find = tuple(entry.get("projects", ())), tuple(entry.get("find", ()))
+        found = {key: tuple(entry.get(key, ())) for key in ("owners", "mine", "not_mine")}
         reads_projects = preset is not None and load_preset(preset).projects
-        if projects and not reads_projects:
+        if (projects or find or any(found.values())) and not reads_projects:
             raise VacuumError(f"folder {name!r} lists projects, which only the projects preset takes")
-        if reads_projects and not projects:
-            raise VacuumError(f"folder {name!r} needs projects, the project folders to read")
+        if reads_projects and not (projects or find):
+            raise VacuumError(f"folder {name!r} needs find, a folder that holds your projects, or projects, the project folders to read")
+        if any(found.values()) and not find:
+            raise VacuumError(f"folder {name!r} has {', '.join(key for key, value in found.items() if value)}, which goes with find")
         if reads_projects and "path" in entry:
             raise VacuumError(f"folder {name!r} lists projects, so it takes no path")
         host_path = entry.get("path") or (load_preset(preset).path if preset else None)
@@ -526,6 +610,8 @@ def _folders(data: dict, root: Path) -> VacuumFile:
                 entry.get("kind"),
                 enable,
                 projects,
+                find,
+                **found,
             )
         )
     watch = data.get("watch") or {}
@@ -542,7 +628,7 @@ def mounts(folders: Iterable[Folder], env: bool = False) -> str:
     unit separator (0x1F). Then, for a preset folder, a line per mount its options allow: `mount`, the folder's name,
     the host folder the pattern is relative to (. for the folder's path, or a project's path), where it goes under the
     folder's mount point (. for the mount point itself, or a project's number), file or folder, and the pattern, where
-    * matches one name and ** at the start any number of folders."""
+    * matches one name, ** at the start any number of folders, and . is the folder itself."""
     lines = []
     for folder in folders:
         preset = load_preset(folder.preset) if folder.preset else None
@@ -551,7 +637,10 @@ def mounts(folders: Iterable[Folder], env: bool = False) -> str:
         if preset:
             for place, display in folder.places:
                 where = f"{display}\t{place}" if preset.projects else ".\t."
-                lines += [f"mount\t{folder.name}\t{where}\t{mount.kind}\t{mount.pattern}\n" for mount in preset.mounts if folder.enabled(mount)]
+                if display in folder.find:
+                    lines.append(f"mount\t{folder.name}\t{where}\tfolder\t.\n")
+                    continue
+                lines += [f"mount\t{folder.name}\t{where}\t{mount.kind}\t{mount.pattern.partition('/*')[0] if mount.whole in folder.enable else mount.pattern}\n" for mount in preset.mounts if folder.enabled(mount)]
     return "".join(lines)
 
 
@@ -566,9 +655,9 @@ def single_files(folder: Folder) -> list[Path]:
         return []
     preset = load_preset(folder.preset)
     found = []
-    for place, _ in folder.places:
+    for place, display in folder.places:
         base = folder.root / place if place else folder.root
-        for mount in preset.mounts:
+        for mount in () if display in folder.find else preset.mounts:
             if mount.kind == "file" and folder.enabled(mount):
                 found += [base / relative for relative in expand(base, mount.pattern) if _is_file(base / relative)]
     return found
@@ -606,7 +695,7 @@ def plan(client: Client, space: str, folders: Iterable[Folder]) -> Plan:
     result = Plan([], [], [], [], [])
     seen = set()
     for folder in folders:
-        for candidate in candidates(folder):
+        for candidate in candidates(folder, found_projects(folder, _collected(known[folder.tool].values()))):
             found = read(candidate)
             if found is None:
                 continue
@@ -626,11 +715,31 @@ def plan(client: Client, space: str, folders: Iterable[Folder]) -> Plan:
     return result
 
 
+def unread_projects(folders: Iterable[Folder], origins: Iterable[dict]) -> int:
+    """How many projects an agent has notes about whose own files the folders don't collect."""
+    folders = list(folders)
+    noted = {row["project"] for row in origins if row.get("project") and row.get("tool") != "projects"}
+    return projects.unread(noted, [project for folder in folders for project in (*folder.projects, *folder.not_mine)], [parent for folder in folders for parent in folder.find])
+
+
+def _collected(origins: Iterable[dict]) -> set[str]:
+    """The projects that files come from, less those that are gone."""
+    return {row["project"] for row in origins if row.get("project") and not row.get("deleted")}
+
+
 def shown(known: dict[str, dict[str, dict]], folder: Folder) -> dict[str, dict]:
     """The origins under a folder whose latest source isn't a deletion record, each with its tool. A project that isn't
-    mounted has none, so its files don't count as deleted."""
-    prefixes = tuple(f"{display}/" for place, display in folder.places if (folder.root / place).is_dir())
+    mounted has none, so its files don't count as deleted, and neither has a folder of projects with no folder in it, as
+    when its disk is gone."""
+    prefixes = tuple(f"{display}/" for place, display in folder.places if (folder.root / place).is_dir() and (display not in folder.find or _holds_folders(folder.root / place)))
     return {path: {**row, "tool": folder.tool} for path, row in known[folder.tool].items() if path.startswith(prefixes) and not row.get("deleted")}
+
+
+def _holds_folders(path: Path) -> bool:
+    try:
+        return any(entry.is_dir(follow_symlinks=False) and not entry.name.startswith(".") for entry in os.scandir(path))
+    except OSError:
+        return False
 
 
 def deletion(origin: dict, when: datetime, what: str = "No longer in its folder") -> dict:
@@ -828,7 +937,10 @@ def watch(
         now = clock()
         ready, present = [], set()
         for folder in folders:
-            for candidate in candidates(folder):
+            projects = found_projects(folder, _collected(stored.values()))
+            if folder.find:
+                seen[folder.name]["asking"] = [{"project": project.path, "owner": project.owner} for project in projects if not project.mine]
+            for candidate in candidates(folder, projects):
                 key = candidate.display
                 owner[key] = folder.name
                 try:
@@ -860,8 +972,9 @@ def watch(
             _log(out, f"Gone before it was sent: {key}")
             del tracked[key]
         gone = []
+        away = tuple(f"{parent}/" for folder in folders for number, parent in enumerate(folder.find, start=len(folder.projects)) if not _holds_folders(folder.root / str(number)))
         for key in sorted(stored):
-            if key in present:
+            if key in present or key.startswith(away):
                 missing.pop(key, None)
             elif now - missing.setdefault(key, now if cycle else now - settle) >= settle:
                 gone.append(key)
@@ -888,7 +1001,7 @@ def watch(
             row["files"] = sum(1 for key in present & tracked.keys() if owner[key] == name)
             row["settling"] = sum(1 for key, entry in tracked.items() if owner[key] == name and entry.sha256 != entry.sent)
             row["skipped"] = sum(1 for key in present & reported.keys() if owner[key] == name)
-        tell_folders(checked=stamp())
+        tell_folders(checked=stamp(), unread=unread_projects(folders, stored.values()))
         cycle += 1
         if cycles is None or cycle < cycles:
             sleep(interval)

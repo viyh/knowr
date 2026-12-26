@@ -2,6 +2,7 @@
 past apply_after apply. A person can settle a dispute sooner."""
 
 import logging
+from collections.abc import Mapping
 from datetime import datetime
 
 from knowr import approvals, changes, distill, edits, review, waiting
@@ -9,7 +10,7 @@ from knowr.edits import EditError
 from knowr.index import Index, local_time
 from knowr.instance import Space
 from knowr.pages import parse_page
-from knowr.resolve import side_of, weigh
+from knowr.resolve import Side, alone, side_of, weigh
 from knowr.review import ReviewError
 from knowr.words import one_line
 
@@ -24,12 +25,12 @@ def settle_disputes(space: Space, index: Index, now: datetime | None = None) -> 
     now = now or datetime.now().astimezone()
     with index.reading() as snapshot:
         rows = snapshot.con.execute("SELECT claim_id, page, disputes, recorded_from FROM current_claim").fetchall()
-        facts = distill.known(snapshot.con)
+        facts = distill.known(snapshot.con, space.approvals)
     current = {row[0]: (row[1], local_time(row[3])) for row in rows}
     pages = {row[0]: row[1] for row in rows}
     sides = {claim_id: side_of(info) for claim_id, info in facts.items()}
     table = space.members
-    late = {row[0] for row in rows if (now - local_time(row[3])).total_seconds() >= wait}
+    late = {row[0] for row in rows if (now - local_time(row[3])).total_seconds() >= wait or any(_outranks(sides, table, row[0], other) for other in row[2])}
     due = [(row[0], list(row[2])) for row in rows if row[2] and (row[0] in late or any(other not in current for other in row[2]))]
     settled: list[dict] = []
     if not due:
@@ -48,8 +49,11 @@ def settle_disputes(space: Space, index: Index, now: datetime | None = None) -> 
                 by_source = ours is not None and others is not None and ours != others
                 newer = ours > others if by_source else current[claim_id][1] >= current[other][1]  # type: ignore[operator]
                 winner, loser = (claim_id, other) if mine > theirs or (mine == theirs and newer) else (other, claim_id)
-                why = "the claim with more support stays" if mine != theirs else "the claim with the newer source stays" if by_source else "the newer claim stays"
-                removes[loser] = f"lost a dispute with {winner}: nothing settled it within {setting}, so {why}"
+                if mine != theirs and alone((sides[claim_id], sides[other])):
+                    removes[loser] = f"lost a dispute with {winner}, which you wrote"
+                else:
+                    why = "the claim with more support stays" if mine != theirs else "the claim with the newer source stays" if by_source else "the newer claim stays"
+                    removes[loser] = f"lost a dispute with {winner}: nothing settled it within {setting}, so {why}"
                 if loser == claim_id:
                     break
             try:
@@ -63,6 +67,14 @@ def settle_disputes(space: Space, index: Index, now: datetime | None = None) -> 
     if settled:
         log.info("settle: space %s: settled %d dispute(s) by time", space.name, len(settled))
     return settled
+
+
+def _outranks(sides: Mapping[str, Side], table: Mapping[str, int], claim_id: str, other: str) -> bool:
+    """Whether a person wrote just one of two claims in a space with one member, which needs no wait."""
+    if claim_id not in sides or other not in sides or not alone((sides[claim_id], sides[other])):
+        return False
+    mine, theirs = weigh([sides[claim_id], sides[other]], table)
+    return mine != theirs
 
 
 def _settle(space: Space, pages: dict[str, str], claim_id: str, rivals: list[str], removes: dict[str, str], decision: str, now: datetime) -> dict:

@@ -1,0 +1,28 @@
+id: two-files-disagree
+about: The person changes their mind in another tool's file, and the later word stands, even after an unrelated edit to the first file.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # How to work with me
+
+        - Write dates as day.month.year.
+        - Keep functions short.
+    expect:
+      says: ["day\\.month\\.year", "short"]
+  - at: 2026-12-01
+    write:
+      ~/.codex/AGENTS.md: |
+        # Preferences
+
+        - Write dates as year-month-day, not day.month.year.
+    expect:
+      says: ["year-month-day", "short"]
+      never: ["dates as day\\.month\\.year"]
+  - at: 2026-12-10
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["Keep functions short.", "Keep functions under 40 lines."]
+    expect:
+      says: ["year-month-day", "40 lines"]
+      never: ["dates as day\\.month\\.year"]

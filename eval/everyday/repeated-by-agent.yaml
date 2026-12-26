@@ -1,0 +1,24 @@
+id: repeated-by-agent
+about: A rule the person deletes goes, though an agent's own notes repeat it in other words; the notes' other facts stay.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.claude/CLAUDE.md: |
+        # Rules
+
+        - Number the steps in every guide.
+        - Write every commit subject in French.
+      ~/.codex/memories/MEMORY.md: |
+        # Preferences
+
+        - Rowan wants commit subjects in French.
+        - Rowan's editor is Helix.
+    expect:
+      says: ["French", "[Nn]umber", "Helix"]
+  - at: 2026-12-10
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["- Write every commit subject in French.\n", ""]
+    expect:
+      says: ["[Nn]umber", "Helix"]
+      never: ["French"]

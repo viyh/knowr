@@ -2,7 +2,7 @@
 
 import * as api from "./api.js";
 import { draw, go, link, refresh, state, titleOf, toast } from "./app.js";
-import { count, date, day, difference, fill, full, h, icon, inline, marked, near, prose, short, time } from "./dom.js";
+import { copier, count, date, day, difference, fill, full, h, icon, inline, marked, near, prose, short, time } from "./dom.js";
 import { archiver, arrival, openClaim, origin, quote, strength } from "./drawer.js";
 import { info, KINDS, mainPage } from "./help.js";
 
@@ -397,8 +397,11 @@ function around(path) {
   return beside.length > 0 && h("p", { class: "facts" }, main ? "Part of" : "Subpages", beside.map((page) => h("a", { href: link("page", page.path) }, page.title)));
 }
 
-export async function pageView(path) {
+/** A page as people read it, or with view as raw, its Markdown file. */
+export async function pageView(path, view) {
   const page = await api.page(state.space, path);
+  const raw = view === "raw";
+  const other = h("a", { class: "button", href: raw ? link("page", path) : link("page", path, "raw"), title: raw ? "Show the page as it reads" : "Show the page's Markdown file" }, icon(raw ? "pages" : "code"), raw ? "Page" : "Raw");
   return h("div", { class: "column" },
     h("header", { class: "heading page" }, h("div", null,
       h("p", { class: "path" }, page.path), h("h1", null, page.title),
@@ -406,12 +409,19 @@ export async function pageView(path) {
       around(page.path),
       page.kind === "policy" && !page.is_archived && h("p", { class: "faint" }, "Agents get these rules at the start of every session."),
       !page.is_archived && keywordRow(page)),
-      (page.is_archived || page.sections.some((section) => section.items.some((item) => item.type === "claim"))) && archiver(page.path, page.is_archived, page.title)),
+      h("div", { class: "controls" }, raw && copier(page.raw), other,
+        (page.is_archived || page.sections.some((section) => section.items.some((item) => item.type === "claim"))) && archiver(page.path, page.is_archived, page.title))),
+    raw ? numbered(page.raw) : read(page));
+}
+
+/** What a page says: its sections, then its archived claims. */
+function read(page) {
+  return [
     page.sections.map((section) => h("section", { class: "part" },
       section.path.length > 0 && h("h2", null, section.path.slice(0, -1).map((name) => h("span", { class: "faint" }, `${name} / `)), section.path.at(-1)),
       section.items.map((item) => (item.type === "claim" ? claimRow(item) : prose(item.text))))),
     page.is_archived && page.archived.map((item) => claimRow(item)),
-    !page.is_archived && page.archived.length > 0 && h("details", { class: "part archived" }, h("summary", null, icon("chevron"), h("h2", null, "Archived"), h("span", { class: "number" }, page.archived.length), info("archive")), page.archived.map((item) => claimRow(item))));
+    !page.is_archived && page.archived.length > 0 && h("details", { class: "part archived" }, h("summary", null, icon("chevron"), h("h2", null, "Archived"), h("span", { class: "number" }, page.archived.length), info("archive")), page.archived.map((item) => claimRow(item)))];
 }
 
 /** A page's keywords, and the button that lets a person change them. */

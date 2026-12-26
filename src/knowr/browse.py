@@ -57,7 +57,8 @@ def _listed(row: tuple) -> dict:
 
 
 def page(index: Index, path: str) -> dict:
-    """A page in reading order: its sections, each a list of claims and blocks of other text, and then its archived claims."""
+    """A page in reading order: its sections, each a list of claims and blocks of other text, and then its archived claims.
+    raw is its Markdown file as it's stored."""
     with index.reading() as snapshot:
         row = snapshot.con.execute("SELECT text, changed FROM every_page WHERE path = ?", [path]).fetchone()
         if row is None:
@@ -93,6 +94,7 @@ def page(index: Index, path: str) -> dict:
         "sections": sections,
         "archived": archived,
         "is_archived": parsed.archived,
+        "raw": row[0],
     }
 
 

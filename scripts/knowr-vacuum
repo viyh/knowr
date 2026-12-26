@@ -145,7 +145,7 @@ folders_under() {
 # Prints the paths, relative to folder $1, that pattern $2 names, one per
 # line. Each part of the pattern is a name, * for any name on the host, or, at
 # the start, ** for any number of folders but hidden ones, node_modules, and
-# vendor.
+# vendor. The pattern . is the folder itself.
 expand() {
     expand_base=$1
     saved_ifs=$IFS
@@ -200,7 +200,10 @@ mount_entry() {
             *) [ -d "$path" ] || continue ;;
         esac
         mountable "$path" || continue
-        mount_args="${mount_args}type=bind,src=$path,dst=$entry_dst/$relative,readonly$nl"
+        case $relative in
+            .) mount_args="${mount_args}type=bind,src=$entry_base,dst=$entry_dst,readonly$nl" ;;
+            *) mount_args="${mount_args}type=bind,src=$path,dst=$entry_dst/$relative,readonly$nl" ;;
+        esac
         found=$((found + 1))
     done <<EOF
 $entries

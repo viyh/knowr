@@ -1,0 +1,79 @@
+id: busy-week
+about: A week of edits, projects, and tools together, with a clean result at the end.
+projects: ["~/Code/boathouse", "~/Code/kiln"]
+days:
+  - at: 2026-12-01
+    write:
+      ~/.claude/CLAUDE.md: |
+        # About me
+
+        I run a rowing club's website and a small pottery studio.
+
+        # How to work with me
+
+        - Indent code with tabs.
+        - Answer in British English.
+        - Deploy only on Tuesdays.
+        - Never crop a photo; add a white border.
+      ~/Code/boathouse/AGENTS.md: |
+        # Boathouse
+
+        A booking site for rowing boats, hosted on heron.example.net.
+
+        - Run tests with `make check`.
+        - Prices are in pence.
+      ~/.claude/projects/-home-rowan-Code-boathouse/memory/hosting.md: |
+        ---
+        name: hosting
+        description: Where the boathouse runs
+        metadata:
+          type: reference
+        ---
+
+        The boathouse runs on heron.example.net. Restart it with `sudo systemctl restart boathouse`. Deploys go out on Tuesdays.
+      ~/.codex/memories/MEMORY.md: |
+        # General
+
+        - Rowan indents with tabs and deploys on Tuesdays.
+    expect:
+      says: ["tabs", "British", "Tuesday", "crop", "heron", "make check", "pence", "systemctl"]
+  - at: 2026-12-03
+    edit:
+      ~/.claude/CLAUDE.md:
+        - ["Deploy only on Tuesdays.", "Deploy any day before noon."]
+    write:
+      ~/Code/kiln/AGENTS.md: |
+        # Kiln
+
+        Logs firings of the studio kiln.
+
+        - Store temperatures in Celsius.
+        - Deploy the kiln only when it's cold.
+    expect:
+      says: ["before noon", "Celsius", "cold", "tabs"]
+      never: ["Tuesday", "go out\\.?$"]
+      sessions:
+        ~/Code/kiln:
+          says: ["before noon", "cold"]
+        ~/Code/boathouse:
+          says: ["before noon"]
+          never: ["cold"]
+  - at: 2026-12-05
+    edit:
+      ~/Code/boathouse/AGENTS.md:
+        - ["hosted on heron.example.net", "hosted on egret.example.net"]
+      ~/.claude/CLAUDE.md:
+        - ["- Never crop a photo; add a white border.\n", ""]
+    expect:
+      says: ["egret", "systemctl", "pence", "British"]
+      never: ["heron", "crop"]
+  - at: 2026-12-07
+    write:
+      ~/.gemini/AGENTS.md: |
+        # Rowan's notes
+
+        - Boathouse prices are in pounds.
+        - The kiln's controller is a Skutt.
+    agent_tells: ["The boathouse uses Stripe for card payments."]
+    expect:
+      says: ["Skutt", "Stripe"]

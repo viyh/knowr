@@ -16,13 +16,13 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any
 
-from knowr import __version__, approvals, changes, close, defrag, edits, intake, resolve, review, secrets
+from knowr import __version__, approvals, changes, close, defrag, edits, follow, intake, projects, resolve, review, secrets
 from knowr.approvals import RANK, ClaimInfo, Decision
 from knowr.git import GitError, Repo
 from knowr.index import Index, local_time
 from knowr.instance import Space, is_page_path
 from knowr.meaning import Unavailable
-from knowr.operations import Applied, Base, OperationError, Problem, apply_operations, failures, keep_passing, keep_sources, missed, tidy, validate
+from knowr.operations import Applied, Base, OperationError, Problem, apply_operations, content_lines, failures, keep_passing, keep_sources, missed, source_lines, tidy, validate
 from knowr.pages import Page, claim_kind, page_kind, parse_page
 from knowr.words import one_line, plural
 from knowr.worksheets import Worksheet, WorksheetError, Worksheets, build, passages
@@ -32,27 +32,35 @@ REDACTED = "[redacted: secret]"
 AUTO_DECISION = "Knowr-Decision: auto"
 # when knowr received it), the files its sources are versions of, where each source came from (its file, or else
 # the source), the tokens that sent them ('' for none), and when each was last modified, or else received. Sources of
-# what a claim keeps from the one it replaced don't count as its own.
+# what a claim keeps from the one it replaced don't count as its own, but still show whether a person wrote it: for
+# those, the last two lists have each source's date and whether it's a project's own file.
 CLAIMS = """
 SELECT v.claim_id, v.strength, v.valid_from, v.recorded_from,
-    max(coalesce(left(r.origin_modified_at, 10), left(r.received_at, 10))),
-    list(DISTINCT r.origin_path) FILTER (WHERE r.origin_path IS NOT NULL),
-    list(DISTINCT coalesce(r.origin_path, s.raw_path)) FILTER (WHERE s.raw_path IS NOT NULL),
-    list(DISTINCT coalesce(r.token, '')) FILTER (WHERE s.raw_path IS NOT NULL),
-    list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE s.raw_path IS NOT NULL),
-    list(DISTINCT coalesce(r.origin_project, '')) FILTER (WHERE r.origin_tool = 'projects')
+    max(coalesce(left(r.origin_modified_at, 10), left(r.received_at, 10))) FILTER (WHERE NOT s.kept),
+    list(DISTINCT r.origin_path) FILTER (WHERE r.origin_path IS NOT NULL AND NOT s.kept),
+    list(DISTINCT coalesce(r.origin_path, s.raw_path)) FILTER (WHERE NOT s.kept),
+    list(DISTINCT coalesce(r.token, '')) FILTER (WHERE NOT s.kept),
+    list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE NOT s.kept),
+    list(DISTINCT coalesce(r.origin_project, '')) FILTER (WHERE r.origin_tool = 'projects' AND NOT s.kept),
+    list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE r.trust = 'owner' OR list_contains(?, r.origin_label)),
+    coalesce(bool_or((r.trust = 'owner' OR list_contains(?, r.origin_label)) AND r.origin_tool IS DISTINCT FROM 'projects'), false), v.edited
 FROM current_claim v
-LEFT JOIN claim_source s ON s.claim_id = v.claim_id AND NOT s.kept
+LEFT JOIN claim_source s ON s.claim_id = v.claim_id
 LEFT JOIN raw_source r ON r.path = s.raw_path
 GROUP BY ALL
 """
 
 
-def known(con) -> dict[str, ClaimInfo]:
-    """What the approval rules need to know about each current claim."""
+def known(con, rules: Mapping) -> dict[str, ClaimInfo]:
+    """What the approval rules, and settling what claims contradict, need to know about each current claim. One that a
+    person wrote on its page is theirs, whatever it cites."""
+    labels = approvals.your_files(rules)
     return {
-        claim_id: ClaimInfo(strength, valid_from, local_time(recorded).date().isoformat(), sourced, frozenset(files or ()), frozenset(origins or ()), frozenset(projects or ()), frozenset(tokens or ()), approvals.newest(dates or ()))
-        for claim_id, strength, valid_from, recorded, sourced, files, origins, tokens, dates, projects in con.execute(CLAIMS).fetchall()
+        claim_id: ClaimInfo(
+            strength, valid_from, local_time(recorded).date().isoformat(), sourced, frozenset(files or ()), frozenset(origins or ()), frozenset(projects or ()),
+            frozenset(tokens or ()), approvals.newest([*(wrote or []), local_time(edited).isoformat()] if edited else wrote or dates or ()), bool(wrote or edited), general,
+        )  # fmt: skip
+        for claim_id, strength, valid_from, recorded, sourced, files, origins, tokens, dates, projects, wrote, general, edited in con.execute(CLAIMS, [labels, labels]).fetchall()
     }
 
 
@@ -66,7 +74,7 @@ class DistillError(Exception):
 def worksheet(index: Index, worksheets: Worksheets, change: str | None = None) -> Worksheet | None:
     """A new worksheet for a queued change, or for the oldest one; None when nothing is queued."""
     with index.reading() as snapshot:
-        sheet = build(snapshot, worksheets.new_id(), change)
+        sheet = build(snapshot, worksheets.new_id(), change, facts=known(snapshot.con, index.space.approvals))
         indexed = snapshot.vectors
     model = index.model()
     if sheet is not None and sheet.group is None and model and indexed == model.name:
@@ -116,7 +124,8 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             raise DistillError(409, f"change {sheet.change} changed or closed since worksheet {sheet.id}; ask for a new worksheet")
         with index.reading() as snapshot:
             config = snapshot.config
-            claims = known(snapshot.con)
+            claims = known(snapshot.con, space.approvals)
+            rules = projects.rules(snapshot.con, approvals.your_files(space.approvals))
             taken = {row[0] for row in snapshot.con.execute("SELECT DISTINCT claim_id FROM fact_claim_version").fetchall()}
         tries = config["tell"]["max_submissions"]
         if sheet.submissions >= tries:
@@ -149,6 +158,8 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             problems += unused
         if ours and not problems and sheet.submissions == 1 and not last:
             problems = defrag.second_look(submission["operations"], base, sheet, config["defrag"]["page_size"])
+        if not ours and not problems and sheet.submissions == 1 and not last:
+            problems = second_look(submission["operations"], base, sheet)
         if problems:
             left = tries - sheet.submissions
             kinds = Counter(problem.kind for problem in problems)
@@ -173,10 +184,14 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         dates = {ref: approvals.newest([(envelope.get("origin") or {}).get("modified_at") or envelope.get("received_at")]) for ref, envelope in envelopes.items()}
         if ours:
             resolved = resolve.Resolved(list(submission["operations"]))
-            applied = Applied() if sheet.group.kind == "gather" else defrag.apply(base, resolved.operations)
+            if sheet.group.kind == "check":
+                resolved.operations, resolved.notes = follow.settle(resolved.operations, claims, lambda first, other: defrag.apart(rules, first, other))
+            applied = Applied() if sheet.group.kind == "gather" else defrag.apply(base, resolved.operations, lambda: edits.new_claim_id(taken))
         else:
             submission = {**submission, "operations": keep_sources(submission["operations"], sheet, base, repo)}
-            resolved = resolve.resolve(submission["operations"], base, claims, space.approvals, space.members, senders, origins, dates)
+            yours = {ref for ref, envelope in envelopes.items() if approvals.yours(space.approvals, envelope)}
+            folders = {ref: envelope["origin"].get("project") for ref, envelope in envelopes.items() if (envelope.get("origin") or {}).get("tool") == approvals.PROJECTS}
+            resolved = resolve.resolve(submission["operations"], base, claims, space.approvals, space.members, senders, origins, dates, yours, folders)
             try:
                 applied = apply_operations(base, resolved.operations, refs, lambda: edits.new_claim_id(taken))
             except OperationError:
@@ -268,6 +283,25 @@ def _named(operation: Any) -> str:
     op = _text_or_none(operation.get("op")) or "an operation with no op"
     target = _text_or_none(operation.get("claim")) or _text_or_none(operation.get("page")) or ""
     return f"{op} {target}".rstrip()
+
+
+def second_look(operations: Sequence[dict], base: Base, sheet: Worksheet) -> list[Problem]:
+    """What a first try is sent back for once, though it can stay as it is: a line given as another source of a claim
+    that has under half of its words, when no other operation uses the line."""
+    uses = Counter((source["source"], line) for operation in operations for source in operation.get("sources") or () for line in range(source["from"], source["to"] + 1))
+    found = []
+    for index, operation in enumerate(operations):
+        if operation["op"] != "add_source":
+            continue
+        text = next(claim.text for claim in base.pages[base.claims[operation["claim"]]].claims if claim.id == operation["claim"])
+        for source in operation["sources"]:
+            lines = source_lines(sheet, source["source"])
+            for number in sorted(content_lines(lines) & set(range(source["from"], source["to"] + 1))):
+                more = defrag.lost_words(text, [lines[number - 1]])
+                if uses[source["source"], number] == 1 and 2 * len(more) > len(defrag.lost_words("", [lines[number - 1]])):
+                    message = f"{source['source']}#L{number} also says: {', '.join(more)}. If that's something new, use add_claim for it. If the line says the same as {operation['claim']} in other words, keep this"
+                    found.append(Problem(index, "sources", message, kind="unlike"))
+    return found
 
 
 def _claims_on_open_branches(repo: Repo, skip: str) -> set[str]:
@@ -371,7 +405,8 @@ def _decide(
     moved = {claim_id for operation in submission["operations"] if operation["op"] in ("move_claims", "merge_claims") for claim_id in operation["claims"]}
     origins += [{"tool": approvals.PROJECTS, "project": project} for claim_id in moved if claim_id in claims for project in claims[claim_id].projects]
     sections = {part for path, text in applied.texts.items() for part in _section_kinds(base.pages.get(path), parse_page(text, path).active())}
-    return approvals.decide(approvals_doc, submission["operations"], kinds, claims, _trust(envelopes), from_vacuum, config["tell"]["vacuum_action"], skipped, files, origins, sections)
+    sourced = {path for path, text in applied.texts.items() if path in base.pages and _says(base.pages[path]) == _says(parse_page(text, path).active())}
+    return approvals.decide(approvals_doc, submission["operations"], kinds, claims, _trust(envelopes), from_vacuum, config["tell"]["vacuum_action"], skipped, files, origins, sections, sourced)
 
 
 def _trust(envelopes: dict[str, dict]) -> str:
@@ -379,10 +414,13 @@ def _trust(envelopes: dict[str, dict]) -> str:
     return min((envelope.get("trust", "imported") for envelope in envelopes.values()), key=lambda value: RANK.get(value, 0), default="imported")
 
 
+def _says(page: Page) -> set[tuple[str, tuple[str, ...], str]]:
+    return {(claim.id, claim.section, claim.text) for claim in page.claims}
+
+
 def _section_kinds(before: Page | None, after: Page) -> set[tuple[str, str]]:
     """A page's path with each other kind that sections with changed claims count as."""
-    old = {(claim.id, claim.section, claim.text) for claim in before.claims} if before else set()
-    new = {(claim.id, claim.section, claim.text) for claim in after.claims}
+    old, new = _says(before) if before else set(), _says(after)
     return {(after.path, claim_kind(after.kind, section)) for _, section, _ in old ^ new} - {(after.path, after.kind)}
 
 

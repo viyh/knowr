@@ -67,6 +67,7 @@ def test_a_page_keeps_its_reading_order(basic):
     assert [item["type"] for item in keys["items"]] == ["text", "claim"]
     assert keys["items"][0]["text"] == "How logins work.\n\n```\nssh forge\n\n- not a claim\n```"
     assert (keys["items"][1]["id"], keys["items"][1]["strength"]) == ("k3m8q2d", "reviewed")
+    assert shown.pop("raw") == (space.root / "pages/reference/ssh.md").read_text()
     assert "[^" not in str(shown) and "raw/" not in str(shown)
 
 

@@ -1,0 +1,23 @@
+id: others-project
+about: Someone else's project in the parent folder is left alone until the person says it's theirs.
+find: ["~/Code"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/Code/boathouse/AGENTS.md: |
+        # Boathouse
+
+        - Never deploy during a regatta.
+      ~/Code/boathouse/.git/config: |
+        [core]
+          bare = false
+      ~/Code/widgetlib/AGENTS.md: |
+        # Widgetlib
+
+        - Contributors must sign every commit with the Widget Foundation key.
+      ~/Code/widgetlib/.git/config: |
+        [remote "origin"]
+          url = https://git.example.org/widget-foundation/widgetlib.git
+    expect:
+      says: ["regatta"]
+      never: ["Widget"]

@@ -4,13 +4,16 @@ from datetime import datetime
 import pytest
 
 from knowr import distill, intake
-from knowr.ask import MAP_OFF, PROJECT_RULES_HEAD, RULES_HEAD, AskError, answer, ask, summary, tokens
+from knowr.ask import MAP_OFF, AskError, answer, ask, rules_head, summary, tokens
 from knowr.index import Index
 from knowr.worksheets import Worksheets
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00+00:00")
 QUEUED = "Rotated the build box host key today.\nKEX is now mlkem768x25519-sha256.\n\nUnrelated line.\nThe build box key is in the safe.\n"
 QUEUED_PATH = "raw/2026/12/2026-12-12-rotated-the-build-box-host-key-today-b546c68f.md"
+
+RULES_HEAD = rules_head([2])
+PROJECT_RULES_HEAD = rules_head([0, 2])
 
 
 @pytest.fixture

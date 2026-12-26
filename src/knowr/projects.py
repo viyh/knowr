@@ -1,11 +1,31 @@
 """Which pages, claims, and sources belong to the project an agent is working in, found from its session's folder."""
 
 import re
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from knowr.pages import claim_kind, page_kind
+
 MAX_FOLDER = 4096
 """Characters of a session's folder; a longer path isn't looked up."""
+
+
+RULES = """
+SELECT v.claim_id, v.page, v.section, list(DISTINCT r.origin_project) FILTER (WHERE r.origin_tool = 'projects' AND r.origin_project IS NOT NULL),
+    coalesce(bool_or((r.trust = 'owner' OR list_contains(?, r.origin_label)) AND r.origin_tool IS DISTINCT FROM 'projects'), false)
+FROM current_claim v LEFT JOIN claim_source s ON s.claim_id = v.claim_id LEFT JOIN raw_source r ON r.path = s.raw_path GROUP BY ALL
+"""
+WROTE = """
+SELECT s.claim_id, s.raw_path, r.origin_tool, coalesce(list_contains(?, r.origin_label), false) FROM claim_source s JOIN raw_source r ON r.path = s.raw_path
+WHERE NOT s.kept AND (list_contains(?, r.origin_label) OR r.trust = 'owner')
+"""
+LOADED, INSTRUCTED, TOLD = 0, 1, 2
+"""Where a person wrote a claim: in instructions that the session's own tool loads, in others that hold in the session,
+or straight to knowr."""
+HOME = re.compile(r"^(?:/Users/[^/]+|/home/[^/]+|/root)(?=/|$)")
+HOME_NAME = re.compile(r"^-(?:(?:Users|home)-[^-]+|root)(?=-|$)")
+"""A home folder in the name Claude Code gives a project's."""
 
 
 @dataclass(frozen=True)
@@ -38,6 +58,29 @@ def named_for(page: str, folder: str) -> bool:
     return bool(name) and _plain(PurePosixPath(page).stem) == name
 
 
+def rules(con, labels: Sequence[str]) -> dict[str, str]:
+    """Each current rule with the project whose own it is, or nothing for one that holds everywhere: one on a policy
+    page, one that a person wrote outside any project's files, or one with no source from a project's. labels name the
+    files a person writes."""
+    found = {}
+    for claim_id, page, section, projects, general in con.execute(RULES, [list(labels)]).fetchall():
+        if claim_kind(page_kind(page), section) == "policy":
+            found[claim_id] = min(projects) if projects and not general and page_kind(page) != "policy" else ""
+    return found
+
+
+def wrote(con, labels: Sequence[str], project: Project | None = None, tool: str | None = None) -> dict[str, int]:
+    """The current claims that a person wrote and that hold in a session of this tool in this project, each with where:
+    LOADED, INSTRUCTED, or TOLD, the first that applies. labels name the files a person writes."""
+    found: dict[str, int] = {}
+    for claim_id, path, origin, instructions in con.execute(WROTE, [list(labels), list(labels)]).fetchall():
+        if instructions and origin == "projects" and (project is None or path not in project.sources):
+            continue
+        where = TOLD if not instructions else LOADED if origin == tool else INSTRUCTED
+        found[claim_id] = min(where, found.get(claim_id, where))
+    return found
+
+
 def find(con, folder: str) -> Project | None:
     """The project of a session in this folder, an absolute path: the folder itself or the nearest one above it that
     has a page named for it or sources collected from it. For a folder above, one page must have exactly its name."""
@@ -48,12 +91,14 @@ def find(con, folder: str) -> Project | None:
     start = PurePosixPath(folder)
     for place in (start, *start.parents):
         name = _plain(place.name)
-        sources = collected.get(_dashed(str(place)), set()) if name else set()
+        sources = collected.get(_dashed(str(place)), set()) | collected.get(_dashed(_home(str(place))), set()) if name else set()
         named = {path for path, names in titles.items() if name and any(f" {name} " in f" {text} " for text in names)}
         if sources or (named and (place == start or any(name in names for names in titles.values()))):
             claims = con.execute("SELECT DISTINCT claim_id FROM claim_source WHERE NOT kept AND list_contains(?, raw_path)", [sorted(sources)])
-            own, beside = _dashed(str(place)), _dashed(str(place.parent)).rstrip("-") + "-"
-            others = {_plain(key[len(beside) :]) for key in collected if key.startswith(beside) and not f"{key}-".startswith(f"{own}-")}
+            others = set()
+            for own, parent in ((str(place), str(place.parent)), (_home(str(place)), _home(str(place.parent)))):
+                beside = _dashed(parent).rstrip("-") + "-"
+                others |= {_plain(key[len(beside) :]) for key in collected if key.startswith(beside) and not f"{key}-".startswith(f"{_dashed(own)}-")}
             return Project(
                 place.name, frozenset(named), frozenset(row[0] for row in claims.fetchall()), frozenset(sources), frozenset(others - {""})
             )
@@ -67,6 +112,21 @@ def _names(path: str, title: str | None) -> set[str]:
 def _plain(name: str) -> str:
     """A name as lowercase words, so build-box, Build box, and build_box are the same."""
     return " ".join(re.findall(r"[^\W_]+", name.lower()))
+
+
+def unread(noted: Iterable[str], listed: Collection[str], parents: Collection[str]) -> int:
+    """How many projects an agent has notes about whose own files aren't collected. noted has the names Claude Code gives
+    their folders; listed the projects collected, and parents the folders that projects are found in, as the vacuum
+    names them."""
+    single = tuple(_dashed(project) for project in listed)
+    within = tuple(f"{_dashed(parent)}-" for parent in parents)
+    names = {HOME_NAME.sub("-", name) for name in noted if name.startswith("-")} - {"-"}
+    return sum(not (name.startswith(within) or any(f"{name}-".startswith(f"{one}-") for one in single)) for name in names)
+
+
+def _home(path: str) -> str:
+    """A path as the vacuum names it: with ~ for a home folder."""
+    return HOME.sub("~", path)
 
 
 def _dashed(path: str) -> str:

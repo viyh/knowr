@@ -1,0 +1,18 @@
+id: told-in-chat
+about: What the person tells one agent replaces what another agent noted before, with no file of their own involved.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.codex/memories/MEMORY.md: |
+        # Boathouse
+
+        - The boathouse site is hosted on Harborhost.
+        - The boathouse domain renews every March.
+    expect:
+      says: ["Harborhost", "March"]
+  - at: 2026-12-10
+    agent_tells:
+      - "Rowan moved the boathouse site from Harborhost to Quayside on 2026-12-09. Harborhost is cancelled."
+    expect:
+      says: ["Quayside", "March"]
+      never: ["is hosted on Harborhost"]
