@@ -7,10 +7,11 @@ import os
 import re
 import socket
 import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,30 @@ class Reply:
     text: str
     stopped: bool
     tokens: int | None
+
+
+class Waited:
+    """How many seconds this process has waited for models to answer, counting the answer it's waiting for now."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self.clock = clock
+        self._state: tuple[float, float | None] = (0.0, None)
+
+    @contextlib.contextmanager
+    def waiting(self) -> Iterator[None]:
+        before, started = self._state[0], self.clock()
+        self._state = (before, started)
+        try:
+            yield
+        finally:
+            self._state = (before + self.clock() - started, None)
+
+    def __call__(self) -> float:
+        before, since = self._state
+        return before if since is None else before + self.clock() - since
+
+
+WAITED = Waited()
 
 
 def load(data: Path) -> dict[str, dict]:
@@ -92,9 +117,13 @@ def on_runner(entry: dict) -> bool:
 
 
 def backend(name: str, entry: dict) -> Callable[[list[dict]], Reply]:
-    if entry["adapter"] == "command":
-        return lambda messages: _command(name, entry, messages)
-    return lambda messages: _openai(name, entry, messages)
+    ask = _command if entry["adapter"] == "command" else _openai
+
+    def complete(messages: list[dict]) -> Reply:
+        with WAITED.waiting():
+            return ask(name, entry, messages)
+
+    return complete
 
 
 def check(name: str, entry: dict) -> None:
@@ -110,13 +139,17 @@ def check(name: str, entry: dict) -> None:
 
 
 def memory(entry: dict) -> dict | None:
-    """The bytes Ollama uses for a backend's model, in all and on the GPU: 0 when it isn't loaded, and None when Ollama
-    doesn't answer. Raises ModelError if the server isn't Ollama."""
+    """The bytes Ollama uses for a backend's model: in memory, how much of that is on the GPU, and on disk. The first two
+    are 0 when it isn't loaded. None when Ollama doesn't answer. Raises ModelError if the server isn't Ollama."""
     url = urllib.parse.urlsplit(entry["url"])
+
+    def listed(route: str) -> list[dict]:
+        with urllib.request.urlopen(f"{url.scheme}://{url.netloc}/api/{route}", timeout=MEMORY_TIMEOUT) as response:
+            return [item for item in json.loads(response.read())["models"] if item["model"] in (entry["model"], f"{entry['model']}:latest")]
+
     try:
-        with urllib.request.urlopen(f"{url.scheme}://{url.netloc}/api/ps", timeout=MEMORY_TIMEOUT) as response:
-            loaded = [item for item in json.loads(response.read())["models"] if item["model"] in (entry["model"], f"{entry['model']}:latest")]
-        return {"memory": sum(int(item["size"]) for item in loaded), "gpu": sum(int(item.get("size_vram") or 0) for item in loaded)}
+        loaded = listed("ps")
+        return {"memory": sum(int(item["size"]) for item in loaded), "gpu": sum(int(item.get("size_vram") or 0) for item in loaded), "disk": sum(int(item["size"]) for item in listed("tags"))}
     except urllib.error.HTTPError as error:
         if error.code >= 500:
             return None

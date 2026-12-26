@@ -101,8 +101,10 @@ def test_what_a_part_says_is_wrong_is_a_problem(kept):
         report() | {"every": True},
         report() | {"state": None},
         report(usage={"cpu": "1", "memory": 1}),
-        report(loaded={"memory": 1}),
-        report(part="vacuum", loaded={"memory": 1, "gpu": 1}),
+        report(loaded={"memory": 1, "gpu": 1}),
+        report(part="vacuum", loaded={"memory": 1, "gpu": 1, "disk": 1}),
+        report(busy="1"),
+        report(part="vacuum", busy=1.0),
         report(state={"text": "x" * health.MAX_STATE}),
     ],
 )
@@ -124,20 +126,18 @@ def test_only_so_many_parts_and_events_are_kept(kept, monkeypatch):
 
 
 def used(kept):
-    """The CPU and memory of each sample, without its time."""
-    return [point[1:] for point in kept.snapshot()["resources"]["knowr"]]
+    """The CPU and memory of each sample, without its time, by part."""
+    return {part["part"]: [point[1:] for point in part["points"]] for part in kept.snapshot()["resources"]["parts"]}
 
 
 def test_cpu_is_the_share_of_a_core_between_samples(kept, clock):
     for seconds, cpu in ((0, 50.0), (5, 51.0), (10, 55.0), (20, 55.0), (30, 1.0), (40, 3.0)):
         clock.now = 1000 + seconds
         kept.report(report(usage={"cpu": cpu, "memory": 2048, "limit": 4096}))
-        if seconds != 5:
-            kept.check()
-    assert used(kept) == [[50.0, 2048], [0.0, 2048], [0.0, 2048], [20.0, 2048]]
+    assert used(kept) == {"distill": [[50.0, 2048], [0.0, 2048], [20.0, 2048]]}
 
 
-def test_knowrs_containers_are_added_together(kept, clock, monkeypatch):
+def test_each_container_has_its_own_numbers_while_it_runs(kept, clock, monkeypatch):
     own = {"cpu": 0.0, "memory": 100, "limit": None}
     monkeypatch.setattr(health, "usage", lambda: own)
     for step in range(3):
@@ -147,21 +147,19 @@ def test_knowrs_containers_are_added_together(kept, clock, monkeypatch):
         kept.report(report(2, "vacuum", {}, usage={"cpu": 0.5 * step, "memory": 3}))
         kept.report(report(3, "mcp", {}, usage={"cpu": 9.0 * step, "memory": 5000}))
         kept.check()
-    assert used(kept) == [[35.0, 123], [35.0, 123]]
+    assert used(kept) == {"knowr": [[10.0, 100]] * 2, "distill": [[20.0, 20]] * 2, "vacuum": [[5.0, 3]] * 2}
     kept.report(report(1, ending=True))
-    clock.now += 10
-    own["cpu"] = 3.0
-    kept.check()
-    assert used(kept)[-1] == [15.0, 103]
+    assert list(used(kept)) == ["knowr", "vacuum"]
 
 
-def test_the_models_memory_shows_while_its_watcher_runs(kept, clock):
-    assert kept.snapshot()["resources"] == {"knowr": [], "model": None}
-    kept.report(report(1, loaded={"memory": 0, "gpu": 0}))
-    kept.report(report(1, loaded={"memory": 900, "gpu": 600}))
+def test_the_models_memory_and_disk_show_while_its_watcher_runs(kept, clock):
+    assert kept.snapshot()["resources"] == {"parts": [], "model": None}
+    kept.report(report(1, loaded={"memory": 0, "gpu": 0, "disk": 800}))
+    kept.report(report(1, loaded={"memory": 900, "gpu": 600, "disk": 800}))
     kept.report(report(1))
     model = kept.snapshot()["resources"]["model"]
-    assert model["name"] == "qwen" and model["answering"] is True and [point[1:] for point in model["points"]] == [[0, 0], [900, 600]]
+    assert model["name"] == "qwen" and model["answering"] is True and model["disk"] == 800 and model["busy"] == []
+    assert [point[1:] for point in model["memory"]] == [[0, 0], [900, 600]]
     clock.now += health.MODEL_QUIET + 1
     kept.report(report(1))
     assert kept.snapshot()["resources"]["model"]["answering"] is False
@@ -169,8 +167,17 @@ def test_the_models_memory_shows_while_its_watcher_runs(kept, clock):
     assert kept.snapshot()["resources"]["model"] is None
     kept.report(report(2, state={"name": "claude"}))
     assert kept.snapshot()["resources"]["model"] is None
-    kept.report(report(2, state={"name": "small"}, loaded={"memory": 5, "gpu": 5}))
-    assert [point[1:] for point in kept.snapshot()["resources"]["model"]["points"]] == [[5, 5]]
+    kept.report(report(2, state={"name": "small"}, loaded={"memory": 5, "gpu": 5, "disk": 4}))
+    assert [point[1:] for point in kept.snapshot()["resources"]["model"]["memory"]] == [[5, 5]]
+
+
+def test_a_models_load_is_how_much_of_the_time_it_worked(kept, clock):
+    for step, busy in enumerate((0.0, 10.0, 12.5, 12.5)):
+        clock.now = 1000 + 10 * step
+        kept.report(report(busy=busy))
+    model = kept.snapshot()["resources"]["model"]
+    assert [point[1] for point in model["busy"]] == [100.0, 25.0, 0.0]
+    assert model["memory"] == [] and model["disk"] is None and model["answering"] is None
 
 
 def test_a_gauge_asks_now_and_then_until_the_server_doesnt_say(clock):
@@ -190,12 +197,13 @@ def test_a_gauge_asks_now_and_then_until_the_server_doesnt_say(clock):
     assert answers == [{"memory": 3, "gpu": 3}]
 
 
-def test_a_reporter_sends_the_models_memory_but_not_as_it_ends():
+def test_a_reporter_sends_what_the_model_uses_but_not_its_memory_as_it_ends():
     sent = []
-    with Reporter(sent.append, "distill", every=30, gauge=lambda: {"memory": 7, "gpu": 7}) as tell:
+    with Reporter(sent.append, "distill", every=30, gauge=lambda: {"memory": 7, "gpu": 7, "disk": 6}, busy=lambda: 2.5) as tell:
         tell(name="qwen")
         tell.hold()
-    assert sent[0]["loaded"] == {"memory": 7, "gpu": 7} and "loaded" not in sent[-1] and sent[-1]["ending"] is True
+    assert sent[0]["loaded"] == {"memory": 7, "gpu": 7, "disk": 6} and sent[0]["busy"] == 2.5
+    assert "loaded" not in sent[-1] and sent[-1]["ending"] is True
 
 
 def test_usage_reads_the_containers_own_numbers(tmp_path):

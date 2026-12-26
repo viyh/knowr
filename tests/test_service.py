@@ -315,13 +315,14 @@ def test_health_shows_reports_requests_and_activity_without_any_text(served):
     served.http("POST", "/v0/s/me/ask", {"query": "kex"}, token=token)
     change = tell(served, "The cellar door sticks when it rains.\n")["change"]
     state = {"name": "qwen", "model": "qwen4", "space": "me"}
-    body = {"id": "0123456789abcdef", "part": "distill", "every": 5, "state": state, "usage": None}
+    body = {"id": "0123456789abcdef", "part": "distill", "every": 5, "state": state, "usage": None, "busy": 1.5, "loaded": {"memory": 9, "gpu": 9, "disk": 8}}
     assert served.local("POST", "/v0/admin/health/reports", body).status == 200
     assert served.local("POST", "/v0/admin/health/reports", body | {"part": "other"}).status == 400
     assert served.local("POST", "/v0/admin/health/reports", body | {"extra": 1}).status == 400
     found = served.local("GET", "/v0/admin/health").body
     open_changes = [item for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"] if item["status"] == "queued"]
     assert [part["state"] for part in found["parts"] if part["part"] == "distill"] == [state | {"queue": len(open_changes)}]
+    assert [found["resources"]["model"][key] for key in ("name", "disk")] == ["qwen", 8]
     assert "health-try" in [item["token"] for item in found["tokens"]]
     assert found["searches"]["hour"] >= 1 and found["storage"]["used"] > 0
     assert any(event["kind"] == "source" and event["change"] == change for event in found["events"])

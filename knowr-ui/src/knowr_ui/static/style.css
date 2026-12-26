@@ -588,8 +588,14 @@ button.copy { flex: none; width: 34px; min-height: 34px; padding: 0; justify-con
 .log .wait { background: var(--change-wash); color: var(--change); }
 .log .bad { background: var(--remove-wash); color: var(--remove); }
 .box .link { margin-top: 8px; font-size: 13.5px; }
-.used { display: grid; grid-template-columns: 150px repeat(2, minmax(0, 1fr)); gap: 8px 24px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
-.used:first-child { border-top: 0; }
+.box .resources { margin-top: 0; table-layout: fixed; }
+.box .resources thead th:first-child { width: 130px; }
+.box .resources thead th:last-child { width: 150px; }
+.box .resources tbody th { padding-top: 9px; border-top: 1px solid var(--line); vertical-align: top; font-size: 13.5px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.box .resources tbody th small { display: block; color: var(--soft); font-weight: 400; }
+.box .resources td { padding: 9px 28px 9px 0; vertical-align: top; }
+.box .resources td:last-child { padding-right: 0; }
+.resources .plot + .plot { margin-top: 9px; }
 .plot-text { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .plot-text .faint { margin-left: auto; font-size: 12.5px; }
 .plot svg { display: block; width: 100%; height: 46px; }
@@ -692,7 +698,10 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
   .guide dl > div { grid-template-columns: minmax(0, 1fr); }
   .guide .keys > div { grid-template-columns: 60px minmax(0, 1fr); }
   .side-facts { flex-wrap: wrap; }
-  .used { grid-template-columns: minmax(0, 1fr); }
+  .resources, .resources tbody, .resources tr, .resources td, .resources tbody th { display: block; }
+  .resources thead { display: none; }
+  .box .resources td { padding-right: 0; }
+  .resources td::before { content: attr(data-label); display: block; color: var(--soft); font-size: 12.5px; }
   :root { --name: 122px; }
   .box-head { align-items: flex-start; min-height: 0; }
   .box-head h2 { min-height: 28px; }

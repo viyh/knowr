@@ -516,28 +516,38 @@ function plot(name, points, show, floor, span) {
   return h("div", { class: "plot" }, h("div", { class: "plot-text" }, h("span", null, name), value, note), svg);
 }
 
-function resources(health) {
-  const { knowr, model } = health.resources;
-  if (!knowr.length && !model) return none("Nothing to show yet. CPU and memory appear after about 20 seconds, when knowr runs in a container.");
-  const now = Math.floor((Date.now() + offset) / 1000);
-  const span = Math.min(HOUR, Math.max(SHORTEST, now - Math.min(...[knowr, model?.points ?? []].filter((points) => points.length).map((points) => points[0][0]))));
-  fill(period, span === HOUR ? "last hour" : `last ${Math.round(span / 60)} min`);
-  return [
-    knowr.length > 0 && h("div", { class: "used" }, h("h3", null, "knowr"),
-      plot("CPU", knowr.map(([moment, cpu]) => [moment, cpu]), (value) => `${value < 10 ? value.toFixed(1) : Math.round(value)}%`, 10, span),
-      plot("Memory", knowr.map(([moment, , memory]) => [moment, memory]), size, 1, span)),
-    model && h("div", { class: "used" }, h("h3", null, `${model.name}, in Ollama`), h("p", null, loading(model)),
-      plot("Memory", model.points.map(([moment, memory]) => [moment, memory]), (value) => value ? size(value) : "0 GB", 1, span)),
-  ];
-}
+const USERS = { knowr: "knowr", vacuum: "Vacuum", distill: "Distill" };
+const percent = (value) => `${value < 10 ? value.toFixed(1) : Math.round(value)}%`;
 
-/** Whether Ollama has the model loaded, and where. */
-function loading({ answering, points }) {
-  const [, memory, gpu] = points.at(-1);
-  if (!answering) return "Ollama isn't answering.";
-  if (!memory) return "Not loaded. Ollama loads it when there's something to distill.";
-  return gpu >= memory ? "Loaded, all on the GPU." : gpu ? `Loaded, ${Math.round((100 * gpu) / memory)}% on the GPU.` : "Loaded, on the CPU.";
+/** A row for each of knowr's containers and one for the model: how hard each works, and its memory and disk. */
+function resources(health) {
+  const { parts, model } = health.resources;
+  const lines = [...parts.map((part) => part.points), model?.busy ?? [], model?.memory ?? []].filter((points) => points.length);
+  if (!lines.length) return none("Nothing to show yet. The first numbers take about 20 seconds.");
+  const now = Math.floor((Date.now() + offset) / 1000);
+  const span = Math.min(HOUR, Math.max(SHORTEST, now - Math.min(...lines.map((points) => points[0][0]))));
+  fill(period, span === HOUR ? "last hour" : `last ${Math.round(span / 60)} min`);
+  const nothing = () => h("span", { class: "faint" }, "-");
+  const bytes = (value) => value ? size(value) : "0 GB";
+  const onGpu = model?.memory.some(([, , gpu]) => gpu > 0);
+  const onRam = model?.memory.some(([, memory, gpu]) => memory > gpu) || !onGpu;
+  const kept = (total, note) => h("div", { class: "plot-text" }, h("strong", null, size(total)), note && h("span", { class: "faint" }, note));
+  const row = (name, about, ...cells) => h("tr", null, h("th", { scope: "row" }, name, about && h("small", null, about)), cells.map((cell, index) => h("td", { "data-label": COLUMNS[index] }, cell)));
+  return h("table", { class: "resources" },
+    h("thead", null, h("tr", null, ["", ...COLUMNS].map((title) => h("th", { scope: "col", "aria-label": title || "Part" }, title)))),
+    h("tbody", null,
+      parts.map(({ part, points }) => row(USERS[part], null,
+        plot("CPU", points.map(([moment, cpu]) => [moment, cpu]), percent, 10, span),
+        plot("RAM", points.map(([moment, , memory]) => [moment, memory]), size, 1, span),
+        part === "knowr" ? kept(health.storage.used, `${size(health.storage.free)} free`) : nothing())),
+      model && row(model.name, model.answering !== null && "in Ollama",
+        model.busy.length ? plot(onGpu ? "GPU" : "Busy", model.busy, percent, 100, span) : nothing(),
+        model.answering === false ? "Ollama isn't answering." : !model.memory.length ? nothing() : [
+          onGpu && plot("vRAM", model.memory.map(([moment, , gpu]) => [moment, gpu]), bytes, 1, span),
+          onRam && plot("RAM", model.memory.map(([moment, memory, gpu]) => [moment, memory - gpu]), bytes, 1, span)],
+        model.disk ? kept(model.disk) : nothing())));
 }
+const COLUMNS = ["Load", "Memory", "Disk"];
 
 function activity(health, redraw) {
   if (!health.events.length) return none("Nothing yet.");

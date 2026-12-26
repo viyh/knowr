@@ -771,22 +771,38 @@ def test_a_body_with_a_worksheet_is_a_submission_even_without_operations(served)
     assert any("operations" in problem["message"] or problem["field"] == "operations" for problem in answer.body["problems"])
 
 
-@pytest.mark.parametrize("answer,found", [
-    ({"models": []}, {"memory": 0, "gpu": 0}),
-    ({"models": [{"model": "other:1b", "size": 5, "size_vram": 5}]}, {"memory": 0, "gpu": 0}),
-    ({"models": [{"model": "small:latest", "size": 900, "size_vram": 600}, {"model": "other:1b", "size": 5, "size_vram": 5}]}, {"memory": 900, "gpu": 600}),
-    ({"models": [{"model": "small", "size": 900}]}, {"memory": 900, "gpu": 0}),
+@pytest.mark.parametrize("loaded,found", [
+    ([], {"memory": 0, "gpu": 0, "disk": 800}),
+    ([{"model": "other:1b", "size": 5, "size_vram": 5}], {"memory": 0, "gpu": 0, "disk": 800}),
+    ([{"model": "small:latest", "size": 900, "size_vram": 600}, {"model": "other:1b", "size": 5, "size_vram": 5}], {"memory": 900, "gpu": 600, "disk": 800}),
+    ([{"model": "small", "size": 900}], {"memory": 900, "gpu": 0, "disk": 800}),
 ])  # fmt: skip
-def test_ollama_says_how_much_memory_a_model_uses(monkeypatch, answer, found):
+def test_ollama_says_how_much_memory_and_disk_a_model_uses(monkeypatch, loaded, found):
+    answers = {"ps": loaded, "tags": [{"model": "small:latest", "size": 800}, {"model": "other:1b", "size": 4}]}
     asked = []
 
     def urlopen(url, timeout):
         asked.append(url)
-        return io.BytesIO(json.dumps(answer).encode())
+        return io.BytesIO(json.dumps({"models": answers[url.rpartition("/")[2]]}).encode())
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     assert backends.memory({"url": "http://localhost:11434/v1", "model": "small"}) == found
-    assert asked == ["http://localhost:11434/api/ps"]
+    assert asked == ["http://localhost:11434/api/ps", "http://localhost:11434/api/tags"]
+
+
+def test_the_time_spent_waiting_for_models_counts_the_answer_in_progress():
+    now = [100.0]
+    waited = backends.Waited(lambda: now[0])
+    assert waited() == 0
+    with waited.waiting():
+        now[0] += 4
+        assert waited() == 4
+    now[0] += 50
+    assert waited() == 4
+    with pytest.raises(backends.ModelError), waited.waiting():
+        now[0] += 2
+        raise backends.ModelError("no answer")
+    assert waited() == 6
 
 
 @pytest.mark.parametrize("answer", [b"<html>", b"[]", b"{}", 404])

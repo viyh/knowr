@@ -692,7 +692,7 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
     from knowr.choice import leaves, unusable
     from knowr.health import Gauge
     from knowr.instance import Instance
-    from knowr.models import FILE, SEARCH, ModelError, check, memory
+    from knowr.models import FILE, SEARCH, WAITED, ModelError, check, memory
     from knowr.watcher import watch
     from knowr.vacuum import VacuumError, duration, stop_on_signals
 
@@ -725,23 +725,23 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
         return None
 
     gauge = Gauge(lambda: memory(entry)) if entry["adapter"] == "openai" and not leaves(entry) else None
-    with _reporter(client, "distill", gauge) as report:
+    with _reporter(client, "distill", gauge, WAITED) as report:
         return watch(
             client, args.space, name, entry, sys.stdout, interval=interval, changed=lambda: _signature(path) != started, stop=stop, keep=keep, spaces=every, ready=ready, locked=locked,
             **({"again": report.take_again, "pace": lambda: None if args.interval else report.interval} if report is not None else {}), **_controls(report, stop),
         )
 
 
-def _reporter(client: Client, part: str, gauge: Callable[[], dict | None] | None = None) -> contextlib.AbstractContextManager:
-    """What tells the service how a watcher is doing, and with a gauge, how much memory its model uses, or None for a
-    service on another computer, which takes no reports."""
+def _reporter(client: Client, part: str, gauge: Callable[[], dict | None] | None = None, busy: Callable[[], float] | None = None) -> contextlib.AbstractContextManager:
+    """What tells the service how a watcher is doing, and with a gauge and busy, what its model uses and how long it has
+    worked, or None for a service on another computer, which takes no reports."""
     from knowr.client import RemoteClient
     from knowr.health import Reporter
 
     if isinstance(client, RemoteClient):
         return contextlib.nullcontext()
     local = Client(client.path, timeout=5)
-    return Reporter(lambda body: local.post("admin", "health", "reports", body=body), part, **({"gauge": gauge} if gauge else {}))
+    return Reporter(lambda body: local.post("admin", "health", "reports", body=body), part, busy=busy, **({"gauge": gauge} if gauge else {}))
 
 
 def _controls(report: Any, stop: Any) -> dict:
