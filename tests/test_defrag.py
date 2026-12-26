@@ -83,14 +83,22 @@ def test_claims_that_say_the_same_are_found_without_a_search_model(boats):
     assert defrag.look(space, index).found["similar"] == []
 
 
-def test_fragmentation_and_similar_claims_come_from_meaning(space, search_model):
+def test_similar_claims_come_from_meaning(space, search_model):
     commit(space, {
         BOAT: page(("Mooring", "k111111", "The sailboat is kept at the marina.", None), ("Engine", "k222222", "The sailboat's motor runs on diesel fuel.", None), title="A"),
         CREW: page(("Notes", "k333333", "The sailboat is kept in the marina.", None), ("Food", "k444444", "Lasagna needs an hour in the oven.", None), title="B"),
     })  # fmt: skip
     state = defrag.look(space, Index(space))
     assert state.found["similar"][0] == Group("similar", ("k111111", "k333333"))
-    assert 0.5 <= state.fragmentation <= 1
+    assert state.fragmentation is not None
+
+
+def test_a_claim_is_fragmented_when_most_of_the_closest_are_about_one_other_subject():
+    places = {f"k{number}": (BOAT, [1.0, 0.0]) for number in range(5)} | {f"k{number}": (CREW, [0.0, 1.0]) for number in range(5, 10)}
+    rows = [(claim_id, path, claim_id, vector, 0.0) for claim_id, (path, vector) in places.items()]
+    assert close.study(rows, 0.85).fragmentation == 0
+    found = close.study([*rows, ("k10", CREW, "k10", [1.0, 0.0], 0.0)], 0.85)
+    assert found.fragmentation == 1 / 11 and found.strays == {"k10": BOAT}
 
 
 def study(pages, pairs=(), **more):

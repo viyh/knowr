@@ -41,7 +41,7 @@ A defrag puts everything about one subject in one place: a main page, and subpag
 
 Closeness comes from the vectors of every current claim's text, page and headings left out, so where a claim is doesn't count. Without a search model, there are no strays, only identical claims are merged, and outlines leave out what's near.
 
-**Fragmentation** is the share of claims whose closest claim is about another subject. A main page and its subpages are one subject. It isn't known until the search model has read every claim.
+**Fragmentation** is the share of claims more than half of whose 5 closest claims are about one other subject. A main page and its subpages are one subject. It isn't known until the search model has read every claim.
 
 **A run** opens a queued change for each thing a stage looks at, at most `defrag.limit` in each stage, on the `defrag` channel. Its source says what to look at, trust is always `agent`, and it's never a duplicate. Claims in a dispute aren't strays and aren't merged. While changes of a run are queued, no more are opened, and one whose claims or pages have gone is closed. What a run looked at isn't raised again, with these exceptions:
 

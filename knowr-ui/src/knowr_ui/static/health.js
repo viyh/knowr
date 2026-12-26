@@ -346,7 +346,7 @@ function defrag(health) {
   const stage = (term, wanted, done) => h("tr", null, h("td", null, h("strong", null, TERMS[term][0]), " ", info(term)), h("td", null, wanted.filter(Boolean).join(", ") || "-"), h("td", null, done));
   return h("div", { class: "part-now" },
     h("p", { class: "now" }, open ? [done > 0 && `${done} of ${done + open} done in this stage, `, h("a", { href: link("home", "queue") }, `${open.toLocaleString()} left`), done > 0 ? "." : " in this stage.", waits(health) && ` Distill is ${STATUS.distilling(health)[2].toLowerCase()}, so they wait.`]
-      : running ? "Starting the next stage." : left(health.defrag) ? "The next run looks at these." : "Nothing to defrag right now."),
+      : running ? "Starting the next stage." : left(health.defrag) ? `${count(left(health.defrag), "thing")} left to look at.` : "Nothing to defrag right now."),
     h("table", { class: "stages" },
       h("thead", null, h("tr", null, ["Stage", "To look at", "So far"].map((name) => h("th", { scope: "col" }, name)))),
       h("tbody", null,

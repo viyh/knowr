@@ -100,13 +100,13 @@ class Study:
     pages: dict[str, tuple[str, ...]]
     """Each page's claims, in order."""
     fragmentation: float | None = None
-    """The share of claims whose closest claim is about another subject; None without vectors for them all."""
+    """The share of claims most of whose closest claims are about one other subject; None without vectors for them all."""
     pairs: tuple[tuple[str, str, float], ...] = ()
     """Claims that may say the same, closest first."""
     near: dict[str, tuple[tuple[str, float], ...]] = field(default_factory=dict)
     """The main pages of the subjects that each page's claims are closest to, with the share of them."""
     strays: dict[str, str] = field(default_factory=dict)
-    """Claims most of whose closest claims are about one other subject, with its main page."""
+    """Claims at least STRAY of whose closest claims are about one other subject, with its main page."""
     recorded: dict[str, float] = field(default_factory=dict)
     """When each claim was first recorded, in seconds."""
     typical: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -159,11 +159,14 @@ def _compare(rows: list[tuple], pages: dict[str, list[str]], pairs: dict[tuple[s
             for other in numpy.flatnonzero(line[number + 1 :] >= similar) + number + 1:
                 pairs.setdefault((rows[number][0], rows[other][0]), float(line[other]))
             closest = numpy.argpartition(-line, count - 1)[:count]
-            elsewhere += where[closest[numpy.argmax(line[closest])]] != where[number]
             others = Counter(where[other] for other in closest if where[other] != where[number])
             votes[rows[number][1]].update(others)
-            if others and (most := max(others.items(), key=lambda item: (item[1], item[0])))[1] >= STRAY:
-                strays[rows[number][0]] = most[0]
+            if not others:
+                continue
+            subject, most = max(others.items(), key=lambda item: (item[1], item[0]))
+            elsewhere += most > count / 2
+            if most >= STRAY:
+                strays[rows[number][0]] = subject
     near = {}
     for page, counted in votes.items():
         shares = [(main, votes_for / (count * len(pages[page]))) for main, votes_for in sorted(counted.items(), key=lambda item: (-item[1], item[0]))[:NEAR]]

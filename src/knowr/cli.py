@@ -985,10 +985,10 @@ def cmd_defrag(args: argparse.Namespace) -> int:
     path = ("admin", "s", args.space, "defrag")
     found = Client().get(*path) if args.dry_run else Client().post(*path)
     share = found["fragmentation"]
-    print("Fragmentation: " + ("not known yet" if share is None else f"{share:.0%}") + f" of {plural(found['claims'], 'claim')}, on {plural(found['pages'], 'page')}")
     kinds = (("gather", "page", "to gather by subject"), ("strays", "claim", "that may belong on another page"), ("similar", "group", "of similar claims"), ("organize", "big page", "to organize"))
     left = [f"{plural(found[key], noun)} {rest}" for key, noun, rest in kinds if found[key]]
     print("To look at: " + (", ".join(left) or "nothing"))
+    print("Fragmentation: " + ("not known yet" if share is None else f"{share:.0%}") + f" of {plural(found['claims'], 'claim')}, on {plural(found['pages'], 'page')}")
     done = f"{plural(found['gathered'], 'page')} gathered, {plural(found['merged'], 'claim')} merged"
     print(f"So far: {done}, and {plural(found['subpages'], 'subpage')} now")
     if not args.dry_run:

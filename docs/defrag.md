@@ -27,7 +27,9 @@ A run uses the model that distills, and counts toward its `daily_limit`. The mod
 
 ## Fragmentation
 
-The Health page shows how scattered a space is: the share of claims whose closest claim in meaning is about another subject. A main page and its subpages count as one subject. Lower is better, but it's never 0%, since related subjects have pages of their own.
+The Health page shows how scattered a space is: the share of claims whose five closest claims in meaning are mostly about one other subject. A main page and its subpages count as one subject.
+
+Lower is better, but it isn't how much is left to do, and it rarely gets to 0%, since related subjects have pages of their own. What's left is under **To look at**.
 
 ## Settings
 
