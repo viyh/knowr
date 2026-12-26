@@ -7,6 +7,7 @@ import { box, count, day, fill, full, h, icon, script, time } from "./dom.js";
 import { TERMS, info } from "./help.js";
 
 const EVERY = 3000;
+const CLOSE = 2000;
 const HOUR = 3600;
 const SHORTEST = 300;
 const GAP = 45;
@@ -56,7 +57,8 @@ export const since = (iso, after = "") => {
 };
 const tick = (node) => {
   const { since, after, step, more } = node.dataset;
-  const text = step ? seconds(Math.floor(Math.max(0, step - (since ? elapsed(since) : 0)) + Number(more))) : seconds(Math.floor(elapsed(since))) + after;
+  const spent = since ? Math.floor(elapsed(since)) : 0;
+  const text = step ? seconds(Math.max(0, step - spent) + Number(more)) : seconds(spent) + after;
   if (node.textContent !== text) node.textContent = text;
 };
 
@@ -65,7 +67,7 @@ function remaining(health, changes) {
   const part = watchers(health).find((item) => item.status === "running");
   const runs = part?.state.runs ?? [];
   if (!changes || !runs.length || part.paused) return null;
-  const step = runs.reduce((all, run) => all + run.seconds, 0) / runs.length;
+  const step = Math.ceil(runs.reduce((all, run) => all + run.seconds, 0) / runs.length);
   const { working } = part.state;
   const node = h("span", { "data-step": step, "data-more": step * (changes - 1), "data-since": working ? working.since : null });
   tick(node);
@@ -574,10 +576,11 @@ function metrics(health) {
 
 // The page
 
-/** What every part of knowr is doing, and how far this browser's clock is from knowr's. */
+/** What every part of knowr is doing, and how far this browser's clock is from knowr's, unless they're close. */
 export async function read() {
   const health = await api.health();
-  offset = new Date(health.now) - Date.now();
+  const found = new Date(health.now) - Date.now();
+  if (Math.abs(found - offset) > CLOSE) offset = found;
   return health;
 }
 
@@ -585,8 +588,10 @@ export async function read() {
 export function follow(page, update, failed) {
   let asked = Date.now();
   let asking = false;
-  const timer = setInterval(async () => {
-    if (!page.isConnected) return clearInterval(timer);
+  const next = () => setTimeout(each, 1000 - ((Date.now() + offset) % 1000));
+  const each = async () => {
+    if (!page.isConnected) return;
+    next();
     if (document.hidden) return;
     page.querySelectorAll("[data-since], [data-step]").forEach(tick);
     if (asking || Date.now() - asked < EVERY) return;
@@ -600,7 +605,8 @@ export function follow(page, update, failed) {
       asked = Date.now();
       asking = false;
     }
-  }, 1000);
+  };
+  next();
 }
 
 /** The page, scrolled to one of its boxes if the address names it. */
