@@ -3,7 +3,7 @@
 import * as api from "./api.js";
 import { draw, go, link, refresh, state, titleOf, toast } from "./app.js";
 import { count, date, day, difference, fill, full, h, icon, inline, marked, near, prose, short, time } from "./dom.js";
-import { arrival, openClaim, origin, quote, strength } from "./drawer.js";
+import { archiver, arrival, openClaim, origin, quote, strength } from "./drawer.js";
 import { info, KINDS, mainPage } from "./help.js";
 
 const CHANGES = {
@@ -14,6 +14,8 @@ const CHANGES = {
   moved: [">", "Moved"],
   sourced: ["+", "New source"],
   removed: ["-", "Removed"],
+  archived: ["x", "Archived"],
+  unarchived: ["+", "Brought back"],
   kept: ["=", "Kept"],
 };
 const COUNTS = {
@@ -26,6 +28,8 @@ const COUNTS = {
   move_claims: ["plain", "move", "moves"],
   join_pages: ["plain", "subject", "subjects"],
   dispute_claims: ["dispute", "disputed"],
+  archive_claim: ["plain", "archived"],
+  unarchive_claim: ["add", "brought back"],
   add_source: ["plain", "source added", "sources added"],
 };
 const PAGE_TAGS = { new: "New page", removed: "Page removed" };
@@ -168,7 +172,7 @@ function skipped(note, sources) {
 }
 
 function changed(page, sources) {
-  const known = state.overview.pages.some((item) => item.path === page.page);
+  const known = [...state.overview.pages, ...state.overview.archived].some((item) => item.path === page.page);
   return h("div", { class: "change-page" },
     h("header", null, known ? h("a", { href: link("page", page.page) }, page.title ?? page.page) : h("strong", null, page.title ?? page.page), page.kind && kind(page.kind), PAGE_TAGS[page.status] && h("span", { class: "tag" }, PAGE_TAGS[page.status]), h("span", { class: "path" }, page.page)),
     page.claims.map((claim) => {
@@ -297,7 +301,7 @@ export function event(item, dated = false, how = "") {
       (item.sources.length > 0 || how) && h("p", { class: "faint" }, [item.sources.length > 0 && origins(item.sources), how].filter(Boolean).join(", ")),
       item.kept.map((text) => h("p", { class: "faint kept" }, "Kept: ", inline(text))),
       item.notes.map((note) => h("p", { class: "faint" }, plain(note)))),
-    h("div", { class: "chips" }, idle && h("span", { class: "chip plain" }, "no changes"), item.undone && h("span", { class: "chip remove" }, "undone"), !item.undone && item.decision !== "auto" && h("span", { class: "chip plain" }, item.decision.match(/^settled (by [^:]+)/)?.[1] ?? "approved"), Object.entries(item.counts).filter(([op]) => op !== "settle_dispute").map(([op, number]) => {
+    h("div", { class: "chips" }, idle && h("span", { class: "chip plain" }, "no changes"), item.undone && h("span", { class: "chip remove" }, "undone"), !item.undone && item.decision !== "auto" && h("span", { class: "chip plain" }, item.decision.match(/^(?:settled|archived|unarchived) (by [^:]+)/)?.[1] ?? "approved"), Object.entries(item.counts).filter(([op]) => op !== "settle_dispute").map(([op, number]) => {
       const [look, one, many] = COUNTS[op] ?? ["plain", op];
       return h("span", { class: `chip ${look}` }, `${number} ${number === 1 ? one : (many ?? one)}`);
     })));
@@ -398,13 +402,16 @@ export async function pageView(path) {
   return h("div", { class: "column" },
     h("header", { class: "heading page" }, h("div", null,
       h("p", { class: "path" }, page.path), h("h1", null, page.title),
-      h("p", { class: "facts" }, h("span", { class: "with-info" }, kind(page.kind), info(page.kind)), page.changed && h("span", { title: full(page.changed) }, `Changed ${date(page.changed)}`)),
+      h("p", { class: "facts" }, h("span", { class: "with-info" }, kind(page.kind), info(page.kind)), page.is_archived && h("span", { class: "with-info" }, h("span", { class: "tag" }, "Archived"), info("archive")), page.changed && h("span", { title: full(page.changed) }, `Changed ${date(page.changed)}`)),
       around(page.path),
-      page.kind === "policy" && h("p", { class: "faint" }, "Agents get these rules at the start of every session."),
-      keywordRow(page))),
+      page.kind === "policy" && !page.is_archived && h("p", { class: "faint" }, "Agents get these rules at the start of every session."),
+      !page.is_archived && keywordRow(page)),
+      (page.is_archived || page.sections.some((section) => section.items.some((item) => item.type === "claim"))) && archiver(page.path, page.is_archived, page.title)),
     page.sections.map((section) => h("section", { class: "part" },
       section.path.length > 0 && h("h2", null, section.path.slice(0, -1).map((name) => h("span", { class: "faint" }, `${name} / `)), section.path.at(-1)),
-      section.items.map((item) => (item.type === "claim" ? claimRow(item) : prose(item.text))))));
+      section.items.map((item) => (item.type === "claim" ? claimRow(item) : prose(item.text))))),
+    page.is_archived && page.archived.map((item) => claimRow(item)),
+    !page.is_archived && page.archived.length > 0 && h("details", { class: "part archived" }, h("summary", null, icon("chevron"), h("h2", null, "Archived"), h("span", { class: "number" }, page.archived.length), info("archive")), page.archived.map((item) => claimRow(item))));
 }
 
 /** A page's keywords, and the button that lets a person change them. */
@@ -455,9 +462,9 @@ function keywordRow(page) {
 
 /** A claim that opens when it's clicked. In search results, it has its text marked and its time. */
 function claimRow(item, text = inline(item.text)) {
-  return h("button", { class: item.disputes?.length ? "claim disputed" : "claim", onclick: (event) => openClaim(item.id, event.currentTarget) },
+  return h("button", { class: ["claim", item.disputes?.length && "disputed", item.archived && "set-aside"].filter(Boolean).join(" "), onclick: (event) => openClaim(item.id, event.currentTarget) },
     h("span", { class: "words" }, text),
-    h("span", { class: "side-facts" }, item.disputes?.length > 0 && h("span", { class: "chip dispute" }, "disputed"), item.by_meaning && h("span", { class: "chip plain", title: "Says the same thing in other words" }, "by meaning"), item.strength && strength(item), item.valid_from && h("span", null, `from ${date(item.valid_from)}`), item.when ? h("span", null, full(item.when)) : !item.valid_from && item.recorded && h("span", null, date(item.recorded))));
+    h("span", { class: "side-facts" }, item.disputes?.length > 0 && h("span", { class: "chip dispute" }, "disputed"), item.archived && item.when && h("span", { class: "chip plain" }, "archived"), item.by_meaning && h("span", { class: "chip plain", title: "Says the same thing in other words" }, "by meaning"), item.strength && strength(item), item.valid_from && h("span", null, `from ${date(item.valid_from)}`), item.when ? h("span", null, full(item.when)) : !item.valid_from && item.recorded && h("span", null, date(item.recorded))));
 }
 
 export async function sourceView(path, from, to) {
@@ -498,6 +505,7 @@ function searchFilters(typed, filters, { query, exact, related }) {
     choose("show", "What to show", "All", SHOW), choose("kind", "Page type", "Any type", KINDS), choose("since", "Time", "Any time", SINCE),
     toggle("exact", "Exact", "Only text with exactly what you typed, in any case. Quotes do the same.", exact, () => set("exact", exact ? null : "1", exact ? query : typed, "related")),
     related && toggle("related", "Related", "Also claims that say the same thing in other words", !exact && !filters.has("related"), () => set("related", exact || filters.has("related") ? null : "0", exact ? query : typed, "exact")),
+    toggle("archived", "Archived", "Also what's archived", filters.has("archived"), () => set("archived", filters.has("archived") ? null : "1")),
     filters.size > 0 && h("button", { class: "link", "data-filter": "clear", onclick: () => open("show", new URLSearchParams()) }, "Clear"));
 }
 
@@ -517,6 +525,6 @@ export async function searchView(query = "", narrowed = "") {
     searchFilters(query, filters, answer),
     results.length === 0 && empty("No matches", filters.size || exact ? "Try fewer filters, or other words." : "Try other words for the same thing."),
     [...groups].map(([path, items]) => h("section", { class: "part" },
-      h("h2", null, h("a", { href: items[0].page ? link("page", path) : link("source", path, items[0].line) }, items[0].title ?? path.split("/").at(-1)), !items[0].page && [h("span", { class: "tag" }, "Queued"), info("distill")]),
+      h("h2", null, h("a", { href: items[0].page ? link("page", path) : link("source", path, items[0].line) }, items[0].title ?? path.split("/").at(-1)), !items[0].page && [h("span", { class: "tag" }, "Queued"), info("distill")], state.overview.archived.some((page) => page.path === path) && h("span", { class: "tag" }, "Archived")),
       items.map((item) => (item.type === "claim" ? claimRow(item, mark(item.text)) : h("div", { class: "found dated" }, h("span", { class: "words" }, mark(item.text.length > 400 ? item.text.slice(0, 400) + "..." : item.text)), item.when && h("span", { class: "side-facts" }, full(item.when))))))));
 }

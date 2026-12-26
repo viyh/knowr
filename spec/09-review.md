@@ -110,6 +110,20 @@ Each rewrite adds a note to the change's reasons, such as `a new claim disputes 
   - its source stays on main and isn't distilled again. With `--redo`, the source moves from main to a new change, to be distilled again; that's refused when a claim was left as it is, since the claim would cite a source that's gone, and when the change has no sources.
 - A change can be undone once.
 
+## Archiving
+
+A person can archive a claim, or a page. It stays where it is, with its sources and history, and everything that works with current claims leaves it out: `ask`, standing rules, the topic map, hooks, counts, the sidebar, worksheets, lint, defrag, and disputes.
+
+- `knowr archive TARGET` takes a claim's ID or a page's path, and a page's subpages go with it. `knowr unarchive TARGET` brings back a claim, or every archived claim on a page and its subpages.
+- It marks each claim's footnote with `archived` and the day ([05-claims.md](05-claims.md)). A page whose claims are all archived is archived, with its other text.
+- Each is a change of its own: one commit on main with a change ID, no sources, and `Knowr-Decision: archived by <name>` or `unarchived by <name>`. It's listed, shown, and undone like any other change.
+- **A new source that says the same** adds a new claim, as if the archived one weren't there, and the archived one stays archived. If the claim goes on an archived page, the page is back, with only the new claim showing.
+- **No operation reaches an archived claim,** so an agent can't change it or bring it back.
+- **A dispute** with an archived claim waits: it isn't shown or settled until the claim is back.
+- **Dates:** a claim keeps the date it was recorded, archived or brought back.
+- **Seeing it:** `ask` with `archived` ([10-ask.md](10-ask.md)), the Archived filters in the web UI, and the Archived part of a page.
+- An archived claim whose files are no longer collected is removed like any other ([11-vacuum.md](11-vacuum.md)).
+
 ## Review
 
 - `knowr review` shows queued and waiting changes one at a time, oldest first, each as a block with:
@@ -117,11 +131,11 @@ Each rewrite adds a note to the change's reasons, such as `a new claim disputes 
   - where each source came from, and what the change would change, in counts;
   - notes from the distill run: lines skipped (by source line number; lines skipped as not durable share one note), conflicts, operations left out, and lines missed;
   - each source, numbered as claims cite it, folded past 15 lines (`f` shows it whole), with redactions shown;
-  - the changes by page: each claim added, replaced (with what it said and why), given new sources, edited, moved (with where it was), merged (with what each claim said), or removed (with why), under its section, with the source lines it cites.
+  - the changes by page: each claim added, replaced (with what it said and why), given new sources, edited, moved (with where it was), merged (with what each claim said), archived, brought back, or removed (with why), under its section, with the source lines it cites.
 - Headings are bold, and claims added, replaced, and removed are green, yellow, and red, unless `NO_COLOR` is set.
 - **Actions:** approve (apply), reject (with a reason; the branch moves to `knowr/rejected/<id>`), distill again (a waiting change is queued again), or skip. A queued change's worksheet can be printed, so a session can fill it in.
 - `knowr recheck [--dry-run]` decides each waiting change again under the approval rules and config as they are now, after either changes. It works from what the page commit records (the operations' names, the lines skipped, the pages and their kinds, and the reasons that depended on claims as they stood), so nothing is distilled again. One that now passes applies as `auto`; one still waiting gets its new reasons. `--dry-run` only lists what would change.
-- The web UI ([12-interfaces.md](12-interfaces.md#web-ui)) shows the same things and does the same actions: approve, reject, redo, and undo, recorded as done by `owner`. It also settles disputes, which the CLI doesn't.
-- Review, recent, show, undo, and recheck aren't offered over MCP or the network API. The CLI does them all, where review requires an interactive terminal, and the web UI does all but recheck, for a browser that signed in.
+- The web UI ([12-interfaces.md](12-interfaces.md#web-ui)) shows the same things and does the same actions: approve, reject, redo, and undo, recorded as done by `owner`. It also archives and brings back claims and pages. It settles disputes, which the CLI doesn't.
+- Review, recent, show, undo, archive, unarchive, and recheck aren't offered over MCP or the network API. The CLI does them all, where review requires an interactive terminal, and the web UI does all but recheck, for a browser that signed in.
 
 That's friction against an agent approving its own changes by accident, not a security boundary. An agent with a shell on the same machine could still run the CLI or edit git directly. There's no review by separate identities over the network.

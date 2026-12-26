@@ -220,8 +220,9 @@ class Service:
         min_terms: int = 1,
         as_of: str | None = None,
         folder: str | None = None,
+        archived: bool = False,
     ) -> Answer:
-        return answer(self.index(space), query, page=page, map=map, budget=budget, min_terms=min_terms, as_of=as_of, folder=folder)
+        return answer(self.index(space), query, page=page, map=map, budget=budget, min_terms=min_terms, as_of=as_of, folder=folder, archived=archived)
 
     def origins(self, space: Space, tool: str, applied: bool = False) -> dict[str, dict]:
         """The latest source from each origin path of a tool, by origin path: the one no later source names as previous,

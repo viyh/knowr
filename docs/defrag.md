@@ -13,6 +13,7 @@ Notes about one subject arrive at different times, from different agents, so cla
 - **A moved claim** keeps its text, sources, and dates.
 - **A merged claim** keeps every source, name, number, and date. If it would leave out other words, it waits a day for you to look at first, in **Review**.
 - **Anything can be undone.** Each change is in **Recent**, one for each subject. Undoing it puts the claims back where they were.
+- **Archived claims and pages** are left alone.
 - **Pages you put back stay apart,** and so do pages whose joining you reject.
 
 ## When it runs

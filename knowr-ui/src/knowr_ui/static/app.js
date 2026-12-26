@@ -47,7 +47,7 @@ export const link = (view, ...args) => "#/" + [state.space, view, ...args].map(e
 export const go = (view, ...args) => {
   location.hash = link(view, ...args);
 };
-export const titleOf = (path) => state.overview?.pages.find((page) => page.path === path)?.title ?? path;
+export const titleOf = (path) => [...(state.overview?.pages ?? []), ...(state.overview?.archived ?? [])].find((page) => page.path === path)?.title ?? path;
 
 export function toast(message, { action, run, bad } = {}) {
   const box = h("div", { class: bad ? "toast bad" : "toast" }, h("span", null, message));

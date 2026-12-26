@@ -15,6 +15,7 @@ export const TERMS = {
   held: ["Waits until you decide", "It has rules from a project's own files that would reach other projects, on a Policy page or another project's page. Configuration > Approvals has a setting for this."],
   automatic: ["Applies automatically", "If you don't decide by then, knowr makes these changes for you. You can still undo them in Recent."],
   recent: ["Recent", "Changes made to your pages. Most happen without asking you. Open one to see what changed or to undo it."],
+  archive: ["Archive", "Sets a claim or a page aside without deleting it. Searches, agents, the sidebar, and defrag leave it out, unless the Archived filter is on. Archiving a page includes its subpages. If a new source says the same thing, it's added as a new claim. The text stays in your files and their history."],
   dispute: ["Dispute", "Claims that contradict each other. Until it's settled, agents see all of them, marked as disputed. If you don't choose in time, knowr keeps the one with more sources, or the one with the newer source if it's a tie."],
   strength: ["Where a claim comes from", "Reviewed: a person approved it, and the name says who. Added by owner: you wrote it yourself. Agent: an agent told knowr. Imported: knowr collected it from a file, such as an agent's memory."],
   skipped: ["Left out", "Parts of the source that didn't become claims, and why. They're still in the source."],

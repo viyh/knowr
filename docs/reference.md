@@ -13,7 +13,7 @@ Run these in the container, as `docker exec -it knowr knowr COMMAND`, or [set up
 
 | Command | Does |
 |---|---|
-| `knowr ask [QUERY] [--map] [--page P] [--budget N] [--as-of DATE]` | Search, fetch a page or raw source, or show the standing rules and topic map; with `--as-of`, the claims as they stood on a date |
+| `knowr ask [QUERY] [--map] [--page P] [--budget N] [--as-of DATE] [--archived]` | Search, fetch a page or raw source, or show the standing rules and topic map; with `--as-of`, the claims as they stood on a date; with `--archived`, also what's archived |
 | `knowr tell [FILE\|-] [--note TEXT] [--confirm-personal-data]` | Push a source and print its receipt |
 
 ### See, review, and undo changes
@@ -23,6 +23,7 @@ Run these in the container, as `docker exec -it knowr knowr COMMAND`, or [set up
 | `knowr recent [--since 7d]` | List what applied lately, with counts and anything worth a look |
 | `knowr show CHANGE` | Show one change, open or applied, as review does |
 | `knowr undo CHANGE --reason TEXT` | Undo an applied change in a new commit; `--redo` distills its source again |
+| `knowr archive TARGET`, `knowr unarchive TARGET` | [Archive](using-knowr.md#archive-what-you-dont-need) a claim, by ID, or a page and its subpages, by path, or bring them back |
 | `knowr review [--as NAME]` | Approve, reject, or send back queued and waiting changes, in an interactive terminal |
 | `knowr recheck [--dry-run]` | Decide waiting changes again after the approval rules change, applying what now passes |
 

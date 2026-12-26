@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from knowr import __version__, browse, choice, connect, distill, files, intake, keywords, lint, members, review, settings, settle, waiting
+from knowr import __version__, archive, browse, choice, connect, distill, files, intake, keywords, lint, members, review, settings, settle, waiting
 from knowr.ask import Narrow
 from knowr.children import Adapter
 from knowr.instance import DEFAULT_SPACE, Space, SpaceError, SpaceTaken, current_timezone
@@ -65,7 +65,7 @@ async def instructions(request: Request) -> JSONResponse:
 
 async def ask_endpoint(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    fields = {"query": (str,), "page": (str,), "map": (bool,), "budget": (int,), "min_terms": (int,), "as_of": (str,), "folder": (str,)}
+    fields = {"query": (str,), "page": (str,), "map": (bool,), "budget": (int,), "min_terms": (int,), "as_of": (str,), "folder": (str,), "archived": (bool,)}
     body = _fields(await _body(request), fields)
     space = _space(request)
     found = await run_in_threadpool(
@@ -78,6 +78,7 @@ async def ask_endpoint(request: Request) -> JSONResponse:
         body.get("min_terms", 1),
         body.get("as_of"),
         body.get("folder"),
+        bool(body.get("archived")),
     )
     return JSONResponse({"text": found.text, "found": found.found})
 
@@ -362,11 +363,11 @@ async def browse_search(request: Request) -> JSONResponse:
 
 def _narrowed(asked: Mapping[str, str]) -> Narrow:
     """What a search in the web UI is narrowed to."""
-    for name, known in (("show", ("claims", "queued")), ("kind", KINDS), ("exact", ("1",)), ("related", ("0",))):
+    for name, known in (("show", ("claims", "queued")), ("kind", KINDS), ("exact", ("1",)), ("related", ("0",)), ("archived", ("1",))):
         if asked.get(name) and asked[name] not in known:
             raise ApiError(400, f"{name} must be one of: {', '.join(known)}")
     since = _since(asked["since"]) if asked.get("since") else None
-    return Narrow(asked.get("show") or None, asked.get("kind") or None, since, exact=bool(asked.get("exact")), related=not asked.get("related"))
+    return Narrow(asked.get("show") or None, asked.get("kind") or None, since, exact=bool(asked.get("exact")), related=not asked.get("related"), archived=bool(asked.get("archived")))
 
 
 async def browse_disputes(request: Request) -> JSONResponse:
@@ -398,6 +399,18 @@ async def decide_dispute(request: Request) -> JSONResponse:
     space = _space(request, write=True)
     result = await run_in_threadpool(settle.decide, space, service.index(space), request.path_params["claim"], keep, remove, body.get("by") or "owner", body.get("reason") or "")
     service.health.event("applied", f"{body.get('by') or 'owner'} settled a dispute", space.name, result["change"])
+    return JSONResponse(result, background=BackgroundTask(service.refresh, space))
+
+
+async def set_archived(request: Request) -> JSONResponse:
+    """Archives the claim or page a person names, or brings it back."""
+    service, _ = _context(request)
+    body = _fields(await _body(request), {"target": (str,), "back": (bool,), "by": (str,)})
+    if not body.get("target"):
+        raise ApiError(400, "target is required: a claim's ID or a page's path")
+    space, name, back = _space(request, write=True), body.get("by") or "owner", bool(body.get("back"))
+    result = await run_in_threadpool(archive.archive, space, body["target"], name, back)
+    service.health.event("applied", f"{name} {'unarchived' if back else 'archived'} {plural(result['claims'], 'claim')}", space.name, result["change"])
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 
 

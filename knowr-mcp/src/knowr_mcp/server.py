@@ -28,7 +28,7 @@ ASK = (
     "grouped by page, each with its source and dates, within a token budget, and names the query's words "
     "that nothing mentions. Ask about one topic a call, in plain words, and call again for another topic. With no query, returns the space's standing rules, the claims on its policy pages, then its topic map: "
     "its folders, pages, sections, keywords, and queued sources. With map and a query, returns only the map entries that match. With page, returns that page or raw "
-    "source whole. With as_of, a date, returns the claims as they stood then, and what became of each since."
+    "source whole. With as_of, a date, returns the claims as they stood then, and what became of each since. With archived, a query or page also shows what a person archived, which is left out otherwise."
 )
 TELL = (
     "Push text into the knowledge base: a fact, decision, preference, procedure, or change in status worth keeping. "
@@ -65,9 +65,10 @@ def build(client: Client, setup: Setup) -> MCPServer:
         map: Annotated[bool, Field(description="with a query, return only the topic map entries that match")] = False,
         budget: Annotated[int | None, Field(description="the most tokens to return", ge=1, le=100_000)] = None,
         as_of: Annotated[str | None, Field(description="a date such as 2026-12-01: answer from the claims as they stood then")] = None,
+        archived: Annotated[bool, Field(description="with a query or page, also show what's archived")] = False,
         space: Space = DEFAULT_SPACE,
     ) -> str:
-        body = {"query": query, "page": page, "map": map or None, "budget": budget, "as_of": as_of}
+        body = {"query": query, "page": page, "map": map or None, "budget": budget, "as_of": as_of, "archived": archived or None}
         result = await _call(client, ("s", space, "ask"), {key: value for key, value in body.items() if value is not None}, ctx)
         return result["text"]
 

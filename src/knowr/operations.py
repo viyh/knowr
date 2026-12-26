@@ -90,7 +90,7 @@ class Problem:
 
 @dataclass
 class Base:
-    """The space's pages at one commit, as the worksheet's agent saw them."""
+    """The space's pages at one commit, as the worksheet's agent saw them: without their archived claims."""
 
     texts: dict[str, str]
     pages: dict[str, Page]
@@ -102,7 +102,7 @@ class Base:
         wanted = {path: blob for path, (mode, blob) in tree.items() if mode in FILE_MODES and is_page_path(path)}
         data = repo.read_blobs(wanted.values())
         texts = {path: data[blob].decode("utf-8", "replace") for path, blob in sorted(wanted.items())}
-        pages = {path: parse_page(text, path) for path, text in texts.items()}
+        pages = {path: parse_page(text, path).active() for path, text in texts.items()}
         claims: dict[str, str] = {}
         for path, page in pages.items():
             for claim in page.claims:
@@ -138,7 +138,8 @@ def apply_operations(base: Base, operations: Sequence[dict], refs: dict[str, tup
         op = operation["op"]
         try:
             if op == "create_page":
-                texts[operation["page"]] = edits.create_page(operation["title"], operation["sections"], operation["keywords"])
+                if operation["page"] not in texts:
+                    texts[operation["page"]] = edits.create_page(operation["title"], operation["sections"], operation["keywords"])
                 changed.add(operation["page"])
             elif op == "add_claim":
                 page = operation["page"]
@@ -537,7 +538,7 @@ def _references(submission: dict, refs: dict[str, tuple[str, int]], base: Base) 
             if problem:
                 problems.append(Problem(index, "page", problem))
             elif op == "create_page":
-                if path in base.texts or path in created:
+                if (path in base.texts and not base.pages[path].archived) or path in created:
                     problems.append(Problem(index, "page", f"{path} already exists; add claims to it instead"))
                 elif path not in claimed:
                     problems.append(Problem(index, "page", f"{path} is a new page with no claims; add one with add_claim, or leave the page out"))

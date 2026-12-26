@@ -76,6 +76,7 @@ Then [start knowr](getting-started.md#1-start-knowr) with `-v ~/knowr:/data`. On
 ## Keep claims current
 
 - **`knowr lint`** lists stale claims, claims whose file has changed or gone, broken links, and changes that have been open too long. `knowr lint --worksheet` hands the ones that need judgment to the model that distills.
+- **[Archive](using-knowr.md#archive-what-you-dont-need)** what's finished, so searches and agents leave it out.
 - **[Defrag](defrag.md)** gathers scattered claims and merges repeated ones. It runs on its own once a day if a model distills.
 
 ## Rebuild the index

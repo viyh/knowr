@@ -6,7 +6,7 @@ import math
 import os
 import threading
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Container, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -22,41 +22,44 @@ from knowr.pages import Page, parse_page
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "11"
+SCHEMA_VERSION = "12"
 FILE_MODES = ("100644", "100755")
 VECTOR_BATCH = 64
 QUICK = 256
 """The most passages a quick model reads while a search waits. More are read in the background."""
 TRUST_STRENGTH = {"owner": "reviewed", "agent": "agent", "imported": "imported"}
 FTS = (
-    "PRAGMA create_fts_index('doc', 'id', 'text', stemmer = 'porter', stopwords = 'english', "
+    "PRAGMA create_fts_index('every_doc', 'id', 'text', stemmer = 'porter', stopwords = 'english', "
     "ignore = '[^a-z0-9]+', strip_accents = 1, lower = 1, overwrite = 1)"
 )
 TABLES = """
 CREATE TABLE meta (key VARCHAR, value VARCHAR);
-CREATE TABLE page (path VARCHAR, kind VARCHAR, title VARCHAR, owner VARCHAR, stale_after VARCHAR,
-    keywords VARCHAR[], claims INTEGER, text VARCHAR, commit VARCHAR, changed TIMESTAMP);
+CREATE TABLE every_page (path VARCHAR, kind VARCHAR, title VARCHAR, owner VARCHAR, stale_after VARCHAR,
+    keywords VARCHAR[], claims INTEGER, text VARCHAR, commit VARCHAR, changed TIMESTAMP, archived BOOLEAN);
+CREATE VIEW page AS SELECT * EXCLUDE (archived) FROM every_page WHERE NOT archived;
 CREATE TABLE section (page VARCHAR, ordinal INTEGER, path VARCHAR[], heading_line INTEGER,
     start_line INTEGER, end_line INTEGER, claims INTEGER);
 CREATE TABLE keyword (page VARCHAR, section INTEGER, term VARCHAR, weight DOUBLE, source VARCHAR, rank INTEGER);
 CREATE TABLE fact_claim_version (claim_id VARCHAR, page VARCHAR, section VARCHAR[], text VARCHAR,
     valid_from VARCHAR, valid_until VARCHAR, recorded_from TIMESTAMP, recorded_to TIMESTAMP, status VARCHAR,
-    replaced_by VARCHAR, reason VARCHAR, strength VARCHAR, reviewer VARCHAR, commit VARCHAR, disputes VARCHAR[]);
-CREATE VIEW current_claim AS SELECT * FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL;
+    replaced_by VARCHAR, reason VARCHAR, strength VARCHAR, reviewer VARCHAR, commit VARCHAR, disputes VARCHAR[], said_from TIMESTAMP);
+CREATE VIEW current_claim AS SELECT * REPLACE (said_from AS recorded_from) FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL;
+CREATE VIEW kept_claim AS SELECT * REPLACE (said_from AS recorded_from) FROM fact_claim_version WHERE status IN ('current', 'archived') AND recorded_to IS NULL;
 CREATE TABLE claim_source (claim_id VARCHAR, raw_path VARCHAR, line_from INTEGER, line_to INTEGER, kept BOOLEAN);
 CREATE TABLE raw_source (path VARCHAR, blob VARCHAR, sha256 VARCHAR, received_at VARCHAR, channel VARCHAR,
     trust VARCHAR, origin_tool VARCHAR, origin_label VARCHAR, origin_path VARCHAR, origin_previous VARCHAR, origin_project VARCHAR,
     origin_modified_at VARCHAR,
     origin_deleted BOOLEAN, change VARCHAR, status VARCHAR, token VARCHAR);
 CREATE TABLE change (id VARCHAR, head VARCHAR, status VARCHAR, updated TIMESTAMP);
-CREATE TABLE doc (id BIGINT NOT NULL, kind VARCHAR, page VARCHAR, section INTEGER, claim_id VARCHAR,
-    raw_path VARCHAR, line_from INTEGER, line_to INTEGER, text VARCHAR, passage VARCHAR);
+CREATE TABLE every_doc (id BIGINT NOT NULL, kind VARCHAR, page VARCHAR, section INTEGER, claim_id VARCHAR,
+    raw_path VARCHAR, line_from INTEGER, line_to INTEGER, text VARCHAR, passage VARCHAR, archived BOOLEAN);
+CREATE VIEW doc AS SELECT * EXCLUDE (archived) FROM every_doc WHERE NOT archived;
 CREATE SEQUENCE doc_id;
 CREATE TABLE vector (passage VARCHAR, v FLOAT[]);
 """
 
 
-READ = "SELECT passage FROM doc WHERE passage IS NOT NULL UNION SELECT text FROM doc WHERE kind = 'claim'"
+READ = "SELECT passage FROM every_doc WHERE passage IS NOT NULL UNION SELECT text FROM every_doc WHERE kind = 'claim'"
 """What the search model reads of each claim: its passage, for searches, and its text alone, to compare claims with each other."""
 
 
@@ -77,6 +80,11 @@ class ClaimState:
     sources: tuple[tuple[str, int, int, bool], ...]
     """Each source's path and lines, and whether it's for what the claim keeps from the one it replaced."""
     disputes: tuple[str, ...] = ()
+    archived: str | None = None
+
+
+KEPT = ("current", "archived")
+"""The statuses of claims that are still on a page."""
 
 
 @dataclass
@@ -96,12 +104,16 @@ class Version:
     recorded_to: datetime | None = None
     replaced_by: str | None = None
     reason: str | None = None
+    said_from: datetime | None = None
+    """When it was recorded, not counting times it was archived or brought back."""
 
-    def row(self) -> tuple:
+    def row(self, archived: Container[str] = ()) -> tuple:
+        """The version as the index holds it. A dispute with an archived claim is left out."""
         return (
             self.claim_id, self.page, list(self.section), self.text, self.valid_from, self.valid_until,
             self.recorded_from, self.recorded_to, self.status, self.replaced_by, self.reason, self.strength, self.reviewer, self.commit,
-            list(self.state.disputes) if self.state else [],
+            [other for other in self.state.disputes if other not in archived] if self.state else [],
+            self.said_from or self.recorded_from,
         )  # fmt: skip
 
 
@@ -152,7 +164,7 @@ class History:
             page = min(self.where[claim_id])
             state = self.pages[page][claim_id]
             current = self.open.get(claim_id)
-            if current is not None and current.status == "current":
+            if current is not None and current.status in KEPT:
                 if current.state is not None and replace(current.state, section=state.section) == state:
                     current.page, current.section, current.state = page, state.section, state
                     continue
@@ -161,13 +173,16 @@ class History:
                 strength, reviewer = current.strength, current.reviewer
             else:
                 strength, reviewer = commit_strength(commit), commit_reviewer(commit)
+            version = _version(claim_id, page, state, commit, "archived" if state.archived else "current", strength, reviewer)
             if current is not None:
+                if current.status in KEPT and current.state and replace(current.state, section=state.section, archived=state.archived) == state:
+                    version.said_from = current.said_from or current.recorded_from
                 current.recorded_to = commit.time
                 self.closed.append(current)
-            self.open[claim_id] = _version(claim_id, page, state, commit, "current", strength, reviewer)
+            self.open[claim_id] = version
         for claim_id in sorted(affected.difference(present)):
             current = self.open.get(claim_id)
-            if current is None or current.status != "current":
+            if current is None or current.status not in KEPT:
                 continue
             current.recorded_to = commit.time
             self.closed.append(current)
@@ -182,7 +197,7 @@ class History:
             return "removed", None, commit.removes[claim_id]
         for other in sorted(self.open):
             version = self.open[other]
-            if version.status == "current" and version.state and claim_id in version.state.replaces:
+            if version.status in KEPT and version.state and claim_id in version.state.replaces:
                 return "replaced", other, version.state.reason
         return "removed", None, None
 
@@ -235,6 +250,7 @@ def claim_states(page: Page) -> dict[str, ClaimState]:
             note.reason if note else None,
             tuple((source.path, source.start, source.end, number >= len(note.sources)) for number, source in enumerate(note.cited)) if note else (),
             note.disputes if note else (),
+            note.archived if note else None,
         )
     return states
 
@@ -391,13 +407,14 @@ class Index:
             con.execute("DELETE FROM fact_claim_version")
         self._replay(history, commits)
         con.execute("DELETE FROM fact_claim_version WHERE recorded_to IS NULL")
-        rows = [version.row() for version in history.closed] + [history.open[key].row() for key in sorted(history.open)]
+        archived = {claim_id for claim_id, version in history.open.items() if version.status == "archived"}
+        rows = [version.row() for version in history.closed] + [history.open[key].row(archived) for key in sorted(history.open)]
         _insert(con, "fact_claim_version", rows)
         con.execute("DELETE FROM claim_source")
         sources = [
             (claim_id, path, start, end, kept)
             for claim_id, version in sorted(history.open.items())
-            if version.status == "current" and version.state
+            if version.status in KEPT and version.state
             for path, start, end, kept in version.state.sources
         ]
         _insert(con, "claim_source", sources)
@@ -418,20 +435,20 @@ class Index:
         pages = {path: claim_states(page) for path, page in self._read_pages(self.repo.tree(commit)).items()}
         pages = {path: claims for path, claims in pages.items() if claims}
         history = History(pages=pages)
-        columns = "claim_id, page, section, text, valid_from, valid_until, recorded_from, status, strength, reviewer, commit, replaced_by, reason"
+        columns = "claim_id, page, section, text, valid_from, valid_until, recorded_from, status, strength, reviewer, commit, replaced_by, reason, said_from"
         for row in con.execute(f"SELECT {columns} FROM fact_claim_version WHERE recorded_to IS NULL").fetchall():
-            claim_id, page, section, text, valid_from, valid_until, recorded, status, strength, reviewer, made, by, reason = row
+            claim_id, page, section, text, valid_from, valid_until, recorded, status, strength, reviewer, made, by, reason, said = row
             version = Version(claim_id, page, tuple(section), text, valid_from, valid_until, recorded, status, strength, reviewer, made)
-            version.replaced_by, version.reason = by, reason
-            if status == "current":
+            version.replaced_by, version.reason, version.said_from = by, reason, said
+            if status in KEPT:
                 version.state = pages.get(page, {}).get(claim_id)
                 if version.state is None:
                     return None
             history.open[claim_id] = version
-        current = {claim_id for claim_id, version in history.open.items() if version.status == "current"}
+        current = {claim_id for claim_id, version in history.open.items() if version.status in KEPT}
         if current != {claim_id for claim_id, places in history.where.items() if places}:
             return None
-        for path, made, changed in con.execute("SELECT path, commit, changed FROM page").fetchall():
+        for path, made, changed in con.execute("SELECT path, commit, changed FROM every_page").fetchall():
             history.changed[path] = (made, changed)
         return history
 
@@ -497,34 +514,34 @@ class Index:
 
     def _update_pages(self, con, tree, config, changed: dict[str, tuple[str, datetime]]) -> None:
         pages = self._read_pages(tree)
-        for table in ("page", "section"):
+        for table in ("every_page", "section"):
             con.execute(f"DELETE FROM {table}")
-        con.execute("DELETE FROM doc WHERE kind <> 'source'")
+        con.execute("DELETE FROM every_doc WHERE kind <> 'source'")
         page_rows, section_rows, docs = [], [], []
         for path, page in pages.items():
             made, when = changed.get(path, (None, None))
-            claim_ids = {claim.id for claim in page.claims}
+            claim_ids = {claim.id for claim in page.claims if not claim.archived}
             page_rows.append((path, page.kind, page.title, page.owner, page.stale_after, list(page.keywords),
-                              len(claim_ids), "\n".join(page.lines), made, when))  # fmt: skip
-            docs.append(("title", path, None, None, None, None, None, page.title, None))
+                              len(claim_ids), "\n".join(page.lines), made, when, page.archived))  # fmt: skip
+            docs.append(("title", path, None, None, None, None, None, page.title, None, page.archived))
             if page.keywords:
-                docs.append(("keywords", path, None, None, None, None, None, ", ".join(page.keywords), None))
+                docs.append(("keywords", path, None, None, None, None, None, ", ".join(page.keywords), None, page.archived))
             for ordinal, section in enumerate(page.sections):
                 inside = [claim for claim in page.claims if section.start <= claim.line <= section.end]
                 section_rows.append((path, ordinal, list(section.path), section.heading_line, section.start,
-                                     section.end, len({claim.id for claim in inside})))  # fmt: skip
+                                     section.end, len({claim.id for claim in inside if not claim.archived})))  # fmt: skip
                 if section.heading_line is not None and section.path and section.path[-1]:
                     line = section.heading_line
-                    docs.append(("heading", path, ordinal, None, None, line, line, section.path[-1], None))
+                    docs.append(("heading", path, ordinal, None, None, line, line, section.path[-1], None, page.archived or page.hides(section)))
                 text_lines = [number for number in page.text_lines if section.start <= number <= section.end]
                 if text_lines:
                     text = "\n".join(page.lines[number - 1] for number in text_lines)
-                    docs.append(("prose", path, ordinal, None, None, text_lines[0], text_lines[-1], text, None))
+                    docs.append(("prose", path, ordinal, None, None, text_lines[0], text_lines[-1], text, None, page.archived))
                 for claim in inside:
-                    docs.append(("claim", path, ordinal, claim.id, None, claim.line, claim.line, claim.text, _passage(page.title, section.path, claim.text)))
-        _insert(con, "page", page_rows)
+                    docs.append(("claim", path, ordinal, claim.id, None, claim.line, claim.line, claim.text, _passage(page.title, section.path, claim.text), claim.archived))
+        _insert(con, "every_page", page_rows)
         _insert(con, "section", section_rows)
-        _insert(con, "doc", docs)
+        _insert(con, "every_doc", docs)
 
     def _update_applied_sources(self, con, tree: dict[str, tuple[str, str]]) -> None:
         con.execute("DELETE FROM raw_source WHERE status = 'applied'")
@@ -547,7 +564,7 @@ class Index:
                 paths = [row[0] for row in con.execute("SELECT path FROM raw_source WHERE change = ?", [change_id]).fetchall()]
                 con.execute("DELETE FROM raw_source WHERE change = ?", [change_id])
                 if paths:
-                    con.execute("DELETE FROM doc WHERE kind = 'source' AND list_contains(?, raw_path)", [paths])
+                    con.execute("DELETE FROM every_doc WHERE kind = 'source' AND list_contains(?, raw_path)", [paths])
                 con.execute("DELETE FROM change WHERE id = ?", [change_id])
         for item in open_changes:
             if indexed.get(item.id) == item.head:
@@ -570,9 +587,9 @@ class Index:
                 for number, line in enumerate(text.split("\n"), start=1):
                     line = line.removesuffix("\r")
                     if line.strip():
-                        docs.append(("source", None, None, None, path, number, number, line, None))
+                        docs.append(("source", None, None, None, path, number, number, line, None, False))
             _insert(con, "raw_source", rows)
-            _insert(con, "doc", docs)
+            _insert(con, "every_doc", docs)
 
     def _update_vectors(self, con, model: meaning.Model | None, indexed: str | None) -> None:
         """Drops the vectors that no claim has or that another model made, and has a quick model read a few new claims."""
@@ -589,7 +606,7 @@ class Index:
         """Counts the claims, and those the model has read in full."""
         claims, read = con.execute(
             "SELECT count(DISTINCT passage), count(DISTINCT passage) FILTER (WHERE passage IN (SELECT passage FROM vector) AND text IN (SELECT passage FROM vector)) "
-            "FROM doc WHERE kind = 'claim'"
+            "FROM every_doc WHERE kind = 'claim'"
         ).fetchone()
         self.progress = read, claims
         self._unread = claims - read if model else 0
@@ -648,10 +665,10 @@ def computed_keywords(con, limit: int) -> list[tuple]:
     words = con.execute(
         """
         SELECT page, section, kind, word, stem(word, 'porter') FROM (
-            SELECT page, section, kind, unnest(fts_main_doc.tokenize(text)) AS word
+            SELECT page, section, kind, unnest(fts_main_every_doc.tokenize(text)) AS word
             FROM doc WHERE kind IN ('title', 'keywords', 'heading', 'prose', 'claim')
         )
-        WHERE word <> '' AND word NOT IN (SELECT sw FROM fts_main_doc.stopwords)
+        WHERE word <> '' AND word NOT IN (SELECT sw FROM fts_main_every_doc.stopwords)
         """
     ).fetchall()
     units: dict[tuple, Counter] = {}
@@ -704,11 +721,11 @@ def _remove(path: Path) -> None:
 
 
 def _insert(con, table: str, rows: list[tuple]) -> None:
-    """Adds rows in one statement. Rows of doc come without their ID."""
+    """Adds rows in one statement. Rows of every_doc come without their ID."""
     if not rows:
         return
     types = [row[2] for row in con.execute(f"PRAGMA table_info('{table}')").fetchall()]
-    number = "nextval('doc_id'), " if table == "doc" else ""
+    number = "nextval('doc_id'), " if table == "every_doc" else ""
     columns = ", ".join(f"unnest(?::{kind}[])" for kind in (types[1:] if number else types))
     con.execute(f"INSERT INTO {table} SELECT {number}* FROM (SELECT {columns})", [list(column) for column in zip(*rows, strict=True)])
 

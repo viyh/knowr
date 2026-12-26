@@ -392,7 +392,7 @@ def _main_page(title: str, pages: Sequence[str], base: Base) -> str:
     fits = [
         path
         for path, page in base.pages.items()
-        if page_kind(path) == kind and main_page(path, base.texts) == path and (PurePosixPath(path).stem == name or page.title.casefold() == title.casefold())
+        if not page.archived and page_kind(path) == kind and main_page(path, base.texts) == path and (PurePosixPath(path).stem == name or page.title.casefold() == title.casefold())
     ]
     if fits:
         return min(fits, key=lambda path: (path not in pages, PurePosixPath(path).stem != name, path))
@@ -584,7 +584,7 @@ def _place(index: int, operation: dict, base: Base, created: set[str], used: set
             problems.append(Problem(index, "title", "looks like it holds a secret", True, "secret"))
         if wrong := _page_path(path, operation["kind"]):
             problems.append(Problem(index, "page", wrong, kind="reference"))
-        elif path in base.texts:
+        elif path in base.texts and not base.pages[path].archived:
             problems.append(Problem(index, "page", f"{path} already exists; move claims to it instead", kind="reference"))
         elif path not in used:
             problems.append(Problem(index, "page", f"nothing moves to {path}; move claims there, or leave the page out", kind="reference"))
@@ -680,7 +680,7 @@ def _still_big(operations: Sequence[dict], base: Base, worksheet: Worksheet, siz
 def _left(operations: Sequence[dict], base: Base, page: str) -> Sequence[Claim]:
     """The claims these operations leave on a page."""
     applied = apply(base, operations)
-    return [] if page in applied.gone else parse_page(applied.texts.get(page, base.texts[page]), page).claims
+    return [] if page in applied.gone else parse_page(applied.texts.get(page, base.texts[page]), page).active().claims
 
 
 def spread(submission: dict, base: Base, worksheet: Worksheet, size: int) -> dict:
@@ -854,7 +854,8 @@ def apply(base: Base, operations: Sequence[dict]) -> Applied:
         op = operation["op"]
         try:
             if op == "create_page":
-                texts[operation["page"]] = edits.create_page(operation["title"], operation["sections"], operation["keywords"])
+                if operation["page"] not in texts:
+                    texts[operation["page"]] = edits.create_page(operation["title"], operation["sections"], operation["keywords"])
             elif op == "move_claims":
                 page = operation["page"]
                 if page not in texts:

@@ -23,21 +23,25 @@ class BrowseError(Exception):
 
 
 def overview(space: Space, index: Index) -> dict:
-    """The space's description, its counts, how many seconds a waiting change waits, its pages, by path, and the
+    """The space's description, its counts, how many seconds a waiting change waits, its pages, by path, its archived pages, and the
     limits on what a person can type: keywords for a page, and the characters in a keyword, a reason, and a source's note."""
     with index.reading() as snapshot:
         rows = snapshot.con.execute("SELECT path, title, kind, claims, changed, keywords FROM page ORDER BY path").fetchall()
+        set_aside = snapshot.con.execute(
+            """
+            SELECT p.path, p.title, p.kind, count(DISTINCT c.claim_id), p.changed, p.keywords
+            FROM every_page p JOIN kept_claim c ON c.page = p.path WHERE p.archived GROUP BY ALL ORDER BY p.path
+            """
+        ).fetchall()
         (sources,) = snapshot.con.execute(f"SELECT count(*) FROM raw_source WHERE {WAITING}").fetchone()
         (disputed,) = snapshot.con.execute("SELECT count(*) FROM current_claim WHERE list_has_any(disputes, (SELECT list(claim_id) FROM current_claim))").fetchone()
         description = " ".join(snapshot.config["description"].split())
-    pages = [
-        {"path": path, "title": title, "kind": kind, "claims": claims, "changed": _iso(changed), "keywords": list(keywords or ())}
-        for path, title, kind, claims, changed, keywords in rows
-    ]
+    pages, archived = ([_listed(row) for row in found] for found in (rows, set_aside))
     return {
         "space": space.name,
         "description": description,
         "pages": pages,
+        "archived": archived,
         "claims": sum(page["claims"] for page in pages),
         "queued": sources,
         "disputes": disputed,
@@ -46,15 +50,22 @@ def overview(space: Space, index: Index) -> dict:
     }
 
 
+def _listed(row: tuple) -> dict:
+    """A page as lists of pages show it."""
+    path, title, kind, claims, changed, keywords = row
+    return {"path": path, "title": title, "kind": kind, "claims": claims, "changed": _iso(changed), "keywords": list(keywords or ())}
+
+
 def page(index: Index, path: str) -> dict:
-    """A page in reading order: its sections, each a list of claims and blocks of other text."""
+    """A page in reading order: its sections, each a list of claims and blocks of other text, and then its archived claims."""
     with index.reading() as snapshot:
-        row = snapshot.con.execute("SELECT text, changed FROM page WHERE path = ?", [path]).fetchone()
+        row = snapshot.con.execute("SELECT text, changed FROM every_page WHERE path = ?", [path]).fetchone()
         if row is None:
             raise BrowseError(f"there's no page {path}")
         parsed = parse_page(row[0], path)
         claims = _claims(snapshot, [claim.id for claim in parsed.claims])
     by_line = {claim.line: claim for claim in parsed.claims}
+    archived = []
     text_lines = set(parsed.text_lines)
     sections = []
     for section in parsed.sections:
@@ -69,9 +80,9 @@ def page(index: Index, path: str) -> dict:
                 continue
             _close(items, block)
             if claim is not None:
-                items.append({"type": "claim", "id": claim.id, "text": claim.text, **claims.get(claim.id, {})})
+                (archived if claim.archived else items).append({"type": "claim", "id": claim.id, "text": claim.text, **claims.get(claim.id, {})})
         _close(items, block)
-        if section.path or items:
+        if items or (section.path and not parsed.hides(section)):
             sections.append({"path": list(section.path), "items": items})
     return {
         "path": path,
@@ -80,6 +91,8 @@ def page(index: Index, path: str) -> dict:
         "keywords": list(parsed.keywords),
         "changed": _iso(row[1]),
         "sections": sections,
+        "archived": archived,
+        "is_archived": parsed.archived,
     }
 
 
@@ -101,7 +114,7 @@ def claim(index: Index, claim_id: str) -> dict:
                 UNION
                 SELECT v.claim_id, depth + 1 FROM fact_claim_version v JOIN line ON v.replaced_by = line.claim_id WHERE depth < ?
             ), nearest AS (SELECT claim_id, min(depth) AS depth FROM line GROUP BY claim_id)
-            SELECT claim_id, page, section, text, valid_from, valid_until, recorded_from, recorded_to, status, replaced_by, reason, strength, reviewer
+            SELECT claim_id, page, section, text, valid_from, valid_until, said_from, recorded_to, status, replaced_by, reason, strength, reviewer, recorded_from
             FROM fact_claim_version JOIN nearest USING (claim_id)
             ORDER BY depth, claim_id, recorded_from DESC, recorded_to IS NULL DESC LIMIT ?
             """,
@@ -112,11 +125,12 @@ def claim(index: Index, claim_id: str) -> dict:
             raise BrowseError(f"there's no claim {claim_id}")
         sources = _sources(snapshot, claim_id)
         rivals = _claims(snapshot, [claim_id]).get(claim_id, {}).get("disputes", [])
-        disputed = [{"id": rival, **found} for rival, found in _claims(snapshot, rivals).items()]
+        disputed = [{"id": rival, **found} for rival, found in _claims(snapshot, rivals).items() if not found["archived"]]
     versions = [
         {
             "id": row[0], "text": row[3], "valid_from": row[4], "valid_until": row[5], "recorded": _iso(row[6]), "ended": _iso(row[7]),
             "status": row[8], "replaced_by": row[9], "reason": row[10], "strength": row[11], "reviewer": row[12],
+            "archived": _iso(row[13]) if row[8] == "archived" else None,
         }
         for row in rows
     ]  # fmt: skip
@@ -197,8 +211,8 @@ def search(index: Index, query: str, narrow: Narrow | None = None) -> dict:
         raise BrowseError(str(error)) from None
     with index.reading() as snapshot:
         claims = _claims(snapshot, [item.claim_id for item in found.shown if item.claim_id])
-        titles = dict(snapshot.con.execute("SELECT path, title FROM page").fetchall())
-        changed = dict(snapshot.con.execute("SELECT path, changed FROM page").fetchall())
+        titles = dict(snapshot.con.execute("SELECT path, title FROM every_page").fetchall())
+        changed = dict(snapshot.con.execute("SELECT path, changed FROM every_page").fetchall())
         received = dict(snapshot.con.execute("SELECT path, received_at FROM raw_source").fetchall())
         words = _matching(snapshot, query, [item.text for item in found.shown])
     results = []
@@ -213,7 +227,7 @@ def search(index: Index, query: str, narrow: Narrow | None = None) -> dict:
 
 def _matching(snapshot: Snapshot, query: str, texts: list[str]) -> list[str]:
     """The words in the texts that search takes for one of the query's, in lowercase and without accents."""
-    split = "SELECT raw_term, term FROM fts_main_doc.analyze_text(?)"
+    split = "SELECT raw_term, term FROM fts_main_every_doc.analyze_text(?)"
     stems = {stem for _, stem in snapshot.con.execute(split, [query]).fetchall()}
     return sorted({word for word, stem in snapshot.con.execute(split, ["\n".join(texts)]).fetchall() if stem in stems})
 
@@ -241,14 +255,14 @@ def disputes(space: Space, index: Index) -> list[dict]:
 
 
 def _claims(snapshot: Snapshot, ids: list[str]) -> dict[str, dict]:
-    """Current claims by ID: page, section, text, strength, dates, and the claims each is in dispute with."""
+    """Current and archived claims by ID: page, section, text, strength, dates, and the claims each is in dispute with."""
     wanted = list(dict.fromkeys(ids))
     if not wanted:
         return {}
     rows = snapshot.con.execute(
         """
-        SELECT claim_id, page, section, text, strength, valid_from, valid_until, recorded_from, disputes, reviewer
-        FROM current_claim WHERE list_contains(?, claim_id)
+        SELECT claim_id, page, section, text, strength, valid_from, valid_until, recorded_from, disputes, reviewer, status = 'archived'
+        FROM kept_claim WHERE list_contains(?, claim_id)
         """,
         [wanted],
     ).fetchall()
@@ -262,7 +276,7 @@ def _claims(snapshot: Snapshot, ids: list[str]) -> dict[str, dict]:
     found = {
         row[0]: {
             "page": row[1], "section": list(row[2] or ()), "text": row[3], "strength": row[4], "reviewer": row[9], "valid_from": row[5], "valid_until": row[6],
-            "recorded": _iso(row[7]), "disputes": sorted(against[row[0]]),
+            "recorded": _iso(row[7]), "disputes": sorted(against[row[0]]), "archived": row[10],
         }
         for row in rows
     }  # fmt: skip

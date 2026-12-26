@@ -226,6 +226,7 @@ An agent that knows nothing about a space can call `ask` with no query to get it
 | **Operation** | One change to a page in its answer, such as adding or replacing a claim |
 | **Change** | A source and its operations, which apply, wait, or are undone together |
 | **Dispute** | Claims that contradict each other, until one side wins |
+| **Archive** | Setting a claim or page aside, so searches and agents leave it out |
 | **Defrag** | Gathering, merging, and organizing the claims that are there |
 | **Vacuum** | What collects the memory files your agents keep |
 | **Standing rules** | The claims on `policy` pages, which agents get at the start of each session |

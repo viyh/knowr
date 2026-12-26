@@ -43,7 +43,8 @@ def lint(space: Space, index: Index, today: date | None = None) -> list[Finding]
             text = data.decode("utf-8", "replace")
             findings.append(Finding("encoding", path, None, "not valid UTF-8; unreadable bytes are replaced"))
         page = parse_page(text, path)
-        pages[path] = page
+        if not page.archived:
+            pages[path] = page.active()
         findings += page.findings
         findings += _links(page, present)
         if path.startswith(f"{PAGES}/") and not path.startswith(tuple(f"{PAGES}/{kind}/" for kind in KINDS)):

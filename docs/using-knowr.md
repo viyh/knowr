@@ -34,6 +34,7 @@ Type in the box at the top, or press `/`. From a terminal, use `knowr ask "pytho
 
 - **Exact** finds only text with exactly what you typed, and so do quotes.
 - **Related** also finds claims that say the same in other words. It's on until you turn it off, or choose Exact.
+- **Archived** also finds what you've [archived](#archive-what-you-dont-need).
 - **Filters** keep only claims or queued sources, one kind of page, or a period of time.
 
 To see what was true on a date, use `knowr ask "python packages" --as-of 2026-11-01`.
@@ -74,6 +75,26 @@ knowr undo c7c2m9q4h --reason "That was the old server"
 What the change added goes, and what it replaced or removed comes back. To also distill its source again, add `--redo`.
 
 Undoing and rejecting don't erase text: [the space's git history keeps it](security.md#what-stays-in-git).
+
+## Archive what you don't need
+
+Archive a finished project, an old device, or a claim you no longer want agents to see. It stays on its page, with its sources and history, but searches, agents, the sidebar, and defrag leave it out.
+
+- **A page:** choose **Archive** at the top of it. Its subpages go with it. An archived policy page stops being a rule.
+- **A claim:** click it, then choose **Archive**.
+- **To see it again:** turn on **Archived** in Pages or in a search. Archived claims are also folded at the end of their page.
+- **To bring it back:** choose **Unarchive** in the same place.
+
+From a terminal, name a page or a claim's ID:
+
+```bash
+knowr archive pages/reference/boat.md
+knowr unarchive kq7m2xa
+```
+
+Only people can archive. If a new source says something you've archived, it's added as a new claim, and the archived one stays as it is.
+
+Archiving doesn't erase anything, so it's no way to [remove a password](security.md#what-stays-in-git).
 
 ## Settle a dispute
 

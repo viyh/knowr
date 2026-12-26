@@ -105,6 +105,40 @@ export function openAdd() {
   text.focus();
 }
 
+/** The button that archives a page or a claim, or brings it back. */
+export function archiver(target, back, name) {
+  const again = async () => {
+    const main = document.querySelector("main");
+    const top = main.scrollTop;
+    await refresh();
+    await draw();
+    main.scrollTo(0, top);
+  };
+  const does = async () => {
+    let done;
+    const undo = { action: "Undo", run: async () => {
+      try {
+        await api.decide(state.space, done.change, "undo", { by: "owner", reason: back ? "archived again" : "brought back" });
+        toast("Undone");
+      } catch (error) {
+        toast(error.message, { bad: true });
+      }
+      await again();
+    } };
+    button.disabled = true;
+    try {
+      done = await api.archive(state.space, target, back);
+      toast(`${back ? "Brought back" : "Archived"} ${name}`, undo);
+      await again();
+    } catch (error) {
+      button.disabled = false;
+      toast(error.message, { bad: true });
+    }
+  };
+  const button = h("button", { class: "small", onclick: does }, icon(back ? "undo" : "archive"), back ? "Unarchive" : "Archive");
+  return button;
+}
+
 export async function openClaim(id, from) {
   document.querySelector(".claim.open")?.classList.remove("open");
   from?.classList.add("open");
@@ -131,8 +165,10 @@ export async function openClaim(id, from) {
       now.valid_from && h("span", null, `True from ${date(now.valid_from)}`),
       now.valid_until && h("span", null, `until ${date(now.valid_until)}`),
       h("span", { title: full(now.recorded) }, `Added ${date(now.recorded)}`)),
-    now.status !== "current" && h("p", { class: "callout" }, `This claim was ${now.status === "replaced" ? "replaced" : "removed"}.`, now.reason && ` ${now.reason}`),
+    now.status === "archived" && h("p", { class: "callout with-info" }, `Archived ${date(now.archived)}. Searches and agents leave it out.`, info("archive")),
+    !["current", "archived"].includes(now.status) && h("p", { class: "callout" }, `This claim was ${now.status === "replaced" ? "replaced" : "removed"}.`, now.reason && ` ${now.reason}`),
     h("p", null, "On ", h("a", { href: link("page", claim.page) }, titleOf(claim.page)), claim.section.length > 0 && `, under ${claim.section.join(" > ")}`),
+    ["current", "archived"].includes(now.status) && h("p", { class: "aside" }, archiver(id, now.status === "archived", "one claim")),
     claim.disputes.length > 0 && h("section", null, h("h3", null, "Disputed with ", info("dispute")),
       claim.disputes.map((rival) => h("button", { class: "claim", onclick: () => openClaim(rival.id) }, h("span", { class: "words" }, inline(rival.text))))),
     claim.sources.length > 0 && h("section", null, h("h3", null, claim.sources.length === 1 ? "Source" : "Sources"), claim.sources.map((source) => quote(source, source.quote))),

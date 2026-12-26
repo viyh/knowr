@@ -244,6 +244,7 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
             Route("/v0/admin/s/{space}/browse/disputes", api.browse_disputes),
             Route("/v0/admin/s/{space}/tell", api.ui_tell, methods=["POST"]),
             Route("/v0/admin/s/{space}/disputes/{claim}", api.decide_dispute, methods=["POST"]),
+            Route("/v0/admin/s/{space}/archive", api.set_archived, methods=["POST"]),
             Route("/v0/admin/ui/link", api.ui_link, methods=["POST"]),
             Route("/v0/admin/ui/sign-in", api.ui_sign_in, methods=["POST"]),
             Route("/v0/admin/tokens", api.list_tokens),

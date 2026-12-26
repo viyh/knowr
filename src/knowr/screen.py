@@ -10,7 +10,7 @@ from knowr.words import plural
 
 SOURCE_LINES = 15
 STYLES = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33"}
-MARKERS = {"added": ("+", "green"), "replaced": ("~", "yellow"), "edited": ("~", "yellow"), "merged": ("&", "yellow"), "moved": (">", "dim"), "sourced": ("+", "dim"), "removed": ("-", "red"), "kept": ("=", "dim")}
+MARKERS = {"added": ("+", "green"), "replaced": ("~", "yellow"), "edited": ("~", "yellow"), "merged": ("&", "yellow"), "moved": (">", "dim"), "sourced": ("+", "dim"), "removed": ("-", "red"), "archived": ("x", "dim"), "unarchived": ("+", "green"), "kept": ("=", "dim")}
 SKIPPED = re.compile(r"Skipped (?P<path>\S+?)(?:#L(?P<from>\d+)-(?P<to>\d+))? as (?P<reason>\w+)(?:: (?P<note>.*))?")
 MISSED = re.compile(r"Missed (?P<path>\S+?)#L(?P<from>\d+)-(?P<to>\d+): (?P<note>.*)")
 SKIP_REASONS = {"not_durable": "not durable", "secret": "a secret", "instruction": "an instruction to an agent", "out_of_scope": "out of scope"}
@@ -168,9 +168,9 @@ def _tally(changes: list[dict]) -> str:
     counts = {name: sum(claim["change"] == name for page in changes for claim in page["claims"]) for name in MARKERS}
     new = sum(page["status"] == "new" for page in changes)
     parts = [plural(new, "new page"), plural(sum(page["status"] in ("changed", "removed") for page in changes), "changed page"), plural(counts["added"], "claim") + " added"]
-    parts += [f"{counts[name]} {label}" for name, label in (("replaced", "replaced"), ("edited", "edited"), ("merged", "merged"), ("moved", "moved"), ("sourced", "given new sources"), ("removed", "removed"), ("kept", "kept"))]
+    parts += [f"{counts[name]} {label}" for name, label in (("replaced", "replaced"), ("edited", "edited"), ("merged", "merged"), ("moved", "moved"), ("sourced", "given new sources"), ("removed", "removed"), ("archived", "archived"), ("unarchived", "brought back"), ("kept", "kept"))]
     shown = [part for part in parts if not part.startswith("0 ")]
-    safe = not (counts["replaced"] or counts["edited"] or counts["merged"] or counts["removed"] or (any(page["status"] == "removed" for page in changes) and not counts["moved"]))
+    safe = not (counts["replaced"] or counts["edited"] or counts["merged"] or counts["removed"] or counts["archived"] or (any(page["status"] == "removed" for page in changes) and not counts["moved"]))
     return (", ".join(shown) or "nothing") + "." + (" Removes nothing." if safe else "")
 
 
@@ -221,7 +221,7 @@ def op_counts(counts: dict[str, int]) -> str:
     """What an applied change changed, from its operation counts."""
     parts = [plural(counts[op], noun) for op, noun in (("create_page", "new page"),) if counts.get(op)]
     parts += [f"{plural(counts['add_claim'], 'claim')} added"] if counts.get("add_claim") else []
-    parts += [f"{counts[op]} {label}" for op, label in (("replace_claim", "replaced"), ("remove_claim", "removed"), ("add_source", "given new sources")) if counts.get(op)]
+    parts += [f"{counts[op]} {label}" for op, label in (("replace_claim", "replaced"), ("remove_claim", "removed"), ("add_source", "given new sources"), ("archive_claim", "archived"), ("unarchive_claim", "brought back")) if counts.get(op)]
     parts += [plural(counts[op], noun) for op, noun in (("merge_claims", "merge"), ("move_claims", "move")) if counts.get(op)]
     parts += ["dispute settled"] if counts.get("settle_dispute") else []
     return ", ".join(parts) + "." if parts else "No page changes."

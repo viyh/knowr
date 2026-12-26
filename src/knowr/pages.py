@@ -6,7 +6,7 @@ rest of the page is still read. Only knowr's own files fail outright.
 
 import re
 from collections.abc import Container, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import PurePosixPath
 
@@ -57,6 +57,8 @@ class Footnote:
     reason: str | None = None
     disputes: tuple[str, ...] = ()
     keeps: tuple[Source, ...] = ()
+    archived: str | None = None
+    """The day a person archived the claim."""
 
     @property
     def cited(self) -> tuple[Source, ...]:
@@ -71,6 +73,10 @@ class Claim:
     section: tuple[str, ...]
     line: int
     footnote: Footnote | None
+
+    @property
+    def archived(self) -> bool:
+        return self.footnote is not None and self.footnote.archived is not None
 
 
 @dataclass(frozen=True)
@@ -97,6 +103,19 @@ class Page:
     findings: list[Finding] = field(default_factory=list)
     text_lines: list[int] = field(default_factory=list)
     footnote_lines: dict[str, int] = field(default_factory=dict)
+    archived: bool = False
+    """Whether it has claims and every one is archived."""
+
+    def active(self) -> "Page":
+        """The page without its archived claims."""
+        return replace(self, claims=[claim for claim in self.claims if not claim.archived])
+
+    def hides(self, section: Section) -> bool:
+        """Whether all there is in a section and its subsections is archived claims."""
+        inside = [part for part in self.sections if part.path[: len(section.path)] == section.path]
+        claims = [claim for part in inside for claim in self.claims if part.start <= claim.line <= part.end]
+        text = any(part.start <= number <= part.end for part in inside for number in self.text_lines)
+        return bool(claims) and not text and all(claim.archived for claim in claims)
 
     def section(self, path: tuple[str, ...]) -> list[Section]:
         """Returns the sections with this heading path; more than one means it's ambiguous."""
@@ -219,6 +238,7 @@ def parse_page(text: str, path: str) -> Page:
         findings=findings,
         text_lines=text_lines,
         footnote_lines={claim_id: line for claim_id, (line, _) in definitions.items()},
+        archived=bool(resolved) and all(claim.archived for claim in resolved),
     )
 
 
@@ -235,10 +255,10 @@ def parse_footnote(body: str) -> tuple[Footnote | None, str | None]:
     keeps: tuple[Source, ...] = ()
     reason: str | None = None
     for part in parts[1:]:
-        if reason is not None and not re.match(r"(from|until|replaces|disputes) |keeps \S+#L", part):
+        if reason is not None and not re.match(r"(from|until|archived|replaces|disputes) |keeps \S+#L", part):
             reason += " | " + part
             continue
-        if match := re.fullmatch(rf"(from|until) ({DATE})", part):
+        if match := re.fullmatch(rf"(from|until|archived) ({DATE})", part):
             name, value = match.groups()
             if name in fields:
                 return None, f"'{name}' appears more than once"
@@ -263,8 +283,8 @@ def parse_footnote(body: str) -> tuple[Footnote | None, str | None]:
             replaces = tuple(match.group(1).split(","))
             reason = match.group(2)
         else:
-            return None, f"{part!r} isn't from DATE, until DATE, keeps SOURCE, disputes ID, or replaces ID: reason"
-    return Footnote(sources, fields.get("from"), fields.get("until"), replaces, reason, disputes, keeps), None
+            return None, f"{part!r} isn't from DATE, until DATE, archived DATE, keeps SOURCE, disputes ID, or replaces ID: reason"
+    return Footnote(sources, fields.get("from"), fields.get("until"), replaces, reason, disputes, keeps, fields.get("archived")), None
 
 
 def _source_list(text: str) -> tuple[tuple[Source, ...], str | None]:

@@ -52,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--page", help="a page or raw source to fetch whole, such as pages/reference/ssh.md")
     ask.add_argument("--map", action="store_true", help="show only the topic map's entries that match")
     ask.add_argument("--budget", type=int, help="the most tokens to return")
+    ask.add_argument("--archived", action="store_true", help="with a query or --page, also show what's archived")
     ask.add_argument("--as-of", metavar="DATE", help="answer from the claims as they stood at the end of this day")
 
     tell = commands.add_parser("tell", help="push text into a space and print a receipt")
@@ -160,6 +161,12 @@ def build_parser() -> argparse.ArgumentParser:
     undo.add_argument("--redo", action="store_true", help="also send its sources back to be distilled again")
     undo.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
     undo.add_argument("--as", dest="reviewer", help="the name to record (default: $KNOWR_REVIEWER, or owner)")
+
+    for command, text in (("archive", "set a claim, or a page and its subpages, aside: searches and agents leave it out"), ("unarchive", "bring back an archived claim, or a page and its subpages")):
+        aside = commands.add_parser(command, help=text)
+        aside.add_argument("target", help="a claim's ID, such as kq7m2xa, or a page, such as pages/reference/boat.md")
+        aside.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+        aside.add_argument("--as", dest="reviewer", help="the name to record (default: $KNOWR_REVIEWER, or owner)")
 
     recheck = commands.add_parser("recheck", help="decide each waiting change again under the current approval rules, applying what now passes")
     recheck.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
@@ -271,6 +278,8 @@ def cmd_ask(args: argparse.Namespace) -> int:
         body["budget"] = args.budget
     if args.as_of is not None:
         body["as_of"] = args.as_of
+    if args.archived:
+        body["archived"] = True
     print(Client().post("s", args.space, "ask", body=body)["text"])
     return 0
 
@@ -954,6 +963,14 @@ def cmd_undo(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_archive(args: argparse.Namespace) -> int:
+    back = args.command == "unarchive"
+    name = args.reviewer or os.environ.get("KNOWR_REVIEWER") or "owner"
+    result = Client().post("admin", "s", args.space, "archive", body={"target": args.target, "back": back, "by": name})
+    print(f"{'Brought back' if back else 'Archived'} {plural(result['claims'], 'claim')} on {', '.join(result['pages'])}. To undo it: knowr undo {result['change']} --reason TEXT.")
+    return 0
+
+
 def cmd_recheck(args: argparse.Namespace) -> int:
     result = Client().post("admin", "s", args.space, "recheck", body={"dry_run": args.dry_run})
     items = result["changes"]
@@ -1043,6 +1060,8 @@ COMMANDS = {
     "recent": cmd_recent,
     "show": cmd_show,
     "undo": cmd_undo,
+    "archive": cmd_archive,
+    "unarchive": cmd_archive,
     "recheck": cmd_recheck,
     "pause": cmd_control,
     "resume": cmd_control,

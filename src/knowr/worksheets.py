@@ -455,7 +455,7 @@ def _context(
     ranked = con.execute(
         """
         SELECT kind, page, claim_id, score FROM (
-            SELECT *, fts_main_doc.match_bm25(id, ?) AS score FROM doc WHERE kind IN ('claim', 'title', 'heading', 'keywords')
+            SELECT *, fts_main_every_doc.match_bm25(id, ?) AS score FROM doc WHERE kind IN ('claim', 'title', 'heading', 'keywords')
         ) WHERE score IS NOT NULL
         """,
         [query],

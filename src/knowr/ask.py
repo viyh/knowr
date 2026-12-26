@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import PurePosixPath
 
-from knowr import projects
+from knowr import edits, projects
 from knowr.changes import first_line
 from knowr.index import Index, Snapshot, local_time, stored_time
 from knowr.meaning import Model, Unavailable
@@ -87,6 +87,8 @@ class Narrow:
     """Only text that has the query in it as written."""
     related: bool = True
     """Whether to also search by meaning."""
+    archived: bool = False
+    """Whether to also search what's archived."""
 
 
 def answer(
@@ -100,11 +102,13 @@ def answer(
     as_of: str | None = None,
     folder: str | None = None,
     narrow: Narrow | None = None,
+    archived: bool = False,
 ) -> Answer:
     """ask, with a count of what it found. With min_terms, a query matches only items that have that many of its words,
     in their text, their headings, or their page's title or keywords, or claims close to it in meaning. With as_of, a
     date, it answers from the claims as they stood then. With folder, the one an agent's session is in, what belongs to
-    that project ranks higher. With narrow, a query keeps only some of what it finds."""
+    that project ranks higher. With narrow, a query keeps only some of what it finds. With archived, a query also
+    finds archived claims, and a page is shown with them."""
     query = " ".join((query or "").split())
     if page is not None and (query or map):
         raise AskError("ask takes a page or a query, not both")
@@ -123,13 +127,15 @@ def answer(
             raise AskError("folder works with a query, or alone; not with page, map, or as_of")
         if not folder.startswith("/") or len(folder) > projects.MAX_FOLDER:
             raise AskError(f"folder must be an absolute path of at most {projects.MAX_FOLDER} characters")
+    if archived and (map or day is not None or not (query or page is not None)):
+        raise AskError("archived works with a query or a page; not alone, or with map or as_of")
     if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or not 1 <= budget <= MAX_BUDGET):
         raise AskError(f"budget must be a whole number from 1 to {MAX_BUDGET}")
     if isinstance(min_terms, bool) or not isinstance(min_terms, int) or not 1 <= min_terms <= MAX_MIN_TERMS:
         raise AskError(f"min_terms must be a whole number from 1 to {MAX_MIN_TERMS}")
     found = None
     shown: tuple[Item, ...] = ()
-    narrow = narrow or Narrow()
+    narrow = narrow or Narrow(archived=archived)
     by_meaning = query and not map and day is None and narrow.related and not narrow.exact
     model, vector = _vector(index, query) if by_meaning else (None, None)
     with index.reading() as snapshot:
@@ -140,7 +146,7 @@ def answer(
             header = f'ask "{query}" --as-of {day}' if query else f"ask --as-of {day}"
             body, found = _as_of(snapshot, query, day, budget)
         elif page is not None:
-            header, body = f"ask --page {page}", _whole_page(snapshot, page, budget)
+            header, body = f"ask --page {page}", _whole_page(snapshot, page, budget, archived)
         elif not query:
             rules, shown = _rules(snapshot, math.floor(budget * RULES_SHARE), project)
             rest = budget - tokens(rules) - 1 if rules else budget
@@ -151,7 +157,7 @@ def answer(
             header, body = f'ask --map "{query}"', _map(snapshot, query, budget) if map_on else MAP_OFF
         else:
             sources = snapshot.config["ask"]["include_queued"] or narrow.show == "queued"
-            match = _exact(snapshot, query, sources) if narrow.exact else _match(snapshot, query, sources)
+            match = (_exact if narrow.exact else _match)(snapshot, query, sources, narrow.archived)
             keeps = _keeps(snapshot, narrow)
             match.items = [item for item in match.items if keeps(item)]
             asked = project if project and project.asked(query) else None
@@ -159,10 +165,10 @@ def answer(
                 _favor(match, asked)
             _keep_enough_terms(snapshot, match, min_terms)
             if model and vector and snapshot.vectors == model.name:
-                near = _near(snapshot, vector, model.cutoff(min_terms > 1), asked, keeps)
+                near = _near(snapshot, vector, model.cutoff(min_terms > 1), asked, keeps, narrow.archived)
                 match.items = _merged(match.items, near)
                 _drop_weak(snapshot, match, vector, model.cutoff(min_terms > 1))
-            gaps = _gaps(snapshot, match) if min_terms == 1 and not narrow.exact else []
+            gaps = _gaps(snapshot, match, narrow.archived) if min_terms == 1 and not narrow.exact else []
             body, shown = _passages(snapshot, match, budget, gaps)
             header, found = f'ask "{query}"', len(match.items)
     return Answer(f"{header} (budget {budget}, used {tokens(body)})\n\n{body}", found, shown)
@@ -176,7 +182,7 @@ def _as_of(snapshot: Snapshot, query: str, day: date, budget: int) -> tuple[str,
     end = stored_time(datetime.combine(day + timedelta(days=1), time()))
     rows = con.execute(
         """
-        SELECT v.claim_id, v.page, v.section, v.text, v.strength, v.valid_from, v.valid_until, v.recorded_from,
+        SELECT v.claim_id, v.page, v.section, v.text, v.strength, v.valid_from, v.valid_until, v.said_from,
                now.status, now.replaced_by, now.recorded_from, now.text
         FROM fact_claim_version v
         LEFT JOIN fact_claim_version now ON now.claim_id = v.claim_id AND now.recorded_to IS NULL
@@ -186,14 +192,14 @@ def _as_of(snapshot: Snapshot, query: str, day: date, budget: int) -> tuple[str,
         [end, end],
     ).fetchall()
     if query:
-        stems = {term for _, term in con.execute("SELECT raw_term, term FROM fts_main_doc.analyze_text(?)", [query]).fetchall()}
+        stems = {term for _, term in con.execute("SELECT raw_term, term FROM fts_main_every_doc.analyze_text(?)", [query]).fetchall()}
         matched = _words(con, [row[3] for row in rows], stems)
         scored = [(len(words), row) for words, row in zip(matched, rows, strict=True) if words]
         scored.sort(key=lambda entry: -entry[0])
         rows = [row for _, row in scored]
     if not rows:
         return ("No claims matched then." if query else "No claims then."), 0
-    titles = dict(con.execute("SELECT path, title FROM page").fetchall())
+    titles = dict(con.execute("SELECT path, title FROM every_page").fetchall())
 
     def render(count: int) -> str:
         shown = rows[:count]
@@ -228,6 +234,8 @@ def _then_tag(row: tuple) -> str:
         tag += f"; replaced by {by} on {local_time(changed):%Y-%m-%d}"
     elif status == "removed":
         tag += f"; {status} on {local_time(changed):%Y-%m-%d}"
+    elif status == "archived":
+        tag += f"; archived on {local_time(changed):%Y-%m-%d}"
     elif now_text != text:
         tag += f"; reworded on {local_time(changed):%Y-%m-%d}"
     return f"[{tag}]"
@@ -282,13 +290,13 @@ class Match:
     terms: list[tuple[str, str]]
 
 
-def _match(snapshot: Snapshot, query: str, with_sources: bool = False) -> Match:
+def _match(snapshot: Snapshot, query: str, with_sources: bool = False, archived: bool = False) -> Match:
     con = snapshot.con
-    terms = list(dict.fromkeys(con.execute("SELECT raw_term, term FROM fts_main_doc.analyze_text(?)", [query]).fetchall()))
+    terms = list(dict.fromkeys(con.execute("SELECT raw_term, term FROM fts_main_every_doc.analyze_text(?)", [query]).fetchall()))
     hits = con.execute(
         f"""
         SELECT id, kind, page, section, raw_path, line_from, text, score FROM (
-            SELECT *, fts_main_doc.match_bm25(id, ?) AS score FROM doc
+            SELECT *, fts_main_every_doc.match_bm25(id, ?) AS score FROM {_docs(archived)}
         ) WHERE score IS NOT NULL AND (kind <> 'source' OR raw_path NOT IN ({HIDDEN}))
         """,
         [query],
@@ -319,7 +327,7 @@ def _match(snapshot: Snapshot, query: str, with_sources: bool = False) -> Match:
     items: list[Item] = []
     if pages:
         rows = con.execute(
-            "SELECT id, kind, page, section, claim_id, line_from, text FROM doc WHERE kind IN ('claim', 'prose') AND list_contains(?, page)",
+            f"SELECT id, kind, page, section, claim_id, line_from, text FROM {_docs(archived)} WHERE kind IN ('claim', 'prose') AND list_contains(?, page)",
             [pages],
         ).fetchall()
         for doc_id, kind, page, section, claim_id, line, text in rows:
@@ -341,6 +349,11 @@ def _match(snapshot: Snapshot, query: str, with_sources: bool = False) -> Match:
     items.sort(key=lambda item: (-item.score, item.page or "", item.section or 0, item.line))
     sources.sort(key=lambda item: (-item.score, item.raw_path or "", item.line))
     return Match(_ranked(items, sources), page_rank, page_words, section_words, section_scores, terms)
+
+
+def _docs(archived: bool) -> str:
+    """The table a search reads: with what's archived, or without."""
+    return "every_doc" if archived else "doc"
 
 
 def _ranked(items: list[Item], sources: list[Item]) -> list[Item]:
@@ -380,7 +393,7 @@ def _words(con, texts: list[str], stems: set[str]) -> list[set[str]]:
     rows = con.execute(
         """
         SELECT i, list(stem(word, 'porter')) FROM (
-            SELECT i, unnest(fts_main_doc.tokenize(t)) AS word
+            SELECT i, unnest(fts_main_every_doc.tokenize(t)) AS word
             FROM (SELECT unnest(?::VARCHAR[]) AS t, generate_subscripts(?::VARCHAR[], 1) AS i)
         ) WHERE word <> '' GROUP BY i
         """,
@@ -390,12 +403,12 @@ def _words(con, texts: list[str], stems: set[str]) -> list[set[str]]:
     return [found.get(i, set()) for i in range(1, len(texts) + 1)]
 
 
-def _exact(snapshot: Snapshot, query: str, with_sources: bool) -> Match:
+def _exact(snapshot: Snapshot, query: str, with_sources: bool, archived: bool = False) -> Match:
     """What has the query's text in it as written, ignoring case and line breaks."""
     con = snapshot.con
     rows = con.execute(
         f"""
-        SELECT kind, page, section, claim_id, raw_path, line_from, text, coalesce(fts_main_doc.match_bm25(id, ?), 0) AS score FROM doc
+        SELECT kind, page, section, claim_id, raw_path, line_from, text, coalesce(fts_main_every_doc.match_bm25(id, ?), 0) AS score FROM {_docs(archived)}
         WHERE kind IN ('claim', 'prose', 'source') AND contains(lower(regexp_replace(text, '\\s+', ' ', 'g')), lower(?))
             AND (kind <> 'source' OR raw_path NOT IN ({HIDDEN}))
         ORDER BY score DESC, page, section, raw_path, line_from
@@ -403,7 +416,7 @@ def _exact(snapshot: Snapshot, query: str, with_sources: bool) -> Match:
         [query, query],
     ).fetchall()
     found = [Item(*row) for row in rows if row[0] != "source" or with_sources]
-    terms = list(dict.fromkeys(con.execute("SELECT raw_term, term FROM fts_main_doc.analyze_text(?)", [query]).fetchall()))
+    terms = list(dict.fromkeys(con.execute("SELECT raw_term, term FROM fts_main_every_doc.analyze_text(?)", [query]).fetchall()))
     return Match(_ranked([item for item in found if item.kind != "source"], [item for item in found if item.kind == "source"]), {}, {}, {}, {}, terms)
 
 
@@ -414,13 +427,13 @@ def _keeps(snapshot: Snapshot, narrow: Narrow) -> Callable[[Item], bool]:
         return {name for (name,) in snapshot.con.execute(query, [value]).fetchall()}
 
     kinds = {"claims": ("claim",), "queued": ("source",)}.get(narrow.show or "", ("claim", "prose", "source"))
-    pages = those("SELECT path FROM page WHERE kind = ?", narrow.kind) if narrow.kind else None
+    pages = those("SELECT path FROM every_page WHERE kind = ?", narrow.kind) if narrow.kind else None
     recent: dict[str, set[str]] = {}
     if narrow.since:
         since = stored_time(narrow.since)
         recent = {
-            "claim": those("SELECT claim_id FROM current_claim WHERE recorded_from >= ?", since),
-            "prose": those("SELECT path FROM page WHERE changed >= ?", since),
+            "claim": those("SELECT claim_id FROM kept_claim WHERE recorded_from >= ?", since),
+            "prose": those("SELECT path FROM every_page WHERE changed >= ?", since),
             "source": those("SELECT path FROM raw_source WHERE CAST(received_at AS TIMESTAMPTZ) >= CAST(? AS TIMESTAMPTZ)", narrow.since.isoformat()),
         }
 
@@ -447,7 +460,7 @@ def _keep_enough_terms(snapshot: Snapshot, match: Match, min_terms: int) -> None
     places = list(dict.fromkeys((item.page, item.section) for item in match.items if item.page))
     pages = list(dict.fromkeys(page for page, _ in places))
     paths = _section_paths(snapshot.con, pages)
-    rows = snapshot.con.execute("SELECT path, title, keywords FROM page WHERE list_contains(?, path)", [pages]).fetchall() if pages else []
+    rows = snapshot.con.execute("SELECT path, title, keywords FROM every_page WHERE list_contains(?, path)", [pages]).fetchall() if pages else []
     subjects = {page: [title or "", *(keywords or [])] for page, title, keywords in rows}
     around = [" ".join([*subjects.get(page, []), *paths.get((page, section), ())]) for page, section in places]
     context = dict(zip(places, _words(snapshot.con, around, stems), strict=True))
@@ -478,14 +491,14 @@ def _vector(index: Index, query: str) -> tuple[Model | None, list[float] | None]
         return None, None
 
 
-def _near(snapshot: Snapshot, vector: list[float], cutoff: float, project: projects.Project | None, keeps: Callable[[Item], bool]) -> list[Item]:
+def _near(snapshot: Snapshot, vector: list[float], cutoff: float, project: projects.Project | None, keeps: Callable[[Item], bool], archived: bool) -> list[Item]:
     """The claims closest to the query in meaning, closest first, with those that belong to the project raised. The
     cutoff applies to how close they are, not to what the project adds."""
     rows = snapshot.con.execute(
-        """
+        f"""
         SELECT * FROM (
             SELECT d.page, d.section, d.claim_id, d.line_from, d.text, list_inner_product(v.v, ?::FLOAT[]) AS score
-            FROM doc d JOIN vector v ON v.passage = d.passage AND len(v.v) = ?
+            FROM {_docs(archived)} d JOIN vector v ON v.passage = d.passage AND len(v.v) = ?
         ) WHERE score >= ? ORDER BY score DESC, page, line_from
         """,
         [vector, len(vector), cutoff],
@@ -518,7 +531,7 @@ def _drop_weak(snapshot: Snapshot, match: Match, vector: list[float], cutoff: fl
     close = dict(
         snapshot.con.execute(
             """
-            SELECT d.claim_id, max(list_inner_product(v.v, ?::FLOAT[])) FROM doc d JOIN vector v ON v.passage = d.passage AND len(v.v) = ?
+            SELECT d.claim_id, max(list_inner_product(v.v, ?::FLOAT[])) FROM every_doc d JOIN vector v ON v.passage = d.passage AND len(v.v) = ?
             WHERE d.kind = 'claim' AND list_contains(?, d.claim_id) GROUP BY d.claim_id
             """,
             [vector, len(vector), claims],
@@ -528,10 +541,22 @@ def _drop_weak(snapshot: Snapshot, match: Match, vector: list[float], cutoff: fl
     match.items = [item for item in match.items if item.has_all or close.get(item.claim_id, least) >= least]
 
 
-def _gaps(snapshot: Snapshot, match: Match) -> list[str]:
-    """The query's words that nothing in the space has, in the query's order. A claim's ID isn't one."""
+def _gaps(snapshot: Snapshot, match: Match, archived: bool = False) -> list[str]:
+    """The query's words that nothing it searches has, in the query's order. A claim's ID isn't one."""
     words, stems = [word for word, _ in match.terms], [term for _, term in match.terms]
-    known = {term for (term,) in snapshot.con.execute("SELECT term FROM fts_main_doc.dict WHERE list_contains(?, term)", [stems]).fetchall()}
+    known = {
+        term
+        for (term,) in snapshot.con.execute(
+            f"""
+            SELECT DISTINCT dict.term FROM fts_main_every_doc.dict
+            JOIN fts_main_every_doc.terms USING (termid)
+            JOIN fts_main_every_doc.docs USING (docid)
+            JOIN {_docs(archived)} d ON d.id = docs.name
+            WHERE list_contains(?, dict.term)
+            """,
+            [stems],
+        ).fetchall()
+    }
     claims = {claim for (claim,) in snapshot.con.execute("SELECT claim_id FROM fact_claim_version WHERE list_contains(?, claim_id)", [words]).fetchall()}
     return [word for word, term in match.terms if term not in known and word not in claims]
 
@@ -566,7 +591,7 @@ class _PassageView:
             row[0]: row[1:]
             for row in con.execute(
                 """
-                SELECT claim_id, strength, valid_from, valid_until, recorded_from, disputes FROM current_claim
+                SELECT claim_id, strength, valid_from, valid_until, recorded_from, disputes, status = 'archived' FROM kept_claim
                 WHERE list_contains(?, claim_id)
                 """,
                 [claim_ids],
@@ -580,7 +605,7 @@ class _PassageView:
                 self.disputed.setdefault(other, []).append(claim_id)
         pages = sorted({item.page for item in candidates if item.page})
         self.pages = {
-            row[0]: row[1:] for row in con.execute("SELECT path, title, kind FROM page WHERE list_contains(?, path)", [pages]).fetchall()
+            row[0]: row[1:] for row in con.execute("SELECT path, title, kind || if(archived, ', archived', '') FROM every_page WHERE list_contains(?, path)", [pages]).fetchall()
         }
         self.paths = _section_paths(con, pages)
         raw_paths = sorted({item.raw_path for item in candidates if item.raw_path})
@@ -643,7 +668,7 @@ class _PassageView:
         found = self.claims.get(claim_id)
         if found is None:
             return f"[{claim_id}]"
-        strength, valid_from, valid_until, recorded, disputes = found
+        strength, valid_from, valid_until, recorded, disputes, archived = found
         parts = [claim_id, strength]
         if valid_from:
             parts.append(f"from {valid_from}")
@@ -654,6 +679,8 @@ class _PassageView:
         rivals = sorted({*(disputes or ()), *self.disputed.get(claim_id, ())})
         if rivals:
             parts.append(f"disputed with {', '.join(rivals)}")
+        if archived:
+            parts.append("archived")
         if by_meaning:
             parts.append("by meaning")
         return f"[{', '.join(parts)}]"
@@ -933,12 +960,16 @@ def _folder_line(folder: str, details: list[dict]) -> str:
     return f"{folder} ({plural(len(details), 'page')}, {plural(claims, 'claim')}{changed})"
 
 
-def _whole_page(snapshot: Snapshot, path: str, budget: int) -> str:
+def _whole_page(snapshot: Snapshot, path: str, budget: int, archived: bool) -> str:
     con = snapshot.con
-    row = con.execute("SELECT text FROM page WHERE path = ?", [path]).fetchone()
-    if row is not None:
+    row = con.execute("SELECT text, title, kind, archived FROM every_page WHERE path = ?", [path]).fetchone()
+    if row is not None and row[3]:
+        if not archived:
+            raise AskError(f"{path} is archived; ask for it with archived to read it")
+        head, text = f"{path}: {row[1]} ({row[2]}, archived)", row[0]
+    elif row is not None:
         head = _page_line(_page_details(con, [path])[path]) + _around(con, path)
-        text = row[0]
+        text = row[0] if archived else edits.without_archived(row[0], path)
     else:
         found = con.execute(
             "SELECT blob, channel, origin_tool, origin_label, status, received_at FROM raw_source WHERE path = ?", [path]

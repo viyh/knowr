@@ -109,7 +109,7 @@ Checks run in this order, and a submission must pass all of them:
 3. **References:**
    - Claim IDs exist and are current at the worksheet's base commit.
    - Page paths are relative, end in `.md`, contain no `..`, and are outside `raw/` and `.knowr/`. A new page's path is put in its kind's folder first, whatever folder the agent gave. Any other path that leaves out `pages/` or the kind's folder is completed when only one page fits.
-   - `create_page` targets a path in its kind's folder that doesn't exist yet.
+   - `create_page` targets a path in its kind's folder that doesn't exist yet, or an archived page, which keeps its text and gets the new claims.
    - `add_claim` targets an existing page or one created earlier in the same submission.
    - A new page gets at least one `add_claim` in the same submission.
    - Section paths aren't ambiguous.

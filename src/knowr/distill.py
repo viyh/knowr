@@ -370,7 +370,7 @@ def _decide(
     origins = [envelope.get("origin") for envelope in envelopes.values()]
     moved = {claim_id for operation in submission["operations"] if operation["op"] in ("move_claims", "merge_claims") for claim_id in operation["claims"]}
     origins += [{"tool": approvals.PROJECTS, "project": project} for claim_id in moved if claim_id in claims for project in claims[claim_id].projects]
-    sections = {part for path, text in applied.texts.items() for part in _section_kinds(base.pages.get(path), parse_page(text, path))}
+    sections = {part for path, text in applied.texts.items() for part in _section_kinds(base.pages.get(path), parse_page(text, path).active())}
     return approvals.decide(approvals_doc, submission["operations"], kinds, claims, _trust(envelopes), from_vacuum, config["tell"]["vacuum_action"], skipped, files, origins, sections)
 
 

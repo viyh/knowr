@@ -75,7 +75,7 @@ def test_tools_and_instructions(socket_path):
     by_name = {tool.name: tool for tool in tools}
     assert set(by_name) == {"ask", "tell", "distill"}
     assert "call distill, fill in the worksheet" in instructions
-    assert set(by_name["ask"].input_schema["properties"]) == {"query", "page", "map", "budget", "as_of", "space"}
+    assert set(by_name["ask"].input_schema["properties"]) == {"query", "page", "map", "budget", "as_of", "archived", "space"}
     assert by_name["ask"].input_schema.get("required", []) == []
     assert set(by_name["tell"].input_schema["properties"]) == {"source", "note", "space", "confirm_personal_data"}
     assert by_name["tell"].input_schema["required"] == ["source"]

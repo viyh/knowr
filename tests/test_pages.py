@@ -147,8 +147,8 @@ def test_a_footnote_body_must_parse():
         ("raw/a.md#L0", "the line range in 'raw/a.md#L0' is backwards or starts below 1"),
         ("raw/a.md#L1 | from 2026-02-30", "'2026-02-30' isn't a valid date"),
         ("raw/a.md#L1 | from 2026-01-01 | from 2026-02-01", "'from' appears more than once"),
-        ("raw/a.md#L1 | since 2026-01-01", "'since 2026-01-01' isn't from DATE, until DATE, keeps SOURCE, disputes ID, or replaces ID: reason"),
-        ("raw/a.md#L1 | replaces k2b4c6d", "'replaces k2b4c6d' isn't from DATE, until DATE, keeps SOURCE, disputes ID, or replaces ID: reason"),
+        ("raw/a.md#L1 | since 2026-01-01", "'since 2026-01-01' isn't from DATE, until DATE, archived DATE, keeps SOURCE, disputes ID, or replaces ID: reason"),
+        ("raw/a.md#L1 | replaces k2b4c6d", "'replaces k2b4c6d' isn't from DATE, until DATE, archived DATE, keeps SOURCE, disputes ID, or replaces ID: reason"),
     ]:
         assert parse_footnote(body) == (None, problem)
 

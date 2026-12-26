@@ -35,8 +35,10 @@ function choices() {
 }
 
 export function pagesView(narrowed = "") {
-  const { pages, description } = state.overview;
+  const { description, archived } = state.overview;
   const wanted = new URLSearchParams(narrowed);
+  let aside = wanted.has("archived");
+  let pages = aside ? archived : state.overview.pages;
   const kinds = new Set(wanted.getAll("for").filter((kind) => kind in KINDS));
   const keywords = new Set(wanted.getAll("keyword"));
   const chosen = choices();
@@ -56,9 +58,14 @@ export function pagesView(narrowed = "") {
     keywords.clear();
     save();
   };
+  const flip = () => {
+    aside = !aside;
+    pages = aside ? archived : state.overview.pages;
+    clear();
+  };
   /** Keeps what's chosen in the address, so Back undoes it. */
   const save = () => {
-    const text = new URLSearchParams([...[...kinds].map((kind) => ["for", kind]), ...[...keywords].map((word) => ["keyword", word])]).toString();
+    const text = new URLSearchParams([...[...kinds].map((kind) => ["for", kind]), ...[...keywords].map((word) => ["keyword", word]), ...(aside ? [["archived", "1"]] : [])]).toString();
     history.pushState(null, "", text ? link("pages", text) : link("pages"));
     redraw();
   };
@@ -96,7 +103,8 @@ export function pagesView(narrowed = "") {
     const view = (list, name) => h("button", { "data-act": name, "aria-pressed": String(chosen.list === list), onclick: () => choose({ list }) }, icon(name.toLowerCase()), name);
     return h("div", { class: "sorting" }, row,
       h("div", { class: "sorting-row" },
-        h("div", { class: "filter-chips", role: "group", "aria-label": "What pages are for" }, Object.entries(KINDS).map(([kind, name]) => chip(kinds, kind, name, byKind.get(kind) ?? 0)), info("kinds")),
+        h("div", { class: "filter-chips", role: "group", "aria-label": "What pages are for" }, Object.entries(KINDS).map(([kind, name]) => chip(kinds, kind, name, byKind.get(kind) ?? 0)), info("kinds"),
+          (archived.length > 0 || aside) && h("button", { class: "filter-chip", "data-act": "archived", "aria-pressed": String(aside), title: "Show the archived pages instead", onclick: flip }, aside && icon("check"), "Archived", h("span", { class: "number" }, archived.length))),
         h("div", { class: "sorting-how" },
           h("label", null, h("span", null, "Sort by"), h("select", { "data-act": "sort", onchange: (event) => choose({ sort: event.target.value, reverse: false }) },
             Object.entries(SORTS).map(([sort, [name]]) => h("option", { value: sort, selected: sort === chosen.sort }, name)))),
@@ -132,7 +140,7 @@ export function pagesView(narrowed = "") {
     };
     const groups = chosen.sort === "title" ? grouped(found).map((group) => ({ ...group, pages: order(group.pages) })) : [{ pages: order(found) }];
     fill(box, bar(found),
-      found.length === 0 ? h("p", { class: "none" }, pages.length ? "No page matches." : "No pages yet.")
+      found.length === 0 ? h("p", { class: "none" }, pages.length ? "No page matches." : aside ? "Nothing is archived." : "No pages yet.")
         : chosen.list ? table(order(found))
         : groups.map(({ kind, name, pages: items }) => h("section", null, name && h("h2", { class: "group" }, name, h("span", { class: "number" }, items.length), info(kind)), tiles(items))));
     if (act) box.querySelector(`[data-act="${CSS.escape(act)}"]`)?.focus();

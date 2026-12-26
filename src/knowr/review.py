@@ -153,7 +153,7 @@ def detail(repo: Repo, change_id: str) -> dict:
 
 def page_changes(repo: Repo, before: str, after: str, removed: dict[str, str], stayed: Mapping[str, str]) -> list[dict]:
     """Each file a commit changes, in path order; for a page, its claims that were added, replaced, edited, given
-    new sources, moved, merged, or removed, in page order, with what a replaced or merged claim said, where a moved one
+    new sources, moved, merged, archived, brought back, or removed, in page order, with what a replaced or merged claim said, where a moved one
     was, and why one was replaced or removed. The claims that stayed when a dispute settled, each mapped to its page, are shown too, as kept."""
     files = []
     for line in repo.run("diff", "--name-status", "--no-renames", before, after, "--", ".", ":(exclude)raw/").splitlines():
@@ -195,6 +195,8 @@ def page_changes(repo: Repo, before: str, after: str, removed: dict[str, str], s
                 page["claims"].append({**_claim("moved", claim, (), [], None), "from": at})
             elif previous.text != claim.text:
                 page["claims"].append(_claim("edited", claim, (), [previous.text], None))
+            elif previous.archived != claim.archived:
+                page["claims"].append(_claim("archived" if claim.archived else "unarchived", claim, (), [], None))
             elif previous.footnote != footnote:
                 sources = [source for source in (footnote.sources if footnote else ()) if not previous.footnote or source not in previous.footnote.sources]
                 page["claims"].append(_claim("sourced", claim, sources, [], None))

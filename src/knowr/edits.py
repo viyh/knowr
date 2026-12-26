@@ -53,6 +53,8 @@ def format_footnote(claim_id: str, footnote: Footnote) -> str:
         fields.append(f"from {footnote.valid_from}")
     if footnote.valid_until:
         fields.append(f"until {footnote.valid_until}")
+    if footnote.archived:
+        fields.append(f"archived {footnote.archived}")
     if footnote.keeps:
         fields.append("keeps " + ", ".join(format_source(source) for source in footnote.keeps))
     if footnote.disputes:
@@ -207,6 +209,28 @@ def set_disputes(text: str, path: str, claim_id: str, disputes: Sequence[str]) -
         raise EditError(f"claim {claim_id} in {path} has no footnote to mark")
     lines[page.footnote_lines[claim_id] - 1] = format_footnote(claim_id, replace(claim.footnote, disputes=tuple(disputes)))
     return newline.join(lines)
+
+
+def set_archived(text: str, path: str, claim_ids: Iterable[str], day: str | None) -> str:
+    """Marks claims as archived on a day, rewriting their footnotes; None brings them back."""
+    page, lines, newline = _open(text, path)
+    for claim_id in claim_ids:
+        claim = _claim(page, path, claim_id)
+        if claim.footnote is None or claim_id not in page.footnote_lines:
+            raise EditError(f"claim {claim_id} in {path} has no footnote to mark")
+        lines[page.footnote_lines[claim_id] - 1] = format_footnote(claim_id, replace(claim.footnote, archived=day))
+    return newline.join(lines)
+
+
+def without_archived(text: str, path: str) -> str:
+    """The page's text without its archived claims, their footnotes, and the sections that hold nothing else."""
+    page, lines, newline = _open(text, path)
+    hidden = [claim for claim in page.claims if claim.archived]
+    if not hidden:
+        return text
+    for number in sorted({number for claim in hidden for number in (claim.line, page.footnote_lines[claim.id])}, reverse=True):
+        _remove(lines, number - 1)
+    return drop_empty_sections(newline.join(lines), path, {claim.section[:size] for claim in hidden for size in range(1, len(claim.section) + 1)})
 
 
 def remove_claim(text: str, path: str, claim_id: str) -> str:
