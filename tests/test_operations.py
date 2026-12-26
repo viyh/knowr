@@ -164,7 +164,7 @@ def test_limits(setup):
         summary="s" * 121,
     )))  # fmt: skip
     assert (None, "summary", "summary is 121 characters; the most is 120, so rewrite it at least 1 character shorter") in found
-    assert (0, "text", "text is 1001 characters; the most is 1000, so rewrite it at least 1 character shorter") in found
+    assert (0, "text", "text is 1001 characters; the most is 1000. Keep one fact in it, and put each of the others in an add_claim of its own that cites the same lines") in found
     assert (1, "text", "text must be on one line") in found
     assert (2, "text", "claim text can't contain footnote markup; knowr adds the footnote") in found
     assert (3, "reason", "reason is 301 characters; the most is 300, so rewrite it at least 1 character shorter") in found

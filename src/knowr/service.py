@@ -439,12 +439,13 @@ class Service:
                 self.refresh(space)
 
     def follow(self, space: Space) -> int:
-        """Once everything that arrived is distilled, removes the claims a person took out of their own files, then opens
-        changes that check related claims against each other. Returns how many it opened."""
+        """Once everything that arrived is distilled, but for what the model gave up on, removes the claims a person took
+        out of their own files, then opens changes that check related claims against each other. Returns how many it opened."""
         with self._following:
             index = self.index(space)
             key, open_changes = self._stands(space)
-            if self._followed.get(space.name) == key or any(change.status == "queued" for change in changes.open_changes(space.repo)):
+            aside = self.health.set_aside(space.name)
+            if self._followed.get(space.name) == key or any(change.status == "queued" and change.id not in aside for change in changes.open_changes(space.repo)):
                 return 0
             if done := follow.withdraw(space, index):
                 self.health.event("applied", done["summary"], space.name, done["change"])
@@ -474,10 +475,11 @@ class Service:
     def fragmentation(self, space: Space) -> defrag.State:
         """The space's fragmentation and what a run would look at, worked out again when its index or settings change."""
         index = self.index(space)
-        key, _ = self._stands(space)
+        aside = self.health.set_aside(space.name)
+        key = (self._stands(space)[0], aside)
         kept = self._fragmentation.get(space.name)
         if kept is None or kept[0] != key:
-            kept = self._fragmentation[space.name] = (key, defrag.look(space, index))
+            kept = self._fragmentation[space.name] = (key, defrag.look(space, index, aside))
         return kept[1]
 
     def defragging(self, space: Space) -> dict:
@@ -501,7 +503,7 @@ class Service:
                 unread = state.fragmentation is None and state.claims > 1 and self.index(space).model() is not None
                 if unread or state.open or (stage is None and not defrag.due(state, self._defragged.get(space.name), now)):
                     return []
-            receipts, following = defrag.run(space, self.index(space), stage or 0)
+            receipts, following = defrag.run(space, self.index(space), stage or 0, aside=self.health.set_aside(space.name))
             self._defragged[space.name] = now
             self._stage[space.name] = following
             if receipts:

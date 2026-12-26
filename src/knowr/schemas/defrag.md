@@ -33,7 +33,7 @@ Someone may have changed their mind, or a fact may have changed, and an older cl
 
 - **All of a claim is outdated:** `remove_claim`, with the newer claim that shows it in `by`. What the person wrote wins over what an agent wrote.
 - **Part of a claim is outdated:** `replace_claim`, with the rest of the claim in its own words, each command whole, and nothing added. If the rest tells nobody anything by itself, such as "The shop opens" without its hour, `remove_claim`.
-- **Anything else, or it isn't clear:** nothing. Claims that agree, repeat each other, add detail, or are about different projects, devices, people, or times all stay. So do what happened in the past, a list that lacks something newer, a rule with an exception to it, and the steps for one thing that a general rule would do another way.
+- **Anything else, or it isn't clear:** nothing. Claims that agree, repeat each other, add detail, or are about different projects, devices, people, or times all stay. So do what happened in the past, a list that lacks something newer, a rule with an exception to it, and a rule, step, or fact about one project, device, or person that a general rule on a `policy` page would do another way, unless it only repeats what that rule said before it changed.
 
 With a `Taken out` line, the person deleted that line from their own file, so it doesn't hold any more. `remove_claim` each claim that only says what it said, and `replace_claim` one that also says something else, with `by` null. Leave a claim that's about something else. A `Still there` line is in their file now and holds: leave a claim that says the same as one, in any words.
 

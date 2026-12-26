@@ -168,6 +168,8 @@ def distill(
             feedback += "\n" + FIXES
             if any(LINES.fullmatch(problem.get("field") or "") for problem in problems):
                 feedback += " " + ADDITIONS
+            elif any("add_claim of its own" in problem["message"] for problem in problems):
+                feedback += " " + SPLIT
             if result.get("tries_left") == 1:
                 feedback += " This is the last try: operations that still have problems are left out, and the rest is kept."
             messages = [*bases[number], {"role": "assistant", "content": shown[number]}, {"role": "user", "content": feedback}]
@@ -310,6 +312,10 @@ ADDITIONS = (
     '"add" and lines to skip in "skip", beside "fixes", like {"fixes": [], "add": [{"op": "add_claim", ...}], "skip": '
     '[{"source": "s1", "from": 24, "to": 24, "reason": "not_durable", "note": null}]}. If an operation already says what a '
     "line says, fix that operation to cite the line too."
+)
+SPLIT = (
+    'Put the new add_claim operations in "add", beside "fixes", like {"fixes": [{"index": 3, "operation": {...}}], '
+    '"add": [{"op": "add_claim", ...}]}.'
 )
 
 

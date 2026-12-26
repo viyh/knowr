@@ -116,7 +116,7 @@ folders:
 
 **Only your own projects are read.** A repository cloned from someone else has that person's rules in it. A project counts as yours when it has no remote repository, or when its remote's owner is one you list as yours. knowr leaves any other project alone and asks you once, on the Configuration page, whether it's yours.
 
-**A project's rules stay in that project.** They go on the project's own page, which only sessions in that project get. When one differs from your general rules, both stay: the project's applies there, and the general one everywhere else.
+**A project's rules stay in that project.** They go on the project's own page, which only sessions in that project get. When one differs from your general rules, both stay: the project's applies there, and the general one everywhere else. A general rule doesn't replace what knowr has about one project either, unless that only repeats what the rule said before you changed it.
 
 **The vacuum's container can see the whole folder,** read-only and with no network, since Docker can't mount a file that isn't there yet. It still reads only the files in the table above, and which repository each project comes from. To give it less, list single projects under `projects` instead of `find`: then only their instruction files are mounted, and new projects aren't found.
 

@@ -6,7 +6,7 @@ the ones it's made of."""
 import logging
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import zip_longest
@@ -80,20 +80,21 @@ class Past:
 
 
 def earlier(con, channels: Sequence[str] = (CHANNEL,)) -> list[tuple]:
-    """The sources of defrags that applied or are still open: each one's blob, when it came in, and its status."""
-    return con.execute("SELECT blob, received_at, status FROM raw_source WHERE list_contains(?, channel)", [list(channels)]).fetchall()
+    """The sources of defrags that applied or are still open: each one's blob, when it came in, its status, and its change."""
+    return con.execute("SELECT blob, received_at, status, change FROM raw_source WHERE list_contains(?, channel)", [list(channels)]).fetchall()
 
 
-def past(space: Space, rows: list[tuple]) -> Past:
-    """What earlier defrags did, from the rows of those that applied or are still open, and from the rejected ones in git."""
+def past(space: Space, rows: list[tuple], aside: Collection[str] = ()) -> Past:
+    """What earlier defrags did, from the rows of those that applied or are still open, and from the rejected ones in git.
+    The changes in aside, which no model works on, don't say what stage a run is in."""
     found = Past()
     texts = space.repo.read_blobs({row[0] for row in rows})
-    for blob, received, status in rows:
+    for blob, received, status, change in rows:
         group = close.read(texts[blob].decode("utf-8", "replace"))
         if group is None:
             continue
         found.groups.append(group)
-        if status == "queued":
+        if status == "queued" and change not in aside:
             found.stage = "gather" if group.kind == "join" else group.kind
         if group.kind in ("gather", "join"):
             at = datetime.fromisoformat(received).timestamp()
@@ -252,31 +253,32 @@ def apart(rules: Mapping[str, str], first: str, other: str) -> bool:
     return first in rules and other in rules and rules[first] != rules[other]
 
 
-def look(space: Space, index: Index) -> State:
-    """Works out a space's state from its index, which is only held while its rows are read."""
+def look(space: Space, index: Index, aside: Collection[str] = ()) -> State:
+    """Works out a space's state from its index, which is only held while its rows are read. The queued changes in aside,
+    which no model works on, don't count as open or queued."""
     with index.reading() as snapshot:
         con, settings = snapshot.con, snapshot.config["defrag"]
         claims, sources, disputes = close.claims(con), earlier(con), disputed(con)
         rules = projects.rules(con, approvals.your_files(space.approvals))
-        rows = con.execute("SELECT status, channel = ? FROM raw_source WHERE change IS NOT NULL", [CHANNEL]).fetchall()
+        rows = con.execute("SELECT status, channel = ?, change FROM raw_source WHERE change IS NOT NULL", [CHANNEL]).fetchall()
         (last,) = con.execute("SELECT max(received_at) FROM raw_source WHERE channel = ?", [CHANNEL]).fetchone()
         (merged,) = con.execute("SELECT count(DISTINCT claim_id) FROM fact_claim_version WHERE status = 'replaced' AND recorded_to IS NULL AND (reason = ? OR ends_with(reason, ?))", [close.MERGED, f"; {close.MERGED}"]).fetchone()
-    study, before = close.study(claims, settings["similar"]), past(space, sources)
+    study, before = close.study(claims, settings["similar"]), past(space, sources, aside)
     study = replace(study, pairs=tuple(pair for pair in study.pairs if not apart(rules, pair[0], pair[1])))
-    waiting = [ours for status, ours in rows if status == "queued"]
+    waiting = [ours for status, ours, change in rows if status == "queued" and change not in aside]
     return State(
         study.fragmentation, groups(study, before, settings, disputes), sum(map(len, study.pages.values())), len(study.pages), sum(waiting),
         len(waiting) - sum(waiting), last, settings, before.joined, merged, sum(main_page(page, study.pages) != page for page in study.pages), before.stage,
     )  # fmt: skip
 
 
-def run(space: Space, index: Index, stage: int = 0, now: datetime | None = None) -> tuple[list[dict], int | None]:
+def run(space: Space, index: Index, stage: int = 0, now: datetime | None = None, aside: Collection[str] = ()) -> tuple[list[dict], int | None]:
     """Opens a queued change for each group of the first stage, from this one on, that has any, up to the limit.
     Returns their receipts and the stage to go on with once they're distilled, or None when there's nothing left. The
     last stage goes on until then, since a page can have more claims than one change looks at. While changes from
-    a run are queued, it opens none."""
+    a run are queued, but for those in aside, it opens none."""
     close_gone(space, index)
-    state = look(space, index)
+    state = look(space, index, aside)
     if state.open:
         return [], stage
     client = f"knowr defrag {__version__}"
@@ -633,8 +635,9 @@ def _merge(index: int, operation: dict, base: Base, limit: int, in_dispute: set[
 
 def _outdated(index: int, operation: dict, base: Base, worksheet: Worksheet, limit: int, in_dispute: set[str]) -> list[Problem]:
     """What's wrong with removing or rewriting a claim that a check says is outdated. A newer claim outdates an older
-    one, and what a person wrote outdates an agent's note, never the other way around. The text left of a claim has only
-    words it had, and its commands whole."""
+    one, and what a person wrote outdates an agent's note, never the other way around. A general rule outdates a claim
+    about one subject only when what goes is mostly what the rule said before it changed. The text left of a claim has
+    only words it had, and its commands whole."""
     assert worksheet.group is not None
     problems = _text(index, "reason", operation["reason"], NOTE_LIMIT, one_line=False)
     claim_id, by = operation["claim"], operation["by"]
@@ -650,6 +653,10 @@ def _outdated(index: int, operation: dict, base: Base, worksheet: Worksheet, lim
         why = f"the person wrote {claim_id}" if (mine["by"], theirs["by"]) == ("person", "agent") else f"{claim_id} is newer" if mine["by"] == theirs["by"] and mine["written"] > theirs["written"] else ""
         if why:
             problems.append(Problem(index, "claim", f"{why}, so {by} doesn't make it outdated. If only one of them can hold, change {by} instead, with {claim_id} in by. If both can, leave both", kind="consistency"))
+        elif page_kind(theirs["page"]) == "policy" and page_kind(mine["page"]) != "policy":
+            gone = lost_words(operation.get("text") or "", [mine["text"]])
+            if 2 * len(lost_words(" ".join(theirs.get("was", ())), gone)) > len(gone):
+                problems.append(Problem(index, "claim", f"{by} is a general rule, so it doesn't make what {claim_id} says about its own subject outdated. Leave both", kind="consistency"))
     if operation["op"] == "remove_claim" and worksheet.group.still and not problems:
         words = lost_words("", [_claim(base, claim_id).text])
         if 2 * len(lost_words(" ".join(worksheet.group.still), words)) <= len(words):

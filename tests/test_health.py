@@ -358,6 +358,20 @@ def test_an_action_that_fits_no_watcher_is_refused(kept, action, part, error):
     assert not kept.paused_file.exists()
 
 
+def test_a_change_is_set_aside_once_every_model_there_gave_up_on_it(kept):
+    def gave_up(*names: str, **state) -> dict:
+        return {"name": "qwen", "failures": [{"space": "me", "change": name} for name in names], **state}
+
+    assert kept.set_aside("me") == set()
+    kept.report(report(1, state=gave_up("c0000000a", "c0000000b")))
+    assert kept.set_aside("me") == {"c0000000a", "c0000000b"} and kept.set_aside("other") == set()
+    kept.report(report(2, state=gave_up("c0000000b")))
+    kept.report(report(3, state=gave_up(space="other")))
+    assert kept.set_aside("me") == {"c0000000b"}
+    kept.try_again("me", "c0000000b")
+    assert kept.set_aside("me") == set()
+
+
 def test_trying_a_change_again_reaches_the_model_that_gave_up_on_it(kept):
     stuck = {"name": "qwen", "failures": [{"space": "me", "change": "c0000000a"}, {"space": "me", "change": "c0000000b"}]}
     kept.report(report(1, state=stuck))

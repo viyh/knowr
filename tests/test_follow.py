@@ -363,7 +363,7 @@ def test_claims_on_one_page_are_checked_when_they_are_less_alike():
 
 def test_an_outdated_claim_goes_and_what_a_person_wrote_never_yields_to_a_note(service):
     [mine] = told(service, MINE, SPACES, day="2026-12-01")
-    [note] = told(service, NOTES, "Rowan indents with tabs.", where=SHED, day="2026-12-20")
+    [note] = told(service, NOTES, "Rowan indents with tabs.", day="2026-12-20")
     group = close.Group("check", (mine, note))
     [problem] = checked(service, group, {"op": "remove_claim", "claim": mine, "by": note, "reason": "The note is newer."})["problems"]
     assert problem["message"].startswith(f"the person wrote {mine}, so {note} doesn't make it outdated.")
@@ -380,7 +380,7 @@ def test_an_older_note_doesnt_outdate_a_newer_one(service):
 
 def test_a_check_keeps_each_command_whole(service):
     [note] = told(service, NOTES, "Build the shed plans with `make plans --size a3`, on the old printer.", where=SHED)
-    [mine] = told(service, MINE, "Print shed plans on the new printer.")
+    [mine] = told(service, MINE, "Print shed plans on the new printer.", where=SHED)
     group = close.Group("check", (mine, note))
     left = {"op": "replace_claim", "claim": note, "text": "Build the shed plans with `--size a3`.", "by": mine, "reason": "New printer."}
     [problem] = checked(service, group, left)["problems"]
@@ -406,7 +406,7 @@ def test_a_check_shows_what_a_claim_said_before(service):
 
 def test_a_check_that_removes_a_claim_is_asked_once_about_the_rest_of_it(service):
     [note] = told(service, NOTES, API, where="pages/reference/press.md")
-    [mine] = told(service, MINE, "The press API listens on port 4250.")
+    [mine] = told(service, MINE, "The press API listens on port 4250.", where="pages/reference/press.md")
     [opened] = follow.open_checks(here(service), [close.Group("check", (mine, note))])
     service.refresh(here(service))
     space = here(service)
@@ -454,6 +454,16 @@ def test_a_check_leaves_a_projects_rule_beside_a_general_one(service):
     assert result["removed"] == [] and "rules for different places" in result["approvals"] and len(said(service)) == 2
 
 
+def test_a_general_rule_leaves_what_a_claim_says_about_one_subject(service):
+    [note] = told(service, NOTES, "Paint the shed only with oil paint.", where=SHED)
+    [rule] = told(service, MINE, "Paint with water-based paint.", day="2026-12-20")
+    group = close.Group("check", (note, rule))
+    [problem] = checked(service, group, {"op": "remove_claim", "claim": note, "by": rule, "reason": "The rule is newer."})["problems"]
+    assert problem["message"] == f"{rule} is a general rule, so it doesn't make what {note} says about its own subject outdated. Leave both"
+    [problem] = checked(service, group, {"op": "replace_claim", "claim": note, "text": "Paint the shed.", "by": rule, "reason": "The rule is newer."})["problems"]
+    assert "is a general rule" in problem["message"] and set(said(service)) == {note, rule}
+
+
 def test_a_check_needs_the_claim_that_shows_it_and_adds_no_words(service):
     first, second = told(service, NOTES, TABS, "The shed is green and has two doors.")
     group = close.Group("check", (first, second))
@@ -491,6 +501,19 @@ def test_upkeep_follows_what_changed_once_everything_is_distilled(service, searc
     assert (item["status"], item["starts"], item["origins"]) == ("queued", "Check 2 claims against each other", ["told via check"])
     distilled(service, item["change"], skipped=False)
     assert service.follow(here(service)) == 0 and review.summary(here(service).repo) == []
+
+
+def test_a_change_the_model_gave_up_on_doesnt_hold_up_checks(service, search_model, monkeypatch):
+    told(service, MINE, "Install packages with Crate.")
+    told(service, NOTES, "Rowan installs packages with Crate in every project.", where=SHED)
+    stuck = sent(service, "~/.codex/memories/barn.md", "The barn is red.\n")["receipt"]["change"]
+    service.search.wake()
+    monkeypatch.setattr(service, "chosen", lambda: "small")
+    assert service.follow(here(service)) == 0 and service.fragmentation(here(service)).queued == 1
+    report = {"id": "00000000000000ab", "part": "distill", "every": 5, "state": {"name": "small", "failures": [{"space": "me", "change": stuck}]}}
+    service.health.report(report)
+    assert service.fragmentation(here(service)).queued == 0
+    assert service.follow(here(service)) == 1
 
 
 def test_a_rule_two_projects_share_is_each_ones_own(service):

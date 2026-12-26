@@ -55,7 +55,7 @@ Runs start:
 
 Each later stage of a run also waits for a chosen model that isn't paused, and for the search model to have read every claim.
 
-The watcher distills them after every other change. A worksheet has the claims to look at in full, the sections of their subjects' pages, and the paths of the other pages. A gather's has an outline of each page instead: its title, sections, and number of claims, the 3 claims most like the rest of the page, the 3 files most of its claims come from, up to 3 subjects its claims are near, and in `apart`, the pairs of pages that a person kept apart by rejecting or undoing a join. The instructions are the defrag guide (`src/knowr/schemas/defrag.md`, `knowr schema defrag`), version `defrag/0.2`, and `answer_with` names the operations an answer can have. `distill` over MCP, and `knowr distill` without `--model`, pass over a run's changes unless one is named. `knowr distill --model` takes them in turn. The operations are in [`defrag-operations.schema.json`](../src/knowr/schemas/defrag-operations.schema.json):
+The watcher distills them after every other change. A worksheet has the claims to look at in full, the sections of their subjects' pages, and the paths of the other pages. A gather's has an outline of each page instead: its title, sections, and number of claims, the 3 claims most like the rest of the page, the 3 files most of its claims come from, up to 3 subjects its claims are near, and in `apart`, the pairs of pages that a person kept apart by rejecting or undoing a join. The instructions are the defrag guide (`src/knowr/schemas/defrag.md`, `knowr schema defrag`), version `defrag/0.3`, and `answer_with` names the operations an answer can have. `distill` over MCP, and `knowr distill` without `--model`, pass over a run's changes unless one is named. `knowr distill --model` takes them in turn. The operations are in [`defrag-operations.schema.json`](../src/knowr/schemas/defrag-operations.schema.json):
 
 | Operation | Stage | Fields | Effect |
 |---|---|---|---|
@@ -92,7 +92,7 @@ On the last try, operations that still fail are left out, and their claims stay 
 
 ## Checks
 
-A check compares claims that are close in meaning, so an outdated one doesn't stay beside a newer one. Upkeep opens checks while `check.enabled` is on, once no source waits to be distilled, a model that distills is chosen, and it isn't paused; a defrag waits until none is left. Each is a queued change on the `check` channel, with trust `agent`, and at most `check.limit` are opened at a time.
+A check compares claims that are close in meaning, so an outdated one doesn't stay beside a newer one. Upkeep opens checks while `check.enabled` is on, once no source waits to be distilled, a model that distills is chosen, and it isn't paused; a defrag waits until none is left. A change the model gave up on doesn't hold up either one. Each is a queued change on the `check` channel, with trust `agent`, and at most `check.limit` are opened at a time.
 
 **What's checked:**
 
@@ -114,6 +114,7 @@ When it isn't clear that a claim is outdated, it stays.
 - A replacement has no word its claim doesn't have, and keeps each command in backticks whole.
 - A claim isn't removed when the lines still there have at least half of its words.
 - An agent's claim never outdates a person's, and an older claim never outdates a newer one by the same kind of author.
+- A claim on a `policy` page doesn't outdate one on another kind of page, unless at least half of the words that would go are in what it said before it changed.
 - Rules for different places both stay.
 
 ## Index (DuckDB, rebuildable)

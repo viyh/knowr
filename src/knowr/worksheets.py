@@ -24,7 +24,7 @@ DEFRAG = "defrag"
 """The channel of sources that name claims and pages to defrag, instead of text to interpret."""
 CHECK = "check"
 """The channel of sources that name claims to check against each other."""
-DEFRAG_INSTRUCTIONS = "defrag/0.2"
+DEFRAG_INSTRUCTIONS = "defrag/0.3"
 DEFRAG_OPS = {
     "gather": ("join_pages",),
     "join": ("create_page", "move_claims"),

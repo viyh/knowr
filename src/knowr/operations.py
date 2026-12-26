@@ -483,7 +483,7 @@ def _limits(submission: dict, max_operations: int, claim_limit: int) -> list[Pro
     for index, operation in enumerate(operations):
         op = operation["op"]
         if op in ("add_claim", "replace_claim"):
-            problems += _text(index, "text", operation["text"], claim_limit)
+            problems += _claim_text(index, operation["text"], claim_limit)
             if "[^" in operation["text"]:
                 problems.append(Problem(index, "text", "claim text can't contain footnote markup; knowr adds the footnote"))
         if op in CHANGES and operation["reason"].strip():
@@ -509,6 +509,14 @@ def _limits(submission: dict, max_operations: int, claim_limit: int) -> list[Pro
         if entry["note"] is not None:
             problems += _text(None, f"skipped[{number}].note", entry["note"], NOTE_LIMIT, one_line=False)
     return problems
+
+
+def _claim_text(index: int, text: str, limit: int) -> list[Problem]:
+    """What's wrong with a claim's text by itself. Text that's too long is to be split."""
+    if len(text) <= limit:
+        return _text(index, "text", text, limit)
+    message = f"text is {len(text)} characters; the most is {limit}. Keep one fact in it, and put each of the others in an add_claim of its own that cites the same lines"
+    return [Problem(index, "text", message, kind="length")]
 
 
 def _text(index: int | None, name: str, value: str, limit: int, one_line: bool = True) -> list[Problem]:

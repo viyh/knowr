@@ -286,6 +286,23 @@ def test_retries_ask_for_only_the_fixes(served, fake, models):
     assert "Knowr-Ops: create_page=1, add_claim=1" in shown["message"]
 
 
+def test_a_claim_that_is_too_long_is_split_on_a_retry(served, fake, models):
+    change = tell(served, STORAGE + "Model case 7.\n")
+    long = json.loads(ops("pages/reference/model-seven.md"))
+    good = long["operations"][1]
+    long["operations"][1] = {**good, "text": " ".join([good["text"]] * 40)}
+    other = {**good, "text": "The backup has a time."}
+    fake.answers += [json.dumps(long), json.dumps({"fixes": [{"index": 1, "operation": good}], "add": [other]})]
+    served.env["FAKE_MODEL_KEY"] = "x"
+    try:
+        result = distill(served, "fake", "--change", change)
+    finally:
+        del served.env["FAKE_MODEL_KEY"]
+    assert result.returncode == 0 and ": waiting by fake in 2 tries, 3 operations, " in result.stdout, result.stdout + result.stderr
+    asked = fake.requests[1]["body"]["messages"][3]["content"]
+    assert "put each of the others in an add_claim of its own" in asked and asked.endswith(answers.SPLIT)
+
+
 def test_a_retry_asks_for_missed_lines_and_adds_what_comes_back(served, fake, models):
     change = tell(served, STORAGE + "The pool has 4 disks.\nModel case 34.\n")
     first = json.loads(ops("pages/reference/model-34.md"))

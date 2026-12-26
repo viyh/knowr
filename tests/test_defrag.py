@@ -576,6 +576,15 @@ def test_a_defrag_whose_claims_are_gone_closes(boats):
     assert review.summary(space.repo) == [] and space.repo.resolve(f"refs/heads/knowr/rejected/{change}")
 
 
+def test_a_defrag_the_model_gave_up_on_doesnt_hold_up_the_next(boats):
+    space, index = boats
+    change = opened(space, SAME)
+    state = defrag.look(space, index)
+    assert (state.open, state.stage) == (1, "similar") and defrag.run(space, index) == ([], 0)
+    state = defrag.look(space, index, {change})
+    assert (state.open, state.stage) == (0, None) and defrag.run(space, index, aside={change}) != ([], 0)
+
+
 def test_searches_and_lint_leave_defrag_to_itself(boats):
     from knowr.ask import ask
 

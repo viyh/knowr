@@ -255,6 +255,13 @@ class Health:
             self._add("again", f"{' and '.join(names)} was told to try a change again" if len(names) == 1 else f"{' and '.join(names)} were told to try a change again", space, change)
             return names
 
+    def set_aside(self, space: str) -> frozenset[str]:
+        """The changes in a space that every running model there gave up on and wasn't told to try again."""
+        with self._lock:
+            parts = [part for part in self._parts.values() if part.kind == "distill" and part.status == "running" and part.state.get("space") in (None, space)]
+            found = [{change for name, change in part.failures - part.again if name == space} for part in parts]
+        return frozenset(set.intersection(*found)) if found else frozenset()
+
     def locked(self) -> set[str]:
         """The models whose keys the running distill watcher doesn't have."""
         with self._lock:
