@@ -584,17 +584,16 @@ export async function read() {
   return health;
 }
 
-/** Runs update every few seconds for as long as a page is shown, and keeps its times counting. */
+/** Every few seconds for as long as a page is shown, moves its times on and runs update. */
 export function follow(page, update, failed) {
-  let asked = Date.now();
   let asking = false;
-  const next = () => setTimeout(each, 1000 - ((Date.now() + offset) % 1000));
+  const next = () => setTimeout(each, EVERY - ((Date.now() + offset) % EVERY));
   const each = async () => {
     if (!page.isConnected) return;
     next();
     if (document.hidden) return;
     page.querySelectorAll("[data-since], [data-step]").forEach(tick);
-    if (asking || Date.now() - asked < EVERY) return;
+    if (asking) return;
     asking = true;
     try {
       await update();
@@ -602,7 +601,6 @@ export function follow(page, update, failed) {
       if (error.status === 401) return location.reload();
       failed?.(error);
     } finally {
-      asked = Date.now();
       asking = false;
     }
   };
