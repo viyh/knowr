@@ -144,4 +144,4 @@ def test_the_defaults_are_the_hooks():
 
 
 def test_the_public_cases_are_valid():
-    assert len(ask_eval.select([ask_eval.CASES], [])) == 91
+    assert len(ask_eval.select([ask_eval.CASES], [])) == 92

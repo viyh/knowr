@@ -1,0 +1,13 @@
+id: noise-07
+category: noise
+fixture: library
+prompts:
+  - yes, in that order
+  - run it again
+  - start over
+  - what changed?
+  - pin it
+  - don't change that
+  - we don't need it
+expect:
+  nothing: true

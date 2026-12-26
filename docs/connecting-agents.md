@@ -31,7 +31,7 @@ An agent calls `ask` when it decides to. Hooks make that automatic in Claude Cod
 
 Codex skips a new or changed hook, without a message, until you trust it.
 
-- **What matches:** a note that has at least two of your prompt's words (`--min-terms`), in its text, its headings, or its page's title or `keywords`, or a claim close to your prompt in meaning. Notes need a closer match than `ask` does, so a loosely worded prompt may still need `ask`, which the agent calls through MCP.
+- **What matches:** a note that has at least two of your prompt's words (`--min-terms`), in its text, its headings, or its page's title or `keywords`, or a claim close to your prompt in meaning. Everyday words don't count, so "thanks, looks good" adds nothing. When only one word is left, as in "what about the kiln?", it must be what a page is about. Notes need a closer match than `ask` does, so a loosely worded prompt may still need `ask`, which the agent calls through MCP.
 - **Your project comes first:** notes about the project you're in rank higher. knowr finds them by the session's folder: pages named for it, and facts collected from it. If your prompt names another project, nothing is moved up.
 - **It stays out of the way:** nothing is added when nothing matches, and if knowr isn't running, your prompt goes through as usual.
 

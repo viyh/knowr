@@ -1,6 +1,7 @@
 """ask: passages, the topic map, and whole pages from the index, within a token budget."""
 
 import math
+import re
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -41,6 +42,8 @@ RANK_OFFSET = 60
 """Added to each rank before taking its reciprocal."""
 PROJECT_PAGES = 10
 """The most pages of the session's project a table of contents lists when it has no room for every page."""
+CONTRACTION = re.compile(r"\b\w+n['’]t\b|['’](?:ll|ve)\b", re.I)
+"""Everyday words whose pieces, such as the don of don't, would count as words of a query."""
 SOURCES = "queued sources"
 # Sources a newer source from the same origin replaces; ask shows only the newest.
 HIDDEN = (
@@ -106,7 +109,8 @@ def answer(
     tool: str | None = None,
 ) -> Answer:
     """ask, with a count of what it found. With min_terms, a query matches only items that have that many of its words,
-    in their text, their headings, or their page's title or keywords, or claims close to it in meaning. With as_of, a
+    in their text, their headings, or their page's title or keywords, or claims close to it in meaning; when only one
+    word counts, it must be what the page or queued source is about, and when none does, nothing matches. With as_of, a
     date, it answers from the claims as they stood then. With folder, the one an agent's session is in, what belongs to
     that project ranks higher. With narrow, a query keeps only some of what it finds. With archived, a query also
     finds archived claims, and a page is shown with them. tool names the session's agent, such as codex, so the standing
@@ -166,10 +170,11 @@ def answer(
             if asked:
                 _favor(match, asked)
             _keep_enough_terms(snapshot, match, min_terms)
-            if model and vector and snapshot.vectors == model.name:
-                near = _near(snapshot, vector, model.cutoff(min_terms > 1), asked, keeps, narrow.archived)
+            notes = min_terms > 1
+            if model and vector and snapshot.vectors == model.name and (match.terms or not notes):
+                near = _near(snapshot, vector, model.cutoff(notes), asked, keeps, narrow.archived)
                 match.items = _merged(match.items, near)
-                _drop_weak(snapshot, match, vector, model.cutoff(min_terms > 1))
+                _drop_weak(snapshot, match, vector, model.cutoff(notes), notes)
             gaps = _gaps(snapshot, match, narrow.archived) if min_terms == 1 and not narrow.exact else []
             body, shown = _passages(snapshot, match, budget, gaps)
             header, found = f'ask "{query}"', len(match.items)
@@ -294,6 +299,7 @@ class Match:
 
 def _match(snapshot: Snapshot, query: str, with_sources: bool = False, archived: bool = False) -> Match:
     con = snapshot.con
+    query = CONTRACTION.sub(" ", query)
     terms = list(dict.fromkeys(con.execute("SELECT raw_term, term FROM fts_main_every_doc.analyze_text(?)", [query]).fetchall()))
     hits = con.execute(
         f"""
@@ -450,10 +456,16 @@ def _keeps(snapshot: Snapshot, narrow: Narrow) -> Callable[[Item], bool]:
 def _keep_enough_terms(snapshot: Snapshot, match: Match, min_terms: int) -> None:
     """Drops items with fewer of the query's words than min_terms, or than the query has if that's fewer, and marks
     those with every word. A page's title and frontmatter keywords count for everything on it, and a heading for
-    everything under it."""
+    everything under it. With min_terms, a word that's alone counts only where it's the subject: in a page's title or
+    keywords, or in what a queued source starts with."""
     stems = {term for _, term in match.terms}
     needed = min(min_terms, len(stems))
     if len(stems) <= 1:
+        if min_terms > 1:
+            pages, sources = (sorted({name for item in match.items if (name := getattr(item, key))}) for key in ("page", "raw_path"))
+            subjects = {**_subjects(snapshot, pages), **_starts(snapshot.con, sources)}
+            about = {name for name, words in zip(subjects, _words(snapshot.con, list(subjects.values()), stems), strict=True) if words}
+            match.items = [item for item in match.items if (item.page or item.raw_path) in about]
         for item in match.items:
             item.has_all = True
         return
@@ -462,9 +474,8 @@ def _keep_enough_terms(snapshot: Snapshot, match: Match, min_terms: int) -> None
     places = list(dict.fromkeys((item.page, item.section) for item in match.items if item.page))
     pages = list(dict.fromkeys(page for page, _ in places))
     paths = _section_paths(snapshot.con, pages)
-    rows = snapshot.con.execute("SELECT path, title, keywords FROM every_page WHERE list_contains(?, path)", [pages]).fetchall() if pages else []
-    subjects = {page: [title or "", *(keywords or [])] for page, title, keywords in rows}
-    around = [" ".join([*subjects.get(page, []), *paths.get((page, section), ())]) for page, section in places]
+    subjects = _subjects(snapshot, pages)
+    around = [" ".join([subjects.get(page, ""), *paths.get((page, section), ())]) for page, section in places]
     context = dict(zip(places, _words(snapshot.con, around, stems), strict=True))
     found = _words(snapshot.con, [item.text for item in match.items], stems)
     kept = []
@@ -474,6 +485,12 @@ def _keep_enough_terms(snapshot: Snapshot, match: Match, min_terms: int) -> None
         if count >= needed:
             kept.append(item)
     match.items = kept
+
+
+def _subjects(snapshot: Snapshot, pages: list[str]) -> dict[str, str]:
+    """Each page's title and frontmatter keywords."""
+    rows = snapshot.con.execute("SELECT path, title, keywords FROM every_page WHERE list_contains(?, path)", [pages]).fetchall() if pages else []
+    return {page: " ".join([title or "", *(keywords or [])]) for page, title, keywords in rows}
 
 
 def _favor(match: Match, project: projects.Project) -> None:
@@ -526,9 +543,10 @@ def _merged(items: list[Item], near: list[Item]) -> list[Item]:
     return [item for item in items if item.has_all] + [found[place] for place in rest]
 
 
-def _drop_weak(snapshot: Snapshot, match: Match, vector: list[float], cutoff: float) -> None:
+def _drop_weak(snapshot: Snapshot, match: Match, vector: list[float], cutoff: float, notes: bool) -> None:
     """Drops claims much further from the query's meaning than the closest one. A claim with every word of the query
-    stays, and so do claims the search model hasn't read yet and text that isn't a claim."""
+    stays, unless it's for notes on a prompt, and so do claims the search model hasn't read yet and text that isn't a
+    claim."""
     claims = list({item.claim_id for item in match.items if item.claim_id})
     close = dict(
         snapshot.con.execute(
@@ -540,7 +558,7 @@ def _drop_weak(snapshot: Snapshot, match: Match, vector: list[float], cutoff: fl
         ).fetchall()
     )
     least = CLOSE_SHARE * max([cutoff, *close.values()])
-    match.items = [item for item in match.items if item.has_all or close.get(item.claim_id, least) >= least]
+    match.items = [item for item in match.items if (item.has_all and not notes) or close.get(item.claim_id, least) >= least]
 
 
 def _gaps(snapshot: Snapshot, match: Match, archived: bool = False) -> list[str]:
@@ -822,19 +840,25 @@ def _queued(con) -> list[tuple]:
         ORDER BY CAST(received_at AS TIMESTAMPTZ) DESC NULLS LAST, path DESC
         """
     ).fetchall()
-    lines: dict[str, list[str]] = {}
-    query = f"SELECT raw_path, text FROM doc WHERE kind = 'source' AND line_from <= {SOURCE_HEAD_LINES} AND list_contains(?, raw_path)"
-    for raw_path, text in con.execute(query + " ORDER BY raw_path, line_from", [[row[0] for row in rows]]).fetchall():
-        lines.setdefault(raw_path, []).append(text)
+    starts = _starts(con, [row[0] for row in rows])
     return [
         (
             path,
             _source_label(channel, tool, source, status, received),
             _group(origin_path, project, tool or channel),
-            first_line(lines.get(path, [])),
+            starts.get(path, ""),
         )
         for path, channel, tool, source, origin_path, project, status, received in rows
     ]
+
+
+def _starts(con, paths: list[str]) -> dict[str, str]:
+    """What each queued source starts with: its description, or else its first line."""
+    lines: dict[str, list[str]] = {}
+    query = f"SELECT raw_path, text FROM doc WHERE kind = 'source' AND line_from <= {SOURCE_HEAD_LINES} AND list_contains(?, raw_path)"
+    for path, text in con.execute(query + " ORDER BY raw_path, line_from", [paths]).fetchall():
+        lines.setdefault(path, []).append(text)
+    return {path: first_line(found) for path, found in lines.items()}
 
 
 def _group(origin_path: str | None, project: str | None, fallback: str | None) -> str:

@@ -69,6 +69,15 @@ def test_a_minimum_of_words_needs_close_meaning_instead(notes):
     assert answer(index, "fix the typo on line 3", min_terms=2).text.endswith("No matches.")
 
 
+def test_notes_on_a_prompt_need_more_than_the_same_everyday_words(notes):
+    space, index = notes
+    commit(space, {"pages/reference/harbor.md": page(("Ferry", "k333333", "The ferry leaves from the far point of the harbor, and seats on deck are good in summer.", None), title="Harbor")})
+    for prompt in ("that's a good point", "yes, in that order", "what is it?"):
+        assert ids(answer(index, prompt, min_terms=2)) == [], prompt
+    assert ids(answer(index, "good point")) == ["k333333"]
+    assert ids(answer(index, "encryption?", min_terms=2)) == ["k111111"]
+
+
 def test_only_new_and_changed_claims_are_read_again(notes, monkeypatch):
     space, index = notes
     before = vectors(index)

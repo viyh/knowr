@@ -498,6 +498,28 @@ def test_page_keywords_count_toward_min_terms(space):
     assert shown("garbage pickup on Tuesday", 3) == {"k111111"}
 
 
+def test_a_lone_word_counts_only_for_what_a_page_is_about(space):
+    index = Index(space)
+    pages = {
+        "pages/reference/kiln.md": "---\ntitle: Kiln\nkeywords: [pottery]\n---\n# Kiln\n\n- The door sticks.[^k111111]\n\n[^k111111]: raw/x.md#L1\n",
+        "pages/reference/shed.md": "---\ntitle: Shed\n---\n# Shed\n\n- It's a good place to order clay for the kiln, so don't move it.[^k222222]\n\n[^k222222]: raw/x.md#L1\n",
+    }
+    for path, text in pages.items():
+        (space.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (space.root / path).write_text(text)
+    space.repo.run("add", "--all")
+    space.repo.run("commit", "--quiet", "--message", "pages")
+
+    def shown(query, min_terms=2):
+        return {item.claim_id for item in answer(index, query, min_terms=min_terms).shown}
+
+    for query in ("thanks, looks good", "yes, in that order", "I don't want that", "don't move", "yes"):
+        assert shown(query) == set(), query
+    assert shown("what about the kiln?") == shown("pottery") == {"k111111"}
+    assert shown("good clay") == {"k222222"}
+    assert shown("good", 1) == {"k222222"} and shown("don't", 1) == set()
+
+
 def test_titles_and_headings_count_toward_min_terms(space):
     index = Index(space)
     text = (
