@@ -716,7 +716,7 @@ def _map(snapshot: Snapshot, query: str, budget: int) -> str:
         lines = [_page_line(details[page]) + _matched(match.page_words.get(page, set()), words, order)]
         if details[page]["keywords"]:
             lines.append(f"  keywords: {', '.join(details[page]['keywords'])}")
-        sections = [key for key in match.section_scores if key[0] == page and key in match.section_words]
+        sections = [key for key in match.section_scores if key[0] == page and key in match.section_words and key[1] in details[page]["sections"]]
         for key in sorted(sections, key=lambda key: (-match.section_scores[key], key[1])):
             path, claims, _ = details[page]["sections"][key[1]]
             lines.append(f"  - {' > '.join(path)} ({plural(claims, 'claim')})" + _matched(match.section_words[key], words, order))

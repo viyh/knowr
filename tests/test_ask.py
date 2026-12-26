@@ -281,6 +281,15 @@ pages/reference/ssh.md: SSH (reference, 3 claims, changed 2026-11-02), matched: 
     assert ask(index, "key box", map=True, budget=40) == 'ask --map "key box" (budget 40, used 14)\n\nMore: pages/reference/ssh.md, pages/reference/hosts.md'
 
 
+def test_the_map_leaves_out_a_heading_with_nothing_under_it(basic):
+    space, index = basic
+    path = space.root / "pages/reference/ssh.md"
+    path.write_text(path.read_text().replace("## Key exchange\n", "## Certificates\n\n## Key exchange\n"))
+    space.repo.run("commit", "--quiet", "--all", "--message", "An empty heading")
+    found = body(ask(index, "certificates yubikey", map=True))
+    assert "  - Keys (1 claim), matched: yubikey" in found and "Certificates" not in found
+
+
 def test_a_page_is_fetched_whole_or_cut_at_the_budget(basic):
     space, index = basic
     text = (space.root / "pages" / "reference" / "ssh.md").read_text().rstrip("\n")
