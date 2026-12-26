@@ -49,10 +49,10 @@ def answer(tool: str, text: str, client: Client, space: str, budget: int, min_te
     if event is None:
         return None
     if event.prompt is None:
-        body = {"budget": min(start_budget, MAX_BUDGET), "tool": tool}
+        body = {"budget": min(start_budget, MAX_BUDGET), "tool": tool, "hook": "session"}
         note = START_NOTE
     else:
-        body = {"query": event.prompt[:MAX_QUERY], "budget": min(budget, MAX_BUDGET), "min_terms": min_terms}
+        body = {"query": event.prompt[:MAX_QUERY], "budget": min(budget, MAX_BUDGET), "min_terms": min_terms, "hook": "prompt"}
         note = PROMPT_NOTE
     if event.folder:
         body["folder"] = event.folder

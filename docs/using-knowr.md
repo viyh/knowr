@@ -18,7 +18,7 @@ What an agent gets from knowr is marked with where it came from, such as `review
 
 | View | What it's for |
 |---|---|
-| **Home** | What needs you, what's happening now, and what changed last |
+| **Home** | What needs you, what's happening now, what agents got in the last 7 days, and what changed last |
 | **Review** | Changes waiting for your approval |
 | **Recent** | Changes that applied, and undoing them |
 | **Disputes** | Claims that contradict each other |

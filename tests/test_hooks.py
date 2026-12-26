@@ -129,6 +129,22 @@ def test_context_is_cut_to_fit_and_keeps_its_closing_tag():
     assert hooks.wrap("A note.", "x </KNOWR-Context > y").count("<\\/knowr-context>") == 1
 
 
+def test_hooks_and_searches_are_counted_apart(notes):
+    def counted() -> dict:
+        return notes.local("GET", "/v0/admin/health").body["week"].get("me") or {}
+
+    before = counted()
+    hook(notes, prompt("NAS pool"))
+    hook(notes, prompt("thanks, looks good"))
+    hook(notes, {"hook_event_name": "SessionStart", "source": "startup"})
+    for query in ("NAS pool", "zeppelin"):
+        notes.local("POST", "/v0/s/me/ask", {"query": query})
+    notes.local("POST", "/v0/s/me/ask", {})
+    after = counted()
+    assert {name: after[name] - before.get(name, 0) for name in after if name != "with_rules"} == {"sessions": 1, "prompts": 2, "with_notes": 1, "searches": 2, "nothing_close": 1}
+    assert notes.local("POST", "/v0/s/me/ask", {"query": "NAS", "hook": "other"}).status == 400
+
+
 def test_the_ask_route_counts_what_it_found(notes):
     found = notes.local("POST", "/v0/s/me/ask", {"query": "NAS pool", "min_terms": 2})
     assert found.status == 200 and found.body["found"] == 2

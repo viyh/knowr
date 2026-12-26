@@ -262,6 +262,10 @@ class Instance:
         return self.root / "paused.yaml"
 
     @property
+    def counts_file(self) -> Path:
+        return self.root / "counts.json"
+
+    @property
     def sessions_file(self) -> Path:
         return self.root / "sessions.json"
 

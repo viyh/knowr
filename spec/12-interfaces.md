@@ -20,7 +20,7 @@ Port 8765 in the container, published only on request and only on loopback ([02-
 
 In a path, `_` names the caller's default space: over the socket, `me`; for a token, its only space, or `me` if it can read it; otherwise the request gets 400 and must name one.
 
-- `POST /v0/s/{space}/ask`: `query`, `page`, `map`, `budget`, `min_terms`, `as_of`, `folder`, `tool`, and `archived`, each optional; returns `{"text": ..., "found": ...}` ([10-ask.md](10-ask.md)). `min_terms` (1 to 10) keeps only items that have that many of the query's words, in their text, their headings, or their page's title or frontmatter keywords; above 1, a lone word counts only where it's the subject ([Hooks](#hooks)). `found` counts what a query matched, or the pages and queued sources the map lists; it's null for a page.
+- `POST /v0/s/{space}/ask`: `query`, `page`, `map`, `budget`, `min_terms`, `as_of`, `folder`, `tool`, `archived`, and `hook`, each optional; returns `{"text": ..., "found": ...}` ([10-ask.md](10-ask.md)). `min_terms` (1 to 10) keeps only items that have that many of the query's words, in their text, their headings, or their page's title or frontmatter keywords; above 1, a lone word counts only where it's the subject ([Hooks](#hooks)). `found` counts what a query matched, or the pages and queued sources the map lists; it's null for a page. `hook` is `session` or `prompt` when a hook asks, which says how the request is counted ([Counts](#counts)).
 - `POST /v0/s/{space}/tell`: `source`, and optionally `note`, `media_type`, `channel`, `client`, and `confirm_personal_data`; returns a receipt ([07-tell-distill.md](07-tell-distill.md)). On the socket, `channel` is `cli` (the default), `mcp`, `vacuum`, or `share`. On the port, it's `http` (the default), `mcp`, `vacuum`, or `share`, `client` defaults to the `User-Agent`, and the envelope records the token's name.
 - `POST /v0/s/{space}/batch`: for the vacuum. `sources`, a list of up to 500 objects with `source` and optionally `media_type`, `note`, and `origin`, and optionally `client`. The channel is `vacuum`. Each source is checked on its own: a refused one is reported with its reason and problems, and the rest are stored, in changes split at `worksheet_budget`. The service fills in each origin's `previous`. Returns the changes and one result per source (`stored` or `duplicate` with a receipt, or `rejected`).
 - `GET /v0/s/{space}/origins/{tool}`: the latest source from each origin path a tool has sent, the one no later source names as `previous`: path, SHA-256, source, status, time received, the origin's label and project, and whether it's a deletion record. The vacuum uses it to skip unchanged files and record deleted ones.
@@ -86,7 +86,7 @@ The CLI runs inside the container. On the host, the repo's `scripts/knowr` calls
 
 `knowr-ui` is a separate package in the same image that uses only the local socket's API, like the MCP adapter. `knowr serve` runs it as a child process when `KNOWR_UI_PORT` is set, as it is in the image ([02-deploy.md](02-deploy.md#web-ui)), and signing in is described in [03-security.md](03-security.md#authentication). It uses the same words as the CLI and the files.
 
-- **Home:** where the UI opens. At the top, the status of the vacuum, distilling, search, and MCP, each a link to its part of Health. What needs a person: problems, waiting changes, open disputes, and changes a model gave up on. What's happening now: the model that distills and the vacuum, and whether each works or is paused. The changes that aren't distilled yet: how each source starts, where it came from, and when it arrived. And the last five changes that applied in the past week: a defrag's by what it looked at, with what it did or that it changed nothing, and for the changes the model distilled last, how many tries each took, why any failed, and how long it took. It updates every 3 seconds while it's open. A space that holds nothing yet gets first steps instead: connect an agent, start the vacuum, or add something.
+- **Home:** where the UI opens. At the top, the status of the vacuum, distilling, search, and MCP, each a link to its part of Health. What needs a person: problems, waiting changes, open disputes, and changes a model gave up on. What's happening now: the model that distills and the vacuum, and whether each works or is paused. What agents got in the last 7 days ([Counts](#counts)), with a link to turn on hooks if none has asked for anything. The changes that aren't distilled yet: how each source starts, where it came from, and when it arrived. And the last five changes that applied in the past week: a defrag's by what it looked at, with what it did or that it changed nothing, and for the changes the model distilled last, how many tries each took, why any failed, and how long it took. It updates every 3 seconds while it's open. A space that holds nothing yet gets first steps instead: connect an agent, start the vacuum, or add something.
 - **Review:** waiting changes, with why each waits, when it applies on its own, its changes by page (a replaced claim as a word-by-word difference), the lines each change cites, and its sources. Actions: approve, reject with a reason, and distill again.
 - **A queued change,** opened from Home, says whether a model gave up on it and how many parts of its last answer had problems, never their text, and can be tried again, kept without claims, or rejected. An action on any change names the commit that was shown, so a change that changed since is refused.
 - **Recent:** what applied in the last day, week, or month, and the disputes that settled, with what the kept claims say; an applied change that changed pages can be undone, with a reason.
@@ -120,7 +120,18 @@ It's plain JavaScript and CSS with no build step and nothing loaded from elsewhe
 - It always exits 0, so it never blocks a prompt: a bad event, an unknown space, or a service that isn't running adds nothing. Its errors go to standard error.
 - **The session's folder:** each request sends the event's `cwd` as `folder`, so notes about that project rank higher ([10-ask.md](10-ask.md#the-sessions-project)). A missing or relative one is left out.
 - `knowr connect` prints each agent's hooks to add; knowr never writes them. Codex skips a hook until the user trusts it.
-- The prompt and the folder are used for the search and aren't stored or logged.
+- The prompt and the folder are used for the search and aren't stored or logged. Only that a hook asked, and whether it got something, is counted.
+
+## Counts
+
+knowr counts what agents get, for each space and day in the service's time zone:
+
+- **Sessions** whose start a hook asked about, and how many got standing rules.
+- **Prompts** a hook asked about, and how many got notes.
+- **Searches:** `ask` with a query from anything but a hook, and how many found nothing close: nothing that the same query finds with `min_terms` 2. A page or a map isn't a search.
+- **Claims:** how many times each claim was in an answer to any of these, by its ID.
+
+The text of a prompt or a search, the folder, and the project are never kept, and searches in the web UI aren't counted. The counts are in `counts.json` in the data folder, which only its owner can read. Upkeep saves them, and so does the service when it stops. A day goes after 90 days. A file that can't be read starts over. `GET health` has each space's totals for the last 7 days, today included, as `week`.
 
 ## Runtime
 

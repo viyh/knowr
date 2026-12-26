@@ -56,6 +56,19 @@ function distilling(health) {
   });
 }
 
+/** What agents got from this space in the last 7 days. */
+function week(health) {
+  const used = health.week[state.space];
+  const cell = (name, value, note) => h("div", null, h("dt", null, name), h("dd", null, h("strong", null, value.toLocaleString()), h("span", null, note)));
+  return [
+    used && h("dl", null,
+      cell("Sessions", used.sessions, `${used.with_rules.toLocaleString()} got your rules`),
+      cell("Prompts", used.prompts, `${used.with_notes.toLocaleString()} got notes`),
+      cell("Searches", used.searches, `${used.nothing_close.toLocaleString()} found nothing close`)),
+    !(used?.sessions || used?.prompts) && h("p", { class: "none" }, h("span", null, "No session used knowr's hooks. With them, agents get your rules and notes without having to search. ", docs("connecting-agents.md#hooks", "Turn on hooks"))),
+  ];
+}
+
 const named = (id) => {
   const item = state.open.find((one) => one.change === id);
   return item ? title(item) : id;
@@ -107,6 +120,7 @@ export async function homeView(at) {
     [h("div"), (now) => welcome(now, agents), () => health.parts.map((part) => [part.part, part.status])],
     [h("div", at === "queue" ? { "data-reveal": "start" } : null), () => queued(health, () => draw(true)), () => [queue(health), all, running(health, "distill").length]],
     [h("div", { class: "tiles", role: "group", "aria-label": "Status" }), tiles, () => statuses(health)],
+    [h("div", { class: "metrics week" }), week, () => health.week[state.space]],
   ];
   const drawn = [];
   const draw = (force) => parts.forEach(([part, build, uses], index) => {
@@ -116,12 +130,12 @@ export async function homeView(at) {
     fill(part, build(health));
   });
   draw();
-  const [need, doing, last, first, rest, status] = parts.map(([part]) => part);
+  const [need, doing, last, first, rest, status, used] = parts.map(([part]) => part);
   const { pages, claims, description } = state.overview;
   const page = h("div", { class: "column home" },
     isNew() ? [heading("Welcome to knowr", "It remembers what you and your agents learn. This space is empty, so start with these."), first, status, box("Happening now", {}, doing)]
       : [heading("Home", [description && [description, h("br")], h("span", { class: "faint" }, `${count(pages.length, "page")} and ${count(claims, "claim")}`)]),
-        status, box("Needs you", {}, need), box("Happening now", {}, doing), rest, box("Latest changes", { beside: h("a", { href: link("recent") }, "See all") }, last)]);
+        status, box("Needs you", {}, need), box("Happening now", {}, doing), box(["Last 7 days ", info("week")], {}, used), rest, box("Latest changes", { beside: h("a", { href: link("recent") }, "See all") }, last)]);
   let latest = health.events[0]?.when;
   const fresh = isNew();
   follow(page, async () => {

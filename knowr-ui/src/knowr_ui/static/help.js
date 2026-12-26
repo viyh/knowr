@@ -38,6 +38,7 @@ export const TERMS = {
   queued: ["Queued", "Sources that haven't been turned into claims yet. You can already find them by searching."],
   data: ["Data", "The size of knowr's data folder: your pages, every source, and their history. Below it is the space left on that disk."],
   searches: ["Searches", "How many times agents, their hooks, and commands asked knowr something in the last hour. Searches you make in this web UI aren't counted."],
+  week: ["Last 7 days", "What agents got from this space. Hooks ask knowr when a session starts and with each prompt. Searches are the ones agents make themselves, and one finds nothing close when its best matches wouldn't be good enough to add to a prompt. Only counts are kept, for 90 days, never what was asked."],
   answering: ["Search time", "How long knowr took to answer those searches, on average."],
   speed: ["Distill speed", "How many tokens the model writes in a second, on average since it last started. A token is a short word or a piece of one."],
   pace: ["Time per change", "How long the model takes to finish one change, on average since it last started."],

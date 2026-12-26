@@ -15,6 +15,7 @@ from starlette.responses import JSONResponse, Response
 from knowr import __version__, archive, browse, choice, connect, distill, files, intake, keywords, lint, members, review, settings, settle, waiting
 from knowr.ask import Narrow
 from knowr.children import Adapter
+from knowr.counts import HOOKS
 from knowr.instance import DEFAULT_SPACE, Space, SpaceError, SpaceTaken, current_timezone
 from knowr.pages import KINDS
 from knowr.service import LOCKED, SIGN_IN_WAIT, ApiError, Caller, Service, StartError, check_files, log
@@ -65,8 +66,10 @@ async def instructions(request: Request) -> JSONResponse:
 
 async def ask_endpoint(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    fields = {"query": (str,), "page": (str,), "map": (bool,), "budget": (int,), "min_terms": (int,), "as_of": (str,), "folder": (str,), "archived": (bool,), "tool": (str,)}
+    fields = {"query": (str,), "page": (str,), "map": (bool,), "budget": (int,), "min_terms": (int,), "as_of": (str,), "folder": (str,), "archived": (bool,), "tool": (str,), "hook": (str,)}
     body = _fields(await _body(request), fields)
+    if body.get("hook") is not None and body["hook"] not in HOOKS:
+        raise ApiError(400, f"hook must be one of {', '.join(HOOKS)}")
     space = _space(request)
     found = await run_in_threadpool(
         service.ask,
@@ -80,6 +83,7 @@ async def ask_endpoint(request: Request) -> JSONResponse:
         body.get("folder"),
         bool(body.get("archived")),
         body.get("tool"),
+        body.get("hook"),
     )
     return JSONResponse({"text": found.text, "found": found.found})
 
@@ -442,6 +446,7 @@ async def show_health(request: Request) -> JSONResponse:
             queue = await run_in_threadpool(service.queued, part["state"])
             part["state"] = {**await run_in_threadpool(service.named, part["state"]), "queue": queue}
     found["container"] = service.container
+    found["week"] = service.counts.last(7)
     found["distilling"] = await run_in_threadpool(service.distilling)
     if found["distilling"]["problem"]:
         problem = found["distilling"]["problem"]

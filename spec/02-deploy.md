@@ -24,6 +24,7 @@ docker run -d --name knowr viyh/knowr
     tokens.yaml      hashed network tokens (03-security.md)
     sessions.json    hashes of the web UI's session keys, once a browser has signed in (03-security.md)
     paused.yaml      which watchers and vacuum folders are paused, once one has been (12-interfaces.md)
+    counts.json      what agents got each day, once one has asked (12-interfaces.md)
     failed-runs/
                      replies and problems of failed runs, once knowr-distill has run
   ```

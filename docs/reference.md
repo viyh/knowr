@@ -177,6 +177,7 @@ After changing these, `knowr recheck` decides what's already waiting again.
   members.yaml         members' priorities, for teams
   sessions.json        signed-in browsers, as hashes
   paused.yaml          what's paused
+  counts.json          how many sessions, prompts, and searches got something each day
   collected.yaml       the vacuum's folders as knowr last saw them
   runner.key           the key for command-line models
   failed-runs/    answers that failed every try, which can quote your sources

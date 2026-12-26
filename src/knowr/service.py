@@ -11,6 +11,7 @@ from typing import Any
 
 from knowr import __version__, changes, choice, connect, defrag, distill, files, follow, intake, review, searching, settings, settle, vacuum
 from knowr.ask import Answer, answer, summary
+from knowr.counts import CLOSE_TERMS, Counts
 from knowr.git import GitError
 from knowr.health import Health, load_paused
 from knowr.index import Index
@@ -112,6 +113,7 @@ class Service:
         self.container = connect.own_container()
         self.restarting = False
         self.stop: Any = None
+        self.counts = Counts(instance.counts_file)
         self.health = Health(instance.root, instance.paused_file, chosen=self.chosen, folders=lambda: settings.vacuum_version(instance), interval=lambda: self.time("distill", "interval"))
 
     def chosen(self) -> str | None:
@@ -225,8 +227,17 @@ class Service:
         folder: str | None = None,
         archived: bool = False,
         tool: str | None = None,
+        hook: str | None = None,
     ) -> Answer:
-        return answer(self.index(space), query, page=page, map=map, budget=budget, min_terms=min_terms, as_of=as_of, folder=folder, archived=archived, tool=tool)
+        """Answers from the space's index, and counts what a hook asked for or an agent searched for."""
+        found = answer(self.index(space), query, page=page, map=map, budget=budget, min_terms=min_terms, as_of=as_of, folder=folder, archived=archived, tool=tool)
+        given = [item.claim_id for item in found.shown if item.claim_id]
+        if hook:
+            self.counts.hook(space.name, hook, bool(found.shown), given)
+        elif query and page is None and not map:
+            close = found if as_of or min_terms > 1 else answer(self.index(space), query, min_terms=CLOSE_TERMS, folder=folder, archived=archived)
+            self.counts.search(space.name, bool(close.found), given)
+        return found
 
     def origins(self, space: Space, tool: str, applied: bool = False) -> dict[str, dict]:
         """The latest source from each origin path of a tool, by origin path: the one no later source names as previous.
@@ -412,8 +423,9 @@ class Service:
         return {**state, "working": {**working, "name": name}}
 
     def upkeep(self) -> None:
-        """One round of upkeep in every space: disputes settled by time, and waiting changes past apply_after."""
+        """One round of upkeep in every space: disputes settled by time, and waiting changes past apply_after. Saves the counts."""
         self.search.wake()
+        self.save_counts()
         try:
             self.check_collected()
         except Exception:
@@ -517,7 +529,14 @@ class Service:
         while not stop.wait(interval):
             self.upkeep()
 
+    def save_counts(self) -> None:
+        try:
+            self.counts.save()
+        except OSError:
+            log.exception("saving the counts failed")
+
     def close(self) -> None:
+        self.save_counts()
         with self._lock:
             for index in self._indexes.values():
                 index.close()
