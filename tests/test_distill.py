@@ -1,12 +1,12 @@
-"""Processing a change: worksheet out, operations in, a page commit on the change's branch."""
+"""Distilling a change: worksheet out, operations in, a page commit on the change's branch."""
 
 import json
 from datetime import datetime
 
 import pytest
 
-from knowr import process, intake, changes
-from knowr.process import ProcessError
+from knowr import changes, distill, intake
+from knowr.distill import DistillError
 from knowr.git import GitError
 from knowr.index import Index
 from knowr.approvals import OWN_INSTRUCTION, ClaimInfo, Decision, decide, waits, own
@@ -52,13 +52,13 @@ def trailers(repo, commit):
 
 def test_a_valid_submission_adds_a_page_commit_and_the_change_waits(setup):
     space, index, sheets, change = setup
-    sheet = process.worksheet(index, sheets)
+    sheet = distill.worksheet(index, sheets)
     assert sheet.change == change
-    result = process.submit(space, index, sheets, sheet.id, submission(sheet, replace()), agent="gemma4:26b")
+    result = distill.submit(space, index, sheets, sheet.id, submission(sheet, replace()), agent="gemma4:26b")
     assert result["status"] == "waiting"
     assert result["replaced"] == {"kp2r8tc": result["added"][0]}
     repo = space.repo
-    head = repo.resolve(changes.UNPROCESSED_PREFIX + change)
+    head = repo.resolve(changes.QUEUED_PREFIX + change)
     assert head == result["commit"]
     assert repo.run("rev-parse", f"{head}^").strip() == sheet.head
     found = trailers(repo, head)
@@ -75,32 +75,32 @@ def test_a_valid_submission_adds_a_page_commit_and_the_change_waits(setup):
     assert "mlkem768x25519-sha256 for key exchange." in page and "kp2r8tc" in page
     assert [item.status for item in changes.open_changes(repo) if item.id == change] == ["waiting"]
     assert repo.show(changes.MAIN, "pages/reference/ssh.md") == (space.root / "pages/reference/ssh.md").read_bytes()
-    assert process.worksheet(index, sheets) is None
+    assert distill.worksheet(index, sheets) is None
 
 
 def test_problems_come_back_and_count_against_the_tries(setup):
     space, index, sheets, change = setup
-    sheet = process.worksheet(index, sheets)
+    sheet = distill.worksheet(index, sheets)
     bad = {**replace(), "claim": "kzzzzzz"}
     for left in (2, 1, 0):
-        result = process.submit(space, index, sheets, sheet.id, submission(sheet, bad))
+        result = distill.submit(space, index, sheets, sheet.id, submission(sheet, bad))
         assert result["status"] == "invalid" and result["tries_left"] == left
         assert result["problems"] == [{"index": 0, "field": "claim", "message": "there's no current claim kzzzzzz"}]
-    with pytest.raises(ProcessError) as caught:
-        process.submit(space, index, sheets, sheet.id, submission(sheet, replace()))
+    with pytest.raises(DistillError) as caught:
+        distill.submit(space, index, sheets, sheet.id, submission(sheet, replace()))
     assert caught.value.status == 409 and "tries" in caught.value.message
-    assert space.repo.resolve(changes.UNPROCESSED_PREFIX + change) == sheet.head
+    assert space.repo.resolve(changes.QUEUED_PREFIX + change) == sheet.head
 
 
 def test_missed_lines_come_back_until_the_last_try_lists_them(setup):
     space, index, sheets, change = setup
-    sheet = process.worksheet(index, sheets)
+    sheet = distill.worksheet(index, sheets)
     payload = partial(sheet, {**replace(), "sources": [{"source": "s1", "from": 2, "to": 2}]})
     for left in (2, 1):
-        result = process.submit(space, index, sheets, sheet.id, payload)
+        result = distill.submit(space, index, sheets, sheet.id, payload)
         assert (result["status"], result["tries_left"]) == ("invalid", left)
         assert [(problem["field"], problem["message"]) for problem in result["problems"]] == [("s1#L1-1", "neither cited nor skipped"), ("s1#L3-3", "neither cited nor skipped")]
-    result = process.submit(space, index, sheets, sheet.id, payload)
+    result = distill.submit(space, index, sheets, sheet.id, payload)
     assert result["status"] == "waiting" and result["dropped"] == [] and result["missed"] == ["s1#L1-1", "s1#L3-3"]
     assert result["approvals"].startswith("waiting (missed 2 passages, neither cited nor skipped; ")
     message = space.repo.run("log", "-1", "--format=%B", result["commit"])
@@ -114,9 +114,9 @@ def test_missed_lines_wait_for_review_when_left_out_does(setup, hold, status):
     (space.root / ".knowr" / "approvals.yaml").write_text(f"version: 0\ndefaults:\n  action: auto\nwait:\n  left_out: {hold}\n")
     space.repo.run("commit", "--quiet", "-am", "hold what's left out")
     space = type(space)(space.name, space.root, space.cache)
-    sheet = process.worksheet(index, sheets)
+    sheet = distill.worksheet(index, sheets)
     for _ in range(3):
-        result = process.submit(space, index, sheets, sheet.id, partial(sheet, replace()))
+        result = distill.submit(space, index, sheets, sheet.id, partial(sheet, replace()))
     assert (result["status"], result["missed"]) == (status, ["s1#L3-3"])
 
 
@@ -132,27 +132,27 @@ def test_a_claim_can_be_as_long_as_the_setting_on_any_try(setup, setting, most):
     (space.root / ".knowr" / "config.yaml").write_text(f"version: 0\n{setting}")
     space.repo.run("commit", "--quiet", "-am", "set the longest claim")
     space = type(space)(space.name, space.root, space.cache)
-    sheet = process.worksheet(index, sheets)
-    result = process.submit(space, index, sheets, sheet.id, submission(sheet, claim_of(most + 1)))
+    sheet = distill.worksheet(index, sheets)
+    result = distill.submit(space, index, sheets, sheet.id, submission(sheet, claim_of(most + 1)))
     assert result["status"] == "invalid" and result["failed"] == {"length": 1}
     assert f"text is {most + 1} characters; the most is {most}" in result["problems"][0]["message"]
-    result = process.submit(space, index, sheets, sheet.id, submission(sheet, claim_of(most)))
+    result = distill.submit(space, index, sheets, sheet.id, submission(sheet, claim_of(most)))
     assert (result["status"], len(result["added"]), result["dropped"]) == ("applied", 1, [])
     assert claim_of(most)["text"] in (space.root / "pages/reference/ssh.md").read_text()
 
 
 def test_a_line_only_a_left_out_operation_cited_isnt_missed_too(setup):
     space, index, sheets, _ = setup
-    sheet = process.worksheet(index, sheets)
+    sheet = distill.worksheet(index, sheets)
     wrong = {**new_claim(), "text": "The build box runs OpenSSH 9.9.", "sources": [{"source": "s1", "from": 3, "to": 3}]}
     for _ in range(3):
-        result = process.submit(space, index, sheets, sheet.id, partial(sheet, replace(), wrong))
+        result = distill.submit(space, index, sheets, sheet.id, partial(sheet, replace(), wrong))
     assert result["status"] == "waiting" and len(result["dropped"]) == 1 and result["missed"] == []
 
 
 def test_the_last_try_keeps_what_passes_and_waits_for_review(setup):
     space, index, sheets, _ = setup
-    sheet = process.worksheet(index, sheets)
+    sheet = distill.worksheet(index, sheets)
     unsupported = {
         "op": "add_claim",
         "page": "pages/reference/ssh.md",
@@ -166,8 +166,8 @@ def test_the_last_try_keeps_what_passes_and_waits_for_review(setup):
     skipped = [{"source": "s1", "from": 3, "to": 3, "reason": "secret", "note": None}]
     payload = submission(sheet, replace(), unsupported, secret, skipped=skipped)
     for _ in range(2):
-        assert process.submit(space, index, sheets, sheet.id, payload)["status"] == "invalid"
-    result = process.submit(space, index, sheets, sheet.id, payload)
+        assert distill.submit(space, index, sheets, sheet.id, payload)["status"] == "invalid"
+    result = distill.submit(space, index, sheets, sheet.id, payload)
     assert result["status"] == "waiting" and len(result["added"]) == 1
     assert [(item["op"], item["page"]) for item in result["dropped"]] == [("add_claim", "pages/reference/ssh.md")] * 2
     assert result["approvals"] == "waiting (left out 2 operations that failed their checks; redacts a secret; the rules apply only additions to pages/reference/ssh.md (reference))"
@@ -180,15 +180,15 @@ def test_the_last_try_keeps_what_passes_and_waits_for_review(setup):
 
 def test_the_last_try_clears_a_skip_note_that_fails_and_the_rest_waits(setup):
     space, index, sheets, _ = setup
-    sheet = process.worksheet(index, sheets)
+    sheet = distill.worksheet(index, sheets)
     skipped = [
         {"source": "s1", "from": 3, "to": 3, "reason": "secret", "note": None},
         {"source": "s1", "from": 1, "to": 1, "reason": "not_durable", "note": "Not the hunter2 line."},
     ]
     payload = submission(sheet, {**replace(), "sources": [{"source": "s1", "from": 2, "to": 2}]}, skipped=skipped)
     for _ in range(2):
-        assert process.submit(space, index, sheets, sheet.id, payload)["status"] == "invalid"
-    result = process.submit(space, index, sheets, sheet.id, payload)
+        assert distill.submit(space, index, sheets, sheet.id, payload)["status"] == "invalid"
+    result = distill.submit(space, index, sheets, sheet.id, payload)
     assert result["status"] == "waiting" and result["dropped"] == []
     assert result["approvals"] == "waiting (cleared 1 skip note that failed its checks; redacts a secret; the rules apply only additions to pages/reference/ssh.md (reference))"
     message = space.repo.run("log", "-1", "--format=%B", result["commit"])
@@ -197,9 +197,9 @@ def test_the_last_try_clears_a_skip_note_that_fails_and_the_rest_waits(setup):
 
 def test_a_note_on_a_secret_line_is_cleared_on_the_first_try(setup):
     space, index, sheets, _ = setup
-    sheet = process.worksheet(index, sheets)
+    sheet = distill.worksheet(index, sheets)
     skipped = [{"source": "s1", "from": 3, "to": 3, "reason": "secret", "note": "The password was hunter2."}]
-    result = process.submit(space, index, sheets, sheet.id, submission(sheet, replace(), skipped=skipped))
+    result = distill.submit(space, index, sheets, sheet.id, submission(sheet, replace(), skipped=skipped))
     assert result["status"] == "waiting" and "cleared" not in result["approvals"]
     message = space.repo.run("log", "-1", "--format=%B", result["commit"])
     assert "#L3-3 as secret\n" in message and "hunter2" not in message
@@ -207,27 +207,27 @@ def test_a_note_on_a_secret_line_is_cleared_on_the_first_try(setup):
 
 def test_an_unknown_or_stale_worksheet_is_refused(setup):
     space, index, sheets, change = setup
-    with pytest.raises(ProcessError) as caught:
-        process.submit(space, index, sheets, "wnope0000", {})
+    with pytest.raises(DistillError) as caught:
+        distill.submit(space, index, sheets, "wnope0000", {})
     assert caught.value.status == 404
-    sheet = process.worksheet(index, sheets)
-    again = process.worksheet(index, sheets, change)
-    process.submit(space, index, sheets, again.id, submission(again, replace()))
-    with pytest.raises(ProcessError) as caught:
-        process.submit(space, index, sheets, sheet.id, submission(sheet, replace()))
+    sheet = distill.worksheet(index, sheets)
+    again = distill.worksheet(index, sheets, change)
+    distill.submit(space, index, sheets, again.id, submission(again, replace()))
+    with pytest.raises(DistillError) as caught:
+        distill.submit(space, index, sheets, sheet.id, submission(sheet, replace()))
     assert caught.value.status == 409 and "changed or closed" in caught.value.message
 
 
 def test_a_change_behind_main_is_rebuilt_on_the_worksheet_base(setup):
     space, index, sheets, change = setup
     repo = space.repo
-    old_head = repo.resolve(changes.UNPROCESSED_PREFIX + change)
+    old_head = repo.resolve(changes.QUEUED_PREFIX + change)
     (space.root / "notes.txt").write_text("unrelated\n")
     repo.run("add", "notes.txt")
     repo.run("commit", "--quiet", "-m", "a direct edit")
-    sheet = process.worksheet(index, sheets)
+    sheet = distill.worksheet(index, sheets)
     assert sheet.base == repo.resolve(changes.MAIN) and sheet.head == old_head
-    result = process.submit(space, index, sheets, sheet.id, submission(sheet, replace()))
+    result = distill.submit(space, index, sheets, sheet.id, submission(sheet, replace()))
     source_commit = repo.run("rev-parse", f"{result['commit']}^").strip()
     assert source_commit != old_head
     assert repo.run("rev-parse", f"{source_commit}^").strip() == sheet.base
@@ -236,11 +236,11 @@ def test_a_change_behind_main_is_rebuilt_on_the_worksheet_base(setup):
 
 def test_lines_skipped_as_secret_are_redacted_and_the_source_is_still_a_duplicate(setup):
     space, index, sheets, change = setup
-    sheet = process.worksheet(index, sheets)
+    sheet = distill.worksheet(index, sheets)
     path = sheet.sources["s1"][0]
     original = json.loads(space.repo.show(sheet.head, changes.envelope_path(path)))
     skip = {"source": "s1", "from": 3, "to": 3, "reason": "secret", "note": None}
-    result = process.submit(space, index, sheets, sheet.id, submission(sheet, replace(), skipped=[skip]))
+    result = distill.submit(space, index, sheets, sheet.id, submission(sheet, replace(), skipped=[skip]))
     head = result["commit"]
     text = space.repo.show(head, path).decode()
     assert text == SOURCE.replace("Old password was hunter2.", "[redacted: secret]")
@@ -256,8 +256,8 @@ def test_lines_skipped_as_secret_are_redacted_and_the_source_is_still_a_duplicat
 def test_a_redacted_original_is_purged_from_git_and_the_index(setup, packed):
     space, index, sheets, change = setup
     repo = space.repo
-    ref = changes.UNPROCESSED_PREFIX + change
-    sheet = process.worksheet(index, sheets)
+    ref = changes.QUEUED_PREFIX + change
+    sheet = distill.worksheet(index, sheets)
     path = sheet.sources["s1"][0]
     original = repo.tree(sheet.head, [path])[path][1]
     files = (index.path, index.path.with_name(index.path.name + ".wal"))
@@ -269,7 +269,7 @@ def test_a_redacted_original_is_purged_from_git_and_the_index(setup, packed):
     if packed:
         repo.run("repack", "-a", "-d", "-q")
     skip = {"source": "s1", "from": 3, "to": 3, "reason": "secret", "note": None}
-    process.submit(space, index, sheets, sheet.id, submission(sheet, replace(), skipped=[skip]))
+    distill.submit(space, index, sheets, sheet.id, submission(sheet, replace(), skipped=[skip]))
     for name in (sheet.head, original):
         with pytest.raises(GitError):
             repo.run("cat-file", "-e", name)
@@ -283,10 +283,10 @@ def test_a_redacted_original_is_purged_from_git_and_the_index(setup, packed):
 
 def test_page_paths_may_leave_out_the_pages_folder(setup):
     space, index, sheets, change = setup
-    sheet = process.worksheet(index, sheets)
+    sheet = distill.worksheet(index, sheets)
     page = {"op": "create_page", "page": "build/box.md", "kind": "reference", "title": "Build box", "sections": ["Keys"], "keywords": None}
     claim = {"op": "add_claim", "page": "build/box.md", "section": "Keys", "text": "The build box host key was rotated.", "sources": [{"source": "s1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None}
-    result = process.submit(space, index, sheets, sheet.id, submission(sheet, page, claim))
+    result = distill.submit(space, index, sheets, sheet.id, submission(sheet, page, claim))
     assert result["status"] == "applied"
     assert space.repo.run("ls-tree", "-r", "--name-only", result["commit"], "--", "pages/reference/build/").split() == ["pages/reference/build/box.md"]
 
@@ -296,12 +296,12 @@ def test_redacting_the_line_a_name_came_from_renames_the_source(fixture_space):
     receipt = intake.tell(space, "Password hunter2 for the NAS.\nThe NAS runs ZFS.\n", channel="mcp", now=NOW)
     index, sheets = Index(space), Worksheets()
     try:
-        sheet = process.worksheet(index, sheets)
+        sheet = distill.worksheet(index, sheets)
         old = sheet.sources["s1"][0]
         assert "hunter2" in old
         skip = {"source": "s1", "from": 1, "to": 1, "reason": "secret", "note": None}
         payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Nothing durable", "operations": [], "skipped": [skip]}
-        result = process.submit(space, index, sheets, sheet.id, skip_rest(sheet, payload))
+        result = distill.submit(space, index, sheets, sheet.id, skip_rest(sheet, payload))
         files = space.repo.run("ls-tree", "-r", "--name-only", result["commit"], "--", "raw/").split()
         assert old not in files and not any("hunter2" in name for name in files)
         assert any(name.endswith(".md") and "redacted-secret" in name for name in files)
@@ -313,10 +313,10 @@ def test_redacting_the_line_a_name_came_from_renames_the_source(fixture_space):
 
 def test_conflicts_and_skipped_lines_are_described_for_the_reviewer(setup):
     space, index, sheets, change = setup
-    sheet = process.worksheet(index, sheets)
+    sheet = distill.worksheet(index, sheets)
     conflict = {"op": "flag_conflict", "claims": ["kp2r8tc"], "text": None, "sources": [{"source": "s1", "from": 2, "to": 2}], "note": "Says the KEX changed,\nbut not when."}
     skip = {"source": "s1", "from": 1, "to": 1, "reason": "not_durable", "note": "a one-off"}
-    result = process.submit(space, index, sheets, sheet.id, submission(sheet, conflict, skipped=[skip]))
+    result = distill.submit(space, index, sheets, sheet.id, submission(sheet, conflict, skipped=[skip]))
     message = space.repo.run("log", "-1", "--format=%B", result["commit"])
     path = sheet.sources["s1"][0]
     assert message.startswith("Build box key exchange changed\n\nConflict with kp2r8tc: Says the KEX changed, but not when.\n")
@@ -435,7 +435,7 @@ def test_a_claims_source_is_dated_when_its_file_was_modified_or_else_received(fi
     index = Index(space)
     try:
         with index.reading() as snapshot:
-            dates = {row[0]: row[4] for row in snapshot.con.execute(process.CLAIMS).fetchall()}
+            dates = {row[0]: row[4] for row in snapshot.con.execute(distill.CLAIMS).fetchall()}
     finally:
         index.close()
     assert dates["kr8n2vd"] == "2026-10-30"
@@ -477,13 +477,13 @@ def new_claim():
 
 def test_what_the_rules_allow_applies_at_once_with_the_source_trust(setup):
     space, index, sheets, change = setup
-    sheet = process.worksheet(index, sheets)
-    result = process.submit(space, index, sheets, sheet.id, submission(sheet, new_claim()))
+    sheet = distill.worksheet(index, sheets)
+    result = distill.submit(space, index, sheets, sheet.id, submission(sheet, new_claim()))
     expected = "applied (pages/reference/ssh.md (reference) is auto-if-additive)"
     assert result["status"] == "applied" and result["approvals"] == expected
     repo = space.repo
     assert repo.resolve(changes.MAIN) == result["commit"]
-    assert repo.resolve(changes.UNPROCESSED_PREFIX + change) is None
+    assert repo.resolve(changes.QUEUED_PREFIX + change) is None
     found = trailers(repo, result["commit"])
     assert found["Knowr-Approvals"] == expected and found["Knowr-Decision"] == "auto"
     assert "The build box host key was rotated." in (space.root / "pages/reference/ssh.md").read_text()
@@ -497,21 +497,21 @@ def test_a_failed_automatic_apply_leaves_the_change_waiting_with_the_reason(setu
     repo = space.repo
     main = repo.resolve(changes.MAIN)
     repo.run("checkout", "-q", "-b", "elsewhere")
-    sheet = process.worksheet(index, sheets)
-    result = process.submit(space, index, sheets, sheet.id, submission(sheet, new_claim()))
+    sheet = distill.worksheet(index, sheets)
+    result = distill.submit(space, index, sheets, sheet.id, submission(sheet, new_claim()))
     expected = "waiting (applying it automatically failed: the space's working tree is on elsewhere, not main, switch it back first)"
     assert result["status"] == "waiting" and result["approvals"] == expected
     assert repo.resolve(changes.MAIN) == main
-    assert repo.resolve(changes.UNPROCESSED_PREFIX + change) == result["commit"]
+    assert repo.resolve(changes.QUEUED_PREFIX + change) == result["commit"]
     assert trailers(repo, result["commit"])["Knowr-Approvals"] == expected
     assert [item.status for item in changes.open_changes(repo) if item.id == change] == ["waiting"]
 
 
 def test_a_removal_is_recorded_in_a_trailer(setup):
     space, index, sheets, change = setup
-    sheet = process.worksheet(index, sheets)
+    sheet = distill.worksheet(index, sheets)
     remove = {"op": "remove_claim", "claim": "k5h2w8e", "sources": [{"source": "s1", "from": 1, "to": 1}], "reason": "The host key was rotated."}
-    result = process.submit(space, index, sheets, sheet.id, submission(sheet, remove))
+    result = distill.submit(space, index, sheets, sheet.id, submission(sheet, remove))
     assert result["status"] == "waiting", result["problems"]
     assert result["removed"] == ["k5h2w8e"]
     assert trailers(space.repo, result["commit"])["Knowr-Remove"] == "k5h2w8e: The host key was rotated."
@@ -519,12 +519,12 @@ def test_a_removal_is_recorded_in_a_trailer(setup):
 
 def test_a_worksheet_only_answers_for_its_own_space(setup, fixture_space):
     space, index, sheets, change = setup
-    sheet = process.worksheet(index, sheets)
+    sheet = distill.worksheet(index, sheets)
     other = fixture_space("empty")
     other_index = Index(other)
     try:
-        with pytest.raises(ProcessError) as caught:
-            process.submit(other, other_index, sheets, sheet.id, submission(sheet, replace()))
+        with pytest.raises(DistillError) as caught:
+            distill.submit(other, other_index, sheets, sheet.id, submission(sheet, replace()))
     finally:
         other_index.close()
     assert caught.value.status == 404
@@ -532,31 +532,31 @@ def test_a_worksheet_only_answers_for_its_own_space(setup, fixture_space):
 
 def test_new_claim_ids_avoid_ids_waiting_on_other_changes(setup, monkeypatch):
     space, index, sheets, first = setup
-    sheet = process.worksheet(index, sheets, first)
-    waiting = process.submit(space, index, sheets, sheet.id, submission(sheet, replace()))["added"][0]
+    sheet = distill.worksheet(index, sheets, first)
+    waiting = distill.submit(space, index, sheets, sheet.id, submission(sheet, replace()))["added"][0]
     second = intake.tell(space, "forge runs ZFS.\n", channel="mcp", now=NOW)["change"]
     seen = []
-    real = process.edits.new_claim_id
+    real = distill.edits.new_claim_id
 
     def spy(taken):
         seen.append(set(taken))
         return real(taken)
 
-    monkeypatch.setattr(process.edits, "new_claim_id", spy)
-    sheet = process.worksheet(index, sheets, second)
+    monkeypatch.setattr(distill.edits, "new_claim_id", spy)
+    sheet = distill.worksheet(index, sheets, second)
     claim = {"op": "add_claim", "page": "pages/reference/hosts.md", "section": "forge", "text": "forge runs ZFS.", "sources": [{"source": "s1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None}
-    result = process.submit(space, index, sheets, sheet.id, submission(sheet, claim))
+    result = distill.submit(space, index, sheets, sheet.id, submission(sheet, claim))
     assert result["status"] == "applied"
     assert waiting in seen[-1]
 
 
-def test_vacuumed_source_is_processed_with_imported_trust(fixture_space):
+def test_vacuumed_source_is_distilled_with_imported_trust(fixture_space):
     space = fixture_space("basic")
     change = intake.tell(space, SOURCE, channel="vacuum", now=NOW)["change"]
     index, sheets = Index(space), Worksheets()
     try:
-        sheet = process.worksheet(index, sheets, change)
-        result = process.submit(space, index, sheets, sheet.id, submission(sheet, replace()))
+        sheet = distill.worksheet(index, sheets, change)
+        result = distill.submit(space, index, sheets, sheet.id, submission(sheet, replace()))
     finally:
         index.close()
     found = trailers(space.repo, result["commit"])
@@ -579,30 +579,30 @@ MALFORMED = [
 @pytest.mark.parametrize("operations", MALFORMED)
 def test_a_malformed_submission_is_refused_on_every_try_never_raised(setup, operations):
     space, index, sheets, change = setup
-    sheet = process.worksheet(index, sheets, change)
+    sheet = distill.worksheet(index, sheets, change)
     for _ in range(3):
-        result = process.submit(space, index, sheets, sheet.id, {**submission(sheet), "operations": operations})
+        result = distill.submit(space, index, sheets, sheet.id, {**submission(sheet), "operations": operations})
         assert result["status"] == "invalid", result
-    with pytest.raises(ProcessError):
-        process.submit(space, index, sheets, sheet.id, {**submission(sheet), "operations": operations})
+    with pytest.raises(DistillError):
+        distill.submit(space, index, sheets, sheet.id, {**submission(sheet), "operations": operations})
 
 
 @pytest.mark.parametrize("payload", ["text", [], None, 17, {"schema": "knowr.operations/0"}, {"operations": "x", "skipped": ["y"], "summary": 5}, {"schema": "knowr.operations/0", "summary": "x", "operations": None}])
 def test_a_payload_that_isnt_a_submission_is_refused_on_every_try(setup, payload):
     space, index, sheets, change = setup
-    sheet = process.worksheet(index, sheets, change)
+    sheet = distill.worksheet(index, sheets, change)
     for _ in range(3):
-        result = process.submit(space, index, sheets, sheet.id, payload)
+        result = distill.submit(space, index, sheets, sheet.id, payload)
         assert result["status"] == "invalid" and result["problems"]
 
 
 def test_the_last_try_keeps_what_passes_beside_garbage(setup):
     space, index, sheets, change = setup
-    sheet = process.worksheet(index, sheets, change)
+    sheet = distill.worksheet(index, sheets, change)
     mixed = [replace(), "just a string", {"op": 7}]
     for _ in range(2):
-        assert process.submit(space, index, sheets, sheet.id, {**submission(sheet), "operations": mixed})["status"] == "invalid"
-    result = process.submit(space, index, sheets, sheet.id, {**submission(sheet), "operations": mixed})
+        assert distill.submit(space, index, sheets, sheet.id, {**submission(sheet), "operations": mixed})["status"] == "invalid"
+    result = distill.submit(space, index, sheets, sheet.id, {**submission(sheet), "operations": mixed})
     assert result["status"] in ("waiting", "applied") and len(result["replaced"]) == 1
     assert [entry["op"] for entry in result["dropped"]] == [None, None]
     message = space.repo.run("log", "-1", "--format=%B", result["commit"])

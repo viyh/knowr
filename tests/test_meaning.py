@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from knowr import intake, meaning, process
+from knowr import distill, intake, meaning
 from knowr.ask import Item, _merged, answer, ask
 from knowr.index import Index
 from knowr.worksheets import Worksheets
@@ -161,5 +161,5 @@ def test_words_nothing_mentions_are_named(notes):
 def test_a_worksheet_shows_claims_that_say_it_in_other_words(notes):
     space, index = notes
     intake.tell(space, REWORDED + "\n", channel="mcp")
-    [claim] = [claim for claim in process.worksheet(index, Worksheets()).document["claims"] if claim["id"] == "k111111"]
+    [claim] = [claim for claim in distill.worksheet(index, Worksheets()).document["claims"] if claim["id"] == "k111111"]
     assert claim["text"] == DISK

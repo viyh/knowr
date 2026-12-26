@@ -21,14 +21,14 @@ const waiting = () => state.open.filter((item) => item.status === "waiting");
 
 /** This space's changes that a model gave up on and won't try again by itself. */
 function failed(health) {
-  const given = new Set(running(health, "process").flatMap((part) => (part.state.failures ?? [])
+  const given = new Set(running(health, "distill").flatMap((part) => (part.state.failures ?? [])
     .filter((item) => item.space === state.space && !part.again.some(([space, change]) => space === item.space && change === item.change)).map((item) => item.change)));
   return state.open.filter((item) => item.status !== "waiting" && given.has(item.change));
 }
 
 function needs(health) {
   const [decide, stuck, disputes] = [waiting(), failed(health), state.overview.disputes];
-  const broken = health.problems.length - running(health, "process").filter((part) => part.state.given_up).length;
+  const broken = health.problems.length - running(health, "distill").filter((part) => part.state.given_up).length;
   const wrong = troubles(health);
   const more = (items, href, words) => items.length > FEW && h("li", null, h("a", { href }, words));
   const tasks = [
@@ -44,15 +44,15 @@ function needs(health) {
 
 const line = (name, text) => h("div", { class: "doing" }, h("strong", null, name), h("p", null, text));
 
-function processing(health) {
-  const parts = health.parts.filter((part) => part.part === "process");
-  if (!parts.length) return line("Processing", "No model is running. New sources are searchable right away, and agents can turn them into claims.");
+function distilling(health) {
+  const parts = health.parts.filter((part) => part.part === "distill");
+  if (!parts.length) return line("Distill", "No model is running. New sources are searchable right away, and agents can turn them into claims.");
   return parts.map((part) => {
     const { name, working } = part.state;
     const text = part.status !== "running" ? ["Last reported ", since(part.seen, " ago"), "."]
       : working ? [`${name}, for `, since(working.since), ": ", working.space === state.space ? h("a", { href: link("change", working.change) }, named(working.change)) : "a change in another space"]
       : part.paused ? `${name} is paused. New sources wait until you resume it.` : `${name} has nothing to do.`;
-    return line("Processing", text);
+    return line("Distill", text);
   });
 }
 
@@ -72,16 +72,16 @@ function vacuum(health) {
   });
 }
 
-/** Changes nothing has processed yet, without the one a model is on and those it gave up on. */
+/** Changes nothing has distilled yet, without the one a model is on and those it gave up on. */
 function queue(health) {
   const aside = new Set(failed(health).map((item) => item.change));
-  for (const part of running(health, "process")) if (part.state.working?.space === state.space) aside.add(part.state.working.change);
+  for (const part of running(health, "distill")) if (part.state.working?.space === state.space) aside.add(part.state.working.change);
   return state.open.filter((item) => item.status !== "waiting" && !aside.has(item.change));
 }
 
 function queued(health, redraw) {
   const items = queue(health);
-  return items.length > 0 && box(["Not processed yet ", running(health, "process").length > 0 && h("span", { class: "number" }, items.length), info("process")], {},
+  return items.length > 0 && box(["Queued ", running(health, "distill").length > 0 && h("span", { class: "number" }, items.length), info("distill")], {},
     (all ? items : items.slice(0, FEW)).map(arrived),
     items.length > FEW && h("button", { class: "link", onclick: () => { all = !all; redraw(); } }, all ? "Show fewer" : `Show all ${items.length}`));
 }
@@ -96,16 +96,16 @@ const welcome = (health, agents) => h("ol", { class: "steps" },
 
 const isNew = () => state.overview.pages.length === 0 && state.open.length === 0;
 
-/** Home, or with `queue`, Home at what isn't processed yet. */
+/** Home, or with `queue`, Home at what isn't distilled yet. */
 export async function homeView(at) {
   let [health, changes, agents] = await Promise.all([read(), api.recent(state.space, "7d", FEW), api.setups()]);
   all = false;
   const parts = [
     [h("div"), needs, () => [waiting(), failed(health), state.overview.disputes, health.problems, troubles(health), Math.floor(Date.now() / 60000)]],
-    [h("div"), () => [vacuum(health), processing(health)], () => [state.open, health.processing.model, health.parts.filter((part) => part.part !== "mcp").map(({ id, status, paused, restarting, again, state: { working, folders, problem } }) => [id, status, paused, restarting, again, working, problem, folders?.map((folder) => [folder.files, folder.last_sent])])]],
+    [h("div"), () => [vacuum(health), distilling(health)], () => [state.open, health.distilling.model, health.parts.filter((part) => part.part !== "mcp").map(({ id, status, paused, restarting, again, state: { working, folders, problem } }) => [id, status, paused, restarting, again, working, problem, folders?.map((folder) => [folder.files, folder.last_sent])])]],
     [h("div"), () => (changes.length ? changes.map((item) => event(item, true, went(health, item.change))) : h("p", { class: "none" }, "No changes in the last week.")), () => changes.map((item) => [item, went(health, item.change)])],
     [h("div"), (now) => welcome(now, agents), () => health.parts.map((part) => [part.part, part.status])],
-    [h("div", at === "queue" ? { "data-reveal": "start" } : null), () => queued(health, () => draw(true)), () => [queue(health), all, running(health, "process").length]],
+    [h("div", at === "queue" ? { "data-reveal": "start" } : null), () => queued(health, () => draw(true)), () => [queue(health), all, running(health, "distill").length]],
     [h("div", { class: "tiles", role: "group", "aria-label": "Status" }), tiles, () => statuses(health)],
   ];
   const drawn = [];

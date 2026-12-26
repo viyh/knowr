@@ -1,4 +1,4 @@
-"""knowr process --watch: processes each unprocessed change as it comes, within a daily limit, and keeps what failed for a person to read."""
+"""knowr distill --watch: distills each queued change as it comes, within a daily limit, and keeps what failed for a person to read."""
 
 import json
 import os
@@ -12,7 +12,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import IO
 
-from knowr.answers import Outcome, process
+from knowr.answers import Outcome, distill
 from knowr.changes import CHANGE_ID
 from knowr.client import ServiceError, Unreachable
 from knowr.health import stamp
@@ -25,14 +25,14 @@ class LimitReached(ModelError):
 
 
 class Replaced(Exception):
-    """A change changed or closed while it was processed."""
+    """A change changed or closed while it was distilled."""
 
 
 STALE_EXIT = 75
 KEEP_FAILED = 20
 KEEP_RUNS = 20
 KEEP_FAILURES = 50
-REPLACED = "{}: changed or closed while it was processed, so this run stopped"
+REPLACED = "{}: changed or closed while it was distilled, so this run stopped"
 
 
 def watch(
@@ -58,7 +58,7 @@ def watch(
     again: Callable[[], set[tuple[str, str]]] = set,
     pace: Callable[[], float | None] = lambda: None,
 ) -> int:
-    """Processes each unprocessed change in turn with a backend, every interval, until stop is set. When pace() gives a
+    """Distills each queued change in turn with a backend, every interval, until stop is set. When pace() gives a
     number of seconds, that's the interval from then on. With spaces, each round covers every space it lists, and a
     change is named with its space.
 
@@ -67,11 +67,11 @@ def watch(
     round, and the change it failed on goes last in the next, so one that always fails can't hold up the rest.
     With daily_limit, the backend gets at most that many requests a day, by the local date, counted from when the
     watcher started. With keep, each failed run's replies and
-    problems are saved there for a person to read (see save_failed), and removed once the change processes.
+    problems are saved there for a person to read (see save_failed), and removed once the change distills.
     report is told what the Health page shows, as it changes, with the models in locked, whose keys it doesn't have.
-    Until ready() finds no problem, it processes nothing and asks again each round.
+    Until ready() finds no problem, it distills nothing and asks again each round.
 
-    While paused() says so, it processes nothing; it asks before each change. Before each request, it checks that the
+    While paused() says so, it distills nothing; it asks before each change. Before each request, it checks that the
     change hasn't changed or closed since it was listed, and leaves it when it has.
 
     Returns STALE_EXIT once changed() says models.yaml changed, or restart() says to, so Docker starts the watcher
@@ -81,7 +81,7 @@ def watch(
     sleep = stop.wait if sleep is None else sleep
     limit = entry.get("daily_limit")
     tell = report or (lambda **values: None)
-    totals = {"applied": 0, "waiting": 0, "unprocessed": 0, "seconds": 0.0, "tokens": 0, "failed": {}}
+    totals = {"applied": 0, "waiting": 0, "queued": 0, "seconds": 0.0, "tokens": 0, "failed": {}}
     runs: list[dict] = []
     working: dict | None = None
     given_up: dict[tuple[str, str], str] = {}
@@ -110,7 +110,7 @@ def watch(
             listing = client.get("admin", "s", current, "changes")["changes"]
         except (Unreachable, ServiceError):
             return False
-        return not any((item["change"], item["head"], item["status"]) == (change, heads[key], "unprocessed") for item in listing)
+        return not any((item["change"], item["head"], item["status"]) == (change, heads[key], "queued") for item in listing)
 
     def spend() -> None:
         nonlocal used
@@ -136,7 +136,7 @@ def watch(
 
     tell(name=name, model=entry.get("model") or entry["command"][0], interval=interval, limit=limit, space=None if spaces is not None else space, used=0, given_up=0, failures=[], totals=totals, runs=[], locked=list(locked))
     where = "every space" if spaces is not None else f"space {space}"
-    _say(out, f"processing unprocessed changes in {where} with {name} every {interval:g}s" + (f", at most {limit} requests a day" if limit else ""))
+    _say(out, f"distilling queued changes in {where} with {name} every {interval:g}s" + (f", at most {limit} requests a day" if limit else ""))
     cycle = 0
     while (cycles is None or cycle < cycles) and not stop.is_set():
         if restart():
@@ -154,7 +154,7 @@ def watch(
             names = spaces() if spaces is not None else [space]
             for current in names:
                 listing = client.get("admin", "s", current, "changes")["changes"]
-                heads |= {(current, item["change"]): item["head"] for item in listing if item["status"] == "unprocessed"}
+                heads |= {(current, item["change"]): item["head"] for item in listing if item["status"] == "queued"}
                 defrags |= {(current, item["change"]) for item in listing if item.get("origins") == ["told via defrag"]}
         except (Unreachable, ServiceError) as error:
             problem(f"can't list the changes: {error}")
@@ -202,7 +202,7 @@ def watch(
                     guide, schema = client.get("schema", "instructions")["text"], client.get("schema", "operations")
                 working = {"space": current, "change": change, "since": stamp(), "requests": 0}
                 tell(working=dict(working))
-                outcome = process(client, current, name, entry, change, guide, schema, before_call=spend)
+                outcome = distill(client, current, name, entry, change, guide, schema, before_call=spend)
             except LimitReached as error:
                 problem(str(error))
                 break
@@ -211,19 +211,19 @@ def watch(
                 continue
             except (ModelError, Unreachable) as error:
                 failed.add(key)
-                problem(f"{label}: still unprocessed: {error}", key)
+                problem(f"{label}: still queued: {error}", key)
                 break
             except ServiceError as error:
                 if replaced():
                     _say(out, REPLACED.format(label))
                     continue
                 failed.add(key)
-                problem(f"{label}: still unprocessed: {error}", key)
+                problem(f"{label}: still queued: {error}", key)
                 continue
             except Exception as error:
                 failed.add(key)
                 out.write(traceback.format_exc())
-                problem(f"{label}: still unprocessed after an unexpected error, {type(error).__name__}: {error}; the watcher goes on", key)
+                problem(f"{label}: still queued after an unexpected error, {type(error).__name__}: {error}; the watcher goes on", key)
                 continue
             finally:
                 working = None
@@ -231,10 +231,10 @@ def watch(
             said = None
             failed.discard(key)
             tries = f"{outcome.tries} {'try' if outcome.tries == 1 else 'tries'}" + (f" ({kinds(outcome.failed)})" if outcome.failed else "")
-            if outcome.status == "unprocessed":
+            if outcome.status == "queued":
                 given_up[key] = heads[key]
                 failures[key] = {"space": current, "change": change, "when": stamp(), "tries": outcome.tries, **failing(outcome)}
-                _say(out, f"{label}: still unprocessed after {tries} by {name}, {outcome.seconds:.1f}s; it waits until it changes: {outcome.detail}")
+                _say(out, f"{label}: still queued after {tries} by {name}, {outcome.seconds:.1f}s; it waits until it changes: {outcome.detail}")
             else:
                 count = f"{outcome.operations} {'operation' if outcome.operations == 1 else 'operations'}"
                 _say(out, f"{label}: {outcome.status} by {name} in {tries}, {count}, {outcome.seconds:.1f}s: {outcome.detail}")
@@ -246,7 +246,7 @@ def watch(
             tell_failures()
             if keep is not None:
                 try:
-                    if outcome.status == "unprocessed":
+                    if outcome.status == "queued":
                         save_failed(keep, current, name, outcome, datetime.fromtimestamp(clock()).astimezone())
                     else:
                         forget_failed(keep, change)
@@ -301,7 +301,7 @@ def save_failed(folder: Path, space: str, name: str, outcome: Outcome, when: dat
 
 
 def forget_failed(folder: Path, change: str) -> None:
-    """Removes a change's saved failure once it processes."""
+    """Removes a change's saved failure once it distills."""
     if CHANGE_ID.fullmatch(change):
         (folder / f"{change}.json").unlink(missing_ok=True)
 

@@ -205,7 +205,7 @@ main { flex: 1; overflow-y: auto; outline: none; padding: 8px 20px 60px; }
 .chip.change, .status.waiting { background: var(--change-wash); color: var(--change); }
 .chip.remove, .status.undone { background: var(--remove-wash); color: var(--remove); }
 .chip.dispute { background: var(--dispute-wash); color: var(--dispute); }
-.chip.plain, .status.unprocessed { background: var(--sunk); color: var(--soft); }
+.chip.plain, .status.queued { background: var(--sunk); color: var(--soft); }
 .strength { padding: 0; gap: 6px; font-weight: 550; color: var(--soft); }
 .strength::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.6px solid var(--faint); }
 .strength.agent::before { background: linear-gradient(90deg, var(--accent) 50%, transparent 50%); border-color: var(--accent); }

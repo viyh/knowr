@@ -5,11 +5,11 @@ import * as api from "./api.js";
 import { link, refresh, state, toast } from "./app.js";
 import { copyable, guide } from "./connect.js";
 import { box, count, fill, h, icon, script } from "./dom.js";
-import { chooser, follow, GUIDES, processingStatus, read, searchChooser, searchProblem, searchStatus, since } from "./health.js";
+import { chooser, follow, GUIDES, distillStatus, read, searchChooser, searchProblem, searchStatus, since } from "./health.js";
 import { info, KINDS } from "./help.js";
 import { heading } from "./views.js";
 
-const TABS = { general: "General", vacuum: "Vacuum", processing: "Processing", defrag: "Defrag", search: "Search", approvals: "Approvals", privacy: "Privacy", models: "Models" };
+const TABS = { general: "General", vacuum: "Vacuum", distilling: "Distill", defrag: "Defrag", search: "Search", approvals: "Approvals", privacy: "Privacy", models: "Models" };
 
 const TRUST = { imported: "Imported (least)", agent: "Agent", owner: "Owner (most)" };
 const MODES = { allow: "Keep it", approve: "Ask the sender first", redact: "Remove it" };
@@ -33,7 +33,7 @@ function searchModel({ search }) {
 const SETTINGS = {
   general: [
     ["This space", [
-      ["config.description", "Description", "What belongs here. Agents and the model that processes both see it.", { long: true }],
+      ["config.description", "Description", "What belongs here. Agents and the model that distills both see it.", { long: true }],
     ]],
     ["knowr", [
       ["instance.timezone", "Time zone", "For the dates and times knowr records and shows. It changes when knowr restarts. If the container sets TZ, that's used instead.", { zones: true }],
@@ -44,7 +44,7 @@ const SETTINGS = {
     ["Answers", [
       ["instance.search.enabled", "Use a search model", searchModel],
       ["config.ask.default_budget", "Answer size", "The most an agent gets back from one search, when it doesn't ask for a size.", { unit: "tokens" }],
-      ["config.ask.include_unprocessed", "Include unprocessed sources", "Searches also show matching lines from sources that aren't claims yet."],
+      ["config.ask.include_queued", "Include queued sources", "Searches also show matching lines from sources that aren't claims yet."],
     ]],
     ["Topic map", [
       ["config.map.enabled", "Topic map", "What an agent gets when it asks knowr without a question: your policy pages, and what the other pages cover."],
@@ -52,9 +52,9 @@ const SETTINGS = {
       ["config.map.summary", "Tell agents what's here", "Adds a line about this space to what every connected agent sees."],
     ]],
   ],
-  processing: [
+  distilling: [
     ["When it runs", [
-      ["instance.process.interval", "Check every", "How often it looks for changes to process. If knowr-process was started with --interval, that's used instead.", { units: TIME_UNITS }],
+      ["instance.distill.interval", "Check every", "How often it looks for changes to distill. If knowr-distill was started with --interval, that's used instead.", { units: TIME_UNITS }],
     ]],
     ["Limits", [
       ["config.tell.worksheet_budget", "Worksheet size", "How much text a model or an agent gets at once: the source, and the claims it could change. A larger one shows more, but needs a model that can handle it.", { unit: "tokens" }],
@@ -65,7 +65,7 @@ const SETTINGS = {
   ],
   defrag: [
     ["When it runs", [
-      ["config.defrag.enabled", "Run on its own", "Gathers what's about one subject, merges claims that say the same, and organizes big pages, when nothing else waits to be processed. The model that processes does it, within its daily limit. You can also start it on the Health page."],
+      ["config.defrag.enabled", "Run on its own", "Gathers what's about one subject, merges claims that say the same, and organizes big pages, when nothing else waits to be distilled. The model that distills does it, within its daily limit. You can also start it on the Health page."],
       ["config.defrag.every", "Run every", "The least time between two runs.", { units: RUN_UNITS }],
     ]],
     ["What it looks at", [
@@ -104,7 +104,7 @@ const SETTINGS = {
       ["approvals.late_facts", "Older facts that arrive late", "What to do with a fact older than the claim it would replace.", { choices: { history: "Keep as an earlier version", dispute: "Make it a dispute" } }],
       ["approvals.undated_since", "Date of a claim without one", "What an older fact is compared with.", { choices: { source: "Its newest source's date", recorded: "The day it was recorded" } }],
       ["approvals.defaults.stale_after", "Claims go stale after", "How long without a new source before knowr lint lists a claim to check again. Rules can set their own.", { units: LONG_UNITS }],
-      ["config.lint.old_after", "An open change is old after", "How long a change can stay unprocessed or waiting before knowr lint lists it.", { units: LONG_UNITS }],
+      ["config.lint.old_after", "An open change is old after", "How long a change can stay queued or waiting before knowr lint lists it.", { units: LONG_UNITS }],
     ]],
     ["How far sources are trusted", [
       ["config.channels.ui", "What you add here", "Text from Add in this web UI.", { choices: TRUST }],
@@ -392,7 +392,7 @@ function modelForm(found, item, close, done, automatic) {
   const settings = h("textarea", { rows: 4, spellcheck: "false", placeholder: "temperature: 0\nkeep_alive: 10m" }, item ? written(entry.settings) : "temperature: 0");
   const number = (input) => (input.value === "" ? null : Number(input.value));
   const builtIn = entry.adapter === BUILT_IN;
-  const use = h("select", { disabled: Boolean(item) }, options({ process: "Processing sources into claims", search: "Searching by meaning" }, item?.use ?? "process"));
+  const use = h("select", { disabled: Boolean(item) }, options({ distill: "Distilling sources into claims", search: "Searching by meaning" }, item?.use ?? "distill"));
   const searches = () => use.value === "search";
   const share = (value, usual) => field({ type: "number", min: "0", max: "1", step: "0.01", value: value ?? "", placeholder: usual === undefined ? "Automatic" : `Automatic (${usual.toFixed(2)})` });
   const cutoff = share(entry.cutoff, automatic?.[0]);
@@ -450,15 +450,15 @@ async function modelsTab() {
   let editing = null;
   const choosing = h("div");
   const list = h("div");
-  const processes = h("div", { class: "status-row" });
+  const distills = h("div", { class: "status-row" });
   const searches = h("div", { class: "status-row" });
   let drawn = null;
   const drawChoice = (force) => {
-    const key = JSON.stringify([health.processing, health.parts.filter((item) => item.part === "process").map((item) => [item.status, item.paused, item.restarting, Boolean(item.state.working)])]);
+    const key = JSON.stringify([health.distilling, health.parts.filter((item) => item.part === "distill").map((item) => [item.status, item.paused, item.restarting, Boolean(item.state.working)])]);
     if (!force && key === drawn) return;
     drawn = key;
-    fill(processes, processingStatus(health, update));
-    fill(choosing, health.processing.models.length ? chooser(health, () => drawChoice(true), update, { reasons: false }) : h("p", { class: "none" }, "No model processes yet, so agents do. To have a model do it without them, add one below."));
+    fill(distills, distillStatus(health, update));
+    fill(choosing, health.distilling.models.length ? chooser(health, () => drawChoice(true), update, { reasons: false }) : h("p", { class: "none" }, "No model distills yet, so agents do. To have a model do it without them, add one below."));
   };
   const finding = h("div");
   let shown = null;
@@ -473,7 +473,7 @@ async function modelsTab() {
       searchProblem(health.search));
   };
   const update = async () => {
-    const used = ({ processing, search }) => [processing.model, search.model].join();
+    const used = ({ distilling, search }) => [distilling.model, search.model].join();
     const before = used(health);
     health = await read();
     if (used(health) !== before) {
@@ -498,8 +498,8 @@ async function modelsTab() {
   const draw = () => {
     add.hidden = editing === "";
     fill(list, editing === "" && modelForm(found, null, close, done), found.models.map((item) => editing === item.name ? modelForm(found, item, close, done, item.name === health.search.model ? health.search.automatic : null) : h("div", { class: "entry" },
-      h("div", null, h("div", { class: "named" }, h("strong", null, item.name === BUILT_IN ? "Built in" : item.name), item.name === found.chosen && chosen("Processes"), item.name === found.searches && chosen(health.search.enabled ? "Searches" : "Searches, when on"), item.leaves && h("span", { class: "pill" }, "May send data remotely")),
-        h("p", null, item.name === BUILT_IN ? [h("code", null, health.search.models.find((one) => one.name === BUILT_IN)?.model), ", for search"] : item.entry.adapter === "command" ? `Runs ${item.entry.command[0]}` : [h("code", null, item.entry.model), item.entry.url ? `, for ${item.use === "search" ? "search" : "processing"}` : `, through ${TOOLS[item.entry.adapter] ?? item.entry.adapter}`],
+      h("div", null, h("div", { class: "named" }, h("strong", null, item.name === BUILT_IN ? "Built in" : item.name), item.name === found.chosen && chosen("Distills"), item.name === found.searches && chosen(health.search.enabled ? "Searches" : "Searches, when on"), item.leaves && h("span", { class: "pill" }, "May send data remotely")),
+        h("p", null, item.name === BUILT_IN ? [h("code", null, health.search.models.find((one) => one.name === BUILT_IN)?.model), ", for search"] : item.entry.adapter === "command" ? `Runs ${item.entry.command[0]}` : [h("code", null, item.entry.model), item.entry.url ? `, for ${item.use === "search" ? "search" : "distilling"}` : `, through ${TOOLS[item.entry.adapter] ?? item.entry.adapter}`],
           item.entry.daily_limit && `, at most ${count(item.entry.daily_limit, "request")} a day`),
         item.entry.description && h("p", null, item.entry.description), item.problem && h("p", { class: "problem" }, `Can't ${item.use} yet: ${item.problem}.`)),
       h("div", { class: "controls" },
@@ -510,9 +510,9 @@ async function modelsTab() {
   drawChoice();
   drawFinder();
   return [[
-    box(["Processing ", info("processing")], { beside: [processes, guide(...GUIDES.processing)] }, choosing),
+    box(["Distill ", info("distilling")], { beside: [distills, guide(...GUIDES.distilling)] }, choosing),
     box(["Search ", info("searching")], { beside: [searches, guide(...GUIDES.searching)] }, finding),
-    box("Models", { beside: [add, guide("processing.md", "How models process, and setting one up")] }, list),
+    box("Models", { beside: [add, guide("distill.md", "How models distill, and setting one up")] }, list),
   ], update];
 }
 
@@ -649,7 +649,7 @@ export async function configurationView(tab = "general") {
     api.settings(state.space), tab === "general" || tab === "search" ? read() : null, tab === "models" ? modelsTab() : tab === "vacuum" ? vacuumTab() : [[], null],
   ]);
   const [bar, changed] = saving(found, reload);
-  const guides = { processing: GUIDES.processing, defrag: GUIDES.defrag, search: GUIDES.searching };
+  const guides = { distilling: GUIDES.distilling, defrag: GUIDES.defrag, search: GUIDES.searching };
   const page = h("div", { class: "column wide configuration" },
     heading("Configuration", state.spaces.length > 1 ? `Settings for the ${state.space} space, and for knowr itself.` : null),
     h("nav", { class: "tabs", "aria-label": "Settings" }, Object.entries(TABS).map(([name, title]) => h("a", { href: link("configuration", name), class: name === tab ? "here" : null, "aria-current": name === tab ? "page" : null }, title))),

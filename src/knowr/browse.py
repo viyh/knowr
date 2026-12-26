@@ -15,7 +15,7 @@ from knowr.review import REASON_LIMIT
 SEARCH_BUDGET = 6000
 MAX_HISTORY = 50
 QUOTES = "\"\u201c\u201d"
-WAITING = f"status IN ('unprocessed', 'waiting') AND path NOT IN ({HIDDEN})"
+WAITING = f"status IN ('queued', 'waiting') AND path NOT IN ({HIDDEN})"
 
 
 class BrowseError(Exception):
@@ -39,7 +39,7 @@ def overview(space: Space, index: Index) -> dict:
         "description": description,
         "pages": pages,
         "claims": sum(page["claims"] for page in pages),
-        "unprocessed": sources,
+        "queued": sources,
         "disputes": disputed,
         "apply_after": approvals.wait_seconds(space.approvals.get("apply_after", "1d")),
         "limits": {"keywords": MAX_KEYWORDS, "keyword": KEYWORD_LIMIT, "reason": REASON_LIMIT, "note": MAX_NOTE},

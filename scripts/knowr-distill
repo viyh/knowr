@@ -1,20 +1,20 @@
 #!/bin/sh
-# Starts knowr's process watcher in a detached container that restarts with
+# Starts knowr's distill watcher in a detached container that restarts with
 # Docker. It reaches knowr through the socket and the model backend through
 # the network, and sees only models.yaml and the models' key files, each
-# mounted read-only, and the folder failed-processes, where it saves the replies
-# of processes that fail.
+# mounted read-only, and the folder failed-runs, where it saves the replies
+# of runs that fail.
 set -eu
 
 usage() {
     cat >&2 <<'EOF'
-Usage: knowr-process [MODEL] [options]
+Usage: knowr-distill [MODEL] [options]
 
-  MODEL               the model to process with, named in models.yaml in knowr's
+  MODEL               the model to distill with, named in models.yaml in knowr's
                       data folder (default: the one chosen before)
-  --space NAME        the space to process (default: me)
-  --interval TIME     how often to check for unprocessed changes, such as 60s or 5m
-                      (default: process.interval in knowr's config.yaml)
+  --space NAME        the space to distill (default: me)
+  --interval TIME     how often to check for queued changes, such as 60s or 5m
+                      (default: distill.interval in knowr's config.yaml)
   --print             print the docker command without running it
 
 KNOWR_CONTAINER names the knowr container (default: knowr), and
@@ -24,7 +24,7 @@ EOF
 }
 
 die() {
-    printf 'knowr-process: %s\n' "$1" >&2
+    printf 'knowr-distill: %s\n' "$1" >&2
     exit 1
 }
 
@@ -100,7 +100,7 @@ found=$(docker inspect --format \
 IFS=$us read -r kind name source tz data_kind data user <<EOF || true
 $found
 EOF
-[ "$data_kind" = bind ] || die "knowr-process needs knowr's data folder on this computer, for models.yaml: start knowr with -v ~/knowr:/data"
+[ "$data_kind" = bind ] || die "knowr-distill needs knowr's data folder on this computer, for models.yaml: start knowr with -v ~/knowr:/data"
 [ -f "$data/models.yaml" ] && [ ! -L "$data/models.yaml" ] || die "there's no models.yaml in $data"
 mountable "$data/models.yaml"
 
@@ -110,7 +110,7 @@ needed=$(docker run --rm -i --network none --read-only --cap-drop ALL \
     --mount type=tmpfs,dst=/data,tmpfs-mode=0755 \
     --mount "type=bind,src=$data/models.yaml,dst=/data/models.yaml,readonly" \
     --mount type=tmpfs,dst=/var/cache/knowr,readonly \
-    "$image" knowr process --mounts </dev/null) || exit 1
+    "$image" knowr distill --mounts </dev/null) || exit 1
 
 set -- --read-only --cap-drop ALL --security-opt no-new-privileges \
     --add-host=host.docker.internal:host-gateway
@@ -136,7 +136,7 @@ for file in $needed; do
         /* | ../* | */../* | *.. | '') die "the image named a file outside the data folder: $file" ;;
     esac
     if [ ! -e "$data/$file" ] && [ ! -L "$data/$file" ]; then
-        printf 'knowr-process: there is no %s in %s, so models that need it cannot process until you add it and run this again\n' "$file" "$data" >&2
+        printf 'knowr-distill: there is no %s in %s, so models that need it cannot distill until you add it and run this again\n' "$file" "$data" >&2
         continue
     fi
     [ -f "$data/$file" ] && [ ! -L "$data/$file" ] || die "$data/$file isn't a file"
@@ -146,11 +146,11 @@ done
 set +f
 IFS=$old_ifs
 # The folder for failed runs, which only its owner can read.
-failed=$data/failed-processes
+failed=$data/failed-runs
 mountable "$failed"
 [ ! -L "$failed" ] || die "$failed is a link"
-set -- "$@" --mount "type=bind,src=$failed,dst=/data/failed-processes"
-set -- "$@" --mount type=tmpfs,dst=/var/cache/knowr,readonly "$image" knowr process
+set -- "$@" --mount "type=bind,src=$failed,dst=/data/failed-runs"
+set -- "$@" --mount type=tmpfs,dst=/var/cache/knowr,readonly "$image" knowr distill
 
 if [ -z "$print_only" ]; then
     # The model, from the command or as chosen before.
@@ -159,10 +159,10 @@ if [ -z "$print_only" ]; then
     mkdir -p "$failed"
     chmod 700 "$failed"
     docker run --rm -i "$@" --check </dev/null ||
-        printf 'knowr-process: starting the watcher anyway; it keeps trying\n' >&2
+        printf 'knowr-distill: starting the watcher anyway; it keeps trying\n' >&2
 fi
 
-set -- docker run -d --name "$container-process" --restart unless-stopped "$@" --watch --keep-failed /data/failed-processes
+set -- docker run -d --name "$container-distill" --restart unless-stopped "$@" --watch --keep-failed /data/failed-runs
 [ -z "$space" ] || set -- "$@" --space "$space"
 [ -z "$interval" ] || set -- "$@" --interval "$interval"
 
@@ -172,5 +172,5 @@ if [ -n "$print_only" ]; then
     exit 0
 fi
 show "$@" >&2
-docker rm -f "$container-process" >/dev/null 2>&1 || true
+docker rm -f "$container-distill" >/dev/null 2>&1 || true
 exec "$@"

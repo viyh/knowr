@@ -113,7 +113,7 @@ folders:
 
 ### When you stop collecting something
 
-When you take a folder or a project off the list, or exclude some of its files, searches stop showing those files, and the claims that came only from them are removed. A claim with a source from anywhere else stays. It's one change in Recent, so you can undo it. To keep the claims, set **When you stop collecting a folder** under Approvals. If you add the folder again, its files are sent and processed again.
+When you take a folder or a project off the list, or exclude some of its files, searches stop showing those files, and the claims that came only from them are removed. A claim with a source from anywhere else stays. It's one change in Recent, so you can undo it. To keep the claims, set **When you stop collecting a folder** under Approvals. If you add the folder again, its files are sent and distilled again.
 
 A file that's deleted while its folder is still on the list is different: searches stop showing it, but its claims stay.
 
@@ -122,9 +122,9 @@ A file that's deleted while its folder is still on the list is different: search
 - **Narrow mounts.** `knowr-vacuum` mounts only the files and folders on the allowlist, each read-only. Everything else in `~/.claude` doesn't exist inside the container. The container also has no network.
 - **Nothing changes in your folders.** Sources are copies; removing knowr leaves your memories as they were.
 - **Only changes are sent.** Re-running sends new and changed files, compared by SHA-256. With `--watch`, it checks every minute and sends a file once it has been unchanged for five minutes, so a memory edited several times in one session arrives once.
-- **Deleted files stop showing.** A memory deleted from its folder is recorded as deleted, so `ask` and the hooks stop showing it. The record applies on its own, without processing. Its earlier versions stay in git, readable by path.
+- **Deleted files stop showing.** A memory deleted from its folder is recorded as deleted, so `ask` and the hooks stop showing it. The record applies on its own, without distilling. Its earlier versions stay in git, readable by path.
 - **It can wait.** `docker exec knowr knowr pause vacuum` stops it sending until `resume`, when it sends what changed in the meantime. Add `--folder NAME` to pause or resume one folder and leave the rest running. The web UI's Health page shows what it's doing, has the same buttons, and lists each folder when there's more than one.
 - **knowr skips files with secrets it recognizes.** The summary names the file and the line, and the rest of the batch is stored. It can miss some, so don't share folders that hold secrets.
-- **Searchable at once.** A [model that processes](processing.md) then turns them into claims, which apply as your approval rules decide; set `vacuum_action: review` to make them all wait for a person. Only the newest waiting version of a file is processed.
+- **Searchable at once.** A [model that distills](distill.md) then turns them into claims, which apply as your approval rules decide; set `vacuum_action: review` to make them all wait for a person. Only the newest waiting version of a file is distilled.
 
 What a tool's preset mounts and reads is data in the image, one YAML file per tool; `knowr schema preset` prints the format. The Configuration page keeps its list in `vacuum.yaml` in knowr's data folder, which you can also write yourself. `--folders FILE` uses a file from somewhere else. Only one vacuum watches at a time, so to watch several tools, list them all. To push to knowr on another machine, add `--remote https://... --token-file FILE` with a `write` token, and name a preset or a file. Details are in [spec/11-vacuum.md](../spec/11-vacuum.md).

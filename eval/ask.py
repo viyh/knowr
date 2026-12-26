@@ -1,4 +1,4 @@
-"""The ask eval: runs each case's session through knowr's own hook, in process, and grades what reached the agent.
+"""The ask eval: runs each case's session through knowr's own hook, in distill, and grades what reached the agent.
 
 Run it in the development image:
   scripts/dev --offline uv run --all-packages python eval/ask.py [--cases DIR]... [--space PATH] [--against RUN] [CASE ...]
@@ -175,7 +175,7 @@ class Spaces:
 
 
 class Local:
-    """Stands in for the service: answers the hook's ask requests from the index, in process, and keeps each answer."""
+    """Stands in for the service: answers the hook's ask requests from the index, in distill, and keeps each answer."""
 
     def __init__(self, index: Index):
         self.index = index
@@ -367,7 +367,7 @@ def commit() -> str:
     try:
         head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
         dirty = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, subprocess.CalledDistillError):
         return "unknown"
     return head + ("+changes" if dirty.strip() else "")
 

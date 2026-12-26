@@ -96,9 +96,9 @@ def tell(
         message = f"knowr: add source\n\nKnowr-Change: {change}\nKnowr-Source: sha256:{checksum}\n"
         files = {path: data, changes.envelope_path(path): (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()}
         changes.start(repo, change, base, files, message, received.isoformat())
-        unprocessed = changes.unprocessed(repo)
+        queued = changes.queued(repo)
     log.info("tell: stored source sha256:%s in space %s as change %s", checksum[:12], space.name, change)
-    return {"schema": "knowr.receipt/0", "source": path, "change": change, "status": "unprocessed", "unprocessed": unprocessed}
+    return {"schema": "knowr.receipt/0", "source": path, "change": change, "status": "queued", "queued": queued}
 
 
 @dataclass(frozen=True)
@@ -190,23 +190,23 @@ def tell_batch(
                 files[path] = data
                 files[changes.envelope_path(path)] = (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()
                 trailers += f"Knowr-Source: sha256:{checksum}\n"
-                results[position] = {"status": "stored", "receipt": {"schema": "knowr.receipt/0", "source": path, "change": change, "status": "unprocessed"}}
+                results[position] = {"status": "stored", "receipt": {"schema": "knowr.receipt/0", "source": path, "change": change, "status": "queued"}}
             message = f"knowr: add {plural(len(group), 'source')}\n\nKnowr-Change: {change}\n{trailers}"
             changes.start(repo, change, base, files, message, received.isoformat())
             created.append(change)
-        unprocessed = changes.unprocessed(repo)
+        queued = changes.queued(repo)
     for position, original in repeats.items():
         result = results[original]
         results[position] = {"status": "duplicate", "receipt": result["receipt"]} if result and "receipt" in result else result
     for result in results:
         if result and "receipt" in result:
-            result["receipt"]["unprocessed"] = unprocessed
+            result["receipt"]["queued"] = queued
     counts = {status: sum(1 for result in results if result and result["status"] == status) for status in ("stored", "duplicate", "rejected")}
     log.info(
         "tell_batch: space %s, %d stored in changes %s, %d duplicates, %d rejected",
         space.name, counts["stored"], ", ".join(created) or "none", counts["duplicate"], counts["rejected"],
     )  # fmt: skip
-    return {"schema": "knowr.batch/0", "changes": created, "results": results, "unprocessed": unprocessed}
+    return {"schema": "knowr.batch/0", "changes": created, "results": results, "queued": queued}
 
 
 def _groups(writing: list[tuple], budget: int) -> list[list[tuple]]:
@@ -372,8 +372,8 @@ def _receipt(repo, item: changes.StoredSource) -> dict:
     else:
         change = item.change
         status = next(entry.status for entry in open_changes if entry.id == change)
-    unprocessed = sum(1 for entry in open_changes if entry.status == "unprocessed")
-    return {"schema": "knowr.receipt/0", "source": item.path, "change": change, "status": status, "unprocessed": unprocessed}
+    queued = sum(1 for entry in open_changes if entry.status == "queued")
+    return {"schema": "knowr.receipt/0", "source": item.path, "change": change, "status": status, "queued": queued}
 
 
 def source_path(text: str, checksum: str, received: datetime, origin: Mapping | None, extension: str, taken: set[str]) -> str:

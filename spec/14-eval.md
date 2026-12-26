@@ -27,7 +27,7 @@ expect:
 ```
 
 **Case fields:**
-- `source`: one source, pushed through `tell` on `channel` (default `mcp`), then worked through `process`.
+- `source`: one source, pushed through `tell` on `channel` (default `mcp`), then worked through `distill`.
 - `sources`: several sources sent through the vacuum (`channel: vacuum`), each with `text` and an `origin` as in [11-vacuum.md](11-vacuum.md). The runner fills in `previous` by matching `path` against the fixture. A case has `source` or `sources`, not both.
 - `received`: the worksheet's `today`.
 - `{{fake:<rule>}}` in source text is replaced at run time with a generated value that the named scanner rule matches, so the repo holds no secret-shaped strings.
@@ -75,7 +75,7 @@ Cases are run through the worksheet by whichever agent is in use. Scores are rep
 
 ## Ask eval
 
-The cases above test `process`. These test retrieval: what reaches an agent from knowr without its asking. Running the same cases before and after a change to retrieval shows what it gains and what it costs in tokens.
+The cases above test `distill`. These test retrieval: what reaches an agent from knowr without its asking. Running the same cases before and after a change to retrieval shows what it gains and what it costs in tokens.
 
 **Layout:**
 - `eval/ask/<id>.yaml`: one case per file.
@@ -102,10 +102,10 @@ expect:
 - `folder`: the session's folder, sent as the hook's `cwd`.
 - `budget`, `start_budget`, `min_terms`: the hook's settings, defaulting to those of `knowr hook claude-code` (400, 2000, and 2).
 
-**What a session gets:** the session-start answer, then what the prompt hook adds for each prompt, built with the same requests and budgets as `knowr hook claude-code` ([Hooks](12-interfaces.md#hooks)). Along with its text, each answer gives the items it showed in rank order: a claim ID, or the page and line of page text, or the raw path and line of an unprocessed source.
+**What a session gets:** the session-start answer, then what the prompt hook adds for each prompt, built with the same requests and budgets as `knowr hook claude-code` ([Hooks](12-interfaces.md#hooks)). Along with its text, each answer gives the items it showed in rank order: a claim ID, or the page and line of page text, or the raw path and line of a queued source.
 
 **`[expect]` fields:**
-- `found`: items that must be in what the session got: a claim ID, `{page, text_has}` for page text, or `{source, text_has}` for an unprocessed source. `text_has` works as in process patterns.
+- `found`: items that must be in what the session got: a claim ID, `{page, text_has}` for page text, or `{source, text_has}` for a queued source. `text_has` works as in distill patterns.
 - `within`: each `found` item ranks within the first N items of the first answer it appears in.
 - `absent`: items that must not appear in any answer.
 - `nothing`: when true, no prompt adds anything. For noise cases.
@@ -124,4 +124,4 @@ expect:
 | Words and keywords (`words`) | 3 to 5 | exact words and page keywords still find their claims |
 | Noise (`noise`) | 5 to 8 | prompts that need no context get none |
 
-**Runner:** `eval/ask.py`, run in the development image (`scripts/dev --offline uv run --all-packages python eval/ask.py`), builds each fixture's space once in a throwaway folder, runs each session through `knowr hook claude-code`'s code with ask answering in process, and grades. It needs no service and no language model. `--cases DIR` adds a folder of cases, and `--space PATH` runs the cases that name no fixture against a copy of a space. Each run writes its results, with the commit it ran on, to `eval/results/`. `--against RUN` compares with an earlier run, over the cases both ran: cases whose result changed, regressions first, then the change in recall and tokens. It reports and never fails on scores; it exits nonzero only when a case can't be built or read.
+**Runner:** `eval/ask.py`, run in the development image (`scripts/dev --offline uv run --all-packages python eval/ask.py`), builds each fixture's space once in a throwaway folder, runs each session through `knowr hook claude-code`'s code with ask answering in distill, and grades. It needs no service and no language model. `--cases DIR` adds a folder of cases, and `--space PATH` runs the cases that name no fixture against a copy of a space. Each run writes its results, with the commit it ran on, to `eval/results/`. `--against RUN` compares with an earlier run, over the cases both ran: cases whose result changed, regressions first, then the change in recall and tokens. It reports and never fails on scores; it exits nonzero only when a case can't be built or read.

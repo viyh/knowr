@@ -118,7 +118,7 @@ def test_share_sends_claims_and_checks_text_for_personal_data(serve, fixture_spa
     assert personal.stderr == ("line 1: an email address (alice@example.com)\n"
                                "knowr: that looks like it holds personal data; check it, then pass --yes to send it anyway\n")  # fmt: skip
     sent = served.cli("share", "--to", "crew", "--text", "Alice runs forge; mail alice@example.com.", "--yes")
-    assert sent.returncode == 0 and json.loads(sent.stdout)["status"] == "unprocessed"
+    assert sent.returncode == 0 and json.loads(sent.stdout)["status"] == "queued"
 
 
 def test_share_reaches_another_knowr_with_its_token(serve):
@@ -149,14 +149,14 @@ def stored(served, space: str, receipt: dict) -> tuple[dict, str]:
     return json.loads(show(f"{base}.json")), show(receipt["source"])
 
 
-def process_by_hand(served, space: str, token: str, text: str, claim: str, page: str) -> str:
+def distill_by_hand(served, space: str, token: str, text: str, claim: str, page: str) -> str:
     told = served.http("POST", f"/v0/s/{space}/tell", {"source": text}, token=token).body
-    sheet = served.local("POST", f"/v0/s/{space}/process", {"change": told["change"]}).body
+    sheet = served.local("POST", f"/v0/s/{space}/distill", {"change": told["change"]}).body
     exists = (served.root / "data" / "spaces" / space / page).exists()
     create = [] if exists else [{"op": "create_page", "page": page, "kind": "reference", "title": "Notes", "sections": ["Facts"], "keywords": None}]
     add = {"op": "add_claim", "page": page, "section": "Facts", "text": claim, "sources": [{"source": "s1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None}
     body = {"schema": "knowr.operations/0", "worksheet": sheet["worksheet"], "summary": claim, "operations": [*create, add], "skipped": []}
-    result = served.local("POST", f"/v0/s/{space}/process", body).body
+    result = served.local("POST", f"/v0/s/{space}/distill", body).body
     assert result["status"] == "applied", result.get("problems")
     return result["change"]
 
@@ -166,9 +166,9 @@ def test_undo_member_undoes_what_one_members_agents_applied(serve):
     served.cli("space", "create", "crew")
     mallory = make_token(served, "mallory.claude-code", "write", "crew")
     bob = make_token(served, "bob.codex", "write", "crew")
-    mallorys = [process_by_hand(served, "crew", mallory, "The wiki moved to the attic box.\n", "The wiki moved to the attic box.", "pages/reference/mallory.md")]
-    process_by_hand(served, "crew", bob, "Backups run at midnight.\n", "Backups run at midnight.", "pages/reference/bob.md")
-    mallorys.append(process_by_hand(served, "crew", mallory, "The printer is broken.\n", "The printer is broken.", "pages/reference/mallory.md"))
+    mallorys = [distill_by_hand(served, "crew", mallory, "The wiki moved to the attic box.\n", "The wiki moved to the attic box.", "pages/reference/mallory.md")]
+    distill_by_hand(served, "crew", bob, "Backups run at midnight.\n", "Backups run at midnight.", "pages/reference/bob.md")
+    mallorys.append(distill_by_hand(served, "crew", mallory, "The printer is broken.\n", "The printer is broken.", "pages/reference/mallory.md"))
 
     undone = served.cli("undo", "--member", "mallory", "--since", "1d", "--reason", "a misconfigured agent", "--space", "crew")
     assert undone.returncode == 0, undone.stderr

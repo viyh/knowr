@@ -57,10 +57,10 @@ Or choose **Add** in the web UI. Either way, every connected agent can find it r
 
 ## 5. Choose what organizes it
 
-What knowr is told starts out as an unprocessed **source**: searchable, but not on any page. Something has to read it and turn it into **claims**, which is called processing:
+What knowr is told starts out as a queued **source**: searchable, but not on any page. Something has to read it and turn it into **claims**, which is called distilling:
 
-- **A model, on its own.** Best for everyday use. It can be a local one, through Ollama, or a paid one. See [Processing](processing.md).
-- **An agent, when you ask.** Tell a connected agent to "process what's waiting in knowr".
+- **A model, on its own.** Best for everyday use. It can be a local one, through Ollama, or a paid one. See [Distill](distill.md).
+- **An agent, when you ask.** Tell a connected agent to "distill what's waiting in knowr".
 
 Without either, search still works, but nothing is put on pages, merged, or checked for contradictions.
 
@@ -77,7 +77,7 @@ The vacuum copies the memory files your agents keep, and watches them for change
 
 ## The scripts
 
-The vacuum, unattended processing, and a few other things run from scripts in this repo:
+The vacuum, unattended distilling, and a few other things run from scripts in this repo:
 
 ```bash
 git clone https://github.com/viyh/knowr.git ~/knowr-repo

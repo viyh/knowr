@@ -218,11 +218,11 @@ def test_reads_only_what_main_and_changes_hold(space):
         ]
 
 
-def test_unprocessed_and_waiting_sources_follow_their_branches(space):
+def test_queued_and_waiting_sources_follow_their_branches(space):
     index = Index(space)
     receipt = intake.tell(space, "The NAS moved to the closet.\n", channel="mcp", now=NOW)
     branch = f"refs/heads/knowr/c/{receipt['change']}"
-    assert "(mcp, unprocessed, received 2026-12-12)" in ask(index, "nas closet")
+    assert "(mcp, queued, received 2026-12-12)" in ask(index, "nas closet")
     head = space.repo.resolve(branch)
     tree = space.repo.run("rev-parse", f"{head}^{{tree}}").strip()
     held = space.repo.run("commit-tree", tree, "-p", head, input="hold\n\nKnowr-Approvals: waiting (review)\n").strip()

@@ -78,10 +78,10 @@ export function openAdd() {
     problem.hidden = anyway.hidden = true;
     try {
       const receipt = await api.tell(state.space, { source: text.value.trim() + "\n", ...(note.value.trim() ? { note: note.value.trim() } : {}), confirm_personal_data: confirmed });
-      const known = receipt.status !== "unprocessed" || state.open.some((item) => item.change === receipt.change);
+      const known = receipt.status !== "queued" || state.open.some((item) => item.change === receipt.change);
       unsent = { text: "", note: "" };
       closeDrawer();
-      toast(known ? "knowr had that already." : "Added. You can search for it now, and it becomes claims once it's processed.", { action: "View", run: () => go("change", receipt.change) });
+      toast(known ? "knowr had that already." : "Added. You can search for it now, and it becomes claims once it's distilled.", { action: "View", run: () => go("change", receipt.change) });
       await refresh();
       if (state.view === "home") await draw();
     } catch (error) {
@@ -98,7 +98,7 @@ export function openAdd() {
   };
   fill(drawer, h("header", null, h("strong", null, "Add to knowr"), h("button", { class: "quiet", "aria-label": "Close", onclick: closeDrawer }, icon("close"))),
     h("div", { class: "add-form" },
-      h("p", null, "Write it the way you'd tell a colleague. It's then processed into claims on the right pages."),
+      h("p", null, "Write it the way you'd tell a colleague. It's then distilled into claims on the right pages."),
       h("label", { for: "add-text" }, "What should knowr remember?"), text,
       h("div", { class: "label" }, h("label", { for: "add-context" }, "Context ", h("span", { class: "faint" }, "(optional)")), info("context")), note, problem, h("div", { class: "buttons" }, save, anyway),
       h("p", { class: "faint" }, "It's recorded as coming from you, not from an agent. Leave out passwords and keys: knowr refuses them.")));

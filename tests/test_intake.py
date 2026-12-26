@@ -31,7 +31,7 @@ def test_tell_stores_the_source_and_envelope_on_a_new_branch(space):
     receipt = tell(space, TEXT, channel="mcp", client="claude-code 2.1.345", note="from a session", now=NOW)
     checksum = hashlib.sha256(TEXT.encode()).hexdigest()
     path = f"raw/2026/12/2026-12-12-build-box-ssh-now-uses-mlkem768x25519-sh-{checksum[:8]}.md"
-    assert receipt == {"schema": "knowr.receipt/0", "source": path, "change": receipt["change"], "status": "unprocessed", "unprocessed": 1}
+    assert receipt == {"schema": "knowr.receipt/0", "source": path, "change": receipt["change"], "status": "queued", "queued": 1}
     branch = f"knowr/c/{receipt['change']}"
     assert branches(space) == ["refs/heads/knowr/c/" + receipt["change"], "refs/heads/main"]
     assert space.repo.show(branch, path) == TEXT.encode()
@@ -97,9 +97,9 @@ def test_pushing_the_same_source_twice_returns_the_first_receipt(space):
     assert len(branches(space)) == 2
 
 
-def test_the_unprocessed_count_includes_every_open_change(space):
-    assert tell(space, "First source.\n", channel="mcp", now=NOW)["unprocessed"] == 1
-    assert tell(space, "Second source.\n", channel="mcp", now=NOW)["unprocessed"] == 2
+def test_the_queued_count_includes_every_open_change(space):
+    assert tell(space, "First source.\n", channel="mcp", now=NOW)["queued"] == 1
+    assert tell(space, "Second source.\n", channel="mcp", now=NOW)["queued"] == 2
 
 
 def test_a_source_already_on_main_is_reported_as_applied(fixture_space):
@@ -107,7 +107,7 @@ def test_a_source_already_on_main_is_reported_as_applied(fixture_space):
     existing = "raw/2026/11/2026-11-02-ssh-notes-5ca8ee75.md"
     text = (space.root / existing).read_text()
     receipt = tell(space, text, channel="mcp", now=NOW)
-    assert receipt == {"schema": "knowr.receipt/0", "source": existing, "change": None, "status": "applied", "unprocessed": 0}
+    assert receipt == {"schema": "knowr.receipt/0", "source": existing, "change": None, "status": "applied", "queued": 0}
     assert branches(space) == ["refs/heads/main"]
 
 
@@ -212,7 +212,7 @@ def test_space_rules_and_allowed_values(space, fake):
         tell(space, f"Build token: acme_bt_{fake('betterleaks.github-pat')[4:28]}\n", channel="mcp", now=NOW)
     assert caught.value.problems == (Problem("acme.build-token", 1, "source"),)
     receipt = tell(space, "The example token is acme_bt_" + "0" * 24 + ".\n", channel="mcp", now=NOW)
-    assert receipt["status"] == "unprocessed"
+    assert receipt["status"] == "queued"
 
 
 @pytest.mark.parametrize(
@@ -250,7 +250,7 @@ def test_an_allowed_value_must_match_the_whole_finding(space):
 
 def test_a_source_at_the_size_limit_is_stored(space):
     receipt = tell(space, "word " * (MAX_SOURCE_BYTES // 5), channel="mcp", now=NOW)
-    assert receipt["status"] == "unprocessed"
+    assert receipt["status"] == "queued"
 
 
 # Batches
@@ -266,7 +266,7 @@ def test_a_batch_stores_its_sources_in_one_change(space):
     (change,) = result["changes"]
     assert [item["status"] for item in result["results"]] == ["stored"] * 3
     assert {item["receipt"]["change"] for item in result["results"]} == {change}
-    assert result["unprocessed"] == 1 and all(item["receipt"]["unprocessed"] == 1 for item in result["results"])
+    assert result["queued"] == 1 and all(item["receipt"]["queued"] == 1 for item in result["results"])
     branch = f"knowr/c/{change}"
     message = space.repo.run("log", "-1", "--format=%B", branch)
     assert message.startswith("knowr: add 3 sources\n\nKnowr-Change: " + change)
@@ -311,7 +311,7 @@ def test_duplicates_in_a_batch_and_from_before_are_stored_once(space):
     result = tell_batch(space, items, channel="vacuum", budget=6000, now=NOW)
     first, before, again = result["results"]
     assert first["status"] == "stored"
-    assert before == {"status": "duplicate", "receipt": earlier | {"unprocessed": 2}}
+    assert before == {"status": "duplicate", "receipt": earlier | {"queued": 2}}
     assert again == {"status": "duplicate", "receipt": first["receipt"]}
     nothing = tell_batch(space, [Item("New text.\n")], channel="vacuum", budget=6000, now=NOW)
     assert nothing["changes"] == [] and nothing["results"][0]["status"] == "duplicate"

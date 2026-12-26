@@ -10,6 +10,6 @@
     "version": {"type": "integer", "const": 0},
     "vacuum": {"type": "boolean", "default": false, "description": "Whether the whole vacuum is paused."},
     "vacuum_folders": {"type": "array", "default": [], "items": {"type": "string", "minLength": 1}, "description": "The vacuum folders paused on their own, by name."},
-    "process": {"type": "boolean", "default": false, "description": "Whether processing is paused, whichever model does it."}
+    "distill": {"type": "boolean", "default": false, "description": "Whether distilling is paused, whichever model does it."}
   }
 }

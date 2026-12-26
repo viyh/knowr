@@ -73,19 +73,19 @@ def test_tools_and_instructions(socket_path):
     assert instructions.startswith("knowr is the knowledge base for this space. Call ask before working on a topic")
     assert "\nme: Personal knowledge: facts, decisions, preferences, procedures, and status." in instructions
     by_name = {tool.name: tool for tool in tools}
-    assert set(by_name) == {"ask", "tell", "process"}
-    assert "call process, fill in the worksheet" in instructions
+    assert set(by_name) == {"ask", "tell", "distill"}
+    assert "call distill, fill in the worksheet" in instructions
     assert set(by_name["ask"].input_schema["properties"]) == {"query", "page", "map", "budget", "as_of", "space"}
     assert by_name["ask"].input_schema.get("required", []) == []
     assert set(by_name["tell"].input_schema["properties"]) == {"source", "note", "space", "confirm_personal_data"}
     assert by_name["tell"].input_schema["required"] == ["source"]
     assert by_name["ask"].annotations.read_only_hint is True
     assert by_name["tell"].annotations.read_only_hint is False
-    process = by_name["process"]
-    assert process.description.startswith("Turn unprocessed sources into claims") and "You turn a source into changes" in process.description
-    assert set(process.input_schema["properties"]) == {"worksheet", "summary", "operations", "skipped", "change", "space"}
-    assert "$ref" not in json.dumps(process.input_schema)
-    kinds = [item["properties"]["op"]["enum"][0] for item in process.input_schema["properties"]["operations"]["items"]["anyOf"]]
+    distill = by_name["distill"]
+    assert distill.description.startswith("Turn queued sources into claims") and "You turn a source into changes" in distill.description
+    assert set(distill.input_schema["properties"]) == {"worksheet", "summary", "operations", "skipped", "change", "space"}
+    assert "$ref" not in json.dumps(distill.input_schema)
+    kinds = [item["properties"]["op"]["enum"][0] for item in distill.input_schema["properties"]["operations"]["items"]["anyOf"]]
     assert kinds == ["create_page", "add_claim", "add_source", "replace_claim", "remove_claim", "flag_conflict"]
     assert {tool.name: len(tool.description) for tool in tools if len(tool.description) > 4096} == {}
 
@@ -102,11 +102,11 @@ def test_tell_then_ask_and_the_map(socket_path):
     receipt, found, mapped = session(socket_path, calls)
     assert not receipt.is_error
     stored = json.loads(text(receipt))
-    assert stored["schema"] == "knowr.receipt/0" and stored["status"] == "unprocessed"
+    assert stored["schema"] == "knowr.receipt/0" and stored["status"] == "queued"
     assert not found.is_error
-    assert f"- {stored['source']} (mcp, unprocessed, received " in text(found)
+    assert f"- {stored['source']} (mcp, queued, received " in text(found)
     assert told in text(found)
-    assert "unprocessed source" in text(mapped)
+    assert "queued source" in text(mapped)
 
     async def page(client):
         return await client.call_tool("ask", {"page": stored["source"]})
@@ -220,12 +220,12 @@ def test_without_a_service_it_stops_with_a_message(monkeypatch, tmp_path, capsys
     assert capsys.readouterr().err == f"knowr-mcp: can't reach the knowr service at {path}; is it running?\n"
 
 
-def test_process_hands_out_a_worksheet_and_takes_operations(socket_path):
+def test_distill_hands_out_a_worksheet_and_takes_operations(socket_path):
     told = "The closet box runs Debian 13.\n"
 
     async def first(client):
         receipt = await client.call_tool("tell", {"source": told})
-        return receipt, await client.call_tool("process", {"change": json.loads(text(receipt))["change"]})
+        return receipt, await client.call_tool("distill", {"change": json.loads(text(receipt))["change"]})
 
     receipt, handed = session(socket_path, first)
     change = json.loads(text(receipt))["change"]
@@ -236,10 +236,10 @@ def test_process_hands_out_a_worksheet_and_takes_operations(socket_path):
              "sources": [{"source": "s1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None}  # fmt: skip
 
     async def answer(client):
-        wrong = await client.call_tool("process", {"worksheet": sheet["worksheet"], "summary": "Closet box OS", "operations": [create, claim]})
+        wrong = await client.call_tool("distill", {"worksheet": sheet["worksheet"], "summary": "Closet box OS", "operations": [create, claim]})
         fixed = {**claim, "text": "The closet box runs Debian 13."}
-        right = await client.call_tool("process", {"worksheet": sheet["worksheet"], "summary": "Closet box OS", "operations": [create, fixed]})
-        misuse = await client.call_tool("process", {"operations": []})
+        right = await client.call_tool("distill", {"worksheet": sheet["worksheet"], "summary": "Closet box OS", "operations": [create, fixed]})
+        misuse = await client.call_tool("distill", {"operations": []})
         return wrong, right, misuse
 
     wrong, right, misuse = session(socket_path, answer)
@@ -335,7 +335,7 @@ def test_mcp_over_http_acts_with_the_callers_token(service):
         return client.instructions, tools, found, refused
 
     instructions, tools, found, refused = over_http(port, reader, as_reader)
-    assert instructions.startswith("knowr is the knowledge base for this space.") and tools == {"ask", "tell", "process"}
+    assert instructions.startswith("knowr is the knowledge base for this space.") and tools == {"ask", "tell", "distill"}
     assert "\nme: Personal knowledge" in instructions
     assert not found.is_error
     assert refused.is_error and "this token can only read space me" in text(refused)

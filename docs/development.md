@@ -7,7 +7,7 @@
 | [src/knowr/](../src/knowr/) | The service and the CLI |
 | [knowr-mcp/](../knowr-mcp/) | The MCP adapter, a separate package |
 | [knowr-ui/](../knowr-ui/) | The web UI, a separate package |
-| [scripts/](../scripts/) | Scripts that run on the host: `knowr`, `knowr-vacuum`, `knowr-process`, `knowr-runner`, and `knowr-chat` for using knowr, `dev` and `eval` for working on it, and each agent's hooks as JSON |
+| [scripts/](../scripts/) | Scripts that run on the host: `knowr`, `knowr-vacuum`, `knowr-distill`, `knowr-runner`, and `knowr-chat` for using knowr, `dev` and `eval` for working on it, and each agent's hooks as JSON |
 | [tests/](../tests/) | Tests for the core and the host scripts |
 | [spec/](../spec/README.md) | How knowr works, one topic per file. Where the code and the spec differ, the spec wins. |
 | [src/knowr/schemas/](../src/knowr/schemas/) | JSON Schemas for knowr's files and contracts |
@@ -33,7 +33,7 @@ scripts/eval --model my-model
 KNOWR_RUNNER_KEY=$(cat ~/knowr/runner.key) scripts/eval --model sonnet alias conflict
 ```
 
-A CLI on the host, such as Claude Code, answers through `scripts/knowr-runner` ([processing.md](processing.md#a-command-line-model-on-your-computer)). The eval takes the runner's key from `KNOWR_RUNNER_KEY`, which `scripts/eval` passes into the container.
+A CLI on the host, such as Claude Code, answers through `scripts/knowr-runner` ([distilling.md](distill.md#a-command-line-model-on-your-computer)). The eval takes the runner's key from `KNOWR_RUNNER_KEY`, which `scripts/eval` passes into the container.
 
 - **Three packages, one lockfile.** `knowr` is the service and CLI. `knowr-mcp` is the MCP adapter: it talks to knowr only through the HTTP API, so it can move to its own repo. `knowr-ui`, the web UI, works the same way. Tests fail if either imports `knowr`.
 - **Pinned.** Python packages are locked in `uv.lock` with hashes, and both base images are pinned by digest.

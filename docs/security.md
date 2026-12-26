@@ -3,7 +3,7 @@
 ## Security
 
 - **Nothing to lock down after install.** There's no default password, no anonymous network access, and no setting that turns authentication off.
-- **knowr refuses secrets it recognizes.** It checks everything you send before storing it. If it finds a password, key, or token, it stores nothing and tells you which line to fix, without repeating the secret. The model also looks for secrets when it processes your notes, and knowr redacts the lines it finds. Neither catches everything, so don't put secrets in your notes.
+- **knowr refuses secrets it recognizes.** It checks everything you send before storing it. If it finds a password, key, or token, it stores nothing and tells you which line to fix, without repeating the secret. The model also looks for secrets when it distills your notes, and knowr redacts the lines it finds. Neither catches everything, so don't put secrets in your notes.
 - **Non-destructive.** Sources are mounted read-only and copied in, and knowr writes only to its own data folder.
 - **The web UI is only on this computer.** Its port isn't reachable until you publish it, and the commands here publish it on `127.0.0.1` only. There's no password: a sign-in link comes from `docker exec`, works once, and expires in 10 minutes, and a browser then stays signed in for 30 days, or as long as you set, unless you sign out there or everywhere. It answers only on local host names, refuses requests from other sites, and can't create or list tokens or manage members or spaces. [Maintaining knowr](maintaining.md#change-a-port-or-another-option) shows how to change its port or turn it off.
 - **A signed-in browser manages knowr.** It can change settings, models, and the vacuum's folders, revoke a token, disconnect a local session, and restart knowr. It asks first when a change loosens a check or sends text or a key to another address. It can't show a key, add a model that runs a program, or give the vacuum a folder: that takes running `knowr-vacuum` on your computer.
@@ -67,7 +67,7 @@ flowchart LR
 
 ```
 
-- **Tokens** start with `knowr_`, are shown once, and are stored only as hashes. `read` tokens can `ask`; `write` tokens can also `tell` and `process`. List and revoke them with `knowr token list` and `knowr token revoke NAME`, or revoke one that's in use on the web UI's Health page.
+- **Tokens** start with `knowr_`, are shown once, and are stored only as hashes. `read` tokens can `ask`; `write` tokens can also `tell` and `distill`. List and revoke them with `knowr token list` and `knowr token revoke NAME`, or revoke one that's in use on the web UI's Health page.
 - **Keep tokens in a secret store,** such as the macOS Keychain or a Docker secret, never in command lines or config files.
 - **Always publish on `127.0.0.1`.** Without the address, Docker publishes the port on every interface, your network included. Anything beyond loopback goes through a TLS 1.3 proxy.
 - **Host and Origin checks** on every request block browser-based attacks such as DNS rebinding.

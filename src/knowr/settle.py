@@ -4,7 +4,7 @@ past apply_after apply. A person can settle a dispute sooner."""
 import logging
 from datetime import datetime
 
-from knowr import approvals, changes, edits, process, review, waiting
+from knowr import approvals, changes, distill, edits, review, waiting
 from knowr.edits import EditError
 from knowr.index import Index, local_time
 from knowr.instance import Space
@@ -24,7 +24,7 @@ def settle_disputes(space: Space, index: Index, now: datetime | None = None) -> 
     now = now or datetime.now().astimezone()
     with index.reading() as snapshot:
         rows = snapshot.con.execute("SELECT claim_id, page, disputes, recorded_from FROM current_claim").fetchall()
-        facts = process.known(snapshot.con)
+        facts = distill.known(snapshot.con)
     current = {row[0]: (row[1], local_time(row[3])) for row in rows}
     pages = {row[0]: row[1] for row in rows}
     sides = {claim_id: side_of(info) for claim_id, info in facts.items()}
@@ -53,7 +53,7 @@ def settle_disputes(space: Space, index: Index, now: datetime | None = None) -> 
                 if loser == claim_id:
                     break
             try:
-                settled.append(_settle(space, pages, claim_id, rivals, removes, process.AUTO_DECISION, now))
+                settled.append(_settle(space, pages, claim_id, rivals, removes, distill.AUTO_DECISION, now))
             except EditError as error:
                 log.warning("settle: space %s: can't settle the dispute of claim %s: %s", space.name, claim_id, error)
                 continue
@@ -113,7 +113,7 @@ def _end_disputes(space: Space, pages: dict[str, str], disputes: dict[str, list[
             continue
         lines.append(f"{claim_id} no longer disputes {', '.join(gone)}, which {'is' if len(gone) == 1 else 'are'} gone")
     if lines:
-        message = "knowr: end disputes\n\n" + "\n".join(lines) + f"\n\n{process.AUTO_DECISION}\n"
+        message = "knowr: end disputes\n\n" + "\n".join(lines) + f"\n\n{distill.AUTO_DECISION}\n"
         commit = repo.make_commit(main, {page: text.encode("utf-8") for page, text in texts.items()}, message, now.replace(microsecond=0).isoformat())
         review.fast_forward(space, commit)
 

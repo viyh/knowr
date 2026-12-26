@@ -1,6 +1,6 @@
 # Defrag
 
-Notes about one subject arrive at different times, from different agents, so claims repeat each other and end up on several pages. A defrag puts them back together. It needs a [model that processes](processing.md), which decides what goes where.
+Notes about one subject arrive at different times, from different agents, so claims repeat each other and end up on several pages. A defrag puts them back together. It needs a [model that distills](distill.md), which decides what goes where.
 
 ## What it does
 
@@ -17,13 +17,13 @@ Notes about one subject arrive at different times, from different agents, so cla
 
 ## When it runs
 
-Once a day, when nothing else waits to be processed. A first run can take a while, since it looks at every page. Later ones look only at what's new or has changed a lot.
+Once a day, when nothing else waits to be distilled. A first run can take a while, since it looks at every page. Later ones look only at what's new or has changed a lot.
 
 - **To start one now,** choose **Defrag now** on the Health page, or run `knowr defrag`.
 - **To see what there is to do,** without doing it, run `knowr defrag --dry-run`.
-- **To stop one,** pause processing on the Health page. It goes on from there when you resume.
+- **To stop one,** pause distilling on the Health page. It goes on from there when you resume.
 
-A run uses the model that processes, and counts toward its `daily_limit`. The model is sent claims from any page, so with a hosted model, those leave your computer.
+A run uses the model that distills, and counts toward its `daily_limit`. The model is sent claims from any page, so with a hosted model, those leave your computer.
 
 ## Fragmentation
 

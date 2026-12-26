@@ -6,11 +6,11 @@ The web UI's **Health** page shows each part's status, live. From a terminal:
 
 ```bash
 docker logs knowr
-docker logs knowr-process
+docker logs knowr-distill
 docker logs knowr-vacuum
 ```
 
-The last two exist only if you started [unattended processing](processing.md#processing-unattended) and [the vacuum](vacuum.md). Logs never hold token values or what a source says.
+The last two exist only if you started [unattended distilling](distill.md#leave-it-running) and [the vacuum](vacuum.md). Logs never hold token values or what a source says.
 
 ## Update
 
@@ -29,7 +29,7 @@ Then update the scripts, and start the watchers again if you use them, since the
 ```bash
 git -C ~/knowr-repo pull
 cd ~/knowr-repo
-./scripts/knowr-process
+./scripts/knowr-distill
 ./scripts/knowr-vacuum --watch
 ```
 
@@ -75,8 +75,8 @@ Then [start knowr](getting-started.md#1-start-knowr) with `-v ~/knowr:/data`. On
 
 ## Keep claims current
 
-- **`knowr lint`** lists stale claims, claims whose file has changed or gone, broken links, and changes that have been open too long. `knowr lint --worksheet` hands the ones that need judgment to the model that processes.
-- **[Defrag](defrag.md)** gathers scattered claims and merges repeated ones. It runs on its own once a day if a model processes.
+- **`knowr lint`** lists stale claims, claims whose file has changed or gone, broken links, and changes that have been open too long. `knowr lint --worksheet` hands the ones that need judgment to the model that distills.
+- **[Defrag](defrag.md)** gathers scattered claims and merges repeated ones. It runs on its own once a day if a model distills.
 
 ## Rebuild the index
 
@@ -100,7 +100,7 @@ docker exec knowr knowr index --rebuild
 2. Remove the containers. If your data isn't in a folder, [copy it out](#move-your-data-to-a-folder) first:
 
    ```bash
-   docker rm -f knowr-vacuum knowr-process
+   docker rm -f knowr-vacuum knowr-distill
    docker rm -f -v knowr
    ```
 

@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from conftest import FAKES, build_history  # noqa: E402
 
-from knowr import answers, changes, files, intake, models, process  # noqa: E402
+from knowr import answers, changes, files, intake, models, distill  # noqa: E402
 from knowr.git import Repo  # noqa: E402
 from knowr.index import Index  # noqa: E402
 from knowr.instance import Space  # noqa: E402
@@ -139,23 +139,23 @@ def _previous(space: Space) -> dict[str, str]:
 
 
 class LocalClient:
-    """The two process calls of knowr's API, answered in process, recording each submission."""
+    """The two distill calls of knowr's API, answered in process, recording each submission."""
 
     def __init__(self, built: Built):
         self.built = built
         self.submissions: list[tuple[dict, dict]] = []
 
     def post(self, *parts: str, body: dict) -> dict:
-        assert parts[-1] == "process"
+        assert parts[-1] == "distill"
         if "operations" not in body and "worksheet" not in body:
-            sheet = process.worksheet(self.built.index, self.built.sheets, body.get("change"))
+            sheet = distill.worksheet(self.built.index, self.built.sheets, body.get("change"))
             for entry in sheet.document["sources"] if sheet else []:
                 if "changed" in entry:
                     self.built.changed[entry["ref"]] = {number for start, end in entry["changed"] for number in range(start, end + 1)}
-            return sheet.document if sheet else {"schema": "knowr.process/0", "status": "idle", "unprocessed": 0}
+            return sheet.document if sheet else {"schema": "knowr.distill/0", "status": "idle", "queued": 0}
         body = dict(body)
         agent = body.pop("agent", None)
-        result = process.submit(self.built.space, self.built.index, self.built.sheets, body["worksheet"], body, agent)
+        result = distill.submit(self.built.space, self.built.index, self.built.sheets, body["worksheet"], body, agent)
         self.submissions.append((body, result))
         return result
 
@@ -176,7 +176,7 @@ def run_model(name: str, entry: dict, cases: list[dict], label: str) -> int:
                 outcomes, error = [], None
                 for change in built.changes:
                     try:
-                        outcomes.append(answers.process(client, built.space.name, name, entry, change, guide, schema))
+                        outcomes.append(answers.distill(client, built.space.name, name, entry, change, guide, schema))
                     except models.ModelError as failure:
                         error = str(failure)
                     except Exception as failure:

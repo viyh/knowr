@@ -100,7 +100,7 @@
   <text class="mono" x="390" y="244" font-size="15" font-weight="700" fill="#38bdf8">ask</text>
   <text class="sans muted" x="572" y="244" text-anchor="end">cited answers</text>
   <rect class="chip" x="372" y="272" width="216" height="50" rx="12"/>
-  <text class="mono" x="390" y="302" font-size="15" font-weight="700" fill="#a5b4fc">process</text>
+  <text class="mono" x="390" y="302" font-size="15" font-weight="700" fill="#a5b4fc">distill</text>
   <text class="sans muted" x="572" y="302" text-anchor="end">claims on pages</text>
 
   <!-- Answers -->

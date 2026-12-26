@@ -1,4 +1,4 @@
-"""process and review end to end: a real service, called over its socket, its port, and the CLI."""
+"""distill and review end to end: a real service, called over its socket, its port, and the CLI."""
 
 import json
 import os
@@ -26,7 +26,7 @@ def tell(served, text):
 
 
 def worksheet(served, change=None):
-    answer = served.local("POST", "/v0/s/me/process", {"change": change} if change else {})
+    answer = served.local("POST", "/v0/s/me/distill", {"change": change} if change else {})
     assert answer.status == 200, answer.body
     return answer.body
 
@@ -60,22 +60,22 @@ def clean(served):
     finish(served)
 
 
-def test_process_hands_out_a_worksheet_then_takes_operations(served):
+def test_distill_hands_out_a_worksheet_then_takes_operations(served):
     change = tell(served, STORAGE + "Case 1.\n")
     sheet = worksheet(served)
     jsonschema.validate(sheet, files.schema("worksheet"))
     assert sheet["sources"][0]["text"].startswith("1: The NAS keeps")
     bad = operations(sheet)
     bad["operations"][2]["text"] = "The NAS scrubs the tank pool every Sunday at 03:00."
-    answer = served.local("POST", "/v0/s/me/process", {**bad, "agent": "fake-model"})
+    answer = served.local("POST", "/v0/s/me/distill", {**bad, "agent": "fake-model"})
     assert answer.status == 200
     assert answer.body["status"] == "invalid" and answer.body["tries_left"] == 2
     assert answer.body["problems"][0]["index"] == 2
-    answer = served.local("POST", "/v0/s/me/process", {**operations(sheet, lead="Our NAS"), "agent": "fake-model"})
+    answer = served.local("POST", "/v0/s/me/distill", {**operations(sheet, lead="Our NAS"), "agent": "fake-model"})
     assert answer.status == 200, answer.body
     assert answer.body["status"] == "waiting" and answer.body["change"] == change and len(answer.body["added"]) == 2
-    assert worksheet(served) == {"schema": "knowr.process/0", "status": "idle", "unprocessed": 0}
-    held = served.local("POST", "/v0/s/me/process", {"change": change})
+    assert worksheet(served) == {"schema": "knowr.distill/0", "status": "idle", "queued": 0}
+    held = served.local("POST", "/v0/s/me/distill", {"change": change})
     assert held.status == 409 and "waits for review" in held.body["error"]
     [item] = served.local("GET", "/v0/admin/s/me/changes").body["changes"]
     assert (item["change"], item["status"], item["summary"]) == (change, "waiting", "Storage: the pool and its scrub")
@@ -85,24 +85,24 @@ def test_process_hands_out_a_worksheet_then_takes_operations(served):
     assert approved.status == 200 and approved.body["pages"] == ["pages/procedure/storage.md"]
     found = served.local("POST", "/v0/s/me/ask", {"query": "tank pool scrub"}).body["text"]
     assert "Our NAS scrubs the tank pool every Sunday at 04:00." in found
-    assert "Unprocessed" not in found
+    assert "Queued" not in found
 
 
-def test_what_the_rules_allow_applies_as_soon_as_it_is_processed(served):
+def test_what_the_rules_allow_applies_as_soon_as_it_is_distilled(served):
     change = tell(served, STORAGE + "Case apply.\n")
     sheet = worksheet(served, change)
-    answer = served.local("POST", "/v0/s/me/process", operations(sheet, page="pages/reference/storage-auto.md", lead="The backup NAS", kind="reference"))
+    answer = served.local("POST", "/v0/s/me/distill", operations(sheet, page="pages/reference/storage-auto.md", lead="The backup NAS", kind="reference"))
     assert answer.status == 200, answer.body
     assert (answer.body["status"], answer.body["approvals"]) == ("applied", "applied (pages/reference/storage-auto.md (reference) is auto-if-additive)")
     assert served.local("GET", "/v0/admin/s/me/changes").body["changes"] == []
     found = served.local("POST", "/v0/s/me/ask", {"query": "backup NAS tank pool"}).body["text"]
-    assert "The backup NAS keeps everything on a ZFS pool called tank." in found and "Unprocessed" not in found
+    assert "The backup NAS keeps everything on a ZFS pool called tank." in found and "Queued" not in found
 
 
 def test_recent_lists_what_applied_show_shows_it_and_undo_undoes_it(served):
     change = tell(served, STORAGE + "Case recent.\n")
     sheet = worksheet(served, change)
-    answer = served.local("POST", "/v0/s/me/process", operations(sheet, page="pages/reference/storage-spare.md", lead="The spare NAS", kind="reference"))
+    answer = served.local("POST", "/v0/s/me/distill", operations(sheet, page="pages/reference/storage-spare.md", lead="The spare NAS", kind="reference"))
     assert answer.body["status"] == "applied", answer.body
     env = {**served.env, "NO_COLOR": "1"}
     listed = subprocess.run([KNOWR, "recent", "--since", "1h"], env=env, capture_output=True, text=True)
@@ -121,7 +121,7 @@ def test_recent_lists_what_applied_show_shows_it_and_undo_undoes_it(served):
     assert bad.returncode == 1 and "since is a number of hours, days, or weeks" in bad.stderr
 
 
-def test_process_requests_are_checked(served):
+def test_distill_requests_are_checked(served):
     tell(served, STORAGE + "Case 2.\n")
     for body, status, error in (
         ([], 400, "a JSON object"),
@@ -131,16 +131,16 @@ def test_process_requests_are_checked(served):
         ({"worksheet": "wzzzzzzzz", "operations": []}, 404, "no worksheet"),
         ({"agent": 5}, 400, "agent must be a string"),
     ):
-        answer = served.local("POST", "/v0/s/me/process", body)
+        answer = served.local("POST", "/v0/s/me/distill", body)
         assert (answer.status, error in answer.body.get("error", "")) == (status, True), (body, answer.body)
 
 
-def test_process_over_the_port_needs_a_write_token_and_review_isnt_there(served):
+def test_distill_over_the_port_needs_a_write_token_and_review_isnt_there(served):
     tell(served, STORAGE + "Case 3.\n")
     reader, writer = (served.cli("token", "create", name, "--scope", scope).stdout.strip() for name, scope in (("reader", "read"), ("processor", "write")))
-    assert served.http("POST", "/v0/s/me/process", {}, token=reader).status == 403
-    sheet = served.http("POST", "/v0/s/me/process", {}, token=writer).body
-    answer = served.http("POST", "/v0/s/me/process", {**operations(sheet, "pages/reference/storage-port.md"), "agent": "remote-model"}, token=writer)
+    assert served.http("POST", "/v0/s/me/distill", {}, token=reader).status == 403
+    sheet = served.http("POST", "/v0/s/me/distill", {}, token=writer).body
+    answer = served.http("POST", "/v0/s/me/distill", {**operations(sheet, "pages/reference/storage-port.md"), "agent": "remote-model"}, token=writer)
     assert answer.body["status"] == "waiting"
     shown = served.local("GET", f"/v0/admin/s/me/changes/{answer.body['change']}").body
     assert "Knowr-Agent: processor remote-model" in shown["message"]
@@ -150,26 +150,26 @@ def test_process_over_the_port_needs_a_write_token_and_review_isnt_there(served)
 
 def test_the_cli_prints_a_worksheet_and_submits_operations(served, tmp_path):
     change = tell(served, STORAGE + "Case 4.\n")
-    printed = served.cli("process", "--change", change)
+    printed = served.cli("distill", "--change", change)
     assert printed.returncode == 0, printed.stderr
     sheet = json.loads(printed.stdout)
     ops = operations(sheet, "pages/reference/storage-cli.md")
     del ops["worksheet"]
     path = tmp_path / "ops.json"
     path.write_text(json.dumps(ops))
-    result = served.cli("process", "--worksheet", sheet["worksheet"], "--ops", str(path))
+    result = served.cli("distill", "--worksheet", sheet["worksheet"], "--ops", str(path))
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["status"] == "waiting"
-    again = served.cli("process", "--worksheet", sheet["worksheet"], "--ops", "-", input=json.dumps(ops))
+    again = served.cli("distill", "--worksheet", sheet["worksheet"], "--ops", "-", input=json.dumps(ops))
     assert again.returncode == 1 and "changed or closed" in again.stderr
     for args, error in (
         (["--ops", "x.json"], "--ops needs --worksheet"),
         (["--worksheet", "w1"], "give the operations"),
         (["--worksheet", "w1", "--ops", "-", "--change", change], "--change is for getting"),
     ):
-        result = served.cli("process", *args, input="{}")
+        result = served.cli("distill", *args, input="{}")
         assert result.returncode == 1 and error in result.stderr, (args, result.stderr)
-    assert "aren't JSON" in served.cli("process", "--worksheet", "w1", "--ops", "-", input="nope").stderr
+    assert "aren't JSON" in served.cli("distill", "--worksheet", "w1", "--ops", "-", input="nope").stderr
     assert served.cli("schema", "instructions").stdout.startswith("You turn a source into changes")
     assert json.loads(served.cli("schema", "worksheet").stdout)["title"] == "knowr worksheet"
 
@@ -185,7 +185,7 @@ def drive(served, answers, *args):
     process = subprocess.Popen([KNOWR, "review", *args], env={**served.env, "NO_COLOR": "1"}, stdin=child, stdout=child, stderr=child, close_fds=True)
     os.close(child)
     output = b""
-    unprocessed = list(answers)
+    queued = list(answers)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         ready, _, _ = select.select([main], [], [], 0.2)
@@ -197,8 +197,8 @@ def drive(served, answers, *args):
             if not chunk:
                 break
             output += chunk
-        if unprocessed and output.rstrip().endswith(unprocessed[0][0].encode()):
-            os.write(main, unprocessed.pop(0)[1].encode() + b"\n")
+        if queued and output.rstrip().endswith(queued[0][0].encode()):
+            os.write(main, queued.pop(0)[1].encode() + b"\n")
             output += b"\0"
         if process.poll() is not None and not ready:
             break
@@ -210,7 +210,7 @@ def drive(served, answers, *args):
 def test_review_approves_rejects_and_skips_in_a_terminal(served):
     first = tell(served, STORAGE + "Case 5.\n")
     sheet = worksheet(served, first)
-    served.local("POST", "/v0/s/me/process", operations(sheet, "pages/reference/storage-two.md", "The home NAS"))
+    served.local("POST", "/v0/s/me/distill", operations(sheet, "pages/reference/storage-two.md", "The home NAS"))
     time.sleep(1.1)
     second = tell(served, "The printer is on the second floor.\n")
     time.sleep(1.1)
@@ -223,7 +223,7 @@ def test_review_approves_rejects_and_skips_in_a_terminal(served):
     assert "      + The home NAS keeps everything on a ZFS pool called tank. [1]" in output and "1 new page, 2 claims added. Removes nothing." in output
     assert "Type one of the letters in brackets." in output
     assert f"Approved {first}" in output and f"Rejected {second}" in output
-    assert "  NOT PROCESSED YET\n    Approving stores the source without changing any page." in output
+    assert "  NOT DISTILLED YET\n    Approving stores the source without changing any page." in output
     assert "1 approved, 1 rejected, 0 sent back, 1 skipped." in output
     [left] = served.local("GET", "/v0/admin/s/me/changes").body["changes"]
     assert left["change"] == third
@@ -235,7 +235,7 @@ def test_review_approves_rejects_and_skips_in_a_terminal(served):
 def test_review_can_send_back_and_print_a_worksheet(served):
     first = tell(served, STORAGE + "Case 6.\n")
     sheet = worksheet(served, first)
-    served.local("POST", "/v0/s/me/process", operations(sheet, "pages/reference/storage-three.md"))
+    served.local("POST", "/v0/s/me/distill", operations(sheet, "pages/reference/storage-three.md"))
     prompt = "[s]kip, [q]uit?"
     code, output = drive(served, [(prompt, "w"), (prompt, "p"), (prompt, "q")])
     assert code == 0, output
@@ -276,7 +276,7 @@ def test_lint_worksheet_opens_nothing_when_nothing_needs_judgment(served):
 def test_recheck_reports_what_the_current_rules_would_change(served):
     change = tell(served, STORAGE + "Case recheck.\n")
     sheet = worksheet(served, change)
-    held = served.local("POST", "/v0/s/me/process", operations(sheet, page="pages/reference/storage-recheck.md", lead="The recheck NAS"))
+    held = served.local("POST", "/v0/s/me/distill", operations(sheet, page="pages/reference/storage-recheck.md", lead="The recheck NAS"))
     assert held.body["status"] == "waiting", held.body
     env = {**served.env, "NO_COLOR": "1"}
     shown = subprocess.run([KNOWR, "recheck", "--dry-run"], env=env, capture_output=True, text=True)

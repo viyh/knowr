@@ -159,11 +159,11 @@ def test_it_shows_how_to_connect_each_agent(ui, session):
     assert [agent["name"] for agent in found["agents"]] == ["Claude Code", "Codex", "agy", "Claude Desktop", "Ollama"]
 
 
-def test_the_model_that_processes_can_be_chosen_but_not_changed(ui, session):
+def test_the_model_that_distills_can_be_chosen_but_not_changed(ui, session):
     (ui.root / "data" / "models.yaml").write_text("version: 0\nmodels:\n  small:\n    adapter: openai\n    url: http://host.docker.internal:9/v1\n    model: small-1\n")
     status, answer, _ = ui.request("POST", "/api/model", {"model": "small"}, session=session)
     assert status == 200 and (answer["name"], answer["before"]) == ("small", None)
-    found = ui.request("GET", "/api/health", session=session)[1]["processing"]
+    found = ui.request("GET", "/api/health", session=session)[1]["distilling"]
     assert found["model"] == "small" and [item["model"] for item in found["models"]] == ["small-1"]
     assert ui.request("POST", "/api/model", {"model": "other"}, session=session)[0] == 400
     assert ui.request("POST", "/api/model", {"model": "small", "url": "http://example.com"}, session=session)[0] == 400
@@ -187,9 +187,9 @@ def test_browsing_and_deciding(ui, session):
     for text in ("The guest network is called Larkspur.\n", "The attic light is on circuit 4.\n"):
         assert ui.cli("tell", "-", input=text).returncode == 0
     first, second = ask("GET", "changes")[1]["changes"]
-    assert ask("GET", "browse")[1]["unprocessed"] == 2
+    assert ask("GET", "browse")[1]["queued"] == 2
     assert ask("GET", "browse/search?q=guest+network")[1]["results"][0]["text"] == "The guest network is called Larkspur."
-    assert ask("GET", "browse/search?q=network+is&exact=1&since=1d&show=unprocessed&related=0")[1]["found"] == 1
+    assert ask("GET", "browse/search?q=network+is&exact=1&since=1d&show=queued&related=0")[1]["found"] == 1
     assert ask("GET", "browse/search?q=guest&show=claims")[1]["found"] == 0
     for wrong in ("show=all", "kind=other", "since=1m", "exact=yes", "related=1"):
         assert ask("GET", f"browse/search?q=guest&{wrong}")[0] == 400
@@ -209,7 +209,7 @@ def test_adding_something_new(ui, session):
         return ui.request("POST", "/api/s/me/tell", {"source": text, **fields}, session=session)
 
     status, receipt, _ = add("The well pump is on circuit 9.\n", note="From the panel label")
-    assert (status, receipt["status"]) == (200, "unprocessed")
+    assert (status, receipt["status"]) == (200, "queued")
     shown = ui.request("GET", f"/api/s/me/changes/{receipt['change']}", session=session)[1]
     assert (shown["sources"][0]["channel"], shown["sources"][0]["trust"]) == ("ui", "owner")
     assert ui.request("GET", "/api/s/me/browse/search?q=well+pump", session=session)[1]["found"] == 1
@@ -231,14 +231,14 @@ def test_undoing_takes_a_claim_back(ui, session):
         return ui.request(method, f"/api/s/me/{path}", body, session=session)
 
     assert ui.cli("tell", "-", input="The kiln fires at 1200 C.\n").returncode == 0
-    sheet = json.loads(ui.cli("process").stdout)["worksheet"]
+    sheet = json.loads(ui.cli("distill").stdout)["worksheet"]
     page = {"op": "create_page", "page": "kiln.md", "kind": "reference", "title": "Kiln", "sections": ["Firing"], "keywords": None}
     claim = {
         "op": "add_claim", "page": "kiln.md", "section": "Firing", "text": "The kiln fires at 1200 C.",
         "sources": [{"source": "s1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None,
     }  # fmt: skip
     operations = {"schema": "knowr.operations/0", "worksheet": sheet, "summary": "Add the kiln", "operations": [page, claim], "skipped": []}
-    submitted = ui.cli("process", "--worksheet", sheet, "--ops", "-", input=json.dumps(operations))
+    submitted = ui.cli("distill", "--worksheet", sheet, "--ops", "-", input=json.dumps(operations))
     assert submitted.returncode == 0, submitted.stdout + submitted.stderr
     assert ask("GET", "browse/page?path=pages/reference/kiln.md")[1]["title"] == "Kiln"
     [applied] = [item for item in ask("GET", "recent?since=1d")[1]["changes"] if item["summary"] == "Add the kiln"]

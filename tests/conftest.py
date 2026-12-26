@@ -165,7 +165,7 @@ def compiled_rules() -> tempfile.TemporaryDirectory:
 
 
 class Served:
-    """A real `knowr serve` process with its own data, cache, socket, and port, and ways to call it."""
+    """A real `knowr serve` distill with its own data, cache, socket, and port, and ways to call it."""
 
     def __init__(self, root: Path, **env: str):
         self.root = root

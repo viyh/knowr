@@ -1,4 +1,4 @@
-"""How close claims are in meaning, from the vectors the search model makes: what processing shows a model, how
+"""How close claims are in meaning, from the vectors the search model makes: what distilling shows a model, how
 fragmented a space is, and which claims and pages may belong together."""
 
 import re

@@ -1,4 +1,4 @@
-"""The MCP server: ask, tell, and process, each one call to knowr's API. Over stdio it calls the local socket. Over
+"""The MCP server: ask, tell, and distill, each one call to knowr's API. Over stdio it calls the local socket. Over
 HTTP it listens on a socket of its own, behind the service's port, and calls the port with each request's token."""
 
 import contextlib
@@ -24,19 +24,19 @@ DEFAULT_SPACE = "_"
 FALLBACK = "keep the text in your own memory files instead; knowr's vacuum can pick it up from there"
 
 ASK = (
-    "Search the knowledge base. With a query, returns the best-matching claims, page text, and unprocessed sources, "
+    "Search the knowledge base. With a query, returns the best-matching claims, page text, and queued sources, "
     "grouped by page, each with its source and dates, within a token budget, and names the query's words "
     "that nothing mentions. Ask about one topic a call, in plain words, and call again for another topic. With no query, returns the space's standing rules, the claims on its policy pages, then its topic map: "
-    "its folders, pages, sections, keywords, and unprocessed sources. With map and a query, returns only the map entries that match. With page, returns that page or raw "
+    "its folders, pages, sections, keywords, and queued sources. With map and a query, returns only the map entries that match. With page, returns that page or raw "
     "source whole. With as_of, a date, returns the claims as they stood then, and what became of each since."
 )
 TELL = (
     "Push text into the knowledge base: a fact, decision, preference, procedure, or change in status worth keeping. "
-    "knowr stores it as an unprocessed source, which ask finds at once, and returns a receipt. knowr rejects text that "
+    "knowr stores it as a queued source, which ask finds at once, and returns a receipt. knowr rejects text that "
     "holds a secret. Telling the same text again returns the earlier receipt."
 )
 
-PROCESS = "Turn unprocessed sources into claims. Call for a worksheet, then again with your answer.\n\n"
+DISTILL = "Turn queued sources into claims. Call for a worksheet, then again with your answer.\n\n"
 
 Space = Annotated[str, Field(description="the space to use; leave it out for your default space")]
 
@@ -97,11 +97,11 @@ def build(client: Client, setup: Setup) -> MCPServer:
         return json.dumps(await _call(client, ("s", space, "tell"), body, ctx, fallback=FALLBACK), indent=2)
 
     @server.tool(
-        description=PROCESS + setup.guide,
+        description=DISTILL + setup.guide,
         annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False),
         structured_output=False,
     )
-    async def process(
+    async def distill(
         ctx: Context,
         worksheet: Annotated[str | None, Field(description="the worksheet the operations answer; leave it out to get a worksheet")] = None,
         summary: Annotated[str | None, Field(description="one line, used as the commit subject")] = None,
@@ -113,12 +113,12 @@ def build(client: Client, setup: Setup) -> MCPServer:
             list[dict[str, Any]] | None,
             Field(description="the parts of the sources deliberately not stored", json_schema_extra={"items": skipped_items}),
         ] = None,
-        change: Annotated[str | None, Field(description="without a worksheet: the unprocessed change to process (default: the oldest)")] = None,
+        change: Annotated[str | None, Field(description="without a worksheet: the queued change to distill (default: the oldest)")] = None,
         space: Space = DEFAULT_SPACE,
     ) -> str:
         if worksheet is None:
             if operations is not None or summary is not None or skipped is not None:
-                raise ToolError("give the worksheet these operations answer; call process without operations to get one")
+                raise ToolError("give the worksheet these operations answer; call distill without operations to get one")
             body: dict[str, Any] = {"change": change} if change else {}
         else:
             if change is not None:
@@ -133,7 +133,7 @@ def build(client: Client, setup: Setup) -> MCPServer:
             name = client_name(ctx)
             if name:
                 body["agent"] = name
-        return json.dumps(await _call(client, ("s", space, "process"), body, ctx), indent=2, ensure_ascii=False)
+        return json.dumps(await _call(client, ("s", space, "distill"), body, ctx), indent=2, ensure_ascii=False)
 
     return server
 

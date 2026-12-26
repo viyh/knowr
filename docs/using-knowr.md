@@ -8,7 +8,7 @@ Agents with knowr's tools look things up and save what they learn on their own. 
 
 - "Remember that the staging server is rebuilt every Sunday."
 - "What does knowr say about backups?"
-- "Process what's waiting in knowr."
+- "Distill what's waiting in knowr."
 
 What an agent gets from knowr is marked with where it came from, such as `reviewed`, `agent`, or `imported`.
 
@@ -34,7 +34,7 @@ Type in the box at the top, or press `/`. From a terminal, use `knowr ask "pytho
 
 - **Exact** finds only text with exactly what you typed, and so do quotes.
 - **Related** also finds claims that say the same in other words. It's on until you turn it off, or choose Exact.
-- **Filters** keep only claims or unprocessed sources, one kind of page, or a period of time.
+- **Filters** keep only claims or queued sources, one kind of page, or a period of time.
 
 To see what was true on a date, use `knowr ask "python packages" --as-of 2026-11-01`.
 
@@ -50,7 +50,7 @@ Don't include passwords or keys. knowr refuses the ones it recognizes.
 
 ## Correct something
 
-Tell knowr what's true now, in your own words. Processing replaces the old claim and keeps it as an earlier version. To edit a page yourself, change its Markdown in `~/knowr/spaces/me/pages` and commit it with git.
+Tell knowr what's true now, in your own words. Distilling replaces the old claim and keeps it as an earlier version. To edit a page yourself, change its Markdown in `~/knowr/spaces/me/pages` and commit it with git.
 
 ## Review what's waiting
 
@@ -58,7 +58,7 @@ Changes apply on their own unless your approval rules say otherwise. The ones th
 
 - **Approve** applies the change.
 - **Reject** drops the change, so its source reaches no page or search. Your own files aren't touched.
-- **Process again** has the model redo it.
+- **Distill again** has the model redo it.
 
 A change that nobody decides on applies after a day, except for rules from a [project's own files](vacuum.md#project-files). `knowr review` does the same in a terminal. To choose what waits, see [Approvals](reference.md#approvals).
 
@@ -71,7 +71,7 @@ knowr recent
 knowr undo c7c2m9q4h --reason "That was the old server"
 ```
 
-What the change added goes, and what it replaced or removed comes back. To also process its source again, add `--redo`.
+What the change added goes, and what it replaced or removed comes back. To also distill its source again, add `--redo`.
 
 Undoing and rejecting don't erase text: [the space's git history keeps it](security.md#what-stays-in-git).
 

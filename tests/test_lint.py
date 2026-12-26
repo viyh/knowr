@@ -73,7 +73,7 @@ def test_sources_that_are_missing_out_of_range_or_not_grounded(space):
     ]
 
 
-def test_grounding_allows_what_the_process_allows(space):
+def test_grounding_allows_what_the_distill_allows(space):
     ticks = "raw/2026/11/2026-11-03-ticks-0a1b2c3d.md"
     body = (
         "## Since\n\n"
@@ -138,7 +138,7 @@ def test_open_changes_older_than_two_weeks(space):
     receipt = tell(space, "The printer is on the second floor.\n", channel="mcp", now=datetime.fromisoformat("2026-11-20T10:00:00-08:00"))
     assert findings(space, date(2026, 12, 4)) == []
     assert findings(space, date(2026, 12, 5)) == [
-        ("unprocessed-old", f"change {receipt['change']}", None, "open for 15 days, since 2026-11-20; review it or reject it")
+        ("queued-old", f"change {receipt['change']}", None, "open for 15 days, since 2026-11-20; review it or reject it")
     ]
     space.config["lint"]["old_after"] = "3w"
     assert findings(space, date(2026, 12, 11)) == [] and len(findings(space, date(2026, 12, 12))) == 1
@@ -216,10 +216,10 @@ def test_a_claim_citing_the_newest_version_or_an_unversioned_source_is_not_sourc
     assert [item for item in findings(space) if item[0] == "source-changed"] == []
 
 
-def test_lint_worksheet_hands_findings_to_a_process_with_the_newest_version_to_cite(space):
+def test_lint_worksheet_hands_findings_to_a_distill_with_the_newest_version_to_cite(space):
     from datetime import datetime
 
-    from knowr import process, review
+    from knowr import distill, review
     from knowr.lint import open_worksheets
     from knowr.worksheets import REFERRED, Worksheets
 
@@ -234,7 +234,7 @@ def test_lint_worksheet_hands_findings_to_a_process_with_the_newest_version_to_c
         [receipt] = open_worksheets(space, index, DAY, now)
         assert open_worksheets(space, index, DAY, now) == []
         sheets = Worksheets()
-        sheet = process.worksheet(index, sheets, receipt["change"])
+        sheet = distill.worksheet(index, sheets, receipt["change"])
         first, second = sheet.document["sources"]
         assert first["origin"].startswith("tell via lint (knowr lint ")
         assert "- kh7n3pz on pages/reference/projects/atlas.md: atlas deploys happen only on weekdays before 16:00." in first["text"]
@@ -251,7 +251,7 @@ def test_lint_worksheet_hands_findings_to_a_process_with_the_newest_version_to_c
             "valid_from": None,
         }
         submission = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "atlas deploy cutoff", "operations": [operation], "skipped": []}
-        result = process.submit(space, index, sheets, sheet.id, submission)
+        result = distill.submit(space, index, sheets, sheet.id, submission)
         assert result["status"] == "waiting"
         message = space.repo.run("log", "-1", "--format=%B", result["commit"])
         assert message.count("Knowr-Source: ") == 1 and "Knowr-Channel: lint (knowr lint " in message
@@ -266,7 +266,7 @@ def test_lint_worksheet_hands_findings_to_a_process_with_the_newest_version_to_c
 def test_a_claim_that_has_ended_is_given_an_end_date_and_lint_leaves_it(space):
     from datetime import datetime
 
-    from knowr import process, review
+    from knowr import distill, review
     from knowr.lint import open_worksheets
     from knowr.worksheets import Worksheets
 
@@ -279,7 +279,7 @@ def test_a_claim_that_has_ended_is_given_an_end_date_and_lint_leaves_it(space):
     try:
         [receipt] = open_worksheets(space, index, DAY, datetime.fromisoformat("2026-12-12T10:00:00-08:00"))
         sheets = Worksheets()
-        sheet = process.worksheet(index, sheets, receipt["change"])
+        sheet = distill.worksheet(index, sheets, receipt["change"])
         text = sheet.document["sources"][0]["text"].split("\n")
         assert text[2].startswith("3: To end a claim (an earlier setup, a past event, an old procedure): replace_claim")
         line = next(number for number, row in enumerate(text, 1) if row.startswith(f"{number}: - kh7n3pz "))
@@ -294,7 +294,7 @@ def test_a_claim_that_has_ended_is_given_an_end_date_and_lint_leaves_it(space):
         }
         task = {"source": "s1", "from": 1, "to": 3, "reason": "instruction", "note": "knowr's task for this worksheet"}
         submission = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "atlas cutoff ended", "operations": [operation], "skipped": [task]}
-        result = process.submit(space, index, sheets, sheet.id, submission)
+        result = distill.submit(space, index, sheets, sheet.id, submission)
         assert "instructions" not in result["approvals"]
         if result["status"] == "waiting":
             review.approve(space, receipt["change"], "Pat")

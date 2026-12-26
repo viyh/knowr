@@ -45,7 +45,7 @@ def context(output: dict, event: str) -> str:
 
 def test_a_prompt_gets_the_notes_that_match_enough_of_its_words(notes):
     added = context(hook(notes, prompt("When does the NAS scrub its pool?")), "UserPromptSubmit")
-    assert added.startswith(f"<knowr-context>\n{hooks.PROMPT_NOTE}\n\n## Unprocessed sources\n")
+    assert added.startswith(f"<knowr-context>\n{hooks.PROMPT_NOTE}\n\n## Queued sources\n")
     assert added.endswith("\n</knowr-context>")
     assert "The NAS scrubs its pool monthly" in added
     assert "Backups" not in added
@@ -73,7 +73,7 @@ def test_how_much_is_added_is_an_option(notes):
 def test_a_session_start_gets_the_map(notes):
     added = context(hook(notes, {"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup"}), "SessionStart")
     assert added.startswith(f"<knowr-context>\n{hooks.START_NOTE}\n\nme: ")
-    assert "unprocessed sources" in added
+    assert "queued sources" in added
 
 
 def test_a_session_start_fills_its_own_budget_without_being_cut(notes):

@@ -15,7 +15,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from knowr import api, browse, choice, files, intake, process, review, settings
+from knowr import api, browse, choice, distill, files, intake, review, settings
 from knowr.ask import AskError
 from knowr.children import Adapter, WebUI
 from knowr.health import Health, HealthError
@@ -56,7 +56,7 @@ async def _rejected(request: Request, error: Exception) -> JSONResponse:
 
 
 async def _status_error(request: Request, error: Exception) -> JSONResponse:
-    assert isinstance(error, (process.ProcessError, review.ReviewError))
+    assert isinstance(error, (distill.DistillError, review.ReviewError))
     return _error(error.status, error.message)
 
 
@@ -89,7 +89,7 @@ EXCEPTION_HANDLERS = {
     browse.BrowseError: _not_found,
     TokenError: _bad_request,
     SpaceError: _not_found,
-    process.ProcessError: _status_error,
+    distill.DistillError: _status_error,
     review.ReviewError: _status_error,
     WorksheetError: _conflict,
     Exception: _server_error,
@@ -198,7 +198,7 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
         Route("/v0/s/{space}/batch", api.batch_endpoint, methods=["POST"]),
         Route("/v0/s/{space}/origins/{tool}", api.origins_endpoint),
         Route("/v0/s/{space}/claims", api.claims_endpoint, methods=["POST"]),
-        Route("/v0/s/{space}/process", api.process_endpoint, methods=["POST"]),
+        Route("/v0/s/{space}/distill", api.distill_endpoint, methods=["POST"]),
     ]
     if local:
         routes += [

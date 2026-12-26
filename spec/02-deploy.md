@@ -7,16 +7,16 @@ docker run -d --name knowr viyh/knowr
 ```
 
 - One image, one container, and one data directory. The service starts the MCP adapter and, unless it's turned off, the web UI as child processes. The command above is a complete, working instance: every option below is a choice, not a requirement.
-- The time zone for the dates and times knowr records and shows, such as when a source was received, the date in its file name, and when a commit or claim was made, comes from the first of these: `TZ` (`-e TZ=America/Los_Angeles`), `timezone` in `/data/config.yaml`, the host's `/etc/localtime` if it's mounted (`-v /etc/localtime:/etc/localtime:ro`), and UTC. A container can't see the host's time zone on its own. The service logs the zone it uses at start, and the vacuum and process watchers take it from the service.
+- The time zone for the dates and times knowr records and shows, such as when a source was received, the date in its file name, and when a commit or claim was made, comes from the first of these: `TZ` (`-e TZ=America/Los_Angeles`), `timezone` in `/data/config.yaml`, the host's `/etc/localtime` if it's mounted (`-v /etc/localtime:/etc/localtime:ro`), and UTC. A container can't see the host's time zone on its own. The service logs the zone it uses at start, and the vacuum and distill watchers take it from the service.
 - No port is published by default. Local clients reach knowr through `docker exec` (below), so a fresh instance has nothing listening outside the container.
 - `/data` holds everything that can't be rebuilt:
 
   ```
   /data/
-    config.yaml      settings for the whole instance, such as the timezone and the model that processes
+    config.yaml      settings for the whole instance, such as the timezone and the model that distills
     spaces/
       me/            a git repo: pages, raw sources, and .knowr/ config (04-store.md)
-    models.yaml      the models that can process or search, once one is added (04-store.md)
+    models.yaml      the models that can distill or search, once one is added (04-store.md)
     vacuum.yaml      the folders the vacuum collects, once one is added (11-vacuum.md)
     collected.yaml   those folders as knowr last checked them (11-vacuum.md)
     *.key            models' keys, and runner.key, the host runner's (03-security.md)
@@ -24,18 +24,18 @@ docker run -d --name knowr viyh/knowr
     tokens.yaml      hashed network tokens (03-security.md)
     sessions.json    hashes of the web UI's session keys, once a browser has signed in (03-security.md)
     paused.yaml      which watchers and vacuum folders are paused, once one has been (12-interfaces.md)
-    failed-processes/
-                     replies and problems of failed runs, once knowr-process has run
+    failed-runs/
+                     replies and problems of failed runs, once knowr-distill has run
   ```
 
-- With no `-v`, `/data` is a volume Docker creates for the container: it survives restarts and `docker rm`, but `docker rm -v` deletes it, and a new container starts with a new, empty one. Bind-mounting a folder (`-v ~/knowr:/data`) keeps the spaces as readable Markdown in git that outlives the container, and `knowr-process` needs one. A named volume (`-v knowr:/data`) works for everything else.
+- With no `-v`, `/data` is a volume Docker creates for the container: it survives restarts and `docker rm`, but `docker rm -v` deletes it, and a new container starts with a new, empty one. Bind-mounting a folder (`-v ~/knowr:/data`) keeps the spaces as readable Markdown in git that outlives the container, and `knowr-distill` needs one. A named volume (`-v knowr:/data`) works for everything else.
 - **Its name:** a container can't see its own name, so knowr takes it from `KNOWR_CONTAINER` (default `knowr`) for the commands it shows in the web UI and in `knowr connect`. The host scripts read the same variable. A value that isn't a container name stops the start.
 - **Restarting:** `POST restart` ([12-interfaces.md](12-interfaces.md)) checks `config.yaml`, `tokens.yaml`, and `paused.yaml` first, then stops the service and starts it again in the same process, with the environment the container was given. It can't change the image, ports, or mounts. It reads `config.yaml` again, so that's when a new time zone takes effect.
 - **knowr never runs as root.** Without `--user`, it runs as the image's own user, 10001. With a bind-mounted folder, start it as yourself, with `--user "$(id -u):$(id -g)"`: Docker on Linux keeps the folder's real owner, so user 10001 can't write there, and files knowr makes belong to you. Make the folder first, since Docker makes a missing one as root. knowr won't start as root, with a data folder it can't write to, or with a space another user owns, which git refuses, and says so.
 - The DuckDB index lives in `/var/cache/knowr` inside the container. It needs no volume: knowr rebuilds it from git on start when it's missing or stale. Large instances can mount a volume there to skip rebuilds. Kingfisher's compiled rules are cached there too; without that cache, the first scan after a start compiles them.
 - The search model is in the image, at `KNOWR_SEARCH_MODEL` ([10-ask.md](10-ask.md#searching-by-meaning)). It loads the first time a space needs it and stays in memory. A new index has it read every claim, in the background when there are many.
-- The local socket is `/run/knowr/knowr.sock`. The image declares `/run/knowr` as a volume so the vacuum container can reach the socket. The socket belongs to the user knowr runs as, with mode 0600, so only containers running as that user can connect. `knowr-vacuum` and `knowr-process` run as the same user as the knowr container.
-- A model backend on the host, such as Ollama, is reached at `host.docker.internal` (see [04-store.md](04-store.md#model-backends)). Docker Desktop and Colima name it already. Docker Engine on Linux needs `--add-host=host.docker.internal:host-gateway`: `knowr-process` adds it to its own container, and to run `knowr process --model` in the knowr container itself, add it to its run command.
+- The local socket is `/run/knowr/knowr.sock`. The image declares `/run/knowr` as a volume so the vacuum container can reach the socket. The socket belongs to the user knowr runs as, with mode 0600, so only containers running as that user can connect. `knowr-vacuum` and `knowr-distill` run as the same user as the knowr container.
+- A model backend on the host, such as Ollama, is reached at `host.docker.internal` (see [04-store.md](04-store.md#model-backends)). Docker Desktop and Colima name it already. Docker Engine on Linux needs `--add-host=host.docker.internal:host-gateway`: `knowr-distill` adds it to its own container, and to run `knowr distill --model` in the knowr container itself, add it to its run command.
 
 ## First start
 
@@ -44,29 +44,29 @@ docker run -d --name knowr viyh/knowr
 
 ## Host backends (opt in)
 
-- `scripts/knowr-runner` runs on the host, outside any container, as a uv script. It answers the OpenAI chat route on `127.0.0.1:8766` with the commands built into it (`claude-code`) or named in `~/.config/knowr/runner.yaml`, which is optional, so a CLI such as `claude -p` can process. The container reaches it at `host.docker.internal`, like Ollama.
+- `scripts/knowr-runner` runs on the host, outside any container, as a uv script. It answers the OpenAI chat route on `127.0.0.1:8766` with the commands built into it (`claude-code`) or named in `~/.config/knowr/runner.yaml`, which is optional, so a CLI such as `claude -p` can distill. The container reaches it at `host.docker.internal`, like Ollama.
 - It runs while you keep it running, in a terminal. Starting it on its own at login is left to the host.
 - Its key is `runner.key` in the data folder, which it finds from the knowr container's mounts (`KNOWR_CONTAINER`, default `knowr`) unless `key_file` names another file. knowr reads the key there, so `models.yaml` names no key. See [03-security.md](03-security.md#model-backends).
 
-## Unattended processing (opt in)
+## Unattended distilling (opt in)
 
-`scripts/knowr-process [NAME]` starts `knowr process --watch` in its own container, `knowr-process`, which restarts with Docker and replaces one already running ([07-tell-process.md](07-tell-process.md#unattended-processing)).
+`scripts/knowr-distill [NAME]` starts `knowr distill --watch` in its own container, `knowr-distill`, which restarts with Docker and replaces one already running ([07-tell-distill.md](07-tell-distill.md#unattended-distilling)).
 
-- **The model** is `process.model` in `/data/config.yaml` ([04-store.md](04-store.md#model-backends)). With NAME, the script chooses it first with `knowr model use`; without, it uses the one chosen before. The watcher asks the service for it when it starts, and doesn't see `config.yaml`.
+- **The model** is `distill.model` in `/data/config.yaml` ([04-store.md](04-store.md#model-backends)). With NAME, the script chooses it first with `knowr model use`; without, it uses the one chosen before. The watcher asks the service for it when it starts, and doesn't see `config.yaml`.
 - **Isolated:** a read-only filesystem, no Linux capabilities, and no new privileges.
-- **Narrow mounts:** knowr's socket folder, read-only, and from the data folder only `models.yaml` and the key file of each model in it, each read-only, in a `/data` that only root can write. The one writable mount is the data folder's `failed-processes`, which the script creates for its owner only, where the watcher saves failed runs. The image lists those files from `models.yaml` in a container with no network.
+- **Narrow mounts:** knowr's socket folder, read-only, and from the data folder only `models.yaml` and the key file of each model in it, each read-only, in a `/data` that only root can write. The one writable mount is the data folder's `failed-runs`, which the script creates for its owner only, where the watcher saves failed runs. The image lists those files from `models.yaml` in a container with no network.
 - **Keys only from a file:** a backend with `api_key_env` can't be chosen, since a container's environment shows in `docker inspect`. A key file must be in the data folder. The script names a key file that's missing and leaves it out; once it's there, or a model with another key is added, running the script again mounts it.
 - **Network:** the default bridge, with `host.docker.internal`, to reach the backend.
 - **The data folder** must be a folder on the host, mounted at `/data` (`-v ~/knowr:/data`).
-- **The check:** the script asks whether the chosen model can be used (`knowr process --check`): its key can be read, and the host runner, for a backend that uses it, allows the model. It says what's wrong, and starts the watcher anyway, which processes nothing until the same check passes.
-- `knowr pause process` makes it wait, and `knowr restart process` restarts it ([12-interfaces.md](12-interfaces.md)). `docker stop knowr-process` stops it; `docker logs knowr-process` shows what it did.
+- **The check:** the script asks whether the chosen model can be used (`knowr distill --check`): its key can be read, and the host runner, for a backend that uses it, allows the model. It says what's wrong, and starts the watcher anyway, which distills nothing until the same check passes.
+- `knowr pause distill` makes it wait, and `knowr restart distill` restarts it ([12-interfaces.md](12-interfaces.md)). `docker stop knowr-distill` stops it; `docker logs knowr-distill` shows what it did.
 
 ## Local clients (no secrets)
 
 Anything that can run `docker exec` in the container administers the instance. That's the same trust as owning the data directory ([03-security.md](03-security.md)).
 
 - **MCP over stdio:** `claude mcp add knowr -- docker exec -i knowr knowr mcp`. Any MCP client that launches stdio servers works the same way.
-- **CLI:** a short host script, `knowr`, runs `docker exec -i knowr knowr "$@"`, adding `-t` when it runs in a terminal. It, `knowr-vacuum`, `knowr-process`, and `knowr-chat` are in the repo's `scripts/` folder.
+- **CLI:** a short host script, `knowr`, runs `docker exec -i knowr knowr "$@"`, adding `-t` when it runs in a terminal. It, `knowr-vacuum`, `knowr-distill`, and `knowr-chat` are in the repo's `scripts/` folder.
 - **Vacuum:** `knowr-vacuum claude-code` starts it in a one-off container that mounts only the memory folders, read-only ([11-vacuum.md](11-vacuum.md)).
 
 ## Network clients (opt in)

@@ -898,7 +898,7 @@ def watch(
 
 
 def stop_on_signals() -> threading.Event:
-    """An event that SIGTERM or SIGINT sets, so a watcher running as its container's first process, which
+    """An event that SIGTERM or SIGINT sets, so a watcher running as its container's first distill, which
     ignores signals it doesn't handle, stops when Docker asks."""
     stop = threading.Event()
     for number in (signal.SIGTERM, signal.SIGINT):

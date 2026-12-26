@@ -1,6 +1,6 @@
 # Connecting agents
 
-knowr gives every agent the same three tools, over [MCP](https://modelcontextprotocol.io/): `ask`, `tell`, and `process`. `knowr connect` prints what to run or paste for an agent, and changes nothing itself. **Connect an agent**, on the web UI's Health page, shows the same.
+knowr gives every agent the same three tools, over [MCP](https://modelcontextprotocol.io/): `ask`, `tell`, and `distill`. `knowr connect` prints what to run or paste for an agent, and changes nothing itself. **Connect an agent**, on the web UI's Health page, shows the same.
 
 ```bash
 docker exec knowr knowr connect claude-code
@@ -78,7 +78,7 @@ docker exec knowr knowr connect claude-code --http
 - **Codex** reads the token from `KNOWR_TOKEN`, which the printed command sets from the Keychain when you start it.
 - **On Linux, or with another client,** make a token with `knowr token create NAME --scope write`, keep it in your secret store, and send it as `Authorization: Bearer TOKEN`.
 
-`read` tokens can `ask`, and `write` tokens can also `tell` and `process`. knowr records the token's name with each source. Revoke one on the Health page, or with `knowr token revoke NAME`.
+`read` tokens can `ask`, and `write` tokens can also `tell` and `distill`. knowr records the token's name with each source. Revoke one on the Health page, or with `knowr token revoke NAME`.
 
 ## While knowr is down
 
@@ -87,4 +87,4 @@ docker exec knowr knowr connect claude-code --http
 - **knowr's instructions and `tell`'s error** say to keep the text in the agent's own memory files when `tell` fails because knowr is down.
 - **An agent that starts while knowr is down** gets no knowr tools and no instructions. For Claude Code, `knowr connect claude-code` prints a line to add to `~/.claude/CLAUDE.md` that covers this case.
 
-A memory file that's deleted before the vacuum sends it, or rewritten without the fact before it's processed, takes the fact with it.
+A memory file that's deleted before the vacuum sends it, or rewritten without the fact before it's distilled, takes the fact with it.

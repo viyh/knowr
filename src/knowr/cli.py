@@ -116,28 +116,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     hook.add_argument("--min-terms", type=int, default=2, help="how many of a prompt's words a note must have, in its text, its headings, or its page's title or keywords, to be added (default: 2)")
 
-    process = commands.add_parser("process", help="print a worksheet for an unprocessed change, or submit operations for one")
-    process.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
-    process.add_argument("--change", help="the unprocessed change to process (default: the oldest)")
-    process.add_argument("--worksheet", help="submit operations for this worksheet")
-    process.add_argument("--ops", metavar="FILE", help="the operations to submit, as JSON, or - for standard input")
-    process.add_argument("--model", metavar="NAME", help="process with a model backend named in models.yaml")
-    process.add_argument("--all", action="store_true", help="with --model, process every unprocessed change, one at a time")
-    process.add_argument("--watch", action="store_true", help="keep processing unprocessed changes as they arrive, with the model chosen with knowr model use")
-    process.add_argument("--every-space", action="store_true", help="with --watch, process unprocessed changes in every space, not only --space (unstable)")
-    process.add_argument("--interval", help="with --watch, how often to check, such as 60s (default: process.interval in config.yaml)")
-    process.add_argument("--keep-failed", metavar="DIR", help="with --watch, save each failed run's replies and problems in DIR")
-    process.add_argument("--mounts", action="store_true", help="print the files knowr-process mounts from the data folder")
-    process.add_argument("--check", action="store_true", help="say what's wrong if the model chosen with knowr model use can't process")
+    distill = commands.add_parser("distill", help="print a worksheet for a queued change, or submit operations for one")
+    distill.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    distill.add_argument("--change", help="the queued change to distill (default: the oldest)")
+    distill.add_argument("--worksheet", help="submit operations for this worksheet")
+    distill.add_argument("--ops", metavar="FILE", help="the operations to submit, as JSON, or - for standard input")
+    distill.add_argument("--model", metavar="NAME", help="distill with a model backend named in models.yaml")
+    distill.add_argument("--all", action="store_true", help="with --model, distill every queued change, one at a time")
+    distill.add_argument("--watch", action="store_true", help="keep distilling queued changes as they arrive, with the model chosen with knowr model use")
+    distill.add_argument("--every-space", action="store_true", help="with --watch, distill queued changes in every space, not only --space (unstable)")
+    distill.add_argument("--interval", help="with --watch, how often to check, such as 60s (default: distill.interval in config.yaml)")
+    distill.add_argument("--keep-failed", metavar="DIR", help="with --watch, save each failed run's replies and problems in DIR")
+    distill.add_argument("--mounts", action="store_true", help="print the files knowr-distill mounts from the data folder")
+    distill.add_argument("--check", action="store_true", help="say what's wrong if the model chosen with knowr model use can't distill")
 
-    model = commands.add_parser("model", help="list the model backends in models.yaml, or choose the ones that process and search")
+    model = commands.add_parser("model", help="list the model backends in models.yaml, or choose the ones that distill and search")
     model_actions = model.add_subparsers(dest="action", metavar="ACTION", required=True)
     model_actions.add_parser("list", help="list model backends, never a key's value")
-    use = model_actions.add_parser("use", help="choose the model that processes, or searches, or show it")
+    use = model_actions.add_parser("use", help="choose the model that distills, or searches, or show it")
     use.add_argument("name", nargs="?", help="a model named in models.yaml (default: show the chosen one)")
     use.add_argument("--search", action="store_true", help="the model that searches by meaning: built-in, or a search model in models.yaml")
 
-    review = commands.add_parser("review", help="approve or reject unprocessed and waiting changes, in an interactive terminal")
+    review = commands.add_parser("review", help="approve or reject queued and waiting changes, in an interactive terminal")
     review.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
     review.add_argument("--as", dest="reviewer", help="the name to record as the reviewer (default: $KNOWR_REVIEWER, or owner)")
 
@@ -157,7 +157,7 @@ def build_parser() -> argparse.ArgumentParser:
     undo.add_argument("--member", help="instead, undo every change whose sources all came from this member's tokens, newest first (unstable)")
     undo.add_argument("--since", default="7d", help="with --member, how far back, such as 12h, 7d, or 2w (default: 7d)")
     undo.add_argument("--reason", required=True, help="why, recorded in the commit")
-    undo.add_argument("--redo", action="store_true", help="also send its sources back to be processed again")
+    undo.add_argument("--redo", action="store_true", help="also send its sources back to be distilled again")
     undo.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
     undo.add_argument("--as", dest="reviewer", help="the name to record (default: $KNOWR_REVIEWER, or owner)")
 
@@ -165,15 +165,15 @@ def build_parser() -> argparse.ArgumentParser:
     recheck.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
     recheck.add_argument("--dry-run", action="store_true", help="show what would change, and change nothing")
 
-    for action, text in (("pause", "make the vacuum or processing wait until it's resumed"), ("resume", "let the paused vacuum or processing go on"), ("restart", "restart the vacuum or the process watcher")):
+    for action, text in (("pause", "make the vacuum or distilling wait until it's resumed"), ("resume", "let the paused vacuum or distilling go on"), ("restart", "restart the vacuum or the distill watcher")):
         control = commands.add_parser(action, help=text)
-        control.add_argument("part", choices=("vacuum", "process"), help="the vacuum, or process for the model that processes")
+        control.add_argument("part", choices=("vacuum", "distill"), help="the vacuum, or distill for the model that distills")
         if action != "restart":
             control.add_argument("--folder", metavar="NAME", help="with vacuum, only this folder of it (default: all of them)")
 
     lint = commands.add_parser("lint", help="check a space for stale claims, missing sources, duplicates, broken links, and old changes")
     lint.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
-    lint.add_argument("--worksheet", action="store_true", help="open a change for the findings that need judgment, for a processing run to resolve")
+    lint.add_argument("--worksheet", action="store_true", help="open a change for the findings that need judgment, for a distill run to resolve")
 
     defrag = commands.add_parser("defrag", help="merge claims that say the same, and move scattered ones to their subject's page")
     defrag.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
@@ -521,7 +521,7 @@ def cmd_schema(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_process(args: argparse.Namespace) -> int:
+def cmd_distill(args: argparse.Namespace) -> int:
     client = Client()
     if args.model is not None:
         if args.worksheet is not None or args.ops is not None:
@@ -541,14 +541,14 @@ def cmd_process(args: argparse.Namespace) -> int:
     if args.watch:
         return _watch(args, client)
     if args.model is not None:
-        return _process_with_model(args, client)
+        return _distill_with_model(args, client)
     if args.all:
         raise UsageError("--all needs --model")
     if args.worksheet is None:
         if args.ops is not None:
             raise UsageError("--ops needs --worksheet, the worksheet the operations answer")
         body = {"change": args.change} if args.change else {}
-        print(json.dumps(client.post("s", args.space, "process", body=body), indent=2, ensure_ascii=False))
+        print(json.dumps(client.post("s", args.space, "distill", body=body), indent=2, ensure_ascii=False))
         return 0
     if args.ops is None:
         raise UsageError("give the operations with --ops FILE, or --ops - to read standard input")
@@ -566,7 +566,7 @@ def cmd_process(args: argparse.Namespace) -> int:
     if submission.get("worksheet") not in (None, args.worksheet):
         raise UsageError(f"the operations answer worksheet {submission['worksheet']}, not {args.worksheet}")
     submission["worksheet"] = args.worksheet
-    result = client.post("s", args.space, "process", body=submission)
+    result = client.post("s", args.space, "distill", body=submission)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     return 1 if result.get("status") == "invalid" else 0
 
@@ -585,7 +585,7 @@ def cmd_model(args: argparse.Namespace) -> int:
     entries.pop(SHIPPED, None)
 
     def use(name: str) -> str:
-        return "processing" if name == used else ("search" if search["enabled"] else "search (off)") if name == search["model"] else ""
+        return "distilling" if name == used else ("search" if search["enabled"] else "search (off)") if name == search["model"] else ""
 
     rows = [("NAME", "ADAPTER", "MODEL", "WHERE", "KEY", "USED FOR"), (SHIPPED, SHIPPED, BUILT_IN, "in knowr", "none", use(SHIPPED))]
     for name, entry in sorted(entries.items()):
@@ -612,7 +612,7 @@ def _use_model(name: str | None) -> int:
         print(_chosen(client))
         return 0
     used = client.post("admin", "model", body={"model": name})
-    print(f"Processing uses {used['name']}" + (f" ({used['model']})" if used["model"] != used["name"] else "") + ".")
+    print(f"Distilling uses {used['name']}" + (f" ({used['model']})" if used["model"] != used["name"] else "") + ".")
     if used["note"]:
         print(f"To finish the switch, {used['note']}.")
     elif used["before"] not in (None, name):
@@ -634,15 +634,15 @@ def _use_search_model(name: str | None) -> int:
 
 
 def _chosen(client: Client) -> str:
-    """The model that processes, from the service."""
+    """The model that distills, from the service."""
     name = client.get("admin", "model")["model"]
     if name is None:
-        raise UsageError("no model is chosen to process; choose one with knowr model use NAME (knowr model list shows them)")
+        raise UsageError("no model is chosen to distill; choose one with knowr model use NAME (knowr model list shows them)")
     return name
 
 
 def _wait_for_choice(client: Client, stop: Any) -> str | None:
-    """The model that processes, once the service answers; None if stop is set first."""
+    """The model that distills, once the service answers; None if stop is set first."""
     said = False
     while not stop.is_set():
         try:
@@ -675,7 +675,7 @@ def _entry(name: str) -> dict:
         names = ", ".join(sorted(entries)) or "none"
         raise UsageError(f"models.yaml has no model named {name!r}; it has {names}")
     if entry["adapter"] in SEARCH:
-        raise UsageError(f"{name} is a search model, so it can't process")
+        raise UsageError(f"{name} is a search model, so it can't distill")
     return entry
 
 
@@ -716,7 +716,7 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
         return None
 
     gauge = Gauge(lambda: memory(entry)) if entry["adapter"] == "openai" and not leaves(entry) else None
-    with _reporter(client, "process", gauge) as report:
+    with _reporter(client, "distill", gauge) as report:
         return watch(
             client, args.space, name, entry, sys.stdout, interval=interval, changed=lambda: _signature(path) != started, stop=stop, keep=keep, spaces=every, ready=ready, locked=locked,
             **({"again": report.take_again, "pace": lambda: None if args.interval else report.interval} if report is not None else {}), **_controls(report, stop),
@@ -752,7 +752,7 @@ def _signature(path: Path) -> tuple | None:
 
 
 def _watch_mounts() -> int:
-    """Prints the files the process watcher needs from the data folder, one a line, for knowr-process: models.yaml, and
+    """Prints the files the distill watcher needs from the data folder, one a line, for knowr-distill: models.yaml, and
     the key file of each model that takes one from there."""
     from knowr.instance import Instance
     from knowr.models import FILE, SEARCH
@@ -774,37 +774,37 @@ def _check_model(client: Client) -> int:
     return 0
 
 
-def _process_with_model(args: argparse.Namespace, client: Client) -> int:
-    from knowr.answers import process
+def _distill_with_model(args: argparse.Namespace, client: Client) -> int:
+    from knowr.answers import distill
     from knowr.models import ModelError
 
     entry = _entry(args.model)
-    unprocessed = [item["change"] for item in client.get("admin", "s", args.space, "changes")["changes"] if item["status"] == "unprocessed"]
+    queued = [item["change"] for item in client.get("admin", "s", args.space, "changes")["changes"] if item["status"] == "queued"]
     if args.change:
         chosen = [args.change]
     elif args.all:
-        chosen = unprocessed
+        chosen = queued
     else:
-        chosen = unprocessed[:1]
+        chosen = queued[:1]
     if not chosen:
-        print(f"Nothing is unprocessed in space {args.space}.")
+        print(f"Nothing is queued in space {args.space}.")
         return 0
     guide = client.get("schema", "instructions")["text"]
     schema = client.get("schema", "operations")
     failed = 0
     for change in chosen:
         try:
-            outcome = process(client, args.space, args.model, entry, change, guide, schema)
+            outcome = distill(client, args.space, args.model, entry, change, guide, schema)
         except ModelError as error:
-            print(f"{change}: still unprocessed: {error}", flush=True)
+            print(f"{change}: still queued: {error}", flush=True)
             failed += 1
             if not args.all:
                 break
             continue
         tries = f"{outcome.tries} {'try' if outcome.tries == 1 else 'tries'}"
-        if outcome.status == "unprocessed":
+        if outcome.status == "queued":
             failed += 1
-            print(f"{change}: still unprocessed after {tries} by {args.model}, {outcome.seconds:.1f}s: {outcome.detail}", flush=True)
+            print(f"{change}: still queued after {tries} by {args.model}, {outcome.seconds:.1f}s: {outcome.detail}", flush=True)
         else:
             count = f"{outcome.operations} {'operation' if outcome.operations == 1 else 'operations'}"
             print(f"{change}: {outcome.status} by {args.model} in {tries}, {count}, {outcome.seconds:.1f}s: {outcome.detail}", flush=True)
@@ -858,10 +858,10 @@ def _decide(client: Client, space: str, shown: dict, reviewer: str, look: Look) 
                 return "rejected"
             if answer == "p" and waiting:
                 client.post(*path, "redo", body={"head": shown["head"]})
-                print(f"Sent {change} back to be processed again.")
+                print(f"Sent {change} back to be distilled again.")
                 return "sent back"
             if answer == "w" and not waiting:
-                print(json.dumps(client.post("s", space, "process", body={"change": change}), indent=2, ensure_ascii=False))
+                print(json.dumps(client.post("s", space, "distill", body={"change": change}), indent=2, ensure_ascii=False))
                 continue
             if answer == "f" and folded(shown):
                 print("\n".join(source_lines(shown, look, full=True)) + "\n")
@@ -950,7 +950,7 @@ def cmd_undo(args: argparse.Namespace) -> int:
     for line in result["kept"]:
         print(f"Left as it is: {line}")
     if result["again"]:
-        print(f"Its sources wait to be processed again as change {result['again']}.")
+        print(f"Its sources wait to be distilled again as change {result['again']}.")
     return 0
 
 
@@ -993,7 +993,7 @@ def cmd_defrag(args: argparse.Namespace) -> int:
     print(f"So far: {done}, and {plural(found['subpages'], 'subpage')} now")
     if not args.dry_run:
         if found["started"]:
-            print(f"Opened {plural(found['started'], 'change')}. A processing run works through them: knowr process --model NAME --all, or the process watcher.")
+            print(f"Opened {plural(found['started'], 'change')}. A distill run works through them: knowr distill --model NAME --all, or the distill watcher.")
         elif found["open"]:
             print(f"{plural(found['open'], 'change')} from an earlier run {'is' if found['open'] == 1 else 'are'} still open, so none were added.")
     return 0
@@ -1005,7 +1005,7 @@ def cmd_lint(args: argparse.Namespace) -> int:
         for receipt in receipts:
             print(f"{receipt['change']}: {receipt['source']} ({receipt['status']})")
         if receipts:
-            print(f"Opened {len(receipts)} change{'' if len(receipts) == 1 else 's'}. A processing run resolves them: knowr process --model NAME --all, or the process watcher.")
+            print(f"Opened {len(receipts)} change{'' if len(receipts) == 1 else 's'}. A distill run resolves them: knowr distill --model NAME --all, or the distill watcher.")
         else:
             print("Nothing needs judgment, or open lint changes already list it.")
         return 0
@@ -1037,7 +1037,7 @@ COMMANDS = {
     "vacuum": cmd_vacuum,
     "hook": cmd_hook,
     "schema": cmd_schema,
-    "process": cmd_process,
+    "distill": cmd_distill,
     "review": cmd_review,
     "ui": cmd_ui,
     "recent": cmd_recent,

@@ -36,8 +36,8 @@ Envelope (`<name>.json`):
 1. **Size:** at most 1 MB (1,000,000 bytes of UTF-8) per source, and 2,000 characters for its note.
 2. **Personal data:** the space's `personal_data` mode decides whether it's kept, redacted, or refused ([03-security.md](03-security.md#personal-data)). Sources from `lint` and `defrag` aren't checked.
 3. **Secrets:** scanned before anything is written (below). If the scanner finds something, knowr stores nothing and returns an error naming the rule and the line, never the value.
-4. **Idempotency:** a source whose SHA-256 matches an existing raw source in the space (applied, unprocessed, or waiting) isn't stored again; `tell` returns the earlier receipt. A defrag's source always is. In a batch, this comes before the secret scan.
-5. **Storing:** the source and its envelope are committed to a new change branch, and the source is indexed ([07-tell-process.md](07-tell-process.md)).
+4. **Idempotency:** a source whose SHA-256 matches an existing raw source in the space (applied, queued, or waiting) isn't stored again; `tell` returns the earlier receipt. A defrag's source always is. In a batch, this comes before the secret scan.
+5. **Storing:** the source and its envelope are committed to a new change branch, and the source is indexed ([07-tell-distill.md](07-tell-distill.md)).
 
 Logs and commit messages name a source by its hash and change, never by its path or content, since the path's slug comes from the source's first line.
 

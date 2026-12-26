@@ -1,4 +1,4 @@
-"""The ask eval runner: it reads and checks cases, runs each session through the hook in process, grades it, and
+"""The ask eval runner: it reads and checks cases, runs each session through the hook in distill, grades it, and
 compares runs."""
 
 import importlib.util

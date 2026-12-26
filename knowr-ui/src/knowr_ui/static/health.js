@@ -16,7 +16,7 @@ const MANY = 10;
 const RANKS = ["bad", "wait", "", "good"];
 const SVG = "http://www.w3.org/2000/svg";
 const SIGNS = {
-  source: ["plus", "in"], applied: ["check", "good"], waiting: ["review", "wait"], unprocessed: ["redo", ""], rejected: ["close", ""], undone: ["undo", "bad"],
+  source: ["plus", "in"], applied: ["check", "good"], waiting: ["review", "wait"], queued: ["redo", ""], rejected: ["close", ""], undone: ["undo", "bad"],
   model: ["restart", ""], pause: ["pause", "wait"], resume: ["play", "good"], restart: ["restart", ""], again: ["redo", ""], problem: ["alert", "bad"], part: ["health", ""], token: ["key", ""], "sign-in": ["key", ""], setting: ["sliders", ""],
 };
 
@@ -83,7 +83,7 @@ const standing = (...about) => sign(judge(...about));
 const worst = (all) => all.reduce((one, other) => (RANKS.indexOf(other[1]) < RANKS.indexOf(one[1]) ? other : one));
 
 /** The page of the documentation about each component, and what it covers. */
-export const GUIDES = { processing: ["processing.md", "How processing works"], defrag: ["defrag.md", "How defrag works"], searching: ["search.md", "How searching by meaning works, and adding a model"], vacuum: ["vacuum.md", "How the vacuum works, and what it can collect"] };
+export const GUIDES = { distilling: ["distill.md", "How distill works"], defrag: ["defrag.md", "How defrag works"], searching: ["search.md", "How searching by meaning works, and adding a model"], vacuum: ["vacuum.md", "How the vacuum works, and what it can collect"] };
 const LOOKS = { pause: "mark-hold", resume: "mark-go", restart: "mark-again" };
 
 /** Pause or Resume, and Restart, for a watcher, or without Restart, for one folder of the vacuum. */
@@ -103,8 +103,8 @@ function controls(part, body, name, update, restarts = true) {
     restarts && running && act("restart", "restart", "Restart", `Restarting ${name}`));
 }
 
-const watchers = (health) => health.parts.filter((part) => part.part === "process");
-const replaced = (health, part) => health.processing.model !== null && part.state.name !== health.processing.model;
+const watchers = (health) => health.parts.filter((part) => part.part === "distill");
+const replaced = (health, part) => health.distilling.model !== null && part.state.name !== health.distilling.model;
 
 const OFF = ["off", "", "Off"];
 const vacuums = (health) => health.parts.filter((part) => part.part === "vacuum");
@@ -112,7 +112,7 @@ const heldFolders = (part) => part.state.folders.filter((folder) => part.held.in
 
 /** The status of each component, as one icon, look, and words. */
 const STATUS = {
-  processing: (health) => watchers(health).length ? worst(watchers(health).map((part) => judge(part, part.state.working, replaced(health, part)))) : OFF,
+  distilling: (health) => watchers(health).length ? worst(watchers(health).map((part) => judge(part, part.state.working, replaced(health, part)))) : OFF,
   searching: (health) => FINDING[health.search.status],
   vacuum: (health) => vacuums(health).length ? worst(vacuums(health).map((part) => {
     const [status, held, all] = [judge(part, false), heldFolders(part).length, part.state.folders.length];
@@ -123,7 +123,7 @@ const STATUS = {
     : health.services.some((service) => service.name.startsWith("MCP")) ? ["check", "good", "Ready"] : OFF,
 };
 
-const TILES = { vacuum: "Vacuum", processing: "Processing", searching: "Search", connections: "MCP" };
+const TILES = { vacuum: "Vacuum", distilling: "Distill", searching: "Search", connections: "MCP" };
 /** The status of each component, in a tile that leads to its box on the Health page. */
 export const tiles = (health) => Object.entries(TILES).map(([box, name]) => {
   const [picture, look, words] = STATUS[box](health);
@@ -136,13 +136,13 @@ export const troubles = (health) => [
 ];
 export const statuses = (health) => Object.values(STATUS).map((status) => status(health));
 
-/** Whether processing, the vacuum, or one of its folders is paused. */
+/** Whether distilling, the vacuum, or one of its folders is paused. */
 export const holding = (health) => health.parts.some((part) => part.paused || (part.part === "vacuum" && heldFolders(part).length > 0));
 
-/** The status of processing, and its buttons. */
-export function processingStatus(health, update) {
+/** The status of distilling, and its buttons. */
+export function distillStatus(health, update) {
   const parts = watchers(health);
-  return [sign(STATUS.processing(health)), parts.length > 0 && controls(parts.find((part) => part.status === "running") ?? parts[0], { part: "process" }, "processing", update)];
+  return [sign(STATUS.distilling(health)), parts.length > 0 && controls(parts.find((part) => part.status === "running") ?? parts[0], { part: "distill" }, "distilling", update)];
 }
 
 function vacuumStatus(health, update) {
@@ -164,9 +164,9 @@ const modelList = (act, models, chosen, wanted, named, pick, missing) => h("div"
 /** Why each model that can't be chosen can't be. */
 const reasonsNot = (models, chosen) => models.filter((item) => item.problem && item.name !== chosen).map((item) => h("p", { class: "why" }, `${item.name} can't be chosen yet: ${item.problem}.`));
 
-/** The model that processes, in a list to choose another from, and what a switch means before it's made. */
+/** The model that distills, in a list to choose another from, and what a switch means before it's made. */
 export function chooser(health, redraw, update, { reasons = true } = {}) {
-  const { model: chosen, models, problem } = health.processing;
+  const { model: chosen, models, problem } = health.distilling;
   if (!models.length) return [problem && h("p", { class: "problem" }, sentence(problem))];
   const parts = watchers(health);
   const part = parts.find((item) => item.status === "running");
@@ -188,9 +188,9 @@ export function chooser(health, redraw, update, { reasons = true } = {}) {
     reasons && reasonsNot(models, chosen),
     wanted && question(`Switch to ${wanted.name}`, [
       part?.state.working && `${part.state.name} finishes the change it's on first.`,
-      waiting > 0 && `${count(waiting, "change")} ${waiting === 1 ? "is" : "are"} waiting to be processed.`,
-      part?.paused && "Processing stays paused until you resume it.",
-      wanted.leaves && "The text it processes may be sent remotely.",
+      waiting > 0 && `${count(waiting, "change")} ${waiting === 1 ? "is" : "are"} waiting to be distilled.`,
+      part?.paused && "Distill stays paused until you resume it.",
+      wanted.leaves && "The text it distills may be sent remotely.",
       wanted.limit ? `It makes at most ${count(wanted.limit, "request")} a day.` : wanted.leaves && "It has no daily limit on requests.",
     ].filter(Boolean).join(" "), "switch the model", "Switch", change, () => pick(null)),
   ];
@@ -201,34 +201,34 @@ const FAILURES = { length: "too long", missed: "missed", ungrounded: "not in the
 /** How many problems of each kind failed tries had, most first. */
 const failures = (counts) => Object.entries(counts ?? {}).sort((a, b) => b[1] - a[1]).map(([kind, number]) => `${number.toLocaleString()} ${FAILURES[kind] ?? kind}`).join(", ");
 
-/** How processing a change went, by its ID: its tries, its time, and why any failed, for the latest ones. */
+/** How distilling a change went, by its ID: its tries, its time, and why any failed, for the latest ones. */
 export const went = (health, change) => {
   const run = watchers(health).flatMap((part) => part.state.runs ?? []).find((item) => item.space === state.space && item.change === change);
   const why = run && failures(run.failed);
   return run ? `${count(run.tries, "try", "tries")}${why ? ` (${why})` : ""}, ${seconds(run.seconds)}` : "";
 };
 
-function processing(health) {
-  const { model: chosen, models } = health.processing;
+function distilling(health) {
+  const { model: chosen, models } = health.distilling;
   const parts = watchers(health);
-  if (!parts.length) return none("No model is running. New sources are searchable right away, and agents can turn them into claims. To do that automatically, start a model with ", h("code", null, script("knowr-process")), ".");
+  if (!parts.length) return none("No model is running. New sources are searchable right away, and agents can turn them into claims. To do that automatically, start a model with ", h("code", null, script("knowr-distill")), ".");
   return parts.map((part) => {
     const { name, model, working, queue, checked, interval, totals, limit, used, problem, given_up: failed } = part.state;
     const next = replaced(health, part);
-    const done = totals.applied + totals.waiting + totals.unprocessed;
+    const done = totals.applied + totals.waiting + totals.queued;
     return h("div", { class: "part-now" },
       (parts.length > 1 || !models.length) && h("header", null, h("h3", null, name), model !== name && h("code", null, model), parts.length > 1 && standing(part, working, next)),
       next && part.status === "running" && h("p", { class: "now" }, working ? `${chosen} takes over once this change is done.` : `${chosen} takes over in a few seconds.`),
       problem && h("p", { class: "problem" }, sentence(problem)),
       part.status === "running" ? h("p", { class: "now" }, working
         ? ["Working on: ", changeLink(working), ", for ", since(working.since), working.requests > 1 && `, on request ${working.requests} to the model`]
-        : part.paused ? "New sources stay unprocessed until you resume it."
+        : part.paused ? "New sources stay queued until you resume it."
         : queue === 0 && health.defrag?.running && !health.defrag.open ? "Defrag: starting the next stage."
         : checked ? ["Nothing to do. Checked ", since(checked, " ago"), `, and checks every ${seconds(interval)}.`] : "Starting.")
         : h("p", { class: "now" }, "Last reported ", since(part.seen, " ago")),
       facts([
         ["In the queue", queue.toLocaleString()],
-        ["Processed", done ? `${(done - totals.unprocessed).toLocaleString()} of ${done.toLocaleString()}` : "None yet"],
+        ["Distilled", done ? `${(done - totals.queued).toLocaleString()} of ${done.toLocaleString()}` : "None yet"],
         parts.length > 1 && done > 0 && ["Average time", seconds(totals.seconds / done)],
         totals.tokens > 0 && ["Tokens written", totals.tokens.toLocaleString()],
         parts.length > 1 && totals.tokens > 0 && ["Speed", `${Math.round(totals.tokens / totals.seconds)} tokens/s`],
@@ -323,7 +323,7 @@ const EVERY_UNITS = { h: "hour", d: "day", w: "week" };
 const left = ({ gather, strays, similar, organize }) => gather + strays + similar + organize;
 
 const DOING = { gather: "Gathering", strays: "Gathering", similar: "Merging", organize: "Organizing" };
-const waits = (health) => !["Ready", "Working"].includes(STATUS.processing(health)[2]);
+const waits = (health) => !["Ready", "Working"].includes(STATUS.distilling(health)[2]);
 /** What defrag is doing now: its stage, or whether it waits. */
 const defragStatus = (health) => {
   const { open, running, stage, enabled } = health.defrag;
@@ -333,7 +333,7 @@ const defragStatus = (health) => {
 /** Starts a defrag, unless one is under way or there's nothing to look at. */
 function defragging({ defrag: now }, update) {
   const start = async (event) => {
-    if (await press(event.currentTarget, () => api.defrag(state.space), ({ started }) => started ? `Defragging: ${count(started, "change")} to process` : "There's nothing to defrag")) await refresh();
+    if (await press(event.currentTarget, () => api.defrag(state.space), ({ started }) => started ? `Defragging: ${count(started, "change")} to distill` : "There's nothing to defrag")) await refresh();
     await update();
   };
   return h("button", { "data-act": "defrag", class: "mark-again", disabled: now.open > 0 || left(now) === 0, onclick: start }, icon("restart"), "Defrag now");
@@ -345,7 +345,7 @@ function defrag(health) {
   const [, number, unit] = every.match(/^(\d+)(\w)$/);
   const stage = (term, wanted, done) => h("tr", null, h("td", null, h("strong", null, TERMS[term][0]), " ", info(term)), h("td", null, wanted.filter(Boolean).join(", ") || "-"), h("td", null, done));
   return h("div", { class: "part-now" },
-    h("p", { class: "now" }, open ? [done > 0 && `${done} of ${done + open} done in this stage, `, h("a", { href: link("home", "queue") }, `${open.toLocaleString()} left`), done > 0 ? "." : " in this stage.", waits(health) && ` Processing is ${STATUS.processing(health)[2].toLowerCase()}, so they wait.`]
+    h("p", { class: "now" }, open ? [done > 0 && `${done} of ${done + open} done in this stage, `, h("a", { href: link("home", "queue") }, `${open.toLocaleString()} left`), done > 0 ? "." : " in this stage.", waits(health) && ` Distill is ${STATUS.distilling(health)[2].toLowerCase()}, so they wait.`]
       : running ? "Starting the next stage." : left(health.defrag) ? "The next run looks at these." : "Nothing to defrag right now."),
     h("table", { class: "stages" },
       h("thead", null, h("tr", null, ["Stage", "To look at", "So far"].map((name) => h("th", { scope: "col" }, name)))),
@@ -514,7 +514,7 @@ function resources(health) {
 function loading({ answering, points }) {
   const [, memory, gpu] = points.at(-1);
   if (!answering) return "Ollama isn't answering.";
-  if (!memory) return "Not loaded. Ollama loads it when there's something to process.";
+  if (!memory) return "Not loaded. Ollama loads it when there's something to distill.";
   return gpu >= memory ? "Loaded, all on the GPU." : gpu ? `Loaded, ${Math.round((100 * gpu) / memory)}% on the GPU.` : "Loaded, on the CPU.";
 }
 
@@ -528,12 +528,12 @@ function activity(health, redraw) {
 }
 
 function metrics(health) {
-  const { pages, claims, unprocessed, disputes } = state.overview;
+  const { pages, claims, queued, disputes } = state.overview;
   const { searches, storage, vacuumed } = health;
   const waiting = state.open.filter((item) => item.status === "waiting").length;
-  const totals = health.parts.filter((part) => part.part === "process").map((part) => part.state.totals);
+  const totals = health.parts.filter((part) => part.part === "distill").map((part) => part.state.totals);
   const sum = (...keys) => totals.reduce((all, item) => keys.reduce((part, key) => part + item[key], all), 0);
-  const [took, tokens, done] = [sum("seconds"), sum("tokens"), sum("applied", "waiting", "unprocessed")];
+  const [took, tokens, done] = [sum("seconds"), sum("tokens"), sum("applied", "waiting", "queued")];
   const open = sessions(health).length;
   const recent = health.tokens.filter((token) => elapsed(token.last) < HOUR).length;
   const cell = (name, about, value, note, ...target) => h("div", null, h("dt", null, target.length ? h("a", { href: link(...target) }, name) : name, about), h("dd", null, h("strong", null, value), h("span", null, note)));
@@ -541,14 +541,14 @@ function metrics(health) {
     h("dl", null,
       cell("Pages", info("page"), pages.length.toLocaleString(), "in this space", "pages"),
       cell("Claims", info("claim"), claims.toLocaleString(), "on those pages"),
-      cell("Unprocessed", info("unprocessed"), unprocessed.toLocaleString(), unprocessed === 1 ? "source" : "sources", "home", "queue"),
+      cell("Queued", info("queued"), queued.toLocaleString(), queued === 1 ? "source" : "sources", "home", "queue"),
       cell("Waiting", info("waiting"), waiting.toLocaleString(), "for you", "review"),
       cell("Disputes", info("dispute"), disputes.toLocaleString(), "open", "disputes"),
       cell("Data", info("data"), size(storage.used), storage.low ? h("span", { class: "problem" }, `Only ${size(storage.free)} free`) : `${size(storage.free)} free`)),
     h("dl", null,
       cell("Searches", info("searches"), searches.hour.toLocaleString(), "in the last hour"),
       cell("Search time", info("answering"), searches.average === null ? "-" : `${Math.round(searches.average * 1000)} ms`, "on average"),
-      cell("Processing", info("speed"), tokens && took ? Math.round(tokens / took).toLocaleString() : "-", "tokens/s"),
+      cell("Distill speed", info("speed"), tokens && took ? Math.round(tokens / took).toLocaleString() : "-", "tokens/s"),
       cell("Per change", info("pace"), done ? seconds(took / done) : "-", "on average"),
       cell("Vacuumed", info("vacuumed"), count(vacuumed.hour, "file"), "in the last hour"),
       cell("Connections", info("connections"), (open + recent).toLocaleString(), recent ? `${open} open, ${count(recent, "token")}` : "open now")),
@@ -592,20 +592,20 @@ export async function healthView(wanted) {
   const live = h("p", { class: "live" });
   const boxes = {
     metrics: [h("div", { class: "metrics" }), metrics, (now) => [now.storage, now.searches, now.vacuumed, now.tokens, now.parts.map((part) => [part.part, part.state.totals]), state.overview, state.open]],
-    model: [h("div"), (now) => chooser(now, () => draw("model"), update), (now) => [now.processing, watchers(now).map((part) => [part.id, part.status, part.paused, part.state.name, Boolean(part.state.working), switching && part.state.queue])]],
-    processing: [h("div"), processing, (now) => [now.processing, watchers(now), now.defrag?.open, now.defrag?.running]],
+    model: [h("div"), (now) => chooser(now, () => draw("model"), update), (now) => [now.distilling, watchers(now).map((part) => [part.id, part.status, part.paused, part.state.name, Boolean(part.state.working), switching && part.state.queue])]],
+    distilling: [h("div"), distilling, (now) => [now.distilling, watchers(now), now.defrag?.open, now.defrag?.running]],
     finder: [h("div"), (now) => searchChooser(now, () => draw("finder"), update, { asked: reindexing(now, redrawSearch, update).question }), (now) => [now.search.model, now.search.models, now.search.enabled, now.search.status]],
     searching: [h("div"), searching, (now) => now.search],
-    defrag: [h("div"), defrag, (now) => [now.defrag, now.search.status, STATUS.processing(now)]],
+    defrag: [h("div"), defrag, (now) => [now.defrag, now.search.status, STATUS.distilling(now)]],
     vacuum: [h("div"), (now) => vacuum(now, update), vacuums],
     connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.tokens, now.services, now.refused]],
     resources: [h("div"), resources, (now) => now.resources],
     activity: [h("div"), (now) => activity(now, () => draw("activity")), (now) => now.events],
   };
   const heads = {
-    processing: [h("div", { class: "status-row" }), (now) => processingStatus(now, update), (now) => [STATUS.processing(now), now.processing.model, watchers(now).map((part) => [part.id, part.status, part.paused, part.restarting, part.state.name, Boolean(part.state.problem), Boolean(part.state.working)])]],
+    distilling: [h("div", { class: "status-row" }), (now) => distillStatus(now, update), (now) => [STATUS.distilling(now), now.distilling.model, watchers(now).map((part) => [part.id, part.status, part.paused, part.restarting, part.state.name, Boolean(part.state.problem), Boolean(part.state.working)])]],
     searching: [h("div", { class: "status-row" }), (now) => [searchStatus(now), h("div", { class: "controls" }, reindexing(now, redrawSearch, update).button)], (now) => [now.search.model, now.search.models, now.search.status]],
-    defrag: [h("div", { class: "status-row" }), (now) => now.defrag && [sign(defragStatus(now)), h("div", { class: "controls" }, defragging(now, update))], (now) => [now.defrag, STATUS.processing(now)]],
+    defrag: [h("div", { class: "status-row" }), (now) => now.defrag && [sign(defragStatus(now)), h("div", { class: "controls" }, defragging(now, update))], (now) => [now.defrag, STATUS.distilling(now)]],
     vacuum: [h("div", { class: "status-row" }), (now) => vacuumStatus(now, update), (now) => [STATUS.vacuum(now), ...vacuums(now).map((part) => [part.id, part.status, part.paused, part.held, part.restarting, Boolean(part.state.problem)])]],
     connections: [h("div", { class: "status-row" }), (now) => sign(STATUS.connections(now)), (now) => STATUS.connections(now)],
   };
@@ -641,12 +641,12 @@ export async function healthView(wanted) {
     fill(live, h("span", { class: "dot" }), h("span", null, `Live. knowr ${health.version}, running for `, since(health.started)));
     live.classList.remove("stale");
   };
-  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), GUIDES[name] && guide(...GUIDES[name])] }, name === "processing" && boxes.model[0], name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)));
+  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), GUIDES[name] && guide(...GUIDES[name])] }, name === "distilling" && boxes.model[0], name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)));
   draw();
   const page = h("div", { class: "column wide health" },
     h("header", { class: "heading" }, h("div", null, h("h1", null, "Health"), live)),
     box("Metrics", {}, boxes.metrics[0]),
-    section("vacuum", "Vacuum"), section("processing", "Processing"), section("defrag", "Defrag"), section("searching", "Search"), section("connections", "Connections"), section("resources", "Resources"), section("activity", "Activity"));
+    section("vacuum", "Vacuum"), section("distilling", "Distill"), section("defrag", "Defrag"), section("searching", "Search"), section("connections", "Connections"), section("resources", "Resources"), section("activity", "Activity"));
   measure().catch(() => {});
   follow(page, update, (error) => {
     fill(live, h("span", { class: "dot" }), "Not updating: ", error.message);

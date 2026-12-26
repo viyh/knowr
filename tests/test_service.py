@@ -179,16 +179,16 @@ def test_the_cli_tells_and_asks(served):
     told = served.cli("tell", "-", "--note", "from a terminal", input=text)
     assert told.returncode == 0, told.stderr
     receipt = json.loads(told.stdout)
-    assert receipt["status"] == "unprocessed"
+    assert receipt["status"] == "queued"
     assert json.loads(served.cli("tell", input=text).stdout) == receipt
 
     answer = served.cli("ask", "build", "box", "kex").stdout
     assert answer.startswith('ask "build box kex" (budget 2000, used ')
-    assert f"- {receipt['source']} (cli, unprocessed, received " in answer
+    assert f"- {receipt['source']} (cli, queued, received " in answer
     page = served.cli("ask", "--page", receipt["source"]).stdout
     assert page.startswith(f"ask --page {receipt['source']} (budget 2000, used ")
     assert "KEX is now mlkem768x25519-sha256." in page
-    assert "unprocessed source" in served.cli("ask").stdout
+    assert "queued source" in served.cli("ask").stdout
     assert served.cli("ask", "--map", "kex").stdout.startswith('ask --map "kex"')
     assert served.cli("ask", "kex", "--budget", "1").returncode == 0
 
@@ -315,13 +315,13 @@ def test_health_shows_reports_requests_and_activity_without_any_text(served):
     served.http("POST", "/v0/s/me/ask", {"query": "kex"}, token=token)
     change = tell(served, "The cellar door sticks when it rains.\n")["change"]
     state = {"name": "qwen", "model": "qwen4", "space": "me"}
-    body = {"id": "0123456789abcdef", "part": "process", "every": 5, "state": state, "usage": None}
+    body = {"id": "0123456789abcdef", "part": "distill", "every": 5, "state": state, "usage": None}
     assert served.local("POST", "/v0/admin/health/reports", body).status == 200
     assert served.local("POST", "/v0/admin/health/reports", body | {"part": "other"}).status == 400
     assert served.local("POST", "/v0/admin/health/reports", body | {"extra": 1}).status == 400
     found = served.local("GET", "/v0/admin/health").body
-    open_changes = [item for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"] if item["status"] == "unprocessed"]
-    assert [part["state"] for part in found["parts"] if part["part"] == "process"] == [state | {"queue": len(open_changes)}]
+    open_changes = [item for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"] if item["status"] == "queued"]
+    assert [part["state"] for part in found["parts"] if part["part"] == "distill"] == [state | {"queue": len(open_changes)}]
     assert "health-try" in [item["token"] for item in found["tokens"]]
     assert found["searches"]["hour"] >= 1 and found["storage"]["used"] > 0
     assert any(event["kind"] == "source" and event["change"] == change for event in found["events"])
@@ -330,7 +330,7 @@ def test_health_shows_reports_requests_and_activity_without_any_text(served):
 
 
 def test_health_counts_the_queue_as_it_is_now(served):
-    body = {"id": "00000000000000ab", "part": "process", "every": 5, "usage": None}
+    body = {"id": "00000000000000ab", "part": "distill", "every": 5, "usage": None}
 
     def queue(**state) -> int:
         served.local("POST", "/v0/admin/health/reports", body | {"state": {"name": "counter", **state}})
@@ -350,7 +350,7 @@ def test_health_counts_the_queue_as_it_is_now(served):
 
 def test_a_change_a_model_gave_up_on_can_be_tried_again(served):
     state = {"name": "qwen", "failures": [{"space": "me", "change": "c0000000a"}]}
-    body = {"id": "00000000000000aa", "part": "process", "every": 5, "state": state, "usage": None}
+    body = {"id": "00000000000000aa", "part": "distill", "every": 5, "state": state, "usage": None}
     assert served.local("POST", "/v0/admin/health/reports", body).status == 200
     asked = served.local("POST", "/v0/admin/health/again", {"space": "me", "change": "c0000000a"})
     assert (asked.status, asked.body) == (200, {"names": ["qwen"]})
@@ -381,13 +381,13 @@ def test_the_cli_pauses_one_folder_of_the_vacuum(served):
 
 
 def test_the_cli_pauses_resumes_and_restarts(served):
-    body = {"id": "fedcba9876543210", "part": "process", "every": 5, "state": {"name": "pausing"}}
+    body = {"id": "fedcba9876543210", "part": "distill", "every": 5, "state": {"name": "pausing"}}
     served.local("POST", "/v0/admin/health/reports", body)
-    paused = served.cli("pause", "process")
-    assert paused.returncode == 0 and paused.stdout.startswith("Paused processing.")
+    paused = served.cli("pause", "distill")
+    assert paused.returncode == 0 and paused.stdout.startswith("Paused distilling.")
     assert served.local("POST", "/v0/admin/health/reports", body).body == {"paused": True, "restart": False, "again": [], "interval": 60}
-    assert served.cli("resume", "process").stdout == "Resumed processing.\n"
-    assert served.cli("restart", "process").returncode == 0
+    assert served.cli("resume", "distill").stdout == "Resumed distilling.\n"
+    assert served.cli("restart", "distill").returncode == 0
     assert served.local("POST", "/v0/admin/health/reports", body).body == {"paused": False, "restart": True, "again": [], "interval": 60}
     refused = served.cli("resume", "vacuum")
     assert refused.returncode != 0 and "the vacuum isn't paused" in refused.stderr
@@ -532,7 +532,7 @@ def test_a_batch_stores_sources_and_a_change_replaces_the_version_still_waiting(
     assert (envelope["channel"], envelope["trust"], envelope["client"]) == ("vacuum", "imported", "test")
     origins = served.local("GET", "/v0/s/me/origins/claude-code").body["origins"]
     (listed,) = [row for row in origins if row["path"] == path]
-    assert listed["source"] == result["receipt"]["source"] and listed["status"] == "unprocessed"
+    assert listed["source"] == result["receipt"]["source"] and listed["status"] == "queued"
     assert listed["sha256"] == envelope["sha256"]
 
     second = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "The API box runs Debian 14.\n", "origin": memory_origin(path)}]})
@@ -572,7 +572,7 @@ def test_the_latest_source_follows_previous_and_a_deletion_record_is_marked(serv
     assert refused.status == 400
 
 
-def test_a_deletion_record_applies_with_no_process_and_a_file_that_comes_back_is_new(served):
+def test_a_deletion_record_applies_with_no_distill_and_a_file_that_comes_back_is_new(served):
     repo = served.root / "data" / "spaces" / "me"
     path = "~/.claude/projects/api/memory/dns.md"
     first = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "Zones live in /srv/dns.\n", "origin": memory_origin(path, project="api")}]})
@@ -587,27 +587,27 @@ def test_a_deletion_record_applies_with_no_process_and_a_file_that_comes_back_is
     message = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%B", "main"], capture_output=True, text=True, check=True).stdout
     assert f"Knowr-Change: {record['change']}\n" in message
     assert message.rstrip().endswith("Knowr-Approvals: applied (records deleted files only)\nKnowr-Decision: auto")
-    assert latest_from(served, other)["status"] == "unprocessed"
+    assert latest_from(served, other)["status"] == "queued"
     assert first.body["results"][0]["receipt"]["source"] not in {row["source"] for row in served.local("GET", "/v0/s/me/origins/claude-code").body["origins"]}
     assert record["change"] in served.cli("recent").stdout
     back = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "Zones moved to /var/dns.\n", "origin": memory_origin(path, project="api")}]})
     assert json.loads(_envelope(served, back.body["results"][0]["receipt"]["source"]))["origin"]["previous"] is None
 
 
-def unprocessed(served) -> int:
-    found = re.search(r"(\d+) unprocessed sources?\b", served.cli("ask").stdout)
+def queued(served) -> int:
+    found = re.search(r"(\d+) queued sources?\b", served.cli("ask").stdout)
     return int(found.group(1)) if found else 0
 
 
 def test_ask_shows_only_the_newest_version_of_a_file(served):
     path = "~/.claude/projects/gateway/memory/ports.md"
-    before = unprocessed(served)
+    before = queued(served)
     first = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "The gateway listens on port 8443.\n", "origin": memory_origin(path)}]})
     old = first.body["results"][0]["receipt"]["source"]
     served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "The gateway moved to port 9443.\n", "origin": memory_origin(path)}]})
     answer = served.cli("ask", "gateway", "port").stdout
     assert "port 9443" in answer and "port 8443" not in answer
-    assert unprocessed(served) == before + 1
+    assert queued(served) == before + 1
     assert "no page or source" in served.cli("ask", "--page", old).stderr
     told = served.cli("tell", "-", input="The gateway's port 8443 is closed now.\n")
     assert told.returncode == 0, told.stderr

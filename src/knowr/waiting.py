@@ -8,7 +8,7 @@ from knowr.approvals import Decision
 from knowr.git import Repo
 from knowr.instance import Space
 from knowr.pages import claim_kind
-from knowr.process import AUTO_DECISION, TRUNCATED, knowr_wrote, log
+from knowr.distill import AUTO_DECISION, TRUNCATED, knowr_wrote, log
 
 CARRIED = (
     ("replaces ", "stronger_claim"),
@@ -62,7 +62,7 @@ def held(space: Space, item: Mapping) -> bool:
 def expire(space: Space, now: datetime | None = None) -> list[dict]:
     """Applies each waiting change that has waited longer than apply_after, whatever it waited for, with its reasons kept as
     notes, but one that waits for a person however long that is. One whose apply failed, or fails now, goes back to be
-    processed again."""
+    distilled again."""
     setting = space.approvals.get("apply_after", "1d")
     wait = approvals.wait_seconds(setting)
     now = now or datetime.now().astimezone()
@@ -84,14 +84,14 @@ def expire(space: Space, now: datetime | None = None) -> list[dict]:
                     continue
                 except review.ReviewError:
                     shown = review.detail(repo, item["change"])
-            review.unprocess(repo, item["change"], shown["head"])
-            results.append({**result, "status": "unprocessed", "now": "unprocessed (waited past apply_after and couldn't apply, so it's processed again)"})
-            log.info("expire: change %s waited past apply_after and couldn't apply; it's unprocessed again", item["change"])
+            review.requeue(repo, item["change"], shown["head"])
+            results.append({**result, "status": "queued", "now": "queued (waited past apply_after and couldn't apply, so it's distilled again)"})
+            log.info("expire: change %s waited past apply_after and couldn't apply; it's queued again", item["change"])
     return results
 
 
 def _redecide(approvals_doc: Mapping, config: Mapping, shown: dict) -> Decision:
-    """The decision for a processed change under the given approval rules and config, from what its page commit records."""
+    """The decision for a distilled change under the given approval rules and config, from what its page commit records."""
     stored = shown["message"] or ""
     counts = next((line.removeprefix("Knowr-Ops: ") for line in stored.splitlines() if line.startswith("Knowr-Ops: ")), "")
     operations = list(changes.op_counts(counts))
@@ -131,5 +131,5 @@ def _restamp(repo: Repo, change_id: str, head: str, decision: Decision) -> str:
     tree = repo.run("rev-parse", f"{head}^{{tree}}").strip()
     parent = repo.run("rev-parse", f"{head}^").strip()
     commit = repo.run("commit-tree", tree, "-p", parent, input="\n".join(lines) + "\n", env={"GIT_AUTHOR_DATE": date.strip()}).strip()
-    repo.update_ref(changes.UNPROCESSED_PREFIX + change_id, commit, head)
+    repo.update_ref(changes.QUEUED_PREFIX + change_id, commit, head)
     return commit

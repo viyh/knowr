@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from knowr import __version__, browse, choice, connect, files, intake, keywords, lint, members, process, review, settings, settle, waiting
+from knowr import __version__, browse, choice, connect, distill, files, intake, keywords, lint, members, review, settings, settle, waiting
 from knowr.ask import Narrow
 from knowr.children import Adapter
 from knowr.instance import DEFAULT_SPACE, Space, SpaceError, SpaceTaken, current_timezone
@@ -146,7 +146,7 @@ async def batch_endpoint(request: Request) -> JSONResponse:
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 
 
-async def process_endpoint(request: Request) -> JSONResponse:
+async def distill_endpoint(request: Request) -> JSONResponse:
     service, caller = _context(request)
     body = await _body(request)
     if not isinstance(body, dict):
@@ -164,10 +164,10 @@ async def process_endpoint(request: Request) -> JSONResponse:
     result = await run_in_threadpool(service.submit, space, body, agent)
     status, who = result.get("status"), agent or "An agent"
     if status in ("applied", "waiting"):
-        text = f"{who} processed a change, and it {'applied' if status == 'applied' else 'waits for you'}"
+        text = f"{who} distilled a change, and it {'applied' if status == 'applied' else 'waits for you'}"
         service.health.event(status, text, space.name, result.get("change"))
     elif status == "invalid" and result.get("tries_left", 1) <= 0:
-        service.health.event("problem", f"{who} used every try on a change, and it stays unprocessed", space.name, result.get("change"))
+        service.health.event("problem", f"{who} used every try on a change, and it stays queued", space.name, result.get("change"))
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 
 
@@ -280,10 +280,10 @@ async def decide_change(request: Request) -> JSONResponse:
         result = {"change": change, "status": "rejected", "commit": commit}
     elif action == "redo":
         await run_in_threadpool(review.redo, space, change, head)
-        result = {"change": change, "status": "unprocessed"}
+        result = {"change": change, "status": "queued"}
     else:
         raise ApiError(404, "the actions are approve, reject, redo, and undo")
-    text = {"undone": "undid a change", "applied": "approved a change", "rejected": "rejected a change", "unprocessed": "sent a change back to be processed again"}
+    text = {"undone": "undid a change", "applied": "approved a change", "rejected": "rejected a change", "queued": "sent a change back to be distilled again"}
     service.health.event(result["status"], f"{by} {text[result['status']]}", space.name, change)
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 
@@ -362,7 +362,7 @@ async def browse_search(request: Request) -> JSONResponse:
 
 def _narrowed(asked: Mapping[str, str]) -> Narrow:
     """What a search in the web UI is narrowed to."""
-    for name, known in (("show", ("claims", "unprocessed")), ("kind", KINDS), ("exact", ("1",)), ("related", ("0",))):
+    for name, known in (("show", ("claims", "queued")), ("kind", KINDS), ("exact", ("1",)), ("related", ("0",))):
         if asked.get(name) and asked[name] not in known:
             raise ApiError(400, f"{name} must be one of: {', '.join(known)}")
     since = _since(asked["since"]) if asked.get("since") else None
@@ -424,13 +424,13 @@ async def show_health(request: Request) -> JSONResponse:
     service, _ = _context(request)
     found = await run_in_threadpool(service.health.snapshot)
     for part in found["parts"]:
-        if part["part"] == "process":
+        if part["part"] == "distill":
             queue = await run_in_threadpool(service.queued, part["state"])
             part["state"] = {**await run_in_threadpool(service.named, part["state"]), "queue": queue}
     found["container"] = service.container
-    found["processing"] = await run_in_threadpool(service.processing)
-    if found["processing"]["problem"]:
-        problem = found["processing"]["problem"]
+    found["distilling"] = await run_in_threadpool(service.distilling)
+    if found["distilling"]["problem"]:
+        problem = found["distilling"]["problem"]
         found["problems"].append(problem[:1].upper() + problem[1:])
     found["search"] = await run_in_threadpool(service.searching)
     if found["search"]["problem"]:
@@ -444,7 +444,7 @@ async def show_setups(request: Request) -> JSONResponse:
 
 async def show_model(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    return JSONResponse(await run_in_threadpool(service.processing))
+    return JSONResponse(await run_in_threadpool(service.distilling))
 
 
 async def use_model(request: Request) -> JSONResponse:
@@ -455,7 +455,7 @@ async def use_model(request: Request) -> JSONResponse:
     used = await run_in_threadpool(choice.use, service.instance, body["model"])
     name, before = used["name"], used["before"]
     if before != name:
-        service.health.event("model", f"Processing switched from {before} to {name}" if before else f"Processing uses {name}")
+        service.health.event("model", f"Distilling switched from {before} to {name}" if before else f"Distilling uses {name}")
     note = LOCKED if name in service.health.locked() else None
     return JSONResponse({"name": name, "model": used["model"], "before": before, "note": note})
 

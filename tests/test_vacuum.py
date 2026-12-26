@@ -281,7 +281,7 @@ def test_a_deleted_file_is_hidden_until_it_comes_back(service, tree, capsys):
 
 def test_a_deletion_record_names_the_last_version():
     when = datetime(2026, 12, 13, 8, 54, 9).astimezone()
-    origin = {"tool": "claude-code", "label": "auto-memory", "path": OK, "project": "beta", "source": "raw/a.md", "status": "unprocessed"}
+    origin = {"tool": "claude-code", "label": "auto-memory", "path": OK, "project": "beta", "source": "raw/a.md", "status": "queued"}
     record = vacuum.deletion(origin, when)
     assert record == {
         "source": f"No longer in its folder: {OK}\nLast version: raw/a.md\nNoticed: {when.isoformat()}\n",

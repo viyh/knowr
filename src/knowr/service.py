@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from knowr import __version__, changes, choice, connect, defrag, files, intake, process, review, searching, settings, settle, vacuum
+from knowr import __version__, changes, choice, connect, defrag, distill, files, intake, review, searching, settings, settle, vacuum
 from knowr.ask import Answer, answer, summary
 from knowr.git import GitError
 from knowr.health import Health, load_paused
@@ -26,8 +26,8 @@ SIGN_IN_WAIT = 600.0
 INSTRUCTIONS = (
     "knowr is the knowledge base for this space. Call ask before working on a topic: one topic a call, in "
     "plain words; call it with no query for the space's standing rules and what it covers. When you learn something durable "
-    "(a fact, decision, preference, procedure, or change in status), call tell with the text. To turn unprocessed sources "
-    "into claims, call process, fill in the worksheet it returns, and call process again with the operations. knowr "
+    "(a fact, decision, preference, procedure, or change in status), call tell with the text. To turn queued sources "
+    "into claims, call distill, fill in the worksheet it returns, and call distill again with the operations. knowr "
     "decides what applies; only people review or undo changes. If tell fails because knowr is down, keep the text "
     "in your own memory files instead; knowr's vacuum can pick it up from there."
 )
@@ -83,7 +83,7 @@ class SignIns:
         return expires is not None and expires > time.monotonic()
 
 
-LOCKED = "run scripts/knowr-process again, so the watcher's container gets its key"
+LOCKED = "run scripts/knowr-distill again, so the watcher's container gets its key"
 
 
 class Service:
@@ -101,7 +101,7 @@ class Service:
         self._fragmentation: dict[str, tuple[tuple, defrag.State]] = {}
         self._defragged: dict[str, datetime] = {}
         self._stage: dict[str, int | None] = {}
-        """The stage each space's defrag goes on with once its changes are processed; None when no run is under way."""
+        """The stage each space's defrag goes on with once its changes are distilled; None when no run is under way."""
         self._defragging = threading.Lock()
         """Held while a run starts or goes on, so its changes open once."""
         self._opened: dict[str, int] = {}
@@ -109,10 +109,10 @@ class Service:
         self.container = connect.own_container()
         self.restarting = False
         self.stop: Any = None
-        self.health = Health(instance.root, instance.paused_file, chosen=self.chosen, folders=lambda: settings.vacuum_version(instance), interval=lambda: self.time("process", "interval"))
+        self.health = Health(instance.root, instance.paused_file, chosen=self.chosen, folders=lambda: settings.vacuum_version(instance), interval=lambda: self.time("distill", "interval"))
 
     def chosen(self) -> str | None:
-        """The model that processes, or None if there's none or config.yaml can't be read."""
+        """The model that distills, or None if there's none or config.yaml can't be read."""
         try:
             return choice.chosen(self.instance)
         except files.FileError:
@@ -126,8 +126,8 @@ class Service:
             found = files.check({"version": 0}, "instance", "config.yaml")
         return seconds(found[section][key])
 
-    def processing(self) -> dict:
-        """The models that can process and the chosen one. One whose key the running watcher doesn't have can't be
+    def distilling(self) -> dict:
+        """The models that can distill and the chosen one. One whose key the running watcher doesn't have can't be
         switched to from here."""
         found = choice.listing(self.instance)
         locked = self.health.locked()
@@ -321,16 +321,16 @@ class Service:
             log.info("deletions: space %s: %s", space.name, line)
 
     def worksheet(self, space: Space, change: str | None) -> dict:
-        sheet = process.worksheet(self.index(space), self.worksheets, change)
+        sheet = distill.worksheet(self.index(space), self.worksheets, change)
         if sheet is None:
-            return {"schema": "knowr.process/0", "status": "idle", "unprocessed": 0}
+            return {"schema": "knowr.distill/0", "status": "idle", "queued": 0}
         return sheet.document
 
     def submit(self, space: Space, submission: dict, agent: str | None) -> dict:
         worksheet_id = submission.get("worksheet")
         if not isinstance(worksheet_id, str):
             raise ApiError(400, "worksheet is required, as the worksheet's ID")
-        result = process.submit(space, self.index(space), self.worksheets, worksheet_id, submission, agent)
+        result = distill.submit(space, self.index(space), self.worksheets, worksheet_id, submission, agent)
         if self._stage.get(space.name) is not None and result["status"] != "invalid":
             try:
                 self.defrag(space, wait=True)
@@ -383,7 +383,7 @@ class Service:
         return result
 
     def queued(self, state: dict) -> int:
-        """How many changes a process watcher has left, by what it reported: the unprocessed ones in its space, or in
+        """How many changes a distill watcher has left, by what it reported: the queued ones in its space, or in
         every space, without the one it's on and those it gave up on."""
         aside = {(item.get("space"), item.get("change")) for item in [state.get("working"), *(state.get("failures") or [])] if isinstance(item, dict)}
         count = 0
@@ -391,11 +391,11 @@ class Service:
             if state.get("space") in (None, name):
                 with contextlib.suppress(SpaceError, GitError):
                     found = changes.open_changes(self.instance.space(name).repo)
-                    count += sum(change.status == "unprocessed" and (name, change.id) not in aside for change in found)
+                    count += sum(change.status == "queued" and (name, change.id) not in aside for change in found)
         return count
 
     def named(self, state: dict) -> dict:
-        """A process watcher's report, with the name of the change it's on."""
+        """A distill watcher's report, with the name of the change it's on."""
         working = state.get("working")
         if not isinstance(working, dict):
             return state
@@ -425,7 +425,7 @@ class Service:
             for item in done["settled"]:
                 self.health.event("applied", "A dispute settled on its own", name, item["change"])
             for item in done["expired"]:
-                text = "A waiting change applied after its wait" if item["status"] == "applied" else "A waiting change couldn't apply, so it's processed again"
+                text = "A waiting change applied after its wait" if item["status"] == "applied" else "A waiting change couldn't apply, so it's distilled again"
                 self.health.event(item["status"], text, name, item["change"])
             if done["settled"] or done["expired"]:
                 self.refresh(space)
@@ -453,11 +453,11 @@ class Service:
         starts when it's time."""
         with self._defragging:
             now = datetime.now().astimezone()
-            if process.join_pages(space, self.index(space), self.worksheets):
+            if distill.join_pages(space, self.index(space), self.worksheets):
                 self.refresh(space)
             stage = self._stage.get(space.name)
             if wait:
-                if self.chosen() is None or "process" in self.health.paused:
+                if self.chosen() is None or "distill" in self.health.paused:
                     return []
                 state = self.fragmentation(space)
                 unread = state.fragmentation is None and state.claims > 1 and self.index(space).model() is not None
@@ -468,7 +468,7 @@ class Service:
             self._stage[space.name] = following
             if receipts:
                 self._opened[space.name] = len(receipts)
-                self.health.event("source", f"Defragging: {plural(len(receipts), 'change')} to process", space.name)
+                self.health.event("source", f"Defragging: {plural(len(receipts), 'change')} to distill", space.name)
                 self.refresh(space)
             return receipts
 

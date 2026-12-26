@@ -68,7 +68,7 @@ def test_every_setting_in_the_schemas_is_on_the_page_or_kept_off_it():
         return [leaf for key, value in node["properties"].items() for leaf in leaves(value, root, f"{path}.{key}" if path else key)]
 
     every = {f"{name}.{leaf}" for name, file in settings.FILES.items() for leaf in leaves(files.schema(file.schema), files.schema(file.schema))}
-    assert every - set(settings.SETTINGS) == {*(f"{name}.version" for name in settings.FILES), "instance.process.model", "instance.search.model"}
+    assert every - set(settings.SETTINGS) == {*(f"{name}.version" for name in settings.FILES), "instance.distill.model", "instance.search.model"}
     assert set(settings.SETTINGS) <= every
 
 
@@ -97,11 +97,11 @@ def test_the_time_zone_changes_outside_the_space(instance):
     assert "timezone" not in instance.settings()
 
 
-def test_how_often_processing_checks_keeps_the_chosen_model(instance):
-    instance.config_file.write_text("version: 0\nprocess:\n  model: small\n")
-    found = save(instance, {"instance.process.interval": "5m", "instance.web_ui.sign_in_lasts": "12h"})["settings"]
-    assert found["instance.process.interval"]["default"] == "60s" and found["instance.web_ui.sign_in_lasts"]["default"] == "30d"
-    assert instance.config_file.read_text() == "version: 0\nprocess:\n  model: small\n  interval: 5m\nweb_ui:\n  sign_in_lasts: 12h\n"
+def test_how_often_distilling_checks_keeps_the_chosen_model(instance):
+    instance.config_file.write_text("version: 0\ndistill:\n  model: small\n")
+    found = save(instance, {"instance.distill.interval": "5m", "instance.web_ui.sign_in_lasts": "12h"})["settings"]
+    assert found["instance.distill.interval"]["default"] == "60s" and found["instance.web_ui.sign_in_lasts"]["default"] == "30d"
+    assert instance.config_file.read_text() == "version: 0\ndistill:\n  model: small\n  interval: 5m\nweb_ui:\n  sign_in_lasts: 12h\n"
     assert choice.chosen(instance) == "small"
 
 
@@ -113,9 +113,9 @@ def test_how_often_processing_checks_keeps_the_chosen_model(instance):
     ({"approvals.personal_data.allow": ["("]}, "isn't a regular expression"),
     ({"secrets.rules": [{"id": "x", "name": "x", "pattern": "("}]}, "compile"),
     ({"instance.timezone": "Nowhere/Town"}, "isn't a time zone"),
-    ({"instance.process.interval": "0s"}, "a time such as 30s"),
+    ({"instance.distill.interval": "0s"}, "a time such as 30s"),
     ({"instance.web_ui.sign_in_lasts": "30m"}, "a time such as 12h"),
-    ({"instance.process": {"model": "x"}}, "no setting named"),
+    ({"instance.distill": {"model": "x"}}, "no setting named"),
     ({"approvals.version": 1}, "no setting named"),
     ({}, "name a setting"),
 ])  # fmt: skip
@@ -191,13 +191,13 @@ def test_a_model_that_sends_text_away_needs_confirming(modeled):
     keep(modeled, "near", {"adapter": "openai", "url": "http://localhost:9/v1", "model": "n"})
     error = refused(409, keep, modeled, "cloud", {"adapter": "openai", "url": "http://api.example/v1", "model": "c", "api_key_file": "far.key"})
     assert [re.sub(r"\s+", " ", line) for line in error.confirm] == [
-        "The text cloud processes may be sent remotely, to api.example.",
+        "The text cloud distills may be sent remotely, to api.example.",
         "It goes to api.example without encryption.",
         "The key in far.key is sent to api.example.",
     ]
     assert "The key in far.key is sent to other.example." in refused(409, keep, modeled, "far", {"url": "https://other.example/v1"}).confirm
     assert "more requests" in refused(409, keep, modeled, "far", {"daily_limit": None}).confirm[0]
-    assert refused(409, keep, modeled, "sonnet", {"adapter": "claude-code", "model": "s"}).confirm[0] == "The text sonnet processes may be sent remotely, by claude-code."
+    assert refused(409, keep, modeled, "sonnet", {"adapter": "claude-code", "model": "s"}).confirm[0] == "The text sonnet distills may be sent remotely, by claude-code."
     keep(modeled, "far", {"daily_limit": 20})
     keep(modeled, "far", {"daily_limit": 90}, confirmed=True)
 
@@ -220,7 +220,7 @@ def test_what_a_model_cant_be_changed_to(modeled, name, entry, message):
     assert (modeled.root / "models.yaml").read_text() == MODELS
 
 
-def test_removing_a_model_but_not_the_one_that_processes(modeled):
+def test_removing_a_model_but_not_the_one_that_distills(modeled):
     choice.use(modeled, "small")
     version = settings.show_models(modeled)["version"]
     assert "choose another one first" in str(refused(409, settings.remove_model, modeled, "small", version))

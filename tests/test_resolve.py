@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from knowr import browse, intake, members, process, review, settle, waiting
+from knowr import browse, distill, intake, members, review, settle, waiting
 from knowr.index import Index
 from knowr.instance import Space
 from knowr.pages import parse_page
@@ -31,13 +31,13 @@ def file(name: str, modified: str) -> dict:
     return {"tool": "claude-code", "label": "auto-memory", "path": f"~/memory/{name}.md", "previous": None, "modified_at": modified}
 
 
-def processed(space, text: str, *operations: dict, token: str | None = None, origin: dict | None = None) -> dict:
+def distilled(space, text: str, *operations: dict, token: str | None = None, origin: dict | None = None) -> dict:
     receipt = intake.tell(space, text, channel="mcp", token=token, origin=origin, now=NOW)
     index, sheets = Index(space), Worksheets()
     try:
-        sheet = process.worksheet(index, sheets, receipt["change"])
+        sheet = distill.worksheet(index, sheets, receipt["change"])
         payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Key exchange", "operations": list(operations), "skipped": []}
-        result = process.submit(space, index, sheets, sheet.id, skip_rest(sheet, payload))
+        result = distill.submit(space, index, sheets, sheet.id, skip_rest(sheet, payload))
         assert result["status"] in ("applied", "waiting"), result.get("problems")
         return result
     finally:
@@ -59,7 +59,7 @@ def ranks(space, **priorities: int) -> None:
 
 
 def test_a_conflict_becomes_a_dispute_that_keeps_both_claims(space):
-    result = processed(space, KEX, conflict())
+    result = distilled(space, KEX, conflict())
     assert result["status"] == "applied"
     assert result["approvals"].startswith("applied (a new claim disputes kp2r8tc (1 to 1); ")
     [added] = result["added"]
@@ -70,9 +70,9 @@ def test_a_conflict_becomes_a_dispute_that_keeps_both_claims(space):
 
 def test_the_member_with_the_higher_priority_wins_a_conflict_at_once(space):
     ranks(space, judy=10, bob=-5)
-    won = processed(space, KEX, conflict(), token="judy.claude-code")
+    won = distilled(space, KEX, conflict(), token="judy.claude-code")
     assert won["replaced"] == {"kp2r8tc": won["added"][0]} and won["approvals"].startswith("applied (replaced kp2r8tc: the new claim has more support (11 to 1)")
-    lost = processed(space, KEX.replace("sntrup761x25519-sha512", "diffie-hellman-group14-sha256"), conflict(won["added"][0], CLAIM.replace("sntrup761x25519-sha512", "diffie-hellman-group14-sha256")), token="bob.codex")
+    lost = distilled(space, KEX.replace("sntrup761x25519-sha512", "diffie-hellman-group14-sha256"), conflict(won["added"][0], CLAIM.replace("sntrup761x25519-sha512", "diffie-hellman-group14-sha256")), token="bob.codex")
     assert lost["added"] == [] and lost["approvals"].startswith("applied (left out a claim disputing ")
 
 
@@ -82,7 +82,7 @@ def test_a_lower_priority_change_follows_the_setting(space, setting, outcome):
     (space.root / ".knowr" / "approvals.yaml").write_text(f"version: 0\ndefaults:\n  action: auto\ndisputes:\n  lower_priority: {setting}\n  lead: 20\n")
     space.repo.run("commit", "--quiet", "-am", "lower priority setting")
     change = {"op": "replace_claim", "claim": "kp2r8tc", "text": CLAIM, "sources": LINE, "reason": "It changed.", "valid_from": None}
-    result = processed(space, KEX, change, token="bob.codex")
+    result = distilled(space, KEX, change, token="bob.codex")
     now = claims(space)
     if outcome == "disputed":
         assert "kp2r8tc" in now and now[result["added"][0]].footnote.disputes == ("kp2r8tc",)
@@ -96,14 +96,14 @@ def test_a_disputing_claim_keeps_the_day_it_ends(space):
     older = {"op": "replace_claim", "claim": "kp2r8tc", "text": CLAIM, "sources": LINE, "reason": "Older setup.", "valid_from": "2025-06-01", "valid_until": "2025-09-01"}
     (space.root / ".knowr" / "approvals.yaml").write_text("version: 0\ndefaults:\n  action: auto\nlate_facts: dispute\n")
     space.repo.run("commit", "--quiet", "-am", "dispute late facts")
-    [added] = processed(space, KEX, older)["added"]
+    [added] = distilled(space, KEX, older)["added"]
     assert claims(space)[added].footnote.valid_until == "2025-09-01"
 
 
 def test_a_third_source_settles_a_dispute(space):
-    disputed = processed(space, KEX, conflict())["added"][0]
+    disputed = distilled(space, KEX, conflict())["added"][0]
     backed = {"op": "add_source", "claim": disputed, "sources": LINE}
-    result = processed(space, "Confirmed: " + KEX, backed)
+    result = distilled(space, "Confirmed: " + KEX, backed)
     now = claims(space)
     assert "kp2r8tc" not in now and now[disputed].footnote.disputes == ()
     assert result["removed"] == ["kp2r8tc"]
@@ -112,7 +112,7 @@ def test_a_third_source_settles_a_dispute(space):
 
 def test_a_late_fact_is_kept_as_history(space):
     older = {"op": "replace_claim", "claim": "kp2r8tc", "text": CLAIM, "sources": LINE, "reason": "Older setup.", "valid_from": "2025-06-01"}
-    result = processed(space, KEX, older)
+    result = distilled(space, KEX, older)
     now = claims(space)
     [kept] = result["added"]
     assert "kp2r8tc" in now and now[kept].footnote.valid_from == "2025-06-01" and now[kept].footnote.valid_until == "2026-11-02"
@@ -125,7 +125,7 @@ NEW = {"op": "replace_claim", "claim": "kp2r8tc", "text": CLAIM, "sources": LINE
 def from_a_newer_file(space) -> str:
     """Replaces the fixture's claim with one from a file modified on December 13."""
     text = "The build box uses mlkem768x25519-sha256 for key exchange."
-    [added] = processed(space, text + "\n", {**NEW, "text": text}, origin=file("new", "2026-12-13T10:02:49-08:00"))["added"]
+    [added] = distilled(space, text + "\n", {**NEW, "text": text}, origin=file("new", "2026-12-13T10:02:49-08:00"))["added"]
     return added
 
 
@@ -133,17 +133,17 @@ def from_a_newer_file(space) -> str:
 def test_an_older_file_doesnt_replace_or_remove_a_claim_from_a_newer_one(space, valid_from):
     kept = from_a_newer_file(space)
     older = file("old", "2026-11-08T01:42:24-08:00")
-    result = processed(space, KEX, {**NEW, "claim": kept, "valid_from": valid_from}, origin=older)
+    result = distilled(space, KEX, {**NEW, "claim": kept, "valid_from": valid_from}, origin=older)
     assert result["added"] == [] and kept in claims(space)
     assert f"left out a change to {kept}: this source is from 2026-11-08, and the claim's is newer, from 2026-12-13" in result["approvals"]
-    result = processed(space, KEX + "It changed.\n", {"op": "remove_claim", "claim": kept, "sources": LINE, "reason": "Gone."}, origin=older)
+    result = distilled(space, KEX + "It changed.\n", {"op": "remove_claim", "claim": kept, "sources": LINE, "reason": "Gone."}, origin=older)
     assert f"left out removing {kept}: " in result["approvals"] and kept in claims(space)
 
 
 @pytest.mark.parametrize("origin", [None, file("newest", "2026-12-13T18:02:50Z"), file("same", "2026-12-13T18:02:49Z")])
 def test_a_source_thats_newer_or_as_new_replaces_a_claim(space, origin):
     kept = from_a_newer_file(space)
-    [added] = processed(space, KEX, {**NEW, "claim": kept}, origin=origin)["added"]
+    [added] = distilled(space, KEX, {**NEW, "claim": kept}, origin=origin)["added"]
     assert kept not in claims(space) and claims(space)[added].text == CLAIM
 
 
@@ -151,7 +151,7 @@ def test_an_older_files_change_is_a_dispute_the_newer_file_wins_when_late_facts_
     (space.root / ".knowr" / "approvals.yaml").write_text("version: 0\ndefaults:\n  action: auto\nlate_facts: dispute\n")
     space.repo.run("commit", "--quiet", "-am", "dispute late facts")
     kept = from_a_newer_file(space)
-    [added] = processed(space, KEX, {**NEW, "claim": kept}, origin=file("old", "2026-11-08T01:42:24-08:00"))["added"]
+    [added] = distilled(space, KEX, {**NEW, "claim": kept}, origin=file("old", "2026-11-08T01:42:24-08:00"))["added"]
     assert claims(space)[added].footnote.disputes == (kept,)
     index = Index(space)
     try:
@@ -164,15 +164,15 @@ def test_an_older_files_change_is_a_dispute_the_newer_file_wins_when_late_facts_
 
 def test_a_claim_replaced_in_a_change_isnt_disputed_by_it(space):
     other = {**conflict(), "text": "The build box uses sntrup761x25519-sha512."}
-    result = processed(space, KEX, {**NEW, "text": CLAIM}, other)
+    result = distilled(space, KEX, {**NEW, "text": CLAIM}, other)
     now = claims(space)
     assert "kp2r8tc" not in now and len(result["added"]) == 2
     assert all(now[added].footnote.disputes == () for added in result["added"])
 
 
 def test_a_dispute_with_a_claim_thats_gone_ends_at_once_and_isnt_shown(space):
-    disputed = processed(space, KEX, conflict())["added"][0]
-    processed(space, KEX + "Replaced.\n", NEW)
+    disputed = distilled(space, KEX, conflict())["added"][0]
+    distilled(space, KEX + "Replaced.\n", NEW)
     assert claims(space)[disputed].footnote.disputes == ("kp2r8tc",)
     index = Index(space)
     try:
@@ -191,12 +191,12 @@ def test_a_dispute_with_a_claim_thats_gone_ends_at_once_and_isnt_shown(space):
 def test_a_conflict_set_to_wait_is_left_for_a_person(space):
     (space.root / ".knowr" / "approvals.yaml").write_text("version: 0\ndefaults:\n  action: auto\nwait:\n  conflict: true\n")
     space.repo.run("commit", "--quiet", "-am", "hold conflicts")
-    result = processed(space, KEX, conflict())
+    result = distilled(space, KEX, conflict())
     assert (result["status"], result["added"]) == ("waiting", [])
 
 
 def test_time_settles_a_dispute_for_the_newer_claim(space):
-    disputed = processed(space, KEX, conflict())["added"][0]
+    disputed = distilled(space, KEX, conflict())["added"][0]
     index = Index(space)
     try:
         assert settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(hours=1)) == []
@@ -216,7 +216,7 @@ def test_time_settles_a_dispute_for_the_newer_claim(space):
 def test_a_waiting_change_applies_once_it_is_past_apply_after(space):
     (space.root / ".knowr" / "approvals.yaml").write_text("version: 0\ndefaults:\n  action: auto\nwait:\n  conflict: true\napply_after: 6h\n")
     space.repo.run("commit", "--quiet", "-am", "hold conflicts")
-    held = processed(space, KEX, conflict())
+    held = distilled(space, KEX, conflict())
     assert held["status"] == "waiting"
     assert waiting.expire(space, datetime.now().astimezone() + timedelta(hours=1)) == []
     [expired] = waiting.expire(space, datetime.now().astimezone() + timedelta(hours=7))
@@ -227,17 +227,17 @@ def test_a_waiting_change_applies_once_it_is_past_apply_after(space):
 
 def test_the_owners_own_tokens_count_as_one_member(space):
     old = {"op": "add_source", "claim": "kp2r8tc", "sources": LINE}
-    processed(space, "Checked again: the build box uses curve25519-sha256 for key exchange.\n", old)
-    result = processed(space, KEX, conflict(), token="codex")
+    distilled(space, "Checked again: the build box uses curve25519-sha256 for key exchange.\n", old)
+    result = distilled(space, KEX, conflict(), token="codex")
     assert result["added"] == [] and "left out a claim disputing kp2r8tc, which has more support (2 to 1)" in result["approvals"]
 
 
 def test_a_member_cant_settle_their_own_dispute_by_telling_again(space):
-    disputed = processed(space, KEX, conflict(), token="bob.codex")["added"][0]
+    disputed = distilled(space, KEX, conflict(), token="bob.codex")["added"][0]
     backed = {"op": "add_source", "claim": disputed, "sources": LINE}
-    again = processed(space, "Again: " + KEX, backed, token="bob.laptop")
+    again = distilled(space, "Again: " + KEX, backed, token="bob.laptop")
     assert again["removed"] == [] and {"kp2r8tc", disputed} <= set(claims(space))
-    other = processed(space, "Carol confirms: " + KEX, backed, token="carol.claude-code")
+    other = distilled(space, "Carol confirms: " + KEX, backed, token="carol.claude-code")
     assert other["removed"] == ["kp2r8tc"] and "kp2r8tc" not in claims(space)
 
 
@@ -245,14 +245,14 @@ def test_someone_already_behind_a_side_cant_settle_it(space):
     (space.root / ".knowr" / "approvals.yaml").write_text("version: 0\ndefaults:\n  action: auto\ndisputes:\n  lead: 2\n")
     space.repo.run("commit", "--quiet", "-am", "a lead of 2")
     old = {"op": "add_source", "claim": "kp2r8tc", "sources": LINE}
-    processed(space, "Carol checked: the build box uses curve25519-sha256 for key exchange.\n", old, token="carol.claude-code")
-    disputed = processed(space, KEX, conflict(), token="bob.codex")["added"][0]
+    distilled(space, "Carol checked: the build box uses curve25519-sha256 for key exchange.\n", old, token="carol.claude-code")
+    disputed = distilled(space, KEX, conflict(), token="bob.codex")["added"][0]
     backed = {"op": "add_source", "claim": disputed, "sources": LINE}
-    carol = processed(space, "Carol again: " + KEX, backed, token="carol.laptop")
+    carol = distilled(space, "Carol again: " + KEX, backed, token="carol.laptop")
     assert carol["removed"] == [] and {"kp2r8tc", disputed} <= set(claims(space))
-    dave = processed(space, "Dave confirms: " + KEX, backed, token="dave.codex")
+    dave = distilled(space, "Dave confirms: " + KEX, backed, token="dave.codex")
     assert dave["removed"] == []
-    erin = processed(space, "Erin confirms: " + KEX, backed, token="erin.codex")
+    erin = distilled(space, "Erin confirms: " + KEX, backed, token="erin.codex")
     assert erin["removed"] == ["kp2r8tc"]
 
 
@@ -260,8 +260,8 @@ def test_support_decides_a_dispute_that_time_settles(space):
     (space.root / ".knowr" / "approvals.yaml").write_text("version: 0\ndefaults:\n  action: auto\ndisputes:\n  lead: 5\n")
     space.repo.run("commit", "--quiet", "-am", "a lead of 5")
     old = {"op": "add_source", "claim": "kp2r8tc", "sources": LINE}
-    processed(space, "Carol checked: the build box uses curve25519-sha256 for key exchange.\n", old, token="carol.claude-code")
-    disputed = processed(space, KEX, conflict(), token="bob.codex")["added"][0]
+    distilled(space, "Carol checked: the build box uses curve25519-sha256 for key exchange.\n", old, token="carol.claude-code")
+    disputed = distilled(space, KEX, conflict(), token="bob.codex")["added"][0]
     index = Index(space)
     try:
         assert settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(days=2))[0]["removed"] == [disputed]
@@ -280,7 +280,7 @@ def choice(sides: list[str], *remove: str) -> tuple[list[str], list[str]]:
     ("new", "kept one claim, removed one"), ("old", "kept one claim, removed one"), ("all", "kept both claims"), ("none", "removed both claims"),
 ])  # fmt: skip
 def test_a_person_settles_a_dispute(space, side, summary):
-    disputed = processed(space, KEX, conflict())["added"][0]
+    disputed = distilled(space, KEX, conflict())["added"][0]
     keep, remove = choice([disputed, "kp2r8tc"], *{"new": ["kp2r8tc"], "old": [disputed], "all": [], "none": [disputed, "kp2r8tc"]}[side])
     index = Index(space)
     try:
@@ -301,7 +301,7 @@ def test_a_person_settles_a_dispute(space, side, summary):
 def between_three(space) -> tuple[str, str, str]:
     """A new claim in dispute with two others, which aren't in dispute with each other."""
     first, second = list(claims(space))[:2]
-    [disputed] = processed(space, KEX, {**conflict(first), "claims": [first, second]})["added"]
+    [disputed] = distilled(space, KEX, {**conflict(first), "claims": [first, second]})["added"]
     assert claims(space)[disputed].footnote.disputes == (first, second)
     return disputed, first, second
 
@@ -331,7 +331,7 @@ def test_a_dispute_between_three_settles_as_chosen_and_undoes(space, remove, reo
 
 @pytest.mark.parametrize("side", ["time", "new", "old", "all", "none"])
 def test_a_settled_dispute_is_listed_shown_and_undone(space, side):
-    disputed = processed(space, KEX, conflict())["added"][0]
+    disputed = distilled(space, KEX, conflict())["added"][0]
     before = {claim_id: claim.text for claim_id, claim in claims(space).items()}
     index = Index(space)
     try:
@@ -365,8 +365,8 @@ def test_a_settled_dispute_is_listed_shown_and_undone(space, side):
 def test_two_disputes_settled_at_once_are_undone_apart(space):
     first, second = list(claims(space))[:2]
     text = "The build box takes keys only."
-    one = processed(space, KEX, conflict(first))["added"][0]
-    two = processed(space, text + "\n", conflict(second, text))["added"][0]
+    one = distilled(space, KEX, conflict(first))["added"][0]
+    two = distilled(space, text + "\n", conflict(second, text))["added"][0]
     index = Index(space)
     try:
         done = settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(days=2))
@@ -381,7 +381,7 @@ def test_two_disputes_settled_at_once_are_undone_apart(space):
 
 
 def test_settling_refuses_choices_that_dont_match_the_dispute(space):
-    disputed = processed(space, KEX, conflict())["added"][0]
+    disputed = distilled(space, KEX, conflict())["added"][0]
     index = Index(space)
     try:
         for claim, keep, remove, status in (
@@ -410,7 +410,7 @@ def hosts(space) -> dict:
 def move(space, claim_id: str, place: str, text: str, **kwargs) -> str:
     """Tells knowr that forge moved, replaces its claim with the text, and returns the new claim's ID."""
     operation = {"op": "replace_claim", "claim": claim_id, "text": text, "sources": LINE, "reason": f"Moved to the {place}.", "valid_from": None}
-    return processed(space, f"forge moved to the {place}.\n", operation, **kwargs)["added"][0]
+    return distilled(space, f"forge moved to the {place}.\n", operation, **kwargs)["added"][0]
 
 
 def test_a_replacement_cites_the_old_source_for_what_it_keeps_and_never_gathers_more(space):
@@ -427,10 +427,10 @@ def test_a_replacement_cites_the_old_source_for_what_it_keeps_and_never_gathers_
 def test_a_kept_warning_with_no_checkable_words_is_traced_too(space):
     line = "Never unplug the shelf fan while the disks are still spinning."
     added = {"op": "add_claim", "page": HOSTS, "section": "vault", "text": f"The shelf fan is loud. {line}", "sources": LINE, "valid_from": None, "valid_until": None}
-    [old] = processed(space, f"The shelf fan is loud. {line}\n", added)["added"]
+    [old] = distilled(space, f"The shelf fan is loud. {line}\n", added)["added"]
     [source] = hosts(space)[old].footnote.sources
     quieter = {"op": "replace_claim", "claim": old, "text": f"The shelf fan is silent. {line}", "sources": LINE, "reason": "New fan.", "valid_from": None}
-    [new] = processed(space, "The shelf fan is silent since the swap.\n", quieter)["added"]
+    [new] = distilled(space, "The shelf fan is silent since the swap.\n", quieter)["added"]
     assert hosts(space)[new].footnote.keeps == (source,)
 
 
@@ -439,7 +439,7 @@ def test_kept_sources_dont_count_as_support_or_date_the_claim(space):
     index = Index(space)
     try:
         with index.reading() as snapshot:
-            rows = {row[0]: row for row in snapshot.con.execute(process.CLAIMS).fetchall()}
+            rows = {row[0]: row for row in snapshot.con.execute(distill.CLAIMS).fetchall()}
             stored = snapshot.con.execute("SELECT raw_path, kept FROM claim_source WHERE claim_id = ? ORDER BY kept", [new]).fetchall()
         shown = browse.claim(index, new)["sources"]
     finally:
@@ -452,7 +452,7 @@ def test_kept_sources_dont_count_as_support_or_date_the_claim(space):
 def test_a_replacement_kept_as_history_still_cites_what_it_keeps(space):
     text = "forge is the build box, an Ubuntu 24.04 server in the garage."
     late = {"op": "replace_claim", "claim": "kf9a3c7", "text": text, "sources": LINE, "reason": "It was there first.", "valid_from": "2026-10-01"}
-    [history] = processed(space, "forge was in the garage in October.\n", late)["added"]
+    [history] = distilled(space, "forge was in the garage in October.\n", late)["added"]
     found = hosts(space)
     assert "kf9a3c7" in found and found[history].footnote.valid_until and {source.path for source in found[history].footnote.keeps} == {SSH_NOTES}
 

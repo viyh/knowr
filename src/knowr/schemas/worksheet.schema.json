@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:knowr:schema:worksheet:0",
   "title": "knowr worksheet",
-  "description": "What process hands an agent: the sources to interpret and the context to interpret them against.",
+  "description": "What distill hands an agent: the sources to interpret and the context to interpret them against.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "worksheet", "space", "instructions", "today", "sources", "pages", "other_pages", "claims", "truncated"],
@@ -25,7 +25,7 @@
           "origin": {"type": "string"},
           "note": {"type": ["string", "null"]},
           "text": {"type": "string", "description": "The source, each line as N: text."},
-          "earlier": {"type": "string", "description": "For a new version of a file already processed, the raw path of that earlier version."},
+          "earlier": {"type": "string", "description": "For a new version of a file already distilled, the raw path of that earlier version."},
           "changed": {
             "type": "array",
             "items": {"type": "array", "prefixItems": [{"type": "integer", "minimum": 1}, {"type": "integer", "minimum": 1}], "items": false},

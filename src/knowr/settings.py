@@ -44,12 +44,12 @@ class File:
 
 
 FILES = {
-    "instance": File("instance", "config.yaml", ("timezone", "process.interval", "search.enabled", "web_ui.sign_in_lasts"), space=False),
+    "instance": File("instance", "config.yaml", ("timezone", "distill.interval", "search.enabled", "web_ui.sign_in_lasts"), space=False),
     "config": File(
         "config",
         ".knowr/config.yaml",
         (
-            "description", "ask.default_budget", "ask.include_unprocessed", "map.enabled", "map.keywords", "map.summary",
+            "description", "ask.default_budget", "ask.include_queued", "map.enabled", "map.keywords", "map.summary",
             "tell.worksheet_budget", "tell.max_operations", "tell.max_submissions", "tell.max_claim_length",
             "tell.vacuum_action", "tell.uncollected", "lint.old_after",
             "defrag.enabled", "defrag.every", "defrag.limit", "defrag.similar", "defrag.page_size",
@@ -329,7 +329,7 @@ def show_models(instance: Instance) -> dict:
             {
                 "name": name,
                 "entry": entry,
-                "use": "search" if entry["adapter"] in models.SEARCH else "process",
+                "use": "search" if entry["adapter"] in models.SEARCH else "distill",
                 "leaves": known[name]["leaves"] if name in known else None,
                 "problem": known[name]["problem"] if name in known else about["problem"],
             }
@@ -354,7 +354,7 @@ def save_model(instance: Instance, name: str, entry: dict, version: str | None, 
         if (name == models.BUILT_IN) != (entry.get("adapter", (old or {}).get("adapter", models.BUILT_IN)) == models.BUILT_IN):
             raise SettingsError(400, f"{models.BUILT_IN} is the name of the search model that comes with knowr; use another")
         if old and (entry.get("adapter", old["adapter"]) in models.SEARCH) != (old["adapter"] in models.SEARCH):
-            raise SettingsError(400, "a model that processes can't become one that searches, or the other way around; add another")
+            raise SettingsError(400, "a model that distills can't become one that searches, or the other way around; add another")
         if "command" in (entry.get("adapter"), held := (old or {}).get("adapter")) and not (held == "command" == entry.get("adapter", "command")):
             raise SettingsError(400, f"a model that runs a program can only be added in {models.FILE}")
         new = {key: value for key, value in {**(old or {}), **entry}.items() if value is not None}
@@ -381,7 +381,7 @@ def save_model(instance: Instance, name: str, entry: dict, version: str | None, 
 
 
 def remove_model(instance: Instance, name: str, version: str | None) -> dict:
-    """Takes a model out of models.yaml, unless it's the one that processes."""
+    """Takes a model out of models.yaml, unless it's the one that distills."""
     path = instance.root / models.FILE
     with edit.LOCK:
         text = _read(path)
@@ -389,7 +389,7 @@ def remove_model(instance: Instance, name: str, version: str | None) -> dict:
         if name not in files.parse_yaml(text, "models", models.FILE)["models"]:
             raise SettingsError(404, f"{models.FILE} has no model named {name!r}")
         if choice.chosen(instance) == name:
-            raise SettingsError(409, f"{name} is the model that processes; choose another one first")
+            raise SettingsError(409, f"{name} is the model that distills; choose another one first")
         if searching.chosen(instance) == name:
             raise SettingsError(409, f"{name} is the model that searches; choose another one first")
         edit.write(path, _rewrite(text, [(("models", name), edit.REMOVE)], models.FILE))
@@ -405,7 +405,7 @@ def _sends(name: str, old: dict | None, new: dict) -> list[str]:
     moved = old is None or (old["adapter"], old.get("url")) != (new["adapter"], new.get("url"))
     found = []
     if moved and outside:
-        text = "While it searches, every claim and what's searched for" if new["adapter"] in models.SEARCH else f"The text {name} processes"
+        text = "While it searches, every claim and what's searched for" if new["adapter"] in models.SEARCH else f"The text {name} distills"
         found.append(f"{text} may be sent remotely, {'by' if models.on_runner(new) else 'to'} {host}.")
         if new.get("url", "").startswith("http://"):
             found.append(f"It goes to {host} without encryption.")

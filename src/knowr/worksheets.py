@@ -1,4 +1,4 @@
-"""Worksheets: an unprocessed change's sources, with the pages and claims an agent needs to interpret them."""
+"""Worksheets: a queued change's sources, with the pages and claims an agent needs to interpret them."""
 
 import difflib
 import json
@@ -50,7 +50,7 @@ CURRENT_CLAIMS = """
 
 
 class WorksheetError(Exception):
-    """A worksheet that can't be made, such as one for a change that isn't unprocessed."""
+    """A worksheet that can't be made, such as one for a change that isn't queued."""
 
 
 @dataclass
@@ -123,13 +123,13 @@ def passages(document: dict) -> list[str]:
 def build(
     snapshot: Snapshot, worksheet_id: str, change: str | None = None, vectors: list[list[float]] | None = None, cutoff: float = 0.0
 ) -> Worksheet | None:
-    """A worksheet for an unprocessed change, or the oldest one; None when nothing is unprocessed. A change that only
-    records deleted files applies without processing, so it gets none, and a defrag gets one only when it's named. With vectors, those of its passages, claims at
+    """A worksheet for a queued change, or the oldest one; None when nothing is queued. A change that only
+    records deleted files applies without distilling, so it gets none, and a defrag gets one only when it's named. With vectors, those of its passages, claims at
     least cutoff close to one of them count as matches too."""
     con = snapshot.con
     if change is None:
         row = con.execute(
-            f"SELECT id, head FROM change WHERE status = 'unprocessed' AND id NOT IN ({DELETIONS_ONLY}) "
+            f"SELECT id, head FROM change WHERE status = 'queued' AND id NOT IN ({DELETIONS_ONLY}) "
             "AND id NOT IN (SELECT change FROM raw_source WHERE change IS NOT NULL AND channel = ?) ORDER BY updated, id LIMIT 1",
             [DEFRAG],
         ).fetchone()
@@ -139,10 +139,10 @@ def build(
         row = con.execute("SELECT id, head, status FROM change WHERE id = ?", [change]).fetchone()
         if row is None:
             raise WorksheetError(f"space {snapshot.space} has no open change {change}")
-        if row[2] != "unprocessed":
-            raise WorksheetError(f"change {change} is {row[2]}: it waits for review, not for a processing run")
+        if row[2] != "queued":
+            raise WorksheetError(f"change {change} is {row[2]}: it waits for review, not for a distill run")
         if con.execute(f"SELECT count(*) FROM ({DELETIONS_ONLY}) WHERE change = ?", [change]).fetchone()[0]:
-            raise WorksheetError(f"change {change} only records deleted files: it applies without processing")
+            raise WorksheetError(f"change {change} only records deleted files: it applies without distilling")
     change_id, head = row[0], row[1]
     base = con.execute("SELECT value FROM meta WHERE key = 'main'").fetchone()[0]
 

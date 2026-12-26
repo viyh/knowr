@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from knowr import browse, process, intake
+from knowr import browse, distill, intake
 from knowr.ask import Narrow
 from knowr.browse import BrowseError
 from knowr.index import Index
@@ -27,9 +27,9 @@ def basic(fixture_space):
 def apply(space, index, text, *operations):
     receipt = intake.tell(space, text, channel="mcp", now=NOW)
     sheets = Worksheets()
-    sheet = process.worksheet(index, sheets, receipt["change"])
+    sheet = distill.worksheet(index, sheets, receipt["change"])
     payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Changes", "operations": list(operations), "skipped": []}
-    result = process.submit(space, index, sheets, sheet.id, payload)
+    result = distill.submit(space, index, sheets, sheet.id, payload)
     assert result["status"] == "applied", result.get("problems")
     return receipt["source"]
 
@@ -51,7 +51,7 @@ def test_the_overview_lists_pages_and_counts(basic):
     space, index = basic
     intake.tell(space, "The guest network is called Larkspur.\n", channel="cli", now=NOW)
     shown = browse.overview(space, index)
-    assert (shown["space"], len(shown["pages"]), shown["claims"], shown["unprocessed"], shown["disputes"]) == ("basic", 7, 22, 1, 0)
+    assert (shown["space"], len(shown["pages"]), shown["claims"], shown["queued"], shown["disputes"]) == ("basic", 7, 22, 1, 0)
     assert shown["apply_after"] == 86400 and shown["limits"] == {"keywords": 8, "keyword": 40, "reason": 300, "note": 2000}
     [writing] = [page for page in shown["pages"] if page["path"] == "pages/policy/writing.md"]
     assert (writing["title"], writing["kind"], writing["claims"]) == ("Writing rules", "policy", 3)
@@ -116,7 +116,7 @@ def test_a_source_lists_the_claims_that_cite_it(basic):
     assert (cited["from"], cited["to"], cited["text"], cited["page"]) == (1, 2, text, "pages/reference/ssh.md")
 
 
-def test_search_returns_claims_and_unprocessed_lines(basic):
+def test_search_returns_claims_and_queued_lines(basic):
     space, index = basic
     path = intake.tell(space, "The build box key is in the safe.\n", channel="cli", now=NOW)["source"]
     shown = browse.search(index, "build box key")
@@ -164,7 +164,7 @@ def test_a_search_can_keep_only_some_of_what_it_finds(mixed):
     shed, hall, rule, porch = "The shed lamp uses a B22 bulb.", "The hall lamp is new.", "Every lamp is off by ten.", "The porch lamp is broken."
     assert set(texts(index, "lamp")) == {shed, hall, rule, porch}
     assert set(texts(index, "lamp", show="claims")) == {shed, hall, rule}
-    assert texts(index, "lamp", show="unprocessed") == [porch]
+    assert texts(index, "lamp", show="queued") == [porch]
     assert texts(index, "lamp", kind="policy") == [rule]
     assert set(texts(index, "lamp", since=datetime.fromisoformat("2026-12-05T00:00:00+00:00"))) == {rule, porch}
     assert texts(index, "lamp", since=NOW) == [porch] and texts(index, "lamp", since=NOW, show="claims") == []
@@ -185,12 +185,12 @@ def test_each_result_says_when(mixed):
     assert when["The hall lamp is new."] == datetime.fromisoformat("2026-12-01T12:00:00+00:00") and when["The porch lamp is broken."] == NOW
 
 
-def test_unprocessed_sources_can_be_asked_for_when_searches_leave_them_out(mixed):
+def test_queued_sources_can_be_asked_for_when_searches_leave_them_out(mixed):
     space, index = mixed
     config = (space.root / ".knowr" / "config.yaml").read_text()
-    commit(space, {".knowr/config.yaml": config + "\nask: {include_unprocessed: false}\n" if "include_unprocessed" not in config else config.replace("include_unprocessed: true", "include_unprocessed: false")})
+    commit(space, {".knowr/config.yaml": config + "\nask: {include_queued: false}\n" if "include_queued" not in config else config.replace("include_queued: true", "include_queued: false")})
     assert "The porch lamp is broken." not in texts(index, "lamp")
-    assert texts(index, "lamp", show="unprocessed") == ["The porch lamp is broken."]
+    assert texts(index, "lamp", show="queued") == ["The porch lamp is broken."]
 
 
 def test_leaving_out_related_claims_matches_words_only(fixture_space, search_model):

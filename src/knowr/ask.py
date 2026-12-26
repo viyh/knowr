@@ -41,7 +41,7 @@ RANK_OFFSET = 60
 """Added to each rank before taking its reciprocal."""
 PROJECT_PAGES = 10
 """The most pages of the session's project a table of contents lists when it has no room for every page."""
-SOURCES = "unprocessed sources"
+SOURCES = "queued sources"
 # Sources a newer source from the same origin replaces; ask shows only the newest.
 HIDDEN = (
     "SELECT origin_previous FROM raw_source WHERE origin_previous IS NOT NULL UNION ALL SELECT path FROM raw_source WHERE origin_deleted"
@@ -65,7 +65,7 @@ def ask(index: Index, query: str | None = None, *, page: str | None = None, map:
 
 @dataclass(frozen=True)
 class Answer:
-    """ask's text, and how much it found: for a query, the items that matched; for the map, pages plus unprocessed sources.
+    """ask's text, and how much it found: for a query, the items that matched; for the map, pages plus queued sources.
     shown lists the items the text shows: for a query, best first; with no query, the standing rules in page order."""
 
     text: str
@@ -78,7 +78,7 @@ class Narrow:
     """What a search keeps of what it finds: everything, unless something is set."""
 
     show: str | None = None
-    """claims, or unprocessed for sources that aren't claims yet."""
+    """claims, or queued for sources that aren't claims yet."""
     kind: str | None = None
     """What the page is for, such as policy."""
     since: datetime | None = None
@@ -150,7 +150,7 @@ def answer(
         elif map:
             header, body = f'ask --map "{query}"', _map(snapshot, query, budget) if map_on else MAP_OFF
         else:
-            sources = snapshot.config["ask"]["include_unprocessed"] or narrow.show == "unprocessed"
+            sources = snapshot.config["ask"]["include_queued"] or narrow.show == "queued"
             match = _exact(snapshot, query, sources) if narrow.exact else _match(snapshot, query, sources)
             keeps = _keeps(snapshot, narrow)
             match.items = [item for item in match.items if keeps(item)]
@@ -254,7 +254,7 @@ def summary(index: Index) -> str | None:
 
 @dataclass
 class Item:
-    """Something ask can show: a claim, a section's uncited text, or a line of an unprocessed source."""
+    """Something ask can show: a claim, a section's uncited text, or a line of a queued source."""
 
     kind: str
     page: str | None
@@ -413,7 +413,7 @@ def _keeps(snapshot: Snapshot, narrow: Narrow) -> Callable[[Item], bool]:
     def those(query: str, value: str | datetime) -> set[str]:
         return {name for (name,) in snapshot.con.execute(query, [value]).fetchall()}
 
-    kinds = {"claims": ("claim",), "unprocessed": ("source",)}.get(narrow.show or "", ("claim", "prose", "source"))
+    kinds = {"claims": ("claim",), "queued": ("source",)}.get(narrow.show or "", ("claim", "prose", "source"))
     pages = those("SELECT path FROM page WHERE kind = ?", narrow.kind) if narrow.kind else None
     recent: dict[str, set[str]] = {}
     if narrow.since:
@@ -537,9 +537,9 @@ def _gaps(snapshot: Snapshot, match: Match) -> list[str]:
 
 
 def _size(snapshot: Snapshot) -> int:
-    """Pages plus unprocessed sources: what the map lists."""
+    """Pages plus queued sources: what the map lists."""
     (pages,) = snapshot.con.execute("SELECT count(*) FROM page").fetchone()
-    (sources,) = snapshot.con.execute(f"SELECT count(*) FROM raw_source WHERE status IN ('unprocessed', 'waiting') AND path NOT IN ({HIDDEN})").fetchone()
+    (sources,) = snapshot.con.execute(f"SELECT count(*) FROM raw_source WHERE status IN ('queued', 'waiting') AND path NOT IN ({HIDDEN})").fetchone()
     return pages + sources
 
 
@@ -621,7 +621,7 @@ class _PassageView:
             blocks.append("\n".join(lines))
         sources = [item for item in shown if item.kind == "source"]
         if sources:
-            lines = ["## Unprocessed sources"]
+            lines = ["## Queued sources"]
             for raw_path in dict.fromkeys(item.raw_path for item in sources):
                 numbers = sorted({item.line: item.text for item in sources if item.raw_path == raw_path}.items())
                 spans = []
@@ -673,7 +673,7 @@ class _PassageView:
 
 
 def _map(snapshot: Snapshot, query: str, budget: int) -> str:
-    match = _match(snapshot, query, snapshot.config["ask"]["include_unprocessed"])
+    match = _match(snapshot, query, snapshot.config["ask"]["include_queued"])
     words = {term: word for word, term in reversed(match.terms)}
     order = [word for word, _ in match.terms]
     ranked = sorted(match.pages, key=lambda page: (-match.pages[page], page))
@@ -692,7 +692,7 @@ def _map(snapshot: Snapshot, query: str, budget: int) -> str:
             path, claims, _ = details[page]["sections"][key[1]]
             lines.append(f"  - {' > '.join(path)} ({plural(claims, 'claim')})" + _matched(match.section_words[key], words, order))
         entries.append("\n".join(lines))
-    tail = f"Unprocessed sources: {plural(sources, 'match', 'matches')}" if sources else ""
+    tail = f"Queued sources: {plural(sources, 'match', 'matches')}" if sources else ""
 
     def render(count: int) -> str:
         blocks = ["\n".join(entries[:count])] if count else []
@@ -756,9 +756,9 @@ class _RulesView(_PassageView):
 
 
 def _contents(snapshot: Snapshot, budget: int, project: projects.Project | None = None) -> str:
-    """The table of contents, then as many unprocessed sources as the rest of the budget holds."""
+    """The table of contents, then as many queued sources as the rest of the budget holds."""
     text = _page_contents(snapshot, budget, project)
-    sources = _unprocessed(snapshot.con)
+    sources = _queued(snapshot.con)
     if not sources:
         return text
 
@@ -770,12 +770,12 @@ def _contents(snapshot: Snapshot, budget: int, project: projects.Project | None 
     return _fit(with_sources, len(sources), budget)
 
 
-def _unprocessed(con) -> list[tuple]:
-    """Unprocessed sources that nothing hides, newest first: path, label, the project or folder or channel it came from, and a summary line."""
+def _queued(con) -> list[tuple]:
+    """Queued sources that nothing hides, newest first: path, label, the project or folder or channel it came from, and a summary line."""
     rows = con.execute(
         f"""
         SELECT path, channel, origin_tool, origin_label, origin_path, origin_project, status, received_at FROM raw_source
-        WHERE status IN ('unprocessed', 'waiting') AND path NOT IN ({HIDDEN})
+        WHERE status IN ('queued', 'waiting') AND path NOT IN ({HIDDEN})
         ORDER BY CAST(received_at AS TIMESTAMPTZ) DESC NULLS LAST, path DESC
         """
     ).fetchall()
@@ -805,7 +805,7 @@ def _group(origin_path: str | None, project: str | None, fallback: str | None) -
 
 def _sources_block(sources: list[tuple], count: int) -> str:
     """The first count sources, one line each, and the rest counted by where they came from."""
-    lines = ["## Unprocessed sources"]
+    lines = ["## Queued sources"]
     for path, label, _, first in sources[:count]:
         if len(first) > SOURCE_LINE_LIMIT:
             first = first[: SOURCE_LINE_LIMIT - 3] + "..."
@@ -818,7 +818,7 @@ def _sources_block(sources: list[tuple], count: int) -> str:
         ranked = sorted(sources.items(), key=lambda item: (-item[1], item[0]))
         named = ", ".join(f"{source} ({number})" for source, number in ranked[:MORE_SOURCES])
         others = f", and {plural(len(ranked) - MORE_SOURCES, 'other source')}" if len(ranked) > MORE_SOURCES else ""
-        lines.append(f"More: {plural(len(rest), 'more unprocessed source')}, from {named}{others}")
+        lines.append(f"More: {plural(len(rest), 'more queued source')}, from {named}{others}")
     return "\n".join(lines)
 
 
@@ -828,11 +828,11 @@ def _page_contents(snapshot: Snapshot, budget: int, project: projects.Project | 
     paths = [row[0] for row in con.execute("SELECT path FROM page ORDER BY path").fetchall()]
     details = _page_details(con, paths)
     claims = sum(detail["claims"] for detail in details.values())
-    (unprocessed,) = con.execute(f"SELECT count(*) FROM raw_source WHERE status IN ('unprocessed', 'waiting') AND path NOT IN ({HIDDEN})").fetchone()
+    (queued,) = con.execute(f"SELECT count(*) FROM raw_source WHERE status IN ('queued', 'waiting') AND path NOT IN ({HIDDEN})").fetchone()
     description = snapshot.config["description"].strip()
     head = [f"{snapshot.space}: {description}" if description else f"{snapshot.space}:"]
     counts = f"{plural(len(paths), 'page')}, {plural(claims, 'claim')}"
-    head.append(counts + (f", {plural(unprocessed, 'unprocessed source')}" if unprocessed else ""))
+    head.append(counts + (f", {plural(queued, 'queued source')}" if queued else ""))
     intro = "\n".join(head)
     folders: dict[str, list[str]] = {}
     for path in paths:

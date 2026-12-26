@@ -1,4 +1,4 @@
-"""Worksheets: an unprocessed change's sources, numbered, with the pages and claims chosen as context."""
+"""Worksheets: a queued change's sources, numbered, with the pages and claims chosen as context."""
 
 import json
 from datetime import datetime
@@ -10,7 +10,7 @@ from knowr import changes, files, intake
 from knowr.ask import tokens
 from knowr.index import Index
 from knowr.instance import Space
-from knowr.changes import UNPROCESSED_PREFIX, open_changes
+from knowr.changes import QUEUED_PREFIX, open_changes
 from knowr.worksheets import Worksheet, WorksheetError, Worksheets, _parts, build, halve, passages
 from tests.test_operations import skip_rest
 
@@ -32,11 +32,11 @@ def worksheet(index, change=None, worksheet_id="w00000000") -> Worksheet | None:
 
 
 def hold(space, change):
-    """Marks a change waiting, as a processed commit with a decision does."""
-    head = space.repo.resolve(UNPROCESSED_PREFIX + change)
+    """Marks a change waiting, as a distilled commit with a decision does."""
+    head = space.repo.resolve(QUEUED_PREFIX + change)
     tree = space.repo.run("rev-parse", f"{head}^{{tree}}").strip()
-    commit = space.repo.run("commit-tree", tree, "-p", head, input="process\n\nKnowr-Approvals: waiting (test)\n").strip()
-    space.repo.run("update-ref", UNPROCESSED_PREFIX + change, commit)
+    commit = space.repo.run("commit-tree", tree, "-p", head, input="distill\n\nKnowr-Approvals: waiting (test)\n").strip()
+    space.repo.run("update-ref", QUEUED_PREFIX + change, commit)
 
 
 def configure(space, old, new):
@@ -80,11 +80,11 @@ def test_the_correction_example_matches_the_spec(basic):
     assert {claim["page"] for claim in document["claims"]} <= {page["path"] for page in document["pages"]}
     assert (sheet.change, sheet.space, sheet.sources) == (receipt["change"], "basic", {"s1": (receipt["source"], 2)})
     assert sheet.base == space.repo.resolve("refs/heads/main")
-    assert sheet.head == space.repo.resolve(UNPROCESSED_PREFIX + receipt["change"])
+    assert sheet.head == space.repo.resolve(QUEUED_PREFIX + receipt["change"])
     assert json.loads(json.dumps(document)) == document
 
 
-def test_the_oldest_unprocessed_change_comes_first_and_waiting_ones_wait_for_review(basic):
+def test_the_oldest_queued_change_comes_first_and_waiting_ones_wait_for_review(basic):
     space, index = basic
     first = intake.tell(space, "The NAS pool is called tank.\n", channel="cli", now=NOW)["change"]
     second = intake.tell(space, "The router is an XT8.\n", channel="cli", now=NOW.replace(hour=11))["change"]
@@ -100,7 +100,7 @@ def test_the_oldest_unprocessed_change_comes_first_and_waiting_ones_wait_for_rev
     assert worksheet(index) is None
 
 
-def test_nothing_unprocessed_gives_no_worksheet(basic):
+def test_nothing_queued_gives_no_worksheet(basic):
     assert worksheet(basic[1]) is None
 
 
@@ -186,7 +186,7 @@ ATLAS_V2 = (
 )
 
 
-def test_a_new_version_of_a_processed_file_marks_what_changed(basic):
+def test_a_new_version_of_a_distilled_file_marks_what_changed(basic):
     space, index = basic
     origin = {"tool": "claude-code", "label": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW}
     intake.tell(space, ATLAS_V2, channel="vacuum", origin=origin, now=NOW)
@@ -389,12 +389,12 @@ def test_claims_whose_lines_were_already_gone_come_after_those_the_source_change
     middle = _memory("The deploy image is viyh/knowr.").replace("Widget 3 runs on host h3", "Widget 3 moved to host h9")
     record = intake.tell(space, middle, channel="vacuum", origin=origin, now=NOW)
     sheet = worksheet(index)
-    from knowr import process, waiting
+    from knowr import distill, waiting
 
     sheets = Worksheets()
     sheets.add(sheet)
     empty = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "nothing", "operations": [], "skipped": []}
-    assert process.submit(space, index, sheets, sheet.id, skip_rest(sheet, empty))["status"] == "applied"
+    assert distill.submit(space, index, sheets, sheet.id, skip_rest(sheet, empty))["status"] == "applied"
     origin = {**origin, "previous": record["source"]}
     intake.tell(space, middle.replace("Widget 7 runs on host h7", "Widget 7 moved to host h8"), channel="vacuum", origin=origin, now=NOW.replace(hour=11))
     claims = [claim["id"] for claim in worksheet(index).document["claims"]]
@@ -413,7 +413,7 @@ def test_other_claims_on_earlier_versions_are_ranked_by_what_changed(basic):
 
 
 def test_a_worksheet_that_left_claims_out_says_so_and_can_wait(basic):
-    from knowr import process, review, waiting
+    from knowr import distill, review, waiting
 
     space, index = basic
     spread_memory(space)
@@ -429,20 +429,20 @@ def test_a_worksheet_that_left_claims_out_says_so_and_can_wait(basic):
         space.repo.run("commit", "--quiet", "--all", "--message", f"hold truncated: {value}")
         space = Space(space.name, space.root, space.cache)
 
-    def process_nothing(text, hour):
+    def distill_nothing(text, hour):
         change = intake.tell(space, text, channel="vacuum", origin=origin, now=NOW.replace(hour=hour))
-        sheet = process.worksheet(index, sheets, change["change"])
+        sheet = distill.worksheet(index, sheets, change["change"])
         empty = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "nothing", "operations": [], "skipped": []}
-        return change, sheet, process.submit(space, index, sheets, sheet.id, skip_rest(sheet, empty))
+        return change, sheet, distill.submit(space, index, sheets, sheet.id, skip_rest(sheet, empty))
 
-    first, sheet, result = process_nothing(_memory("The deploy image is viyh/knowr."), 10)
+    first, sheet, result = distill_nothing(_memory("The deploy image is viyh/knowr."), 10)
     reason = f"the worksheet's budget left out {sheet.left_out} claims tied to its sources"
     assert sheet.left_out > 0
     assert (result["status"], result["approvals"]) == ("applied", f"applied ({reason}; changes no pages)")
 
     with_wait("true")
     origin["previous"] = first["source"]
-    second, sheet, result = process_nothing(_memory("The deploy image is viyh/knowr:1."), 11)
+    second, sheet, result = distill_nothing(_memory("The deploy image is viyh/knowr:1."), 11)
     assert result["status"] == "waiting" and result["approvals"].startswith("waiting (the worksheet's budget left out ")
 
     with_wait("false")

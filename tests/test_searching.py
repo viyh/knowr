@@ -299,8 +299,8 @@ def test_choosing_from_the_command_line_and_the_api(serve, server):
     assert running.cli("model", "use", "--search").stdout == "built-in\n"
     assert "Search uses mine." in running.cli("model", "use", "--search", "mine").stdout
     assert re.search(r"^mine +embeddings +tiny .* search$", running.cli("model", "list").stdout, re.M)
-    assert "mine is a search model, so it can't process" in running.cli("model", "use", "mine").stderr
-    assert "mine is a search model, so it can't process" in running.cli("process", "--model", "mine", "--all").stderr
+    assert "mine is a search model, so it can't distill" in running.cli("model", "use", "mine").stderr
+    assert "mine is a search model, so it can't distill" in running.cli("distill", "--model", "mine", "--all").stderr
     assert "no search model named 'none'" in running.cli("model", "use", "--search", "none").stderr
     before = len(server.asked)
     assert running.local("POST", "/v0/admin/search-model/reindex").status == 200
@@ -312,8 +312,8 @@ def test_choosing_from_the_command_line_and_the_api(serve, server):
     server.status = 200
     with open(running.root / "data" / "models.yaml", "a") as file:
         file.write("    api_key_file: mine.key\n")
-    assert running.cli("process", "--mounts").stdout == "models.yaml\n"
+    assert running.cli("distill", "--mounts").stdout == "models.yaml\n"
     health = running.local("GET", "/v0/admin/health").body
-    assert (health["search"]["model"], health["processing"]["models"]) == ("mine", []) and health["problems"] == []
+    assert (health["search"]["model"], health["distilling"]["models"]) == ("mine", []) and health["problems"] == []
     assert [item["url"] for item in health["search"]["models"]] == [None, server.url]
     assert "Search switched from built-in to mine" in [event["text"] for event in health["events"]]

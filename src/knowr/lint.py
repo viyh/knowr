@@ -100,7 +100,7 @@ def _resolve(folder: PurePosixPath, relative: str) -> str | None:
 
 def _sources(repo, main: str, pages: dict[str, Page], present: set[str], received: dict[str, str]) -> list[Finding]:
     """Cited raw files that are missing, line ranges outside them, and claims whose checkable tokens aren't in their
-    sources, checked as the processing run checks them, with the files a claim cites as its sources."""
+    sources, checked as the distill run checks them, with the files a claim cites as its sources."""
     cited = sorted({source.path for page in pages.values() for claim in page.claims if claim.footnote for source in claim.footnote.cited})
     blobs = repo.read_blobs(f"{main}:{path}" for path in cited if path in present)
     lines = {path: split(blobs[f"{main}:{path}"].decode("utf-8", "replace")) for path in cited if path in present}
@@ -287,7 +287,7 @@ def _days(duration: str) -> int:
 
 
 def _old_changes(sources: list[tuple], today: date, limit: int) -> list[Finding]:
-    """Unprocessed or waiting changes whose oldest source arrived more than limit days ago."""
+    """Queued or waiting changes whose oldest source arrived more than limit days ago."""
     arrived: dict[str, str] = defaultdict(lambda: "9999")
     for _path, _tool, _origin, _deleted, received_at, change, status in sources:
         if change and status != "applied":
@@ -296,11 +296,11 @@ def _old_changes(sources: list[tuple], today: date, limit: int) -> list[Finding]
     for change, when in sorted(arrived.items()):
         age = (today - date.fromisoformat(when[:10])).days
         if age > limit:
-            found.append(Finding("unprocessed-old", f"change {change}", None, f"open for {age} days, since {when[:10]}; review it or reject it"))
+            found.append(Finding("queued-old", f"change {change}", None, f"open for {age} days, since {when[:10]}; review it or reject it"))
     return found
 
 
-# Findings that need judgment, which lint --worksheet hands to a processing run.
+# Findings that need judgment, which lint --worksheet hands to a distill run.
 JUDGED = ("source-changed", "origin-deleted", "stale", "grounding")
 # The most claims one lint change lists, so each stays reviewable and fits a worksheet.
 BATCH = 25
@@ -308,7 +308,7 @@ NAMED = re.compile(rf"^claim ({CLAIM_ID}) ")
 
 
 def open_worksheets(space: Space, index: Index, today: date | None = None, now: datetime | None = None) -> list[dict]:
-    """Opens an unprocessed change for each file whose claims have findings that need judgment, and one for claims with
+    """Opens a queued change for each file whose claims have findings that need judgment, and one for claims with
     no versioned file, on the lint channel. Each source lists its claims and findings, and refers to the newest
     version of the file they cite, so the worksheet shows it for claims to cite. A file with more than BATCH such
     claims gets a change for each BATCH. Claims an open lint change already lists are left out. Returns the

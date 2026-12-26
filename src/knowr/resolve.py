@@ -1,4 +1,4 @@
-"""Rewrites a processing run's operations so that what would wait for a person settles on its own, before they're applied:
+"""Rewrites a distill run's operations so that what would wait for a person settles on its own, before they're applied:
 a conflict becomes a dispute, weighted support settles one, a late fact becomes history, and an older source doesn't
 overwrite a claim from a newer one. A case whose wait is on
 is left alone, so its change waits as before."""

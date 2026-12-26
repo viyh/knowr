@@ -63,7 +63,7 @@ export async function reviewView(chosen) {
   return h("div", { class: "split" }, list, await change(current.change, after));
 }
 
-/** What a change is called: its summary once it's processed, or else how its first source starts. */
+/** What a change is called: its summary once it's distilled, or else how its first source starts. */
 export const title = (item) => item.summary ?? (item.starts || origins(item.origins));
 
 /** Where sources came from, in a few words. */
@@ -87,16 +87,16 @@ export async function changeView(id) {
   }));
 }
 
-/** What the models that process are doing about an unprocessed change: who gave up on it, and who will try it again. */
+/** What the models that distill are doing about a queued change: who gave up on it, and who will try it again. */
 async function standing(id) {
   const { parts } = await api.health();
-  const models = parts.filter((part) => part.part === "process" && part.status === "running");
+  const models = parts.filter((part) => part.part === "distill" && part.status === "running");
   const failed = models.flatMap((part) => (part.state.failures ?? []).filter((item) => item.space === state.space && item.change === id).map((item) => ({ ...item, name: part.state.name, again: part.again.some(([space, change]) => space === state.space && change === id) })));
   return { failed, running: models.length > 0, paused: models.length > 0 && models.every((part) => part.paused), working: models.some((part) => part.state.working?.space === state.space && part.state.working.change === id) };
 }
 
 function unfinished({ failed, running, paused, working }) {
-  const waits = "It's paused now, so that happens once you resume processing on the Health page.";
+  const waits = "It's paused now, so that happens once you resume distilling on the Health page.";
   const stuck = failed.filter((item) => !item.again);
   if (stuck.length) {
     return h("div", { class: "callout bad" }, stuck.map((item) => [
@@ -105,9 +105,9 @@ function unfinished({ failed, running, paused, working }) {
       h("p", null, "Your sources are safe and you can search them, but they aren't claims yet. It won't try again on its own unless they change or it restarts.")]));
   }
   const [title, text] = failed.length ? ["Trying again soon", `${failed.map((item) => item.name).join(" and ")} will try this next. ${paused ? waits : ""}`]
-    : working ? ["Being processed now", "A model is turning this into claims."]
-    : ["Not processed yet", `You can search for it now, and it becomes claims once a model or an agent processes it. ${paused ? waits : running ? "There's nothing you need to do." : "No model is running right now."}`];
-  return h("div", { class: working && !failed.length ? "callout" : "callout calm" }, h("strong", { class: "with-info" }, title, info("process")), h("p", null, text));
+    : working ? ["Being distilled now", "A model is turning this into claims."]
+    : ["Queued", `You can search for it now, and it becomes claims once a model or an agent distills it. ${paused ? waits : running ? "There's nothing you need to do." : "No model is running right now."}`];
+  return h("div", { class: working && !failed.length ? "callout" : "callout calm" }, h("strong", { class: "with-info" }, title, info("distill")), h("p", null, text));
 }
 
 /** What was wrong with a model's last answer, by how many of its parts had problems. */
@@ -124,14 +124,14 @@ async function change(id, after) {
   const shown = await api.change(state.space, id);
   const sources = new Map(shown.sources.map((entry) => [entry.path, entry]));
   const listed = state.open.find((item) => item.change === id);
-  const models = shown.status === "unprocessed" ? await standing(id) : null;
+  const models = shown.status === "queued" ? await standing(id) : null;
   const done = shown.status === "applied" || shown.status === "undone";
   const body = h("article", { class: "detail" },
     h("header", null,
       h("p", { class: "facts" }, h("span", { class: `status ${shown.status}` }, STATUS[shown.status] ?? shown.status), h("code", null, shown.change),
         shown.applied_at && h("span", { title: full(shown.applied_at) }, `${day(shown.applied_at)} at ${time(shown.applied_at)}`),
         shown.status === "waiting" && listed && h("span", { class: "with-info" }, applies(listed), info(listed.held ? "held" : "automatic"))),
-      h("h1", null, shown.summary ?? (listed ? title(listed) : "Not processed yet"))),
+      h("h1", null, shown.summary ?? (listed ? title(listed) : "Queued"))),
     shown.status === "waiting" && shown.reasons.length > 0 && h("div", { class: "callout" }, h("strong", null, "Why it's waiting"), h("ul", null, shown.reasons.map((reason) => h("li", null, plain(reason))))),
     models && unfinished(models),
     shown.status === "undone" && h("div", { class: "callout" }, h("strong", null, `Undone ${day(shown.undone.when).replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase())}`)),
@@ -142,7 +142,7 @@ async function change(id, after) {
   return body;
 }
 
-const STATUS = { waiting: "Waiting for you", unprocessed: "Not processed yet", applied: "Applied", undone: "Undone" };
+const STATUS = { waiting: "Waiting for you", queued: "Queued", applied: "Applied", undone: "Undone" };
 export const sentence = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function plain(reason) {
@@ -249,7 +249,7 @@ function actions(shown, done, after, models, keys) {
   const approve = () => run("approve", { by: "owner", head: shown.head }, shown.status === "waiting" ? "Approved." : "Kept without claims.", { action: "View", run: () => go("change", shown.change) });
   const reject = () => ask("Reject", "Why reject it?", (reason) => run("reject", { by: "owner", reason, head: shown.head }, "Rejected."), true);
   const undo = () => ask("Undo", "Why undo it?", (reason) => run("undo", { by: "owner", reason }, !shown.settled ? "Undone. What it replaced is back." : ["kept", "removed"].every((change) => shown.pages.some((page) => page.claims.some((claim) => claim.change === change))) ? "Undone. What it removed is back." : "Undone. The dispute is open again."), true);
-  const redo = () => run("redo", { head: shown.head }, "Sent back to be processed again.");
+  const redo = () => run("redo", { head: shown.head }, "Sent back to be distilled again.");
   const again = () => act(() => api.tryAgain(state.space, shown.change), "It'll be tried again.");
   const button = (name, sign, act, look, key) => h("button", { class: look, onclick: act }, icon(sign), name, key && h("kbd", null, key));
   const choice = (control, text) => h("div", null, control, h("p", { class: "faint" }, text));
@@ -259,7 +259,7 @@ function actions(shown, done, after, models, keys) {
     choice(button("Reject", "close", reject, "danger", "r"), `The sources won't reach a page or a search, but git history keeps them. ${shown.sources.some((entry) => entry.channel === "vacuum") ? "Your own files aren't touched, and the vacuum can send them again." : "Nothing else changes."}`));
   const plainBar = () => {
     const buttons = shown.status === "waiting"
-      ? [button("Approve", "check", approve, "primary", "a"), button("Reject", "close", reject, "danger", "r"), button("Process again", "redo", redo, "again")]
+      ? [button("Approve", "check", approve, "primary", "a"), button("Reject", "close", reject, "danger", "r"), button("Distill again", "redo", redo, "again")]
       : shown.status === "applied" && shown.pages.length > 0 ? [button("Undo", "undo", undo, "danger")] : [];
     if (models) return bar.replaceChildren(note, choices());
     bar.replaceChildren(note, h("div", { class: "buttons" }, ...buttons,
@@ -286,7 +286,7 @@ export async function recentView(since = "7d") {
 }
 
 /** A change that applied, with what it changed. */
-/** An applied change: a defrag's by what it looked at, any other by its summary. how says how processing it went. */
+/** An applied change: a defrag's by what it looked at, any other by its summary. how says how its distill run went. */
 export function event(item, dated = false, how = "") {
   const idle = Boolean(item.name) && Object.keys(item.counts).length === 0;
   return h("a", { class: item.undone ? "event undone" : "event", href: link("change", item.change) },
@@ -303,7 +303,7 @@ export function event(item, dated = false, how = "") {
     })));
 }
 
-/** An unprocessed change: how its source starts, where that came from, and when it arrived. */
+/** A queued change: how its source starts, where that came from, and when it arrived. */
 export const arrived = (item) => h("a", { class: "event", href: link("change", item.change) },
   moment(new Date(item.arrived * 1000).toISOString(), true),
   h("div", null, h("strong", null, title(item)), h("p", { class: "faint" }, origins(item.origins))));
@@ -467,14 +467,14 @@ export async function sourceView(path, from, to) {
     h("header", { class: "heading page" }, h("div", null,
       h("p", { class: "path" }, source.path), h("h1", null, origin(source)),
       h("p", { class: "facts" }, h("span", null, facts), source.received && h("span", { title: full(source.received) }, `Added ${date(source.received)}`), h("span", null, source.claims.length ? `Cited by ${count(source.claims.length, "claim")}` : "No claim cites it"),
-        source.change && source.status === "waiting" && h("a", { href: link("review", source.change) }, "In Review"), source.change && source.status === "unprocessed" && h("a", { href: link("change", source.change) }, "Not processed yet")),
+        source.change && source.status === "waiting" && h("a", { href: link("review", source.change) }, "In Review"), source.change && source.status === "queued" && h("a", { href: link("change", source.change) }, "Queued")),
       source.origin && h("p", { class: "path" }, source.origin))),
     numbered(source.text, Number(from) || 0, Number(to) || Number(from) || 0, source.claims));
 }
 
 // Search
 
-const SHOW = { claims: "Claims", unprocessed: "Unprocessed" };
+const SHOW = { claims: "Claims", queued: "Queued" };
 const SINCE = { "1d": "1 day", "7d": "1 week", "30d": "1 month", "91d": "3 months", "365d": "1 year" };
 let touched = null;
 
@@ -517,6 +517,6 @@ export async function searchView(query = "", narrowed = "") {
     searchFilters(query, filters, answer),
     results.length === 0 && empty("No matches", filters.size || exact ? "Try fewer filters, or other words." : "Try other words for the same thing."),
     [...groups].map(([path, items]) => h("section", { class: "part" },
-      h("h2", null, h("a", { href: items[0].page ? link("page", path) : link("source", path, items[0].line) }, items[0].title ?? path.split("/").at(-1)), !items[0].page && [h("span", { class: "tag" }, "Not processed yet"), info("process")]),
+      h("h2", null, h("a", { href: items[0].page ? link("page", path) : link("source", path, items[0].line) }, items[0].title ?? path.split("/").at(-1)), !items[0].page && [h("span", { class: "tag" }, "Queued"), info("distill")]),
       items.map((item) => (item.type === "claim" ? claimRow(item, mark(item.text)) : h("div", { class: "found dated" }, h("span", { class: "words" }, mark(item.text.length > 400 ? item.text.slice(0, 400) + "..." : item.text)), item.when && h("span", { class: "side-facts" }, full(item.when))))))));
 }

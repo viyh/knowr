@@ -23,7 +23,7 @@ RUNNER_KEY = "runner.key"
 BUILT_IN = "built-in"
 """The name of the search model in knowr's image, and of its adapter."""
 SEARCH = ("embeddings", BUILT_IN)
-"""The adapters of models that search. The rest process."""
+"""The adapters of models that search. The rest distill."""
 CHECK_TIMEOUT = 10
 MEMORY_TIMEOUT = 2
 ERROR_LIMIT = 300
@@ -49,7 +49,7 @@ def load(data: Path) -> dict[str, dict]:
     """The backends named in models.yaml, by name."""
     path = data / FILE
     if not path.exists():
-        raise ModelError(f"there's no {FILE} in the data folder; add one to name model backends (see docs/processing.md)")
+        raise ModelError(f"there's no {FILE} in the data folder; add one to name model backends (see docs/distill.md)")
     return load_file(path)
 
 

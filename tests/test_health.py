@@ -29,7 +29,7 @@ def kept(tmp_path, clock, monkeypatch):
     return Health(tmp_path, tmp_path / "paused.yaml", clock)
 
 
-def report(number=1, part="process", state=None, **extra):
+def report(number=1, part="distill", state=None, **extra):
     return {"id": f"{number:016x}", "part": part, "every": 5, "state": {"name": "qwen"} if state is None else state, **extra}
 
 
@@ -42,7 +42,7 @@ def test_a_part_shows_its_latest_report(kept):
     kept.report(report(state={"name": "qwen", "queue": 2}))
     [part] = kept.snapshot()["parts"]
     assert part["state"]["queue"] == 2 and part["status"] == "running"
-    assert texts(kept) == ["Processing with qwen started"]
+    assert texts(kept) == ["Distilling with qwen started"]
 
 
 def test_a_watcher_that_goes_quiet_is_a_problem_until_it_reports_again(kept, clock):
@@ -52,10 +52,10 @@ def test_a_watcher_that_goes_quiet_is_a_problem_until_it_reports_again(kept, clo
     assert kept.snapshot()["problems"] == []
     clock.now += 2
     kept.check()
-    assert kept.snapshot()["problems"] == ["Processing with qwen stopped reporting"]
+    assert kept.snapshot()["problems"] == ["Distilling with qwen stopped reporting"]
     kept.report(report())
     assert kept.snapshot()["problems"] == []
-    assert texts(kept) == ["Processing with qwen is reporting again", "Processing with qwen stopped reporting", "Processing with qwen started"]
+    assert texts(kept) == ["Distilling with qwen is reporting again", "Distilling with qwen stopped reporting", "Distilling with qwen started"]
 
 
 def test_a_watcher_that_stops_or_starts_over_is_no_problem(kept, clock):
@@ -86,8 +86,8 @@ def test_what_a_part_says_is_wrong_is_a_problem(kept):
     kept.report(report(2, "vacuum", {"problem": None}))
     kept.children["The web UI"] = lambda: False
     assert kept.snapshot()["problems"] == [
-        "Processing with qwen: can't reach the model",
-        "1 change failed every try and stays unprocessed",
+        "Distilling with qwen: can't reach the model",
+        "1 change failed every try and stays queued",
         "The web UI isn't running",
     ]
 
@@ -192,7 +192,7 @@ def test_a_gauge_asks_now_and_then_until_the_server_doesnt_say(clock):
 
 def test_a_reporter_sends_the_models_memory_but_not_as_it_ends():
     sent = []
-    with Reporter(sent.append, "process", every=30, gauge=lambda: {"memory": 7, "gpu": 7}) as tell:
+    with Reporter(sent.append, "distill", every=30, gauge=lambda: {"memory": 7, "gpu": 7}) as tell:
         tell(name="qwen")
         tell.hold()
     assert sent[0]["loaded"] == {"memory": 7, "gpu": 7} and "loaded" not in sent[-1] and sent[-1]["ending"] is True
@@ -231,12 +231,12 @@ def test_files_vacuumed_count_for_an_hour(kept, clock):
 
 def test_a_pause_reaches_its_watcher_and_outlives_a_restart_and_a_switch(kept, tmp_path):
     kept.report(report(1))
-    assert kept.control("pause", "process") == "processing"
+    assert kept.control("pause", "distill") == "distilling"
     assert kept.report(report(1)) == {"paused": True, "restart": False, "again": []}
     assert kept.snapshot()["problems"] == [] and [part["paused"] for part in kept.snapshot()["parts"]] == [True]
     again = Health(tmp_path, tmp_path / "paused.yaml")
     assert again.report(report(3, state={"name": "claude"}))["paused"] is True
-    assert again.control("resume", "process") == "processing"
+    assert again.control("resume", "distill") == "distilling"
     assert again.report(report(3, state={"name": "claude"}))["paused"] is False
     assert health.load_paused(tmp_path / "paused.yaml") == set()
 
@@ -297,7 +297,7 @@ def test_pausing_one_folder_of_the_vacuum(kept, tmp_path):
         ("pause", "vacuum", "other", "vacuuming other isn't running"),
         ("resume", "vacuum", "notes", "vacuuming notes isn't paused"),
         ("restart", "vacuum", "notes", "only the vacuum's folders can be paused or resumed on their own"),
-        ("pause", "process", "notes", "only the vacuum's folders can be paused or resumed on their own"),
+        ("pause", "distill", "notes", "only the vacuum's folders can be paused or resumed on their own"),
     ):
         with pytest.raises(HealthError, match=error):
             again.control(action, kind, folder)
@@ -309,25 +309,25 @@ def test_a_reporter_hears_which_folders_wait():
         assert tell.hold() is False and tell.folders == {"notes"}
 
 
-def test_pausing_processing_and_the_vacuum(kept):
+def test_pausing_distilling_and_the_vacuum(kept):
     kept.report(report(1))
     kept.report(report(3, "vacuum", {"files": 1}))
-    assert kept.control("pause", "process") == "processing" and kept.control("pause", "vacuum") == "the vacuum"
+    assert kept.control("pause", "distill") == "distilling" and kept.control("pause", "vacuum") == "the vacuum"
     assert kept.report(report(3, "vacuum", {}))["paused"] is True and kept.report(report(1))["paused"] is True
-    assert texts(kept)[:2] == ["The vacuum was paused", "Processing was paused"]
+    assert texts(kept)[:2] == ["The vacuum was paused", "Distilling was paused"]
     kept.control("resume", "vacuum")
-    assert health.load_paused(kept.paused_file) == {"process"}
+    assert health.load_paused(kept.paused_file) == {"distill"}
 
 
 def test_a_restart_is_a_problem_only_if_the_watcher_doesnt_come_back(kept, clock):
     kept.report(report(1))
-    kept.control("restart", "process")
+    kept.control("restart", "distill")
     assert kept.report(report(1)) == {"paused": False, "restart": True, "again": []}
     kept.report(report(1, ending=True))
     assert kept.snapshot()["problems"] == [] and kept.snapshot()["parts"][0]["overdue"] is False
     clock.now += health.RESTART_TIME + 1
     assert kept.snapshot()["parts"][0]["overdue"] is True
-    assert kept.snapshot()["problems"] == ["Processing with qwen stopped to restart, and hasn't started again"]
+    assert kept.snapshot()["problems"] == ["Distilling with qwen stopped to restart, and hasn't started again"]
     assert kept.report(report(2)) == {"paused": False, "restart": False, "again": []}
     assert kept.snapshot()["problems"] == []
 
@@ -336,10 +336,10 @@ def test_a_restart_is_a_problem_only_if_the_watcher_doesnt_come_back(kept, clock
     "action,part,error",
     [
         ("stop", "vacuum", "the actions are"),
-        ("pause", "mcp", "only process and vacuum"),
-        ("pause", None, "only process and vacuum"),
+        ("pause", "mcp", "only distill and vacuum"),
+        ("pause", None, "only distill and vacuum"),
         ("pause", "vacuum", "the vacuum isn't running"),
-        ("resume", "process", "processing isn't paused"),
+        ("resume", "distill", "distilling isn't paused"),
         ("resume", "vacuum", "the vacuum isn't paused"),
     ],
 )
@@ -367,7 +367,7 @@ def test_trying_a_change_again_reaches_the_model_that_gave_up_on_it(kept):
 
 def test_a_reporter_hands_over_changes_to_try_again_once_and_they_end_its_wait():
     answer = {"again": [["me", "c0000000a"]]}
-    with Reporter(lambda body: answer, "process", every=30) as tell:
+    with Reporter(lambda body: answer, "distill", every=30) as tell:
         tell(name="qwen")
         tell.wait(30, threading.Event())
         answer["again"] = []
@@ -376,7 +376,7 @@ def test_a_reporter_hands_over_changes_to_try_again_once_and_they_end_its_wait()
 
 def test_a_reporter_takes_its_answers_and_a_pause_or_restart_ends_its_wait():
     answer = {"paused": True, "restart": False}
-    with Reporter(lambda body: answer, "process", every=0.05) as tell:
+    with Reporter(lambda body: answer, "distill", every=0.05) as tell:
         tell(name="qwen")
         assert tell.hold() is True
         threading.Timer(0.1, answer.update, [{"paused": False}]).start()
@@ -389,7 +389,7 @@ def test_a_reporter_takes_its_answers_and_a_pause_or_restart_ends_its_wait():
 
 def test_a_new_interval_ends_a_reporters_wait():
     answer = {"interval": 3600}
-    with Reporter(lambda body: answer, "process", every=0.05) as tell:
+    with Reporter(lambda body: answer, "distill", every=0.05) as tell:
         tell(name="qwen")
         tell.hold()
         assert tell.interval == 3600
@@ -407,7 +407,7 @@ def test_a_reporter_sends_changes_at_once_and_says_when_it_ends():
         if body["state"].get("queue") == 2:
             arrived.set()
 
-    with Reporter(send, "process", every=30) as tell:
+    with Reporter(send, "distill", every=30) as tell:
         tell(name="qwen", queue=2)
         assert arrived.wait(5)
     assert sent[-1]["ending"] is True and sent[-1]["state"] == {"name": "qwen", "queue": 2}

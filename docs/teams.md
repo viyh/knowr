@@ -61,7 +61,7 @@ personal_data:
     - '10\.20\.\d+\.\d+'
 ```
 
-The team's knowr processes what members send with its own model backend ([processing.md](processing.md)). That model sees everything members send, so pick one the whole team is fine with.
+The team's knowr distills what members send with its own model backend ([distilling.md](distill.md)). That model sees everything members send, so pick one the whole team is fine with.
 
 ## Members
 

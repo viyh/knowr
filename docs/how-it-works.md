@@ -37,7 +37,7 @@ flowchart LR
     sock("Unix socket<br/>no token")
     port("Port 8765<br/>token required")
     ui("Web UI<br/>port 8767")
-    api("One HTTP API:<br/>ask, tell, process")
+    api("One HTTP API:<br/>ask, tell, distill")
     intake("Intake:<br/>size, secrets, duplicates")
     index[("DuckDB index<br/>rebuilt from git")]
   end
@@ -65,7 +65,7 @@ flowchart LR
 
 - **One container, one data folder.** No database server and no queue. The service starts the MCP adapter, and the web UI when it's on, as child processes.
 - **Local by default.** The Unix socket needs no token, because anything that can run `docker exec` already administers the instance. The HTTP port isn't published by default; when you publish it, every request needs a token. The [web UI](using-knowr.md#the-web-ui) has a port of its own, which isn't reachable either until you publish it, and a browser signs in with a one-time link.
-- **Every part reports in.** The vacuum, the models that process, and MCP sessions tell knowr how they're doing through the same socket, and the web UI's Health page shows it live. Nothing needs access to Docker.
+- **Every part reports in.** The vacuum, the models that distill, and MCP sessions tell knowr how they're doing through the same socket, and the web UI's Health page shows it live. Nothing needs access to Docker.
 - **Git is the source of truth.** Each space is a git repo of Markdown pages and raw sources. The DuckDB index is a cache: delete it, and knowr rebuilds it from git.
 - **Search runs inside, and interpreting doesn't.** Search is full-text (BM25), plus a small model in the image that finds claims [by meaning](search.md), on the CPU and with no network, unless you choose one that a server runs. Interpreting sources is done by the calling agent, or by a model backend you name, guided by a worksheet, and knowr checks and applies the answer.
 
@@ -101,19 +101,19 @@ sequenceDiagram
   A->>K: tell(text)
   Note right of K: size limit, secret scan,<br/>duplicate check
   K->>G: raw file and envelope, on a new change branch
-  K-->>A: receipt, status unprocessed
-  Note over K,G: Searchable at once, labeled unprocessed
-  A->>K: process()
+  K-->>A: receipt, status queued
+  Note over K,G: Searchable at once, labeled queued
+  A->>K: distill()
   K-->>A: worksheet: the source, related pages and claims
-  A->>K: process(worksheet, operations)
+  A->>K: distill(worksheet, operations)
   Note right of K: validate, then apply the approval rules
   K->>G: one commit: applied, or waiting for review
 
 ```
 
 1. **Push.** `tell` refuses secrets it recognizes ([Kingfisher](https://github.com/mongodb/kingfisher)'s rules, run offline), then stores the source byte for byte under `raw/`, with a JSON envelope saying where it came from. The receipt comes back at once.
-2. **Search.** From then on, `ask` returns matching lines from the source under "Unprocessed sources". This works with no model and no review, so knowr is useful from the first `tell`.
-3. **Interpret.** Whenever it suits, any agent calls `process` and gets a worksheet: the source with line numbers, plus related pages and claims. It fills in operations, such as `add_claim` or `replace_claim`, and knowr validates them against the space as the agent saw it.
+2. **Search.** From then on, `ask` returns matching lines from the source under "Queued sources". This works with no model and no review, so knowr is useful from the first `tell`.
+3. **Interpret.** Whenever it suits, any agent calls `distill` and gets a worksheet: the source with line numbers, plus related pages and claims. It fills in operations, such as `add_claim` or `replace_claim`, and knowr validates them against the space as the agent saw it.
 4. **Approval rules and review.** Each space's approval rules decide what applies on its own and what waits for a person:
 
 ```mermaid
@@ -134,12 +134,12 @@ config:
 ---
 stateDiagram-v2
   direction LR
-  [*] --> unprocessed: tell or vacuum
-  unprocessed --> applied: process, and approval rules allow it
-  unprocessed --> waiting: process, and it needs a person
+  [*] --> queued: tell or vacuum
+  queued --> applied: distill, and approval rules allow it
+  queued --> waiting: distill, and it needs a person
   waiting --> applied: a person approves
   waiting --> rejected: a person rejects
-  unprocessed --> rejected: a person rejects, or a newer version arrives
+  queued --> rejected: a person rejects, or a newer version arrives
   applied --> undone: a person undoes
 
 ```
@@ -160,7 +160,7 @@ stateDiagram-v2
 
 Once a day, a [defrag](defrag.md) gathers what's about one subject, merges claims that say the same, and organizes big pages.
 
-`knowr lint` checks the space: stale claims, claims whose source file has since changed or been deleted, sources that are missing or don't back their claim, duplicates, broken links, and old changes. `knowr lint --worksheet` turns the findings that need judgment into unprocessed changes, which a processing run resolves like any other: a claim gets new sources where the newest version of its file still says it, is replaced where it says something new, is removed where it was wrong, and gets an end date (`until`) where it was true and has ended. A claim with an end date is kept as history, and lint leaves it alone.
+`knowr lint` checks the space: stale claims, claims whose source file has since changed or been deleted, sources that are missing or don't back their claim, duplicates, broken links, and old changes. `knowr lint --worksheet` turns the findings that need judgment into queued changes, which a distill run resolves like any other: a claim gets new sources where the newest version of its file still says it, is replaced where it says something new, is removed where it was wrong, and gets an end date (`until`) where it was true and has ended. A claim with an end date is kept as history, and lint leaves it alone.
 
 ## Spaces, pages, and claims
 
@@ -205,13 +205,13 @@ ask "python packages" (budget 2000, used 310)
 ### Packages
 - Always install Python packages with uv. [kq7m2xa, agent, from 2026-12-12]
 
-## Unprocessed sources
-- raw/2026/12/2026-12-10-memory-dev-setup-5b0e7f21.md (claude-code auto-memory, unprocessed, received 2026-12-10), lines 3-4: "... / ..."
+## Queued sources
+- raw/2026/12/2026-12-10-memory-dev-setup-5b0e7f21.md (claude-code auto-memory, queued, received 2026-12-10), lines 3-4: "... / ..."
 
 More: pages/reference/projects.md (2 matches)
 ```
 
-An agent that knows nothing about a space can call `ask` with no query to get its **standing rules**, the claims on its `policy` pages (and in a project, that project's own rules first), within half the budget, and then its **topic map**: its folders, pages, and sections, with claim counts, dates, and keywords, then its unprocessed sources, newest first, one line each. Keywords come from each page's frontmatter and from the words most particular to it, so a broad query such as "python tooling dependencies environments" lands on the right pages. The map is on by default; set `map.enabled: false` in a space's `.knowr/config.yaml` to turn it off.
+An agent that knows nothing about a space can call `ask` with no query to get its **standing rules**, the claims on its `policy` pages (and in a project, that project's own rules first), within half the budget, and then its **topic map**: its folders, pages, and sections, with claim counts, dates, and keywords, then its queued sources, newest first, one line each. Keywords come from each page's frontmatter and from the words most particular to it, so a broad query such as "python tooling dependencies environments" lands on the right pages. The map is on by default; set `map.enabled: false` in a space's `.knowr/config.yaml` to turn it off.
 
 ## Words knowr uses
 
@@ -221,7 +221,7 @@ An agent that knows nothing about a space can call `ask` with no query to get it
 | **Claim** | One statement knowr holds as true, with its sources and earlier versions |
 | **Page** | Everything about one subject, made of claims |
 | **Space** | A separate set of pages and sources, in its own git repo. The first is `me`. |
-| **Processing** | A model or an agent turning sources into claims |
+| **Distill** | A model or an agent turning sources into claims |
 | **Worksheet** | What it's given: the source, with related pages and claims |
 | **Operation** | One change to a page in its answer, such as adding or replacing a claim |
 | **Change** | A source and its operations, which apply, wait, or are undone together |

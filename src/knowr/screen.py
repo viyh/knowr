@@ -52,7 +52,7 @@ def render(shown: dict, number: int | None, total: int | None, look: Look, full:
         lines += ["", look.style("  WHY IT'S WAITING", "bold"), *look.wrap("It needs your decision. That isn't an error unless a reason below says something failed.", "    ", "    ", "dim")]
         lines += [line for reason in shown["reasons"] for line in look.wrap(reason, "    • ", "      ")]
     elif shown["message"] is None:
-        lines += ["", look.style("  NOT PROCESSED YET", "bold"), "    Approving stores the source without changing any page."]
+        lines += ["", look.style("  NOT DISTILLED YET", "bold"), "    Approving stores the source without changing any page."]
     if shown["behind"]:
         moved = f"Main has {plural(shown['behind'], 'newer commit')}; approving replays this change onto them."
         lines += ["", *look.wrap(moved, "  ", "  ", "yellow")]
@@ -76,7 +76,7 @@ def render(shown: dict, number: int | None, total: int | None, look: Look, full:
     if shown["pages"]:
         lines += ["", look.style("  CHANGED" if applied else "  WOULD CHANGE", "bold"), *look.wrap(_tally(shown["pages"]), "    ", "    ")]
     if shown["notes"]:
-        lines += ["", look.style("  NOTES FROM PROCESSING", "bold")]
+        lines += ["", look.style("  NOTES FROM DISTILLING", "bold")]
         lines += [line for note in _notes(shown["notes"], paths, many) for line in look.wrap(note, "    • ", "      ")]
     lines += source_lines(shown, look, full, more)
     if shown["pages"]:
@@ -108,7 +108,7 @@ def _decision(shown: dict, look: Look) -> list[str]:
 
 
 def _notes(notes: list[str], paths: dict[str, int], many: bool) -> list[str]:
-    """The processing run's notes, with skipped lines named by source line numbers. Lines skipped as not durable, such as
+    """The distill run's notes, with skipped lines named by source line numbers. Lines skipped as not durable, such as
     headings and blank lines, share one note."""
     found: list[str] = []
     durable: list[str] = []

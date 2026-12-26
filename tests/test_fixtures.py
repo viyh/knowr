@@ -55,10 +55,10 @@ def broken(tmp_path):
 
 def test_a_broken_config_names_the_file_line_and_key(broken):
     config = broken.root / ".knowr" / "config.yaml"
-    config.write_text(config.read_text().replace("include_unprocessed: true", "include_unprocessed: maybe"))
+    config.write_text(config.read_text().replace("include_queued: true", "include_queued: maybe"))
     with pytest.raises(FileError) as caught:
         broken.config
-    assert str(caught.value) == "basic/.knowr/config.yaml, line 6, ask.include_unprocessed: expected true or false, got 'maybe'"
+    assert str(caught.value) == "basic/.knowr/config.yaml, line 6, ask.include_queued: expected true or false, got 'maybe'"
 
 
 def test_broken_rules_name_the_file_line_and_key(broken):

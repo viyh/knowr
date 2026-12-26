@@ -34,7 +34,7 @@ CHANNEL = DEFRAG
 CLOSER = "knowr"
 """Who closes a defrag with nothing left to look at."""
 STAGES = ("gather", "strays", "similar", "organize")
-"""The stages of a run, in order. Each starts once the one before is processed, since it works on what that left."""
+"""The stages of a run, in order. Each starts once the one before is distilled, since it works on what that left."""
 GATHER_PAGES = 150
 """The most pages one gather outlines."""
 STRAY_CLAIMS = 40
@@ -77,7 +77,7 @@ class Past:
     joined: int = 0
     """How many pages were joined to another."""
     stage: str | None = None
-    """What the unprocessed changes of a run look at."""
+    """What the queued changes of a run look at."""
 
 
 def earlier(con) -> list[tuple]:
@@ -94,7 +94,7 @@ def past(space: Space, rows: list[tuple]) -> Past:
         if group is None:
             continue
         found.groups.append(group)
-        if status == "unprocessed":
+        if status == "queued":
             found.stage = "gather" if group.kind == "join" else group.kind
         if group.kind in ("gather", "join"):
             at = datetime.fromisoformat(received).timestamp()
@@ -210,16 +210,16 @@ class State:
     claims: int
     pages: int
     open: int
-    """Changes from a run that aren't processed yet."""
-    unprocessed: int
-    """Changes that aren't from a run and aren't processed yet."""
+    """Changes from a run that aren't distilled yet."""
+    queued: int
+    """Changes that aren't from a run and aren't distilled yet."""
     last: str | None
     settings: Mapping = field(default_factory=dict)
     gathered: int = 0
     merged: int = 0
     subpages: int = 0
     stage: str | None = None
-    """The stage the unprocessed changes from a run are in."""
+    """The stage the queued changes from a run are in."""
 
     def as_dict(self) -> dict:
         return {
@@ -250,7 +250,7 @@ def look(space: Space, index: Index) -> State:
         (last,) = con.execute("SELECT max(received_at) FROM raw_source WHERE channel = ?", [CHANNEL]).fetchone()
         (merged,) = con.execute("SELECT count(DISTINCT claim_id) FROM fact_claim_version WHERE status = 'replaced' AND recorded_to IS NULL AND (reason = ? OR ends_with(reason, ?))", [MERGED, f"; {MERGED}"]).fetchone()
     study, before = close.study(claims, settings["similar"]), past(space, sources)
-    waiting = [ours for status, ours in rows if status == "unprocessed"]
+    waiting = [ours for status, ours in rows if status == "queued"]
     return State(
         study.fragmentation, groups(study, before, settings, disputes), sum(map(len, study.pages.values())), len(study.pages), sum(waiting),
         len(waiting) - sum(waiting), last, settings, before.joined, merged, sum(main_page(page, study.pages) != page for page in study.pages), before.stage,
@@ -258,10 +258,10 @@ def look(space: Space, index: Index) -> State:
 
 
 def run(space: Space, index: Index, stage: int = 0, now: datetime | None = None) -> tuple[list[dict], int | None]:
-    """Opens an unprocessed change for each group of the first stage, from this one on, that has any, up to the limit.
-    Returns their receipts and the stage to go on with once they're processed, or None when there's nothing left. The
+    """Opens a queued change for each group of the first stage, from this one on, that has any, up to the limit.
+    Returns their receipts and the stage to go on with once they're distilled, or None when there's nothing left. The
     last stage goes on until then, since a page can have more claims than one change looks at. While changes from
-    a run are unprocessed, it opens none."""
+    a run are queued, it opens none."""
     close_gone(space, index)
     state = look(space, index)
     if state.open:
@@ -276,9 +276,9 @@ def run(space: Space, index: Index, stage: int = 0, now: datetime | None = None)
 
 
 def due(state: State, ran: datetime | None, now: datetime) -> bool:
-    """Whether it's time for a run on its own: they're on, nothing else waits to be processed, and the last one, by its
+    """Whether it's time for a run on its own: they're on, nothing else waits to be distilled, and the last one, by its
     changes or by when this service last looked, was long enough ago."""
-    if not state.settings["enabled"] or state.unprocessed or state.open:
+    if not state.settings["enabled"] or state.queued or state.open:
         return False
     times = [ran] if ran else []
     if state.last:
@@ -288,9 +288,9 @@ def due(state: State, ran: datetime | None, now: datetime) -> bool:
 
 
 def close_gone(space: Space, index: Index) -> None:
-    """Closes unprocessed defrags whose claims have since gone, so there's nothing left to look at."""
+    """Closes queued defrags whose claims have since gone, so there's nothing left to look at."""
     with index.reading() as snapshot:
-        rows = snapshot.con.execute("SELECT change, blob FROM raw_source WHERE channel = ? AND status = 'unprocessed'", [CHANNEL]).fetchall()
+        rows = snapshot.con.execute("SELECT change, blob FROM raw_source WHERE channel = ? AND status = 'queued'", [CHANNEL]).fetchall()
         present, pages = map(set, zip(*snapshot.con.execute("SELECT claim_id, page FROM doc WHERE kind = 'claim'").fetchall() or [(None, None)]))
         texts = space.repo.read_blobs([blob for _, blob in rows])
     for change, blob in rows:

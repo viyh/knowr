@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with the web UI's **Health** page, which says what's wrong with each part, then the logs: `docker logs knowr`, and `knowr-process` or `knowr-vacuum` in place of `knowr`.
+Start with the web UI's **Health** page, which says what's wrong with each part, then the logs: `docker logs knowr`, and `knowr-distill` or `knowr-vacuum` in place of `knowr`.
 
 ## knowr doesn't start
 
@@ -29,10 +29,10 @@ The last lines of `docker logs knowr` say why.
 
 ## What I told knowr isn't on a page
 
-Something has to [process](processing.md) it first. Home lists what's **Not processed yet**.
+Something has to [distill](distill.md) it first. Home lists what's **Queued**.
 
-- **No model processes:** [choose one](processing.md), or ask an agent to "process what's waiting in knowr".
-- **Processing is paused:** choose **Resume** on the Health page.
+- **No model distills:** [choose one](distill.md), or ask an agent to "distill what's waiting in knowr".
+- **Distill is paused:** choose **Resume** on the Health page.
 - **It failed every try:** it's under **Needs you** on Home, with the reason. Choose **Try again**, or use a more capable model.
 - **It's waiting for you:** approve it in **Review**.
 - **The model skipped it:** open the change in **Recent**. It lists the lines left out, and why.
@@ -41,7 +41,7 @@ Something has to [process](processing.md) it first. Home lists what's **Not proc
 
 - **Ollama on this computer:** use `http://host.docker.internal:11434/v1` as its URL, not `127.0.0.1`, which is the container itself. On Linux, Ollama also has to listen on more than loopback, so that a container can reach it.
 - **A command-line model:** `./scripts/knowr-runner` has to be running.
-- **A new API key:** run `./scripts/knowr-process` again, so the watcher gets the file.
+- **A new API key:** run `./scripts/knowr-distill` again, so the watcher gets the file.
 - **It stopped partway through the day:** it may have reached its `daily_limit`.
 
 ## The vacuum doesn't send a file

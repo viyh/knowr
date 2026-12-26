@@ -44,4 +44,4 @@ def test_every_other_case_passes_intake(path, fixture_space, fill_fakes):
     space = fixture_space(case["fixture"])
     for text, origin in sources(case):
         receipt = tell(space, fill_fakes(text), channel=case.get("channel", "mcp"), now=received(case), origin=origin)
-        assert receipt["status"] in ("unprocessed", "applied")
+        assert receipt["status"] in ("queued", "applied")

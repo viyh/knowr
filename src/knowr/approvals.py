@@ -1,4 +1,4 @@
-"""Approval rules: whether a processed change applies on its own, and if not, why it waits for a person.
+"""Approval rules: whether a distilled change applies on its own, and if not, why it waits for a person.
 
 For each page a change touches, the last matching rule with an action wins; across pages, the
 strictest action wins. The approval rules' wait section names changes that wait for a person whatever the

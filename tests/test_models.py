@@ -1,4 +1,4 @@
-"""Model backends: knowr process --model against a fake OpenAI-compatible server and a fake command."""
+"""Model backends: knowr distill --model against a fake OpenAI-compatible server and a fake command."""
 
 import http.client
 import io
@@ -138,8 +138,8 @@ def ops(page, lead="The NAS", time="04:00", worksheet=None):
     return json.dumps(document)
 
 
-def process(served, *args):
-    return served.cli("process", "--model", *args)
+def distill(served, *args):
+    return served.cli("distill", "--model", *args)
 
 
 def test_the_watcher_says_why_tries_failed(served, fake, models, monkeypatch):
@@ -159,7 +159,7 @@ def test_a_good_answer_is_submitted_with_the_model_as_agent(served, fake, models
     fake.answers.append(ops("pages/reference/model-one.md"))
     served.env["FAKE_MODEL_KEY"] = "test-key-value"
     try:
-        result = process(served, "fake")
+        result = distill(served, "fake")
     finally:
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 0, result.stderr
@@ -182,7 +182,7 @@ def test_bad_answers_are_sent_back_until_one_passes(served, fake, models):
     fake.answers += ["not json at all", ops("pages/reference/model-two.md", time="03:00"), "```json\n" + ops("pages/reference/model-two.md") + "\n```"]
     served.env["FAKE_MODEL_KEY"] = "x"
     try:
-        result = process(served, "fake", "--change", change)
+        result = distill(served, "fake", "--change", change)
     finally:
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 0, result.stderr
@@ -206,7 +206,7 @@ def test_an_answer_cut_off_at_the_limit_has_its_lines_split_in_two(served, fake,
     fake.answers += [(ops("pages/reference/model-33.md")[:40], "length"), json.dumps(first), json.dumps(second)]
     served.env["FAKE_MODEL_KEY"] = "x"
     try:
-        result = process(served, "fake", "--change", change)
+        result = distill(served, "fake", "--change", change)
     finally:
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 0, result.stderr
@@ -238,31 +238,31 @@ def test_a_single_line_cut_off_at_the_limit_is_asked_for_again_more_tersely(monk
             return sheet if "change" in body else {"status": "waiting", "approvals": "waiting (review)"}
 
     monkeypatch.setattr(answers, "backend", lambda name, entry: complete)
-    outcome = answers.process(Service(), "me", "fake", {"adapter": "command", "max_tokens": 16384}, "p1", "Guide.", {"type": "object"})
+    outcome = answers.distill(Service(), "me", "fake", {"adapter": "command", "max_tokens": 16384}, "p1", "Guide.", {"type": "object"})
     assert (outcome.status, outcome.tries) == ("waiting", 1)
     assert [len(messages) for messages in sent] == [2, 4] and sent[1][3]["content"].startswith("That answer stopped at the output limit")
 
 
-def test_answers_that_keep_failing_leave_the_change_unprocessed(served, fake, models):
+def test_answers_that_keep_failing_leave_the_change_queued(served, fake, models):
     change = tell(served, STORAGE + "Model case 3.\n")
     fake.answers += [ops("pages/reference/model-three.md", time="03:00")] * 3
     served.env["FAKE_MODEL_KEY"] = "x"
     try:
-        result = process(served, "fake")
+        result = distill(served, "fake")
     finally:
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 1
-    assert result.stdout.startswith(f"{change}: still unprocessed after 3 tries by fake") and "03:00" in result.stdout
+    assert result.stdout.startswith(f"{change}: still queued after 3 tries by fake") and "03:00" in result.stdout
     feedback = [request["body"]["messages"][-1]["content"] for request in fake.requests[1:3]]
     assert ["This is the last try" in text for text in feedback] == [False, True]
-    assert [item["status"] for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"]] == ["unprocessed"]
+    assert [item["status"] for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"]] == ["queued"]
     fake.answers += ["nope", "nope", "nope"]
     served.env["FAKE_MODEL_KEY"] = "x"
     try:
-        result = process(served, "fake")
+        result = distill(served, "fake")
     finally:
         del served.env["FAKE_MODEL_KEY"]
-    assert "still unprocessed after 0 tries" in result.stdout and "wasn't JSON" in result.stdout
+    assert "still queued after 0 tries" in result.stdout and "wasn't JSON" in result.stdout
 
 
 def test_retries_ask_for_only_the_fixes(served, fake, models):
@@ -272,7 +272,7 @@ def test_retries_ask_for_only_the_fixes(served, fake, models):
     fake.answers += [ops("pages/reference/model-six.md", time="03:00"), unusable, json.dumps({"fixes": [{"index": 1, "operation": good}]})]
     served.env["FAKE_MODEL_KEY"] = "x"
     try:
-        result = process(served, "fake", "--change", change)
+        result = distill(served, "fake", "--change", change)
     finally:
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 0, result.stderr
@@ -295,7 +295,7 @@ def test_a_retry_asks_for_missed_lines_and_adds_what_comes_back(served, fake, mo
     fake.answers += [json.dumps(first), json.dumps(more)]
     served.env["FAKE_MODEL_KEY"] = "x"
     try:
-        result = process(served, "fake", "--change", change)
+        result = distill(served, "fake", "--change", change)
     finally:
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 0, result.stderr
@@ -348,7 +348,7 @@ def test_a_fix_for_an_operation_that_isnt_there_is_left_out(served, fake, models
     fake.answers += [three_ops("pages/reference/model-twelve.md"), json.dumps({"fixes": [{"index": 7, "operation": None}, {"index": 2, "operation": None}]})]
     served.env["FAKE_MODEL_KEY"] = "x"
     try:
-        result = process(served, "fake", "--change", change)
+        result = distill(served, "fake", "--change", change)
     finally:
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 0, result.stderr
@@ -361,7 +361,7 @@ def test_unusable_fixes_send_the_last_answer_again_so_the_last_try_keeps_what_pa
     fake.answers += [three_ops("pages/reference/model-thirteen.md"), "nope", "nope", "nope", "nope"]
     served.env["FAKE_MODEL_KEY"] = "x"
     try:
-        result = process(served, "fake", "--change", change)
+        result = distill(served, "fake", "--change", change)
     finally:
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 0, result.stderr
@@ -373,7 +373,7 @@ def test_unusable_fixes_send_the_last_answer_again_so_the_last_try_keeps_what_pa
 def test_a_command_backend_gets_the_messages_on_standard_input(served, models):
     change = tell(served, STORAGE + "Model case 4.\n")
     (models / "answer.json").write_text(ops("pages/reference/model-four.md"))
-    result = process(served, "script")
+    result = distill(served, "script")
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith(f"{change}: waiting by script in 1 try")
     sent = json.loads((models / "stdin.json").read_text())
@@ -382,7 +382,7 @@ def test_a_command_backend_gets_the_messages_on_standard_input(served, models):
     assert "Knowr-Agent: script\n" in shown["message"]
 
 
-def test_backends_that_fail_say_why_and_leave_the_change_unprocessed(served, fake, models):
+def test_backends_that_fail_say_why_and_leave_the_change_queued(served, fake, models):
     first = tell(served, STORAGE + "Model case 5.\n")
     second = tell(served, STORAGE + "Model case 6.\n")
     for name, message in (
@@ -391,17 +391,17 @@ def test_backends_that_fail_say_why_and_leave_the_change_unprocessed(served, fak
         ("down", "can't reach http://127.0.0.1:9/v1: [Errno 111] Connection refused"),
         ("fake", "the environment variable FAKE_MODEL_KEY isn't set"),
     ):
-        result = process(served, name, "--all")
+        result = distill(served, name, "--all")
         assert result.returncode == 1, name
-        assert sorted(result.stdout.splitlines()) == sorted([f"{first}: still unprocessed: {name}: {message}", f"{second}: still unprocessed: {name}: {message}"])
+        assert sorted(result.stdout.splitlines()) == sorted([f"{first}: still queued: {name}: {message}", f"{second}: still queued: {name}: {message}"])
     fake.answers.append(503)
     served.env["FAKE_MODEL_KEY"] = "x"
     try:
-        result = process(served, "fake", "--change", first)
+        result = distill(served, "fake", "--change", first)
     finally:
         del served.env["FAKE_MODEL_KEY"]
-    assert result.stdout == f'{first}: still unprocessed: fake: {fake.url} answered 503: {{"error": "overloaded"}}\n'
-    assert [item["status"] for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"]] == ["unprocessed", "unprocessed"]
+    assert result.stdout == f'{first}: still queued: fake: {fake.url} answered 503: {{"error": "overloaded"}}\n'
+    assert [item["status"] for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"]] == ["queued", "queued"]
 
 
 def keyed(served, fake, **fields):
@@ -427,11 +427,11 @@ def test_a_key_file_is_read_for_each_request(served, fake, models):
     key.write_text("first-key\n")
     first = tell(served, STORAGE + "Model case 9.\n")
     fake.answers.append(ops("pages/reference/model-nine.md"))
-    assert process(served, "keyed", "--change", first).returncode == 0
+    assert distill(served, "keyed", "--change", first).returncode == 0
     key.write_text("  second-key  \n")
     second = tell(served, STORAGE + "Model case 10.\n")
     fake.answers.append(ops("pages/reference/model-ten.md"))
-    assert process(served, "keyed", "--change", second).returncode == 0
+    assert distill(served, "keyed", "--change", second).returncode == 0
     assert [request["auth"] for request in fake.requests[-2:]] == ["Bearer first-key", "Bearer second-key"]
     listed = served.cli("model", "list").stdout
     assert f"{key} (found)" in listed and "first-key" not in listed and "second-key" not in listed
@@ -441,15 +441,15 @@ def test_a_bad_key_file_fails_without_showing_it(served, fake, models):
     keyed(served, fake, api_key_file="missing.key")
     change = tell(served, STORAGE + "Model case 11.\n")
     path = served.root / "data" / "missing.key"
-    result = process(served, "keyed", "--change", change)
+    result = distill(served, "keyed", "--change", change)
     assert result.returncode == 1
-    assert result.stdout == f"{change}: still unprocessed: keyed: can't read the key file {path}: No such file or directory\n"
+    assert result.stdout == f"{change}: still queued: keyed: can't read the key file {path}: No such file or directory\n"
     assert f"{path} (missing)" in served.cli("model", "list").stdout
     for content in ("two\nlines\n", "a key with spaces\n", "\n", "x" * 5000):
         path.write_text(content)
-        result = process(served, "keyed", "--change", change)
-        assert result.stdout == f"{change}: still unprocessed: keyed: the key file {path} must hold one key, on one line, of at most 4096 bytes\n"
-    assert fake.requests == [] and [item["status"] for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"]] == ["unprocessed"]
+        result = distill(served, "keyed", "--change", change)
+        assert result.stdout == f"{change}: still queued: keyed: the key file {path} must hold one key, on one line, of at most 4096 bytes\n"
+    assert fake.requests == [] and [item["status"] for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"]] == ["queued"]
 
 
 def test_a_backend_takes_a_key_from_one_place(served, fake, models):
@@ -458,7 +458,7 @@ def test_a_backend_takes_a_key_from_one_place(served, fake, models):
     assert result.returncode == 1 and "keyed in models.yaml: set api_key_env or api_key_file, not both" in result.stderr
 
 
-def test_process_with_a_model_checks_its_arguments(served, models):
+def test_distill_with_a_model_checks_its_arguments(served, models):
     for args, error in (
         (["nothing"], "models.yaml has no model named 'nothing'; it has down, failing, fake, hanging, script"),
         (["fake", "--all", "--change", "c00000000"], "give one of --change or --all"),
@@ -467,9 +467,9 @@ def test_process_with_a_model_checks_its_arguments(served, models):
         (["fake", "--keep-failed", "/tmp"], "--interval, --keep-failed, and --every-space go with --watch"),
         (["fake", "--worksheet", "w1"], "leave out --worksheet and --ops"),
     ):
-        result = process(served, *args)
+        result = distill(served, *args)
         assert result.returncode == 1 and error in result.stderr, (args, result.stderr)
-    assert "--all needs --model" in served.cli("process", "--all").stderr
+    assert "--all needs --model" in served.cli("distill", "--all").stderr
     for args, error in (
         (["--watch", "--all"], "--watch, --mounts, and --check each go alone"),
         (["--interval", "5m"], "--interval, --keep-failed, and --every-space go with --watch"),
@@ -477,11 +477,11 @@ def test_process_with_a_model_checks_its_arguments(served, models):
         (["--watch", "--interval", "soon"], "isn't a duration such as 90s, 5m, or 1h"),
         (["--watch", "--interval", "0"], "--interval must be more than 0"),
     ):
-        assert error in served.cli("process", *args).stderr, args
-    assert process(served, "fake").stdout == "Nothing is unprocessed in space me.\n"
+        assert error in served.cli("distill", *args).stderr, args
+    assert distill(served, "fake").stdout == "Nothing is queued in space me.\n"
 
 
-def test_the_watcher_processes_with_a_backend_and_logs_no_content(served, fake, models, monkeypatch):
+def test_the_watcher_distills_with_a_backend_and_logs_no_content(served, fake, models, monkeypatch):
     monkeypatch.setenv("FAKE_MODEL_KEY", "k")
     change = tell(served, STORAGE + "Model case 12.\n")
     fake.answers.append(ops("pages/reference/model-twelve.md"))
@@ -505,34 +505,34 @@ def unchosen(served):
 
 def test_choosing_a_model_changes_only_that_setting(served, models, unchosen):
     none = served.cli("model", "use")
-    assert none.returncode == 1 and "no model is chosen to process; choose one with knowr model use NAME" in none.stderr
-    assert "no model is chosen" in served.cli("process", "--watch").stderr
+    assert none.returncode == 1 and "no model is chosen to distill; choose one with knowr model use NAME" in none.stderr
+    assert "no model is chosen" in served.cli("distill", "--watch").stderr
     unchosen.write_text("# Mine.\nversion: 0\ntimezone: UTC  # keep this\n")
-    assert served.cli("model", "use", "down").stdout == "Processing uses down (nothing).\n"
+    assert served.cli("model", "use", "down").stdout == "Distilling uses down (nothing).\n"
     first = unchosen.read_text()
-    assert first == f"# Mine.\nversion: 0\ntimezone: UTC  # keep this\n\n{choice.COMMENT}\nprocess:\n  model: down\n"
+    assert first == f"# Mine.\nversion: 0\ntimezone: UTC  # keep this\n\n{choice.COMMENT}\ndistill:\n  model: down\n"
     unchosen.write_text(first.replace("model: down", "model: 'down' # for now"))
     assert "If down is working on a change, it finishes that first." in served.cli("model", "use", "script").stdout
     assert unchosen.read_text() == first.replace("model: down", "model: script # for now")
     assert served.cli("model", "use").stdout == "script\n"
-    [row] = [line for line in served.cli("model", "list").stdout.splitlines() if line.endswith("processing")]
+    [row] = [line for line in served.cli("model", "list").stdout.splitlines() if line.endswith("distilling")]
     assert row.startswith("script")
-    assert "Processing switched from down to script" in [event["text"] for event in served.local("GET", "/v0/admin/health").body["events"]]
+    assert "Distilling switched from down to script" in [event["text"] for event in served.local("GET", "/v0/admin/health").body["events"]]
 
 
-def test_a_model_that_cant_process_isnt_chosen(served, fake, models, unchosen):
+def test_a_model_that_cant_distill_isnt_chosen(served, fake, models, unchosen):
     before = unchosen.read_text()
     keyed(served, fake, api_key_file="absent.key")
     for name, error in (
         ("nothing", "models.yaml has no model named 'nothing'; it has "),
-        ("fake", "fake can't process yet: it takes its key from an environment variable"),
+        ("fake", "fake can't distill yet: it takes its key from an environment variable"),
         ("keyed", "absent.key is missing"),
     ):
         result = served.cli("model", "use", name)
         assert result.returncode == 1 and error in result.stderr
     unchosen.write_text("{version: 0}\n")
     result = served.cli("model", "use", "script")
-    assert result.returncode == 1 and "set process: model: script in it by hand" in result.stderr
+    assert result.returncode == 1 and "set distill: model: script in it by hand" in result.stderr
     assert unchosen.read_text() == "{version: 0}\n"
     unchosen.write_text(before)
 
@@ -545,17 +545,17 @@ def test_the_health_page_lists_the_models_and_whats_wrong_with_the_choice(served
     try:
         assert served.cli("model", "use", "sonnet").returncode == 0
         found = served.local("GET", "/v0/admin/health").body
-        shown = {item["name"]: item for item in found["processing"]["models"]}
-        assert found["processing"]["model"] == "sonnet" and found["processing"]["problem"] is None
+        shown = {item["name"]: item for item in found["distilling"]["models"]}
+        assert found["distilling"]["model"] == "sonnet" and found["distilling"]["problem"] is None
         assert (shown["sonnet"]["leaves"], shown["sonnet"]["limit"], shown["down"]["leaves"], shown["script"]["leaves"]) == (True, 20, False, False)
-        report = {"id": "00000000000000bb", "part": "process", "every": 5, "state": {"name": "down", "locked": ["sonnet"]}, "usage": None}
+        report = {"id": "00000000000000bb", "part": "distill", "every": 5, "state": {"name": "down", "locked": ["sonnet"]}, "usage": None}
         assert served.local("POST", "/v0/admin/health/reports", report).body["restart"] is True
-        assert "run scripts/knowr-process again" in served.cli("model", "use", "sonnet").stdout
+        assert "run scripts/knowr-distill again" in served.cli("model", "use", "sonnet").stdout
         served.local("POST", "/v0/admin/health/reports", report | {"ending": True})
         key.unlink()
-        assert "Processing can't use sonnet: start the runner with scripts/knowr-runner, which makes its key" in served.local("GET", "/v0/admin/health").body["problems"]
+        assert "Distilling can't use sonnet: start the runner with scripts/knowr-runner, which makes its key" in served.local("GET", "/v0/admin/health").body["problems"]
         path.write_text("version: 0\n")
-        assert "Processing uses sonnet, which isn't in models.yaml; choose another model" in served.local("GET", "/v0/admin/health").body["problems"]
+        assert "Distilling uses sonnet, which isn't in models.yaml; choose another model" in served.local("GET", "/v0/admin/health").body["problems"]
     finally:
         key.unlink(missing_ok=True)
 
@@ -568,7 +568,7 @@ def test_a_model_beyond_this_computer_says_so(url, leaves):
 def test_the_watcher_switches_models(served, models, unchosen):
     """It stops for the new choice, and the one that starts next, as Docker would start it, uses it."""
     assert served.cli("model", "use", "script").returncode == 0
-    command = [KNOWR, "process", "--watch", "--interval", "1"]
+    command = [KNOWR, "distill", "--watch", "--interval", "1"]
     process = subprocess.Popen(command, env=served.env, stdout=subprocess.PIPE, text=True)
     try:
         assert "with script every 1s" in process.stdout.readline()
@@ -584,10 +584,10 @@ def test_the_watcher_switches_models(served, models, unchosen):
 
 def test_the_watcher_runs_until_asked_to_stop(served, models, unchosen):
     assert served.cli("model", "use", "script").returncode == 0
-    process = subprocess.Popen([KNOWR, "process", "--watch", "--interval", "1"], env=served.env, stdout=subprocess.PIPE, text=True)
+    process = subprocess.Popen([KNOWR, "distill", "--watch", "--interval", "1"], env=served.env, stdout=subprocess.PIPE, text=True)
     try:
         first = process.stdout.readline()
-        assert "processing unprocessed changes in space me with script every 1s" in first
+        assert "distilling queued changes in space me with script every 1s" in first
         process.send_signal(signal.SIGTERM)
         assert process.wait(timeout=10) == 0
         assert process.stdout.read().rstrip().endswith("stopping on request")
@@ -596,13 +596,13 @@ def test_the_watcher_runs_until_asked_to_stop(served, models, unchosen):
         process.stdout.close()
 
 
-def test_mounts_lists_the_files_knowr_process_needs(served, fake, models):
-    assert served.cli("process", "--mounts").stdout == "models.yaml\n"
+def test_mounts_lists_the_files_knowr_distill_needs(served, fake, models):
+    assert served.cli("distill", "--mounts").stdout == "models.yaml\n"
     keyed(served, fake, api_key_file="keys/../keys/fake.key")
-    assert served.cli("process", "--mounts").stdout == "models.yaml\nkeys/fake.key\n"
+    assert served.cli("distill", "--mounts").stdout == "models.yaml\nkeys/fake.key\n"
     path = served.root / "data" / "models.yaml"
     path.write_text(path.read_text().replace("keys/../keys/fake.key", "/etc/fake.key"))
-    assert served.cli("process", "--mounts").stdout == "models.yaml\n"
+    assert served.cli("distill", "--mounts").stdout == "models.yaml\n"
     refused = served.cli("model", "use", "keyed")
     assert refused.returncode == 1 and "key file /etc/fake.key isn't in the data folder" in refused.stderr
 
@@ -627,9 +627,9 @@ def test_a_tool_needs_only_an_adapter_and_a_model(served, models):
     assert (entry["url"], entry["api_key_file"], entry["daily_limit"], entry["timeout"]) == ("http://host.docker.internal:8766/v1", str(path.parent / "runner.key"), 200, 900)
     [_, _, row] = served.cli("model", "list").stdout.splitlines()
     assert row.split()[:4] == ["sonnet", "claude-code", "claude-sonnet-5-6", "http://host.docker.internal:8766/v1"] and row.endswith("runner.key (missing)")
-    assert served.cli("process", "--mounts").stdout == "models.yaml\nrunner.key\n"
+    assert served.cli("distill", "--mounts").stdout == "models.yaml\nrunner.key\n"
     refused = served.cli("model", "use", "sonnet")
-    assert refused.returncode == 1 and "sonnet can't process yet: start the runner with scripts/knowr-runner" in refused.stderr
+    assert refused.returncode == 1 and "sonnet can't distill yet: start the runner with scripts/knowr-runner" in refused.stderr
 
 
 @pytest.mark.parametrize(("lines", "error"), [
@@ -714,7 +714,7 @@ def test_a_split_worksheet_is_asked_for_a_part_at_a_time(monkeypatch):
 
     monkeypatch.setattr(answers, "backend", lambda name, entry: complete)
     service = Service()
-    outcome = answers.process(service, "me", "fake", {"adapter": "command"}, "p1", "Guide.", {"type": "object"})
+    outcome = answers.distill(service, "me", "fake", {"adapter": "command"}, "p1", "Guide.", {"type": "object"})
     assert (outcome.status, outcome.tries, outcome.operations) == ("waiting", 2, 3)
     assert [len(messages) for messages in sent] == [2, 4, 2, 4]
     assert sent[1][3]["content"] == 'That answer had no "operations" list. Answer again with only the JSON object.'
@@ -750,23 +750,23 @@ def test_a_backend_on_this_computer_that_cant_be_found_says_how_to_reach_it(tmp_
 
 
 @pytest.mark.parametrize("answer", [{"summary": "no operations here"}, {"summary": "s", "operations": "not a list", "skipped": "nor this"}])
-def test_answers_without_operations_leave_the_change_unprocessed_without_crashing(served, fake, models, answer):
+def test_answers_without_operations_leave_the_change_queued_without_crashing(served, fake, models, answer):
     change = tell(served, STORAGE + f"Model case shapes {len(answer)}.\n")
     fake.answers += [json.dumps(answer)] * 12
     served.env["FAKE_MODEL_KEY"] = "x"
     try:
-        result = process(served, "fake")
+        result = distill(served, "fake")
     finally:
         del served.env["FAKE_MODEL_KEY"]
     assert result.returncode == 1 and "Traceback" not in result.stderr, result.stderr
-    assert result.stdout.startswith(f"{change}: still unprocessed")
-    assert [item["status"] for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"]] == ["unprocessed"]
+    assert result.stdout.startswith(f"{change}: still queued")
+    assert [item["status"] for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"]] == ["queued"]
 
 
 def test_a_body_with_a_worksheet_is_a_submission_even_without_operations(served):
     change = tell(served, STORAGE + "Model case no operations.\n")
-    sheet = served.local("POST", "/v0/s/me/process", {"change": change}).body
-    answer = served.local("POST", "/v0/s/me/process", {"worksheet": sheet["worksheet"], "summary": "x", "skipped": []})
+    sheet = served.local("POST", "/v0/s/me/distill", {"change": change}).body
+    answer = served.local("POST", "/v0/s/me/distill", {"worksheet": sheet["worksheet"], "summary": "x", "skipped": []})
     assert answer.status == 200 and answer.body["status"] == "invalid"
     assert any("operations" in problem["message"] or problem["field"] == "operations" for problem in answer.body["problems"])
 
@@ -810,7 +810,7 @@ def test_a_server_that_isnt_ollama_is_told_apart_from_one_that_doesnt_answer(mon
 def test_the_watcher_defrags_after_everything_else(monkeypatch):
     class Listing:
         def get(self, *path, **options):
-            return {"text": "", "changes": [{"change": change, "head": "h", "status": "unprocessed", "origins": [origin]} for change, origin in (("c1", "told via defrag"), ("c2", "told via mcp"))]}
+            return {"text": "", "changes": [{"change": change, "head": "h", "status": "queued", "origins": [origin]} for change, origin in (("c1", "told via defrag"), ("c2", "told via mcp"))]}
 
     seen = []
 
@@ -818,6 +818,6 @@ def test_the_watcher_defrags_after_everything_else(monkeypatch):
         seen.append(change)
         raise ServiceError(500, "not now")
 
-    monkeypatch.setattr(watcher, "process", record)
+    monkeypatch.setattr(watcher, "distill", record)
     watcher.watch(Listing(), "me", "script", {"adapter": "command", "command": ["true"]}, io.StringIO(), sleep=lambda seconds: None, cycles=1)
     assert seen == ["c2", "c1"]

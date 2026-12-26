@@ -3,14 +3,14 @@ from datetime import datetime
 
 import pytest
 
-from knowr import process, intake
+from knowr import distill, intake
 from knowr.ask import MAP_OFF, PROJECT_RULES_HEAD, RULES_HEAD, AskError, answer, ask, summary, tokens
 from knowr.index import Index
 from knowr.worksheets import Worksheets
 
 NOW = datetime.fromisoformat("2026-12-12T09:30:00+00:00")
-UNPROCESSED = "Rotated the build box host key today.\nKEX is now mlkem768x25519-sha256.\n\nUnrelated line.\nThe build box key is in the safe.\n"
-UNPROCESSED_PATH = "raw/2026/12/2026-12-12-rotated-the-build-box-host-key-today-b546c68f.md"
+QUEUED = "Rotated the build box host key today.\nKEX is now mlkem768x25519-sha256.\n\nUnrelated line.\nThe build box key is in the safe.\n"
+QUEUED_PATH = "raw/2026/12/2026-12-12-rotated-the-build-box-host-key-today-b546c68f.md"
 
 
 @pytest.fixture
@@ -20,9 +20,9 @@ def basic(fixture_space):
 
 
 @pytest.fixture
-def unprocessed(basic):
+def queued(basic):
     space, index = basic
-    intake.tell(space, UNPROCESSED, channel="mcp", now=NOW)
+    intake.tell(space, QUEUED, channel="mcp", now=NOW)
     return space, index
 
 
@@ -211,25 +211,25 @@ def test_valid_dates_show_instead_of_the_recorded_date(basic):
     assert "- LAN DNS is served by Unbound on the router. [kd2k9mz, agent, from 2026-11-10]" in ask(index, "unbound")
 
 
-def test_unprocessed_sources_follow_in_their_own_section(unprocessed):
-    _, index = unprocessed
+def test_queued_sources_follow_in_their_own_section(queued):
+    _, index = queued
     sources = (
-        "## Unprocessed sources\n"
-        f'- {UNPROCESSED_PATH} (mcp, unprocessed, received 2026-12-12), line 1: "Rotated the build box host key today."; '
+        "## Queued sources\n"
+        f'- {QUEUED_PATH} (mcp, queued, received 2026-12-12), line 1: "Rotated the build box host key today."; '
         'line 5: "The build box key is in the safe."'
     )
     expected = f"{PASSAGES}\n\n{sources}"
     assert ask(index, "build box key exchange") == f'ask "build box key exchange" (budget 2000, used {tokens(expected)})\n\n{expected}'
     assert ask(index, "build box key exchange", budget=120) == """\
-ask "build box key exchange" (budget 120, used 117)
+ask "build box key exchange" (budget 120, used 116)
 
 ## pages/reference/ssh.md: SSH (reference)
 ### Key exchange
 - The build box uses curve25519-sha256 for key exchange. [kp2r8tc, agent, recorded 2026-11-02]
 - All other hosts prefer mlkem768x25519-sha256 when the server supports it. [k5h2w8e, agent, recorded 2026-11-02]
 
-More: unprocessed sources (2 matches), pages/reference/ssh.md (1 more match), pages/reference/hosts.md (3 matches), pages/procedure/release.md (1 match), pages/reference/projects/atlas.md (1 match)"""
-    assert "7 pages, 22 claims, 1 unprocessed source\n" in ask(index)
+More: queued sources (2 matches), pages/reference/ssh.md (1 more match), pages/reference/hosts.md (3 matches), pages/procedure/release.md (1 match), pages/reference/projects/atlas.md (1 match)"""
+    assert "7 pages, 22 claims, 1 queued source\n" in ask(index)
 
 
 def test_contiguous_source_lines_are_shown_as_a_range(basic):
@@ -238,17 +238,17 @@ def test_contiguous_source_lines_are_shown_as_a_range(basic):
     assert body(ask(index, "zebra")).endswith('lines 1-2: "Zebra one. / Zebra two."; line 4: "Zebra three."')
 
 
-def test_include_unprocessed_off_leaves_sources_out(unprocessed):
-    space, index = unprocessed
-    configure(space, "include_unprocessed: true", "include_unprocessed: false")
+def test_include_queued_off_leaves_sources_out(queued):
+    space, index = queued
+    configure(space, "include_queued: true", "include_queued: false")
     assert body(ask(index, "build box key exchange")) == PASSAGES
-    assert not body(ask(index, "build box key", map=True)).endswith("Unprocessed sources: 1 match")
+    assert not body(ask(index, "build box key", map=True)).endswith("Queued sources: 1 match")
 
 
-def test_the_map_ranks_pages_and_sections_with_the_words_they_matched(unprocessed):
-    _, index = unprocessed
+def test_the_map_ranks_pages_and_sections_with_the_words_they_matched(queued):
+    _, index = queued
     assert ask(index, "build box key", map=True) == """\
-ask --map "build box key" (budget 2000, used 224)
+ask --map "build box key" (budget 2000, used 223)
 
 pages/reference/ssh.md: SSH (reference, 3 claims, changed 2026-11-02)
   keywords: hosts, key, exchange, sha256, blue, curve25519, details, log
@@ -266,7 +266,7 @@ pages/reference/projects/atlas.md: atlas (reference, 5 claims, changed 2026-11-2
   keywords: deploys, order, timer, forge, duckdb, exports, happen, image
   - Deploys (2 claims), matched: build
 
-Unprocessed sources: 1 match"""
+Queued sources: 1 match"""
 
 
 def test_the_map_shows_title_matches_on_the_page_line_and_stops_at_the_budget(basic):
@@ -289,13 +289,13 @@ def test_a_page_is_fetched_whole_or_cut_at_the_budget(basic):
     )
 
 
-def test_a_raw_source_is_fetched_with_its_origin(unprocessed):
-    _, index = unprocessed
+def test_a_raw_source_is_fetched_with_its_origin(queued):
+    _, index = queued
     applied = ask(index, page="raw/2026/11/2026-11-26-atlas-deploy-5497a2a3.md")
     assert body(applied).startswith("raw/2026/11/2026-11-26-atlas-deploy-5497a2a3.md (claude-code auto-memory, applied, received 2026-11-26)\n\n---\nname: atlas-deploy\n")
-    fetched = f"{UNPROCESSED_PATH} (mcp, unprocessed, received 2026-12-12)\n\n{UNPROCESSED.rstrip()}"
-    assert ask(index, page=UNPROCESSED_PATH) == f"ask --page {UNPROCESSED_PATH} (budget 2000, used {tokens(fetched)})\n\n{fetched}"
-    assert body(ask(index, page=UNPROCESSED_PATH, budget=30)) == f"{UNPROCESSED_PATH} (mcp, unprocessed, received 2026-12-12)\n\nMore: lines 1-5 not shown; ask with a larger budget."
+    fetched = f"{QUEUED_PATH} (mcp, queued, received 2026-12-12)\n\n{QUEUED.rstrip()}"
+    assert ask(index, page=QUEUED_PATH) == f"ask --page {QUEUED_PATH} (budget 2000, used {tokens(fetched)})\n\n{fetched}"
+    assert body(ask(index, page=QUEUED_PATH, budget=30)) == f"{QUEUED_PATH} (mcp, queued, received 2026-12-12)\n\nMore: lines 1-5 not shown; ask with a larger budget."
 
 
 def test_no_matches(basic):
@@ -373,20 +373,20 @@ LONG = "# Notes\n\n" + "A long line about the NAS pool and its scrubs. " * 5 + "
 FOLDED = "---\nname: folded\ndescription: >-\n  Spread over\n  two lines\n---\n\nThe body comes first here.\n"
 
 
-def test_the_map_lists_unprocessed_sources_newest_first(space):
+def test_the_map_lists_queued_sources_newest_first(space):
     index = Index(space)
     wifi = intake.tell(space, "The guest Wi-Fi network is called Larkspur.\n", channel="cli", now=NOW)["source"]
     hosts = intake.tell(space, HOSTS, channel="vacuum", origin=memory_origin(HOSTS_PATH), now=NOW.replace(hour=10))["source"]
     notes = intake.tell(space, LONG, channel="mcp", now=NOW.replace(hour=11))["source"]
     listed = body(ask(index)).split("\n\n")
-    assert listed[0].endswith("0 pages, 0 claims, 3 unprocessed sources")
-    notes_line = f'- {notes} (mcp, unprocessed, received 2026-12-12): "# Notes"'
-    hosts_line = f'- {hosts} (claude-code auto-memory, unprocessed, received 2026-12-12): "Build hosts"'
-    wifi_line = f'- {wifi} (cli, unprocessed, received 2026-12-12): "The guest Wi-Fi network is called Larkspur."'
-    assert listed[1] == "\n".join(["## Unprocessed sources", notes_line, hosts_line, wifi_line])
+    assert listed[0].endswith("0 pages, 0 claims, 3 queued sources")
+    notes_line = f'- {notes} (mcp, queued, received 2026-12-12): "# Notes"'
+    hosts_line = f'- {hosts} (claude-code auto-memory, queued, received 2026-12-12): "Build hosts"'
+    wifi_line = f'- {wifi} (cli, queued, received 2026-12-12): "The guest Wi-Fi network is called Larkspur."'
+    assert listed[1] == "\n".join(["## Queued sources", notes_line, hosts_line, wifi_line])
     full = tokens(body(ask(index)))
     fewer = body(ask(index, budget=full - 1)).split("\n\n")[1].split("\n")
-    assert fewer == ["## Unprocessed sources", notes_line, hosts_line, "More: 1 more unprocessed source, from cli (1)"]
+    assert fewer == ["## Queued sources", notes_line, hosts_line, "More: 1 more queued source, from cli (1)"]
     head = tokens(listed[0])
     assert body(ask(index, budget=head)) == listed[0]
 
@@ -400,7 +400,7 @@ def test_the_map_counts_sources_it_cant_list_by_source(space):
     intake.tell(space, "Another note from the shell.\n", channel="cli", now=NOW)
     head = body(ask(index)).split("\n\n")[0]
     expected = (
-        f"{head}\n\n## Unprocessed sources\nMore: 12 more unprocessed sources, from cli (2), ~/notes/f0 (1), ~/notes/f1 (1), ~/notes/f2 (1), "
+        f"{head}\n\n## Queued sources\nMore: 12 more queued sources, from cli (2), ~/notes/f0 (1), ~/notes/f1 (1), ~/notes/f2 (1), "
         "~/notes/f3 (1), ~/notes/f4 (1), ~/notes/f5 (1), ~/notes/f6 (1), and 3 other sources"
     )
     assert body(ask(index, budget=tokens(expected))) == expected
@@ -414,9 +414,9 @@ def test_the_map_lists_only_the_latest_version_and_clips_long_lines(space):
     folded = intake.tell(space, FOLDED, channel="cli", now=NOW)["source"]
     plain = intake.tell(space, "A long line about the NAS pool and its scrubs. " * 5, channel="cli", now=NOW)["source"]
     listed = body(ask(index))
-    assert f'- {folded} (cli, unprocessed, received 2026-12-12): "The body comes first here."' in listed
+    assert f'- {folded} (cli, queued, received 2026-12-12): "The body comes first here."' in listed
     assert first not in listed
-    assert f'- {second} (claude-code auto-memory, unprocessed, received 2026-12-12): "Build hosts and their sizes"' in listed
+    assert f'- {second} (claude-code auto-memory, queued, received 2026-12-12): "Build hosts and their sizes"' in listed
     (line,) = [line for line in listed.split("\n") if line.startswith(f"- {plain} ")]
     quoted = line.split(": ", 1)[1]
     assert len(quoted) == 122 and quoted.endswith('..."')
@@ -430,7 +430,7 @@ def test_a_deletion_record_hides_the_file_and_itself(space):
     deleted = memory_origin(HOSTS_PATH, hosts, deleted=True)
     record = intake.tell(space, gone, channel="vacuum", media_type="text/plain", origin=deleted, now=NOW)["source"]
     listed = body(ask(index))
-    assert listed.split("\n\n")[0].endswith("0 pages, 0 claims, 1 unprocessed source")
+    assert listed.split("\n\n")[0].endswith("0 pages, 0 claims, 1 queued source")
     assert kept in listed and hosts not in listed and record not in listed
     assert body(ask(index, "arm64 build box")) == "No matches."
     assert body(ask(index, "longer source")) == "No matches."
@@ -445,7 +445,7 @@ def test_the_map_counts_unlisted_sources_by_project(space):
     origin = memory_origin("~/.claude/projects/-Users-me-kappa/memory/p.md", project="-Users-me-kappa")
     intake.tell(space, "A note about kappa.\n", channel="vacuum", origin=origin, now=NOW)
     head = body(ask(index)).split("\n\n")[0]
-    expected = f"{head}\n\n## Unprocessed sources\nMore: 7 more unprocessed sources, from -Users-me-delta (6), -Users-me-kappa (1)"
+    expected = f"{head}\n\n## Queued sources\nMore: 7 more queued sources, from -Users-me-delta (6), -Users-me-kappa (1)"
     assert body(ask(index, budget=tokens(expected))) == expected
 
 
@@ -521,23 +521,23 @@ def test_a_query_lists_the_items_it_shows_best_first(basic):
         assert other.shown == ()
 
 
-def test_shown_sources_name_their_raw_path_and_line(unprocessed):
-    _, index = unprocessed
+def test_shown_sources_name_their_raw_path_and_line(queued):
+    _, index = queued
     sources = [item for item in answer(index, "build box key").shown if item.kind == "source"]
-    assert sources and {item.raw_path for item in sources} == {UNPROCESSED_PATH}
+    assert sources and {item.raw_path for item in sources} == {QUEUED_PATH}
     assert {item.line for item in sources} <= {1, 2, 5} and all(item.claim_id is None for item in sources)
 
 
 def applied(space, text: str, *operations: dict) -> None:
-    """Processes text with these operations, under a policy that applies everything."""
+    """Distills text with these operations, under a policy that applies everything."""
     (space.root / ".knowr" / "approvals.yaml").write_text("version: 0\ndefaults:\n  action: auto\n")
     space.repo.run("commit", "--quiet", "-am", "apply everything")
     receipt = intake.tell(space, text, channel="mcp", now=NOW)
     index, sheets = Index(space), Worksheets()
     try:
-        sheet = process.worksheet(index, sheets, receipt["change"])
+        sheet = distill.worksheet(index, sheets, receipt["change"])
         payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Changes", "operations": list(operations), "skipped": []}
-        result = process.submit(space, index, sheets, sheet.id, payload)
+        result = distill.submit(space, index, sheets, sheet.id, payload)
         assert result["status"] == "applied", result.get("problems")
     finally:
         index.close()

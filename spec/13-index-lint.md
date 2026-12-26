@@ -18,9 +18,9 @@ All checks are deterministic. Each finding has a code, a page or claim, and a me
 | `duplicate` | Identical normalized claim text on different pages, which a [defrag](#defrag) merges |
 | `broken-link` | A relative Markdown link to a missing file |
 | `origin-deleted` | A source file the vacuum sent is gone |
-| `unprocessed-old` | An unprocessed or waiting change whose oldest source arrived more than `lint.old_after` ago (14 days by default) |
+| `queued-old` | A queued or waiting change whose oldest source arrived more than `lint.old_after` ago (14 days by default) |
 
-`knowr lint --worksheet` turns the findings that need judgment (`source-changed`, `origin-deleted`, `stale`, and `grounding`) into unprocessed changes on the `lint` channel, which a processing run resolves like any other, under the same approval rules and review:
+`knowr lint --worksheet` turns the findings that need judgment (`source-changed`, `origin-deleted`, `stale`, and `grounding`) into queued changes on the `lint` channel, which a distill run resolves like any other, under the same approval rules and review:
 
 - One change for each file the flagged claims cite, at most 25 claims each, and one for claims with no versioned file. Claims an open lint change already lists are left out.
 - The source lists each claim with its text and finding. Its envelope's `refers` names the newest version of the file, unless the vacuum reported it deleted, and the worksheet shows that version as another source (`s2`), already on main, for claims to cite. Nothing is copied.
@@ -30,7 +30,7 @@ All checks are deterministic. Each finding has a code, a page or claim, and a me
 
 ## Defrag
 
-A defrag puts everything about one subject in one place: a main page, and subpages when it's big ([04-store.md](04-store.md#pages)). knowr finds what to look at, the model that processes decides what goes where, and knowr moves the claims. It has four stages, and each starts once the changes of the one before are processed:
+A defrag puts everything about one subject in one place: a main page, and subpages when it's big ([04-store.md](04-store.md#pages)). knowr finds what to look at, the model that distills decides what goes where, and knowr moves the claims. It has four stages, and each starts once the changes of the one before are distilled:
 
 | Stage | What it looks at | What can happen |
 |---|---|---|
@@ -43,19 +43,19 @@ Closeness comes from the vectors of every current claim's text, page and heading
 
 **Fragmentation** is the share of claims whose closest claim is about another subject. A main page and its subpages are one subject. It isn't known until the search model has read every claim.
 
-**A run** opens an unprocessed change for each thing a stage looks at, at most `defrag.limit` in each stage, on the `defrag` channel. Its source says what to look at, trust is always `agent`, and it's never a duplicate. Claims in a dispute aren't strays and aren't merged. While changes of a run are unprocessed, no more are opened, and one whose claims or pages have gone is closed. What a run looked at isn't raised again, with these exceptions:
+**A run** opens a queued change for each thing a stage looks at, at most `defrag.limit` in each stage, on the `defrag` channel. Its source says what to look at, trust is always `agent`, and it's never a duplicate. Claims in a dispute aren't strays and aren't merged. While changes of a run are queued, no more are opened, and one whose claims or pages have gone is closed. What a run looked at isn't raised again, with these exceptions:
 
 - All the pages are gathered again when one of them wasn't there the last time, or at least 20% of its claims are newer. A page made by organizing another counts as there.
 - A page is organized again when at least 20% of its claims haven't been looked at there. The stage goes on until no page is left.
 
 Runs start:
 
-- on their own, with upkeep, when `defrag.enabled` is on, at least `defrag.every` after the last one, a model that processes is chosen and isn't paused, no other source waits to be processed, and the search model, when there is one, has read every claim;
+- on their own, with upkeep, when `defrag.enabled` is on, at least `defrag.every` after the last one, a model that distills is chosen and isn't paused, no other source waits to be distilled, and the search model, when there is one, has read every claim;
 - with `knowr defrag`, or **Defrag now** on the web UI's Health page.
 
 Each later stage of a run also waits for a chosen model that isn't paused, and for the search model to have read every claim.
 
-The watcher processes them after every other change. A worksheet has the claims to look at in full, the sections of their subjects' pages, and the paths of the other pages. A gather's has an outline of each page instead: its title, sections, and number of claims, the 3 claims most like the rest of the page, the 3 files most of its claims come from, up to 3 subjects its claims are near, and in `apart`, the pairs of pages that a person kept apart by rejecting or undoing a join. The instructions are the defrag guide (`src/knowr/schemas/defrag.md`, `knowr schema defrag`), version `defrag/0.1`, and `answer_with` names the operations an answer can have. `process` over MCP, and `knowr process` without `--model`, pass over a run's changes unless one is named. `knowr process --model` takes them in turn. The operations are in [`defrag-operations.schema.json`](../src/knowr/schemas/defrag-operations.schema.json):
+The watcher distills them after every other change. A worksheet has the claims to look at in full, the sections of their subjects' pages, and the paths of the other pages. A gather's has an outline of each page instead: its title, sections, and number of claims, the 3 claims most like the rest of the page, the 3 files most of its claims come from, up to 3 subjects its claims are near, and in `apart`, the pairs of pages that a person kept apart by rejecting or undoing a join. The instructions are the defrag guide (`src/knowr/schemas/defrag.md`, `knowr schema defrag`), version `defrag/0.1`, and `answer_with` names the operations an answer can have. `distill` over MCP, and `knowr distill` without `--model`, pass over a run's changes unless one is named. `knowr distill --model` takes them in turn. The operations are in [`defrag-operations.schema.json`](../src/knowr/schemas/defrag-operations.schema.json):
 
 | Operation | Stage | Fields | Effect |
 |---|---|---|---|
@@ -100,7 +100,7 @@ Built by replaying main's first-parent history (an apply counts at the apply com
 - `fact_claim_version`: claim ID, page, section, text, valid from/until, recorded from/to, status, replaced by, reason, strength, commit. Each change on main to a claim's text, sources, or dates closes its open row and opens a new one; a claim that only moves to another page or section keeps its row and the date it was recorded. Status is `current`, or, once the claim leaves main, `replaced` or `removed` (by a `Knowr-Remove` trailer, which gives the reason, or by an edit).
 - `current_claim`: a view of the `fact_claim_version` rows that are current and still open, which everything that reads claims as they are now uses.
 - `claim_source`: claim ID, raw path, line from/to, and whether it's for something kept from the claim it replaced, for current claims.
-- `doc`: what's searched, one row per claim, section of uncited text, page title, heading, page's frontmatter keywords, and line of an unprocessed source. A claim's row also has its passage: its page's title, its headings, and its text. The search model reads the passage, for searches, and the text alone, to compare claims.
+- `doc`: what's searched, one row per claim, section of uncited text, page title, heading, page's frontmatter keywords, and line of a queued source. A claim's row also has its passage: its page's title, its headings, and its text. The search model reads the passage, for searches, and the text alone, to compare claims.
 - `vector`: a passage, or a claim's text alone, and its vector. It holds one model's vectors, and they're made again when the model changes. Only passages with no vector yet are read, so a renamed page or heading has its claims read again. Vectors of passages no claim has are deleted. Empty when no model is used.
 - `change`: each open change's ID, the commit its branch is at, its status, and when that commit was made.
 

@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 from knowr.git import Repo
 
 MAIN = "refs/heads/main"
-UNPROCESSED_PREFIX = "refs/heads/knowr/c/"
+QUEUED_PREFIX = "refs/heads/knowr/c/"
 REJECTED_PREFIX = "refs/heads/knowr/rejected/"
 ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
 CHANGE_ID = re.compile(r"c[0-9a-hjkmnp-tv-z]{8}")
@@ -36,13 +36,13 @@ def new_id(repo: Repo) -> str:
     """Returns an unused change ID: c and 8 Crockford base32 characters."""
     while True:
         candidate = "c" + "".join(secrets.choice(ALPHABET) for _ in range(8))
-        if not repo.resolve(UNPROCESSED_PREFIX + candidate) and not repo.resolve(REJECTED_PREFIX + candidate):
+        if not repo.resolve(QUEUED_PREFIX + candidate) and not repo.resolve(REJECTED_PREFIX + candidate):
             return candidate
 
 
 def start(repo: Repo, change_id: str, base: str, files: Mapping[str, bytes | None], message: str, when: str) -> None:
     """Commits files on top of base as a new change's branch."""
-    repo.commit_files(UNPROCESSED_PREFIX.removeprefix("refs/heads/") + change_id, base, files, message, when)
+    repo.commit_files(QUEUED_PREFIX.removeprefix("refs/heads/") + change_id, base, files, message, when)
 
 
 def envelope_path(path: str) -> str:
@@ -57,21 +57,21 @@ def op_counts(text: str) -> dict[str, int]:
 
 
 def open_changes(repo: Repo) -> list[Change]:
-    """Unprocessed and waiting changes, oldest first. A change is waiting once approval rules have said so."""
+    """Queued and waiting changes, oldest first. A change is waiting once approval rules have said so."""
     fields = "%(refname)%00%(objectname)%00%(committerdate:unix)%00%(trailers:key=Knowr-Approvals,valueonly,separator=%x2C)"
     found = []
-    for line in repo.run("for-each-ref", f"--format={fields}", UNPROCESSED_PREFIX).splitlines():
+    for line in repo.run("for-each-ref", f"--format={fields}", QUEUED_PREFIX).splitlines():
         ref, head, updated, approvals = line.split("\0")
-        change_id = ref.removeprefix(UNPROCESSED_PREFIX)
+        change_id = ref.removeprefix(QUEUED_PREFIX)
         if CHANGE_ID.fullmatch(change_id):
-            status = "waiting" if approvals.strip().startswith("waiting") else "unprocessed"
+            status = "waiting" if approvals.strip().startswith("waiting") else "queued"
             found.append(Change(change_id, status, head, int(updated)))
     return sorted(found, key=lambda change: (change.updated, change.id))
 
 
-def unprocessed(repo: Repo) -> int:
-    """How many changes are unprocessed."""
-    return sum(change.status == "unprocessed" for change in open_changes(repo))
+def queued(repo: Repo) -> int:
+    """How many changes are queued."""
+    return sum(change.status == "queued" for change in open_changes(repo))
 
 
 def stored_sources(repo: Repo) -> list[StoredSource]:
@@ -82,7 +82,7 @@ def stored_sources(repo: Repo) -> list[StoredSource]:
         if not path.endswith(".json")
     ]
     for change in open_changes(repo):
-        found += [StoredSource(path, change.id, UNPROCESSED_PREFIX + change.id) for path in added_sources(repo, change.head)]
+        found += [StoredSource(path, change.id, QUEUED_PREFIX + change.id) for path in added_sources(repo, change.head)]
     return found
 
 

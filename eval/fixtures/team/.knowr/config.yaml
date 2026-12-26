@@ -3,7 +3,7 @@ description: "Team knowledge for the data platform team: pipelines, the warehous
 
 ask:
   default_budget: 2000
-  include_unprocessed: true
+  include_queued: true
 
 map:
   enabled: true

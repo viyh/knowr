@@ -45,7 +45,7 @@ ask:
   # The size of an answer, in tokens.
   default_budget: 2000
   # Include matching lines from sources that haven't been interpreted yet.
-  include_unprocessed: true
+  include_queued: true
 
 map:
   # The topic map: what ask returns with no query.
@@ -72,7 +72,7 @@ tell:
 
 defrag:
   # Gather what's about one subject, merge claims that say the same, and organize big pages,
-  # when no source waits to be processed. The model that processes does it.
+  # when no source waits to be distilled. The model that distills does it.
   enabled: true
   # How often, and the most changes in each stage.
   every: 1d
@@ -84,7 +84,7 @@ defrag:
   page_size: 50
 
 lint:
-  # How long a change can stay unprocessed or waiting before knowr lint lists it.
+  # How long a change can stay queued or waiting before knowr lint lists it.
   old_after: 14d
 
 # The trust each channel's sources get: agent or imported, or owner for ui, what a person adds in the web UI.

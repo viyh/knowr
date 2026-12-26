@@ -60,7 +60,7 @@ agy mcp add knowr -- docker exec -i knowr knowr mcp
 
 From then on, every agent you connect can find it.
 
-**Next,** choose [a model to organize](docs/processing.md) what knowr is told, and [bring in the memories](docs/vacuum.md) your agents already have.
+**Next,** choose [a model to organize](docs/distill.md) what knowr is told, and [bring in the memories](docs/vacuum.md) your agents already have.
 
 ## Web UI
 
@@ -81,7 +81,7 @@ From then on, every agent you connect can find it.
 **Set up**
 
 - [Connecting agents](docs/connecting-agents.md): Claude Code, Codex, agy, Claude Desktop, and Ollama, with hooks
-- [Processing](docs/processing.md): a local or hosted model that turns notes into claims
+- [Distill](docs/distill.md): a local or hosted model that turns notes into claims
 - [The vacuum](docs/vacuum.md): bringing in the memories your agents already have
 - [Defrag](docs/defrag.md): how knowr keeps itself tidy
 - [Searching by meaning](docs/search.md): the search model, and using another

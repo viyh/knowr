@@ -602,18 +602,18 @@ def store(tmp_path, monkeypatch):
     return data
 
 
-def test_process_watcher_and_its_checks_run_as_knowrs_user(store, docker, monkeypatch):
+def test_distill_watcher_and_its_checks_run_as_knowrs_user(store, docker, monkeypatch):
     monkeypatch.setenv("FAKE_INSPECT", os.environ["FAKE_INSPECT"] + "\\00371000:1000")
-    assert run("knowr-process", "qwen").returncode == 0
+    assert run("knowr-distill", "qwen").returncode == 0
     runs = [call for call in docker() if call[0] == "run"]
     assert len(runs) == 3 and all(call[call.index("--user") + 1] == "1000:1000" for call in runs)
 
 
-def test_process_watcher_is_isolated_and_sees_only_what_it_needs(store, docker):
-    result = run("knowr-process", "--print")
+def test_distill_watcher_is_isolated_and_sees_only_what_it_needs(store, docker):
+    result = run("knowr-distill", "--print")
     assert result.returncode == 0, result.stderr
     args = parse_command(result.stdout)
-    assert args[:7] == ["docker", "run", "-d", "--name", "knowr-process", "--restart", "unless-stopped"]
+    assert args[:7] == ["docker", "run", "-d", "--name", "knowr-distill", "--restart", "unless-stopped"]
     for option in (["--read-only"], ["--cap-drop", "ALL"], ["--security-opt", "no-new-privileges"], ["-e", "TZ=America/Los_Angeles"]):
         assert any(args[i : i + len(option)] == option for i in range(len(args))), option
     assert "--add-host=host.docker.internal:host-gateway" in args and "--network" not in args
@@ -622,14 +622,14 @@ def test_process_watcher_is_isolated_and_sees_only_what_it_needs(store, docker):
         "type=tmpfs,dst=/data,tmpfs-mode=0755",
         f"type=bind,src={store}/models.yaml,dst=/data/models.yaml,readonly",
         f"type=bind,src={store}/runner.key,dst=/data/runner.key,readonly",
-        f"type=bind,src={store}/failed-processes,dst=/data/failed-processes",
+        f"type=bind,src={store}/failed-runs,dst=/data/failed-runs",
         "type=tmpfs,dst=/var/cache/knowr,readonly",
     ]
-    assert args[-6:] == ["knowr", "knowr", "process", "--watch", "--keep-failed", "/data/failed-processes"]
-    assert not (store / "failed-processes").exists()
+    assert args[-6:] == ["knowr", "knowr", "distill", "--watch", "--keep-failed", "/data/failed-runs"]
+    assert not (store / "failed-runs").exists()
     listing = docker()[2]
     assert listing[:2] == ["run", "--rm"] and "--network" in listing and listing[listing.index("--network") + 1] == "none"
-    assert f"type=bind,src={store}/models.yaml,dst=/data/models.yaml,readonly" in listing and listing[-2:] == ["process", "--mounts"]
+    assert f"type=bind,src={store}/models.yaml,dst=/data/models.yaml,readonly" in listing and listing[-2:] == ["distill", "--mounts"]
     assert "not-a-real-key" not in result.stdout + result.stderr
 
 
@@ -644,7 +644,7 @@ def test_process_watcher_is_isolated_and_sees_only_what_it_needs(store, docker):
 def test_watchers_run_the_image_the_knowr_container_runs(claude, store, monkeypatch, env, image):
     for name, value in env.items():
         monkeypatch.setenv(name, value)
-    result = run("knowr-process", "--print")
+    result = run("knowr-distill", "--print")
     assert result.returncode == 0, result.stderr
     assert parse_command(result.stdout)[-6] == image
     monkeypatch.delenv("FAKE_INSPECT")
@@ -653,86 +653,86 @@ def test_watchers_run_the_image_the_knowr_container_runs(claude, store, monkeypa
     assert parse_command(result.stdout)[-4:] == [image, "knowr", "vacuum", "claude-code"], result.stderr
 
 
-def test_process_watcher_replaces_a_running_one_and_passes_its_options_on(store, docker):
-    result = run("knowr-process", "claude", "--space", "work", "--interval", "2m")
+def test_distill_watcher_replaces_a_running_one_and_passes_its_options_on(store, docker):
+    result = run("knowr-distill", "claude", "--space", "work", "--interval", "2m")
     assert result.returncode == 0, result.stderr
     *_, chosen, check, removal, started = docker()
     assert chosen == ["exec", "knowr", "knowr", "model", "use", "claude"] and check[-1] == "--check"
-    assert removal == ["rm", "-f", "knowr-process"]
-    assert started[-8:] == ["process", "--watch", "--keep-failed", "/data/failed-processes", "--space", "work", "--interval", "2m"] and started[:2] == ["run", "-d"]
-    assert (store / "failed-processes").stat().st_mode & 0o777 == 0o700
-    assert "docker run -d --name knowr-process" in result.stderr
+    assert removal == ["rm", "-f", "knowr-distill"]
+    assert started[-8:] == ["distill", "--watch", "--keep-failed", "/data/failed-runs", "--space", "work", "--interval", "2m"] and started[:2] == ["run", "-d"]
+    assert (store / "failed-runs").stat().st_mode & 0o777 == 0o700
+    assert "docker run -d --name knowr-distill" in result.stderr
 
 
-def test_process_watcher_refuses_what_it_shouldnt_mount(store, tmp_path, monkeypatch):
+def test_distill_watcher_refuses_what_it_shouldnt_mount(store, tmp_path, monkeypatch):
     needed = tmp_path / "needed.txt"
     for listed, error in (
         ("models.yaml\n../secrets\n", "the image named a file outside the data folder: ../secrets"),
         ("models.yaml\n/etc/passwd\n", "the image named a file outside the data folder: /etc/passwd"),
     ):
         needed.write_text(listed)
-        result = run("knowr-process", "qwen", "--print")
+        result = run("knowr-distill", "qwen", "--print")
         assert result.returncode == 1 and error in result.stderr, (listed, result.stderr)
     (store / "linked.key").symlink_to(store / "runner.key")
     needed.write_text("models.yaml\nlinked.key\n")
-    assert "linked.key isn't a file" in run("knowr-process", "qwen", "--print").stderr
+    assert "linked.key isn't a file" in run("knowr-distill", "qwen", "--print").stderr
     needed.write_text("models.yaml\n")
-    (store / "failed-processes").symlink_to(store)
-    assert "failed-processes is a link" in run("knowr-process", "qwen", "--print").stderr
+    (store / "failed-runs").symlink_to(store)
+    assert "failed-runs is a link" in run("knowr-distill", "qwen", "--print").stderr
     monkeypatch.setenv("FAKE_STATUS", "1")
-    assert run("knowr-process", "qwen", "--print").returncode == 1
+    assert run("knowr-distill", "qwen", "--print").returncode == 1
 
 
-def test_process_watcher_checks_the_model_and_starts_anyway(store, docker, monkeypatch):
-    result = run("knowr-process", "sonnet")
+def test_distill_watcher_checks_the_model_and_starts_anyway(store, docker, monkeypatch):
+    result = run("knowr-distill", "sonnet")
     assert result.returncode == 0 and "starting the watcher anyway" not in result.stderr
     check = next(call for call in docker() if call[-1] == "--check")
     assert check[:2] == ["run", "--rm"] and "--network" not in check and f"type=bind,src={store}/runner.key,dst=/data/runner.key,readonly" in check
     monkeypatch.setenv("FAKE_CHECK_STATUS", "1")
-    result = run("knowr-process", "sonnet")
-    assert result.returncode == 0 and "knowr-process: starting the watcher anyway; it keeps trying" in result.stderr
+    result = run("knowr-distill", "sonnet")
+    assert result.returncode == 0 and "knowr-distill: starting the watcher anyway; it keeps trying" in result.stderr
     assert docker()[-1][:2] == ["run", "-d"]
 
 
-def test_process_watcher_uses_the_model_chosen_before(store, docker, monkeypatch):
-    assert run("knowr-process").returncode == 0
+def test_distill_watcher_uses_the_model_chosen_before(store, docker, monkeypatch):
+    assert run("knowr-distill").returncode == 0
     assert ["exec", "knowr", "knowr", "model", "use"] in docker()
     monkeypatch.setenv("FAKE_EXEC_STATUS", "1")
     started = len(docker())
-    assert run("knowr-process").returncode == 1
+    assert run("knowr-distill").returncode == 1
     assert not any(call[0] == "rm" or call[:2] == ["run", "-d"] for call in docker()[started:])
 
 
-def test_printing_the_process_command_chooses_nothing(store, docker):
-    result = run("knowr-process", "sonnet", "--print")
+def test_printing_the_distill_command_chooses_nothing(store, docker):
+    result = run("knowr-distill", "sonnet", "--print")
     assert result.stdout.startswith("docker exec knowr knowr model use sonnet\ndocker run -d ")
     assert not any(call[0] == "exec" for call in docker())
 
 
-def test_process_watcher_starts_without_a_missing_key_and_says_so(store):
+def test_distill_watcher_starts_without_a_missing_key_and_says_so(store):
     (store / "runner.key").unlink()
-    result = run("knowr-process", "--print")
+    result = run("knowr-distill", "--print")
     assert result.returncode == 0 and "runner.key" not in result.stdout
-    assert f"there is no runner.key in {store}, so models that need it cannot process" in result.stderr
+    assert f"there is no runner.key in {store}, so models that need it cannot distill" in result.stderr
 
 
-def test_process_watcher_needs_knowrs_data_in_a_host_folder(store, monkeypatch):
+def test_distill_watcher_needs_knowrs_data_in_a_host_folder(store, monkeypatch):
     socket = "volume\\0037knowr-run\\0037/var/lib/docker/volumes/knowr-run/_data"
     monkeypatch.setenv("FAKE_INSPECT", f"{socket}\\0037\\0037volume\\0037/var/lib/docker/volumes/knowr-data/_data")
-    assert "needs knowr's data folder on this computer, for models.yaml: start knowr with -v ~/knowr:/data" in run("knowr-process", "qwen", "--print").stderr
+    assert "needs knowr's data folder on this computer, for models.yaml: start knowr with -v ~/knowr:/data" in run("knowr-distill", "qwen", "--print").stderr
     monkeypatch.setenv("FAKE_INSPECT", f"{socket}\\0037\\0037bind\\0037{store / 'nowhere'}")
-    assert "there's no models.yaml in" in run("knowr-process", "qwen", "--print").stderr
+    assert "there's no models.yaml in" in run("knowr-distill", "qwen", "--print").stderr
 
 
 @pytest.mark.parametrize("args", [["qwen", "claude"], ["qwen", "--bogus"], ["qwen", "--space"]])
-def test_process_watcher_usage_errors(store, args):
-    result = run("knowr-process", *args)
-    assert result.returncode == 2 and "Usage: knowr-process" in result.stderr
+def test_distill_watcher_usage_errors(store, args):
+    result = run("knowr-distill", *args)
+    assert result.returncode == 2 and "Usage: knowr-distill" in result.stderr
 
 
 @pytest.mark.parametrize("interval, error", [("soon", "--interval needs a time"), ("0s", "--interval must be more than 0")])
-def test_process_watcher_checks_the_interval(store, interval, error):
-    result = run("knowr-process", "qwen", "--interval", interval, "--print")
+def test_distill_watcher_checks_the_interval(store, interval, error):
+    result = run("knowr-distill", "qwen", "--interval", interval, "--print")
     assert result.returncode == 1 and error in result.stderr
 
 

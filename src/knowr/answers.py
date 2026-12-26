@@ -1,4 +1,4 @@
-"""Processing one change with a model: asking for the operations, sending back what knowr finds wrong, and trying again."""
+"""Distilling one change with a model: asking for the operations, sending back what knowr finds wrong, and trying again."""
 
 import json
 import re
@@ -97,10 +97,10 @@ class Outcome:
     """How many problems of each kind the failed tries had, together."""
 
 
-def process(
+def distill(
     client, space: str, name: str, entry: dict, change: str, guide: str, schema: dict, before_call: Callable[[], None] | None = None
 ) -> Outcome:
-    """Processes an unprocessed change with a backend. A backend whose answers keep failing leaves the change unprocessed.
+    """Distills a queued change with a backend. A backend whose answers keep failing leaves the change queued.
 
     Each retry sends the prompt with only the last answer and what was wrong with it, so the conversation doesn't
     grow past the model's context on a large worksheet, and asks for only the fixes, which are worked into the last
@@ -110,7 +110,7 @@ def process(
     for on its own, until a part is a single line. When a part's fixes stay unusable, its last answer is submitted
     again as it was, so the last try can still keep what passes. The outcome carries every reply and each submission's problems.
     before_call runs before each request to the backend, and may raise to stop."""
-    sheet = client.post("s", space, "process", body={"change": change})
+    sheet = client.post("s", space, "distill", body={"change": change})
     if str(sheet.get("instructions")).startswith("defrag/"):
         guide, schema = client.get("schema", "defrag")["text"], client.get("schema", "defrag-operations")
         items = schema["properties"]["operations"]["items"]
@@ -138,7 +138,7 @@ def process(
             asking.split(number)
             continue
         if answer is None:
-            return outcome("unprocessed", 0, 0, text or "no answer")
+            return outcome("queued", 0, 0, text or "no answer")
         bases.append(base)
         answers.append(answer)
         shown.append(text)
@@ -149,19 +149,19 @@ def process(
         submission["schema"] = "knowr.operations/0"
         submission["worksheet"] = sheet["worksheet"]
         tries += 1
-        result = client.post("s", space, "process", body={**submission, "agent": agent})
+        result = client.post("s", space, "distill", body={**submission, "agent": agent})
         operations = submission.get("operations")
         submitted.append({"operations": len(operations) if isinstance(operations, list) else None, "problems": result.get("problems") or []})
         status = result.get("status") if isinstance(result, dict) else None
         failed = result.get("failed") or {}
         if status not in ("invalid", "waiting", "applied"):
-            return outcome("unprocessed", tries, 0, f"knowr didn't take the answer as a submission (status {status!r})")
+            return outcome("queued", tries, 0, f"knowr didn't take the answer as a submission (status {status!r})")
         if status != "invalid":
             kept = len(operations if isinstance(operations, list) else []) - len(result.get("dropped") or [])
             return outcome(status, tries, kept, result.get("approvals") or "")
         last = "; ".join(_problem_line(item) for item in result.get("problems", [])[:3])
         if result.get("tries_left", 0) <= 0:
-            return outcome("unprocessed", tries, 0, last)
+            return outcome("queued", tries, 0, last)
         grouped = {0: result.get("problems", [])} if len(parts) == 1 else _by_part(result.get("problems", []), answers, parts)
         for number, problems in grouped.items():
             feedback = "knowr checked that answer and found these problems:\n" + json.dumps(problems, indent=1, ensure_ascii=False)

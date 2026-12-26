@@ -1,4 +1,4 @@
-"""Reviewing changes: what a person sees, and approving, rejecting, or sending one back to be processed again.
+"""Reviewing changes: what a person sees, and approving, rejecting, or sending one back to be distilled again.
 
 Approving replays the change's commits onto main, adds the decision to the last one, and fast-forwards
 the space's working tree. Rejecting adds the decision as an empty commit and moves the branch aside.
@@ -41,7 +41,7 @@ class Applied:
 
 def summary(repo: Repo) -> list[dict]:
     """Open changes, by when their source arrived, each with its sources, where they came from, how the first one starts,
-    and, once processed, its summary and the approval rules."""
+    and, once distilled, its summary and the approval rules."""
     items = changes.open_changes(repo)
     added = {item.id: changes.added_sources(repo, item.head) for item in items}
     blobs = repo.read_blobs(f"{item.head}:{name}" for item in items for path in added[item.id] for name in (path, changes.envelope_path(path)))
@@ -50,7 +50,7 @@ def summary(repo: Repo) -> list[dict]:
         paths = added[item.id]
         text = blobs[f"{item.head}:{paths[0]}"].decode(errors="replace") if paths else ""
         origins = [_origin(json.loads(blobs[f"{item.head}:{changes.envelope_path(path)}"])) for path in paths]
-        processed = _page_commit(repo, item.head)
+        distilled = _page_commit(repo, item.head)
         found.append({
             "change": item.id,
             "status": item.status,
@@ -59,9 +59,9 @@ def summary(repo: Repo) -> list[dict]:
             "sources": paths,
             "origins": origins,
             "starts": starts(text, origins == ["told via defrag"]),
-            "summary": repo.run("log", "-1", "--format=%s", item.head).strip() if processed else None,
-            "approvals": _trailer(repo, item.head, "Knowr-Approvals") if processed else None,
-            "arrived": int(repo.run("log", "-1", "--format=%at", f"{item.head}^" if processed else item.head).strip()),
+            "summary": repo.run("log", "-1", "--format=%s", item.head).strip() if distilled else None,
+            "approvals": _trailer(repo, item.head, "Knowr-Approvals") if distilled else None,
+            "arrived": int(repo.run("log", "-1", "--format=%at", f"{item.head}^" if distilled else item.head).strip()),
         })  # fmt: skip
     found.sort(key=lambda entry: (entry["arrived"], entry["change"]))
     return found
@@ -75,7 +75,7 @@ def starts(text: str, defrag: bool = False) -> str:
 
 def name(repo: Repo, change_id: str) -> str | None:
     """What an open change is called: how its first source starts."""
-    head = repo.resolve(changes.UNPROCESSED_PREFIX + change_id) if changes.CHANGE_ID.fullmatch(change_id) else None
+    head = repo.resolve(changes.QUEUED_PREFIX + change_id) if changes.CHANGE_ID.fullmatch(change_id) else None
     for path in changes.added_sources(repo, head)[:1] if head else ():
         return starts(repo.show(head, path).decode("utf-8", "replace"), json.loads(repo.show(head, changes.envelope_path(path)))["channel"] == "defrag")
     return None
@@ -89,7 +89,7 @@ def _origin(envelope: dict) -> str:
 def detail(repo: Repo, change_id: str) -> dict:
     """What a reviewer needs: the sources as stored (redactions shown), the page commit's message, and the
     diff of the pages. A change that has applied is shown as it applied, with its decision."""
-    if not changes.CHANGE_ID.fullmatch(change_id) or repo.resolve(changes.UNPROCESSED_PREFIX + change_id):
+    if not changes.CHANGE_ID.fullmatch(change_id) or repo.resolve(changes.QUEUED_PREFIX + change_id):
         head = _head(repo, change_id)
         base = repo.run("merge-base", changes.MAIN, head).strip()
         added = changes.added_sources(repo, head)
@@ -111,26 +111,26 @@ def detail(repo: Repo, change_id: str) -> dict:
             "redacted": "redacted_from" in envelope,
             "text": repo.show(head, path).decode("utf-8", "replace"),
         })  # fmt: skip
-    processed = _page_commit(repo, head)
+    distilled = _page_commit(repo, head)
     diff, message, pages, notes, reasons = "", None, [], [], []
-    if processed:
-        diff = repo.run("diff", "--no-color", "--no-renames", f"{processed}^", processed, "--", ".", ":(exclude)raw/")
-        message = repo.run("log", "-1", "--format=%B", processed).strip()
+    if distilled:
+        diff = repo.run("diff", "--no-color", "--no-renames", f"{distilled}^", distilled, "--", ".", ":(exclude)raw/")
+        message = repo.run("log", "-1", "--format=%B", distilled).strip()
         paragraphs = message.split("\n\n")
         notes = [line for paragraph in paragraphs[1:-1] for line in paragraph.splitlines()]
-        approvals = _trailer(repo, processed, "Knowr-Approvals")
+        approvals = _trailer(repo, distilled, "Knowr-Approvals")
         reasons = reasons_in(approvals)
         removed = {}
-        for line in repo.run("log", "-1", "--format=%(trailers:key=Knowr-Remove,valueonly)", processed).splitlines():
+        for line in repo.run("log", "-1", "--format=%(trailers:key=Knowr-Remove,valueonly)", distilled).splitlines():
             claim_id, _, reason = line.partition(": ")
             removed[claim_id.strip()] = reason.strip()
-        pages = page_changes(repo, f"{processed}^", processed, removed, applied["settled"] if applied else {})
+        pages = page_changes(repo, f"{distilled}^", distilled, removed, applied["settled"] if applied else {})
     for entry in sources:
         entry["previous"] = (entry["origin"] or {}).get("previous")
     if applied is not None:
         status = "undone" if applied["undone"] else "applied"
     else:
-        status = "waiting" if processed and _trailer(repo, head, "Knowr-Approvals").startswith("waiting") else "unprocessed"
+        status = "waiting" if distilled and _trailer(repo, head, "Knowr-Approvals").startswith("waiting") else "queued"
     return {
         "change": change_id,
         "status": status,
@@ -255,7 +255,7 @@ def apply(space: Space, change_id: str, head: str, decision: str) -> Applied:
     """Applies the change whose branch is at head, adding the decision trailer; the caller holds the write lock."""
     new, pages = _replay(space.repo, head, decision)
     fast_forward(space, new)
-    space.repo.run("update-ref", "-d", changes.UNPROCESSED_PREFIX + change_id, head)
+    space.repo.run("update-ref", "-d", changes.QUEUED_PREFIX + change_id, head)
     return Applied(new, pages)
 
 
@@ -269,27 +269,27 @@ def reject(space: Space, change_id: str, name: str, reason: str, head: str | Non
         tree = repo.run("rev-parse", f"{current}^{{tree}}").strip()
         commit = repo.run("commit-tree", tree, "-p", current, input=message).strip()
         repo.update_ref(changes.REJECTED_PREFIX + change_id, commit, "")
-        repo.run("update-ref", "-d", changes.UNPROCESSED_PREFIX + change_id, current)
+        repo.run("update-ref", "-d", changes.QUEUED_PREFIX + change_id, current)
     return commit
 
 
 def redo(space: Space, change_id: str, head: str | None = None) -> str:
-    """Drops a waiting change's page commit, so it's unprocessed again and gets a new worksheet."""
+    """Drops a waiting change's page commit, so it's queued again and gets a new worksheet."""
     repo = space.repo
     with repo.write_lock():
-        previous = unprocess(repo, change_id, _head(repo, change_id, head))
+        previous = requeue(repo, change_id, _head(repo, change_id, head))
         if previous is None:
-            raise ReviewError(409, f"change {change_id} hasn't been processed yet")
+            raise ReviewError(409, f"change {change_id} hasn't been distilled yet")
     return previous
 
 
-def unprocess(repo: Repo, change_id: str, head: str) -> str | None:
-    """Drops a change's page commit and returns its source commit, or None if it hasn't been processed. The caller holds the write lock."""
-    processed = _page_commit(repo, head)
-    if processed is None:
+def requeue(repo: Repo, change_id: str, head: str) -> str | None:
+    """Drops a change's page commit and returns its source commit, or None if it hasn't been distilled. The caller holds the write lock."""
+    distilled = _page_commit(repo, head)
+    if distilled is None:
         return None
-    previous = repo.run("rev-parse", f"{processed}^").strip()
-    repo.update_ref(changes.UNPROCESSED_PREFIX + change_id, previous, head)
+    previous = repo.run("rev-parse", f"{distilled}^").strip()
+    repo.update_ref(changes.QUEUED_PREFIX + change_id, previous, head)
     return previous
 
 
@@ -392,7 +392,7 @@ def undo(space: Space, change_id: str, name: str, reason: str, redo: bool = Fals
     """Undoes an applied change in a new commit on main. Claims it added go, claims it replaced, edited, or removed
     come back, and a page it created goes once it has no claims left; a claim changed since is left as it is and
     named. For a settled dispute, the claims it removed come back, no longer in dispute with those that stayed; if it
-    kept or removed all of them, the dispute is open again. With redo, its sources move from main to a new change, to be processed again."""
+    kept or removed all of them, the dispute is open again. With redo, its sources move from main to a new change, to be distilled again."""
     reason = _reason(reason, "undoing")
     repo = space.repo
     with repo.write_lock():
@@ -420,9 +420,9 @@ def undo(space: Space, change_id: str, name: str, reason: str, redo: bool = Fals
             removes = {claim_id: text for claim_id, text in removes.items() if claim_id not in back}
         sources = [path for path in repo.run("diff", "--name-only", "--diff-filter=A", applied["base"], last, "--", "raw/").splitlines()]
         if redo and not sources:
-            raise ReviewError(409, f"change {change_id} has no sources to process again; undo it without redo")
+            raise ReviewError(409, f"change {change_id} has no sources to distill again; undo it without redo")
         if redo and kept:
-            raise ReviewError(409, f"change {change_id} can't go back to be processed: later changes changed {len(kept)} of its claims; undo it without redo")
+            raise ReviewError(409, f"change {change_id} can't go back to be distilled: later changes changed {len(kept)} of its claims; undo it without redo")
         if redo:
             for path in sources:
                 files[path] = None
@@ -535,8 +535,8 @@ def _lines(page, claim) -> tuple[str, str | None]:
 
 
 def close_replaced(space: Space, newest: frozenset[str] = frozenset()) -> list[str]:
-    """Among open sources from the same origin, only the newest waits to be processed. An older one is dropped from
-    its change, which is processed again without it; a change left with no sources is closed. Sources in newest,
+    """Among open sources from the same origin, only the newest waits to be distilled. An older one is dropped from
+    its change, which is distilled again without it; a change left with no sources is closed. Sources in newest,
     the ones that just arrived, count as newer than any other. Returns a line for each change it changed."""
     repo = space.repo
     done = []
@@ -569,24 +569,24 @@ def close_replaced(space: Space, newest: frozenset[str] = frozenset()) -> list[s
                 tree = repo.run("rev-parse", f"{head}^{{tree}}").strip()
                 commit = repo.run("commit-tree", tree, "-p", head, input=message).strip()
                 repo.update_ref(changes.REJECTED_PREFIX + change_id, commit, "")
-                repo.run("update-ref", "-d", changes.UNPROCESSED_PREFIX + change_id, head)
+                repo.run("update-ref", "-d", changes.QUEUED_PREFIX + change_id, head)
                 done.append(f"closed change {change_id}: newer versions of its sources are in {newer}")
                 continue
             commit = _without_sources(repo, head, dropped, {sha for path in dropped for sha in hashes[path]})
-            repo.update_ref(changes.UNPROCESSED_PREFIX + change_id, commit, head)
+            repo.update_ref(changes.QUEUED_PREFIX + change_id, commit, head)
             done.append(f"dropped {plural(len(dropped), 'source')} from change {change_id}: newer versions are in {newer}")
     return done
 
 
 def apply_deletions(space: Space) -> list[str]:
-    """Applies each unprocessed change whose sources only record deleted files, without processing, since there's nothing
-    in them to process. For files the vacuum's list no longer has, the claims that came only from them go too, unless
+    """Applies each queued change whose sources only record deleted files, without distilling, since there's nothing
+    in them to distill. For files the vacuum's list no longer has, the claims that came only from them go too, unless
     the space keeps them. Returns a line for each change it applied."""
     repo = space.repo
     done = []
     with repo.write_lock():
         for item in changes.open_changes(repo):
-            if item.status != "unprocessed":
+            if item.status != "queued":
                 continue
             added = changes.added_sources(repo, item.head)
             names = [f"{item.head}:{changes.envelope_path(path)}" for path in added]
@@ -596,7 +596,7 @@ def apply_deletions(space: Space) -> list[str]:
                 continue
             left = {(origin["tool"], origin["path"]) for origin in origins if origin.get("uncollected")}
             head = _without_claims(repo, item.head, left) if left and space.config["tell"]["uncollected"] == "remove" else None
-            branch = changes.UNPROCESSED_PREFIX + item.id
+            branch = changes.QUEUED_PREFIX + item.id
             try:
                 if head is None:
                     applied = apply(space, item.id, item.head, DELETIONS)
@@ -662,7 +662,7 @@ def _without_claims(repo: Repo, head: str, left: Collection[tuple[str, str]]) ->
 def _without_sources(repo: Repo, head: str, dropped: Mapping[str, str], hashes: set[str]) -> str:
     """The change's source commit made again without the dropped sources (each mapped to the change with its newer
     version), keeping its parent, date, and message but the dropped sources' Knowr-Source trailers, and adding a
-    Knowr-Replaced trailer for each. A page commit on top is left behind, so the change is processed again."""
+    Knowr-Replaced trailer for each. A page commit on top is left behind, so the change is distilled again."""
     commit = repo.run("rev-parse", f"{head}^").strip() if _page_commit(repo, head) else head
     parent = repo.run("rev-parse", f"{commit}^").strip()
     message, author_date, committer_date = repo.run("log", "-1", "--format=%B%x00%aI%x00%cI", commit).rsplit("\0", 2)
@@ -678,7 +678,7 @@ def _without_sources(repo: Repo, head: str, dropped: Mapping[str, str], hashes: 
 def _head(repo: Repo, change_id: str, expected: str | None = None) -> str:
     if not changes.CHANGE_ID.fullmatch(change_id):
         raise ReviewError(400, f"{change_id!r} isn't a change ID such as c7c2m9q4h")
-    head = repo.resolve(changes.UNPROCESSED_PREFIX + change_id)
+    head = repo.resolve(changes.QUEUED_PREFIX + change_id)
     if head is None:
         raise ReviewError(404, f"there's no open change {change_id}")
     if expected is not None and head != expected:
@@ -687,7 +687,7 @@ def _head(repo: Repo, change_id: str, expected: str | None = None) -> str:
 
 
 def _page_commit(repo: Repo, head: str) -> str | None:
-    """The change's page commit, which is its head once it has been processed."""
+    """The change's page commit, which is its head once it has been distilled."""
     return head if _trailer(repo, head, "Knowr-Ops") else None
 
 
@@ -724,11 +724,11 @@ def _merge_tree(repo: Repo, base: str, ours: str, theirs: str) -> str:
     try:
         out = repo.run("merge-tree", "--write-tree", "--name-only", "--no-messages", f"--merge-base={base}", ours, theirs)
     except GitError:
-        raise ReviewError(409, "the change conflicts with changes on main; send it back to be processed again, or reject it") from None
+        raise ReviewError(409, "the change conflicts with changes on main; send it back to be distilled again, or reject it") from None
     return out.splitlines()[0].strip()
 
 
-def _check_claims(repo: Repo, tip: str, changed: list[str], instead: str = "send the change back to be processed again") -> None:
+def _check_claims(repo: Repo, tip: str, changed: list[str], instead: str = "send the change back to be distilled again") -> None:
     """In a commit made for main, every claim ID on the changed pages must be unique in the space. instead is what to
     do when one isn't."""
     if not changed:

@@ -14,14 +14,14 @@
       "description": "The time zone for the dates and times knowr records and shows. TZ, if set, comes first; without either, UTC.",
       "pattern": "^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$"
     },
-    "process": {
+    "distill": {
       "type": "object",
-      "description": "Processing by a model.",
+      "description": "Distilling by a model.",
       "additionalProperties": false,
       "default": {},
       "properties": {
-        "model": {"type": "string", "title": "a model's name in models.yaml", "description": "The model in models.yaml that processes.", "pattern": "^[a-z0-9][a-z0-9._-]{0,39}$"},
-        "interval": {"type": "string", "title": "a time such as 30s, 5m, or 1h", "description": "How often processing checks for unprocessed changes.", "pattern": "^[1-9][0-9]{0,4}[smh]$", "default": "60s"}
+        "model": {"type": "string", "title": "a model's name in models.yaml", "description": "The model in models.yaml that distills.", "pattern": "^[a-z0-9][a-z0-9._-]{0,39}$"},
+        "interval": {"type": "string", "title": "a time such as 30s, 5m, or 1h", "description": "How often distilling checks for queued changes.", "pattern": "^[1-9][0-9]{0,4}[smh]$", "default": "60s"}
       }
     },
     "search": {

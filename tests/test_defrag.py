@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from knowr import close, defrag, lint, process, review, waiting
+from knowr import close, defrag, distill, lint, review, waiting
 from knowr.close import Group
 from knowr.index import Index
 from knowr.instance import Space
@@ -40,8 +40,8 @@ def opened(space, group):
 def answered(boats, group, *operations):
     space, index = boats
     change, sheets = opened(space, group), Worksheets()
-    sheet = process.worksheet(index, sheets, change)
-    result = process.submit(space, index, sheets, sheet.id, {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Tidied", "operations": list(operations)})
+    sheet = distill.worksheet(index, sheets, change)
+    result = distill.submit(space, index, sheets, sheet.id, {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Tidied", "operations": list(operations)})
     return change, result
 
 
@@ -141,10 +141,10 @@ def test_a_run_is_due_when_nothing_else_waits():
     now = datetime.now().astimezone()
 
     def state(**fields):
-        return defrag.State(0.4, {}, 9, 3, fields.get("open", 0), fields.get("unprocessed", 0), fields.get("last"), {**SETTINGS, "enabled": fields.get("enabled", True)})
+        return defrag.State(0.4, {}, 9, 3, fields.get("open", 0), fields.get("queued", 0), fields.get("last"), {**SETTINGS, "enabled": fields.get("enabled", True)})
 
     assert defrag.due(state(), None, now)
-    assert not defrag.due(state(unprocessed=1), None, now) and not defrag.due(state(open=1), None, now) and not defrag.due(state(enabled=False), None, now)
+    assert not defrag.due(state(queued=1), None, now) and not defrag.due(state(open=1), None, now) and not defrag.due(state(enabled=False), None, now)
     assert not defrag.due(state(), now - timedelta(hours=23), now) and defrag.due(state(), now - timedelta(hours=25), now)
     assert not defrag.due(state(last=(now - timedelta(hours=2)).isoformat()), None, now)
 
@@ -186,9 +186,9 @@ def test_a_merge_cant_drop_a_word_that_limits_the_claim(boats):
 def test_a_merge_that_loses_words_waits_unless_the_setting_is_off(boats):
     space, _ = boats
     change, sheets = opened(space, SAME), Worksheets()
-    sheet = process.worksheet(boats[1], sheets, change)
+    sheet = distill.worksheet(boats[1], sheets, change)
     answer = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Tidied", "operations": [merge("k111111", "k333333", text="The boat Tern is moored at pier 4.")]}
-    first, result = (process.submit(space, boats[1], sheets, sheet.id, answer) for _ in range(2))
+    first, result = (distill.submit(space, boats[1], sheets, sheet.id, answer) for _ in range(2))
     assert first["status"] == "invalid" and "leaves out: harbor" in first["problems"][0]["message"]
     assert result["status"] == "waiting" and "without the words: harbor" in result["approvals"]
     [again] = waiting.recheck(space, dry_run=True)
@@ -202,10 +202,10 @@ def test_a_merge_that_loses_words_waits_unless_the_setting_is_off(boats):
 
 def test_the_strongest_claim_is_the_one_that_stays(boats):
     space, index = boats
-    sheet = process.worksheet(index, Worksheets(), opened(space, SAME))
+    sheet = distill.worksheet(index, Worksheets(), opened(space, SAME))
     sheet.document["claims"][0]["strength"] = "imported"
     submission = {"summary": "", "operations": [merge("k111111", "k333333")]}
-    assert defrag.tidy(submission, process.Base.load(space.repo, sheet.base), sheet)["operations"][0]["claims"] == ["k333333", "k111111"]
+    assert defrag.tidy(submission, distill.Base.load(space.repo, sheet.base), sheet)["operations"][0]["claims"] == ["k333333", "k111111"]
 
 
 def test_claims_the_worksheet_doesnt_list_are_left_alone(boats):
@@ -217,9 +217,9 @@ def test_when_every_try_fails_the_claims_stay_as_they_are(boats):
     space, index = boats
     before = (space.root / BOAT).read_text()
     change, sheets = opened(space, SAME), Worksheets()
-    sheet = process.worksheet(index, sheets, change)
+    sheet = distill.worksheet(index, sheets, change)
     bad = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Tidied", "operations": [merge("k111111", "k333333", text="Gone.")]}
-    results = [process.submit(space, index, sheets, sheet.id, bad) for _ in range(3)]
+    results = [distill.submit(space, index, sheets, sheet.id, bad) for _ in range(3)]
     assert [result["status"] for result in results] == ["invalid", "invalid", "applied"]
     assert (space.root / BOAT).read_text() == before and defrag.look(space, index).open == 0
 
@@ -362,9 +362,9 @@ def test_each_subject_is_gathered_in_a_change_of_its_own_that_can_be_undone(boat
     review.undo(space, changes["Gather 2 pages into Sailing"], "owner", "two subjects")
     assert shown(space, "pages/reference/sailing.md") is None and len(shown(space, CREW).claims) == 2 and shown(space, "pages/status/dock.md") is None
     change, sheets = opened(space, group), Worksheets()
-    sheet = process.worksheet(index, sheets, change)
+    sheet = distill.worksheet(index, sheets, change)
     assert sheet.document["apart"] == [[BOAT, "pages/reference/sailing.md"], [CREW, "pages/reference/sailing.md"]]
-    result = process.submit(space, index, sheets, sheet.id, {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Again", "operations": [join("Sailing", BOAT, CREW)]})
+    result = distill.submit(space, index, sheets, sheet.id, {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Again", "operations": [join("Sailing", BOAT, CREW)]})
     assert any("a person kept" in item["message"] for item in result["problems"])
 
 
@@ -452,9 +452,9 @@ def test_a_model_cant_answer_a_join(boats):
 def test_a_gather_whose_last_try_has_no_operations_changes_nothing(boats):
     space, index = boats
     change, sheets = opened(space, PAGES), Worksheets()
-    sheet = process.worksheet(index, sheets, change)
+    sheet = distill.worksheet(index, sheets, change)
     answer = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Filed", "operations": None}
-    assert [process.submit(space, index, sheets, sheet.id, answer)["status"] for _ in range(3)] == ["invalid", "invalid", "applied"]
+    assert [distill.submit(space, index, sheets, sheet.id, answer)["status"] for _ in range(3)] == ["invalid", "invalid", "applied"]
 
 
 # Organizing
@@ -506,10 +506,10 @@ def test_topics_a_model_leaves_on_a_big_page_get_subpages(space):
     fleet = "pages/reference/fleet.md"
     commit(space, {RAW: "Notes.\n", fleet: page(*claims, title="Fleet")})
     index, sheets = Index(space), Worksheets()
-    sheet = process.worksheet(index, sheets, opened(space, Group("organize", tuple(claim[1] for claim in claims), fleet)))
+    sheet = distill.worksheet(index, sheets, opened(space, Group("organize", tuple(claim[1] for claim in claims), fleet)))
     answer = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "No changes.", "operations": []}
-    assert process.submit(space, index, sheets, sheet.id, answer)["status"] == "invalid"
-    assert process.submit(space, index, sheets, sheet.id, answer)["status"] == "applied"
+    assert distill.submit(space, index, sheets, sheet.id, answer)["status"] == "invalid"
+    assert distill.submit(space, index, sheets, sheet.id, answer)["status"] == "applied"
     pages = {path: [claim.id for claim in shown(space, path).claims] for path in (fleet, "pages/reference/fleet/races.md", "pages/reference/fleet/repairs.md")}
     assert [len(ids) for ids in pages.values()] == [15, 14, 11]
     assert sorted(claim_id for ids in pages.values() for claim_id in ids) == [claim[1] for claim in claims]
@@ -525,9 +525,9 @@ def test_a_topic_stays_when_its_subpage_cant_take_it(space):
     claims = [(name, f"k{number:06}", f"Boat {number} is sound.", None) for number, name in enumerate(names)]
     commit(space, {RAW: "Notes.\n", fleet: page(*claims, title="Fleet").replace("## Races > Spring", "### Spring").replace("### Spring", "## Races\n\n### Spring", 1), races: "# Races\n\n## Spring\n\nOne.\n\n## Spring\n\nTwo.\n"})
     index, sheets = Index(space), Worksheets()
-    sheet = process.worksheet(index, sheets, opened(space, Group("organize", tuple(claim[1] for claim in claims), fleet)))
+    sheet = distill.worksheet(index, sheets, opened(space, Group("organize", tuple(claim[1] for claim in claims), fleet)))
     answer = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "No changes.", "operations": []}
-    results = [process.submit(space, index, sheets, sheet.id, answer) for _ in range(2)]
+    results = [distill.submit(space, index, sheets, sheet.id, answer) for _ in range(2)]
     assert results[-1]["status"] == "applied" and len(shown(space, fleet).claims) == 24
 
 
@@ -539,7 +539,7 @@ def test_the_service_runs_it_when_its_time_and_on_request(instance, monkeypatch)
     monkeypatch.setattr(service, "chosen", lambda: "tern")
     space = instance.space("me")
     commit(space, {RAW: "Notes.\n", BOAT: page(("A", "k111111", "Tern is blue.", None)), CREW: page(("A", "k222222", "Tern is blue.", None))})
-    service.health.paused = {"process"}
+    service.health.paused = {"distill"}
     assert service.defrag(space, wait=True) == []
     service.health.paused = set()
     [receipt] = service.defrag(space, wait=True)
@@ -548,7 +548,7 @@ def test_the_service_runs_it_when_its_time_and_on_request(instance, monkeypatch)
         "claims": 2, "pages": 2, "open": 1, "stage": "gather", "last": None, "enabled": True, "every": "1d",
     }  # fmt: skip
     assert service.defrag(space) == []
-    assert process.worksheet(service.index(space), service.worksheets) is None
+    assert distill.worksheet(service.index(space), service.worksheets) is None
     sheet = service.worksheet(space, receipt["change"])
     assert sheet["answer_with"] == ["join_pages"] and [entry["says"] for entry in sheet["pages"]] == [["Tern is blue."], ["Tern is blue."]]
     answer = {"schema": "knowr.operations/0", "worksheet": sheet["worksheet"], "summary": "One boat", "operations": [{"op": "join_pages", "title": "Boat", "pages": [BOAT, CREW]}]}
@@ -655,10 +655,10 @@ def test_organizing_puts_nothing_on_a_policy_page(space):
 def test_a_merge_keeps_the_rule(boats):
     space, index = boats
     commit(space, {RULES: page(("Water", "k555555", "Everyone aboard wears a life vest.", None), title="Safety")})
-    sheet = process.worksheet(index, Worksheets(), opened(space, Group("similar", ("k111111", "k555555"))))
+    sheet = distill.worksheet(index, Worksheets(), opened(space, Group("similar", ("k111111", "k555555"))))
     sheet.document["claims"][-1]["strength"] = "imported"
     submission = {"summary": "", "operations": [merge("k111111", "k555555")]}
-    assert defrag.tidy(submission, process.Base.load(space.repo, sheet.base), sheet)["operations"][0]["claims"] == ["k555555", "k111111"]
+    assert defrag.tidy(submission, distill.Base.load(space.repo, sheet.base), sheet)["operations"][0]["claims"] == ["k555555", "k111111"]
 
 
 def test_a_policy_page_is_never_organized_and_organized_claims_make_no_page_due():
@@ -678,7 +678,7 @@ def test_pages_cant_join_under_a_kind_of_page(boats, title):
     assert result["status"] == "invalid" and "is a kind of page, not a subject" in result["problems"][0]["message"]
 
 
-def test_the_health_page_says_what_is_being_processed_and_the_stage(instance, monkeypatch):
+def test_the_health_page_says_what_is_being_distilled_and_the_stage(instance, monkeypatch):
     service = Service(instance, TokenStore(instance.root / "tokens.yaml"))
     monkeypatch.setattr(service, "chosen", lambda: "tern")
     space = instance.space("me")

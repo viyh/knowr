@@ -3,7 +3,7 @@
 **What knowr has:**
 - one container with one or more spaces, each a git repo;
 - local access with no secrets, MCP over stdio and HTTP, and token-authenticated HTTP;
-- `tell`, `ask`, and `process`, with worksheets that the calling agent or a model backend fills in, by hand or unattended;
+- `tell`, `ask`, and `distill`, with worksheets that the calling agent or a model backend fills in, by hand or unattended;
 - search by words and by meaning, and a topic map of each space, with automatic keywords;
 - defrags, which gather each subject's claims on one main page and its subpages;
 - validation, approval rules, disputes that settle on their own, review, and undo;
@@ -28,7 +28,7 @@
 - **Non-destructive.** knowr writes only to its own data directory. It mounts sources read-only and copies them in. Removing knowr leaves every source as it was ([02-deploy.md](02-deploy.md)).
 - **Pluggable at process boundaries.** Clients, the MCP adapter, and the web UI use the API, and a model backend is a URL or a program. There's no in-process plugin API.
 - knowr never edits prose that people wrote. It only adds, replaces, or removes claims, and adds pages and sections.
-- Claims change only through operations submitted to `process`, the joins a defrag's answer names, a dispute being settled, files the vacuum no longer collects, an undo, and people's direct git edits.
+- Claims change only through operations submitted to `distill`, the joins a defrag's answer names, a dispute being settled, files the vacuum no longer collects, an undo, and people's direct git edits.
 - Code decides. The agent proposes operations; knowr validates them, applies them, and decides by approval rules what applies. A person can undo any change, and a space can make changes wait for review.
 - Everything except the spaces' git repos and the token file can be rebuilt from git.
 
@@ -47,7 +47,7 @@
 | Change | A git branch holding one or more sources and the changes made from them. |
 | Dispute | Claims that contradict each other, both kept until one side wins. |
 | Defrag | A run that gathers, merges, and organizes claims, so each subject has one place. |
-| Worksheet | What `process` returns for an unprocessed change: its sources with line numbers, related pages and claims, and an ID to submit operations against. |
+| Worksheet | What `distill` returns for a queued change: its sources with line numbers, related pages and claims, and an ID to submit operations against. |
 | Operation | A structured change to pages, such as `add_claim` or `replace_claim`. |
 | Strength | How much a claim is trusted: `reviewed`, `agent`, or `imported`, highest first. |
 | Token | A secret that lets a network client read or write named spaces. |

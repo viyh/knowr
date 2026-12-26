@@ -22,26 +22,26 @@ Run these in the container, as `docker exec -it knowr knowr COMMAND`, or [set up
 |---|---|
 | `knowr recent [--since 7d]` | List what applied lately, with counts and anything worth a look |
 | `knowr show CHANGE` | Show one change, open or applied, as review does |
-| `knowr undo CHANGE --reason TEXT` | Undo an applied change in a new commit; `--redo` processes its source again |
-| `knowr review [--as NAME]` | Approve, reject, or send back unprocessed and waiting changes, in an interactive terminal |
+| `knowr undo CHANGE --reason TEXT` | Undo an applied change in a new commit; `--redo` distills its source again |
+| `knowr review [--as NAME]` | Approve, reject, or send back queued and waiting changes, in an interactive terminal |
 | `knowr recheck [--dry-run]` | Decide waiting changes again after the approval rules change, applying what now passes |
 
-### Process and tidy
+### Distill and tidy
 
 | Command | Does |
 |---|---|
-| `knowr process [--change ID]` | Print a worksheet, or submit operations with `--worksheet ID --ops FILE` |
-| `knowr process --model NAME [--change ID \| --all]` | Process unprocessed changes with a model backend from `models.yaml` |
-| `knowr process --watch [--every-space]` | Keep processing as changes arrive, with the model chosen with `knowr model use`, in one space or every space (`--every-space` is unstable) |
-| `knowr model list` | List the model backends in `models.yaml`, and which one processes |
-| `knowr model use [NAME]` | Choose the model that processes unattended, or show it |
+| `knowr distill [--change ID]` | Print a worksheet, or submit operations with `--worksheet ID --ops FILE` |
+| `knowr distill --model NAME [--change ID \| --all]` | Distill queued changes with a model backend from `models.yaml` |
+| `knowr distill --watch [--every-space]` | Keep distilling as changes arrive, with the model chosen with `knowr model use`, in one space or every space (`--every-space` is unstable) |
+| `knowr model list` | List the model backends in `models.yaml`, and which one distills |
+| `knowr model use [NAME]` | Choose the model that distills unattended, or show it |
 | `knowr model use --search [NAME]` | Choose the [model that searches](search.md) by meaning, or show it |
 | `knowr defrag [--dry-run]` | Gather what's about one subject, merge claims that say the same, and organize big pages, or only show how fragmented the space is |
 | `knowr lint` | Check for stale claims, claims whose source has moved on, missing or ungrounded sources, duplicates, broken links, and old changes |
-| `knowr lint --worksheet` | Open changes for the findings that need judgment, for a processing run to resolve |
-| `knowr pause vacuum\|process [--folder NAME]` | Make the vacuum, one folder of it, or processing wait until it's resumed, even after a restart |
-| `knowr resume vacuum\|process [--folder NAME]` | Let what's paused go on |
-| `knowr restart vacuum\|process` | Restart a watcher, which also has a model try failed changes again |
+| `knowr lint --worksheet` | Open changes for the findings that need judgment, for a distill run to resolve |
+| `knowr pause vacuum\|distill [--folder NAME]` | Make the vacuum, one folder of it, or distilling wait until it's resumed, even after a restart |
+| `knowr resume vacuum\|distill [--folder NAME]` | Let what's paused go on |
+| `knowr restart vacuum\|distill` | Restart a watcher, which also has a model try failed changes again |
 
 ### Connect
 
@@ -60,7 +60,7 @@ Run these in the container, as `docker exec -it knowr knowr COMMAND`, or [set up
 | `knowr space list` | List spaces and their descriptions |
 | `knowr space create NAME [--description TEXT] [--team]` | Make a space; a team space redacts what looks like personal data (`--team` is unstable) |
 | `knowr index --rebuild` | Rebuild the index from git |
-| `knowr schema NAME` | Print a JSON Schema (`envelope`, `operations`, `defrag-operations`, `receipt`, `vacuum`, `preset`, or `worksheet`), or a guide for the agent that processes: `instructions`, or `defrag` |
+| `knowr schema NAME` | Print a JSON Schema (`envelope`, `operations`, `defrag-operations`, `receipt`, `vacuum`, `preset`, or `worksheet`), or a guide for the agent that distills: `instructions`, or `defrag` |
 
 ### Teams (unstable)
 
@@ -82,8 +82,8 @@ In `config.yaml` in the data folder:
 | Setting | Default | What it does |
 |---|---|---|
 | `timezone` | your computer's, if knowr can see it, or else UTC | The time zone for dates and times. Restart knowr after changing it. |
-| `process.model` | none | The model that [processes unattended](processing.md#processing-unattended) |
-| `process.interval` | `60s` | How often it checks for changes to process |
+| `distill.model` | none | The model that [distills unattended](distill.md#leave-it-running) |
+| `distill.interval` | `60s` | How often it checks for changes to distill |
 | `search.enabled` | `true` | Whether searches use a [search model](search.md) |
 | `search.model` | `built-in` | Which one: `built-in`, or one in `models.yaml` |
 | `web_ui.sign_in_lasts` | `30d` | How long a browser stays signed in, from its next sign-in |
@@ -98,11 +98,11 @@ In `.knowr/config.yaml` in the space's folder, such as `~/knowr/spaces/me`. If y
 |---|---|---|
 | `description` | empty | What belongs in the space. Agents and models see it. |
 | `ask.default_budget` | `2000` | The most tokens an agent gets back from one search, when it doesn't ask for a size |
-| `ask.include_unprocessed` | `true` | Whether searches show sources that aren't claims yet |
+| `ask.include_queued` | `true` | Whether searches show sources that aren't claims yet |
 | `map.enabled` | `true` | Whether an agent that asks without a question gets the topic map |
 | `map.keywords` | `8` | How many keywords knowr works out for each page and section |
 | `map.summary` | `true` | Whether connected agents see a line about the space |
-| `tell.worksheet_budget` | `6000` | How much text, in tokens, a model gets at once when it processes |
+| `tell.worksheet_budget` | `6000` | How much text, in tokens, a model gets at once when it distills |
 | `tell.max_operations` | `100` | The most operations in one answer |
 | `tell.max_submissions` | `3` | How many tries an answer gets to pass its checks |
 | `tell.max_claim_length` | `1000` | The longest claim, in characters |
@@ -164,7 +164,7 @@ After changing these, `knowr recheck` decides what's already waiting again.
 ```
 ~/knowr/
   config.yaml          settings for all of knowr
-  models.yaml          the models that can process or search
+  models.yaml          the models that can distill or search
   vacuum.yaml          the folders the vacuum collects
   tokens.yaml          network tokens, as hashes
   members.yaml         members' priorities, for teams
@@ -172,7 +172,7 @@ After changing these, `knowr recheck` decides what's already waiting again.
   paused.yaml          what's paused
   collected.yaml       the vacuum's folders as knowr last saw them
   runner.key           the key for command-line models
-  failed-processes/    answers that failed every try, which can quote your sources
+  failed-runs/    answers that failed every try, which can quote your sources
   spaces/me/           a space: a git repo with your pages, sources, and its settings
 ```
 
@@ -196,6 +196,6 @@ For the scripts, on your computer:
 | Variable | Default | What it does |
 |---|---|---|
 | `KNOWR_CONTAINER` | `knowr` | The container to use |
-| `KNOWR_IMAGE` | the image knowr runs | The image `knowr-vacuum` and `knowr-process` run |
+| `KNOWR_IMAGE` | the image knowr runs | The image `knowr-vacuum` and `knowr-distill` run |
 | `KNOWR_REVIEWER` | your git name | The name recorded when you approve or undo a change with `./scripts/knowr` |
 | `OLLAMA_HOST` | `127.0.0.1:11434` | Where `knowr-chat` finds Ollama |

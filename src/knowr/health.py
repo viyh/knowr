@@ -27,8 +27,8 @@ import yaml
 
 from knowr import __version__, edit, files
 
-PARTS = ("process", "vacuum", "mcp")
-WATCHERS = ("process", "vacuum")
+PARTS = ("distill", "vacuum", "mcp")
+WATCHERS = ("distill", "vacuum")
 ACTIONS = {"pause": "paused", "resume": "resumed", "restart": "told to restart"}
 PAUSED_HEADER = "# The watchers that wait until someone resumes them, with knowr resume or in the web UI.\n"
 RESTART_TIME = 60.0
@@ -80,7 +80,7 @@ def _total_memory() -> int | None:
 
 
 def load_paused(path: Path) -> set[str]:
-    """What's paused: process, vacuum, and each vacuum folder paused on its own, as vacuum/NAME."""
+    """What's paused: distill, vacuum, and each vacuum folder paused on its own, as vacuum/NAME."""
     if not path.is_file():
         return set()
     data = files.load_yaml(path, "paused")
@@ -89,7 +89,7 @@ def load_paused(path: Path) -> set[str]:
 
 def save_paused(path: Path, paused: set[str]) -> None:
     """Writes paused.yaml atomically."""
-    data = {"version": 0, "vacuum": "vacuum" in paused, "vacuum_folders": _folders(paused), "process": "process" in paused}
+    data = {"version": 0, "vacuum": "vacuum" in paused, "vacuum_folders": _folders(paused), "distill": "distill" in paused}
     text = PAUSED_HEADER + yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
     edit.write(path, text)
 
@@ -153,7 +153,7 @@ class Part:
     @property
     def failures(self) -> set[tuple[str, str]]:
         """The changes a model's watcher gave up on, each as its space and ID."""
-        found = self.state.get("failures") if self.kind == "process" else None
+        found = self.state.get("failures") if self.kind == "distill" else None
         return {(str(item.get("space")), str(item.get("change"))) for item in found if isinstance(item, dict)} if isinstance(found, list) else set()
 
     @property
@@ -164,8 +164,8 @@ class Part:
 
     @property
     def name(self) -> str:
-        if self.kind == "process":
-            return f"processing with {self.state.get('name') or 'a model'}"
+        if self.kind == "distill":
+            return f"distilling with {self.state.get('name') or 'a model'}"
         if self.kind == "vacuum":
             return "the vacuum"
         return str(self.state.get("client") or "an MCP client")
@@ -173,7 +173,7 @@ class Part:
 
 class Health:
     """What the parts of knowr reported, and what happened lately. The clock is monotonic; times shown are wall time.
-    chosen gives the name of the model that should process, if one is chosen, and folders the version of vacuum.yaml
+    chosen gives the name of the model that should distill, if one is chosen, and folders the version of vacuum.yaml
     in the data folder, if the vacuum can use it."""
 
     def __init__(self, data: Path, paused_file: Path, clock: Callable[[], float] = time.monotonic, chosen: Callable[[], str | None] = lambda: None, folders: Callable[[], str | None] = lambda: None, interval: Callable[[], float | None] = lambda: None):
@@ -212,15 +212,15 @@ class Health:
             self._vacuumed.append((self.clock(), files))
 
     def control(self, action: str, kind: str, folder: str | None = None) -> str:
-        """Pauses, resumes, or restarts the vacuum or processing, or pauses or resumes one vacuum folder, and returns its
+        """Pauses, resumes, or restarts the vacuum or distilling, or pauses or resumes one vacuum folder, and returns its
         name. Only a running one can be paused or restarted; a paused one can be resumed whether or not it's running."""
         if action not in ACTIONS:
             raise HealthError("the actions are " + ", ".join(ACTIONS))
         if kind not in WATCHERS:
-            raise HealthError("only process and vacuum can be paused, resumed, or restarted")
+            raise HealthError("only distill and vacuum can be paused, resumed, or restarted")
         if folder is not None and (kind != "vacuum" or action == "restart"):
             raise HealthError("only the vacuum's folders can be paused or resumed on their own")
-        name = "processing" if kind == "process" else "the vacuum" if folder is None else f"vacuuming {folder}"
+        name = "distilling" if kind == "distill" else "the vacuum" if folder is None else f"vacuuming {folder}"
         key = kind if folder is None else f"{kind}/{folder}"
         with self._lock:
             parts = [part for part in self._parts.values() if part.kind == kind and part.status == "running" and (folder is None or folder in part.folders)]
@@ -252,9 +252,9 @@ class Health:
             return names
 
     def locked(self) -> set[str]:
-        """The models whose keys the running process watcher doesn't have."""
+        """The models whose keys the running distill watcher doesn't have."""
         with self._lock:
-            return {str(name) for part in self._parts.values() if part.kind == "process" and part.status == "running" for name in part.state.get("locked") or []}
+            return {str(name) for part in self._parts.values() if part.kind == "distill" and part.status == "running" for name in part.state.get("locked") or []}
 
     def disconnect(self, name: str) -> str:
         """Has an open MCP session end with its next report, and returns its client's name. Its client can connect again."""
@@ -273,7 +273,7 @@ class Health:
 
     def report(self, body: dict) -> dict:
         """Takes a part's report, and answers a watcher with whether it should wait or restart and which changes to try
-        again, processing with how often to check, and an MCP session with whether it should disconnect. A watcher whose model is no longer the chosen one,
+        again, distilling with how often to check, and an MCP session with whether it should disconnect. A watcher whose model is no longer the chosen one,
         or whose vacuum.yaml has changed, restarts. One that starts takes the place of the one that's gone."""
         name, kind, every = body.get("id"), body.get("part"), body.get("every")
         state, used, loaded = body.get("state"), body.get("usage"), body.get("loaded")
@@ -285,11 +285,11 @@ class Health:
             raise HealthError(f"a report's state is at most {MAX_STATE:,} characters")
         if used is not None and not (isinstance(used, dict) and all(_number(used.get(key)) for key in ("cpu", "memory"))):
             raise HealthError("usage needs cpu and memory as numbers")
-        if loaded is not None and not (kind == "process" and isinstance(loaded, dict) and all(_number(loaded.get(key)) for key in ("memory", "gpu"))):
-            raise HealthError("loaded is for processing, and needs memory and gpu as numbers")
+        if loaded is not None and not (kind == "distill" and isinstance(loaded, dict) and all(_number(loaded.get(key)) for key in ("memory", "gpu"))):
+            raise HealthError("loaded is for distilling, and needs memory and gpu as numbers")
         now = self.clock()
-        chosen = self.chosen() if kind == "process" else None
-        interval = self.interval() if kind == "process" else None
+        chosen = self.chosen() if kind == "distill" else None
+        interval = self.interval() if kind == "distill" else None
         listed = self.folders() if kind == "vacuum" and state.get("file") else None
         with self._lock:
             part = self._parts.get(name)
@@ -397,8 +397,8 @@ class Health:
             }
 
     def _model(self, now: float) -> dict | None:
-        """The memory of the model that processes, if Ollama runs it on this computer."""
-        names = {str(part.state.get("name")) for part in self._parts.values() if part.kind == "process" and part.status == "running"}
+        """The memory of the model that distills, if Ollama runs it on this computer."""
+        names = {str(part.state.get("name")) for part in self._parts.values() if part.kind == "distill" and part.status == "running"}
         if self.loaded is None or self.loaded.name not in names:
             return None
         return {"name": self.loaded.name, "answering": now - self.loaded.seen <= MODEL_QUIET, "points": [list(point) for point in self.loaded.points]}
@@ -414,7 +414,7 @@ class Health:
                 found.append(_sentence(f"{part.name}: {part.state['problem']}"))
             if part.status == "running" and part.state.get("given_up"):
                 count = part.state["given_up"]
-                found.append(f"{count} {'change' if count == 1 else 'changes'} failed every try and {'stays' if count == 1 else 'stay'} unprocessed")
+                found.append(f"{count} {'change' if count == 1 else 'changes'} failed every try and {'stays' if count == 1 else 'stay'} queued")
         found += [_sentence(f"{name} isn't running") for name, running in self.children.items() if not running()]
         if free < LOW_DISK:
             found.append(f"Less than {LOW_DISK // 1024**3} GB of disk space is free for knowr's data")

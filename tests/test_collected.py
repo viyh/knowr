@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from knowr import intake, process, review, settings, waiting
+from knowr import distill, intake, review, settings, waiting
 from knowr.pages import parse_page
 from knowr.service import Service
 from knowr.tokens import TokenStore
@@ -46,11 +46,11 @@ def sent(service, text: str, path: str) -> dict:
     return result
 
 
-def processed(service, change: str, *operations: dict) -> dict:
+def distilled(service, change: str, *operations: dict) -> dict:
     space = service.instance.space("me")
-    sheet = process.worksheet(service.index(space), service.worksheets, change)
+    sheet = distill.worksheet(service.index(space), service.worksheets, change)
     payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": "Orchard", "operations": list(operations), "skipped": []}
-    result = process.submit(space, service.index(space), service.worksheets, sheet.id, skip_rest(sheet, payload))
+    result = distill.submit(space, service.index(space), service.worksheets, sheet.id, skip_rest(sheet, payload))
     assert result["status"] in ("applied", "waiting"), result.get("problems")
     return result
 
@@ -75,7 +75,7 @@ def rules(service, setting: bool) -> None:
 def told(service, path: str = f"{ORCHARD}/AGENTS.md", where: str = HOSTS, text: str = GLOVES) -> str:
     """Has a project's file make a page with one claim, and returns the claim."""
     change = sent(service, text + "\n", path)["receipt"]["change"]
-    return processed(service, change, page(where), claim(where, text))["added"][0]
+    return distilled(service, change, page(where), claim(where, text))["added"][0]
 
 
 def claims(service, path: str) -> list[str]:
@@ -116,7 +116,7 @@ def test_a_claim_something_else_backs_stays(service):
     made = told(service)
     space = service.instance.space("me")
     receipt = intake.tell(space, "Helpers wear purple gloves, says the foreman.\n", channel="mcp")
-    processed(service, receipt["change"], {"op": "add_source", "claim": made, "sources": [{"source": "s1", "from": 1, "to": 1}]})
+    distilled(service, receipt["change"], {"op": "add_source", "claim": made, "sources": [{"source": "s1", "from": 1, "to": 1}]})
     assert listing(service, []) == 0
     assert claims(service, HOSTS) == [made]
 
@@ -124,7 +124,7 @@ def test_a_claim_something_else_backs_stays(service):
 def test_a_claim_two_projects_back_goes_with_the_second(service):
     made = told(service)
     change = sent(service, "Purple gloves for every helper.\n", f"{PRESS}/AGENTS.md")["receipt"]["change"]
-    processed(service, change, {"op": "add_source", "claim": made, "sources": [{"source": "s1", "from": 1, "to": 1}]})
+    distilled(service, change, {"op": "add_source", "claim": made, "sources": [{"source": "s1", "from": 1, "to": 1}]})
     assert listing(service, [PRESS]) == 0 and claims(service, HOSTS) == [made]
     assert listing(service, []) == 1 and claims(service, HOSTS) == []
 
@@ -132,7 +132,7 @@ def test_a_claim_two_projects_back_goes_with_the_second(service):
 def test_the_rest_of_a_page_stays(service):
     path = f"{ORCHARD}/AGENTS.md"
     change = sent(service, f"{GLOVES}\n{PORT}\n", path)["receipt"]["change"]
-    processed(service, change, page(HOSTS), claim(HOSTS, GLOVES), claim(HOSTS, PORT, 2))
+    distilled(service, change, page(HOSTS), claim(HOSTS, GLOVES), claim(HOSTS, PORT, 2))
     space = service.instance.space("me")
     file = space.root / HOSTS
     file.write_text(file.read_text().replace("## Shed", "Written by hand.\n\n## Shed"))
@@ -167,7 +167,7 @@ def test_a_version_still_waiting_goes_too(service):
     assert change not in [item["change"] for item in review.summary(service.instance.space("me").repo)]
 
 
-def test_a_file_that_comes_back_unchanged_is_processed_again(service):
+def test_a_file_that_comes_back_unchanged_is_distilled_again(service):
     told(service)
     assert sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["status"] == "duplicate"
     listing(service, [PRESS])
@@ -188,7 +188,7 @@ def test_a_list_changed_by_hand_counts_and_one_that_cant_be_used_changes_nothing
 
 def test_what_no_list_named_is_left_alone(service):
     change = sent(service, GLOVES + "\n", "~/Code/elsewhere/AGENTS.md")["receipt"]["change"]
-    [made] = processed(service, change, page(HOSTS), claim(HOSTS, GLOVES))["added"]
+    [made] = distilled(service, change, page(HOSTS), claim(HOSTS, GLOVES))["added"]
     assert listing(service, []) == 0 and claims(service, HOSTS) == [made]
 
 
@@ -198,7 +198,7 @@ def test_what_no_list_named_is_left_alone(service):
 def test_a_projects_rules_wait_for_a_person_however_long_that_is(service):
     space = service.instance.space("me")
     change = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["receipt"]["change"]
-    result = processed(service, change, page(POLICY), claim(POLICY, GLOVES))
+    result = distilled(service, change, page(POLICY), claim(POLICY, GLOVES))
     assert result["status"] == "waiting"
     assert result["approvals"].startswith(f"waiting (changes a policy page from a project's own files: {POLICY}")
     [item] = review.summary(space.repo)
@@ -211,13 +211,13 @@ def test_a_projects_rules_wait_for_a_person_however_long_that_is(service):
 def test_a_space_can_apply_a_projects_rules_on_its_own(service):
     rules(service, False)
     change = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["receipt"]["change"]
-    result = processed(service, change, page(POLICY), claim(POLICY, GLOVES))
+    result = distilled(service, change, page(POLICY), claim(POLICY, GLOVES))
     assert result["status"] == "applied" and "from a project's own files" in result["approvals"]
 
 
 def test_turning_the_setting_off_lets_a_waiting_change_go(service):
     change = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["receipt"]["change"]
-    processed(service, change, page(POLICY), claim(POLICY, GLOVES))
+    distilled(service, change, page(POLICY), claim(POLICY, GLOVES))
     assert [item["status"] for item in waiting.recheck(service.instance.space("me"))] == ["waiting"]
     rules(service, False)
     assert [item["status"] for item in waiting.recheck(service.instance.space("me"))] == ["applied"]
@@ -228,15 +228,15 @@ def test_other_pages_and_your_own_files_dont_wait(service):
     space = service.instance.space("me")
     own = intake.Item(PORT + "\n", "text/markdown", None, origin("~/.claude/CLAUDE.md", "claude-code", "user-instructions"))
     [result] = service.batch(space, [own], "test", None)["results"]
-    assert processed(service, result["receipt"]["change"], page(POLICY), claim(POLICY, PORT))["status"] == "applied"
+    assert distilled(service, result["receipt"]["change"], page(POLICY), claim(POLICY, PORT))["status"] == "applied"
 
 
 def test_a_projects_own_page_takes_its_rules_but_another_projects_page_waits(service):
     space = service.instance.space("me")
     change = sent(service, GLOVES + "\n", f"{ORCHARD}/AGENTS.md")["receipt"]["change"]
-    assert processed(service, change, page("pages/reference/orchard.md"), claim("pages/reference/orchard.md", GLOVES))["status"] == "applied"
+    assert distilled(service, change, page("pages/reference/orchard.md"), claim("pages/reference/orchard.md", GLOVES))["status"] == "applied"
     change = sent(service, "Sharpen the shears weekly.\n", f"{ORCHARD}/docs/AGENTS.md")["receipt"]["change"]
-    result = processed(service, change, page("pages/reference/press.md"), claim("pages/reference/press.md", "Sharpen the shears weekly."))
+    result = distilled(service, change, page("pages/reference/press.md"), claim("pages/reference/press.md", "Sharpen the shears weekly."))
     assert result["approvals"].startswith("waiting (changes rules on a page that isn't the project's own, from its files: pages/reference/press.md")
     [item] = review.summary(space.repo)
     assert waiting.held(space, item)

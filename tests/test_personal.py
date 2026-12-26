@@ -1,11 +1,11 @@
-"""The personal-data check, its modes at intake, and what makes a share wait in a processing run."""
+"""The personal-data check, its modes at intake, and what makes a share wait in a distill run."""
 
 import json
 from datetime import datetime
 
 import pytest
 
-from knowr import process, intake
+from knowr import distill, intake
 from knowr.index import Index
 from knowr.instance import Space
 from knowr.personal import describe, find, redact
@@ -62,15 +62,15 @@ def with_approvals(space, text: str) -> Space:
     return Space(space.name, space.root, space.cache)
 
 
-def processed(space, text: str, claim: str, channel: str = "mcp", summary: str = "About forge") -> dict:
+def distilled(space, text: str, claim: str, channel: str = "mcp", summary: str = "About forge") -> dict:
     receipt = intake.tell(space, text, channel=channel, client="tester", now=NOW)
     index, sheets = Index(space), Worksheets()
     try:
-        sheet = process.worksheet(index, sheets, receipt["change"])
+        sheet = distill.worksheet(index, sheets, receipt["change"])
         add = {"op": "add_claim", "page": "pages/reference/hosts.md", "section": "forge", "text": claim,
                "sources": [{"source": "s1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None}  # fmt: skip
         payload = {"schema": "knowr.operations/0", "worksheet": sheet.id, "summary": summary, "operations": [add], "skipped": []}
-        return process.submit(space, index, sheets, sheet.id, payload)
+        return distill.submit(space, index, sheets, sheet.id, payload)
     finally:
         index.close()
 
@@ -127,8 +127,8 @@ def test_a_batch_redacts_what_it_would_ask_about(fixture_space):
 
 def test_a_share_applies_with_a_note_unless_shares_are_set_to_wait(fixture_space):
     space = with_approvals(fixture_space("basic"), "version: 0\ndefaults:\n  action: auto\n")
-    noted = processed(space, "forge runs the nightly backups.\n", "forge runs the nightly backups.", channel="share")
+    noted = distilled(space, "forge runs the nightly backups.\n", "forge runs the nightly backups.", channel="share")
     assert (noted["status"], noted["approvals"]) == ("applied", "applied (shares text from another space; pages/reference/hosts.md (reference) is auto)")
     space = with_approvals(space, "version: 0\ndefaults:\n  action: auto\nwait:\n  share: true\n")
-    held = processed(space, "forge has two disks.\n", "forge has two disks.", channel="share")
+    held = distilled(space, "forge has two disks.\n", "forge has two disks.", channel="share")
     assert (held["status"], held["approvals"]) == ("waiting", "waiting (shares text from another space)")

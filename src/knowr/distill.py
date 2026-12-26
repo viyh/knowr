@@ -1,8 +1,8 @@
-"""Processing a change: hand out a worksheet, check the operations that come back, and commit them to the
+"""Distilling a change: hand out a worksheet, check the operations that come back, and commit them to the
 change's branch with the approval rules' decision.
 
 The source commit is rebuilt on the worksheet's base, with lines skipped as secret redacted, and the page
-changes go in a second commit on top. Unprocessed branches are never pushed, so rewriting them is safe. After a
+changes go in a second commit on top. Queued branches are never pushed, so rewriting them is safe. After a
 redaction, the unredacted original is purged from git and the index is rebuilt in a new file.
 """
 
@@ -27,7 +27,7 @@ from knowr.pages import Page, claim_kind, page_kind, parse_page
 from knowr.words import one_line, plural
 from knowr.worksheets import Worksheet, WorksheetError, Worksheets, build, passages
 
-log = logging.getLogger("knowr.process")
+log = logging.getLogger("knowr.distill")
 REDACTED = "[redacted: secret]"
 AUTO_DECISION = "Knowr-Decision: auto"
 # when knowr received it), the files its sources are versions of, where each source came from (its file, or else
@@ -56,7 +56,7 @@ def known(con) -> dict[str, ClaimInfo]:
     }
 
 
-class ProcessError(Exception):
+class DistillError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(message)
         self.status = status
@@ -64,7 +64,7 @@ class ProcessError(Exception):
 
 
 def worksheet(index: Index, worksheets: Worksheets, change: str | None = None) -> Worksheet | None:
-    """A new worksheet for an unprocessed change, or for the oldest one; None when nothing is unprocessed."""
+    """A new worksheet for a queued change, or for the oldest one; None when nothing is queued."""
     with index.reading() as snapshot:
         sheet = build(snapshot, worksheets.new_id(), change)
         indexed = snapshot.vectors
@@ -84,9 +84,9 @@ def worksheet(index: Index, worksheets: Worksheets, change: str | None = None) -
 
 def join_pages(space: Space, index: Index, worksheets: Worksheets, agent: str | None = None) -> int:
     """Joins the pages that gathers put together, each subject in a change of its own, without a model. Returns how
-    many changes that processed."""
+    many changes that distilled."""
     with index.reading() as snapshot:
-        rows = snapshot.con.execute("SELECT change, blob FROM raw_source WHERE channel = ? AND status = 'unprocessed'", [defrag.CHANNEL]).fetchall()
+        rows = snapshot.con.execute("SELECT change, blob FROM raw_source WHERE channel = ? AND status = 'queued'", [defrag.CHANNEL]).fetchall()
         texts = space.repo.read_blobs([blob for _, blob in rows])
     done = 0
     for change, blob in rows:
@@ -97,8 +97,8 @@ def join_pages(space: Space, index: Index, worksheets: Worksheets, agent: str | 
             sheet = worksheet(index, worksheets, change)
             assert sheet is not None
             submit(space, index, worksheets, sheet.id, None, agent)
-        except (ProcessError, WorksheetError, review.ReviewError) as error:
-            log.warning("process: change %s couldn't join its pages: %s", change, error)
+        except (DistillError, WorksheetError, review.ReviewError) as error:
+            log.warning("distill: change %s couldn't join its pages: %s", change, error)
             continue
         done += 1
     return done
@@ -109,18 +109,18 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
     join is always the one knowr works out, without the claims that can't move."""
     sheet = worksheets.get(worksheet_id)
     if sheet is None or sheet.space != space.name:
-        raise ProcessError(404, f"there's no worksheet {worksheet_id} in space {space.name}; ask for a new one")
+        raise DistillError(404, f"there's no worksheet {worksheet_id} in space {space.name}; ask for a new one")
     repo = space.repo
     with repo.write_lock():
-        if repo.resolve(changes.UNPROCESSED_PREFIX + sheet.change) != sheet.head:
-            raise ProcessError(409, f"change {sheet.change} changed or closed since worksheet {sheet.id}; ask for a new worksheet")
+        if repo.resolve(changes.QUEUED_PREFIX + sheet.change) != sheet.head:
+            raise DistillError(409, f"change {sheet.change} changed or closed since worksheet {sheet.id}; ask for a new worksheet")
         with index.reading() as snapshot:
             config = snapshot.config
             claims = known(snapshot.con)
             taken = {row[0] for row in snapshot.con.execute("SELECT DISTINCT claim_id FROM fact_claim_version").fetchall()}
         tries = config["tell"]["max_submissions"]
         if sheet.submissions >= tries:
-            raise ProcessError(409, f"worksheet {sheet.id} has had its {tries} tries; change {sheet.change} waits for review")
+            raise DistillError(409, f"worksheet {sheet.id} has had its {tries} tries; change {sheet.change} waits for review")
         sheet.submissions += 1
         base = Base.load(repo, sheet.base)
         extra = space.secret_rules
@@ -138,7 +138,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             if kept is not None:
                 (submission, dropped, cleared), problems = kept, []
                 log.info(
-                    "process: worksheet %s for change %s left out %d operation(s) and cleared %d skip note(s) on its last try",
+                    "distill: worksheet %s for change %s left out %d operation(s) and cleared %d skip note(s) on its last try",
                     sheet.id,
                     sheet.change,
                     len(dropped),
@@ -153,9 +153,9 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             left = tries - sheet.submissions
             kinds = Counter(problem.kind for problem in problems)
             sheet.failed += kinds
-            log.info("process: worksheet %s for change %s failed %d check(s), %d tries left: %s", sheet.id, sheet.change, len(problems), left, failures(kinds))
+            log.info("distill: worksheet %s for change %s failed %d check(s), %d tries left: %s", sheet.id, sheet.change, len(problems), left, failures(kinds))
             return {
-                "schema": "knowr.process/0",
+                "schema": "knowr.distill/0",
                 "status": "invalid",
                 "worksheet": sheet.id,
                 "change": sheet.change,
@@ -180,7 +180,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             try:
                 applied = apply_operations(base, resolved.operations, refs, lambda: edits.new_claim_id(taken))
             except OperationError:
-                log.warning("process: change %s: the settled operations didn't apply, so they're applied as the agent sent them", sheet.change)
+                log.warning("distill: change %s: the settled operations didn't apply, so they're applied as the agent sent them", sheet.change)
                 resolved = resolve.Resolved(list(submission["operations"]))
                 applied = apply_operations(base, resolved.operations, refs, lambda: edits.new_claim_id(taken))
         submission = {**submission, "operations": resolved.operations}
@@ -204,7 +204,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         files: dict[str, bytes | None] = {path: text.encode("utf-8") for path, text in applied.texts.items()} | dict.fromkeys(applied.gone)
         when = datetime.now().astimezone().replace(microsecond=0).isoformat()
         commit = repo.make_commit(source_commit, files, message, when)
-        repo.update_ref(changes.UNPROCESSED_PREFIX + sheet.change, commit, sheet.head)
+        repo.update_ref(changes.QUEUED_PREFIX + sheet.change, commit, sheet.head)
         status = "waiting"
         if decision.apply:
             try:
@@ -213,14 +213,14 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
                 decision = Decision(False, (f"applying it automatically failed: {error.message}",))
                 message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped, unused)
                 kept = repo.make_commit(source_commit, files, message, when)
-                repo.update_ref(changes.UNPROCESSED_PREFIX + sheet.change, kept, commit)
+                repo.update_ref(changes.QUEUED_PREFIX + sheet.change, kept, commit)
                 commit = kept
         if any(entry["reason"] == "secret" for entry in submission["skipped"]):
-            repo.purge(changes.UNPROCESSED_PREFIX + sheet.change)
+            repo.purge(changes.QUEUED_PREFIX + sheet.change)
             index.rebuild()
-            log.info("process: purged the unredacted source of change %s from git and the index", sheet.change)
-        unprocessed = changes.unprocessed(repo)
-    log.info("process: change %s %s by worksheet %s (%s)", sheet.change, status, sheet.id, _ops(submission["operations"]))
+            log.info("distill: purged the unredacted source of change %s from git and the index", sheet.change)
+        queued = changes.queued(repo)
+    log.info("distill: change %s %s by worksheet %s (%s)", sheet.change, status, sheet.id, _ops(submission["operations"]))
     if ours and sheet.group.kind == "gather":
         for operation in submission["operations"]:
             if not operation["pages"]:
@@ -230,7 +230,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             intake.tell(space, group.text(), channel=defrag.CHANNEL, client=f"knowr defrag {__version__}")
         join_pages(space, index, worksheets, agent)
     return {
-        "schema": "knowr.process/0",
+        "schema": "knowr.distill/0",
         "status": status,
         "worksheet": sheet.id,
         "change": sheet.change,
@@ -242,7 +242,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         "dropped": [_dropped(operation, found) for operation, found in dropped],
         "missed": [problem.field for problem in unused],
         "failed": dict(sheet.failed),
-        "unprocessed": unprocessed,
+        "queued": queued,
     }
 
 
@@ -328,7 +328,7 @@ def _source_commit(repo: Repo, sheet: Worksheet, skipped: list[dict]) -> tuple[s
             data[new_path] = raw
             data[changes.envelope_path(new_path)] = (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()
             refs[ref] = (new_path, count)
-            log.info("process: redacted %d lines of a source in change %s", len(numbers), sheet.change)
+            log.info("distill: redacted %d lines of a source in change %s", len(numbers), sheet.change)
     envelopes = {
         ref: json.loads((data[changes.envelope_path(refs[ref][0])] if ref not in sheet.referred else repo.show(sheet.base, changes.envelope_path(refs[ref][0]))) or b"{}")
         for ref in sorted(refs, key=lambda ref: int(ref[1:]))
