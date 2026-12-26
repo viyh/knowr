@@ -55,9 +55,24 @@ export const since = (iso, after = "") => {
   return node;
 };
 const tick = (node) => {
-  const text = seconds(Math.floor(elapsed(node.dataset.since))) + node.dataset.after;
+  const { since, after, step, more } = node.dataset;
+  const text = step ? seconds(Math.floor(Math.max(0, step - (since ? elapsed(since) : 0)) + Number(more))) : seconds(Math.floor(elapsed(since))) + after;
   if (node.textContent !== text) node.textContent = text;
 };
+
+/** For a section's header: how long some changes will take at the average of the last ones, counting down; null when that isn't known. */
+function remaining(health, changes) {
+  const part = watchers(health).find((item) => item.status === "running");
+  const runs = part?.state.runs ?? [];
+  if (!changes || !runs.length || part.paused) return null;
+  const step = runs.reduce((all, run) => all + run.seconds, 0) / runs.length;
+  const { working } = part.state;
+  const node = h("span", { "data-step": step, "data-more": step * (changes - 1), "data-since": working ? working.since : null });
+  tick(node);
+  return h("span", { class: "remaining" }, "Remaining: ", node, " ", info("remaining"));
+}
+/** What the time remaining comes from. */
+const pace = (health) => watchers(health).map(({ status, paused, state: { queue, working, runs } }) => [status, paused, queue, working?.since, runs?.[0]?.when]);
 
 // Pieces
 
@@ -142,7 +157,8 @@ export const holding = (health) => health.parts.some((part) => part.paused || (p
 /** The status of distilling, and its buttons. */
 export function distillStatus(health, update) {
   const parts = watchers(health);
-  return [sign(STATUS.distilling(health)), parts.length > 0 && controls(parts.find((part) => part.status === "running") ?? parts[0], { part: "distill" }, "distilling", update)];
+  const part = parts.find((item) => item.status === "running");
+  return [sign(STATUS.distilling(health)), part && remaining(health, part.state.queue + (part.state.working ? 1 : 0)), parts.length > 0 && controls(parts.find((part) => part.status === "running") ?? parts[0], { part: "distill" }, "distilling", update)];
 }
 
 function vacuumStatus(health, update) {
@@ -356,7 +372,7 @@ function defrag(health) {
     facts([
       [["Fragmentation", info("fragmentation")], fragmentation !== null ? `${Math.round(fragmentation * 100)}%` : claims < 2 ? "-" : health.search.status === "off" ? "Needs a search model" : "Not known yet"],
       ["Last run", last ? since(last, " ago") : "None yet"],
-      ["Runs on its own", [enabled ? `Every ${number === "1" ? "" : `${number} `}${EVERY_UNITS[unit]}${number === "1" ? "" : "s"}` : "Off", " ", h("a", { href: link("configuration", "defrag") }, "Change")]],
+      ["Runs on its own", [enabled ? `Every ${number === "1" ? "" : `${number} `}${EVERY_UNITS[unit]}${number === "1" ? "" : "s"}` : "Off", h("a", { href: link("configuration", "defrag"), class: "change" }, "Change")]],
     ], "single"));
 }
 
@@ -571,7 +587,7 @@ export function follow(page, update, failed) {
   const timer = setInterval(async () => {
     if (!page.isConnected) return clearInterval(timer);
     if (document.hidden) return;
-    page.querySelectorAll("[data-since]").forEach(tick);
+    page.querySelectorAll("[data-since], [data-step]").forEach(tick);
     if (asking || Date.now() - asked < EVERY) return;
     asking = true;
     try {
@@ -603,9 +619,9 @@ export async function healthView(wanted) {
     activity: [h("div"), (now) => activity(now, () => draw("activity")), (now) => now.events],
   };
   const heads = {
-    distilling: [h("div", { class: "status-row" }), (now) => distillStatus(now, update), (now) => [STATUS.distilling(now), now.distilling.model, watchers(now).map((part) => [part.id, part.status, part.paused, part.restarting, part.state.name, Boolean(part.state.problem), Boolean(part.state.working)])]],
+    distilling: [h("div", { class: "status-row" }), (now) => distillStatus(now, update), (now) => [STATUS.distilling(now), pace(now), now.distilling.model, watchers(now).map((part) => [part.id, part.status, part.paused, part.restarting, part.state.name, Boolean(part.state.problem), Boolean(part.state.working)])]],
     searching: [h("div", { class: "status-row" }), (now) => [searchStatus(now), h("div", { class: "controls" }, reindexing(now, redrawSearch, update).button)], (now) => [now.search.model, now.search.models, now.search.status]],
-    defrag: [h("div", { class: "status-row" }), (now) => now.defrag && [sign(defragStatus(now)), h("div", { class: "controls" }, defragging(now, update))], (now) => [now.defrag, STATUS.distilling(now)]],
+    defrag: [h("div", { class: "status-row" }), (now) => now.defrag && [sign(defragStatus(now)), remaining(now, now.defrag.open && now.defrag.open + now.defrag.ahead), h("div", { class: "controls" }, defragging(now, update))], (now) => [now.defrag, STATUS.distilling(now), pace(now)]],
     vacuum: [h("div", { class: "status-row" }), (now) => vacuumStatus(now, update), (now) => [STATUS.vacuum(now), ...vacuums(now).map((part) => [part.id, part.status, part.paused, part.held, part.restarting, Boolean(part.state.problem)])]],
     connections: [h("div", { class: "status-row" }), (now) => sign(STATUS.connections(now)), (now) => STATUS.connections(now)],
   };

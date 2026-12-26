@@ -29,6 +29,7 @@ export const TERMS = {
   gather: ["Gather", "Joins the pages about one subject into one main page, with its rules, steps, and status, and moves over claims that ended up on another subject's page. A joined page becomes a section."],
   merge: ["Merge", "Makes one claim of the ones that say the same, with every source, name, number, and date they have. One that would lose other words can wait for you, and claims that disagree become a dispute."],
   organize: ["Organize", "Moves the topics of a big page to subpages. The main page keeps the overview, rules, steps, and status. The Defrag settings say how many claims make a page big."],
+  remaining: ["Remaining", "What's left, at the average time of the last 20 changes. It's worked out again after each one. Defrag counts its later stages too, by what there is to look at now."],
   fragmentation: ["Fragmentation", "How scattered your claims are: the share whose five closest claims in meaning are mostly about one other subject. A main page and its subpages are one subject. Lower is better, but it isn't what's left to do: related subjects keep it above 0%."],
   resources: ["Resources", "What knowr has used over the last hour, with its containers added together. For CPU, 100% is one full core. The model that distills runs outside knowr, so it has its own row when Ollama runs it on this computer. Ollama says how much memory it uses, but not its CPU or GPU use."],
   activity: ["Activity", "What knowr and its parts did lately. It starts over when knowr restarts; Recent keeps every change to your pages."],

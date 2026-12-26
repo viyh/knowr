@@ -221,6 +221,12 @@ class State:
     stage: str | None = None
     """The stage the queued changes from a run are in."""
 
+    def ahead(self) -> int:
+        """How many changes the stages after this one would open, by what there is to look at now."""
+        if not self.open or self.stage not in STAGES:
+            return 0
+        return sum(min(len(self.found[name]), self.settings["limit"]) for name in STAGES[STAGES.index(self.stage) + 1 :])
+
     def as_dict(self) -> dict:
         return {
             "fragmentation": self.fragmentation,
@@ -234,6 +240,7 @@ class State:
             "claims": self.claims,
             "pages": self.pages,
             "open": self.open,
+            "ahead": self.ahead(),
             "stage": self.stage,
             "last": self.last,
             "enabled": self.settings["enabled"],
