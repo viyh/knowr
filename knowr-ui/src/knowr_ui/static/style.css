@@ -232,7 +232,9 @@ main { flex: 1; overflow-y: auto; outline: none; padding: 8px 20px 60px; }
 .claim:active { transform: none; }
 .claim.disputed { border-left-color: var(--dispute); }
 .claim.set-aside .words { color: var(--soft); }
+.heading.page > div:first-child { flex: 1 1 320px; min-width: 0; }
 .heading.page > .controls { align-self: flex-start; }
+.heading.page > .controls a { min-width: 80px; justify-content: center; }
 .aside { margin-top: 10px; }
 .archived > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .archived > summary h2 { margin: 0; }
@@ -301,7 +303,10 @@ del { background: var(--remove-wash); color: var(--remove); border-radius: 4px; 
 .source > p { padding: 8px 14px; font-size: 12px; }
 
 .lines { overflow-x: auto; padding: 8px 0; border-top: 1px solid var(--line); line-height: 1.65; font-size: 12.5px; }
-.column > .lines { background: var(--panel); border: 1px solid var(--line); border-radius: 13px; padding: 12px 0; }
+.raw { position: relative; }
+.raw button.copy { position: absolute; top: 9px; right: 9px; }
+.raw .line { padding-right: 52px; }
+.column > .lines, .raw > .lines { background: var(--panel); border: 1px solid var(--line); border-radius: 13px; padding: 12px 0; }
 .line { display: flex; gap: 14px; padding: 0 14px 0 0; border-left: 3px solid transparent; }
 .at { flex: none; width: 44px; text-align: right; color: var(--faint); user-select: none; font-variant-numeric: tabular-nums; }
 .said { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }

@@ -409,9 +409,9 @@ export async function pageView(path, view) {
       around(page.path),
       page.kind === "policy" && !page.is_archived && h("p", { class: "faint" }, "Agents get these rules at the start of every session."),
       !page.is_archived && keywordRow(page)),
-      h("div", { class: "controls" }, raw && copier(page.raw), other,
+      h("div", { class: "controls" }, other,
         (page.is_archived || page.sections.some((section) => section.items.some((item) => item.type === "claim"))) && archiver(page.path, page.is_archived, page.title))),
-    raw ? numbered(page.raw) : read(page));
+    raw ? h("div", { class: "raw" }, numbered(page.raw), copier(page.raw)) : read(page));
 }
 
 /** What a page says: its sections, then its archived claims. */
@@ -430,8 +430,7 @@ function keywordRow(page) {
   const row = h("div", { class: "keywords", role: "group", "aria-label": "Keywords" });
   const label = () => h("span", { class: "with-info" }, "Keywords", info("keywords"));
   const show = () => fill(row, label(), page.keywords.map((word) => h("a", { class: "filter-chip", href: link("pages", new URLSearchParams({ keyword: word }).toString()), title: `Show pages with the keyword ${word}` }, word)),
-    page.keywords.length ? h("button", { class: "primary small only-icon", "aria-label": "Edit keywords", title: "Edit keywords", onclick: () => edit([...page.keywords]) }, icon("pencil"))
-      : h("button", { class: "tinted small", onclick: () => edit([]) }, icon("plus"), "Add keywords"));
+    h("button", { class: "primary small only-icon", "aria-label": "Edit keywords", title: "Edit keywords", onclick: () => edit([...page.keywords]) }, icon("pencil")));
   const edit = (words) => {
     const others = [...new Set(state.overview.pages.flatMap((other) => other.keywords))].filter((word) => !words.includes(word)).sort((a, b) => a.localeCompare(b));
     const input = h("input", { class: "picker", list: "known-keywords", maxlength: longest, placeholder: "Type one, then Enter", "aria-label": "Add a keyword", autocomplete: "off", spellcheck: "false" });
