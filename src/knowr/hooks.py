@@ -4,7 +4,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from knowr.client import Client
+from knowr.client import Client, sender
 from knowr.projects import MAX_FOLDER
 
 TOOLS = ("claude-code", "codex", "agy")
@@ -16,6 +16,7 @@ MAX_CONTEXT = 9000
 """Characters of context; Claude Code moves context over 10,000 characters to a file, and Codex over about 2,500 tokens."""
 MAX_BUDGET = 2000
 """Tokens of ask's answer that fit in MAX_CONTEXT with the note; a larger budget is lowered to this."""
+SESSION = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 TAG = "knowr-context"
 SKIPPED = ("/", "<task-notification>")
 """How a prompt that gets no notes starts: a slash command, or an agent's own notice that a task finished."""
@@ -36,11 +37,13 @@ START_NOTE = (
 
 @dataclass(frozen=True)
 class Event:
-    """What an agent's hook asks for: context for a session's start, or for a prompt, and the folder the session is in."""
+    """What an agent's hook asks for: context for a session's start, or for a prompt, the folder the session is in, and
+    the session's ID."""
 
     name: str
     prompt: str | None
     folder: str | None
+    session: str | None = None
 
 
 def answer(tool: str, text: str, client: Client, space: str, budget: int, min_terms: int, start_budget: int = MAX_BUDGET) -> str | None:
@@ -56,6 +59,7 @@ def answer(tool: str, text: str, client: Client, space: str, budget: int, min_te
         note = PROMPT_NOTE
     if event.folder:
         body["folder"] = event.folder
+    client.agent, client.session = sender("knowr-hook", tool), event.session
     found = client.post("s", space, "ask", body=body)
     if not found.get("found"):
         return None
@@ -84,8 +88,11 @@ def read(tool: str, text: str) -> Event | None:
     folder = event.get("cwd")
     if not isinstance(folder, str) or not folder.startswith("/") or len(folder) > MAX_FOLDER:
         folder = None
+    session = event.get("conversationId" if agy else "session_id")
+    if not isinstance(session, str) or not SESSION.fullmatch(session):
+        session = None
     if name == "SessionStart":
-        return Event(name, None, folder)
+        return Event(name, None, folder, session)
     if name != ("PreInvocation" if agy else "UserPromptSubmit") or (agy and event.get("invocationNum")):
         return None
     prompt = event.get("lastUserInput" if agy else "prompt")
@@ -93,7 +100,7 @@ def read(tool: str, text: str) -> Event | None:
         prompt = prompt.removeprefix(PLAN)
     if not isinstance(prompt, str) or not prompt.strip() or prompt.lstrip().startswith(SKIPPED):
         return None
-    return Event(name, prompt, folder)
+    return Event(name, prompt, folder, session)
 
 
 def wrap(note: str, body: str) -> str:

@@ -94,19 +94,11 @@ def test_names_are_unique(store):
         store.create("laptop", ["me"], "write")
 
 
-def test_last_use_is_recorded_at_most_hourly(store, clock):
+def test_using_a_token_doesnt_change_the_file(store):
     token = store.create("laptop", ["me"], "read")
-    clock.now = START + timedelta(minutes=5)
-    store.verify(token)
-    assert store.list()[0]["last_used"] == "2026-12-12T15:05:00+00:00"
     written = store.path.stat().st_mtime_ns
-    clock.now = START + timedelta(minutes=50)
-    store.verify(token)
-    assert store.list()[0]["last_used"] == "2026-12-12T15:05:00+00:00"
-    assert store.path.stat().st_mtime_ns == written
-    clock.now = START + timedelta(hours=1, minutes=5)
-    store.verify(token)
-    assert store.list()[0]["last_used"] == "2026-12-12T16:05:00+00:00"
+    assert store.verify(token) and store.path.stat().st_mtime_ns == written
+    assert "last_used" not in store.path.read_text() and store.list()[0]["last_used"] is None
 
 
 def test_changes_to_the_file_are_read_again(store, instance, clock):

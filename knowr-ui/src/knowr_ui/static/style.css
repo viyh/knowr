@@ -175,6 +175,8 @@ details[open] > summary .icon { transform: rotate(90deg); }
 .menu { display: none; }
 
 main { flex: 1; overflow-y: auto; outline: none; padding: 8px 20px 60px; }
+.banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 20px 6px; padding: 6px 8px 6px 15px; border-radius: 11px; background: var(--change-wash); font-size: 14px; }
+.banner[hidden] { display: none; }
 .column { max-width: 780px; margin: 0 auto; }
 .column.wide { max-width: 1000px; }
 .heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; padding: 14px 0 20px; }
@@ -697,6 +699,7 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
   .sidebar { position: fixed; inset: 0 auto 0 0; width: min(290px, 84vw); z-index: 15; transform: translateX(-102%); visibility: hidden; transition: transform 0.16s; }
   .menu-open .sidebar { transform: none; visibility: visible; box-shadow: var(--deep); }
   .topbar, main { padding-left: 14px; padding-right: 14px; }
+  .banner { margin-left: 14px; margin-right: 14px; }
   .event { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .chips { justify-content: flex-start; max-width: none; }
   .doing { grid-template-columns: minmax(0, 1fr); }

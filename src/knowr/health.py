@@ -154,6 +154,7 @@ class Part:
     leaving: bool = False
     again: set[tuple[str, str]] = field(default_factory=set)
     samples: Samples = field(default_factory=Samples)
+    sender: dict = field(default_factory=dict)
 
     @property
     def failures(self) -> set[tuple[str, str]]:
@@ -179,12 +180,13 @@ class Part:
 class Health:
     """What the parts of knowr reported, and what happened lately. The clock is monotonic; times shown are wall time.
     chosen gives the name of the model that should distill, if one is chosen, and folders the version of vacuum.yaml
-    in the data folder, if the vacuum can use it."""
+    in the data folder, if the vacuum can use it. record adds a part that starts or stops to the access log."""
 
-    def __init__(self, data: Path, paused_file: Path, clock: Callable[[], float] = time.monotonic, chosen: Callable[[], str | None] = lambda: None, folders: Callable[[], str | None] = lambda: None, interval: Callable[[], float | None] = lambda: None):
+    def __init__(self, data: Path, paused_file: Path, clock: Callable[[], float] = time.monotonic, chosen: Callable[[], str | None] = lambda: None, folders: Callable[[], str | None] = lambda: None, interval: Callable[[], float | None] = lambda: None, record: Callable[..., None] = lambda *_, **__: None):
         self.chosen = chosen
         self.folders = folders
         self.interval = interval
+        self.record = record
         self.data = data
         self.paused_file = paused_file
         self.paused = load_paused(paused_file)
@@ -195,10 +197,6 @@ class Health:
         self.children: dict[str, Callable[[], bool]] = {}
         self._parts: dict[str, Part] = {}
         self._events: deque = deque(maxlen=KEEP_EVENTS)
-        self._tokens: dict[str, dict] = {}
-        self._searches: deque = deque(maxlen=1000)
-        self._vacuumed: deque = deque(maxlen=1000)
-        self._refused = {"count": 0, "last": None}
         self._size: tuple[float, int] | None = None
         self._lock = threading.Lock()
 
@@ -209,11 +207,6 @@ class Health:
 
     def _add(self, kind: str, text: str, space: str | None = None, change: str | None = None) -> None:
         self._events.appendleft({"when": stamp(), "kind": kind, "text": text, "space": space, "change": change})
-
-    def vacuumed(self, files: int) -> None:
-        """Counts files the vacuum sent that knowr stored."""
-        with self._lock:
-            self._vacuumed.append((self.clock(), files))
 
     def control(self, action: str, kind: str, folder: str | None = None) -> str:
         """Pauses, resumes, or restarts the vacuum or distilling, or pauses or resumes one vacuum folder, and returns its
@@ -282,16 +275,11 @@ class Health:
             part.leaving = True
             return part.name
 
-    def forget(self, tokens: list[str]) -> None:
-        """Stops showing tokens that were revoked."""
-        with self._lock:
-            for token in tokens:
-                self._tokens.pop(token, None)
-
-    def report(self, body: dict) -> dict:
+    def report(self, body: dict, sender: dict | None = None) -> dict:
         """Takes a part's report, and answers a watcher with whether it should wait or restart and which changes to try
         again, distilling with how often to check, and an MCP session with whether it should disconnect. A watcher whose model is no longer the chosen one,
-        or whose vacuum.yaml has changed, restarts. One that starts takes the place of the one that's gone."""
+        or whose vacuum.yaml has changed, restarts. One that starts takes the place of the one that's gone. sender is who
+        sent the report, as the access log names it."""
         name, kind, every = body.get("id"), body.get("part"), body.get("every")
         state, used, loaded, busy = body.get("state"), body.get("usage"), body.get("loaded"), body.get("busy")
         if not isinstance(name, str) or not REPORT_ID.fullmatch(name) or kind not in PARTS:
@@ -322,10 +310,13 @@ class Health:
                 part = self._parts[name] = Part(name, kind, stamp(), state, now, stamp(), float(every))
                 for other in [other for other in self._parts.values() if other.status != "running" and other.kind == part.kind]:
                     del self._parts[other.id]
+                part.sender = sender or {}
                 self._add("part", f"{part.name} connected" if kind == "mcp" else _sentence(f"{part.name} started"))
+                self._began(part)
             elif part.status != "running":
                 part.status = "running"
                 self._add("part", _sentence(f"{part.name} is reporting again"))
+                self._began(part)
             part.state, part.seen, part.seen_at, part.every = state, now, stamp(), float(every)
             if used is not None:
                 part.samples.add(used["cpu"], now, used["memory"])
@@ -346,7 +337,16 @@ class Health:
             held = {"folders": _folders(self.paused)} if kind == "vacuum" else {"interval": interval} if interval else {}
             return {**held, "paused": part.kind in self.paused, "restart": part.restarting, "again": [list(key) for key in sorted(part.again)]}
 
+    def _began(self, part: Part) -> None:
+        self._log(part, "connect" if part.kind == "mcp" else "start")
+
+    def _log(self, part: Part, action: str, **values: Any) -> None:
+        """Adds a part that began or ended to the access log."""
+        self.record(action, **{**part.sender, "trigger": "session" if part.kind == "mcp" else "auto"}, targets=[] if part.kind == "mcp" else [part.kind], **values)
+
     def _end(self, part: Part, status: str) -> None:
+        if part.kind == "mcp" or part.status == "running":
+            self._log(part, "disconnect" if part.kind == "mcp" else "stop", **({"outcome": "failed", "reason": "lost"} if status == "lost" else {}))
         if part.kind == "mcp":
             del self._parts[part.id]
             self._add("part", f"{part.name} was disconnected" if part.leaving else f"{part.name} disconnected")
@@ -374,17 +374,6 @@ class Health:
         while not stop.wait(SAMPLE_EVERY):
             self.check()
 
-    def request(self, path: str, status: int, seconds: float, token: str | None, client: str | None, port: bool) -> None:
-        """Counts a request: searches and how long they took, each token's last use, and the requests the port refused."""
-        with self._lock:
-            if path.endswith("/ask") and status == 200:
-                self._searches.append((self.clock(), seconds))
-            if token is not None:
-                count = self._tokens[token]["requests"] + 1 if token in self._tokens else 1
-                self._tokens[token] = {"token": token, "client": (client or "")[:200] or None, "last": stamp(), "requests": count}
-            elif port and status in (401, 403):
-                self._refused = {"count": self._refused["count"] + 1, "last": stamp()}
-
     def snapshot(self) -> dict:
         """Everything the Health page shows, but for what a space holds."""
         now = self.clock()
@@ -392,7 +381,6 @@ class Health:
             self._size = (now, folder_size(self.data))
         free = shutil.disk_usage(self.data).free
         with self._lock:
-            hour = [seconds for moment, seconds in self._searches if now - moment <= 3600]
             parts = [
                 {"id": part.id, "part": part.kind, "status": part.status, "started": part.started, "seen": part.seen_at, "state": part.state, "paused": part.kind in self.paused, "held": _folders(self.paused) if part.kind == "vacuum" else [], "restarting": part.restarting, "overdue": _overdue(part, now), "leaving": part.leaving, "again": [list(key) for key in sorted(part.again)]}
                 for part in self._parts.values()
@@ -405,10 +393,6 @@ class Health:
                 "parts": sorted(parts, key=lambda part: part["started"]),
                 "services": [{"name": name, "running": running()} for name, running in self.children.items()],
                 "resources": {"parts": self._used(), "model": self._model(now)},
-                "tokens": sorted(self._tokens.values(), key=lambda item: item["last"], reverse=True),
-                "refused": dict(self._refused),
-                "searches": {"hour": len(hour), "average": round(sum(hour) / len(hour), 3) if hour else None},
-                "vacuumed": {"hour": sum(files for moment, files in self._vacuumed if now - moment <= 3600)},
                 "storage": {"used": self._size[1], "free": free, "low": free < LOW_DISK},
                 "events": list(self._events),
             }

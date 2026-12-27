@@ -455,7 +455,7 @@ function connections(health, redraw, update) {
   ].sort((a, b) => b[2].localeCompare(a[2]));
   return [
     rows.length === 0 ? none("No agent is connected right now.") : longList("connections", MANY, rows, (shown) => h("table", null,
-      h("thead", null, h("tr", null, ["Client", "Connects with", "Open for, or last used", "Calls"].map((title) => h("th", { scope: "col" }, title)), h("th", { scope: "col", "aria-label": "Actions" }))),
+      h("thead", null, h("tr", null, ["Client", "Connects with", "Open for, or last used", "Calls, last 7 days"].map((title) => h("th", { scope: "col" }, title)), h("th", { scope: "col", "aria-label": "Actions" }))),
       h("tbody", null, shown.map(([client, how, , when, calls, action]) => h("tr", null, h("td", null, h("strong", null, client)), h("td", null, how), h("td", null, when), h("td", null, calls.toLocaleString()), h("td", null, h("div", { class: "controls" }, action)))))), redraw),
     facts([
       ...health.services.map((service) => [service.name, service.running ? "Running" : h("span", { class: "problem" }, "Stopped")]),

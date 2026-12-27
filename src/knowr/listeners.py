@@ -3,6 +3,7 @@
 The local socket needs no token and also serves administration. The port checks Host, then Origin, then a token on every
 request except /v0/health, and serves no administration at all."""
 
+import json
 import time
 from typing import Any
 
@@ -15,10 +16,10 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from knowr import api, browse, choice, distill, files, intake, review, settings
+from knowr import access, api, browse, choice, distill, files, intake, review, settings
 from knowr.ask import AskError
 from knowr.children import Adapter, WebUI
-from knowr.health import Health, HealthError
+from knowr.health import HealthError
 from knowr.index import IndexBuildError
 from knowr.instance import SpaceError
 from knowr.service import LOCAL, ApiError, Caller, Service, log
@@ -26,6 +27,8 @@ from knowr.tokens import TokenError, TokenStore
 from knowr.worksheets import WorksheetError
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+MAX_ERROR = 64 * 1024
+"""Bytes of an error's response read for its message."""
 
 
 async def _settings_error(request: Request, error: Exception) -> JSONResponse:
@@ -157,34 +160,85 @@ def host_name(value: str) -> str:
 
 class AccessLog:
     """Logs each request, but for the Health page's own: listener, method, path, status, and token name. Never headers
-    or bodies."""
+    or bodies. Then, once it's answered, adds it to the access log if it's an operation, or if a token sent it."""
 
-    def __init__(self, app: ASGIApp, listener: str, health: Health):
+    def __init__(self, app: ASGIApp, listener: str, logs: access.Log):
         self.app = app
         self.listener = listener
-        self.health = health
+        self.logs = logs
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        status = 500
-        began = time.monotonic()
+        headers = Headers(scope=scope)
+        record = access.Record(**access.caller(headers.get("user-agent"), headers.get("knowr-session")))
+        scope.setdefault("state", {})["record"] = record
+        status, sent, came, error = 500, 0, 0, b""
+        began = ended = time.monotonic()
+
+        async def counted() -> dict:
+            nonlocal sent
+            message = await receive()
+            sent += _characters(message.get("body"))
+            return message
 
         async def capture(message: dict) -> None:
-            nonlocal status
+            nonlocal status, came, error, ended
             if message["type"] == "http.response.start":
                 status = message["status"]
+            else:
+                came += _characters(message.get("body"))
+                if status >= 400 and len(error) < MAX_ERROR:
+                    error += message.get("body") or b""
             await send(message)
+            ended = time.monotonic()
 
         try:
-            await self.app(scope, receive, capture)
+            await self.app(scope, counted, capture)
         finally:
-            caller = scope.get("state", {}).get("caller")
-            token = caller.token.name if isinstance(caller, Caller) and caller.token else None
-            client = Headers(scope=scope).get("user-agent")
-            self.health.request(scope["path"], status, time.monotonic() - began, token, client, self.listener == "port")
+            caller = scope["state"].get("caller")
+            record.token = caller.token.name if isinstance(caller, Caller) and caller.token else None
             if status >= 400 or not scope["path"].startswith("/v0/admin/health"):
-                log.info("%s %s %s %d %s", self.listener, scope["method"], repr(scope["path"])[1:-1], status, token or "-")
+                log.info("%s %s %s %d %s", self.listener, scope["method"], repr(scope["path"])[1:-1], status, record.token or "-")
+            if self._names(record, scope, status):
+                record.status, record.duration_ms = status, round((ended - began) * 1000)
+                record.input_chars = record.input_chars if record.input_chars is not None else sent or None
+                record.output_chars = record.output_chars if record.output_chars is not None else came
+                if status >= 400:
+                    _refused(record, status, error)
+                await run_in_threadpool(self.logs.write, record)
+
+    def _names(self, record: access.Record, scope: Scope, status: int) -> bool:
+        """Names what a request did, and returns whether the access log records it. One with a token that asks for nothing
+        else, such as what an agent reads when it connects, is a connection, so the log has every use of a token."""
+        endpoint = scope.get("endpoint")
+        if operation := getattr(endpoint, "operation", None):
+            action, mode = operation
+            record.action, record.mode = record.action or action, record.mode or mode
+        elif endpoint is api.mcp_endpoint:
+            return False
+        elif record.token:
+            record.action = "connect"
+        elif self.listener == "port" and status in (401, 403):
+            record.action, record.mode = "sign-in", "token"
+        return bool(record.action)
+
+
+def _characters(body: bytes | None) -> int:
+    return len(body.decode("utf-8", "ignore")) if body else 0
+
+
+def _refused(record: access.Record, status: int, body: bytes) -> None:
+    """Fills in why a request was refused or failed, from its answer."""
+    record.outcome = "refused" if status < 500 else "failed"
+    try:
+        answer = json.loads(body)
+    except ValueError:
+        answer = None
+    found = answer if isinstance(answer, dict) else {}
+    reason = str(found.get("reason") or "").replace("_", "-")
+    record.reason = reason if access.REASON.fullmatch(reason) else access.REASONS.get(status, "invalid" if status < 500 else "error")
+    record.text.error = str(found["error"]) if found.get("error") else None
 
 
 def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_HOSTS, adapter: "Adapter | None" = None, ui: "WebUI | None" = None) -> ASGIApp:
@@ -263,4 +317,4 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
     app.state.adapter = adapter
     app.state.ui = ui
     inner: ASGIApp = LocalCaller(app) if local else Guard(app, service.tokens, hosts)
-    return AccessLog(inner, "socket" if local else "port", service.health)
+    return AccessLog(inner, "socket" if local else "port", service.logs)

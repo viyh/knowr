@@ -10,7 +10,7 @@ import secrets
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -24,7 +24,6 @@ TOKEN = re.compile(r"knowr_[a-z2-7]{52}")
 NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
 SCOPES = ("read", "write")
 BOOTSTRAP = "bootstrap"
-TOUCH_INTERVAL = timedelta(hours=1)
 HEADER = "# Network tokens, stored only as SHA-256 hashes. Manage them with knowr token.\n"
 
 
@@ -83,21 +82,11 @@ class TokenStore:
         wanted = digest(presented)
         with self._lock:
             entries = self._load()
-            found = None
-            for entry in entries:
-                if hmac.compare_digest(entry["sha256"], wanted):
-                    found = entry
-            if found is None:
-                return None
-            now = self._now()
-            last = found.get("last_used")
-            if last is None or now - datetime.fromisoformat(last) >= TOUCH_INTERVAL:
-                found["last_used"] = _stamp(now)
-                try:
-                    self._save(entries)
-                except OSError as error:
-                    log.warning("couldn't record that token %s was used: %s", found["name"], error)
-            return Token(found["name"], tuple(found["spaces"]), found["scope"])
+        found = None
+        for entry in entries:
+            if hmac.compare_digest(entry["sha256"], wanted):
+                found = entry
+        return Token(found["name"], tuple(found["spaces"]), found["scope"]) if found else None
 
     def create(self, name: str, spaces: Iterable[str], scope: str) -> str:
         """Registers a new token and returns its value, which knowr never shows again."""
@@ -107,9 +96,7 @@ class TokenStore:
             entries = self._load()
             if any(entry["name"] == name for entry in entries):
                 raise TokenError(f"there's already a token named {name!r}")
-            entries.append(
-                {"name": name, "sha256": digest(token), "spaces": spaces, "scope": scope, "created": _stamp(self._now()), "last_used": None}
-            )
+            entries.append({"name": name, "sha256": digest(token), "spaces": spaces, "scope": scope, "created": _stamp(self._now())})
             self._save(entries)
         log.info("token %s created: %s, spaces %s", name, scope, ", ".join(spaces))
         return token
@@ -126,12 +113,11 @@ class TokenStore:
                 if entry["name"] == name:
                     if (entry["sha256"], entry["spaces"], entry["scope"]) == (hashed, spaces, scope):
                         return False
-                    entry.update(sha256=hashed, spaces=spaces, scope=scope, created=_stamp(self._now()), last_used=None)
+                    entry.update(sha256=hashed, spaces=spaces, scope=scope, created=_stamp(self._now()))
+                    entry.pop("last_used", None)
                     break
             else:
-                entries.append(
-                    {"name": name, "sha256": hashed, "spaces": spaces, "scope": scope, "created": _stamp(self._now()), "last_used": None}
-                )
+                entries.append({"name": name, "sha256": hashed, "spaces": spaces, "scope": scope, "created": _stamp(self._now())})
             self._save(entries)
         log.info("token %s registered: %s, spaces %s", name, scope, ", ".join(spaces))
         return True
@@ -159,7 +145,7 @@ class TokenStore:
     def list(self) -> list[dict]:
         """Every token's name, member, spaces, scope, and dates; never its hash."""
         with self._lock:
-            return [{key: value for key, value in entry.items() if key != "sha256"} | {"member": member(entry["name"])} for entry in self._load()]
+            return [{"last_used": None} | {key: value for key, value in entry.items() if key != "sha256"} | {"member": member(entry["name"])} for entry in self._load()]
 
     def _load(self) -> list[dict]:
         """A copy of the entries, so a failed save leaves the loaded ones as they were."""

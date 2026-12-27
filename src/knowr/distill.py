@@ -90,13 +90,13 @@ def worksheet(index: Index, worksheets: Worksheets, change: str | None = None) -
     return sheet
 
 
-def join_pages(space: Space, index: Index, worksheets: Worksheets, agent: str | None = None) -> int:
-    """Joins the pages that gathers put together, each subject in a change of its own, without a model. Returns how
-    many changes that distilled."""
+def join_pages(space: Space, index: Index, worksheets: Worksheets, agent: str | None = None) -> list[str]:
+    """Joins the pages that gathers put together, each subject in a change of its own, without a model. Returns the
+    changes that distilled."""
     with index.reading() as snapshot:
         rows = snapshot.con.execute("SELECT change, blob FROM raw_source WHERE channel = ? AND status = 'queued'", [defrag.CHANNEL]).fetchall()
         texts = space.repo.read_blobs([blob for _, blob in rows])
-    done = 0
+    done = []
     for change, blob in rows:
         group = close.read(texts[blob].decode("utf-8", "replace"))
         if group is None or group.kind != "join":
@@ -108,7 +108,7 @@ def join_pages(space: Space, index: Index, worksheets: Worksheets, agent: str | 
         except (DistillError, WorksheetError, review.ReviewError) as error:
             log.warning("distill: change %s couldn't join its pages: %s", change, error)
             continue
-        done += 1
+        done.append(change)
     return done
 
 
@@ -236,6 +236,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             log.info("distill: purged the unredacted source of change %s from git and the index", sheet.change)
         queued = changes.queued(repo)
     log.info("distill: change %s %s by worksheet %s (%s)", sheet.change, status, sheet.id, _ops(submission["operations"]))
+    joined: list[str] = []
     if ours and sheet.group.kind == "gather":
         for operation in submission["operations"]:
             if not operation["pages"]:
@@ -243,7 +244,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             title = "" if operation["page"] in base.texts else operation["title"]
             group = close.Group("join", into=operation["page"], pages=tuple(operation["pages"]), title=title)
             intake.tell(space, group.text(), channel=defrag.CHANNEL, client=f"knowr defrag {__version__}")
-        join_pages(space, index, worksheets, agent)
+        joined = join_pages(space, index, worksheets, agent)
     return {
         "schema": "knowr.distill/0",
         "status": status,
@@ -254,6 +255,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         "added": applied.added,
         "replaced": applied.replaced,
         "removed": sorted(applied.removed),
+        "joined": joined,
         "dropped": [_dropped(operation, found) for operation, found in dropped],
         "missed": [problem.field for problem in unused],
         "failed": dict(sheet.failed),

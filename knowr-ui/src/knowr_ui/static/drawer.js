@@ -194,6 +194,7 @@ export async function openErase(path) {
     found.pointed > 0 && h("p", { class: "faint" }, `${count(found.pointed, "claim")} ${found.pointed === 1 ? "stays" : "stay"}, since the newest version of the file still says the same.`),
     part("Distilled again", found.again.map(source), "Some of these claims came from here too."),
     part("Not erased", [...found.others.map(source), ...found.pages.map((page) => h("a", { href: link("page", page) }, titleOf(page)))], "These have some of the same lines."),
+    found.debug_until && h("p", { class: "callout" }, `The debug log can quote it until ${found.debug_until}, when the last of it is deleted. To be rid of it now, delete logs/debug in knowr's data folder.`),
     found.pushed && h("p", { class: "callout" }, "This space was pushed to another git repository, which keeps its copy."),
     h("div", { class: "add-form" },
       h("p", null, "This can't be undone. It doesn't reach backups, copies of this space, other spaces, or what a model's provider was sent."),

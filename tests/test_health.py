@@ -217,24 +217,16 @@ def test_usage_reads_the_containers_own_numbers(tmp_path):
     assert health.usage(tmp_path / "none") is None
 
 
-def test_requests_count_searches_tokens_and_refusals(kept):
-    kept.request("/v0/spaces/me/ask", 200, 0.2, "laptop", "an agent", True)
-    kept.request("/v0/spaces/me/ask", 400, 9.0, "laptop", "an agent", True)
-    kept.request("/v0/spaces/me/ask", 401, 0.0, None, None, True)
-    kept.request("/v0/admin/spaces", 403, 0.0, None, None, False)
-    found = kept.snapshot()
-    assert found["searches"] == {"hour": 1, "average": 0.2}
-    assert [(token["token"], token["client"], token["requests"]) for token in found["tokens"]] == [("laptop", "an agent", 2)]
-    assert found["refused"]["count"] == 1
-
-
-def test_files_vacuumed_count_for_an_hour(kept, clock):
-    kept.vacuumed(3)
-    clock.now += 3000
-    kept.vacuumed(2)
-    assert kept.snapshot()["vacuumed"] == {"hour": 5}
+def test_a_part_that_starts_or_ends_is_recorded(tmp_path, clock):
+    found = []
+    kept = Health(tmp_path, tmp_path / "paused.yaml", clock, record=lambda action, **values: found.append((action, values)))
+    kept.report(report(), {"client": "knowr-distill"})
+    kept.report(report(), {"client": "knowr-distill"})
     clock.now += 1000
-    assert kept.snapshot()["vacuumed"] == {"hour": 2}
+    kept.check()
+    [(began, first), (ended, last)] = found
+    assert (began, first["client"], first["trigger"], first["targets"]) == ("start", "knowr-distill", "auto", ["distill"])
+    assert (ended, last["outcome"], last["reason"]) == ("stop", "failed", "lost")
 
 
 def test_a_pause_reaches_its_watcher_and_outlives_a_restart_and_a_switch(kept, tmp_path):

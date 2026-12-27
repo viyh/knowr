@@ -108,6 +108,7 @@ knowr erase raw/2026/12/2026-12-12-boat-notes-3f9a2c1d.md
 - **A file that's still there:** delete it, or take the text out and wait for the vacuum to collect the new version. Then erase the version that had the text.
 - **Claims with another source** go too, and that source is distilled again.
 - **What it can't reach:** backups, copies of the space, other spaces, and what a model's provider was sent. If it was a password or key, change it as well.
+- **The debug log,** if you've had it on, can quote it until its files are deleted. Erasing tells you which day that is.
 
 Add `--dry-run` to only see what would go. Agents can't erase.
 

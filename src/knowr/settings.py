@@ -44,7 +44,7 @@ class File:
 
 
 FILES = {
-    "instance": File("instance", "config.yaml", ("timezone", "distill.interval", "search.enabled", "web_ui.sign_in_lasts"), space=False),
+    "instance": File("instance", "config.yaml", ("timezone", "distill.interval", "search.enabled", "web_ui.sign_in_lasts", "logs.keep", "logs.debug", "logs.keep_debug"), space=False),
     "config": File(
         "config",
         ".knowr/config.yaml",
@@ -225,6 +225,8 @@ def _loosened(name: str, before: dict, after: dict) -> list[str]:
     found = []
     if name == "instance" and seconds(after["web_ui"]["sign_in_lasts"]) > seconds(before["web_ui"]["sign_in_lasts"]):
         found.append("Browsers stay signed in longer.")
+    if name == "instance" and after["logs"]["debug"] and not before["logs"]["debug"]:
+        found.append(f"knowr keeps the text of every question, prompt, and answer for {after['logs']['keep_debug']}, unless it holds a secret.")
     if name == "config":
         if before["tell"]["vacuum_action"] == "review" and after["tell"]["vacuum_action"] == "rules":
             found.append("What the vacuum collects no longer always waits for you.")

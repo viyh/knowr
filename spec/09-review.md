@@ -166,6 +166,7 @@ A person can erase a source for good. Everything else keeps its text in git; era
 - It's recorded as a change of its own, with counts and `Knowr-Decision: erased by <name>`, and nothing about what was erased. It can't be undone.
 - **What it names but leaves:** other sources and pages with some of the same lines.
 - **What it can't reach:** backups, clones and remotes, other spaces, and what a model's provider was sent.
+- **The logs stay as they are** ([12-interfaces.md](12-interfaces.md#access-log)). The access log keeps the IDs of what was erased and the paths of its pages, never its text. The debug log can quote it until its files go, so if there are any, erasing says which day that is.
 
 ## Review
 

@@ -115,6 +115,7 @@ def test_how_often_distilling_checks_keeps_the_chosen_model(instance):
     ({"instance.timezone": "Nowhere/Town"}, "isn't a time zone"),
     ({"instance.distill.interval": "0s"}, "a time such as 30s"),
     ({"instance.web_ui.sign_in_lasts": "30m"}, "a time such as 12h"),
+    ({"instance.logs.keep": "12h"}, "a time such as 90d"),
     ({"instance.distill": {"model": "x"}}, "no setting named"),
     ({"approvals.version": 1}, "no setting named"),
     ({}, "name a setting"),
@@ -136,6 +137,7 @@ def test_a_wrong_value_changes_nothing(instance, values, message):
     ({"approvals.rules": [{"kind": "policy", "action": "review"}]}, {"approvals.rules": [{"kind": "policy", "action": "review"}, {"kind": "policy", "action": "auto"}]}, "let through changes"),
     ({"approvals.rules": [{"kind": "policy", "action": "auto"}, {"kind": "policy", "action": "review"}]}, {"approvals.rules": [{"kind": "policy", "action": "review"}, {"kind": "policy", "action": "auto"}]}, "let through changes"),
     ({"instance.web_ui.sign_in_lasts": "12h"}, {"instance.web_ui.sign_in_lasts": "1d"}, "signed in longer"),
+    ({"instance.logs.keep_debug": "3d"}, {"instance.logs.debug": True}, "every question, prompt, and answer for 3d"),
     ({"config.map.keywords": 3}, {"secrets.allow": ["x+"]}, "no longer kept out as a secret"),
     ({"config.map.keywords": 3}, {"approvals.own_instructions": ["user-instructions", "user-rules", "auto-memory", "team"]}, "team are treated as your own"),
 ])  # fmt: skip

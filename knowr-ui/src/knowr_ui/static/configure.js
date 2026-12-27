@@ -16,6 +16,7 @@ const MODES = { allow: "Keep it", approve: "Ask the sender first", redact: "Remo
 const RULE_ACTIONS = { "": "As set above", auto: "Apply", "auto-if-additive": "Apply if it only adds", review: "Wait for me" };
 const WAIT_UNITS = { m: "minutes", h: "hours", d: "days" };
 const LONG_UNITS = { d: "days", w: "weeks", y: "years" };
+const LOG_UNITS = { d: "days", w: "weeks" };
 const TIME_UNITS = { s: "seconds", m: "minutes", h: "hours" };
 const RUN_UNITS = { h: "hours", d: "days", w: "weeks" };
 
@@ -38,6 +39,11 @@ const SETTINGS = {
     ["knowr", [
       ["instance.timezone", "Time zone", "For the dates and times knowr records and shows. It changes when knowr restarts. If the container sets TZ, that's used instead.", { zones: true }],
       ["instance.web_ui.sign_in_lasts", "Stay signed in for", "How long a browser stays signed in to this web UI. A change applies from its next sign-in.", { units: RUN_UNITS }],
+    ]],
+    ["Logs", [
+      ["instance.logs.keep", "Keep the access log for", "It has one line for everything knowr is asked or does: when, by which client, and the claims and pages it touched, but not what was asked or answered.", { units: LOG_UNITS }],
+      ["instance.logs.debug", "Debug log", "Also keeps the text of questions, prompts, answers, and errors, except a question that holds a secret. Turn it on to look into a problem."],
+      ["instance.logs.keep_debug", "Keep the debug log for", "Its files are deleted after this long, even once it's off.", { units: LOG_UNITS }],
     ]],
   ],
   search: [

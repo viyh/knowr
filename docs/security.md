@@ -7,7 +7,7 @@
 - **Non-destructive.** Sources are mounted read-only and copied in, and knowr writes only to its own data folder.
 - **The web UI is only on this computer.** Its port isn't reachable until you publish it, and the commands here publish it on `127.0.0.1` only. There's no password: a sign-in link comes from `docker exec`, works once, and expires in 10 minutes, and a browser then stays signed in for 30 days, or as long as you set, unless you sign out there or everywhere. It answers only on local host names, refuses requests from other sites, and can't create or list tokens or manage members or spaces. [Maintaining knowr](maintaining.md#change-a-port-or-another-option) shows how to change its port or turn it off.
 - **A signed-in browser manages knowr.** It can change settings, models, and the vacuum's folders, revoke a token, disconnect a local session, and restart knowr. It asks first when a change loosens a check or sends text or a key to another address. It can't show a key, add a model that runs a program, or give the vacuum a folder: that takes running `knowr-vacuum` on your computer.
-- **Quiet logs.** Logs record token names, request types, and decisions, never token values or source text.
+- **Quiet logs.** Logs record token names, request types, and decisions, never token values or source text. The [access log](maintaining.md#see-what-was-used) says which claims and pages each client used. Only the debug log, which is off until you turn it on, has questions and answers.
 - **Encryption at rest** is the storage layer's job: FileVault, LUKS, or an encrypted volume.
 
 Details are in [spec/03-security.md](../spec/03-security.md).

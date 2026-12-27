@@ -189,6 +189,7 @@ async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts:
     threading.Thread(target=service.keep_up, args=(stopping, _upkeep_interval()), name="upkeep", daemon=True).start()
     threading.Thread(target=service.health.keep_up, args=(stopping,), name="health", daemon=True).start()
     log.info("knowr %s serving on %s and port %d", __version__, unix.getsockname(), tcp.getsockname()[1])
+    service.logs.did("start", targets=["knowr"])
     if adapter:
         adapter.start()
         service.health.children["MCP over HTTP"] = adapter.running
@@ -204,3 +205,4 @@ async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts:
             adapter.stop()
         if ui:
             ui.stop()
+        service.logs.did("stop", targets=["knowr"])

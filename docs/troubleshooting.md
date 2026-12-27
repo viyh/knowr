@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with the web UI's **Health** page, which says what's wrong with each part, then the logs: `docker logs knowr`, and `knowr-distill` or `knowr-vacuum` in place of `knowr`.
+Start with the web UI's **Health** page, which says what's wrong with each part, then the logs: `docker logs knowr`, and `knowr-distill` or `knowr-vacuum` in place of `knowr`. For what an agent asked and got, use the [debug log](maintaining.md#see-what-was-used).
 
 ## knowr doesn't start
 

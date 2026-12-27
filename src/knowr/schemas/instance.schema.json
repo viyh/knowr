@@ -42,6 +42,17 @@
       "properties": {
         "sign_in_lasts": {"type": "string", "title": "a time such as 12h, 30d, or 8w", "description": "How long a browser stays signed in.", "pattern": "^[1-9][0-9]{0,3}[hdw]$", "default": "30d"}
       }
+    },
+    "logs": {
+      "type": "object",
+      "description": "The access and debug logs.",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "keep": {"type": "string", "title": "a time such as 90d or 52w", "description": "How long the access log keeps a record.", "pattern": "^[1-9][0-9]{0,3}[dw]$", "default": "365d"},
+        "debug": {"type": "boolean", "description": "Whether to also log the text of questions, answers, and errors.", "default": false},
+        "keep_debug": {"type": "string", "title": "a time such as 7d or 2w", "description": "How long the debug log keeps that text.", "pattern": "^[1-9][0-9]{0,3}[dw]$", "default": "7d"}
+      }
     }
   }
 }

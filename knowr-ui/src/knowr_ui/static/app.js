@@ -86,8 +86,9 @@ export async function refresh() {
   const problems = health.problems.length;
   const paused = holding(health);
   const changed = JSON.stringify([overview, open, problems, paused]) !== JSON.stringify([state.overview, state.open, state.problems, state.paused]);
-  Object.assign(state, { overview, open, problems, paused, version: health.version });
+  Object.assign(state, { overview, open, problems, paused, version: health.version, debugging: health.debugging });
   if (changed) drawSidebar();
+  drawBanner();
   return changed;
 }
 
@@ -148,8 +149,24 @@ function drawFrame() {
     theme,
     h("button", { class: "quiet", "aria-label": "Sign out", title: "Sign out", onclick: async () => { await api.signOut(); welcome(); } }, icon("out")),
   );
-  frame = { sidebar, main, search };
-  fill(root, h("div", { class: "frame" }, sidebar, h("div", { class: "stage" }, top, main)));
+  const banner = h("div", { class: "banner", role: "status", hidden: true });
+  frame = { sidebar, main, search, banner };
+  fill(root, h("div", { class: "frame" }, sidebar, h("div", { class: "stage" }, top, banner, main)));
+}
+
+/** Says above every view that the debug log is on, until it's dismissed. It shows again the next time the log is turned on. */
+function drawBanner() {
+  if (!frame) return;
+  const on = state.debugging;
+  frame.banner.hidden = !on || localStorage.getItem("knowr-debugging") === on;
+  if (frame.banner.hidden) return;
+  const dismiss = () => {
+    localStorage.setItem("knowr-debugging", on);
+    drawBanner();
+  };
+  fill(frame.banner,
+    h("p", null, h("strong", null, "The debug log is on."), " knowr is keeping the text of questions and answers. ", h("a", { href: link("configuration", "general") }, "Change")),
+    h("button", { class: "quiet", "aria-label": "Dismiss", title: "Dismiss", onclick: dismiss }, icon("close")));
 }
 
 const dark = () => {

@@ -3,15 +3,25 @@
 import http.client
 import json
 import os
+import re
 import socket
 import ssl
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
+from knowr import __version__
+
 SOCKET = "/run/knowr/knowr.sock"
 TIMEOUT = 600
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+
+def sender(carrier: str, name: str | None = None) -> str:
+    """The User-Agent of a request: the program that asks, KNOWR_CLIENT or else name, then the part of knowr that
+    carries it, such as knowr-cli."""
+    asks = re.sub(r"[^A-Za-z0-9._-]+", "-", os.environ.get("KNOWR_CLIENT") or name or "")
+    return " ".join(part for part in (asks, f"{carrier}/{__version__}") if part)
 
 
 class Unreachable(Exception):
@@ -50,6 +60,8 @@ class Client:
         self.path = path or os.environ.get("KNOWR_SOCKET", SOCKET)
         self.timeout = timeout
         self.where = self.path
+        self.agent = sender("knowr-cli")
+        self.session: str | None = None
 
     def get(self, *parts: str, query: dict[str, str] | None = None) -> Any:
         return self.request("GET", parts, query=query)
@@ -92,7 +104,8 @@ class Client:
         return UnixConnection(self.path, self.timeout)
 
     def _headers(self) -> dict[str, str]:
-        return {}
+        """Who asks, for the access log: the program, and the agent's session if there's one."""
+        return {"User-Agent": self.agent, **({"Knowr-Session": self.session} if self.session else {})}
 
     def _prefix(self) -> str:
         return ""
@@ -116,6 +129,8 @@ class RemoteClient(Client):
         self.token = token
         self.timeout = timeout
         self.where = url
+        self.agent = sender("knowr-cli")
+        self.session = None
 
     def _connection(self) -> http.client.HTTPConnection:
         if self.scheme == "http":
@@ -125,7 +140,7 @@ class RemoteClient(Client):
         return http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout, context=context)
 
     def _headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.token}"}
+        return {**super()._headers(), "Authorization": f"Bearer {self.token}"}
 
     def _prefix(self) -> str:
         return self.base

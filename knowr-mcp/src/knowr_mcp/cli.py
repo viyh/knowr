@@ -34,8 +34,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"knowr-mcp: {error}", file=sys.stderr)
         return 1
     if args.http is None:
-        server = build(client, setup)
-        with Presence(Client(timeout=5)) as presence:
+        presence = Presence(Client(timeout=5))
+        server = build(client, setup, presence.id)
+        with presence:
             server.middleware.append(presence.note)
             server.run("stdio")
         return 0

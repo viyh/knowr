@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:debug:1",
+  "title": "knowr debug record",
+  "description": "The text behind an access record, as a line in logs/debug, when debug logging is on. It has only what the access record and git don't.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "id", "time", "query", "folder", "budget", "min_terms", "as_of", "answer", "error", "redacted"],
+  "properties": {
+    "version": {"const": 1, "description": "The version of this format."},
+    "id": {"type": "string", "description": "The id of the access record this belongs to.", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "time": {"type": "string", "description": "The access record's time.", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"},
+    "query": {"type": ["string", "null"], "description": "The question as knowr got it, or null if it holds a secret."},
+    "folder": {"type": ["string", "null"], "description": "The folder the agent's session was in."},
+    "budget": {"type": ["integer", "null"], "description": "The most tokens the answer could use, if the request said."},
+    "min_terms": {"type": ["integer", "null"]},
+    "as_of": {"type": ["string", "null"], "description": "The date asked about, as YYYY-MM-DD."},
+    "answer": {"type": ["string", "null"], "description": "The answer's whole text, or null if the question holds a secret."},
+    "error": {"type": ["string", "null"], "description": "The whole error message, for anything refused or failed."},
+    "redacted": {"type": "boolean", "description": "Whether the question and its answer were left out because the question holds a secret."}
+  }
+}

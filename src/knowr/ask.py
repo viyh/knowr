@@ -10,8 +10,9 @@ from pathlib import PurePosixPath
 from knowr import edits, projects
 from knowr.changes import first_line
 from knowr.index import Index, Snapshot, local_time, stored_time
+from knowr.instance import is_page_path
 from knowr.meaning import Model, Unavailable
-from knowr.pages import claim_kind, main_page
+from knowr.pages import CLAIM, claim_kind, main_page
 from knowr.words import plural, series
 
 MAX_BUDGET = 100_000
@@ -69,11 +70,17 @@ def ask(index: Index, query: str | None = None, *, page: str | None = None, map:
 @dataclass(frozen=True)
 class Answer:
     """ask's text, and how much it found: for a query, the items that matched; for the map, pages plus queued sources.
-    shown lists the items the text shows: for a query, best first; with no query, the standing rules in page order."""
+    shown lists the items the text shows: for a query, best first; with no query, the standing rules in page order.
+    claims, pages, and sources name what it shows, but for what a map only lists, and close says whether a search found
+    anything close to what was asked, if that was checked."""
 
     text: str
     found: int | None
     shown: tuple["Item", ...] = ()
+    claims: tuple[str, ...] = ()
+    pages: tuple[str, ...] = ()
+    sources: tuple[str, ...] = ()
+    close: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -141,6 +148,7 @@ def answer(
         raise AskError(f"min_terms must be a whole number from 1 to {MAX_MIN_TERMS}")
     found = None
     shown: tuple[Item, ...] = ()
+    named: tuple[list[str], list[str], list[str]] | None = None
     narrow = narrow or Narrow(archived=archived)
     by_meaning = query and not map and day is None and narrow.related and not narrow.exact
     model, vector = _vector(index, query) if by_meaning else (None, None)
@@ -150,9 +158,12 @@ def answer(
         project = projects.find(snapshot.con, folder) if folder else None
         if day is not None:
             header = f'ask "{query}" --as-of {day}' if query else f"ask --as-of {day}"
-            body, found = _as_of(snapshot, query, day, budget)
+            body, found, then = _as_of(snapshot, query, day, budget)
+            named = [row[0] for row in then], [row[1] for row in then], []
         elif page is not None:
-            header, body = f"ask --page {page}", _whole_page(snapshot, page, budget, archived)
+            header = f"ask --page {page}"
+            body, claims = _whole_page(snapshot, page, budget, archived)
+            named = (claims, [page], []) if is_page_path(page) else ([], [], [page])
         elif not query:
             rules, shown = _rules(snapshot, math.floor(budget * RULES_SHARE), project, tool)
             rest = budget - tokens(rules) - 1 if rules else budget
@@ -178,13 +189,15 @@ def answer(
             gaps = _gaps(snapshot, match, narrow.archived) if min_terms == 1 and not narrow.exact else []
             body, shown = _passages(snapshot, match, budget, gaps)
             header, found = f'ask "{query}"', len(match.items)
-    return Answer(f"{header} (budget {budget}, used {tokens(body)})\n\n{body}", found, shown)
+    if named is None:
+        named = [item.claim_id for item in shown if item.claim_id], [item.page for item in shown if item.page], [item.raw_path for item in shown if item.raw_path]
+    return Answer(f"{header} (budget {budget}, used {tokens(body)})\n\n{body}", found, shown, *(tuple(dict.fromkeys(names)) for names in named))
 
 
-def _as_of(snapshot: Snapshot, query: str, day: date, budget: int) -> tuple[str, int]:
+def _as_of(snapshot: Snapshot, query: str, day: date, budget: int) -> tuple[str, int, list[tuple]]:
     """Claims as they stood at the end of a day (local time), from the index's history, with what has become of each
-    since. The full-text index holds only the present, so claims are ranked by how many of the query's words
-    they contain."""
+    since, how many there are, and the rows it shows. The full-text index holds only the present, so claims are ranked
+    by how many of the query's words they contain."""
     con = snapshot.con
     end = stored_time(datetime.combine(day + timedelta(days=1), time()))
     rows = con.execute(
@@ -205,7 +218,7 @@ def _as_of(snapshot: Snapshot, query: str, day: date, budget: int) -> tuple[str,
         scored.sort(key=lambda entry: -entry[0])
         rows = [row for _, row in scored]
     if not rows:
-        return ("No claims matched then." if query else "No claims then."), 0
+        return ("No claims matched then." if query else "No claims then."), 0, []
     titles = dict(con.execute("SELECT path, title FROM every_page").fetchall())
 
     def render(count: int) -> str:
@@ -224,7 +237,8 @@ def _as_of(snapshot: Snapshot, query: str, day: date, budget: int) -> tuple[str,
             blocks.append(f"More: {plural(len(rows) - count, 'claim')}")
         return "\n\n".join(blocks)
 
-    return _fit(render, len(rows), budget), len(rows)
+    count = _fit_count(render, len(rows), budget)
+    return render(count), len(rows), rows[:count]
 
 
 def _then_tag(row: tuple) -> str:
@@ -1000,7 +1014,8 @@ def _folder_line(folder: str, details: list[dict]) -> str:
     return f"{folder} ({plural(len(details), 'page')}, {plural(claims, 'claim')}{changed})"
 
 
-def _whole_page(snapshot: Snapshot, path: str, budget: int, archived: bool) -> str:
+def _whole_page(snapshot: Snapshot, path: str, budget: int, archived: bool) -> tuple[str, list[str]]:
+    """A page or raw source, as many of its lines as fit, and the claims on them."""
     con = snapshot.con
     row = con.execute("SELECT text, title, kind, archived FROM every_page WHERE path = ?", [path]).fetchone()
     if row is not None and row[3]:
@@ -1026,7 +1041,8 @@ def _whole_page(snapshot: Snapshot, path: str, budget: int, archived: bool) -> s
             blocks.append(f"More: lines {count + 1}-{len(lines)} not shown; ask with a larger budget.")
         return "\n\n".join(blocks)
 
-    return _fit(render, len(lines), budget)
+    count = _fit_count(render, len(lines), budget)
+    return render(count), [match["id"] for line in lines[:count] if row is not None and (match := CLAIM.match(line))]
 
 
 def _around(con, path: str) -> str:

@@ -10,7 +10,19 @@ docker logs knowr-distill
 docker logs knowr-vacuum
 ```
 
-The last two exist only if you started [unattended distilling](distill.md#leave-it-running) and [the vacuum](vacuum.md). Logs never hold token values or what a source says.
+The last two exist only if you started [unattended distilling](distill.md#leave-it-running) and [the vacuum](vacuum.md). These logs never hold token values or what a source says.
+
+## See what was used
+
+knowr keeps an access log in `logs/access` in the data folder: one line of JSON for everything it's asked or does, with when, by which client, and the claims and pages it touched. It never has what was asked or answered. It's kept for a year (`logs.keep`), a file for each day, and any tool that reads JSON Lines can search it. With [DuckDB](https://duckdb.org/), this lists the claims that agents and people used most:
+
+```bash
+duckdb -c "SELECT claim, count(*) AS uses, max(time) AS last FROM (SELECT unnest(claims) AS claim, time FROM read_json('$HOME/knowr/logs/access/*/*/*.jsonl') WHERE type = 'read' AND trigger IN ('call', 'prompt') AND outcome = 'ok') GROUP BY claim ORDER BY uses DESC LIMIT 20"
+```
+
+Leaving out the `session` and `auto` triggers leaves out session starts and what knowr does on its own. `knowr schema access` describes every field.
+
+**To see questions and answers too,** such as to find out why a search missed something, turn on **Debug log** on the Configuration page's General tab, or set `logs.debug`. It keeps them in `logs/debug` for a week (`logs.keep_debug`), each with the `id` of its line in the access log. It holds your prompts and quotes your notes, so turn it off when you're done.
 
 ## Update
 

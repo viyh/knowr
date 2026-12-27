@@ -410,12 +410,12 @@ def test_only_the_newest_waiting_version_of_a_file_stays(fixture_space):
     batch = intake.tell_batch(space, [memory("a.md", "Alpha one.\n"), memory("b.md", "Beta one.\n")], channel="vacuum", budget=6000, now=NOW)
     [both] = batch["changes"]
     newer_a = intake.tell_batch(space, [memory("a.md", "Alpha two.\n")], channel="vacuum", budget=6000, now=later)["changes"][0]
-    assert review.close_replaced(space) == [f"dropped 1 source from change {both}: newer versions are in {newer_a}"]
+    assert list(review.close_replaced(space).values()) == [f"dropped 1 source from change {both}: newer versions are in {newer_a}"]
     sources = {item["change"]: item["sources"] for item in review.summary(space.repo)}
     assert len(sources[both]) == 1 and "-b-" in sources[both][0] and len(sources[newer_a]) == 1
-    assert review.close_replaced(space) == []
+    assert review.close_replaced(space) == {}
     newer_b = intake.tell_batch(space, [memory("b.md", "Beta two.\n")], channel="vacuum", budget=6000, now=later)["changes"][0]
-    assert review.close_replaced(space, frozenset(intake_paths(space, newer_b))) == [f"closed change {both}: newer versions of its sources are in {newer_b}"]
+    assert list(review.close_replaced(space, frozenset(intake_paths(space, newer_b))).values()) == [f"closed change {both}: newer versions of its sources are in {newer_b}"]
     assert sorted(item["change"] for item in review.summary(space.repo)) == sorted([newer_a, newer_b])
     closed = space.repo.resolve(changes.REJECTED_PREFIX + both)
     assert f"Knowr-Decision: replaced by {newer_b}: newer versions of its sources arrived" in space.repo.run("log", "-1", "--format=%B", closed)
@@ -514,7 +514,7 @@ def test_a_change_that_loses_a_source_keeps_one_source_commit_and_distills_again
     first = space.repo.resolve(changes.QUEUED_PREFIX + both)
     assert submitted(space, index, both, "nuc2 runs Zigbee2MQTT", [{**ZIGBEE, "sources": [{"source": "s2", "from": 2, "to": 2}]}])["status"] == "waiting"
     [newer] = intake.tell_batch(space, [own_memory("a.md", "Alpha two.\n")], channel="vacuum", budget=6000, now=NOW.replace(minute=31))["changes"]
-    assert review.close_replaced(space) == [f"dropped 1 source from change {both}: newer versions are in {newer}"]
+    assert list(review.close_replaced(space).values()) == [f"dropped 1 source from change {both}: newer versions are in {newer}"]
     head = space.repo.resolve(changes.QUEUED_PREFIX + both)
     assert space.repo.run("rev-list", "--count", f"main..{head}").strip() == "1"
     assert space.repo.run("rev-parse", f"{head}^").strip() == space.repo.run("rev-parse", f"{first}^").strip()

@@ -21,7 +21,7 @@
           "spaces": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/space"}},
           "scope": {"enum": ["read", "write"]},
           "created": {"$ref": "#/$defs/timestamp"},
-          "last_used": {"anyOf": [{"$ref": "#/$defs/timestamp"}, {"type": "null"}], "default": null}
+          "last_used": {"description": "A use from before the access log's oldest record, which knowr shows until the log has a later one.", "anyOf": [{"$ref": "#/$defs/timestamp"}, {"type": "null"}], "default": null}
         }
       }
     }

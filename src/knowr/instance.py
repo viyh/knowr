@@ -262,8 +262,9 @@ class Instance:
         return self.root / "paused.yaml"
 
     @property
-    def counts_file(self) -> Path:
-        return self.root / "counts.json"
+    def logs_dir(self) -> Path:
+        """Where the access and debug logs are."""
+        return self.root / "logs"
 
     @property
     def failed_runs(self) -> Path:

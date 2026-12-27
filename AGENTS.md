@@ -43,7 +43,7 @@ The [reference](docs/reference.md) has every command and setting, and [Maintaini
 ## When something's wrong
 
 1. Open the web UI's Health page, which shows each part's status and what's wrong with it.
-2. Read the logs: `docker logs knowr`, and `knowr-distill` or `knowr-vacuum` if they're running.
+2. Read the logs: `docker logs knowr`, and `knowr-distill` or `knowr-vacuum` if they're running. `logs/access` in the data folder has a line for every request ([See what was used](docs/maintaining.md#see-what-was-used)).
 3. If knowr doesn't start, the last lines of its log name the file and the setting it can't use.
 4. [Troubleshooting](docs/troubleshooting.md) lists common problems and what to do.
 

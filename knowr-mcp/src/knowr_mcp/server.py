@@ -4,6 +4,7 @@ HTTP it listens on a socket of its own, behind the service's port, and calls the
 import contextlib
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -54,8 +55,8 @@ TOOLS = ("claude-code", "codex", "agy")
 """The agents that ask is told about, so standing rules they load themselves come last: how their clients' names start."""
 
 
-def build(client: Client, setup: Setup) -> MCPServer:
-    """An MCP server whose tools call the API through the client."""
+def build(client: Client, setup: Setup, session: str | None = None) -> MCPServer:
+    """An MCP server whose tools call the API through the client. session is the connection's ID, if it has one."""
     server = MCPServer("knowr", instructions=setup.instructions, version=__version__, log_level="WARNING")
     defs = setup.operations.get("$defs", {})
     operation_items = _inline(setup.operations["properties"]["operations"]["items"], defs)
@@ -74,7 +75,7 @@ def build(client: Client, setup: Setup) -> MCPServer:
     ) -> str:
         body = {"query": query, "page": page, "map": map or None, "budget": budget, "as_of": as_of, "archived": archived or None}
         body["tool"] = next((tool for tool in TOOLS if (client_name(ctx) or "").lower().startswith(tool)), None)
-        result = await _call(client, ("s", space, "ask"), {key: value for key, value in body.items() if value is not None}, ctx)
+        result = await _call(client, ("s", space, "ask"), {key: value for key, value in body.items() if value is not None}, ctx, session)
         return result["text"]
 
     @server.tool(
@@ -97,10 +98,10 @@ def build(client: Client, setup: Setup) -> MCPServer:
             body["note"] = note
         if confirm_personal_data:
             body["confirm_personal_data"] = True
-        name = client_name(ctx)
+        name = client_name(ctx) or _header(ctx, "user-agent")
         if name:
             body["client"] = name
-        return json.dumps(await _call(client, ("s", space, "tell"), body, ctx, fallback=FALLBACK), indent=2)
+        return json.dumps(await _call(client, ("s", space, "tell"), body, ctx, session, fallback=FALLBACK), indent=2)
 
     @server.tool(
         description=DISTILL + setup.guide,
@@ -139,7 +140,7 @@ def build(client: Client, setup: Setup) -> MCPServer:
             name = client_name(ctx)
             if name:
                 body["agent"] = name
-        return json.dumps(await _call(client, ("s", space, "distill"), body, ctx), indent=2, ensure_ascii=False)
+        return json.dumps(await _call(client, ("s", space, "distill"), body, ctx, session), indent=2, ensure_ascii=False)
 
     return server
 
@@ -153,6 +154,7 @@ class Presence:
     def __init__(self, client: Client):
         self.client = client
         self.id = secrets.token_hex(8)
+        self.agent = sender(None)
         self.state: dict[str, Any] = {"calls": 0}
         self.changed = threading.Event()
         self.ended = False
@@ -163,6 +165,7 @@ class Presence:
         """Middleware that sees each message: it takes the client's name as the client connects, and counts its calls."""
         if ctx.method == "initialize":
             info = (ctx.params or {}).get("clientInfo") or {}
+            self.agent = sender(info.get("name"), info.get("version"))
             self.state = {**self.state, "client": " ".join(str(info[key]) for key in ("name", "version") if info.get(key))[:200] or None}
         elif ctx.method == "tools/call":
             tool = str((ctx.params or {}).get("name"))[:50]
@@ -196,7 +199,8 @@ class Presence:
 
     def _send(self, **extra: Any) -> dict:
         with contextlib.suppress(Exception):
-            return self.client.post("admin", "health", "reports", body={"id": self.id, "part": "mcp", "every": self.EVERY, "state": self.state, **extra}) or {}
+            body = {"id": self.id, "part": "mcp", "every": self.EVERY, "state": self.state, **extra}
+            return self.client.request("POST", ("admin", "health", "reports"), body, {"User-Agent": self.agent, "Knowr-Session": self.id}) or {}
         return {}
 
 
@@ -255,18 +259,19 @@ class TokenInstructions:
         data = b"".join(message.get("body", b"") for message in held if message["type"] == "http.response.body")
         if start["status"] == 200:
             authorization = next((value.decode("latin-1") for name, value in scope["headers"] if name.lower() == b"authorization"), None)
-            data = await anyio.to_thread.run_sync(lambda: self._rewrite(data, authorization))
+            info = json.loads(body).get("params", {}).get("clientInfo") or {}
+            data = await anyio.to_thread.run_sync(lambda: self._rewrite(data, authorization, sender(info.get("name"), info.get("version"))))
         headers = [(name, value) for name, value in start.get("headers", []) if name.lower() != b"content-length"]
         await send({**start, "headers": headers + [(b"content-length", str(len(data)).encode())]})
         await send({"type": "http.response.body", "body": data, "more_body": False})
 
-    def _rewrite(self, data: bytes, authorization: str | None) -> bytes:
+    def _rewrite(self, data: bytes, authorization: str | None, agent: str) -> bytes:
         try:
             answer = json.loads(data)
             result = answer["result"]
             if authorization is None or not isinstance(result, dict):
                 return data
-            result["instructions"] = self.client.request("GET", ("instructions",), headers={"Authorization": authorization})["instructions"]
+            result["instructions"] = self.client.request("GET", ("instructions",), headers={"Authorization": authorization, "User-Agent": agent})["instructions"]
         except (ValueError, KeyError, TypeError, ServiceError, Unreachable, OSError):
             return data
         return json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
@@ -315,20 +320,35 @@ def _inline(schema: Any, defs: dict) -> Any:
     return schema
 
 
-def forwarded(ctx: Context) -> dict[str, str]:
-    """The headers to pass on to the API: over HTTP, the request's token and the client's User-Agent; over stdio,
-    none."""
+def sender(name: Any, version: Any = None) -> str:
+    """The User-Agent of a request to the API: the MCP client and its version, then knowr-mcp, which carries it."""
+    client, number = (re.sub(r"[^A-Za-z0-9._+-]+", "-", str(part or ""))[:64] for part in (name, version))
+    return " ".join(part for part in (client and (f"{client}/{number}" if number else client), f"knowr-mcp/{__version__}") if part)
+
+
+def _header(ctx: Context, name: str) -> str | None:
+    """A header of the request that called a tool over HTTP; over stdio, None."""
     try:
-        headers = ctx.headers or {}
+        return (ctx.headers or {}).get(name)
     except (AttributeError, LookupError, ValueError):
-        return {}
-    kept = {"Authorization": headers.get("authorization"), "User-Agent": headers.get("user-agent")}
+        return None
+
+
+def forwarded(ctx: Context, session: str | None = None) -> dict[str, str]:
+    """The headers to pass on to the API: who asks, with the connection's ID over stdio, and the request's token over
+    HTTP. There, a client that gives no name is named by its own User-Agent."""
+    try:
+        info = ctx.session.client_params.client_info
+        agent = sender(info.name, info.version)
+    except AttributeError:
+        agent = " ".join(part for part in (_header(ctx, "user-agent"), sender(None)) if part)
+    kept = {"Authorization": _header(ctx, "authorization"), "User-Agent": agent, "Knowr-Session": session}
     return {name: value for name, value in kept.items() if value}
 
 
-async def _call(client: Client, parts: tuple[str, ...], body: dict, ctx: Context, *, fallback: str | None = None) -> Any:
+async def _call(client: Client, parts: tuple[str, ...], body: dict, ctx: Context, session: str | None = None, *, fallback: str | None = None) -> Any:
     """One API call. With fallback, an error from a service that's down or failing also says what to do instead."""
-    headers = forwarded(ctx)
+    headers = forwarded(ctx, session)
     try:
         return await anyio.to_thread.run_sync(lambda: client.request("POST", parts, body, headers))
     except (ServiceError, Unreachable) as error:

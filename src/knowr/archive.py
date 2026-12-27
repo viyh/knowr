@@ -40,7 +40,7 @@ def archive(space: Space, target: str, name: str, back: bool = False) -> dict:
         message = f"{done.capitalize()} {what}\n\nKnowr-Change: {change}\nKnowr-Ops: {op}={count}\nKnowr-Decision: {done} by {one_line(name)}\n"
         commit = repo.make_commit(main, {path: text.encode("utf-8") for path, text in files.items()}, message, now.isoformat())
         fast_forward(space, commit)
-    return {"change": change, "claims": count, "pages": sorted(marks), "commit": commit}
+    return {"change": change, "claims": count, "ids": [claim_id for ids in marks.values() for claim_id in ids], "pages": sorted(marks), "commit": commit}
 
 
 def _wanted(pages: dict[str, Page], target: str) -> dict[str, set[str]]:

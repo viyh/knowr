@@ -2,26 +2,29 @@
 
 import contextlib
 import logging
+import os
 import secrets
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
-from knowr import __version__, changes, choice, connect, defrag, distill, erase, files, follow, intake, review, searching, settings, settle, vacuum
+from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, review, searching, settings, settle, vacuum
 from knowr.ask import Answer, answer, summary
-from knowr.counts import CLOSE_TERMS, Counts
 from knowr.git import GitError
 from knowr.health import Health, load_paused
 from knowr.index import Index
 from knowr.instance import DEFAULT_SPACE, Instance, Space, SpaceError, configured_timezone, seconds
+from knowr.secrets import ScanError, scanner
 from knowr.tokens import Token, TokenStore
 from knowr.words import plural
 from knowr.worksheets import Worksheets
 
 log = logging.getLogger("knowr.service")
 DEFAULT_PATH_SPACE = "_"
+CLOSE_TERMS = 2
+"""The min_terms that a search's query must find something with, for what it found to be close."""
 SIGN_IN_WAIT = 600.0
 """Seconds a web UI sign-in link works for."""
 INSTRUCTIONS = (
@@ -113,8 +116,9 @@ class Service:
         self.container = connect.own_container()
         self.restarting = False
         self.stop: Any = None
-        self.counts = Counts(instance.counts_file)
-        self.health = Health(instance.root, instance.paused_file, chosen=self.chosen, folders=lambda: settings.vacuum_version(instance), interval=lambda: self.time("distill", "interval"))
+        self._log_settings: tuple[tuple | None, dict] | None = None
+        self.logs = access.Log(instance.logs_dir, self.log_settings, self.no_secret)
+        self.health = Health(instance.root, instance.paused_file, chosen=self.chosen, folders=lambda: settings.vacuum_version(instance), interval=lambda: self.time("distill", "interval"), record=self.logs.did)
 
     def chosen(self) -> str | None:
         """The model that distills, or None if there's none or config.yaml can't be read."""
@@ -130,6 +134,46 @@ class Service:
         except files.FileError:
             found = files.check({"version": 0}, "instance", "config.yaml")
         return seconds(found[section][key])
+
+    def log_settings(self) -> dict:
+        """The logs section of config.yaml, read again when the file changes, or the defaults if it can't be read."""
+        try:
+            status = os.stat(self.instance.config_file)
+            seen = (status.st_ino, status.st_mtime_ns, status.st_size)
+        except OSError:
+            seen = None
+        if self._log_settings is None or self._log_settings[0] != seen:
+            try:
+                found = self.instance.settings()
+            except files.FileError:
+                found = files.check({"version": 0}, "instance", "config.yaml")
+            self._log_settings = (seen, found["logs"])
+        return self._log_settings[1]
+
+    def no_secret(self, space: str | None, text: str) -> bool:
+        """Whether a text can go in the debug log: a scan with the space's rules finds no secret in it."""
+        rules = self.instance.space(space).secret_rules if space else {"rules": [], "allow": []}
+        try:
+            return not scanner(self.instance.cache, rules["rules"], rules["allow"]).scan(text)
+        except ScanError:
+            return False
+
+    def used(self) -> dict:
+        """What the access log says of recent use, with only the tokens there are now."""
+        found = self.logs.recent()
+        created = {token["name"]: datetime.fromisoformat(token["created"]) for token in self.tokens.list()}
+        return {**found, "tokens": [item for item in found["tokens"] if item["token"] in created and datetime.fromisoformat(item["last"]) >= created[item["token"]]]}
+
+    def list_tokens(self) -> list[dict]:
+        """Every token, with when it was last used."""
+        last = self.logs.tokens()
+        found = []
+        for token in self.tokens.list():
+            used = last.get(token["name"])
+            if used and datetime.fromisoformat(used) >= datetime.fromisoformat(token["created"]):
+                token["last_used"] = used
+            found.append(token)
+        return found
 
     def distilling(self) -> dict:
         """The models that can distill and the chosen one. One whose key the running watcher doesn't have can't be
@@ -229,15 +273,12 @@ class Service:
         tool: str | None = None,
         hook: str | None = None,
     ) -> Answer:
-        """Answers from the space's index, and counts what a hook asked for or an agent searched for."""
+        """Answers from the space's index, and says whether what a search found is close to what was asked."""
         found = answer(self.index(space), query, page=page, map=map, budget=budget, min_terms=min_terms, as_of=as_of, folder=folder, archived=archived, tool=tool)
-        given = [item.claim_id for item in found.shown if item.claim_id]
-        if hook:
-            self.counts.hook(space.name, hook, bool(found.shown), given)
-        elif query and page is None and not map:
-            close = found if as_of or min_terms > 1 else answer(self.index(space), query, min_terms=CLOSE_TERMS, folder=folder, archived=archived)
-            self.counts.search(space.name, bool(close.found), given)
-        return found
+        if hook or not query or page is not None or map:
+            return found
+        close = found if as_of or min_terms > 1 else answer(self.index(space), query, min_terms=CLOSE_TERMS, folder=folder, archived=archived)
+        return replace(found, close=bool(close.found))
 
     def origins(self, space: Space, tool: str, applied: bool = False) -> dict[str, dict]:
         """The latest source from each origin path of a tool, by origin path: the one no later source names as previous.
@@ -329,14 +370,18 @@ class Service:
         removed = sum(changes.op_counts(entry["ops"]).get("remove_claim", 0) for entry in done)
         text = f"Stopped collecting {plural(len(left), 'file')}" + (f", and removed {plural(removed, 'claim')} that came only from there" if removed else "")
         self.health.event("setting", text, space.name, result["changes"][0] if result["changes"] else None)
+        self.logs.did("clean", "uncollected", space=space.name, changes=result["changes"], sources=[entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"])
         return removed
 
     def close_replaced(self, space: Space, newest: frozenset[str] = frozenset()) -> None:
         """Drops older versions that are still waiting, then applies what only records deleted files."""
-        for line in review.close_replaced(space, newest):
-            log.info("replaced: space %s: %s", space.name, line)
-        for line in review.apply_deletions(space):
-            log.info("deletions: space %s: %s", space.name, line)
+        replaced = review.close_replaced(space, newest)
+        applied, failed = review.apply_deletions(space)
+        for mode, done, how in (("replaced", replaced, {}), ("deleted", applied, {}), ("deleted", failed, {"outcome": "failed", "reason": "conflict"})):
+            for line in done.values():
+                log.info("%s: space %s: %s", mode, space.name, line)
+            if done:
+                self.logs.did("clean", mode, space=space.name, changes=done, **how)
 
     def worksheet(self, space: Space, change: str | None) -> dict:
         sheet = distill.worksheet(self.index(space), self.worksheets, change)
@@ -372,6 +417,7 @@ class Service:
         try:
             erase.finish(space, self.index(space).rebuild, self.instance.failed_runs)
             log.info("erase: space %s: finished one that was interrupted", space.name)
+            self.logs.did("erase", space=space.name)
         except Exception:
             log.exception("finishing an erase in space %s failed", space.name)
 
@@ -443,9 +489,12 @@ class Service:
         return {**state, "working": {**working, "name": name}}
 
     def upkeep(self) -> None:
-        """One round of upkeep in every space: disputes settled by time, and waiting changes past apply_after. Saves the counts."""
+        """One round of upkeep in every space: disputes settled by time, and waiting changes past apply_after. Deletes log files that are too old."""
         self.search.wake()
-        self.save_counts()
+        try:
+            self.logs.expire()
+        except OSError:
+            log.exception("deleting old log files failed")
         try:
             self.check_collected()
         except Exception:
@@ -463,12 +512,16 @@ class Service:
                     self.defrag(space, wait=True)
             except Exception:
                 log.exception("following or defragging space %s failed", name)
+            if done["over"]:
+                self.logs.did("settle", space=name, claims=done["over"])
             for item in done["settled"]:
+                self.logs.did("settle", space=name, claims=[*item["kept"], *item["removed"]], changes=[item["change"]])
                 self.health.event("applied", "A dispute settled on its own", name, item["change"])
             for item in done["expired"]:
+                self.logs.did("apply", space=name, changes=[item["change"]], **({} if item["status"] == "applied" else {"outcome": "failed", "reason": "conflict"}))
                 text = "A waiting change applied after its wait" if item["status"] == "applied" else "A waiting change couldn't apply, so it's distilled again"
                 self.health.event(item["status"], text, name, item["change"])
-            if done["settled"] or done["expired"]:
+            if done["settled"] or done["over"] or done["expired"]:
                 self.refresh(space)
 
     def follow(self, space: Space) -> int:
@@ -482,6 +535,7 @@ class Service:
                 return 0
             if done := follow.withdraw(space, index):
                 self.health.event("applied", done["summary"], space.name, done["change"])
+                self.logs.did("clean", "withdrawn", space=space.name, claims=done["removed"], changes=[done["change"]])
                 self.refresh(space)
             checks = space.config["check"]
             if not checks["enabled"] or self.chosen() is None or "distill" in self.health.paused:
@@ -492,6 +546,7 @@ class Service:
                     self._followed[space.name] = self._stands(space)[0]
                 return 0
             opened = follow.open_checks(space, found[: checks["limit"]])
+            self.logs.did("check", "open", space=space.name, changes=[receipt["change"] for receipt in opened])
             self.health.event("source", f"Checking related claims: {plural(len(opened), 'change')} to distill", space.name)
             self.refresh(space)
             return len(opened)
@@ -526,7 +581,8 @@ class Service:
         starts when it's time."""
         with self._defragging:
             now = datetime.now().astimezone()
-            if distill.join_pages(space, self.index(space), self.worksheets):
+            if joined := distill.join_pages(space, self.index(space), self.worksheets):
+                self.logs.did("distill", "submit", space=space.name, changes=joined)
                 self.refresh(space)
             stage = self._stage.get(space.name)
             if wait:
@@ -542,6 +598,8 @@ class Service:
             if receipts:
                 self._opened[space.name] = len(receipts)
                 self.health.event("source", f"Defragging: {plural(len(receipts), 'change')} to distill", space.name)
+                if wait:
+                    self.logs.did("defrag", "open", space=space.name, changes=[receipt["change"] for receipt in receipts])
                 self.refresh(space)
             return receipts
 
@@ -550,14 +608,8 @@ class Service:
         while not stop.wait(interval):
             self.upkeep()
 
-    def save_counts(self) -> None:
-        try:
-            self.counts.save()
-        except OSError:
-            log.exception("saving the counts failed")
-
     def close(self) -> None:
-        self.save_counts()
+        self.logs.close()
         with self._lock:
             for index in self._indexes.values():
                 index.close()

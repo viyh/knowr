@@ -72,7 +72,7 @@
 | `knowr space list` | List spaces and their descriptions |
 | `knowr space create NAME [--description TEXT] [--team]` | Make a space; a team space redacts what looks like personal data (`--team` is unstable) |
 | `knowr index --rebuild` | Rebuild the index from git |
-| `knowr schema NAME` | Print a JSON Schema (`envelope`, `operations`, `defrag-operations`, `receipt`, `vacuum`, `preset`, or `worksheet`), or a guide for the agent that distills: `instructions`, or `defrag` |
+| `knowr schema NAME` | Print a JSON Schema (`envelope`, `operations`, `defrag-operations`, `receipt`, `vacuum`, `preset`, `worksheet`, `access`, or `debug`), or a guide for the agent that distills: `instructions`, or `defrag` |
 
 ### Teams (unstable)
 
@@ -99,6 +99,9 @@ In `config.yaml` in the data folder:
 | `search.enabled` | `true` | Whether searches use a [search model](search.md) |
 | `search.model` | `built-in` | Which one: `built-in`, or one in `models.yaml` |
 | `web_ui.sign_in_lasts` | `30d` | How long a browser stays signed in, from its next sign-in |
+| `logs.keep` | `365d` | How long the [access log](maintaining.md#see-what-was-used) is kept |
+| `logs.debug` | `false` | Whether to also log the text of questions, prompts, answers, and errors |
+| `logs.keep_debug` | `7d` | How long that text is kept |
 
 **The time zone** comes from the first of: `TZ` on the run command (`-e TZ=America/New_York`), `timezone`, your computer's zone if you mount it (`-v /etc/localtime:/etc/localtime:ro`, which works under Colima and on Linux), and UTC.
 
@@ -188,7 +191,7 @@ After changing these, `knowr recheck` decides what's already waiting again.
   members.yaml         members' priorities, for teams
   sessions.json        signed-in browsers, as hashes
   paused.yaml          what's paused
-  counts.json          how many sessions, prompts, and searches got something each day
+  logs/                what was asked of knowr and what it did, a file for each day
   collected.yaml       the vacuum's folders as knowr last saw them
   runner.key           the key for command-line models
   failed-runs/    answers that failed every try, which can quote your sources

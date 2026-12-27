@@ -538,12 +538,12 @@ def _lines(page, claim) -> tuple[str, str | None]:
     return page.lines[claim.line - 1], (page.lines[number - 1] if number else None)
 
 
-def close_replaced(space: Space, newest: frozenset[str] = frozenset()) -> list[str]:
+def close_replaced(space: Space, newest: frozenset[str] = frozenset()) -> dict[str, str]:
     """Among open sources from the same origin, only the newest waits to be distilled. An older one is dropped from
     its change, which is distilled again without it; a change left with no sources is closed. Sources in newest,
-    the ones that just arrived, count as newer than any other. Returns a line for each change it changed."""
+    the ones that just arrived, count as newer than any other. Returns a line for each change it changed, by its ID."""
     repo = space.repo
-    done = []
+    done = {}
     with repo.write_lock():
         found: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
         heads = {item.id: item.head for item in changes.open_changes(repo)}
@@ -574,20 +574,20 @@ def close_replaced(space: Space, newest: frozenset[str] = frozenset()) -> list[s
                 commit = repo.run("commit-tree", tree, "-p", head, input=message).strip()
                 repo.update_ref(changes.REJECTED_PREFIX + change_id, commit, "")
                 repo.run("update-ref", "-d", changes.QUEUED_PREFIX + change_id, head)
-                done.append(f"closed change {change_id}: newer versions of its sources are in {newer}")
+                done[change_id] = f"closed change {change_id}: newer versions of its sources are in {newer}"
                 continue
             commit = _without_sources(repo, head, dropped, {sha for path in dropped for sha in hashes[path]})
             repo.update_ref(changes.QUEUED_PREFIX + change_id, commit, head)
-            done.append(f"dropped {plural(len(dropped), 'source')} from change {change_id}: newer versions are in {newer}")
+            done[change_id] = f"dropped {plural(len(dropped), 'source')} from change {change_id}: newer versions are in {newer}"
     return done
 
 
-def apply_deletions(space: Space) -> list[str]:
+def apply_deletions(space: Space) -> tuple[dict[str, str], dict[str, str]]:
     """Applies each queued change whose sources only record deleted files, without distilling, since there's nothing
     in them to distill. For files the vacuum's list no longer has, the claims that came only from them go too, unless
-    the space keeps them. Returns a line for each change it applied."""
+    the space keeps them. Returns a line for each change it applied and for each it couldn't, by its ID."""
     repo = space.repo
-    done = []
+    done, failed = {}, {}
     with repo.write_lock():
         for item in changes.open_changes(repo):
             if item.status != "queued":
@@ -610,10 +610,10 @@ def apply_deletions(space: Space) -> list[str]:
             except ReviewError as error:
                 if head is not None:
                     repo.update_ref(branch, item.head, head)
-                done.append(f"couldn't apply change {item.id}, which only records deleted files: {error.message}")
+                failed[item.id] = f"couldn't apply change {item.id}, which only records deleted files: {error.message}"
                 continue
-            done.append(f"applied change {item.id}, which only records deleted files: main is now {applied.commit[:12]}")
-    return done
+            done[item.id] = f"applied change {item.id}, which only records deleted files: main is now {applied.commit[:12]}"
+    return done, failed
 
 
 def _without_claims(repo: Repo, head: str, left: Collection[tuple[str, str]]) -> str | None:

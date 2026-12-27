@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from knowr import __version__, hooks
-from knowr.client import Client, ServiceError, Unreachable, from_env
+from knowr.client import Client, ServiceError, Unreachable, from_env, sender
 from knowr.files import preset_names
 from knowr.screen import Look, op_counts, folded, render, source_lines, local_minute
 from knowr.words import plural
@@ -20,7 +20,7 @@ DEFAULT_SPACE = "me"
 HOST_SCRIPTS = Path("/opt/knowr/share/scripts")
 """Where the image keeps the scripts that run on the host."""
 SCOPES = ("read", "write")
-SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet", "defrag-operations", "instructions", "defrag")
+SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet", "defrag-operations", "instructions", "defrag", "access", "debug")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -508,6 +508,7 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
         raise UsageError(f"can't read {error.filename}: {error.strerror}") from None
     except (vacuum.VacuumError, FileError, ValueError) as error:
         raise UsageError(str(error)) from None
+    client.agent = sender("knowr-vacuum") if args.watch else sender("knowr-cli", "knowr-vacuum")
     _service_timezone(client)
     if args.watch:
         stop = vacuum.stop_on_signals()
@@ -727,6 +728,7 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
     keep = Path(args.keep_failed) if args.keep_failed is not None else None
     if keep is not None and not keep.is_dir():
         raise UsageError(f"--keep-failed needs a folder that exists: {keep}")
+    client.agent = sender("knowr-distill")
     root = Instance.from_env().root
     path = root / FILE
     started = _signature(path)
@@ -763,6 +765,7 @@ def _reporter(client: Client, part: str, gauge: Callable[[], dict | None] | None
     if isinstance(client, RemoteClient):
         return contextlib.nullcontext()
     local = Client(client.path, timeout=5)
+    local.agent = client.agent
     return Reporter(lambda body: local.post("admin", "health", "reports", body=body), part, busy=busy, **({"gauge": gauge} if gauge else {}))
 
 
@@ -809,6 +812,7 @@ def _distill_with_model(args: argparse.Namespace, client: Client) -> int:
     from knowr.answers import distill
     from knowr.models import ModelError
 
+    client.agent = sender("knowr-cli", "knowr-distill")
     entry = _entry(args.model)
     queued = [item["change"] for item in client.get("admin", "s", args.space, "changes")["changes"] if item["status"] == "queued"]
     if args.change:
@@ -1016,6 +1020,8 @@ def cmd_erase(args: argparse.Namespace) -> int:
     listed("Not erased, though they have some of the same lines:", [*found["others"], *found["pages"]])
     if found["pushed"]:
         print("This space was pushed to another git repository, which keeps its copy.")
+    if found["debug_until"]:
+        print(f"The debug log can quote it until {found['debug_until']}, when the last of it goes. Delete logs/debug in the data folder to be rid of it now.")
     print("Erasing can't be undone. It doesn't reach backups, copies of this space, other spaces, or what a model's provider was sent.")
     if args.dry_run:
         print("Nothing changed.")

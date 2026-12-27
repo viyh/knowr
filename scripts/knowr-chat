@@ -78,7 +78,7 @@ def knowr(args: list[str], stdin: str = "") -> str:
     container = os.environ.get("KNOWR_CONTAINER") or "knowr"
     try:
         done = subprocess.run(
-            ["docker", "exec", "-i", container, "knowr", *args], input=stdin, capture_output=True, text=True, timeout=120
+            ["docker", "exec", "-i", "-e", "KNOWR_CLIENT=knowr-chat", container, "knowr", *args], input=stdin, capture_output=True, text=True, timeout=120
         )
     except FileNotFoundError:
         raise ServiceError("docker isn't installed, or isn't on PATH") from None

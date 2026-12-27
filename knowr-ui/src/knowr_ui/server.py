@@ -30,6 +30,8 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from knowr_ui import __version__
+
 log = logging.getLogger("knowr_ui")
 SOCKET = "/run/knowr/knowr.sock"
 STATIC = Path(__file__).parent / "static"
@@ -219,7 +221,7 @@ def _call(method: str, path: str, query: str, body: bytes) -> tuple[int, bytes]:
     """One administration request to the service, and its status and JSON answer."""
     connection = _Connection("localhost", timeout=TIMEOUT)
     url = "/v0/admin/" + quote(path, safe="/") + (f"?{query}" if query else "")
-    headers = {"Content-Type": "application/json"} if method == "POST" else {}
+    headers = {"User-Agent": f"knowr-ui/{__version__}", **({"Content-Type": "application/json"} if method == "POST" else {})}
     try:
         connection.request(method, url, body=(body or b"{}") if method == "POST" else None, headers=headers)
         response = connection.getresponse()
