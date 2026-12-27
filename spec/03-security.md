@@ -45,6 +45,7 @@ A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12
 | `automation` | ask, tell | ask | Always expires |
 | `vacuum` | vacuum | vacuum | Its user needs to be able to tell |
 | `distill` | distill | distill | Belongs to no user, so only an administrator can add it. Its spaces are named, like any client's, or it has every space (`every_space`), new ones too |
+| `copy` | copy | copy | For a knowr on another device, which fetches read-only copies of the client's spaces ([15-copies.md](15-copies.md)). Its user needs to be able to ask |
 
 - **No client administers.** The routes under `/v0/admin/` answer only a user who signed in, and only over the socket.
 - **Tokens** are `knowr_` followed by 52 base32 characters (32 random bytes from the operating system). The prefix lets secret scanners, knowr's own included, catch a leaked one. knowr shows a token once, never logs it, and compares hashes in constant time. A random 256-bit value needs no slow password hash.

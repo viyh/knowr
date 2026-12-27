@@ -16,6 +16,12 @@ A knowr can have read-only copies of spaces that a knowr on another device keeps
 - A project is named by its folder alone, without the folders it's in. Claude Code names a project by its whole path with a dash for every slash, so where its folder's name starts can't be told from that. It's named only when a project collected under its path is the same one, and is left out otherwise.
 - A file on the device that keeps the space has no device in the index. In a copy, it has that device.
 
+## Fetching
+
+- **The permission** is `copy`, and only a client of type `copy` can have it. It can fetch copies of its spaces and list them, and nothing else ([03-security.md](03-security.md#clients)). Its user needs to be able to ask.
+- **Unchanged copies aren't sent.** The answer's `ETag` is a hash of the copy, and a request whose `If-None-Match` names it gets 304. A change that a copy has no part of, such as a new source, doesn't change it.
+- **Over the network,** it's HTTPS with TLS 1.3. A link can trust a certificate authority of its own, as well as the usual ones.
+
 ## The index of a copy
 
 Each copy is one DuckDB file in `copies/<link>/` in the cache folder, so it isn't in backups of the data folder, and a new container without a volume there fetches it again. It has the tables and views of a space's own index, and searches read it the same way. Its sources have random names that mean nothing anywhere else, and there's no git repo behind it.

@@ -12,7 +12,7 @@ from knowr.listeners import ADMIN_ROUTES, PORT_ROUTES, ROUTES, SIGN_IN_ROUTES, b
 from tests.conftest import serving
 
 SIGNED_IN = {"owner", "reviewer", "reader", "elsewhere"}
-CLIENTS = {"agent", "distilling agent", "automation", "vacuum", "distill", "distill here", "distill elsewhere", "agent elsewhere", "reader's agent", "agent on a reading device", "vacuum on a reading device", "agent on another device"}
+CLIENTS = {"agent", "distilling agent", "automation", "vacuum", "distill", "distill here", "distill elsewhere", "agent elsewhere", "reader's agent", "agent on a reading device", "vacuum on a reading device", "agent on another device", "copies", "copies on a reading device", "copies elsewhere"}
 STRANGERS = {"nobody", "made up", "removed", "signed out"}
 OWN_PART = "knowr's own part"
 WHO = {
@@ -25,6 +25,7 @@ WHO = {
     "tell": {"owner", "reviewer", "agent", "distilling agent"},
     "distill": {"owner", "reviewer", "distilling agent", "distill", "distill here"},
     "vacuum": {"owner", "reviewer", "vacuum"},
+    "copy": {"owner", "reviewer", "reader", "copies", "copies on a reading device"},
     "decide": {"owner", "reviewer"},
     "settings": {"owner"},
     "erase": {"owner"},
@@ -67,11 +68,14 @@ def knowr(tmp_path_factory):
         ("agent on a reading device", "agent", owner, [CREW], ["ask", "tell", "distill"]),
         ("vacuum on a reading device", "vacuum", owner, [CREW], None),
         ("agent on another device", "agent", owner, [CREW], ["ask", "tell", "distill"]),
+        ("copies", "copy", reader, [CREW, TEAM], None),
+        ("copies on a reading device", "copy", owner, [CREW], None),
+        ("copies elsewhere", "copy", owner, [TEAM], None),
         ("removed", "agent", owner, [CREW], ["ask", "tell", "distill"]),
     ):
         client, keys[name] = clients.add(name.replace(" ", "-").replace("'", ""), type, user and user.id, spaces, permissions, every_space=not spaces, expires="2999-01-01T00:00:00Z")
-        if type in ("agent", "vacuum"):
-            device = service.devices.made(user, {"agent on a reading device": "laptop2", "vacuum on a reading device": "laptop2", "agent on another device": "laptop3"}.get(name))
+        if type in ("agent", "vacuum", "copy"):
+            device = service.devices.made(user, {"agent on a reading device": "laptop2", "vacuum on a reading device": "laptop2", "copies on a reading device": "laptop2", "agent on another device": "laptop3"}.get(name))
             service.devices.give(device.id, {TEAM: True} if name == "agent on another device" else {CREW: "device" not in name, TEAM: True})
             service.devices.put(client.id, device.id, spaces)
     clients.remove(client.id)

@@ -62,6 +62,7 @@ knowr client set claude-code-desk --allow ask --allow tell --allow rules
 | `automation`, for a script | `ask`, `tell` | `ask`, and it always has an end date |
 | `vacuum` | Sending memory files | The same |
 | `distill` | `distill`, in the spaces you name or every space (`--every-space`) | The same |
+| `copy`, for knowr on another device | Fetching read-only copies of the spaces you name | The same |
 
 No client can review, undo, or erase anything, change a setting, or manage users and clients, whatever it's given. Those take a person who has signed in. A client also can't do more than its user may, in the [spaces its device gets](spaces.md).
 

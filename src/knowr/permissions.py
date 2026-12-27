@@ -10,9 +10,11 @@ VACUUM = "vacuum"
 """Sending files with where each came from, which only the vacuum does."""
 RULES = "rules"
 """Setting rules: what a client with this tells knowr can be a standing rule, which every agent starts with."""
-PERMISSIONS = (ASK, TELL, DISTILL, RULES, VACUUM)
+COPY = "copy"
+"""Fetching a copy of a space, which only another knowr does."""
+PERMISSIONS = (ASK, TELL, DISTILL, RULES, VACUUM, COPY)
 """What a client can be given, in the order it's shown."""
-READS = frozenset({ASK, VIEW})
+READS = frozenset({ASK, VIEW, COPY})
 """What only reads. On a device, anything else needs one that can add to the space."""
 
 ROLES = {
@@ -44,9 +46,10 @@ CLIENT_TYPES = {
     "automation": ClientType((ASK,), (ASK, TELL), dated=True),
     "vacuum": ClientType((VACUUM,), (VACUUM,), on_device=True, part="vacuum"),
     "distill": ClientType((DISTILL,), (DISTILL,), shared=True, part="distill"),
+    "copy": ClientType((COPY,), (COPY,), on_device=True),
 }
 
-FROM_USER = {VACUUM: TELL, RULES: TELL}
+FROM_USER = {VACUUM: TELL, RULES: TELL, COPY: ASK}
 """What a user needs for their client to do something that no role names."""
 
 

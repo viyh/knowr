@@ -6,6 +6,7 @@ import os
 import re
 import socket
 import ssl
+from email.message import Message
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
@@ -74,16 +75,34 @@ class Client:
         return self.request("DELETE", parts)
 
     def request(self, method: str, parts: tuple[str, ...], body: dict | None = None, query: dict[str, str] | None = None) -> Any:
+        status, _, data = self._send(method, parts, body, query)
+        return _checked(status, data)
+
+    def newer(self, *parts: str, etag: str | None = None, most: int | None = None) -> tuple[bytes, str | None] | None:
+        """What's there now, as it was sent, and its ETag; None if it's still what this ETag names. most is how many
+        bytes it may have."""
+        status, headers, data = self._send("GET", parts, headers={"If-None-Match": etag} if etag else None, most=most)
+        if status == 304:
+            return None
+        if status >= 400:
+            _checked(status, data)
+        return data, headers.get("ETag")
+
+    def _send(self, method: str, parts: tuple[str, ...], body: dict | None = None, query: dict[str, str] | None = None, headers: dict[str, str] | None = None, most: int | None = None) -> tuple[int, Message, bytes]:
+        """Sends a request, and returns the answer's status, headers, and body."""
         url = self._prefix() + "/v0/" + "/".join(quote(part, safe="") for part in parts) + (f"?{urlencode(query)}" if query else "")
         payload = None if body is None else json.dumps(body).encode()
-        headers = self._headers()
+        headers = {**self._headers(), **(headers or {})}
         if payload is not None:
             headers["Content-Type"] = "application/json"
         connection = self._connection()
         try:
             connection.request(method, url, body=payload, headers=headers)
             response = connection.getresponse()
-            data = response.read()
+            data = response.read() if most is None else response.read(most + 1)
+            if most is not None and len(data) > most:
+                raise Unreachable(f"{self.where} sent more than {most} bytes")
+            return response.status, response.headers, data
         except PermissionError:
             raise Unreachable(f"no permission to use {self.where}; run as the knowr user") from None
         except ssl.SSLCertVerificationError as error:
@@ -94,14 +113,6 @@ class Client:
             raise Unreachable(f"can't reach the knowr service at {self.where}; is it running?") from None
         finally:
             connection.close()
-        try:
-            parsed = json.loads(data) if data else None
-        except ValueError:
-            parsed = None
-        if response.status >= 400:
-            message = parsed.get("error") if isinstance(parsed, dict) else None
-            raise ServiceError(response.status, message or f"the service answered {response.status}", parsed if isinstance(parsed, dict) else None)
-        return parsed
 
     def _connection(self) -> http.client.HTTPConnection:
         return UnixConnection(self.path, self.timeout)
@@ -114,11 +125,23 @@ class Client:
         return ""
 
 
+def _checked(status: int, data: bytes) -> Any:
+    """An answer's JSON, or a ServiceError if the service refused the request."""
+    try:
+        parsed = json.loads(data) if data else None
+    except ValueError:
+        parsed = None
+    if status >= 400:
+        message = parsed.get("error") if isinstance(parsed, dict) else None
+        raise ServiceError(status, message or f"the service answered {status}", parsed if isinstance(parsed, dict) else None)
+    return parsed
+
+
 class RemoteClient(Client):
     """Sends JSON requests over HTTP with a token: HTTPS with TLS 1.3, or plain HTTP only to loopback. The authorities
-    in KNOWR_CA_FILE are trusted as well as the system's."""
+    in ca_file, or else KNOWR_CA_FILE, are trusted as well as the system's."""
 
-    def __init__(self, url: str, token: str, timeout: float = TIMEOUT):
+    def __init__(self, url: str, token: str, timeout: float = TIMEOUT, ca_file: str | Path | None = None):
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise ValueError(f"{url!r} isn't an http or https URL")
@@ -134,7 +157,7 @@ class RemoteClient(Client):
         self.where = url
         self.agent = sender("knowr-cli")
         self.session = None
-        self.trust = _trust() if parts.scheme == "https" else None
+        self.trust = _trust(ca_file) if parts.scheme == "https" else None
 
     def _connection(self) -> http.client.HTTPConnection:
         if self.trust is None:
@@ -145,14 +168,14 @@ class RemoteClient(Client):
         return self.base
 
 
-def _trust() -> ssl.SSLContext:
+def _trust(ca_file: str | Path | None = None) -> ssl.SSLContext:
     context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_3
-    if more := os.environ.get("KNOWR_CA_FILE"):
+    if more := ca_file or os.environ.get("KNOWR_CA_FILE"):
         try:
             context.load_verify_locations(cafile=more)
         except OSError:
-            raise ValueError("KNOWR_CA_FILE isn't a file of PEM certificates") from None
+            raise ValueError(f"{ca_file or 'KNOWR_CA_FILE'} isn't a file of PEM certificates") from None
     return context
 
 
@@ -187,10 +210,16 @@ def from_env() -> Client:
 
 
 def token_from(token_file: str) -> str:
+    return token_in(token_file, "KNOWR_TOKEN_FILE")
+
+
+def token_in(token_file: str | Path, name: str | None = None) -> str:
+    """The token in a file. name is what to call the file in an error, if not by its path."""
+    name = name or str(token_file)
     try:
         token = Path(token_file).read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError):
-        raise ValueError("can't read KNOWR_TOKEN_FILE") from None
+        raise ValueError(f"can't read {name}") from None
     if not token.startswith("knowr_") or any(character.isspace() for character in token):
-        raise ValueError("KNOWR_TOKEN_FILE doesn't hold a knowr token")
+        raise ValueError(f"{name} doesn't hold a knowr token")
     return token
