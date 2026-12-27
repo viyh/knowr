@@ -129,7 +129,7 @@ The losing claim is removed, and git keeps it. A lower-priority user's change to
 On the team's host, add a client for each agent, and send its token to the person over a channel you'd trust with a password:
 
 ```bash
-knowr client add --tool claude-code --computer laptop --user alice --space crew
+knowr client add --tool claude-code --device laptop --user alice --space crew
 ```
 
 On their own computer, this connects `claude-code`, `codex`, `agy`, or `copilot`. It shows what changes, asks for the token, and keeps it in `~/.config/knowr`. Their own knowr stays connected as `knowr`, and the team's is added next to it as `knowr-team`:

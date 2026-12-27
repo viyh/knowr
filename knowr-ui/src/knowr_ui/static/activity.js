@@ -63,6 +63,7 @@ const TYPES = {
     model: ["sliders", "", "Changed a model", { use: "Chose a model", save: "Saved a model", remove: "Removed a model" }],
     space: ["sliders", "", "Created a space", { rename: "Renamed a space", default: "Changed the default space" }],
     client: ["key", "", "Changed a client", { create: "Added a client", regenerate: "Regenerated a token", remove: "Removed a client" }],
+    device: ["sliders", "", "Changed a device", { rename: "Renamed a device", remove: "Removed a device" }],
     user: ["key", "", "Changed a user", { create: "Added a user", remove: "Removed a user" }],
     token: ["key", "", "Changed a token", { create: "Created a token", revoke: "Revoked a token" }],
     member: ["key", "", "Changed a member", { save: "Saved a member's rights", remove: "Removed a member's rights", revoke: "Revoked a member's tokens" }],

@@ -1,11 +1,14 @@
-"""The first start with users and clients: makes the owner, and gives each token and member from before a place."""
+"""The first start with users, clients, and devices: makes the owner, and gives each token, member, and client from
+before a place."""
 
 import logging
 
 from knowr import files
 from knowr.clients import Clients
+from knowr.connect import short_name
+from knowr.devices import Devices
 from knowr.instance import FIRST_SPACE, Instance
-from knowr.permissions import ASK, DISTILL, TELL
+from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, TELL
 from knowr.users import OWNER, Users
 
 log = logging.getLogger("knowr.moving")
@@ -37,3 +40,20 @@ def start(instance: Instance, users: Users, clients: Clients) -> None:
             log.warning("left out the token %s, since its spaces are gone", name)
     if tokens or members:
         log.info("brought over %d tokens and %d members; tokens.yaml and members.yaml aren't used any more", brought, len(members))
+
+
+def place(users: Users, clients: Clients, devices: Devices, name: str | None = None) -> None:
+    """Makes the device that knowr runs on, with this name, and puts each client that isn't on a device on one: its
+    user's with the name of the computer it was on, or if that's not known, the one that knowr runs on. The first time,
+    with no name, knowr's own is the only computer that the owner's clients were on."""
+    everyone, owner = {user.id: user for user in users.all()}, users.owner()
+    if owner is None:
+        return
+    placed = {client for device in devices.all() for client in device.clients}
+    waiting = [client for client in clients.all() if CLIENT_TYPES[client.type].on_device and client.id not in placed and client.user in everyone]
+    computers = {short_name(client.computer or "") for client in waiting if client.user == owner.id} - {""}
+    if name is None and len(computers) == 1 and not devices.all(removed=True):
+        [name] = computers
+    devices.own(owner.id, name)
+    for client in waiting:
+        devices.put(client.id, everyone[client.user], short_name(client.computer or "") or None)

@@ -249,7 +249,7 @@ def test_vacuum_reads_its_folders_from_knowr(claude, docker, monkeypatch, tmp_pa
     assert calls[1] == ["exec", "knowr", "knowr", "vacuum", "--mounts"]
     assert calls[-1][-5:] == ["knowr", "vacuum", "--mounted", "claude=abc123", "--watch"]
     [client] = [call for call in calls if "client" in call]
-    assert client[client.index("--type") + 1 : client.index("--computer")] == ["vacuum", "--space", "garden"]
+    assert client[client.index("--type") + 1 : client.index("--number")] == ["vacuum", "--space", "garden"]
     assert bind_mounts(calls[-1]) == {f"{claude}/rules": "/folders/claude"}
     assert run("knowr-vacuum", "--remote", "https://knowr.example", "--token-file", "x").returncode == 1
 

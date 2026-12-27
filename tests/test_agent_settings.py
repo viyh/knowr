@@ -11,7 +11,7 @@ import pytest
 
 from knowr.agent_settings import PLACE, PROGRAMS, SettingsError, hooks, insert, old, tools
 from knowr.cli import main
-from knowr.connect import HOOKS, TOOLS, command_line, hooks_config, old_hook, server_entry, toml_table
+from knowr.connect import CALLED, HOOKS, TOOLS, command_line, hooks_config, old_hook, server_entry, toml_table
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "knowr"
 SECRET = "sk-made-up-value"
@@ -236,7 +236,7 @@ def test_apply_connects_an_agent(computer, agent):
         settings = TOOLS[agent].removeprefix("~/")
         assert files.pop(settings) == there_whole(agent) and (computer.home / settings).stat().st_mode & 0o077 == 0
     assert files == {}
-    assert f"client add --number --tool {agent} --computer " in computer.calls.read_text()
+    assert f"client add --number --tool {agent} \n" in computer.calls.read_text()
     runs = [line for line in computer.calls.read_text().splitlines() if line.startswith("docker run")]
     assert len(runs) == 3 and all("--network none --read-only" in line and str(computer.home) not in line for line in runs)
 
@@ -253,7 +253,7 @@ AWAY = "https://knowr.example.com"
 def test_apply_connects_an_agent_to_a_knowr_on_another_computer(computer, agent):
     result = computer.connect(agent, "--url", f"{AWAY}/", "--apply", answer=f"y\n{TOKEN}\n", IMAGE="", GOOD=TOKEN)
     assert result.returncode == 0, result.stderr
-    assert "knowr client add --number " in result.stdout and TOKEN not in result.stdout + result.stderr + computer.calls.read_text()
+    assert f"knowr client add --number --tool {agent} --device " in result.stdout and TOKEN not in result.stdout + result.stderr + computer.calls.read_text()
     files = computer.files()
     assert files.pop(f".config/knowr/{agent}") == f"Authorization: Bearer {TOKEN}\n"
     assert json.loads(files.pop(HOOKS[agent][0].removeprefix("~/"))) == json.loads(hooks_config(agent, AWAY))
@@ -309,6 +309,8 @@ def test_files_sets_up_a_folder_for_an_agent_in_a_container(computer, agent, arg
     (computer.bin / PROGRAMS[agent][0]).unlink()
     result = computer.connect(agent, *args, "--files", "./dev/agent/", answer=f"y\n{TOKEN}\n", GOOD=TOKEN, NETWORK="agents", CODEX_HOME="/nowhere")
     assert result.returncode == 0, result.stderr
+    added = f"client add --number {CALLED[agent]}-agent --tool {agent} --device " if args else f"client add {CALLED[agent]}-agent --number --tool {agent} \n"
+    assert added in (result.stdout if args else computer.calls.read_text())
     assert "~/dev/agent is set up as " in result.stdout and TOKEN not in result.stdout + result.stderr + computer.calls.read_text()
     files = {name.removeprefix("dev/agent/"): text for name, text in computer.files().items()}
     assert files.pop(".gitignore") == "*\n" and (computer.home / "dev" / "agent").stat().st_mode & 0o777 == 0o700

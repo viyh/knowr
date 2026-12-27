@@ -89,7 +89,7 @@ def test_a_persons_file_sets_rules_and_an_agents_memory_only_if_it_may(service):
     assert SPACES in start(service)
 
 
-def test_an_agents_memory_counts_by_what_that_agent_may_do_on_that_computer(served):
+def test_an_agents_memory_counts_by_what_that_agent_may_do_on_that_device(served):
     repo = Repo(served.root / "data" / "spaces" / "me")
     texts = (f"Note {number}." for number in itertools.count())
 
@@ -101,15 +101,14 @@ def test_an_agents_memory_counts_by_what_that_agent_may_do_on_that_computer(serv
         head = repo.resolve(changes.QUEUED_PREFIX + answer.body["changes"][0])
         return json.loads(repo.show(head, changes.envelope_path(result["receipt"]["source"])))["sets_rules"]
 
-    desk, barn = ({"token": served.client(f"vacuum-{name}", type="vacuum", computer=name)} for name in ("desk", "barn"))
-    unknown = {"token": served.client("vacuum", type="vacuum")}
-    served.client("codex-desk", permissions=["ask", "tell", "rules"], tool="codex", computer="desk")
-    served.client("claude-code-desk", tool="claude-code", computer="desk")
-    served.client("agy-barn", permissions=["ask", "rules"], tool="agy", computer="barn")
+    desk, barn = ({"token": served.client(f"vacuum-{name}", type="vacuum", device=name)} for name in ("desk", "barn"))
+    served.client("codex-desk", permissions=["ask", "tell", "rules"], tool="codex", device="desk")
+    served.client("claude-code-desk", tool="claude-code", device="desk")
+    served.client("agy-barn", permissions=["ask", "rules"], tool="agy", device="barn")
     assert marked("codex", **desk) and not marked("claude-code", **desk) and not marked("agy", **desk)
-    assert marked("agy", **barn) and not marked("codex", **barn), "that's another computer's"
-    assert not marked("codex", **unknown) and not marked("codex"), "knowr can't tell whose computer it's from"
-    assert all(marked("claude-code", "user-instructions", **by) for by in (desk, barn, unknown, {})), "a person writes it"
+    assert marked("agy", **barn) and not marked("codex", **barn), "that's another device's"
+    assert not marked("codex"), "no client sent it"
+    assert all(marked("claude-code", "user-instructions", **by) for by in (desk, barn, {})), "a person writes it"
     changed = served.local("POST", "/v0/admin/clients/codex-desk", {"permissions": ["ask", "tell"]})
     assert changed.status == 200 and not marked("codex", **desk)
 

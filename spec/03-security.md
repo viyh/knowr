@@ -34,7 +34,7 @@ A user is a person, in `/data/users.yaml`: an ID (`u_` and 12 random letters and
 
 ### Clients
 
-A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12 random letters and digits) that never changes, a name, a type, the agent it is (`tool`, as the vacuum names it) and its computer's short name (`computer`), when they're known, the user it belongs to, its spaces and permissions, its token's SHA-256, when it was added and last used, and when it expires, if it does.
+A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12 random letters and digits) that never changes, a name, a type, the agent it is (`tool`, as the vacuum names it), when that's known, the user it belongs to, its spaces and permissions, its token's SHA-256, when it was added and last used, and when it expires, if it does.
 
 - **What a request may do** is what its client was given, and what the client's user may do in that space, and what the client's type can ever have. All three are checked on each request, so a change to any of them applies at once.
 
@@ -47,13 +47,24 @@ A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12
 
 - **No client administers.** The routes under `/v0/admin/` answer only a user who signed in, and only over the socket.
 - **Tokens** are `knowr_` followed by 52 base32 characters (32 random bytes from the operating system). The prefix lets secret scanners, knowr's own included, catch a leaked one. knowr shows a token once, never logs it, and compares hashes in constant time. A random 256-bit value needs no slow password hash.
-- **Names** are unique among a user's clients. `knowr connect` uses what the agent calls itself, then the computer's name, and adds a number if that's taken.
+- **Names** are unique among a user's clients. `knowr connect` uses what the agent calls itself, then the device's name if it's another one than knowr runs on, and adds a number if that's taken.
 - **Adding and changing:** `knowr client add|set|regenerate|remove`, or the web UI's Health page. A user manages their own clients, and an administrator everyone's. No one can give a client more than its user may do.
 - **Unused:** a client that isn't used for 90 days stops working until it gets a new token.
 - **knowr's own parts:** the vacuum and the distill watcher each have a client of their own. The MCP adapter that knowr starts gets a token made at each start and kept only in memory. It can read what every caller can, such as the instructions, and passes on each agent's own token for the rest.
 - **By hand:** knowr reads both files again whenever they change, so an edit takes effect at once.
 - **Bootstrap without exec:** `knowr client generate`, run in any copy of the image, prints a new random token without adding a client. Mount it as a file, and set `KNOWR_BOOTSTRAP_TOKEN_FILE`. On start, knowr gives it to an agent named `bootstrap` that belongs to the owner, in the owner's default space, in place of the token it had, so changing the secret and restarting rotates it. A file that's missing or doesn't hold a token stops the start.
 - **`tokens.yaml` and `members.yaml`:** a data folder that has these and no `users.yaml` is brought over at the start. Each token becomes an agent with the same token: ask for `read`, and ask, tell, and distill for `write`. A member, or the part of a token's name before its first dot, becomes a user with no password. The rest belong to the owner. A token whose spaces are all gone is left out. The old files stay, and aren't read again. A remote vacuum needs a new client of type `vacuum`.
+
+### Devices
+
+A device is a laptop, a server, or anything else that a user's agents and vacuums run on, in `/data/devices.yaml` (mode 0600): an ID (`d_` and 12 random letters and digits) that never changes, a name, the user it belongs to, when it was added, and the clients on it.
+
+- **Which one a client is on:** each `agent` and `vacuum` is on one of its user's devices, named when the client is added (`--device`), which adds the device if it's new. With no name, it's the one that knowr runs on (`here`), which belongs to the owner, or for anyone else, one with their username. An `automation` or a `distill` isn't on any.
+- **Names** are unique among a user's devices, and are written as a space's name is. `knowr device rename` changes one, and nothing else.
+- **knowr's own device** gets its name from `KNOWR_DEVICE` when it has none yet. It can't be removed.
+- **On a source:** the envelope's `device_id` is the device of the client that sent it ([06-sources.md](06-sources.md)). A collected file belongs to the device it's on ([11-vacuum.md](11-vacuum.md)).
+- **Removing:** `knowr device remove` removes the device's clients too. Its entry stays, with `removed`, so what it sent still has a name, and another device can take the name. Removing a user removes their devices.
+- **From before devices:** at the start, a client that's on no device goes on its user's device with the name of the computer it was added for (`computer` in `clients.yaml`, which isn't used otherwise), or with none, on the one above. The first time, if knowr's own has no name and all of the owner's clients were on one computer, that's the one.
 
 ## Where tokens are kept
 

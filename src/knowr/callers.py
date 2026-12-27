@@ -4,6 +4,7 @@ import hmac
 from dataclasses import dataclass
 
 from knowr.clients import Client, Clients, generate
+from knowr.devices import Device, Devices
 from knowr.sign_ins import SignIns
 from knowr.users import Users, User
 
@@ -14,12 +15,13 @@ someone signed in who administers knowr."""
 
 @dataclass(frozen=True)
 class Caller:
-    """A user who signed in, or a client, which acts for its user if it has one. One of knowr's own parts is neither,
-    and can only read what every caller can. local says it came over the socket."""
+    """A user who signed in, or a client, which acts for its user if it has one, on a device if its type is on one. One
+    of knowr's own parts is neither, and can only read what every caller can. local says it came over the socket."""
 
     user: User | None = None
     client: Client | None = None
     local: bool = False
+    device: Device | None = None
 
     def reaches(self, space: str) -> bool:
         """Whether the space exists as far as the caller can tell."""
@@ -66,8 +68,8 @@ class Callers:
     """Finds who has a token or a sign-in. own_part is the token that knowr gives its own parts, for the
     socket, new at each start."""
 
-    def __init__(self, users: Users, clients: Clients, sign_ins: SignIns):
-        self.users, self.clients, self.sign_ins = users, clients, sign_ins
+    def __init__(self, users: Users, clients: Clients, devices: Devices, sign_ins: SignIns):
+        self.users, self.clients, self.devices, self.sign_ins = users, clients, devices, sign_ins
         self.own_part = generate()
 
     def find(self, presented: str, local: bool) -> Caller | None:
@@ -82,6 +84,6 @@ class Callers:
         if client is None:
             return None
         user = self.users.get(client.user) if client.user else None
-        return Caller(user, client, local) if user or client.shared else None
+        return Caller(user, client, local, device=self.devices.of(client.id)) if user or client.shared else None
 
 

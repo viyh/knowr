@@ -99,7 +99,7 @@ def send(app, method: str, path: str, key: str | None = None, **headers: str) ->
 
 def filled(path: str, space: str = "me") -> str:
     """A route's path in space me, or by its ID."""
-    for name, value in {"space": space, "tool": "codex", "name": "receipt", "client": "c_aaaaaaaaaaaa", "user": "u_aaaaaaaaaaaa", "record": "x", "action": "pause", "change": "c0000000a", "claim": "k000000"}.items():
+    for name, value in {"space": space, "tool": "codex", "name": "receipt", "client": "c_aaaaaaaaaaaa", "device": "d_aaaaaaaaaaaa", "user": "u_aaaaaaaaaaaa", "record": "x", "action": "pause", "change": "c0000000a", "claim": "k000000"}.items():
         path = path.replace(f"{{{name}}}", value)
     assert "{" not in path
     return path
@@ -134,7 +134,7 @@ def test_every_route_says_what_it_needs():
         assert ("{space}" in path) == (need not in ("nothing", "anyone", "user", "admin")) or path in ("/v0/vacuum", "/v0/model"), (method, path)
     assert [path for _, path, _, need in ROUTES + SIGN_IN_ROUTES + ADMIN_ROUTES + PORT_ROUTES if need == "nothing"] == ["/v0/health", "/v0/sign-in", "/v0/setup"]
     changes = {(method, path.removeprefix("/v0/admin/")) for method, path, _, need in ADMIN_ROUTES if need == "user" and method != "GET"}
-    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "default-space"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}")}
+    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "default-space"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}"), ("POST", "devices/{device}"), ("DELETE", "devices/{device}")}
 
 
 def test_a_page_somewhere_else_is_refused_even_with_a_token(knowr):

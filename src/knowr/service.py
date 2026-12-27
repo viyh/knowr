@@ -13,16 +13,17 @@ from knowr import __version__, access, changes, choice, connect, defrag, distill
 from knowr.activity import Activity
 from knowr.ask import Answer, answer, summary
 from knowr.callers import Caller, Callers
-from knowr.clients import Clients
+from knowr.clients import Client, ClientError, Clients
+from knowr.devices import Device, DeviceError, Devices
 from knowr.git import GitError
 from knowr.health import Health, load_paused
 from knowr.index import Index
 from knowr.instance import Instance, Space, SpaceError, configured_timezone, seconds
 from knowr.passwords import Checker
-from knowr.permissions import ASK, DISTILL, TELL, VIEW
+from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, TELL, VIEW
 from knowr.secrets import ScanError, scanner
 from knowr.sign_ins import SignIns
-from knowr.users import Users
+from knowr.users import User, Users
 from knowr.worksheets import Worksheets
 
 log = logging.getLogger("knowr.service")
@@ -63,14 +64,15 @@ LOCKED = "run knowr start, so the watcher's container gets its key"
 
 
 class Service:
-    """The instance, its users and clients, and one index per space, shared by both listeners."""
+    """The instance, its users, clients, and devices, and one index per space, shared by both listeners."""
 
-    def __init__(self, instance: Instance, users: Users, clients: Clients):
+    def __init__(self, instance: Instance, users: Users, clients: Clients, devices: Devices):
         self.instance = instance
         self.users = users
         self.clients = clients
+        self.devices = devices
         self.sign_ins = SignIns(instance.sign_ins_file)
-        self.callers = Callers(users, clients, self.sign_ins)
+        self.callers = Callers(users, clients, devices, self.sign_ins)
         self.passwords = Checker()
         self._indexes: dict[str, Index] = {}
         self.search = searching.Search(instance)
@@ -141,13 +143,53 @@ class Service:
         return {**found, "clients": [client | {"recent": used.get(client["id"])} for client in self.list_clients()]}
 
     def list_clients(self, user: str | None = None) -> list[dict]:
-        """Every client, or a user's, with its user's name, when it was last used, and whether its token still works."""
+        """Every client, or a user's, with its user's name, its device's, when it was last used, and whether its token
+        still works."""
         names = {user.id: user.name for user in self.users.all()}
         last, now, spaces = self.activity.used_clients(), datetime.now().astimezone(), self.instance.spaces()
+        on = {client: device.label for device in self.devices.all() for client in device.clients}
         return [
-            client.shown(spaces) | {"user": names.get(client.user or "", client.user), "last_used": last.get(client.id, client.last_used), "expired": client.expired(now)}
+            client.shown(spaces) | {"user": names.get(client.user or "", client.user), "device": on.get(client.id), "last_used": last.get(client.id, client.last_used), "expired": client.expired(now)}
             for client in self.clients.all() if user is None or client.user == user
         ]  # fmt: skip
+
+    def shown(self, client: Client) -> dict:
+        """What others can see of a client, with its device's name."""
+        device = self.devices.of(client.id)
+        return client.shown(self.instance.spaces()) | {"device": device.label if device else None}
+
+    def add_client(self, name: str, kind: str, user: User | None, spaces: Iterable[str], permissions: Iterable[str], device: str | None = None, **more: Any) -> tuple[Client, str]:
+        """Adds a client, and puts it on the user's device with this name if its type is on one. Returns it with its token."""
+        on_device = CLIENT_TYPES[kind].on_device
+        if device and not on_device:
+            raise ClientError(f"a client of type {kind} isn't on a device")
+        client, token = self.clients.add(name, kind, user.id if user else None, spaces, permissions, **more)
+        if on_device and user:
+            try:
+                self.devices.put(client.id, user, device)
+            except DeviceError:
+                self.clients.remove(client.id)
+                raise
+        return client, token
+
+    def remove_clients(self, clients: Collection[str]) -> None:
+        """Removes clients, by their IDs, so their tokens stop working at the next request."""
+        self.clients.remove(*clients)
+        self.devices.forget(*clients)
+        self.health.forget(*clients)
+
+    def list_devices(self, user: str | None = None) -> list[dict]:
+        """Every device, or a user's, with its user's name and its clients' names."""
+        names = {user.id: user.name for user in self.users.all()}
+        clients = {client.id: client.name for client in self.clients.all()}
+        return [device.shown() | {"user": names.get(device.user, device.user), "clients": [clients[client] for client in device.clients if client in clients]} for device in self.devices.all() if user in (None, device.user)]
+
+    def remove_device(self, device: Device) -> list[str]:
+        """Removes a device with its clients, and returns their names. What they sent stays."""
+        self.devices.remove(device.id)
+        names = [client.name for client in self.clients.all() if client.id in device.clients]
+        self.remove_clients(device.clients)
+        return names
 
     def distilling(self) -> dict:
         """The models that can distill and the chosen one. One whose key the running watcher doesn't have can't be
@@ -281,9 +323,9 @@ class Service:
         close = found if as_of or min_terms > 1 else answer(self.index(space), query, min_terms=CLOSE_TERMS, folder=folder, archived=archived)
         return replace(found, close=bool(close.found))
 
-    def origins(self, space: Space, tool: str, applied: bool = False, computer: str | None = None) -> dict[str, dict]:
+    def origins(self, space: Space, tool: str, applied: bool = False, device: str | None = None) -> dict[str, dict]:
         """The latest source from each origin path of a tool, by origin path: the one no later source names as previous.
-        They're the files on one computer: the one with this vacuum, by its ID, or knowr's own.
+        They're the files on one device, by its ID, or on the one that knowr runs on.
         Of two received at the same time, it's the one still waiting, since older waiting versions are dropped, and then
         the one that isn't a record of a deletion. With applied, it's the latest of those on main."""
         with self.index(space).reading() as snapshot:
@@ -291,13 +333,13 @@ class Service:
                 f"""
                 SELECT r.origin_path, r.sha256, r.path, r.status, r.received_at, r.origin_label, r.origin_project, r.origin_deleted
                 FROM raw_source r LEFT JOIN (SELECT DISTINCT origin_previous FROM raw_source) n ON n.origin_previous = r.path
-                WHERE r.origin_tool = ? AND r.origin_computer IS NOT DISTINCT FROM ? AND r.origin_path IS NOT NULL {"AND r.status = 'applied'" if applied else ""}
+                WHERE r.origin_tool = ? AND r.origin_device IS NOT DISTINCT FROM ? AND r.origin_path IS NOT NULL {"AND r.status = 'applied'" if applied else ""}
                 QUALIFY row_number() OVER (
                     PARTITION BY r.origin_path ORDER BY n.origin_previous IS NOT NULL, CAST(r.received_at AS TIMESTAMPTZ) DESC, r.status = 'applied', coalesce(r.origin_deleted, false), r.path DESC
                 ) = 1
                 ORDER BY r.origin_path
                 """,
-                [tool, computer],
+                [tool, device],
             ).fetchall()
         return {
             row[0]: {
@@ -307,19 +349,19 @@ class Service:
             for row in rows
         }
 
-    def batch(self, space: Space, items: list[intake.Item], client: str | None, sent_by: Mapping[str, str], computer: str | None = None, rule_tools: Collection[str] = ()) -> dict:
+    def batch(self, space: Space, items: list[intake.Item], client: str | None, sent_by: Mapping[str, str], device: str | None = None, rule_tools: Collection[str] = ()) -> dict:
         """Stores a batch from the vacuum, pointing each changed file's origin at its latest version on main (none
         when that records its deletion), drops older versions that are still waiting, then applies records of
-        deleted files. computer has the vacuum's ID, for one on another computer than knowr's. rule_tools has
+        deleted files. device has the ID of the one they're on, unless knowr runs on it. rule_tools has
         the tools whose own files, such as an agent's memory, can set rules."""
         latest: dict[tuple[str, str], str] = {}
         newest: dict[tuple[str, str], str] = {}
         for tool in sorted({item.origin["tool"] for item in items if item.origin}):
-            newest |= {(tool, path): row["source"] for path, row in self.origins(space, tool, computer=computer).items()}
-            for path, row in self.origins(space, tool, applied=True, computer=computer).items():
+            newest |= {(tool, path): row["source"] for path, row in self.origins(space, tool, device=device).items()}
+            for path, row in self.origins(space, tool, applied=True, device=device).items():
                 if not row["deleted"]:
                     latest[(tool, path)] = row["source"]
-        where = {"computer": computer} if computer else {}
+        where = {"device": device} if device else {}
         items = [
             intake.Item(item.text, item.media_type, item.note, {**item.origin, **where, "previous": latest.get((item.origin["tool"], item.origin["path"]))})
             if item.origin
@@ -334,9 +376,9 @@ class Service:
     def gone(self, space: Space) -> frozenset[str]:
         """The stored sources from files whose latest source records that they're gone."""
         with self.index(space).reading() as snapshot:
-            places = snapshot.con.execute("SELECT DISTINCT origin_tool, origin_computer FROM raw_source WHERE origin_deleted").fetchall()
-            rows = snapshot.con.execute("SELECT path, origin_tool, origin_path, origin_computer FROM raw_source WHERE origin_path IS NOT NULL").fetchall()
-        found = {(tool, path, computer) for tool, computer in places for path, row in self.origins(space, tool, computer=computer).items() if row["deleted"]}
+            places = snapshot.con.execute("SELECT DISTINCT origin_tool, origin_device FROM raw_source WHERE origin_deleted").fetchall()
+            rows = snapshot.con.execute("SELECT path, origin_tool, origin_path, origin_device FROM raw_source WHERE origin_path IS NOT NULL").fetchall()
+        found = {(tool, path, device) for tool, device in places for path, row in self.origins(space, tool, device=device).items() if row["deleted"]}
         return frozenset(source for source, *file in rows if tuple(file) in found)
 
     def check_collected(self) -> int:
@@ -640,11 +682,12 @@ def _with_spaces(state: dict, spaces: Mapping[str, str]) -> dict:
     return {name: [put(item) for item in value] if name in ("failures", "runs") and isinstance(value, list) else put(value) for name, value in put(state).items()}
 
 
-def check_files(instance: Instance, users: Users, clients: Clients) -> None:
+def check_files(instance: Instance, users: Users, clients: Clients, devices: Devices) -> None:
     """Reads the files knowr needs to start."""
     try:
         users.all()
         clients.all()
+        devices.all()
         load_paused(instance.paused_file)
         configured_timezone(instance)
     except files.FileError as error:

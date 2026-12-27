@@ -450,7 +450,7 @@ function connections(health, redraw, update) {
   const button = (name, look, sign, key, onclick) => h("button", { class: look, "data-act": key, onclick }, icon(sign), name);
   const actions = (client) => {
     const sure = (question, yes, run, message) => [h("span", null, question), h("button", { class: "danger", "data-act": doing, onclick: (event) => act(event, run, message) }, yes), h("button", { onclick: () => ask(null) }, "Cancel")];
-    if (doing === `remove ${client.id}`) return sure(client.type === "vacuum" ? "Remove this client? What it sent stays, and a vacuum you add for the same computer sends every file again. To only change its token, regenerate it." : "Remove this client?", "Remove", async () => { await api.removeClient(client.id); if (made?.client.id === client.id) made = null; }, `Removed ${client.name}`);
+    if (doing === `remove ${client.id}`) return sure(client.type === "vacuum" ? "Remove this client? What it sent stays, and a vacuum you add for the same device goes on from there. To only change its token, regenerate it." : "Remove this client?", "Remove", async () => { await api.removeClient(client.id); if (made?.client.id === client.id) made = null; }, `Removed ${client.name}`);
     if (doing === `regenerate ${client.id}`) return sure("The current token will stop working. Regenerate it?", "Regenerate", async () => { made = await api.regenerateToken(client.id); }, `${client.name} has a new token`);
     const edit = () => ask({ edit: client.id, given: new Set(client.permissions) });
     if (doing?.edit !== client.id) return button("Edit", "", "sliders", `edit ${client.id}`, edit);
@@ -474,8 +474,8 @@ function connections(health, redraw, update) {
     made && h("div", { class: "made" },
       h("p", null, "Token for ", h("strong", null, made.client.name), ". Copy it now. You won't be able to see it again."), copyable(made.token),
       h("button", { onclick: () => { made = null; redraw(); } }, "Done")),
-    clients.length === 0 ? none("No clients yet.") : longList("connections", MANY, clients, (shown) => table(["Client", ...(several ? ["User"] : []), "Permissions", "Spaces", "Last used", "Calls, last 7 days"], shown.map((client) => [[
-      named(client.name, `${client.id}${client.recent?.version ? `, version ${client.recent.version}` : ""}`), ...(several ? [client.user ?? "Everyone"] : []), client.permissions.join(", "), client.every_space ? "Every space" : client.spaces.join(", "),
+    clients.length === 0 ? none("No clients yet.") : longList("connections", MANY, clients, (shown) => table(["Client", ...(several ? ["User"] : []), "Device", "Permissions", "Spaces", "Last used", "Calls, last 7 days"], shown.map((client) => [[
+      named(client.name, `${client.id}${client.recent?.version ? `, version ${client.recent.version}` : ""}`), ...(several ? [client.user ?? "Everyone"] : []), client.device ?? "None", client.permissions.join(", "), client.every_space ? "Every space" : client.spaces.join(", "),
       client.expired ? h("span", { class: "problem" }, "Expired") : client.last_used ? since(client.last_used, " ago") : "Never", (client.recent?.requests ?? 0).toLocaleString()], actions(client)])), redraw),
     open.length > 0 && [h("h3", null, "Sessions"), longList("sessions", MANY, open, (shown) => table(["Client", "Connected for", "Calls"], shown.map((part) => [[
       named(part.client ?? part.state.client ?? "An MCP client", part.version), since(part.started), part.state.calls.toLocaleString()], leave(part)])), redraw)],

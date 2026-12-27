@@ -115,8 +115,8 @@ def test_a_client_that_can_ask_asks_and_can_be_removed(served):
     assert refused.body == {"error": "this client can't do this in space me: it needs tell"}
 
     listed = served.cli("client", "list")
-    row = next(line.split() for line in listed.stdout.splitlines() if " laptop " in line)
-    assert row[0].startswith("c_") and row[1:6] == ["laptop", "agent", "owner", "ask", "me"] and row[6] != "never"
+    row = next(re.split(r"\s{2,}", line) for line in listed.stdout.splitlines() if " laptop " in line)
+    assert row[0].startswith("c_") and row[1:7] == ["laptop", "agent", "owner", "knowr's own device", "ask", "me"] and row[7] != "never"
 
     assert served.cli("client", "remove", "laptop").stdout == "Removed laptop. Its token doesn't work any more.\n"
     assert served.http("POST", "/v0/s/me/ask", {"query": "anything"}, token=token).status == 401
@@ -494,7 +494,7 @@ def test_the_bootstrap_token_is_registered_and_rotated(serve, tmp_path):
     secret_file.write_text(first + "\n")
     service = serve(KNOWR_BOOTSTRAP_TOKEN_FILE=str(secret_file)).start()
     assert service.http("POST", "/v0/s/me/ask", {"query": "x"}, token=first).status == 200
-    assert service.cli("client", "list").stdout.splitlines()[1].split()[1:6] == ["bootstrap", "agent", "owner", "ask,tell", "me"]
+    assert re.split(r"\s{2,}", service.cli("client", "list").stdout.splitlines()[1])[1:7] == ["bootstrap", "agent", "owner", "knowr's own device", "ask,tell", "me"]
     assert service.stop() == 0
 
     second = generate()
@@ -648,11 +648,12 @@ def test_a_deletion_record_applies_with_no_distill_and_a_file_that_comes_back_is
     assert json.loads(_envelope(served, back.body["results"][0]["receipt"]["source"]))["origin"]["previous"] is None
 
 
-def test_the_same_path_on_two_computers_is_two_files(served):
+def test_the_same_path_on_two_devices_is_two_files(served):
     path = "~/.claude/projects/api/memory/ferns.md"
-    desk, laptop = (served.client(f"vacuum-{name}", type="vacuum") for name in ("desk", "laptop"))
+    desk, laptop = (served.client(f"vacuum-{name}", type="vacuum", device=name) for name in ("desk", "laptop"))
     ways = {None: served.local, desk: functools.partial(served.http, token=desk), laptop: functools.partial(served.http, token=laptop)}
-    ids = {None: None, desk: _ids(served, "vacuum-desk")[0], laptop: _ids(served, "vacuum-laptop")[0]}
+    devices = {device["name"]: device["id"] for device in served.local("GET", "/v0/admin/devices").body["devices"]}
+    ids = {None: None, desk: devices["desk"], laptop: devices["laptop"]}
 
     def push(who: str | None, text: str, **fields) -> dict:
         answer = ways[who]("POST", "/v0/s/me/batch", {"sources": [{"source": text, "origin": memory_origin(path, **fields)}]})
@@ -665,8 +666,8 @@ def test_the_same_path_on_two_computers_is_two_files(served):
 
     made = {who: push(who, f"The ferns are watered on day {number}.\n") for number, who in enumerate(ways, start=1)}
     for who, receipt in made.items():
-        assert latest(who)["source"] == receipt["source"], "each computer has its own"
-        assert json.loads(_envelope(served, receipt["source"]))["origin"].get("computer") == ids[who]
+        assert latest(who)["source"] == receipt["source"], "each device has its own"
+        assert json.loads(_envelope(served, receipt["source"]))["origin"].get("device") == ids[who]
     waiting = {item["change"] for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"]}
     assert {receipt["change"] for receipt in made.values()} <= waiting, "none replaces another's"
 
@@ -676,10 +677,10 @@ def test_the_same_path_on_two_computers_is_two_files(served):
     assert "day 1" in answer and "day 2" in answer and "day 3" not in answer
 
 
-def test_a_vacuum_cant_say_which_computer_it_is(served):
-    origin = memory_origin("~/.claude/CLAUDE.md", computer="c_aaaaaaaaaaaa")
-    answer = served.http("POST", "/v0/s/me/batch", {"sources": [{"source": "x\n", "origin": origin}]}, token=served.client("vacuum-shed", type="vacuum"))
-    assert answer.status == 400 and "computer" in answer.body["error"]
+def test_a_vacuum_cant_say_which_device_it_is_on(served):
+    origin = memory_origin("~/.claude/CLAUDE.md", device="d_aaaaaaaaaaaa")
+    answer = served.http("POST", "/v0/s/me/batch", {"sources": [{"source": "x\n", "origin": origin}]}, token=served.client("vacuum-shed", type="vacuum", device="shed"))
+    assert answer.status == 400 and "device" in answer.body["error"]
 
 
 def queued(served) -> int:
@@ -736,8 +737,8 @@ def test_batch_requests_are_checked(served, body, error):
 
 
 def test_batches_over_the_port_need_a_vacuum(served):
-    reader, writer = make_token(served, None, "write"), served.client("vacuum-box", type="vacuum")
-    body = {"sources": [{"source": "Sent from another machine's vacuum.\n", "origin": memory_origin("~/.claude/CLAUDE.md", kind=None)}]}
+    reader, writer = make_token(served, None, "write"), served.client("vacuum-box", type="vacuum", device="box")
+    body = {"sources": [{"source": "Sent from another device's vacuum.\n", "origin": memory_origin("~/.claude/CLAUDE.md", kind=None)}]}
     assert served.http("POST", "/v0/s/me/batch", body).status == 401
     assert served.http("POST", "/v0/s/me/batch", body, token=reader).status == 403
     assert served.http("GET", "/v0/s/me/origins/claude-code", token=reader).status == 403

@@ -178,7 +178,7 @@ if [ -z "$print_only" ]; then
     [ -z "$space" ] || space=$(space_id "$space") || exit 1
     # Its own token for the space, made the first time, which needs an administrator to be signed in.
     token=$({ cat "$kept" 2>/dev/null || true; } | docker exec -i --env KNOWR_SIGN_IN "$container" knowr client add knowr-distill \
-        --type distill --space "${space:-_}" --computer "$(hostname)" --number --kept) || exit 1
+        --type distill --space "${space:-_}" --number --kept) || exit 1
     (umask 077 && mkdir -p "${kept%/*}" && printf '%s\n' "$token" >"$kept.new" && mv -f "$kept.new" "$kept") || die "can't write $kept"
     [ -n "${KNOWR_QUIET:-}" ] || printf '%s\n' "$model" >&2
     mkdir -p "$failed"

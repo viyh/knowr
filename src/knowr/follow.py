@@ -119,15 +119,15 @@ def look(space: Space, index: Index) -> Standing:
         con = snapshot.con
         found.claims = {row[0]: row[1:] for row in con.execute("SELECT claim_id, page, text FROM current_claim WHERE valid_until IS NULL").fetchall()}
         rows = con.execute(
-            "SELECT path, blob, trust, origin_tool, origin_path, origin_label, origin_previous, origin_deleted, origin_uncollected, received_at, status, origin_project, origin_computer FROM raw_source"
+            "SELECT path, blob, trust, origin_tool, origin_path, origin_label, origin_previous, origin_deleted, origin_uncollected, received_at, status, origin_project, origin_device FROM raw_source"
         ).fetchall()
         cited = con.execute("SELECT claim_id, raw_path, line_from, line_to, kept FROM claim_source").fetchall()
         found.back = {row[0] for row in con.execute("SELECT DISTINCT claim_id FROM fact_claim_version WHERE status = 'removed' AND starts_with(reason, ?) OR edited IS NOT NULL AND recorded_to IS NULL", [TAKEN_OUT]).fetchall()}
         older = {row[6] for row in rows if row[6]}
         of: dict[str, tuple[File | None, bool, str | None]] = {}
         newest: dict[File, tuple] = {}
-        for path, blob, trust, tool, origin, label, _, deleted, uncollected, received, status, project, computer in rows:
-            file = (tool or "", origin, computer or "") if origin else None
+        for path, blob, trust, tool, origin, label, _, deleted, uncollected, received, status, project, device in rows:
+            file = (tool or "", origin, device or "") if origin else None
             of[path] = (file, trust == "owner" or label in labels, project if tool == approvals.PROJECTS else None)
             if file is None:
                 continue

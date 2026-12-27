@@ -47,7 +47,7 @@ def test_the_first_step_keeps_the_token_in_a_file_only_its_owner_can_read(shell,
     kept = shell.home / ".config" / "knowr" / client
     assert kept.read_text() == f"Authorization: Bearer {TOKEN}\n"
     assert kept.stat().st_mode & 0o777 == 0o600 and kept.parent.stat().st_mode & 0o777 == 0o700
-    assert (shell.home / "asked").read_text().startswith(f"client add --number --tool {client} --computer ")
+    assert (shell.home / "asked").read_text().startswith(f"client add --number --tool {client}")
 
 
 def test_claude_code_reads_the_token_from_its_file_at_each_connection(shell):
@@ -93,7 +93,7 @@ def walk(value):
 
 def test_claude_desktop_starts_the_adapter_with_a_token():
     first, second = steps_of("claude-desktop")
-    assert first == 'knowr client add --number --tool claude-desktop --computer "$(hostname)"'
+    assert first == 'knowr client add --number --tool claude-desktop'
     assert json.loads(second) == {"mcpServers": {"knowr": {"command": "docker", "args": ["exec", "-i", "--env", "KNOWR_TOKEN", "knowr", "knowr", "mcp"], "env": {"KNOWR_TOKEN": "TOKEN"}}}}
 
 
@@ -141,11 +141,11 @@ def test_agents_connect_to_the_port_in_KNOWR_AGENT_PORT(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("computer", "name"),
+    ("host", "name"),
     [("Harbor.local", "harbor"), ("Robin's Desk", "robin-s-desk"), ("", ""), ("...", ""), ("x" * 90, "x" * 30)],
 )
-def test_a_computer_goes_by_a_short_name(computer, name):
-    assert short_name(computer) == name
+def test_a_device_goes_by_its_short_host_name(host, name):
+    assert short_name(host) == name
 
 
 def test_the_command_prints_the_steps_and_refuses_a_bad_port(capsys):

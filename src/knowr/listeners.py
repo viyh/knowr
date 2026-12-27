@@ -27,6 +27,7 @@ from knowr.ask import AskError
 from knowr.callers import ADMIN, ANYONE, NOTHING, USER, Caller
 from knowr.children import Adapter, WebUI
 from knowr.clients import ClientError
+from knowr.devices import DeviceError
 from knowr.git import Moved
 from knowr.health import HealthError
 from knowr.index import IndexBuildError
@@ -116,6 +117,7 @@ EXCEPTION_HANDLERS = {
     choice.ChoiceError: _bad_request,
     browse.BrowseError: _not_found,
     ClientError: _bad_request,
+    DeviceError: _bad_request,
     users.UserError: _bad_request,
     Wait: _too_many,
     PasswordError: _bad_request,
@@ -334,6 +336,9 @@ ADMIN_ROUTES: list[tuple[str, str, Callable, str]] = [
     ("POST", "/v0/admin/clients/{client}", api.change_client, USER),
     ("POST", "/v0/admin/clients/{client}/token", api.regenerate_token, USER),
     ("DELETE", "/v0/admin/clients/{client}", api.remove_client, USER),
+    ("GET", "/v0/admin/devices", api.list_devices, USER),
+    ("POST", "/v0/admin/devices/{device}", api.change_device, USER),
+    ("DELETE", "/v0/admin/devices/{device}", api.remove_device, USER),
     ("GET", "/v0/admin/users", api.list_users, ADMIN),
     ("POST", "/v0/admin/users", api.add_user, ADMIN),
     ("POST", "/v0/admin/users/{user}", api.change_user, ADMIN),

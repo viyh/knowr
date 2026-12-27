@@ -26,19 +26,21 @@ ROLES = {
 class ClientType:
     """What a new client of a type gets unless it's told otherwise, and the most it can have, which nothing gives it
     more than. A shared one belongs to no user, so only an administrator adds it, and it can have every space. A dated
-    one always has an end date, and part is what it reports on for the Health page."""
+    one always has an end date, one on_device runs on one of its user's devices, and part is what it reports on for the
+    Health page."""
 
     given: tuple[str, ...]
     most: tuple[str, ...]
     shared: bool = False
     dated: bool = False
+    on_device: bool = False
     part: str | None = None
 
 
 CLIENT_TYPES = {
-    "agent": ClientType((ASK, TELL), (ASK, TELL, DISTILL, RULES), part="mcp"),
+    "agent": ClientType((ASK, TELL), (ASK, TELL, DISTILL, RULES), on_device=True, part="mcp"),
     "automation": ClientType((ASK,), (ASK, TELL), dated=True),
-    "vacuum": ClientType((VACUUM,), (VACUUM,), part="vacuum"),
+    "vacuum": ClientType((VACUUM,), (VACUUM,), on_device=True, part="vacuum"),
     "distill": ClientType((DISTILL,), (DISTILL,), shared=True, part="distill"),
 }
 

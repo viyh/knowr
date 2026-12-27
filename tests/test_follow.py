@@ -34,14 +34,14 @@ def here(service):
     return service.instance.space("me")
 
 
-def sent(service, path: str, text: str, day: str = "2026-12-01", computer: str | None = None, rule_tools: tuple[str, ...] = (), **more) -> dict:
-    """A file the vacuum sends: its result. computer has the vacuum's ID, for one on another computer, and rule_tools the
+def sent(service, path: str, text: str, day: str = "2026-12-01", device: str | None = None, rule_tools: tuple[str, ...] = (), **more) -> dict:
+    """A file the vacuum sends: its result. device has the ID of the one it's on, unless knowr runs there, and rule_tools the
     tools whose own files can set rules."""
     label = "user-instructions" if path == MINE else "project-instructions" if path.startswith("~/Code/") else "auto-memory"
     tool = "claude-code" if path == MINE else "projects" if path.startswith("~/Code/") else "codex"
     project = "/".join(path.split("/")[:3]) if tool == "projects" else None
     origin = {"tool": tool, "label": label, "path": path, "project": project, "modified_at": f"{day}T10:00:00-08:00", **more}
-    [result] = service.batch(here(service), [intake.Item(text, "text/markdown", None, origin)], "test", None, computer, rule_tools)["results"]
+    [result] = service.batch(here(service), [intake.Item(text, "text/markdown", None, origin)], "test", None, device, rule_tools)["results"]
     service.refresh(here(service))
     return result
 
@@ -249,8 +249,8 @@ def test_a_deleted_line_takes_its_claim_even_if_an_agent_noted_the_same(service)
     assert set(said(service)) == {french, tabs} and followed(service) is None
 
 
-def test_a_line_stays_while_the_same_file_on_another_computer_says_it(service):
-    laptop = "c_4tq9m2x7h3wd"
+def test_a_line_stays_while_the_same_file_on_another_device_says_it(service):
+    laptop = "d_4tq9m2x7h3wd"
     french, tabs = told(service, MINE, FRENCH, TABS)
     distilled(service, sent(service, MINE, FRENCH + "\n", "2026-12-05", laptop)["receipt"]["change"], {"op": "add_source", "claim": french, "sources": cite(1)})
     assert followed(service) is None, "the laptop never had the other line"
@@ -351,14 +351,14 @@ def test_a_persons_copy_is_a_file_of_its_own_and_an_agents_is_a_duplicate(servic
     assert sent(service, "~/.codex/memories/copy.md", "The shed is green.\n")["status"] == "duplicate"
 
 
-def test_a_synced_file_is_each_computers_own_and_a_synced_note_is_stored_once(service):
-    laptop = "c_4tq9m2x7h3wd"
+def test_a_synced_file_is_each_devices_own_and_a_synced_note_is_stored_once(service):
+    laptop = "d_4tq9m2x7h3wd"
     for path, second in ((MINE, "stored"), (NOTES, "duplicate")):
         assert sent(service, path, TABS + f" {path}\n")["status"] == "stored"
-        assert sent(service, path, TABS + f" {path}\n", computer=laptop)["status"] == second
+        assert sent(service, path, TABS + f" {path}\n", device=laptop)["status"] == second
         assert sent(service, path, TABS + f" {path}\n")["status"] == "duplicate"
     sent(service, NOTES, f"No longer in its folder: {NOTES}\n", deleted=True)
-    assert sent(service, NOTES, TABS + f" {NOTES}\n", computer=laptop)["status"] == "stored", "the laptop still has it"
+    assert sent(service, NOTES, TABS + f" {NOTES}\n", device=laptop)["status"] == "stored", "the laptop still has it"
 
 
 # Checking claims against each other

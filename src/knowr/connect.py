@@ -58,14 +58,19 @@ def own_port() -> int:
     return int(text)
 
 
+def own_device() -> str | None:
+    """The name of the device that knowr runs on: KNOWR_DEVICE, if it's set."""
+    return short_name(os.environ.get("KNOWR_DEVICE") or "") or None
+
+
 def short_name(computer: str) -> str:
-    """A computer's name as clients have it, without its domain; nothing if no letter or digit is left."""
+    """A device's name as knowr has it, from its host name, without its domain; nothing if no letter or digit is left."""
     return re.sub(r"[^a-z0-9]+", "-", computer.partition(".")[0].lower()).strip("-")[:30].rstrip("-")
 
 
 def _added(agent: str, container: str) -> str:
     """The command that adds an agent's client, and prints its token."""
-    return f'{_named(container)}knowr client add --number --tool {agent} --computer "$(hostname)"'
+    return f'{_named(container)}knowr client add --number --tool {agent}'
 
 
 def token_file(agent: str, server: str = NAME) -> str:
@@ -144,7 +149,7 @@ def steps(agent: str, url: str, container: str | None, server: str = NAME) -> li
         made = f"$({_added(agent, container)})"
         first = {"say": f"Give {NAMES[agent]} an ID and a token of its own. This keeps the token in a file that only you can read.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Authorization: Bearer %s\\n' \"{made}\" >~/{file})"}
     else:
-        first = {"say": f"Get a token for {NAMES[agent]}: on that knowr's computer, run knowr client add --number --tool {agent} --computer NAME, with this computer's name, or ask whoever runs it. Then run this here, and paste the token.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Token: ' && stty -echo && read -r token; stty echo; printf 'Authorization: Bearer %s\\n' \"$token\" >~/{file})"}
+        first = {"say": f"Get a token for {NAMES[agent]}: on that knowr's computer, run knowr client add --number --tool {agent} --device NAME, with a name for this computer, or ask whoever runs it. Then run this here, and paste the token.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Token: ' && stty -echo && read -r token; stty echo; printf 'Authorization: Bearer %s\\n' \"$token\" >~/{file})"}
     entry = server_entry(agent, url, server)
     copy = f"Put the token from ~/{file} where it says {TOKEN}."
     if agent == "claude-code":

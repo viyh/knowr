@@ -21,6 +21,7 @@ from knowr.ask import Narrow
 from knowr.callers import ADMIN, NOTHING, Caller
 from knowr.children import Adapter
 from knowr.clients import Client, ClientError
+from knowr.devices import Device, DeviceError
 from knowr.instance import Space, SpaceError, SpaceTaken, current_timezone, is_page_path
 from knowr.pages import KINDS
 from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, RULES, TELL, VIEW, role_allows
@@ -204,7 +205,7 @@ async def batch_endpoint(request: Request) -> JSONResponse:
     record = _record(request)
     record.input_chars = sum(len(item.text) for item in items)
     space = _space(request)
-    result = await run_in_threadpool(service.batch, space, items, client, _sent_by(caller), _computer(caller), service.clients.rule_tools(caller.client, caller.user, space.id))
+    result = await run_in_threadpool(service.batch, space, items, client, _sent_by(caller), _device(caller), service.clients.rule_tools(caller.device.clients if caller.device else (), caller.user, space.id))
     record.sources = [entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"]
     record.changes = result["changes"]
     if any(entry and entry["status"] == "rejected" for entry in result["results"]):
@@ -261,7 +262,7 @@ async def origins_endpoint(request: Request) -> JSONResponse:
     service, caller = _context(request)
     space = _space(request)
     tool = request.path_params["tool"]
-    origins = await run_in_threadpool(lambda: service.origins(space, tool, computer=_computer(caller)))
+    origins = await run_in_threadpool(lambda: service.origins(space, tool, device=_device(caller)))
     return JSONResponse({"tool": tool, "origins": list(origins.values())})
 
 
@@ -712,9 +713,10 @@ async def list_clients(request: Request) -> JSONResponse:
 @records("client", "create")
 async def add_client(request: Request) -> JSONResponse:
     """Adds a client for the user, or for someone else if they administer knowr, with no more than that user may do,
-    and returns its token, once. With number, a name that's taken gets a number after it."""
+    and returns its token, once. With number, a name that's taken gets a number after it. device names the user's device
+    it's on."""
     service, caller = _context(request)
-    body = _fields(await _body(request), {"name": (str,), "type": (str,), "spaces": (list,), "every_space": (bool,), "permissions": (list,), "expires": (str,), "number": (bool,), "user": (str,), "tool": (str,), "computer": (str,)})
+    body = _fields(await _body(request), {"name": (str,), "type": (str,), "spaces": (list,), "every_space": (bool,), "permissions": (list,), "expires": (str,), "number": (bool,), "user": (str,), "tool": (str,), "device": (str,)})
     kind, user = body.get("type") or "agent", _user(caller)
     if body.get("user") and body["user"] not in (user.id, user.name):
         if not caller.may(ADMIN):
@@ -733,9 +735,9 @@ async def add_client(request: Request) -> JSONResponse:
     name = body.get("name") or kind
     if body.get("number"):
         name = await run_in_threadpool(service.clients.free_name, name, owner)
-    client, token = await run_in_threadpool(lambda: service.clients.add(name, kind, owner, spaces, permissions, every_space=every_space, expires=body.get("expires"), tool=body.get("tool"), computer=body.get("computer")))
+    client, token = await run_in_threadpool(lambda: service.add_client(name, kind, None if shared else user, spaces, permissions, body.get("device"), every_space=every_space, expires=body.get("expires"), tool=body.get("tool")))
     _record(request).targets = [client.id, client.name]
-    return JSONResponse({"client": client.shown(service.instance.spaces()), "token": token})
+    return JSONResponse({"client": await run_in_threadpool(service.shown, client), "token": token})
 
 
 def _within(service: Service, user: User | None, shared: bool, spaces: Iterable[str], permissions: Iterable[str]) -> list[str]:
@@ -768,7 +770,7 @@ async def change_client(request: Request) -> JSONResponse:
     user = await run_in_threadpool(service.users.needed, client.user) if client.user else None
     found = await run_in_threadpool(_within, service, user, client.shared, spaces or _still_there(service, client, user), permissions or client.permissions)
     changed = await run_in_threadpool(service.clients.change, client.id, permissions, None if spaces is None else found if spaces else [], every_space)
-    return JSONResponse({"client": changed.shown(service.instance.spaces())})
+    return JSONResponse({"client": await run_in_threadpool(service.shown, changed)})
 
 
 def _still_there(service: Service, client: Client, user: User | None) -> list[str]:
@@ -781,15 +783,15 @@ async def regenerate_token(request: Request) -> JSONResponse:
     """Gives a client a new token in place of the one it has, which also turns on one that went unused."""
     service, client = await _own_client(request)
     token = await run_in_threadpool(service.clients.regenerate, client.id)
-    return JSONResponse({"client": client.shown(service.instance.spaces()), "token": token})
+    return JSONResponse({"client": await run_in_threadpool(service.shown, client), "token": token})
 
 
 @records("client", "remove")
 async def remove_client(request: Request) -> JSONResponse:
     service, client = await _own_client(request)
-    await run_in_threadpool(service.clients.remove, client.id)
-    await run_in_threadpool(service.health.forget, client.id)
-    return JSONResponse({"client": client.shown(service.instance.spaces()), "removed": True})
+    shown = await run_in_threadpool(service.shown, client)
+    await run_in_threadpool(service.remove_clients, [client.id])
+    return JSONResponse({"client": shown, "removed": True})
 
 
 async def _own_client(request: Request) -> tuple[Service, Client]:
@@ -801,6 +803,41 @@ async def _own_client(request: Request) -> tuple[Service, Client]:
         raise ApiError(404, str(error)) from None
     _record(request).targets = [client.id, client.name]
     return service, client
+
+
+async def list_devices(request: Request) -> JSONResponse:
+    """The user's devices, or everyone's for an administrator."""
+    service, caller = _context(request)
+    return JSONResponse({"devices": await run_in_threadpool(service.list_devices, None if caller.may(ADMIN) else _user(caller).id)})
+
+
+@records("device", "rename")
+async def change_device(request: Request) -> JSONResponse:
+    service, device = await _own_device(request)
+    body = _fields(await _body(request), {"name": (str,)})
+    if not body.get("name"):
+        raise ApiError(400, "name is required")
+    renamed = await run_in_threadpool(service.devices.rename, device.id, body["name"])
+    return JSONResponse({"device": renamed.shown(), "before": device.label})
+
+
+@records("device", "remove")
+async def remove_device(request: Request) -> JSONResponse:
+    """Removes a device, with its clients. What they sent stays."""
+    service, device = await _own_device(request)
+    clients = await run_in_threadpool(service.remove_device, device)
+    return JSONResponse({"device": device.shown(), "clients": clients})
+
+
+async def _own_device(request: Request) -> tuple[Service, Device]:
+    """The device a request names, if it's the user's or they administer knowr."""
+    service, caller = _context(request)
+    try:
+        device = await run_in_threadpool(service.devices.get, request.path_params["device"], None if caller.may(ADMIN) else _user(caller).id)
+    except DeviceError as error:
+        raise ApiError(404, str(error)) from None
+    _record(request).targets = [device.id, device.label]
+    return service, device
 
 
 async def list_users(request: Request) -> JSONResponse:
@@ -839,13 +876,13 @@ async def change_user(request: Request) -> JSONResponse:
 
 @records("user", "remove")
 async def remove_user(request: Request) -> JSONResponse:
-    """Removes a user, with their clients. What they added stays."""
+    """Removes a user, with their clients and devices. What they added stays."""
     service, _ = _context(request)
     before = await run_in_threadpool(_known_user, request)
     user = await run_in_threadpool(service.users.remove, before.id)
     clients = [client for client in await run_in_threadpool(service.clients.all) if client.user == user.id]
-    await run_in_threadpool(service.clients.remove, *(client.id for client in clients))
-    await run_in_threadpool(service.health.forget, *(client.id for client in clients))
+    await run_in_threadpool(service.remove_clients, [client.id for client in clients])
+    await run_in_threadpool(service.devices.leave, user.id, service.users.owner().id)
     await run_in_threadpool(service.sign_ins.end_all, user.id)
     _record(request).targets = [user.id, user.name, *(client.id for client in clients)]
     return JSONResponse({"user": user.shown(service.instance.spaces()), "clients": [client.name for client in clients]})
@@ -1031,7 +1068,7 @@ async def health_report(request: Request) -> JSONResponse:
     sender = {name: getattr(record, name) for name in ("client", "client_version", "client_id", "client_name", "interface", "session", "user", "user_id")}
     if isinstance(body.get("state"), dict):
         body["state"] = await run_in_threadpool(service.by_id, body["state"], caller)
-    return JSONResponse(service.health.report(body, sender, _computer(caller) is not None))
+    return JSONResponse(service.health.report(body, sender, caller.device is not None and not caller.device.here))
 
 
 @records("disconnect")
@@ -1147,7 +1184,7 @@ async def restart_server(request: Request) -> JSONResponse:
     if service.stop is None:
         raise ApiError(409, "knowr can't restart now")
     try:
-        await run_in_threadpool(check_files, service.instance, service.users, service.clients)
+        await run_in_threadpool(check_files, service.instance, service.users, service.clients, service.devices)
     except StartError as error:
         raise ApiError(409, f"knowr wouldn't start again: {error}") from None
     _record(request).targets = ["knowr"]
@@ -1240,12 +1277,18 @@ def _presented(request: Request) -> str:
 
 def _sent_by(caller: Caller) -> dict[str, str]:
     """The IDs of who a source came from, for its envelope."""
-    return {**({"user_id": caller.user.id} if caller.user else {}), **({"client_id": caller.client.id} if caller.client else {})}
+    found = {"user_id": caller.user, "client_id": caller.client, "device_id": caller.device}
+    return {name: one.id for name, one in found.items() if one}
 
 
-def _computer(caller: Caller) -> str | None:
-    """The computer whose files a vacuum sends, by the vacuum's ID; None for knowr's own, which uses the socket."""
-    return caller.client.id if caller.client and not caller.local else None
+def _device(caller: Caller) -> str | None:
+    """The device whose files a vacuum sends, by its ID; None for the one that knowr runs on. That one's vacuum uses the
+    socket, so over the network, it's another device's that was added without its name."""
+    if caller.client is None or caller.local:
+        return None
+    if caller.device is None or caller.device.here:
+        raise ApiError(409, f"{caller.client.name} is on the device that knowr runs on, so it can't send another's files; for this one, add another with knowr client add knowr-vacuum --type vacuum --device NAME")
+    return caller.device.id
 
 
 def _sets_rules(caller: Caller, space: Space, channel: str) -> bool:

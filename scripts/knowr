@@ -258,7 +258,7 @@ install() {
     fi
     # A new folder is only yours to read.
     (umask 077 && mkdir -p "$data")
-    set -- --restart unless-stopped --user "$(id -u):$(id -g)" -v "$data:/data" -p "127.0.0.1:$port:$port" -p "127.0.0.1:$agents:8765"
+    set -- --restart unless-stopped --user "$(id -u):$(id -g)" -v "$data:/data" -p "127.0.0.1:$port:$port" -p "127.0.0.1:$agents:8765" -e "KNOWR_DEVICE=$(hostname)"
     [ "$port" = 8767 ] || set -- "$@" -e "KNOWR_UI_PORT=$port"
     [ "$agents" = 8765 ] || set -- "$@" -e "KNOWR_AGENT_PORT=$agents"
     [ "$container" = knowr ] || set -- "$@" -e "KNOWR_CONTAINER=$container"
@@ -443,6 +443,8 @@ update() {
     docker stop -t 30 "$container" >/dev/null
     docker rename "$container" "$old"
     eval "set -- $options"
+    # This computer's name, unless it was given another.
+    set -- -e "KNOWR_DEVICE=$(hostname)" "$@"
     [ -n "$open" ] || [ -z "$agents" ] || set -- "$@" -p "127.0.0.1:$agents:8765"
     [ -n "$open" ] || [ "${agents:-8765}" = 8765 ] || set -- "$@" -e "KNOWR_AGENT_PORT=$agents"
     [ -z "$network" ] || set -- "$@" --network "$network"
@@ -560,7 +562,7 @@ logout() {
 }
 
 # Checks that the knowr at url answers, and has the image check what was given
-# and give this computer's name as clients have it.
+# and give this computer's name as knowr has it.
 remote() {
     checked=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
         "$image" python -c 'import sys
@@ -568,11 +570,11 @@ from knowr.connect import ConnectError, checked, named, short_name
 try:
     print(checked(sys.argv[1]), named(sys.argv[2]), short_name(sys.argv[3]))
 except ConnectError as error:
-    sys.exit(f"knowr: {error}")' "$url" "$server" "$computer") || exit 1
+    sys.exit(f"knowr: {error}")' "$url" "$server" "$(hostname)") || exit 1
     url=${checked%% *}
     reach=$url
     away=${checked##* }
-    away="--tool $agent${away:+ --computer $away}"
+    away="${called:+$called }--tool $agent --device ${away:-NAME}"
     failed=0
     curl -fsS -m 10 -o /dev/null "$url/v0/health" 2>/dev/null || failed=$?
     case $failed in
@@ -620,7 +622,7 @@ connect() {
         shift
     done
     home=$HOME
-    computer=$(hostname)
+    called=
     kind=tools
     if [ -n "$folder" ]; then
         # The folder stands for the home folder of an agent in a container.
@@ -630,7 +632,6 @@ connect() {
             *) folder=$PWD/${folder#./} ;;
         esac
         home=$folder
-        computer=${folder##*/}
         kind=file
         private=$home/.config/knowr
         CLAUDE_CONFIG_DIR= CODEX_HOME= COPILOT_HOME=
@@ -638,27 +639,36 @@ connect() {
     case $agent in
         claude-code)
             program=claude
+            itself=claude-code
             tools=${CLAUDE_CONFIG_DIR:-$home}/.claude.json
             hooks=${CLAUDE_CONFIG_DIR:-$home/.claude}/settings.json
             then="Start a new session to use it." ;;
         codex)
             program=codex
+            itself=codex-mcp-client
             tools=${CODEX_HOME:-$home/.codex}/config.toml
             hooks=${CODEX_HOME:-$home/.codex}/hooks.json
             then="Start Codex, run /hooks, and trust knowr's hooks. Codex skips them until you do." ;;
         agy)
             program=agy
+            itself=antigravity-client
             tools=$home/.gemini/config/mcp_config.json
             hooks=$home/.gemini/config/hooks.json
             then="Start a new session to use it." ;;
         copilot)
             program=copilot
+            itself=copilot-cli
             tools=${COPILOT_HOME:-$home/.copilot}/mcp-config.json
             hooks=${COPILOT_HOME:-$home/.copilot}/hooks/knowr.json
             then="Start a new session to use it." ;;
         '') usage ;;
         *) die "this works with claude-code, codex, agy, and copilot; for another agent, leave out --apply to see the steps" ;;
     esac
+    if [ -n "$folder" ]; then
+        # What the agent calls itself, then the folder.
+        called=$(printf %s "$itself-${folder##*/}" | tr A-Z a-z | tr -cs a-z0-9 - | cut -c1-50)
+        called=${called%-}
+    fi
     [ -n "$folder" ] || command -v "$program" >/dev/null || die "there's no $program command here; install it first, or check your PATH"
     [ -n "$url" ] || [ -z "$server" ] || die "--name goes with --url"
     server=${server:-knowr}
@@ -733,7 +743,7 @@ connect() {
                 say "Sign in to add it:"
                 login
             }
-            token=$(docker exec --env KNOWR_SIGN_IN "$container" knowr client add --number --tool "$agent" --computer "$computer") || die "nothing changed"
+            token=$(docker exec --env KNOWR_SIGN_IN "$container" knowr client add ${called:+"$called"} --number --tool "$agent") || die "nothing changed"
         fi
         printf 'Authorization: Bearer %s\n' "$token" | keep "$kept" || die "couldn't write $(short "$kept"), so nothing changed"
     fi

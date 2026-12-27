@@ -56,7 +56,7 @@ def envelope_path(path: str) -> str:
 def file_of(envelope: Mapping) -> File | None:
     """The file a source is a version of, if the vacuum collected it."""
     origin = envelope.get("origin") or {}
-    return (origin["tool"], origin["path"], origin.get("computer") or "") if origin.get("tool") and origin.get("path") else None
+    return (origin["tool"], origin["path"], origin.get("device") or "") if origin.get("tool") and origin.get("path") else None
 
 
 def op_counts(text: str) -> dict[str, int]:

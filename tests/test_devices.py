@@ -1,0 +1,139 @@
+"""Devices: which one each client is on, and what becomes of their clients from before."""
+
+import json
+import stat
+
+import pytest
+
+from knowr import changes, files
+from knowr.clients import Clients
+from knowr.devices import DeviceError, Devices
+from knowr.git import Repo
+from knowr.moving import place
+from knowr.users import Users
+
+OWN = "knowr's own device"
+
+
+@pytest.fixture
+def kept(tmp_path):
+    """The owner, with everyone's clients and devices."""
+    users, clients, devices = Users(tmp_path / "users.yaml"), Clients(tmp_path / "clients.yaml"), Devices(tmp_path / "devices.yaml")
+    users.add("sam", admin=True, member="local")
+    return users, clients, devices
+
+
+def held(clients, devices, **more) -> dict[str, list[str]]:
+    """Each device's clients, by its name."""
+    names = {client.id: client.name for client in clients.all()}
+    return {device.label: [names[client] for client in device.clients] for device in devices.all(**more)}
+
+
+def before(clients, user, name: str, computer: str | None = None, type: str = "agent") -> None:
+    """Adds a client as it was before devices."""
+    client, _ = clients.add(name, type, user.id, ["s_mmmmmmmmmmmm"], expires="2999-01-01T00:00:00Z")
+    if computer:
+        with clients._file.changing() as entries:
+            next(entry for entry in entries if entry["id"] == client.id)["computer"] = computer
+
+
+def test_clients_go_on_the_device_they_were_on_and_the_rest_on_knowrs_own(kept):
+    users, clients, devices = kept
+    sam, alex = users.owner(), users.add("alex")
+    for name, computer in (("codex-desk", "desk"), ("knowr-vacuum", "desk"), ("agy-barn", "barn"), ("old", None)):
+        before(clients, sam, name, computer)
+    before(clients, sam, "nightly", "desk", "automation")
+    before(clients, alex, "codex", "barn")
+    before(clients, alex, "copilot")
+    place(users, clients, devices, "desk")
+    everything = [(device.name, device.user, device.here) for device in devices.all()]
+    assert everything == [("desk", sam.id, True), ("barn", sam.id, False), ("barn", alex.id, False), ("alex", alex.id, False)]
+    assert held(clients, devices) == {"desk": ["codex-desk", "knowr-vacuum", "old"], "barn": ["codex"], "alex": ["copilot"]}
+    written = devices._file.path.read_text()
+    place(users, clients, devices, "desk")
+    assert devices._file.path.read_text() == written and stat.S_IMODE(devices._file.path.stat().st_mode) == 0o600
+    before(clients, sam, "newer")
+    place(users, clients, devices, "another-name")
+    assert held(clients, devices)["desk"][-1] == "newer", "it has a name already"
+
+
+@pytest.mark.parametrize(("computers", "expected"), [(["desk", None], {"desk": ["a0", "a1"]}), (["desk", "barn"], {OWN: [], "desk": ["a0"], "barn": ["a1"]}), ([], {OWN: []})])
+def test_the_only_computer_from_before_is_knowrs_own_if_nothing_names_it(kept, computers, expected):
+    users, clients, devices = kept
+    for number, computer in enumerate(computers):
+        before(clients, users.owner(), f"a{number}", computer)
+    place(users, clients, devices)
+    assert held(clients, devices) == expected
+
+
+def test_a_device_keeps_its_id_and_its_name_is_its_users_own(kept):
+    users, clients, devices = kept
+    sam, alex = users.owner(), users.add("alex")
+    place(users, clients, devices)
+    desk, barn, theirs = devices.put("c_aaaaaaaaaaaa", sam, "desk"), devices.put("c_bbbbbbbbbbbb", sam, "barn"), devices.put("c_cccccccccccc", alex, "desk")
+    assert devices.put("c_dddddddddddd", sam, "desk").id == desk.id != theirs.id
+    with pytest.raises(DeviceError, match="already a device named 'barn'"):
+        devices.rename(desk.id, "barn")
+    with pytest.raises(DeviceError, match="lowercase"):
+        devices.rename(desk.id, "My Desk")
+    assert devices.rename(desk.id, "shed").id == desk.id and devices.of("c_dddddddddddd").name == "shed"
+    devices.rename(barn.id, "desk")
+    with pytest.raises(DeviceError, match="use its ID"):
+        devices.get("desk")
+    assert devices.get("desk", alex.id) == devices.get(theirs.id) == theirs
+
+
+def test_a_removed_device_keeps_its_name_and_frees_it(kept):
+    users, clients, devices = kept
+    place(users, clients, devices)
+    first = devices.put("c_aaaaaaaaaaaa", users.owner(), "desk")
+    devices.remove(first.id)
+    assert devices.of("c_aaaaaaaaaaaa") is None and [device.name for device in devices.all(removed=True) if device.removed] == ["desk"]
+    assert devices.put("c_bbbbbbbbbbbb", users.owner(), "desk").id != first.id
+    with pytest.raises(DeviceError, match="knowr runs on this device"):
+        devices.remove(devices.all()[0].id)
+
+
+def test_a_user_who_leaves_takes_their_devices_and_knowrs_own_stays(kept):
+    users, clients, devices = kept
+    alex = users.add("alex", admin=True)
+    place(users, clients, devices)
+    [own] = devices.all()
+    devices.put("c_aaaaaaaaaaaa", users.owner(), "desk")
+    devices.leave(users.owner().id, alex.id)
+    assert [(device.id, device.user) for device in devices.all()] == [(own.id, alex.id)]
+
+
+def test_devices_over_the_api(served):
+    token = served.client("codex-desk", tool="codex", device="desk")
+    served.client("codex", tool="codex")
+    listed = served.local("GET", "/v0/admin/devices").body["devices"]
+    assert [(device["name"], device["user"], device["here"], device["clients"]) for device in listed] == [(OWN, "owner", True, ["codex"]), ("desk", "owner", False, ["codex-desk"])]
+    refused = served.local("POST", "/v0/admin/clients", {"name": "nightly", "type": "automation", "device": "desk", "expires": "2999-01-01T00:00:00Z"})
+    assert refused.status == 400 and "isn't on a device" in refused.body["error"]
+    odd = served.local("POST", "/v0/admin/clients", {"name": "odd", "device": "My Desk"})
+    assert odd.status == 400 and "odd" not in {client["name"] for client in served.local("GET", "/v0/admin/clients").body["clients"]}
+
+    def envelope(answer) -> dict:
+        found = Repo(served.root / "data" / "spaces" / "me").show(changes.QUEUED_PREFIX + answer.body["change"], changes.envelope_path(answer.body["source"]))
+        return json.loads(found)
+
+    assert envelope(served.http("POST", "/v0/s/me/tell", {"source": "The kiln runs at 1220 C.\n"}, token=token))["device_id"] == listed[1]["id"]
+    assert "device_id" not in envelope(served.local("POST", "/v0/s/me/tell", {"source": "Glaze dries overnight.\n"})), "a person told it"
+
+    assert served.cli("device", "rename", "desk", "shed").stdout == "desk is now named shed.\n"
+    assert "shed" in served.cli("device", "list").stdout and served.cli("client", "list").stdout.count(" shed ") == 1
+    removed = served.cli("device", "remove", "shed")
+    assert removed.stdout == "Removed shed and its clients: codex-desk. Their tokens don't work any more. What was sent from it stays.\n"
+    assert served.http("POST", "/v0/s/me/ask", {"query": "kiln"}, token=token).status == 401
+    assert served.local("POST", "/v0/admin/devices/shed", {"name": "desk"}).status == 404
+    text = (served.root / "data" / "devices.yaml").read_text()
+    assert files.parse_yaml(text, "devices", "devices.yaml") and "removed:" in text
+
+
+def test_a_vacuum_with_no_device_named_can_only_send_from_knowrs_own(served):
+    token = served.client("vacuum", type="vacuum")
+    for method, path, body in (("GET", "/v0/s/me/origins/codex", None), ("POST", "/v0/s/me/batch", {"sources": [{"source": "x\n"}]})):
+        refused = served.http(method, path, body, token=token)
+        assert refused.status == 409 and "--device NAME" in refused.body["error"]
+        assert served.local(method, path, body, headers={"Authorization": f"Bearer {token}"}).status == 200

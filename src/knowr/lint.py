@@ -61,7 +61,7 @@ def lint(space: Space, index: Index, today: date | None = None) -> list[Finding]
             ).fetchall()
         }
         sources = snapshot.con.execute(
-            "SELECT path, origin_tool, origin_path, origin_computer, origin_deleted, received_at, change, status FROM raw_source"
+            "SELECT path, origin_tool, origin_path, origin_device, origin_deleted, received_at, change, status FROM raw_source"
         ).fetchall()
     findings += _sources(repo, main, pages, present, received, names)
     files = _files(row[:6] for row in sources if row[7] == "applied")
@@ -189,11 +189,11 @@ class Files:
 
 
 def _files(rows: Iterable[tuple]) -> Files:
-    """The files of applied sources, from each one's path, its tool, the path it came from, its computer, whether it records a deletion, and when it came in."""
+    """The files of applied sources, from each one's path, its tool, the path it came from, its device, whether it records a deletion, and when it came in."""
     found = Files()
-    for path, tool, origin_path, computer, deleted, received_at in rows:
+    for path, tool, origin_path, device, deleted, received_at in rows:
         if origin_path:
-            found.of[path] = (tool or "", origin_path, computer or "")
+            found.of[path] = (tool or "", origin_path, device or "")
             found.versions[found.of[path]].append((datetime.fromisoformat(received_at), path, bool(deleted)))
     return found
 
@@ -327,7 +327,7 @@ def open_worksheets(space: Space, index: Index, today: date | None = None, now: 
         cited: dict[str, list[str]] = defaultdict(list)
         for claim_id, raw_path in con.execute("SELECT claim_id, raw_path FROM claim_source WHERE NOT kept ORDER BY claim_id, raw_path").fetchall():
             cited[claim_id].append(raw_path)
-        sources = con.execute("SELECT path, origin_tool, origin_path, origin_computer, origin_deleted, received_at, status, channel, blob FROM raw_source").fetchall()
+        sources = con.execute("SELECT path, origin_tool, origin_path, origin_device, origin_deleted, received_at, status, channel, blob FROM raw_source").fetchall()
         waiting = [blob for *_, status, channel, blob in sources if status != "applied" and channel == "lint"]
         listed = set()
         for data in snapshot.repo.read_blobs(waiting).values():

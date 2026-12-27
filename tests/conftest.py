@@ -23,9 +23,10 @@ import yaml
 
 from knowr import setup
 from knowr.clients import Clients
+from knowr.devices import Devices
 from knowr.git import Repo
 from knowr.instance import Instance, Space, identity, is_page_path
-from knowr.moving import start
+from knowr.moving import place, start
 from knowr.pages import CLAIM, DEFINITION
 from knowr.secrets import scanner
 from knowr.service import Service
@@ -160,9 +161,10 @@ def _with_claims(text: str, added: set[str], known: set[str]) -> str:
 
 def serving(instance: Instance) -> Service:
     """A service on an instance's data, without its listeners."""
-    users, clients = Users(instance.users_file), Clients(instance.clients_file)
+    users, clients, devices = Users(instance.users_file), Clients(instance.clients_file), Devices(instance.devices_file)
     start(instance, users, clients)
-    return Service(instance, users, clients)
+    place(users, clients, devices)
+    return Service(instance, users, clients, devices)
 
 
 PASSWORD = "a long password for tests"

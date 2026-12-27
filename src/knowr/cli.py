@@ -91,7 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do; repeat for more (default for an agent: ask and tell)")
     create.add_argument("--expires", metavar="TIME", help="when it stops working, such as 2026-03-04T08:00:00Z; automation needs one")
     create.add_argument("--tool", help="which agent it is, such as claude-code, so that rules covers its memory files too")
-    create.add_argument("--computer", metavar="NAME", help="the computer it's on, which is added to its name")
+    create.add_argument("--device", metavar="NAME", help="your device that it's on, which is added to its name (default: the one that knowr runs on)")
     create.add_argument("--number", action="store_true", help="if the name is taken, add a number to it")
     create.add_argument("--kept", action="store_true", help="if the token on standard input still works in these spaces, print it again and add nothing")
     create.add_argument("--user", help="whose client it is, if you administer knowr (default: yours)")
@@ -105,6 +105,15 @@ def build_parser() -> argparse.ArgumentParser:
     gone = actions.add_parser("remove", help="remove a client, so its token stops working at its next request")
     gone.add_argument("client", help="its name or ID")
     actions.add_parser("generate", help="print a new random token without adding a client")
+
+    device = commands.add_parser("device", help="manage your devices, which agents and vacuums are on")
+    device_actions = device.add_subparsers(dest="action", metavar="ACTION", required=True)
+    device_actions.add_parser("list", help="list devices, with the clients on each")
+    renamed = device_actions.add_parser("rename", help="give a device another name")
+    renamed.add_argument("device", help="its name or ID")
+    renamed.add_argument("name", help="lowercase letters, digits, and dashes, at most 32")
+    gone = device_actions.add_parser("remove", help="remove a device and its clients, so their tokens stop working at their next request")
+    gone.add_argument("device", help="its name or ID")
 
     user = commands.add_parser("user", help="manage the users who can sign in (unstable)")
     user_actions = user.add_subparsers(dest="action", metavar="ACTION", required=True)
@@ -516,8 +525,8 @@ def cmd_client(args: argparse.Namespace) -> int:
 
         if not (args.name or args.tool):
             raise UsageError("give the client a name, or say which agent it is with --tool")
-        computer = short_name(args.computer or "")
-        body = {"name": "-".join(filter(None, (args.name or CALLED.get(args.tool, args.tool), computer))), "tool": args.tool, "computer": computer, "type": args.type, "spaces": args.spaces, "every_space": args.every_space, "permissions": args.allow, "expires": args.expires, "number": args.number, "user": args.user}
+        device = short_name(args.device or "")
+        body = {"name": "-".join(filter(None, (args.name or CALLED.get(args.tool, args.tool), device))), "tool": args.tool, "device": device, "type": args.type, "spaces": args.spaces, "every_space": args.every_space, "permissions": args.allow, "expires": args.expires, "number": args.number, "user": args.user}
         added = client.post("admin", "clients", body={name: value for name, value in body.items() if value})
         print(added["token"])
         print(f"knowr: added {added['client']['name']} ({added['client']['id']}){"; keep its token now, since knowr can't show it again" if sys.stdout.isatty() else ''}", file=sys.stderr)
@@ -535,14 +544,29 @@ def cmd_client(args: argparse.Namespace) -> int:
         removed = client.delete("admin", "clients", args.client)["client"]
         print(f"Removed {removed['name']}. Its token doesn't work any more.")
         if removed["type"] == "vacuum":
-            print("What it sent stays. A vacuum you add for the same computer counts as another computer, and sends every file again. To only change a token, use knowr client regenerate.")
+            print("What it sent stays, and a vacuum you add for the same device goes on from there. To only change a token, use knowr client regenerate.")
     else:
         found = client.get("admin", "clients")["clients"]
         if not found:
             print("No clients.")
             return 0
-        rows = [("ID", "NAME", "TYPE", "USER", "PERMISSIONS", "SPACES", "LAST USED")]
-        _table(rows + [(c["id"], c["name"], c["type"], c["user"] or "-", ",".join(c["permissions"]), "every space" if c["every_space"] else ",".join(c["spaces"]), f"{c['last_used'] or 'never'}{' (expired)' if c['expired'] else ''}") for c in found])
+        rows = [("ID", "NAME", "TYPE", "USER", "DEVICE", "PERMISSIONS", "SPACES", "LAST USED")]
+        _table(rows + [(c["id"], c["name"], c["type"], c["user"] or "-", c["device"] or "-", ",".join(c["permissions"]), "every space" if c["every_space"] else ",".join(c["spaces"]), f"{c['last_used'] or 'never'}{' (expired)' if c['expired'] else ''}") for c in found])
+    return 0
+
+
+def cmd_device(args: argparse.Namespace) -> int:
+    client = Client()
+    if args.action == "rename":
+        renamed = client.post("admin", "devices", args.device, body={"name": args.name})
+        print(f"{renamed['before']} is now named {renamed['device']['name']}.")
+    elif args.action == "remove":
+        removed = client.delete("admin", "devices", args.device)
+        gone = f" and its clients: {', '.join(removed['clients'])}. Their tokens don't work any more" if removed["clients"] else ""
+        print(f"Removed {removed['device']['name']}{gone}. What was sent from it stays.")
+    else:
+        found = client.get("admin", "devices")["devices"]
+        _table([("ID", "NAME", "USER", "CLIENTS"), *((device["id"], device["name"], device["user"], ", ".join(device["clients"]) or "-") for device in found)])
     return 0
 
 
@@ -1322,6 +1346,7 @@ COMMANDS = {
     "logout": cmd_logout,
     "password": cmd_password,
     "client": cmd_client,
+    "device": cmd_device,
     "user": cmd_user,
     "space": cmd_space,
     "index": cmd_index,

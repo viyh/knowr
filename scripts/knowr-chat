@@ -18,7 +18,6 @@ Usage:
 import argparse
 import json
 import os
-import socket
 import subprocess
 import sys
 import urllib.error
@@ -91,7 +90,7 @@ def keep_token(space: str) -> None:
     """Keeps the chat's own token: the one it has, if it still works, or a new one."""
     kept = PRIVATE / f"{CONTAINER}-chat"
     os.environ["KNOWR_SIGN_IN"] = read(PRIVATE / "sign-in")
-    token = knowr(["client", "add", "knowr-chat", "--space", space, "--computer", socket.gethostname(), "--number", "--kept"], read(kept), "KNOWR_SIGN_IN").strip()
+    token = knowr(["client", "add", "knowr-chat", "--space", space, "--number", "--kept"], read(kept), "KNOWR_SIGN_IN").strip()
     if token != read(kept):
         PRIVATE.mkdir(mode=0o700, parents=True, exist_ok=True)
         new = kept.with_name(kept.name + ".new")

@@ -162,7 +162,7 @@ def test_a_citation_says_when_it_is_for_something_kept():
 
 def test_a_kept_token_is_printed_again_only_while_it_works(served):
     served.cli("space", "create", "garden")
-    add = lambda held="", *more: served.cli("client", "add", "knowr-vacuum", "--type", "vacuum", "--computer", "Desk.example", "--number", "--kept", *more, input=held)
+    add = lambda held="", *more: served.cli("client", "add", "knowr-vacuum", "--type", "vacuum", "--device", "Desk.example", "--number", "--kept", *more, input=held)
     first = add()
     assert first.returncode == 0 and "added knowr-vacuum-desk (c_" in first.stderr
     again = add(first.stdout)
@@ -178,20 +178,20 @@ def test_client_set_changes_what_a_client_can_do(served):
     assert (changed.returncode, changed.stdout) == (0, "changes can ask, distill in me.\n")
     assert "--allow, --space, or --every-space" in served.cli("client", "set", "changes").stderr
     served.cli("client", "add", "distills", "--type", "distill", "--every-space")
-    assert next(line for line in served.cli("client", "list").stdout.splitlines() if " distills " in line).split()[4:7] == ["distill", "every", "space"]
+    assert next(line for line in served.cli("client", "list").stdout.splitlines() if " distills " in line).split()[4:8] == ["-", "distill", "every", "space"]
     assert served.cli("client", "set", "distills", "--space", "me").stdout == "distills can distill in me.\n"
     assert served.cli("client", "set", "distills", "--every-space").stdout == "distills can distill in every space.\n"
     assert "--every-space" in served.cli("client", "add", "distills", "--type", "distill", "--every-space", "--kept").stderr
     assert "can't have" in served.cli("client", "set", served.local("POST", "/v0/admin/clients", {"name": "fixed", "type": "vacuum"}).body["client"]["id"], "--allow", "ask").stderr
 
 
-def test_an_agents_client_is_named_after_it_and_its_computer(served):
+def test_an_agents_client_is_named_after_it_and_its_device(served):
     for name in ("claude-code-desk", "claude-code-desk-2"):
-        assert f"added {name} (c_" in served.cli("client", "add", "--tool", "claude-code", "--computer", "Desk.example", "--number").stderr
+        assert f"added {name} (c_" in served.cli("client", "add", "--tool", "claude-code", "--device", "Desk.example", "--number").stderr
     assert "added antigravity-client (c_" in served.cli("client", "add", "--tool", "agy").stderr
-    assert "added mine-desk (c_" in served.cli("client", "add", "mine", "--tool", "my-agent", "--computer", "desk").stderr
-    kept = {client["name"]: (client["tool"], client["computer"]) for client in served.local("GET", "/v0/admin/clients").body["clients"]}
+    assert "added mine-desk (c_" in served.cli("client", "add", "mine", "--tool", "my-agent", "--device", "desk").stderr
+    kept = {client["name"]: (client["tool"], client["device"]) for client in served.local("GET", "/v0/admin/clients").body["clients"]}
     assert kept["claude-code-desk"] == kept["claude-code-desk-2"] == ("claude-code", "desk")
-    assert (kept["antigravity-client"], kept["mine-desk"]) == (("agy", None), ("my-agent", "desk"))
+    assert (kept["antigravity-client"], kept["mine-desk"]) == (("agy", "knowr's own device"), ("my-agent", "desk"))
     assert "say which agent it is with --tool" in served.cli("client", "add").stderr
     assert "isn't a name knowr can use" in served.cli("client", "add", "odd", "--tool", "Not A Name").stderr

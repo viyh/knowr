@@ -17,6 +17,7 @@ Envelope (`<name>.json`):
   "client": "claude-code 2.1.345",
   "user_id": "u_7k2m9x4q8w3n",
   "client_id": "c_4tq9m2x7h3wd",
+  "device_id": "d_6hs3n8v2k5yf",
   "trust": "agent",
   "note": null,
   "origin": null
@@ -25,7 +26,7 @@ Envelope (`<name>.json`):
 
 - **`channel`:** `mcp`, `http`, `cli`, `ui` (what a person adds in the web UI), `vacuum`, `share`, `lint` (`knowr lint --worksheet`, [13-index-lint.md](13-index-lint.md)), `defrag` ([13-index-lint.md](13-index-lint.md#defrag)), or `check` ([13-index-lint.md](13-index-lint.md#checks)).
 - **`client`:** the MCP client's reported name and version, or the HTTP `User-Agent`.
-- **`user_id`** and **`client_id`:** whose source it is, and the client that sent it ([03-security.md](03-security.md#authentication)). A source from a user who signed in has no `client_id`, and one knowr writes itself has neither. An envelope may have `token` instead, the name of the token it came with, or null for one that came over the socket; its user is the part before the first dot, or else the owner.
+- **`user_id`**, **`client_id`**, and **`device_id`:** whose source it is, the client that sent it, and the device that client is on, if it's on one ([03-security.md](03-security.md#authentication)). A source from a user who signed in has only `user_id`, and one knowr writes itself has none. An envelope may have `token` instead, the name of the token it came with, or null for one that came over the socket; its user is the part before the first dot, or else the owner.
 - **`trust`:** comes from the channel's setting in the space's config, never from the request. The values are `owner`, `agent`, and `imported`. Every channel maps to `agent` or `imported` except `ui`, which is `owner` unless the config says otherwise.
 - **`sets_rules`** (optional): whether what it says can be a standing rule ([09-review.md](09-review.md#who-sets-rules)), worked out when it arrives, never from the request. Each file from the vacuum has it, and one without it can. Any other source has it only when it's `true`.
 - **`origin`:** set by the vacuum ([11-vacuum.md](11-vacuum.md)); null for `tell`.

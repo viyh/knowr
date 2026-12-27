@@ -24,9 +24,9 @@ Agents connect to `http://127.0.0.1:8765`, which only this computer can reach. F
 
 ## Each agent's ID and token
 
-Every program that connects is a **client**, with an ID, a token, and permissions of its own, and it belongs to one user. The same agent on two computers is two clients, so you can tell them apart and remove one without the other.
+Every program that connects is a **client**, with an ID, a token, and permissions of its own, and it belongs to one user. The same agent on two devices is two clients, so you can tell them apart and remove one without the other.
 
-- **Its name** is what the agent calls itself, then the computer's name, such as `claude-code-desk` or `codex-mcp-client-laptop`. Its ID, such as `c_4tq9m2x7h3wd`, never changes.
+- **Its name** is what the agent calls itself, such as `claude-code`, and then the device's name if that isn't the one knowr runs on, such as `codex-mcp-client-laptop`, or its folder's if it's [in a container](#in-a-container). Its ID, such as `c_4tq9m2x7h3wd`, never changes.
 - **Its token** is in `~/.config/knowr`, in a file that only you can read, where the hooks and Claude Code read it. Codex, agy, and Copilot CLI also keep a copy in their own settings, which only you can read either.
 - **To see your clients,** run `knowr client list`, or open **Health** in the web UI. Each shows when it was last used.
 - **To cut one off,** choose **Edit**, then **Remove**, or run `knowr client remove NAME`. Its token stops working at once. `knowr connect AGENT --apply` connects the agent again, with a new one.
@@ -65,6 +65,14 @@ knowr client set claude-code-desk --allow ask --allow tell --allow rules
 
 No client can review, undo, or erase anything, change a setting, or manage users and clients, whatever it's given. Those take a person who has signed in. A client also can't do more than its user may, in the spaces it was added for.
 
+## Devices
+
+Each agent, and each vacuum, is on one of your **devices**: the computer that knowr runs on, or another one that uses the same knowr. knowr adds a device when you add its first client with `--device NAME`.
+
+- **To see them,** run `knowr device list`.
+- **To rename one,** run `knowr device rename laptop travel-laptop`. Its agents stay connected.
+- **To cut one off,** such as a laptop you've lost, run `knowr device remove laptop`. The tokens of all its agents and its vacuum stop working at once. What they sent stays.
+
 ## From another computer
 
 A second computer can use the same knowr, with no knowr of its own. It needs Docker, and that knowr has to be reachable over HTTPS with TLS 1.3, through [a proxy](security.md#network-access-and-tokens).
@@ -83,7 +91,7 @@ knowr connect claude-code --url https://knowr.example.com --apply
 
 It prints the command that makes the token. Run that one on knowr's computer, signed in, and paste what it prints. The agent gets knowr's tools and [hooks](#hooks), as it does next to knowr.
 
-**3. Collect its memory files,** with a token of the vacuum's own, from `knowr client add knowr-vacuum --type vacuum --computer NAME`, with the same `--computer` as the agent's. Keep it in a file that only you can read. [The vacuum](vacuum.md) has the rest:
+**3. Collect its memory files,** with a token of the vacuum's own, from `knowr client add knowr-vacuum --type vacuum --device NAME`, with the same `--device` as the agent's. Keep it in a file that only you can read. [The vacuum](vacuum.md) has the rest:
 
 ```bash
 knowr vacuum claude-code --watch --remote https://knowr.example.com --token-file ~/.config/knowr/vacuum
@@ -192,7 +200,7 @@ knowr client add nightly-report --type automation --expires 2027-06-30T00:00:00Z
 - **Over HTTP:** connect to `http://127.0.0.1:8765/mcp`, and send the token as `Authorization: Bearer TOKEN`. A script can use [the API](../spec/12-interfaces.md#http) on the same port.
 - **Over stdio:** run `docker exec -i --env KNOWR_TOKEN knowr knowr mcp`, with the token in `KNOWR_TOKEN`. Claude Desktop connects this way.
 
-If the vacuum collects the client's memory files, add `--tool` with the name the vacuum has for it, and `--computer` with the name of the computer it's on. [`rules`](#what-a-client-may-do) needs both to cover those files.
+If the vacuum collects the client's memory files, add `--tool` with the name the vacuum has for it, and `--device` with the name of the device it's on, if knowr doesn't run there. [`rules`](#what-a-client-may-do) needs both to cover those files.
 
 Keep the token in a file that only you can read or in a secret store, never on a command line, where other programs can see it.
 

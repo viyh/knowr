@@ -18,6 +18,7 @@ from knowr import __version__, connect, moving, setup
 from knowr.children import Adapter, WebUI
 from knowr.client import SOCKET
 from knowr.clients import TOKEN, ClientError, Clients
+from knowr.devices import DeviceError, Devices
 from knowr.files import FileError
 from knowr.instance import Instance, use_timezone
 from knowr.listeners import LOCAL_HOSTS, build_app
@@ -75,8 +76,8 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
         if (owner := folder.stat().st_uid) != os.geteuid():
             raise StartError(f"{folder} belongs to user {owner}, not {os.geteuid()}, so git won't use it; start knowr as user {owner}, or change the data folder's owner")
     created += [f"an ID for space {name}" for name in instance.identify()]
-    users, clients = Users(instance.users_file), Clients(instance.clients_file)
-    check_files(instance, users, clients)
+    users, clients, devices = Users(instance.users_file), Clients(instance.clients_file), Devices(instance.devices_file)
+    check_files(instance, users, clients, devices)
     try:
         moving.start(instance, users, clients)
     except (FileError, UserError, ClientError) as error:
@@ -90,6 +91,10 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
         log.info("time zone %s", zone)
     setup_code(instance, users)
     bootstrap(users, clients)
+    try:
+        moving.place(users, clients, devices, connect.own_device())
+    except DeviceError as error:
+        raise StartError(f"can't name the device that knowr runs on: {error}") from None
     port_text = os.environ.get("KNOWR_PORT", str(PORT))
     if not port_text.isdigit() or not 0 < int(port_text) < 65536:
         raise StartError("KNOWR_PORT must be a port number")
@@ -107,7 +112,7 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
         socket_path.unlink()
         raise StartError(f"can't listen on port {port_text}: {error.strerror}") from None
     try:
-        service = Service(instance, users, clients)
+        service = Service(instance, users, clients, devices)
     except connect.ConnectError as error:
         unix.close()
         tcp.close()

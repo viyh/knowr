@@ -40,10 +40,10 @@ def listing(service, projects: list[str], **more) -> dict:
     return service.check_collected()
 
 
-def sent(service, text: str, path: str, computer: str | None = None) -> dict:
-    """A file the vacuum sends: its result, and the change it's in. computer has the vacuum's ID, for one on another computer."""
+def sent(service, text: str, path: str, device: str | None = None) -> dict:
+    """A file the vacuum sends: its result, and the change it's in. device has the ID of the one it's on, unless knowr runs there."""
     project = next((folder for folder in (ORCHARD, PRESS) if path.startswith(folder)), None)
-    [result] = service.batch(service.instance.space("me"), [intake.Item(text, "text/markdown", None, origin(path, project=project))], "test", None, computer)["results"]
+    [result] = service.batch(service.instance.space("me"), [intake.Item(text, "text/markdown", None, origin(path, project=project))], "test", None, device)["results"]
     return result
 
 
@@ -187,13 +187,13 @@ def test_a_list_changed_by_hand_counts_and_one_that_cant_be_used_changes_nothing
     assert service.check_collected() == 1 and claims(service, HOSTS) == []
 
 
-def test_another_computers_files_arent_on_this_ones_list(service):
-    laptop = "c_4tq9m2x7h3wd"
+def test_another_devices_files_arent_on_this_ones_list(service):
+    laptop = "d_4tq9m2x7h3wd"
     told(service)
     port = distilled(service, sent(service, PORT + "\n", f"{ORCHARD}/AGENTS.md", laptop)["receipt"]["change"], claim(HOSTS, PORT))["added"][0]
     assert listing(service, [PRESS]) == 1
     assert claims(service, HOSTS) == [port]
-    assert not service.origins(service.instance.space("me"), "projects", computer=laptop)[f"{ORCHARD}/AGENTS.md"]["deleted"]
+    assert not service.origins(service.instance.space("me"), "projects", device=laptop)[f"{ORCHARD}/AGENTS.md"]["deleted"]
 
 
 def test_what_no_list_named_is_left_alone(service):

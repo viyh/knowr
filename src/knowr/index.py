@@ -23,7 +23,7 @@ from knowr.users import sender
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "17"
+SCHEMA_VERSION = "18"
 FILE_MODES = ("100644", "100755")
 VECTOR_BATCH = 64
 QUICK = 256
@@ -51,7 +51,7 @@ CREATE TABLE claim_source (claim_id VARCHAR, raw_path VARCHAR, line_from INTEGER
 CREATE TABLE raw_source (path VARCHAR, blob VARCHAR, sha256 VARCHAR, received_at VARCHAR, channel VARCHAR,
     trust VARCHAR, origin_tool VARCHAR, origin_label VARCHAR, origin_path VARCHAR, origin_previous VARCHAR, origin_project VARCHAR,
     origin_modified_at VARCHAR,
-    origin_deleted BOOLEAN, origin_uncollected BOOLEAN, origin_computer VARCHAR, change VARCHAR, status VARCHAR, sender VARCHAR, sets_rules BOOLEAN);
+    origin_deleted BOOLEAN, origin_uncollected BOOLEAN, origin_device VARCHAR, change VARCHAR, status VARCHAR, sender VARCHAR, sets_rules BOOLEAN, device_id VARCHAR);
 CREATE VIEW can_rule AS SELECT claim_id FROM current_claim v WHERE strength = 'reviewed' OR edited IS NOT NULL
     OR EXISTS (SELECT 1 FROM claim_source s JOIN raw_source r ON r.path = s.raw_path WHERE s.claim_id = v.claim_id AND NOT s.kept AND r.sets_rules);
 CREATE TABLE change (id VARCHAR, head VARCHAR, status VARCHAR, updated TIMESTAMP);
@@ -806,5 +806,5 @@ def _source_row(path: str, blob: str, envelope: bytes | None, change: str | None
     return (
         path, blob, fields.get("sha256"), fields.get("received_at"), fields.get("channel"), fields.get("trust"),
         origin.get("tool"), origin.get("label"), origin.get("path"), origin.get("previous"), origin.get("project"), origin.get("modified_at"),
-        origin.get("deleted") is True, origin.get("uncollected") is True, origin.get("computer"), change, status, sender(fields), approvals.sets_rules(fields),
+        origin.get("deleted") is True, origin.get("uncollected") is True, origin.get("device"), change, status, sender(fields), approvals.sets_rules(fields), fields.get("device_id"),
     )  # fmt: skip

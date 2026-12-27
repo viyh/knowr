@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import re
 import secrets
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -30,7 +30,7 @@ class ClientError(Exception):
 class Client:
     """A program with a token: its user, and what it was given in which spaces, by their IDs, or in every space there is
     or will be. sender is what its sources were recorded under before clients had IDs. tool is the agent it is, as the
-    vacuum names it, and computer the short name of the one it's on, when they're known."""
+    vacuum names it, when it's known, and computer the name of the device it was on before devices had IDs."""
 
     id: str
     name: str
@@ -66,7 +66,7 @@ class Client:
 
     def shown(self, names: Mapping[str, str]) -> dict:
         """What others can see of a client; never its token's hash. names has each space's name by its ID."""
-        return {"id": self.id, "name": self.name, "type": self.type, "user": self.user, "spaces": sorted(names.get(space, space) for space in self.spaces), "every_space": self.every_space, "permissions": list(self.permissions), "tool": self.tool, "computer": self.computer, "created": self.created, "expires": self.expires, "last_used": self.last_used}
+        return {"id": self.id, "name": self.name, "type": self.type, "user": self.user, "spaces": sorted(names.get(space, space) for space in self.spaces), "every_space": self.every_space, "permissions": list(self.permissions), "tool": self.tool, "created": self.created, "expires": self.expires, "last_used": self.last_used}
 
 
 def generate(prefix: str = "knowr_") -> str:
@@ -133,7 +133,6 @@ class Clients:
         token: str | None = None,
         sender: str | None = None,
         tool: str | None = None,
-        computer: str | None = None,
     ) -> tuple[Client, str]:
         """Adds a client, and returns it with its token, which knowr never shows again. token gives one made before."""
         token = token or generate()
@@ -141,7 +140,7 @@ class Clients:
             raise ClientError("that isn't a knowr token; make one with knowr client generate")
         client = Client(
             new_id("c"), name, type, _stamp(self._now()), digest(token), user, tuple(sorted(set(spaces))), every_space,
-            _in_order(CLIENT_TYPES[type].given if permissions is None and type in CLIENT_TYPES else permissions or ()), expires, sender=sender, tool=tool, computer=computer,
+            _in_order(CLIENT_TYPES[type].given if permissions is None and type in CLIENT_TYPES else permissions or ()), expires, sender=sender, tool=tool,
         )  # fmt: skip
         self._check(client)
         with self._file.changing() as entries:
@@ -150,15 +149,15 @@ class Clients:
             entries.append(_entry(client))
         return client, token
 
-    def rule_tools(self, vacuum: Client | None, user: User | None, space: str) -> frozenset[str]:
-        """The tools whose memory files can set rules in a space, when this vacuum of the user's sends them: those of the
-        user's agents on its computer that may set rules there."""
-        if vacuum is None or user is None or not vacuum.computer or not user.may(RULES, space):
+    def rule_tools(self, beside: Collection[str], user: User | None, space: str) -> frozenset[str]:
+        """The tools whose memory files can set rules in a space, when a vacuum of the user's sends them: those of the
+        user's agents beside it on its device, by their IDs, that may set rules there."""
+        if user is None or not user.may(RULES, space):
             return frozenset()
         now = self._now()
         return frozenset(
             client.tool for client in self.all()
-            if client.tool and (client.computer, client.user) == (vacuum.computer, user.id) and client.given(RULES, space) and not client.expired(now)
+            if client.tool and client.id in beside and client.user == user.id and client.given(RULES, space) and not client.expired(now)
         )  # fmt: skip
 
     def bring(self, name: str, user: str, sha256: str, spaces: Iterable[str], permissions: Iterable[str], sender: str) -> None:
@@ -213,9 +212,8 @@ class Clients:
         kind = CLIENT_TYPES[client.type]
         if not NAME.fullmatch(client.name):
             raise ClientError(f"{client.name!r} isn't a name knowr can use: lowercase letters, digits, dots, and dashes, at most 64")
-        for part in filter(None, (client.tool, client.computer)):
-            if not NAME.fullmatch(part):
-                raise ClientError(f"{part!r} isn't a name knowr can use for a tool or a computer: lowercase letters, digits, dots, and dashes, at most 64")
+        if client.tool and not NAME.fullmatch(client.tool):
+            raise ClientError(f"{client.tool!r} isn't a name knowr can use for a tool: lowercase letters, digits, dots, and dashes, at most 64")
         if extra := [one for one in client.permissions if one not in kind.most]:
             raise ClientError(f"a client of type {client.type} can't have {', '.join(extra)}; it can have {', '.join(kind.most)}")
         if not client.permissions:

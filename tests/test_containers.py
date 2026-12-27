@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -144,7 +145,7 @@ def test_update_starts_the_new_version_as_the_old_one_was(docker):
     assert result.returncode == 0, result.stderr
     assert "knowr is updated: knowr 2.0, built 2026-03-10 13:30" in result.stdout
     assert docker.running() == {"knowr": "two"} and list(docker.state["containers"]) == ["knowr"]
-    assert docker.state["containers"]["knowr"]["args"] == ["run", "-d", "--name", "knowr", "--env", "NOTE=two words", "-v", "/srv/knowr:/data", "viyh/knowr"]
+    assert docker.state["containers"]["knowr"]["args"] == ["run", "-d", "--name", "knowr", "-e", f"KNOWR_DEVICE={socket.gethostname()}", "--env", "NOTE=two words", "-v", "/srv/knowr:/data", "viyh/knowr"]
     assert docker.watched() == ["knowr-vacuum --watch claude-code --path /srv/my files", "knowr-distill "]
     assert docker.state["removed"] == ["one"]
     stops = [call for call in docker.state["calls"] if call[0] == "stop"]
@@ -330,7 +331,7 @@ def test_install_puts_the_command_in_place_and_starts_knowr(docker, capsys, monk
     assert data.stat().st_mode & 0o777 == 0o700
     started = docker.state["containers"]["knowr"]["args"]
     assert started[:14] == ["run", "-d", "--name", "knowr", "--restart", "unless-stopped", "--user", me, "-v", f"{data}:/data", "-p", "127.0.0.1:8767:8767", "-p", "127.0.0.1:8765:8765"]
-    assert started[-1] == "viyh/knowr" and "-e" not in started
+    assert started[14:] == ["-e", f"KNOWR_DEVICE={socket.gethostname()}", *started[16:-1], "viyh/knowr"] and started.count("-e") == 1
     for line in (f"with its data in {data}", "http://127.0.0.1:8767/#setup=a-code", 'export PATH="$HOME/.local/bin:$PATH"', "knowr connect claude-code"):
         assert line in result.stdout
 
@@ -350,7 +351,7 @@ def test_install_takes_a_folder_a_port_and_an_image(docker, capsys, monkeypatch)
     assert result.returncode == 0, result.stderr
     started = docker.state["containers"]["kb"]["args"]
     assert f"{docker.home}/my notes:/data" in started and "127.0.0.1:9767:9767" in started and "127.0.0.1:9765:8765" in started and started[-1] == "viyh/knowr:next"
-    assert [started[at + 1] for at, part in enumerate(started) if part == "-e"] == ["KNOWR_UI_PORT=9767", "KNOWR_AGENT_PORT=9765", "KNOWR_CONTAINER=kb"]
+    assert [started[at + 1] for at, part in enumerate(started) if part == "-e"] == [f"KNOWR_DEVICE={socket.gethostname()}", "KNOWR_UI_PORT=9767", "KNOWR_AGENT_PORT=9765", "KNOWR_CONTAINER=kb"]
     assert "add its folder to your PATH" not in result.stdout
 
 

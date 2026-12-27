@@ -238,7 +238,7 @@ class SpaceTaken(SpaceError):
 
 
 def new_id(kind: str) -> str:
-    """A random, permanent ID: s_ for a space, u_ for a user, c_ for a client."""
+    """A random, permanent ID: s_ for a space, u_ for a user, c_ for a client, d_ for a device."""
     return f"{kind}_{''.join(secrets.choice(LETTERS) for _ in range(12))}"
 
 
@@ -266,6 +266,10 @@ class Instance:
     @property
     def clients_file(self) -> Path:
         return self.root / "clients.yaml"
+
+    @property
+    def devices_file(self) -> Path:
+        return self.root / "devices.yaml"
 
     @property
     def tokens_file(self) -> Path:

@@ -459,7 +459,7 @@ tz=
 kept=$home/.config/knowr/$container-vacuum
 if [ -z "$remote$print_only" ]; then
     token=$({ cat "$kept" 2>/dev/null || true; } | docker exec -i --env KNOWR_SIGN_IN "$container" knowr client add knowr-vacuum \
-        --type vacuum --space "${space:-${listed_space:-_}}" --computer "$(hostname)" --number --kept) || exit 1
+        --type vacuum --space "${space:-${listed_space:-_}}" --number --kept) || exit 1
     (umask 077 && mkdir -p "${kept%/*}" && printf '%s\n' "$token" >"$kept.new" && mv -f "$kept.new" "$kept") || die "can't write $kept"
 fi
 token_file=${token_file:-$kept}

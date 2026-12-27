@@ -74,11 +74,14 @@
 | `knowr connect AGENT --url URL --apply` | The same, for a knowr [on another computer](connecting-agents.md#from-another-computer) |
 | `knowr connect AGENT [--url URL] --files FOLDER` | Put the settings in a folder, for an agent [in a container](connecting-agents.md#in-a-container) |
 | `knowr connect AGENT [--url URL]` | Print the steps that connect Claude Code, Claude Desktop, Codex, agy, or Copilot CLI |
-| `knowr client list` | List the [clients](connecting-agents.md#each-agents-id-and-token): each one's ID, name, type, permissions, spaces, and last use |
-| `knowr client add [NAME] [--tool AGENT] [--computer NAME] [--type TYPE] [--allow PERMISSION] [--space S] [--every-space] [--expires TIME] [--user NAME]` | Add a client, and print its token once. Without a name, it's named after its tool, and either way after its computer |
+| `knowr client list` | List the [clients](connecting-agents.md#each-agents-id-and-token): each one's ID, name, type, device, permissions, spaces, and last use |
+| `knowr client add [NAME] [--tool AGENT] [--device NAME] [--type TYPE] [--allow PERMISSION] [--space S] [--every-space] [--expires TIME] [--user NAME]` | Add a client, and print its token once. Without a name, it's named after its tool. With a device, it's on that one, and named after it too |
 | `knowr client set NAME [--allow PERMISSION] [--space S] [--every-space]` | Change [what a client may do](connecting-agents.md#what-a-client-may-do), or its spaces |
 | `knowr client regenerate NAME` | Give a client a new token in place of its old one |
 | `knowr client remove NAME` | Remove a client, so its token stops working |
+| `knowr device list` | List your [devices](connecting-agents.md#devices), with the clients on each |
+| `knowr device rename DEVICE NAME` | Give a device another name |
+| `knowr device remove DEVICE` | Remove a device and its clients, so their tokens stop working |
 | `knowr hook <claude-code\|codex\|agy\|copilot>` | Print context for an agent's hook: the standing rules and topic map at session start, and the notes that match each prompt |
 | `knowr mcp` | MCP over stdio, with a client's token in `KNOWR_TOKEN` |
 
@@ -215,6 +218,7 @@ After changing these, `knowr recheck` decides what's already waiting again.
   vacuum.yaml          the folders the vacuum collects
   users.yaml           who can sign in, with hashes of their passwords
   clients.yaml         the programs that connect, with hashes of their tokens
+  devices.yaml         the devices they're on
   sign-ins.json        signed-in browsers and terminals, as hashes
   paused.yaml          what's paused
   logs/                what was asked of knowr and what it did, a file for each day
@@ -236,6 +240,7 @@ On knowr's run command, with `-e`:
 | `KNOWR_UI_PORT` | `8767` | The web UI's port. Empty turns it off. |
 | `KNOWR_PORT` | `8765` | The port for agents and scripts, inside the container |
 | `KNOWR_AGENT_PORT` | `8765` | The port agents connect to on this computer, for the steps knowr shows you |
+| `KNOWR_DEVICE` | none | The name of the device knowr runs on. `knowr install` and `knowr update` set it to the computer's |
 | `KNOWR_ALLOWED_HOSTS` | none | Host names to answer besides local ones, such as a proxy's |
 | `KNOWR_SETUP_CODE_FILE` | none | A file that holds the code for the first setup, at least 20 characters, in place of the one `knowr setup` makes |
 | `KNOWR_BOOTSTRAP_TOKEN_FILE` | none | A file that holds a first agent's token, made with `knowr client generate` |

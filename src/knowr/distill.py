@@ -39,7 +39,7 @@ AUTO_DECISION = "Knowr-Decision: auto"
 CLAIMS = """
 SELECT v.claim_id, v.strength, v.valid_from, v.recorded_from,
     max(coalesce(left(r.origin_modified_at, 10), left(r.received_at, 10))) FILTER (WHERE NOT s.kept),
-    list(DISTINCT coalesce(r.origin_computer || ':', '') || r.origin_path) FILTER (WHERE r.origin_path IS NOT NULL AND NOT s.kept),
+    list(DISTINCT coalesce(r.origin_device || ':', '') || r.origin_path) FILTER (WHERE r.origin_path IS NOT NULL AND NOT s.kept),
     list(DISTINCT coalesce(r.origin_path, s.raw_path)) FILTER (WHERE NOT s.kept),
     list(DISTINCT coalesce(r.sender, '')) FILTER (WHERE NOT s.kept),
     list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE NOT s.kept),

@@ -1311,7 +1311,7 @@ def test_preset_project_mistakes(monkeypatch, top, error):
 
 
 def test_the_vacuum_pushes_over_http_with_a_token(service, tree, tmp_path, monkeypatch, capsys):
-    token = service.client("laptop", type="vacuum")
+    token = service.client("laptop", type="vacuum", device="laptop")
     token_file = tmp_path / "token"
     token_file.write_text(token + "\n")
     token_file.chmod(0o600)
