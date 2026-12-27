@@ -89,6 +89,7 @@ The host script `scripts/knowr` runs `start`, `stop`, `update`, and `vacuum` its
   3. The new service starts with the same options, and has a minute to answer.
   4. If it answers, the old container and its image are removed, and the watchers that ran start again. `~/.local/bin/knowr` is replaced with the new version's, unless it's a link, which is only compared with it, or another program. If it doesn't, or the update is interrupted, the end of its log is shown, it's removed, and the old containers start again.
 - **An update that was cut off,** as when the computer loses power, can leave `knowr-old`. If there's no service, `knowr start` puts it back. If there is one, `update` says how to remove the old one, and changes nothing.
+- **If the image the service runs is gone,** as after a build under the same name, `update` compares the service's options with the new image's instead. A value that differs is kept as an option.
 
 ## Changing an agent's settings
 

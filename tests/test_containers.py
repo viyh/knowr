@@ -17,6 +17,8 @@ FAKE = '''#!{python}
 import fcntl, json, os, signal, subprocess, sys
 from pathlib import Path
 
+if "knowr.container" in sys.argv[-1]:
+    sys.stdin.read()
 path = Path({state!r})
 lock = open({state!r} + ".lock", "w")
 fcntl.flock(lock, fcntl.LOCK_EX)
@@ -43,7 +45,7 @@ def value(box, form):
 if args[0] == "inspect" and args[1] == "--type":
     done(value(there[args[5]], args[4])) if args[5] in there else done("no such container", 1)
 if args[0] == "inspect":
-    done("[]")
+    done("[]") if args[2] in images.values() or args[2] in state["untagged"] else done("no such object", 1)
 if args[0] == "exec":
     box = there.get(args[1])
     if not box or not box["running"] or box["image"] in state["broken"]:
@@ -63,7 +65,8 @@ if args[0] == "image":
     if args[1] == "rm":
         state["removed"].append(args[2])
         done()
-    done({{"{{{{.Id}}}}": images[args[4]], "{{{{.Created}}}}": "2026-03-10T08:00:00Z"}}[args[3]]) if args[4] in images else done("no such image", 1)
+    found = images.get(args[4]) or (args[4] if args[4] in state["untagged"] else None)
+    done({{"{{{{.Id}}}}": found, "{{{{.Created}}}}": "2026-03-10T08:00:00Z"}}[args[3]]) if found else done("no such image", 1)
 if args[0] == "run" and "knowr.container" in args[-1]:
     done("--env 'NOTE=two words' -v /srv/knowr:/data") if not state["refuses"] else done(state["refuses"], 1)
 if args[0] == "run" and "cat" in args:
@@ -97,7 +100,7 @@ class Docker:
         (self.bin / "docker").write_text(FAKE.format(python=sys.executable, state=str(self.path)))
         (self.bin / "docker").chmod(0o755)
         self.state = {
-            "containers": {}, "images": {"viyh/knowr": "one"}, "newest": {"viyh/knowr": "two"}, "broken": [], "bare": [], "removed": [], "calls": [],
+            "containers": {}, "images": {"viyh/knowr": "one"}, "newest": {"viyh/knowr": "two"}, "untagged": ["one"], "broken": [], "bare": [], "removed": [], "calls": [],
             "refuses": "", "interrupt": False, "taken": False, "keys": [], "host": SCRIPT.read_text().rstrip(), "script": WATCHER, "answers": {"--version": ["knowr 2.0", 0], "vacuum --mounts": ["knowr: no folders are listed", 1], "model use": ["knowr: no model is chosen", 1], "knowr ui": ["http://127.0.0.1:8767/#a-link", 0], "ui": ["http://127.0.0.1:8767/#a-link", 0]},
         }
 
@@ -197,6 +200,15 @@ def test_update_can_change_to_an_image_thats_here(docker):
     assert docker.knowr("update", "--image", "knowr:dev", "--no-pull").returncode == 0
     assert docker.running() == {"knowr": "three"}
     assert not [call for call in docker.state["calls"] if call[0] == "pull"]
+
+
+@pytest.mark.parametrize(("untagged", "base"), [(["one"], "one"), ([], "two")])
+def test_update_works_without_the_image_knowr_runs(docker, untagged, base):
+    docker.state["untagged"] = untagged
+    result = docker.knowr("update")
+    assert result.returncode == 0, result.stderr
+    assert docker.running() == {"knowr": "two"}
+    assert ["inspect", "knowr", base] in docker.state["calls"]
 
 
 def test_start_starts_what_is_set_up_and_says_what_isnt(docker):

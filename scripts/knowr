@@ -307,10 +307,12 @@ update() {
         return
     fi
 
+    # A build under the same name removes the image that knowr runs, so the new one stands in for it.
+    base=$(docker image inspect --format '{{.Id}}' "$before" 2>/dev/null) || base=$after
     # The new image reads how the container was started, since JSON is beyond sh.
     reader='[ -e /opt/knowr/share/scripts/knowr-vacuum ] || { echo "knowr: that version is too old for knowr update; docs/maintaining.md shows how to change to it by hand" >&2; exit 1; }
         exec python -m knowr.container'
-    options=$(docker inspect "$container" "$before" | docker run --rm -i --network none --read-only --cap-drop ALL \
+    options=$(docker inspect "$container" "$base" | docker run --rm -i --network none --read-only --cap-drop ALL \
         --security-opt no-new-privileges "$image" sh -c "$reader") || die "nothing changed"
     ran=
     for name in "$vacuum" "$distill"; do
