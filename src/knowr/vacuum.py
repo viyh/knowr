@@ -1044,7 +1044,7 @@ def watch(
         if restart():
             _log(out, "told to restart; stopping so Docker starts the vacuum again")
             return STALE_EXIT
-        if cycle and spaces.problems and find_spaces(client, space, folders)[0].problems != spaces.problems:
+        if cycle and spaces.problems and _spaces_changed(client, space, folders, spaces):
             _log(out, "the spaces it can use have changed; stopping so Docker starts the vacuum again")
             return STALE_EXIT
         for path in singles:
@@ -1133,6 +1133,18 @@ def watch(
     if stop.is_set():
         _log(out, "stopping on request")
     return 0
+
+
+def _spaces_changed(client: Client, space: str, folders: Collection[Folder], spaces: Spaces) -> bool:
+    """Whether the spaces that the vacuum can't use have changed. While knowr doesn't answer, they haven't."""
+    try:
+        return find_spaces(client, space, folders)[0].problems != spaces.problems
+    except Unreachable:
+        return False
+    except ServiceError as error:
+        if not error.passes:
+            raise
+        return False
 
 
 def stop_on_signals() -> threading.Event:

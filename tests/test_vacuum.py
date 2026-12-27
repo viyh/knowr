@@ -1473,6 +1473,21 @@ def test_files_for_a_space_the_vacuum_doesnt_have_wait_and_the_rest_go(spaces, t
     assert "Skipped ~/.claude/CLAUDE.md: this vacuum has no space 'barn'" in capsys.readouterr().out and "~/.claude/CLAUDE.md" in held(spaces, "me")
 
 
+def test_files_for_a_space_the_vacuum_doesnt_have_dont_stop_it_while_knowr_is_away(spaces, tree):
+    class Away(Recorder):
+        asked = 0
+
+        def get(self, *parts, **more):
+            self.asked += parts == ("spaces",)
+            if parts == ("spaces",) and self.asked == 2:
+                raise Unreachable("can't reach the knowr service at the test socket; is it running?")
+            return super().get(*parts, **more)
+
+    client = Away()
+    lines, problem = watching(tree, claude(tree, ("barn", ("CLAUDE.md",))), 4, client=client)
+    assert client.asked == 4 and problem == "this vacuum has no space 'barn'"
+
+
 def test_a_file_that_another_device_sends_is_refused_and_named(spaces, tree):
     token = Client().post("admin", "clients", body={"name": "vacuum-laptop2", "type": "vacuum", "device": "laptop2", "spaces": ["kiln-app"]})["token"]
     file = {"source": "- Label every jar.\n", "origin": {"tool": "claude-code", "label": "user-instructions", "path": "~/.claude/CLAUDE.md"}}
