@@ -182,16 +182,19 @@ class Devices:
                     entries[at] = _entry(replace(held, spaces={**held.spaces, space: IN_SPACE if held.here else (ASK,)}))
 
     def rename(self, device: str, name: str) -> Device:
-        check_name(name)
-
         def named(held: Device) -> Device:
-            devices = self.all()
-            at = _named(devices, held.user, name)
-            if at is not None and devices[at].id != held.id:
-                raise DeviceError(f"there's already a device named {name!r}")
+            self.check_rename(held, name)
             return replace(held, name=name)
 
         return self._change(device, named)
+
+    def check_rename(self, held: Device, name: str) -> None:
+        """Raises unless a device can have this name."""
+        check_name(name)
+        devices = self.all()
+        at = _named(devices, held.user, name)
+        if at is not None and devices[at].id != held.id:
+            raise DeviceError(f"there's already a device named {name!r}")
 
     def leave(self, user: str, owner: str) -> None:
         """Marks the devices of a user who is gone as removed. The one that knowr runs on is its owner's from then on, and

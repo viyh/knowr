@@ -312,6 +312,11 @@ def test_what_a_device_cant_be_given(two):
     ):  # fmt: skip
         refused = two.cli("device", "set", "laptop2", *given)
         assert refused.returncode and said in refused.stderr, given
+    held = two.local("GET", "/v0/admin/devices").body["devices"]
+    [laptop2], [here] = ([device for device in held if device["here"] == own] for own in (False, True))
+    for name in ("Not a name", here["name"]):
+        assert two.local("POST", f"/v0/admin/devices/{laptop2['id']}", {"name": name, "spaces": {"user": ["ask", "tell"]}}).status == 400
+        assert two.local("GET", "/v0/admin/devices").body["devices"] == held, "nothing changed"
     assert two.cli("space", "create", "again", "--user").stderr.strip().endswith("you have a space of your own already")
     assert "always means your own device's space" in two.cli("space", "create", "device").stderr
 

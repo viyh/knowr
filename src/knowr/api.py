@@ -901,6 +901,8 @@ async def change_device(request: Request) -> JSONResponse:
     if not all(isinstance(folder, str) for folder in folders or ()):
         raise ApiError(400, "public_folders is a list of folders")
     changed = device
+    if body.get("name"):
+        await run_in_threadpool(service.devices.check_rename, device, body["name"])
     if spaces or folders is not None:
         changed = await run_in_threadpool(service.change_device, device, spaces, folders)
     if body.get("name"):
