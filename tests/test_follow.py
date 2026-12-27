@@ -361,6 +361,50 @@ def test_claims_on_one_page_are_checked_when_they_are_less_alike():
     assert len(follow.groups(rows, standing, follow.Before(frozenset(), frozenset()), {**near, "similar": 0.65})) == 1 and follow.groups(rows, standing, follow.Before(frozenset(), frozenset()), {**near, "same_page": 0.75}) == []
 
 
+def test_an_agents_notes_in_one_file_are_checked_when_they_are_from_different_days():
+    rows = [("kabcdef", SHED, "a", [1.0, 0.0], 1.0), ("kbcdefg", SHED, "b", [0.8, 0.6], 1.0)]
+    source = follow.Cited("raw/shed.md", 1, 1, ("codex", NOTES), False, False)
+    standing = follow.Standing(
+        claims={row[0]: (row[1], row[2]) for row in rows}, cited={row[0]: [source] for row in rows}, lines={"raw/shed.md": ["a b"]}, says={("codex", NOTES): "a b"}
+    )
+    settings, before = {"similar": 0.75, "same_page": 0.65}, follow.Before(frozenset(), frozenset())
+
+    def found(dates):
+        return follow.groups(rows, standing, before, settings, dates=dates)
+
+    assert found({"kabcdef": "2026-03-01", "kbcdefg": "2026-05-10"}) == [close.Group("check", ("kbcdefg", "kabcdef"))]
+    assert found({"kabcdef": "2026-03-01", "kbcdefg": "2026-03-01"}) == []
+    assert found({"kbcdefg": "2026-05-10"}) == found(None) == [], "a person's own file says both"
+
+
+def from_day(operation: dict, day: str) -> dict:
+    return {**operation, "valid_from": day}
+
+
+HAND, MOTOR = "The shed door opens by hand, with no motor, 2026-03-01.", "2026-05-10: the shed door's motor is fitted and opens it."
+
+
+@pytest.mark.parametrize("path, checks", [(NOTES, 1), (MINE, 0)])
+def test_a_line_added_to_a_file_is_checked_against_the_older_ones_in_an_agents_notes(service, search_model, path, checks):
+    [old] = told(service, path, HAND, where=SHED, day="2026-03-01")
+    change = sent(service, path, f"{HAND}\n{MOTOR}\n", "2026-05-10")["receipt"]["change"]
+    [new] = distilled(service, change, claim(SHED, MOTOR, 2))["added"]
+    service.search.wake()
+    found = follow.to_check(here(service), service.index(here(service)))
+    assert [set(group.claims) for group in found] == [{old, new}] * checks
+
+
+def test_the_dates_that_an_agents_notes_give_themselves_say_which_is_newer(service):
+    by_motor, by_hand = "A motor opens the shed door.", "The shed door opens by hand."
+    change = sent(service, NOTES, f"{by_motor}\n{by_hand}\n", "2026-06-01")["receipt"]["change"]
+    new, old = distilled(service, change, page(SHED), from_day(claim(SHED, by_motor, 1), "2026-05-10"), from_day(claim(SHED, by_hand, 2), "2026-03-01"))["added"]
+    group = close.Group("check", (new, old))
+    [problem] = checked(service, group, {"op": "remove_claim", "claim": new, "by": old, "reason": "It opens by hand."})["problems"]
+    assert problem["message"].startswith(f"{new} is newer, so {old} doesn't make it outdated.")
+    result = checked(service, group, {"op": "remove_claim", "claim": old, "by": new, "reason": "It has a motor now."})
+    assert result["removed"] == [old] and list(said(service)) == [new]
+
+
 def test_an_outdated_claim_goes_and_what_a_person_wrote_never_yields_to_a_note(service):
     [mine] = told(service, MINE, SPACES, day="2026-12-01")
     [note] = told(service, NOTES, "Rowan indents with tabs.", day="2026-12-20")

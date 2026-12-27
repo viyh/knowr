@@ -635,7 +635,8 @@ def _merge(index: int, operation: dict, base: Base, limit: int, in_dispute: set[
 
 def _outdated(index: int, operation: dict, base: Base, worksheet: Worksheet, limit: int, in_dispute: set[str]) -> list[Problem]:
     """What's wrong with removing or rewriting a claim that a check says is outdated. A newer claim outdates an older
-    one, and what a person wrote outdates an agent's note, never the other way around. A general rule outdates a claim
+    one, and what a person wrote outdates an agent's note, never the other way around. Two of an agent's notes that
+    both have a date of their own go by it, and any others by when they were written. A general rule outdates a claim
     about one subject only when what goes is mostly what the rule said before it changed. The text left of a claim has
     only words it had, and its commands whole."""
     assert worksheet.group is not None
@@ -650,7 +651,8 @@ def _outdated(index: int, operation: dict, base: Base, worksheet: Worksheet, lim
         problems.append(Problem(index, "claim", f"{claim_id} or {by} is in a dispute already", kind="format"))
     if by is not None and not problems:
         mine, theirs = (next(claim for claim in worksheet.document["claims"] if claim["id"] == name) for name in (claim_id, by))
-        why = f"the person wrote {claim_id}" if (mine["by"], theirs["by"]) == ("person", "agent") else f"{claim_id} is newer" if mine["by"] == theirs["by"] and mine["written"] > theirs["written"] else ""
+        day = "from" if mine["by"] == theirs["by"] == "agent" and "from" in mine and "from" in theirs else "written"
+        why = f"the person wrote {claim_id}" if (mine["by"], theirs["by"]) == ("person", "agent") else f"{claim_id} is newer" if mine["by"] == theirs["by"] and mine[day] > theirs[day] else ""
         if why:
             problems.append(Problem(index, "claim", f"{why}, so {by} doesn't make it outdated. If only one of them can hold, change {by} instead, with {claim_id} in by. If both can, leave both", kind="consistency"))
         elif page_kind(theirs["page"]) == "policy" and page_kind(mine["page"]) != "policy":

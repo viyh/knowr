@@ -1,0 +1,21 @@
+id: notes-dated
+about: A long-kept notes file that arrives whole says how something was and how it is now, with dates.
+days:
+  - at: 2026-12-10
+    write:
+      ~/.codex/memories/MEMORY.md: |
+        # Workshop
+
+        ## Setup
+
+        - Label printer: plugged in over USB, no network, 2026-09-14.
+        - The lathe is by the window.
+
+        ## Log
+
+        - 2026-09-20: the lathe got a new motor.
+        - 2026-10-18: the lathe got a new drive belt.
+        - 2026-12-01: the label printer is on the network, and its USB cable is gone.
+    expect:
+      says: ["printer.*network", "window", "new motor", "belt"]
+      never: ["is plugged in over USB", "has no network"]

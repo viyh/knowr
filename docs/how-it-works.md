@@ -160,7 +160,7 @@ stateDiagram-v2
 
 ## Keeping it current
 
-When a claim is new, knowr checks it against the claims closest to it in meaning, wherever they are, and updates or removes the ones it makes outdated. So a change to one line in your CLAUDE.md also reaches what your agents noted about it.
+When a claim is new, knowr checks it against the claims closest to it in meaning, wherever they are, and updates or removes the ones it makes outdated. So a change to one line in your CLAUDE.md also reaches what your agents noted about it. Agents often add to their notes without taking out what's over, so knowr also checks an agent's notes in one file against each other when they're from different days.
 
 Once a day, a [defrag](defrag.md) gathers what's about one subject, merges claims that say the same, and organizes big pages.
 

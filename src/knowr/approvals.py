@@ -58,6 +58,16 @@ class ClaimInfo:
     general: bool = False
     """Whether one of those isn't a project's own file."""
 
+    @property
+    def written(self) -> str:
+        """The day of its newest source, or else the day it was recorded."""
+        return self.dated.date().isoformat() if self.dated else self.recorded
+
+    @property
+    def since(self) -> str:
+        """The day it's from: the date it gives itself, or else the day it was written."""
+        return self.valid_from or self.written
+
 
 def reasons_in(trailer: str) -> list[str]:
     """The reasons in a decision's trailer."""

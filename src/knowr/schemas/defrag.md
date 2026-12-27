@@ -29,7 +29,7 @@ Do they say the same thing about the same subject?
 
 ## Check claims
 
-Someone may have changed their mind, or a fact may have changed, and an older claim still says it the old way. Each claim has the date it was `written`, `by` whom (the `person` or an `agent`), and in `was`, what it said before it changed. What it no longer says is over, so another claim that still says that is outdated too. Look for claims that can't both hold for the same thing:
+Someone may have changed their mind, or a fact may have changed, and an older claim still says it the old way. Each claim has the date it was `written`, `by` whom (the `person` or an `agent`), and in `was`, what it said before it changed. What it no longer says is over, so another claim that still says that is outdated too. Between two of an agent's notes that both have `from`, the date a claim gives itself, that date says which is newer, not `written`. Look for claims that can't both hold for the same thing:
 
 - **All of a claim is outdated:** `remove_claim`, with the newer claim that shows it in `by`. What the person wrote wins over what an agent wrote.
 - **Part of a claim is outdated:** `replace_claim`, with the rest of the claim in its own words, each command whole, and nothing added. If the rest tells nobody anything by itself, such as "The shop opens" without its hour, `remove_claim`.

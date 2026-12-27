@@ -255,17 +255,18 @@ def before(space: Space, con) -> Before:
     return Before(frozenset(pairs), frozenset((claim_id, text) for group in looked for claim_id in group.claims for text in group.gone))
 
 
-def groups(rows: Sequence[tuple], standing: Standing, looked: Before, settings: Mapping, skip: Collection[str] = (), rules: Mapping[str, str] | None = None) -> list[Group]:
+def groups(rows: Sequence[tuple], standing: Standing, looked: Before, settings: Mapping, skip: Collection[str] = (), rules: Mapping[str, str] | None = None, dates: Mapping[str, str] | None = None) -> list[Group]:
     """Claims to check against each other: each group has one claim and those closest to it that it hasn't been checked
     against. A claim can have more than one row, with what it said before. settings has how close two must be, and two on
-    the same page. Claims that the newest version of one file both says aren't checked against each other, and neither are
-    rules for different places."""
+    the same page. Claims that the newest version of one file both says aren't checked against each other, unless dates,
+    which has the day each of an agent's notes is from, has a different one for each. Neither are rules for different
+    places."""
     import numpy
 
     rows = [row for row in rows if row[3] is not None and row[0] in standing.claims and row[0] not in skip]
     if len(rows) < 2:
         return []
-    places = {row[0]: standing.places(row[0]) for row in rows}
+    places, dates = {row[0]: standing.places(row[0]) for row in rows}, dates or {}
     vectors = numpy.array([row[3] for row in rows], dtype=numpy.float32)
     pages = numpy.array([row[1] for row in rows])
     due: dict[str, dict[str, float]] = {}
@@ -277,7 +278,8 @@ def groups(rows: Sequence[tuple], standing: Standing, looked: Before, settings: 
             if number >= second:
                 continue
             one, other = rows[number][0], rows[int(second)][0]
-            if one == other or places[one] & places[other] or defrag.apart(rules or {}, one, other) or frozenset((one, other)) in looked.pairs:
+            both_said = places[one] & places[other] and not (one in dates and other in dates and dates[one] != dates[other])
+            if one == other or both_said or defrag.apart(rules or {}, one, other) or frozenset((one, other)) in looked.pairs:
                 continue
             score = max(float(scores[first, second]), due.get(one, {}).get(other, 0.0))
             due.setdefault(one, {})[other] = due.setdefault(other, {})[one] = score
@@ -301,6 +303,7 @@ def to_check(space: Space, index: Index) -> list[Group]:
     with index.reading() as snapshot:
         rows, skip, looked = close.claims(snapshot.con) + close.reworded(snapshot.con), disputed(snapshot.con), before(space, snapshot.con)
         settings, rules = snapshot.config, projects.rules(snapshot.con, approvals.your_files(space.approvals))
+        dates = {claim_id: info.since for claim_id, info in distill.known(snapshot.con, space.approvals).items() if not info.yours}
     _, partly = taken_out(standing)
     found = [
         Group("check", (claim_id,), gone=new, still=still)
@@ -311,7 +314,7 @@ def to_check(space: Space, index: Index) -> list[Group]:
         found += repeats(space, index)
     else:
         found = []
-    return found + groups(rows, standing, looked, settings["check"], skip, rules)
+    return found + groups(rows, standing, looked, settings["check"], skip, rules, dates)
 
 
 def repeats(space: Space, index: Index) -> list[Group]:

@@ -55,7 +55,7 @@ Runs start:
 
 Each later stage of a run also waits for a chosen model that isn't paused, and for the search model to have read every claim.
 
-The watcher distills them after every other change. A worksheet has the claims to look at in full, the sections of their subjects' pages, and the paths of the other pages. A gather's has an outline of each page instead: its title, sections, and number of claims, the 3 claims most like the rest of the page, the 3 files most of its claims come from, up to 3 subjects its claims are near, and in `apart`, the pairs of pages that a person kept apart by rejecting or undoing a join. The instructions are the defrag guide (`src/knowr/schemas/defrag.md`, `knowr schema defrag`), version `defrag/0.3`, and `answer_with` names the operations an answer can have. `distill` over MCP, and `knowr distill` without `--model`, pass over a run's changes unless one is named. `knowr distill --model` takes them in turn. The operations are in [`defrag-operations.schema.json`](../src/knowr/schemas/defrag-operations.schema.json):
+The watcher distills them after every other change. A worksheet has the claims to look at in full, the sections of their subjects' pages, and the paths of the other pages. A gather's has an outline of each page instead: its title, sections, and number of claims, the 3 claims most like the rest of the page, the 3 files most of its claims come from, up to 3 subjects its claims are near, and in `apart`, the pairs of pages that a person kept apart by rejecting or undoing a join. The instructions are the defrag guide (`src/knowr/schemas/defrag.md`, `knowr schema defrag`), version `defrag/0.4`, and `answer_with` names the operations an answer can have. `distill` over MCP, and `knowr distill` without `--model`, pass over a run's changes unless one is named. `knowr distill --model` takes them in turn. The operations are in [`defrag-operations.schema.json`](../src/knowr/schemas/defrag-operations.schema.json):
 
 | Operation | Stage | Fields | Effect |
 |---|---|---|---|
@@ -96,13 +96,13 @@ A check compares claims that are close in meaning, so an outdated one doesn't st
 
 **What's checked:**
 
-- A claim with up to 7 others at least `check.similar` alike (cosine similarity), or `check.same_page` for those on its page. A claim that changed is compared by what it says now and by what it said before, so a note that repeats the old version is found. Two claims that were in a check or a merge together aren't compared again, and a claim that's replaced counts as new. Claims that the newest version of one file both says aren't compared, and neither are rules for different places (two projects, or one project and everywhere) or claims in a dispute.
+- A claim with up to 7 others at least `check.similar` alike (cosine similarity), or `check.same_page` for those on its page. A claim that changed is compared by what it says now and by what it said before, so a note that repeats the old version is found. Two claims that were in a check or a merge together aren't compared again, and a claim that's replaced counts as new. These aren't compared: rules for different places (two projects, or one project and everywhere), claims in a dispute, and claims that the newest version of one file both says. Two claims from an agent's notes in one file are, when they're from different days, since agents add to their notes without taking out what's over. A claim's day is the date it gives itself (`from`), or else the day it was written.
 - A claim that says more than the lines still in a person's file, with the lines they took out (`Taken out`) and the ones it cites that are still there (`Still there`).
 - Agents' claims alike enough to one that went because a person took it out, by the lower of the two settings, and recorded before that, up to 8, with what was taken out.
 
 Without a search model, only the second kind is checked.
 
-**The worksheet** has each claim in full, with what it said before its last two changes (`was`), the date it was `written`, `by` whom (`person` or `agent`), and its files. The guide is the defrag guide, and the operations are:
+**The worksheet** has each claim in full, with what it said before its last two changes (`was`), the date it was `written`, `by` whom (`person` or `agent`), its files, and the date it gives itself (`from`), if any. The guide is the defrag guide, and the operations are:
 
 | Operation | Fields | Effect |
 |---|---|---|
@@ -113,7 +113,7 @@ When it isn't clear that a claim is outdated, it stays.
 
 - A replacement has no word its claim doesn't have, and keeps each command in backticks whole.
 - A claim isn't removed when the lines still there have at least half of its words.
-- An agent's claim never outdates a person's, and an older claim never outdates a newer one by the same kind of author.
+- An agent's claim never outdates a person's, and an older claim never outdates a newer one by the same kind of author. Two agents' claims that both have `from` go by it, and any others by `written`.
 - A claim on a `policy` page doesn't outdate one on another kind of page, unless at least half of the words that would go are in what it said before it changed.
 - Rules for different places both stay.
 

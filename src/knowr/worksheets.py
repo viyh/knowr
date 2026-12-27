@@ -24,7 +24,7 @@ DEFRAG = "defrag"
 """The channel of sources that name claims and pages to defrag, instead of text to interpret."""
 CHECK = "check"
 """The channel of sources that name claims to check against each other."""
-DEFRAG_INSTRUCTIONS = "defrag/0.3"
+DEFRAG_INSTRUCTIONS = "defrag/0.4"
 DEFRAG_OPS = {
     "gather": ("join_pages",),
     "join": ("create_page", "move_claims"),
@@ -359,7 +359,7 @@ def _told(entry: dict, facts: Mapping[str, ClaimInfo], was: list[str]) -> dict:
         "section": entry["section"],
         "text": entry["text"],
         **({"was": was} if was else {}),
-        "written": info.dated.date().isoformat() if info.dated else info.recorded,
+        "written": info.written,
         "by": "person" if info.yours else "agent",
         "files": sorted("/".join(PurePosixPath(path).parts[-2:]) for path in info.files),
         **({"from": entry["from"]} if entry["from"] else {}),

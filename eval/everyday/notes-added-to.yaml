@@ -1,0 +1,20 @@
+id: notes-added-to
+about: An agent adds to its notes and leaves the outdated line in, and what happened before stays.
+days:
+  - at: 2026-11-03
+    write:
+      ~/.codex/memories/MEMORY.md: |
+        # Greenhouse
+
+        - Vents: opened by hand every morning, no motors, 2026-10-12.
+        - The heater was replaced with a wood stove on 2026-10-20.
+        - The seed trays are on the north shelf.
+    expect:
+      says: ["by hand", "wood stove", "north shelf"]
+  - at: 2026-12-10
+    edit:
+      ~/.codex/memories/MEMORY.md:
+        - ["north shelf.", "north shelf.\n- The wood stove got a taller flue on 2026-12-02.\n- 2026-12-08: at Rowan's request, the two stuck panes were freed and the vents' motors are on in the controller."]
+    expect:
+      says: ["motors.*on", "wood stove", "flue", "north shelf"]
+      never: ["by hand", "no motors"]
