@@ -36,10 +36,18 @@ docker run --rm viyh/knowr knowr install | sh
 **2. [Connect your agent](docs/connecting-agents.md).** This shows what it changes in the agent's settings, and asks first:
 
 ```bash
+# Claude Code
 knowr connect claude-code --apply
-```
 
-For another agent, use `codex`, `agy`, or `copilot`.
+# Codex
+knowr connect codex --apply
+
+# agy
+knowr connect agy --apply
+
+# Copilot CLI
+knowr connect copilot --apply
+```
 
 **3. Give it something to remember.** In any project, tell your agent:
 

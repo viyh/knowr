@@ -165,7 +165,8 @@ def test_the_agents_files_match_knowr_connect():
         assert (SCRIPTS / f"{agent}-hooks.json").read_text() == hooks_config(agent, HERE) + "\n"
     settings = json.loads((SCRIPTS / "claude-code-mcp.json").read_text())
     assert settings == {"mcpServers": {"knowr": server_entry("claude-code", HERE)}}
-    assert "knowr connect claude-code --apply" in (SCRIPTS.parent / "README.md").read_text()
+    readme = (SCRIPTS.parent / "README.md").read_text()
+    assert [agent for agent in HOOKS if f"knowr connect {agent} --apply" not in readme] == []
     hooks = (SCRIPTS.parent / "docs" / "connecting-agents.md").read_text()
     assert "--settings ~/knowr-repo/scripts/claude-code-hooks.json --mcp-config ~/knowr-repo/scripts/claude-code-mcp.json" in hooks
 
