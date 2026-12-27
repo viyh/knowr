@@ -530,11 +530,10 @@ button.info .icon, summary button.info .icon { width: 15px; height: 15px; color:
 .activity-list .opens { width: 30px; padding-right: 6px; }
 .activity-list thead .opens { border: 0; }
 button.expander { min-height: 24px; width: 24px; vertical-align: middle; color: var(--faint); }
-.activity-list strong, .log strong { font-weight: 550; }
+.activity-list strong { font-weight: 550; }
 .does { color: var(--soft); }
 .activity-list tr.details { cursor: default; background: var(--sunk); }
 .activity-list .details td { padding: 4px 14px 18px 36px; border-top: 0; }
-.log .details { padding: 0 0 12px 35px; cursor: default; }
 .record { position: sticky; left: 36px; max-width: 980px; padding-top: 6px; }
 .record-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .record-head button { min-height: 28px; padding: 0 11px; font-size: 13px; }
@@ -562,13 +561,13 @@ button.expander { min-height: 24px; width: 24px; vertical-align: middle; color: 
 .column-menu label:hover { background: var(--sunk); }
 .column-menu input { width: auto; }
 .activity-list[aria-busy] { opacity: 0.55; transition: opacity 0.1s 0.15s; }
-:is(.activity-list td, .log li) .link { margin: 0; color: var(--ink); font-size: 14px; font-weight: 550; text-align: left; }
-:is(.activity-list td, .log li) .link:hover { color: var(--accent); }
+.activity-list td .link { margin: 0; color: var(--ink); font-size: 14px; font-weight: 550; text-align: left; }
+.activity-list td .link:hover { color: var(--accent); }
 .touched { color: var(--soft); overflow-wrap: anywhere; }
 .page-list .touched a { color: inherit; font-weight: inherit; }
 .touched a:hover { color: var(--accent); }
-:is(.activity-list, .log) .record :is(a, .link) { color: var(--accent); font-weight: inherit; }
-:is(.page-list tr, .log li).open { background: var(--accent-wash); }
+.activity-list .record :is(a, .link) { color: var(--accent); font-weight: inherit; }
+.page-list tr.open { background: var(--accent-wash); }
 .list-foot { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 36px; padding: 16px 0; font-size: 14px; color: var(--soft); }
 .names { display: flex; flex-wrap: wrap; gap: 5px 14px; font-size: 14px; }
 .kept-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
@@ -684,16 +683,11 @@ button.copy { flex: none; width: 34px; min-height: 34px; padding: 0; justify-con
 .box th { padding: 4px 8px 4px 0; text-align: left; font-size: 12.5px; font-weight: 500; color: var(--faint); }
 .box td { padding: 5px 8px 5px 0; border-top: 1px solid var(--line); }
 .box td strong { font-weight: 580; }
-.log li { border-top: 1px solid var(--line); font-size: 14px; }
-.log .entry-line { display: flex; align-items: center; gap: 11px; padding: 7px 0; cursor: pointer; }
-.log li:first-child { border-top: 0; }
-.log .entry-line > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.log time { font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-:is(.log, .activity-list) .sign { display: grid; place-items: center; flex: none; }
-:is(.log, .activity-list) .sign .icon { width: 14px; height: 14px; }
-:is(.log, .activity-list) :is(.in, .good) { background: var(--add-wash); color: var(--add); }
-:is(.log, .activity-list) .wait { background: var(--change-wash); color: var(--change); }
-:is(.log, .activity-list) .bad { background: var(--remove-wash); color: var(--remove); }
+.activity-list .sign { display: grid; place-items: center; flex: none; }
+.activity-list .sign .icon { width: 14px; height: 14px; }
+.activity-list :is(.in, .good) { background: var(--add-wash); color: var(--add); }
+.activity-list .wait { background: var(--change-wash); color: var(--change); }
+.activity-list .bad { background: var(--remove-wash); color: var(--remove); }
 .box .link { margin-top: 8px; font-size: 13.5px; }
 .box .resources { margin-top: 0; table-layout: fixed; }
 .box .resources thead th:first-child { width: 130px; }

@@ -72,7 +72,7 @@ const TYPES = {
 };
 const ACTIONS = Object.assign({}, ...Object.values(TYPES));
 /** The filter for everything but reading. */
-export const CHANGES = Object.keys(TYPES).filter((type) => type !== "read").map((type) => ["type", type]);
+const CHANGES = Object.keys(TYPES).filter((type) => type !== "read").map((type) => ["type", type]);
 
 /** What each filter offers, and what it asks for. The first is chosen until another is. */
 const PERIODS = { "7d": ["Last 7 days", 7], "1d": ["Today", 1], "30d": ["Last 30 days", 30], "90d": ["Last 90 days", 90], "365d": ["Last year", 365], all: ["All time", null] };
@@ -238,15 +238,6 @@ function expander(record, place) {
   return button;
 }
 const toggles = (button) => (event) => { if (!event.target.closest("a, button")) button.click(); };
-
-/** Records as a short list, for a box on another page. */
-export const activityList = (records) => h("ol", { class: "log" }, records.map((record) => {
-  const place = h("div", { class: "details" });
-  const button = expander(record, (details) => { fill(place, details); place.hidden = !details; });
-  return h("li", null, h("div", { class: "entry-line", onclick: toggles(button) }, button, signed(record),
-    h("div", null, actionOf(record), " ", h("span", { class: "touched" }, touched(record)), " ", ending(record), elsewhere(record), " ", h("span", { class: "faint" }, clientOf(record))),
-    h("time", { datetime: record.time, title: full(record.time), class: "faint" }, day(record.time) === "Today" ? time(record.time) : `${day(record.time)}, ${time(record.time)}`)), place);
-}));
 
 /** A record's row, and the one under it for its details. */
 function rows(record, names) {

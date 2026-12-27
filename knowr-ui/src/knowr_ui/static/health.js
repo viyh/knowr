@@ -1,6 +1,5 @@
 // The Health page: what each part of knowr is doing now. It asks every few seconds and redraws only what changed.
 
-import { CHANGES, activityList } from "./activity.js";
 import * as api from "./api.js";
 import { link, press, refresh, state } from "./app.js";
 import { connecting, copyable, guide } from "./connect.js";
@@ -680,13 +679,9 @@ export function follow(page, update, failed) {
   next();
 }
 
-/** The last things done, other than reading, which only an administrator can see. */
-const latest = async () => !state.user.admin ? [] : (await api.log([...CHANGES, ["limit", MANY]])).records;
-
 /** The page, scrolled to one of its boxes if the address names it. */
 export async function healthView(wanted) {
-  let [health, agents, did] = await Promise.all([read(), api.setups(), latest()]);
-  health = { ...health, did };
+  let [health, agents] = await Promise.all([read(), api.setups()]);
   const live = h("p", { class: "live" });
   const boxes = {
     metrics: [h("div", { class: "metrics" }), metrics, (now) => [now.storage, now.searches, now.vacuumed, now.clients, now.parts.map((part) => [part.part, part.state.totals]), state.overview, state.open]],
@@ -698,7 +693,6 @@ export async function healthView(wanted) {
     vacuum: [h("div"), (now) => vacuum(now, update), vacuums],
     connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.clients, now.services, now.refused, now.links, made]],
     resources: [h("div"), resources, (now) => now.resources],
-    activity: [h("div"), (now) => (now.did.length ? activityList(now.did) : none("Nothing yet.")), (now) => now.did],
   };
   const heads = {
     distilling: [h("div", { class: "status-row" }), (now) => distillStatus(now, update), (now) => [STATUS.distilling(now), pace(now), now.distilling.model, watchers(now).map((part) => [part.id, part.status, part.paused, part.restarting, part.state.name, Boolean(part.state.problem), Boolean(part.state.working)])]],
@@ -715,9 +709,8 @@ export async function healthView(wanted) {
   const drawn = {};
   const reread = async () => {
     const now = await read();
-    const same = now.changed === health.changed;
-    const [did] = same ? [health.did] : await Promise.all([latest(), refresh()]);
-    health = { ...now, defrag: health.defrag, did };
+    if (now.changed !== health.changed) await refresh();
+    health = { ...now, defrag: health.defrag };
     draw();
   };
   /** Defrag's numbers take longer after a change applies, so the rest of the page doesn't wait for them. */
@@ -739,12 +732,12 @@ export async function healthView(wanted) {
     fill(live, h("span", { class: "dot" }), h("span", null, `Live. knowr ${health.version}, running for `, since(health.started)));
     live.classList.remove("stale");
   };
-  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), name === "activity" && h("a", { href: link("activity", "trigger=any") }, "See all"), GUIDES[name] && guide(...GUIDES[name])] }, state.user.admin && name === "distilling" && boxes.model[0], state.user.admin && name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)), name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Add a client"), adding(health.client_types, update)));
+  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), GUIDES[name] && guide(...GUIDES[name])] }, state.user.admin && name === "distilling" && boxes.model[0], state.user.admin && name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)), name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Add a client"), adding(health.client_types, update)));
   draw();
   const page = h("div", { class: "column wide health" },
     h("header", { class: "heading" }, h("div", null, h("h1", null, "Health"), live)),
     box("Metrics", {}, boxes.metrics[0]),
-    section("vacuum", "Vacuum"), section("distilling", "Distill"), section("defrag", "Defrag"), section("searching", "Search"), section("connections", "Connections"), section("resources", "Resources"), state.user.admin && section("activity", "Activity"));
+    section("vacuum", "Vacuum"), section("distilling", "Distill"), section("defrag", "Defrag"), section("searching", "Search"), section("connections", "Connections"), section("resources", "Resources"));
   measure().catch(() => {});
   follow(page, update, (error) => {
     fill(live, h("span", { class: "dot" }), "Not updating: ", error.message);
