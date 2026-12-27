@@ -116,7 +116,7 @@ The CLI runs inside the container. On the host, `scripts/knowr`, which `knowr in
 - **A banner** above every view while the debug log is on, until it's dismissed, with a link to the setting for whoever can change it.
 - **The top bar,** on every page: search, Add, the (?) button, and the user button, whose menu has the username of who is signed in, dark mode, Devices, Account, and Sign out. When someone else signs in from another tab, the page loads again as them. When a sign-in ends, here or anywhere else, the page loads again, so nothing that was on it stays.
 - **The sidebar** has Activity, Health, and Configuration under Admin. It shows Health to everyone, Activity to administrators, and Configuration to managers of the open space, whose Vacuum and Models tabs are only for administrators. Nothing links to a page or a tab that who is signed in can't open, and its address opens Home.
-- **The sidebar's footer:** knowr's version, the copyright and license, and a link to the code. Its links open in a new tab and send no referrer.
+- **The sidebar's footer:** knowr's version, and GitHub's mark, which links to the code. The link opens in a new tab and sends no referrer.
 - **Explanations:** an (i) button beside each of knowr's own words explains it, and a "How it works" page, opened with the (?) button, explains them together.
 
 It's plain JavaScript and CSS with no build step and nothing loaded from elsewhere. Text from the space is only ever inserted as text, never as HTML. Keys: `/` searches, `n` adds, `j` and `k` move through the queue, `a` approves, and `r` rejects.

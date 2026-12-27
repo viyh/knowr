@@ -285,13 +285,11 @@ function drawSidebar() {
 }
 
 export const REPOSITORY = "https://github.com/viyh/knowr";
-const outside = (href, ...content) => h("a", { href, target: "_blank", rel: "noopener noreferrer" }, content);
 
-/** The version, where the code is, and whose it is. */
+/** The version, and where the code is. */
 function about() {
-  return h("footer", { class: "about" },
-    h("div", null, h("span", null, `knowr ${state.version}`), outside(REPOSITORY, icon("github"), "GitHub")),
-    h("div", null, h("span", null, "\u00a9 2026 Joe Richards"), outside(`${REPOSITORY}/blob/main/LICENSE`, "MIT License")));
+  return h("footer", { class: "about" }, h("span", null, `knowr ${state.version}`),
+    h("a", { href: REPOSITORY, target: "_blank", rel: "noopener noreferrer", "aria-label": "knowr on GitHub" }, icon("github")));
 }
 
 const here = (view, path) => (state.view === view && (path === undefined || state.args[0] === path) ? "here" : null);

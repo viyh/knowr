@@ -147,11 +147,9 @@ input[type="search"]::-webkit-search-decoration, input[type="search"]::-webkit-s
 .filter input { padding: 5px 10px; font-size: 14px; background: var(--sunk); border-color: transparent; }
 .tree { flex: 1; overflow-y: auto; padding-bottom: 20px; font-size: 14px; }
 .tree > p { padding: 4px 10px; }
-.about { display: grid; gap: 3px; padding: 11px 10px 14px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--faint); }
-.about div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.about a { display: inline-flex; align-items: center; gap: 6px; color: var(--soft); }
-.about a:hover { color: var(--ink); }
-.about .icon { width: 14px; height: 14px; }
+.about { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 10px 14px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--faint); }
+.about a { display: inline-flex; color: light-dark(#000, #fff); }
+.about .icon { fill: currentColor; stroke: none; }
 .tree a { display: block; padding: 4px 10px 4px 28px; border-radius: 7px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tree a.subpage { padding-left: 44px; }
 .tree a.here { background: var(--accent-wash); color: var(--accent); font-weight: 580; }
