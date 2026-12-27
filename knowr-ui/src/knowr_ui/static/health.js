@@ -504,10 +504,11 @@ function connections(health, redraw, update) {
   ];
 }
 
-/** A form that adds a client in this space, of any type that works for one user. */
+/** A form that adds a client in this space, of any type that works for one user, except one that copies for another
+    knowr, which knowr link connects from there. */
 function adding(types, update) {
   const name = h("input", { required: true, maxlength: "64", placeholder: "such as codex-desk", autocomplete: "off", autocapitalize: "none", spellcheck: "false" });
-  const kind = h("select", { onchange: () => show() }, Object.keys(types).filter((type) => !types[type].shared).map((type) => h("option", { value: type }, type)));
+  const kind = h("select", { onchange: () => show() }, Object.keys(types).filter((type) => !types[type].shared && type !== "copy").map((type) => h("option", { value: type }, type)));
   const expires = h("input", { type: "date", required: true });
   const more = h("div", { class: "given" });
   let boxes = [];
