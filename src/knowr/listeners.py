@@ -21,7 +21,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from knowr import access, api, browse, choice, connect, copies, distill, files, hooks, intake, models, users, review, settings
+from knowr import access, api, browse, choice, connect, distill, files, hooks, intake, models, users, review, settings
 from knowr.activity import LogError
 from knowr.ask import AskError
 from knowr.callers import ADMIN, ANYONE, NOTHING, USER, Caller
@@ -32,6 +32,7 @@ from knowr.git import Moved
 from knowr.health import HealthError
 from knowr.index import IndexBuildError
 from knowr.instance import SpaceError
+from knowr.links import LinkError
 from knowr.passwords import PasswordError, Wait
 from knowr.permissions import ASK, COPY, VACUUM, DECIDE, DISTILL, ERASE, SETTINGS, TELL, VIEW
 from knowr.service import ApiError, Service, log
@@ -119,6 +120,7 @@ EXCEPTION_HANDLERS = {
     browse.BrowseError: _not_found,
     ClientError: _bad_request,
     DeviceError: _bad_request,
+    LinkError: _bad_request,
     users.UserError: _bad_request,
     Wait: _too_many,
     PasswordError: _bad_request,
@@ -318,7 +320,7 @@ ROUTES: list[tuple[str, str, Callable, str]] = [
     ("GET", "/v0/s/{space}/origins/{tool}", api.origins_endpoint, VACUUM),
     ("GET", "/v0/s/{space}/queue", api.show_queue, DISTILL),
     ("POST", "/v0/s/{space}/distill", api.distill_endpoint, DISTILL),
-    ("GET", "/v0/s/{space}/copy", copies.copy_endpoint, COPY),
+    ("GET", "/v0/s/{space}/copy", api.copy_endpoint, COPY),
 ]
 """What both listeners serve: each route's method, path, and endpoint, and what a request needs for it."""
 
@@ -341,6 +343,9 @@ ADMIN_ROUTES: list[tuple[str, str, Callable, str]] = [
     ("GET", "/v0/admin/devices", api.list_devices, USER),
     ("POST", "/v0/admin/devices/{device}", api.change_device, USER),
     ("DELETE", "/v0/admin/devices/{device}", api.remove_device, USER),
+    ("GET", "/v0/admin/links", api.list_links, ADMIN),
+    ("POST", "/v0/admin/links", api.add_link, ADMIN),
+    ("DELETE", "/v0/admin/links/{link}", api.remove_link, ADMIN),
     ("GET", "/v0/admin/users", api.list_users, ADMIN),
     ("POST", "/v0/admin/users", api.add_user, ADMIN),
     ("POST", "/v0/admin/users/{user}", api.change_user, ADMIN),

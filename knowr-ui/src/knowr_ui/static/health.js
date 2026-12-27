@@ -493,6 +493,10 @@ function connections(health, redraw, update) {
       client.expired ? h("span", { class: "problem" }, "Expired") : client.last_used ? since(client.last_used, " ago") : "Never", (client.recent?.requests ?? 0).toLocaleString()], actions(client)])), redraw),
     open.length > 0 && [h("h3", null, "Sessions"), longList("sessions", MANY, open, (shown) => table(["Client", "Connected for", "Calls"], shown.map((part) => [[
       named(part.client ?? part.state.client ?? "An MCP client", part.version), since(part.started), part.state.calls.toLocaleString()], leave(part)])), redraw)],
+    health.links.length > 0 && [h("h3", null, "Copies ", info("copies")), longList("links", MANY, health.links, (shown) => table(["From", "Spaces", "Last answered"], shown.map((one) => [[
+      named(one.url, one.rules && "its rules apply here"),
+      one.copies.length ? one.copies.map((copy, at) => [at > 0 && ", ", h("span", { title: copy.checked && `Checked ${full(copy.checked)}` }, copy.name)]) : "None",
+      [one.answered ? since(one.answered, " ago") : "Never", one.problem ? h("p", { class: "problem" }, sentence(one.problem)) : one.away && h("p", { class: "faint" }, "Not answering now")]], []])), redraw)],
     facts([
       ...health.services.map((service) => [service.name, service.running ? "Running" : h("span", { class: "problem" }, "Stopped")]),
       health.refused.count > 0 && [["Refused requests", info("refused")], [health.refused.count.toLocaleString(), ", last ", since(health.refused.last, " ago")]],
@@ -690,7 +694,7 @@ export async function healthView(wanted) {
     searching: [h("div"), searching, (now) => now.search],
     defrag: [h("div"), defrag, (now) => [now.defrag, now.search.status, STATUS.distilling(now)]],
     vacuum: [h("div"), (now) => vacuum(now, update), vacuums],
-    connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.clients, now.services, now.refused, made]],
+    connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.clients, now.services, now.refused, now.links, made]],
     resources: [h("div"), resources, (now) => now.resources],
     activity: [h("div"), (now) => (now.did.length ? activityList(now.did) : none("Nothing yet.")), (now) => now.did],
   };

@@ -50,6 +50,7 @@ export const TERMS = {
   failed: ["Failed every try", "Changes the model couldn't finish. Each stays queued until you choose Try again on it, under Needs you on Home, its source changes, or distilling restarts."],
   noted: ["Unread projects", "Your agents keep notes about these projects, but knowr doesn't read the projects' own files, such as AGENTS.md. To read them, add Project files on the Vacuum tab of the Configuration page and name the folder your projects are in."],
   unread: ["Skipped", `Files the vacuum found but couldn't use, such as one that's too large or isn't text. Its log names each one and says why: docker logs ${CONTAINER}-vacuum.`],
+  copies: ["Copies", "Read-only copies of spaces that knowr on another device keeps. knowr asks it every minute what changed, and answers from the copies while it's off."],
   refused: ["Refused requests", "Requests over the network that knowr turned away, because they had no valid token or one that doesn't allow what was asked, in the last 7 days."],
   keywords: ["Keywords", "Extra words a page can be found by, such as broader topics and other names for it. On Pages, choosing several shows only the pages with all of them."],
   kinds: ["What pages are for", "Policy has rules to follow, Procedure has steps, Status has what's true right now, and Reference has facts and decisions."],

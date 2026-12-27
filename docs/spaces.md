@@ -53,9 +53,35 @@ knowr device set laptop1 --public-folder ~/src/kiln-app
 
 In a session there, or in a folder inside it, [the hooks](connecting-agents.md#hooks) add your standing rules, and only the notes that belong to that project. If knowr has none for it, they add only the rules. When you or an agent asks, `ask` still finds everything. `--no-public-folder` ends it.
 
+## Keep copies for when the other knowr is off
+
+A laptop with a knowr of its own can keep read-only copies of the spaces that another knowr gives it, and answer from them while that one is off or out of reach.
+
+1. On the computer with the other knowr, add a client for the laptop, which prints a token. It gets every space the laptop does, so [choose those](#choose-what-a-device-gets) as well:
+
+   ```bash
+   knowr client add copies --type copy --device laptop2
+   knowr device set laptop2 --space kiln-app
+   ```
+
+2. On the laptop, link to that knowr, and give it the token when it asks:
+
+   ```bash
+   knowr link https://knowr.example.com --rules
+   ```
+
+- **`--rules`** makes rules in the copies apply to the laptop's agents. Without it, they're notes like any other.
+- **A certificate from a private authority** needs `--ca-file FILE`, with that authority's certificate.
+- **Copies follow within a minute** while the other knowr answers. What's erased there, or taken from the laptop, is deleted here too.
+- **They're only for reading.** Add and change things on the knowr that keeps the space.
+- **A device's own space** is never copied.
+- **`knowr link`** lists the links, and the Health page says when each last answered. `knowr link https://knowr.example.com --remove` deletes one, with its copies.
+
+Agents on the laptop ask the copies along with the laptop's own spaces, unless they name one.
+
 ## If you lose a device
 
-`knowr device remove laptop2` stops the tokens of all its agents and its vacuum at once. What they sent stays, in the device's space too, and you can still read it.
+`knowr device remove laptop2` stops the tokens of all its agents and its vacuum at once. What they sent stays, in the device's space too, and you can still read it. A knowr on it can't fetch copies any more, and deletes the ones it has the next time it connects.
 
 ## Where agents ask and add
 

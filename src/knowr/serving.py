@@ -242,6 +242,7 @@ async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts:
     stopping = threading.Event()
     threading.Thread(target=service.keep_up, args=(stopping, _upkeep_interval()), name="upkeep", daemon=True).start()
     threading.Thread(target=service.health.keep_up, args=(stopping,), name="health", daemon=True).start()
+    threading.Thread(target=service.links.keep_up, args=(stopping,), name="links", daemon=True).start()
     log.info("knowr %s serving on %s and port %d", __version__, unix.getsockname(), tcp.getsockname()[1])
     service.logs.did("start", targets=["knowr"])
     if adapter:

@@ -212,7 +212,7 @@ function erasing(path, found) {
     found.debug_until && h("p", { class: "callout" }, `The debug log can quote it until ${found.debug_until}, when the last of it is deleted. To be rid of it now, delete logs/debug in knowr's data folder.`),
     found.pushed && h("p", { class: "callout" }, "This space was pushed to another git repository, which keeps its copy."),
     h("div", { class: "add-form" },
-      h("p", null, "This can't be undone. It doesn't reach backups, copies of this space, other spaces, or what a model's provider was sent."),
+      h("p", null, "This can't be undone. It doesn't reach backups, copies of its folder, other spaces, or what a model's provider was sent."),
       h("label", { for: "erase-word" }, "Type erase to go on"), typed, problem, h("div", { class: "buttons" }, button))];
 }
 

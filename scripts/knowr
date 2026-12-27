@@ -2,8 +2,8 @@
 # Runs the knowr CLI inside the knowr container. install, start, stop, update,
 # and vacuum run here instead, since they work on the containers: the service,
 # and the vacuum and distill watchers. So do login and logout, which keep your
-# sign-in for the other commands, and connect --apply and --files, which change
-# an agent's settings.
+# sign-in for the other commands, connect --apply and --files, which change
+# an agent's settings, and link, which reads files that the container can't see.
 # KNOWR_CONTAINER names the container (default: knowr). KNOWR_IMAGE names the
 # image where there's no container (default: viyh/knowr).
 set -eu
@@ -37,6 +37,8 @@ Usage: knowr install [--data DIR] [--port PORT] [--agent-port PORT]
        knowr vacuum ...
        knowr connect AGENT [--url URL [--name NAME]] --apply
        knowr connect AGENT [--url URL] --files FOLDER
+       knowr link [URL [--ca-file FILE] [--token-file FILE] [--rules]]
+       knowr link URL --remove
 
   install             put the knowr command in ~/.local/bin, and start knowr
   start               start knowr, the vacuum if it has folders, and distilling
@@ -53,10 +55,16 @@ Usage: knowr install [--data DIR] [--port PORT] [--agent-port PORT]
   connect             with --apply, show what connecting claude-code, codex,
                       agy, or copilot changes in its settings, ask, and then
                       change it; without it, print the steps
+  link                get read-only copies of the spaces that knowr on another
+                      device gives this one, or with no URL, list the links
 
   --command-only      don't start knowr, for a computer that uses one elsewhere
   --url URL           connect to the knowr at this address, on another computer
   --files FOLDER      put an agent's settings in this folder, for a container
+  --ca-file FILE      trust the certificate authority in this file for a link
+  --token-file FILE   read a link's token from this file, instead of asking
+  --rules             take rules in a link's copies as rules here too
+  --remove            remove a link, with its token and copies
   --network NETWORK   put knowr on this Docker network too, so that containers
                       on it can connect
   --name NAME         what the agent's settings call that knowr (default: knowr);
@@ -568,6 +576,53 @@ logout() {
     say "Signed out"
 }
 
+# Links to the knowr at an address. Its token goes in on standard input, with
+# the certificate authority after it, so neither is in a list of processes.
+link() {
+    url=
+    rules=
+    remove=
+    authority=
+    typed=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --rules) rules=$1 ;;
+            --remove) remove=$1 ;;
+            --ca-file | --token-file)
+                [ $# -ge 2 ] && [ -n "$2" ] || usage
+                [ -r "$2" ] && [ -f "$2" ] || die "can't read $2"
+                case $1 in
+                    --ca-file) authority=$2 ;;
+                    *) typed=$(cat "$2") ;;
+                esac
+                shift ;;
+            -h | --help) usage 0 ;;
+            -*) usage ;;
+            *)
+                [ -z "$url" ] || usage
+                url=$1 ;;
+        esac
+        shift
+    done
+    if [ -n "$remove" ]; then
+        [ -n "$url" ] && [ -z "$rules$authority$typed" ] || usage
+        exec docker exec --env KNOWR_SIGN_IN "$container" knowr link "$url" --remove
+    fi
+    if [ -z "$url" ]; then
+        [ -z "$rules$authority$typed" ] || usage
+        exec docker exec --env KNOWR_SIGN_IN "$container" knowr link
+    fi
+    if [ -z "$typed" ]; then
+        [ -t 0 ] || die "give the token with --token-file, or run this in a terminal to type it"
+        say "On the computer with that knowr, add a client for this one: knowr client add copies --type copy --device NAME"
+        secret 'Its token: '
+    fi
+    {
+        printf '%s\n' "$typed"
+        [ -z "$authority" ] || cat "$authority"
+    } | docker exec -i --env KNOWR_SIGN_IN "$container" knowr link "$url" ${rules:+"$rules"}
+}
+
 # Checks that the knowr at url answers, and has the image check what was given
 # and give this computer's name as knowr has it.
 remote() {
@@ -790,6 +845,10 @@ case ${1:-} in
             -h | --help) usage 0 ;;
             *) usage ;;
         esac
+        exit ;;
+    link)
+        shift
+        link "$@"
         exit ;;
     install | update | vacuum)
         action=$1

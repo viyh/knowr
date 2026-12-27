@@ -14,11 +14,9 @@ from itertools import batched
 from pathlib import Path
 
 import duckdb
-from starlette.concurrency import run_in_threadpool
-from starlette.requests import Request
-from starlette.responses import Response
 
-from knowr import api, files, meaning
+from knowr import files, meaning
+from knowr.devices import Device
 from knowr.index import FTS, READ, SCHEMA_VERSION, VECTOR_BATCH, Copied, Index, IndexBuildError, Snapshot, _add_vectors, _connect, _indexed, _insert_named, _model_name, _new, _remove, _size
 from knowr.instance import is_page_path
 from knowr.pages import Claim, Page, Section, page_kind
@@ -43,34 +41,15 @@ class NoCopy(IndexBuildError):
 # Making one
 
 
-async def copy_endpoint(request: Request) -> Response:
-    """A copy of the space, or 304 if it's still the one that If-None-Match names."""
-    service, _ = api._context(request)
-    space = api._space(request)
-
-    def made() -> tuple[bytes, str]:
-        here = next(device.id for device in service.devices.all() if device.here)
-        with service.index(space).reading() as snapshot:
-            return packed(contents(snapshot, space.senders.name, here))
-
-    body, etag = await run_in_threadpool(made)
-    headers = {"ETag": etag, "Cache-Control": "no-store"}
-    known = {tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")}
-    if etag in known:
-        api._record(request).recorded = False
-        return Response(status_code=304, headers=headers)
-    return Response(body, media_type="application/json", headers=headers)
-
-
 def packed(copy: dict) -> tuple[bytes, str]:
     """A copy as it's sent, and its ETag, which is the same for as long as the copy is."""
     body = json.dumps(copy, ensure_ascii=False, separators=(",", ":")).encode()
     return body, f'"{hashlib.sha256(body).hexdigest()}"'
 
 
-def contents(snapshot: Snapshot, name: Callable[[str | None], str], here: str) -> dict:
-    """What a copy of a space holds. name says what to call who sent a source, and here is the ID of the device that
-    keeps the space."""
+def contents(snapshot: Snapshot, kind: str, name: Callable[[str | None], str], here: Device) -> dict:
+    """What a copy of a space holds. kind says whether it's a user's own or shared, name what to call who sent a source,
+    and here which device keeps the space."""
     con, config = snapshot.con, snapshot.config
     rows = con.execute(
         """
@@ -82,7 +61,7 @@ def contents(snapshot: Snapshot, name: Callable[[str | None], str], here: str) -
         ORDER BY v.page, d.section, d.line_from
         """
     ).fetchall()
-    sources, cited = _sources(con, [row[3] for row in rows], name, here)
+    sources, cited = _sources(con, [row[3] for row in rows], name, here.id)
     there = {row[3] for row in rows}
     about = {path: (title, keywords, changed) for path, title, keywords, changed in con.execute("SELECT path, title, keywords, changed FROM page").fetchall()}
     pages: dict[str, dict] = {}
@@ -99,7 +78,8 @@ def contents(snapshot: Snapshot, name: Callable[[str | None], str], here: str) -
         places[page, ordinal].append({"id": claim_id, "text": text, "strength": strength, "recorded": _time(recorded), "sources": own, **_given(more)})
     return {
         "schema": SCHEMA,
-        "space": {"id": snapshot.space.id, "name": snapshot.space.name, "description": config["description"]},
+        "space": {"id": snapshot.space.id, "name": snapshot.space.name, "kind": kind, "description": config["description"]},
+        "device": {"id": here.id, "name": here.name},
         "ask": {"default_budget": config["ask"]["default_budget"]},
         "map": {key: config["map"][key] for key in ("enabled", "keywords", "summary")},
         "your_files": sorted(snapshot.your_files),
@@ -175,7 +155,7 @@ def opened(body: bytes, space: str) -> dict:
         raise CopyError(f"what came is a copy of space {copy['space']['id']}, not {space}")
     pages, claims = [page["path"] for page in copy["pages"]], [claim for page in copy["pages"] for section in page["sections"] for claim in section["claims"]]
     ids = [claim["id"] for claim in claims]
-    lines = [copy["space"]["name"], *pages, *(page["title"] for page in copy["pages"]), *(heading for page in copy["pages"] for section in page["sections"] for heading in section["path"]), *(claim["text"] for claim in claims)]
+    lines = [copy["space"]["name"], copy["device"]["name"] or "", *pages, *(page["title"] for page in copy["pages"]), *(heading for page in copy["pages"] for section in page["sections"] for heading in section["path"]), *(claim["text"] for claim in claims)]
     for problem, wrong in (
         ("a page's path that isn't one", not all(map(is_page_path, pages))),
         ("the same page or claim twice", len(set(pages)) < len(pages) or len(set(ids)) < len(ids)),
@@ -237,7 +217,7 @@ class CopyIndex(Index):
             self._update_vectors(con, model, _model_name(model))
             con.execute(FTS)
             self._update_keywords(con, config["map"])
-            meta = {"copy": json.dumps(copy, ensure_ascii=False), "main": etag or "", "name": copy["space"]["name"], "config": json.dumps(config, sort_keys=True), "your_files": json.dumps(copy["your_files"]), "model": _model_name(model), "checked": when.astimezone(UTC).isoformat()}
+            meta = {"copy": json.dumps(copy, ensure_ascii=False), "main": etag or "", "name": copy["space"]["name"], "kind": copy["space"]["kind"], "kept_on": copy["device"]["name"] or "another device", "config": json.dumps(config, sort_keys=True), "your_files": json.dumps(copy["your_files"]), "model": _model_name(model), "checked": when.astimezone(UTC).isoformat()}
             con.executemany("INSERT INTO meta VALUES (?, ?)", list(meta.items()))
             con.commit()
             con.close()
@@ -286,7 +266,7 @@ class CopyIndex(Index):
             return {}
         meta = dict(self._open().execute("SELECT key, value FROM meta WHERE key <> 'copy'").fetchall())
         if "main" in meta:
-            self.space = Copied(self.space.id, meta["name"])
+            self.space = Copied(self.space.id, meta["name"], meta["kind"], meta["kept_on"])
         return meta
 
     def _refresh(self) -> None:

@@ -6,10 +6,12 @@ A knowr can have read-only copies of spaces that a knowr on another device keeps
 
 `GET /v0/s/{space}/copy` returns one, as [`copy.schema.json`](../src/knowr/schemas/copy.schema.json) describes. It's made from the space's index ([13-index-lint.md](13-index-lint.md#index-duckdb-rebuildable)) for each request.
 
-- **The space:** its ID, name, and description, its `ask.default_budget` and `map` settings, and the labels of the files a person writes.
+- **The space:** its ID, name, kind (a user's own, or shared), and description, the device that keeps it, its `ask.default_budget` and `map` settings, and the labels of the files a person writes.
 - **Each current claim:** its ID, text, page, section, strength, the date it was recorded, its valid time, the current claims it disputes, and whether a person wrote it on the page.
 - **Each page with a current claim:** its path, title, keywords, and the date it changed.
 - **Each source a claim comes from:** its author's name, tool, device, label, trust, dates, whether it can set rules, and the name of its project's folder. The claims name it by its place in a list.
+
+**A device's own space** is never copied, whatever a client is given. The answer is 403.
 
 **What's never in one:** a source's text, path, or name, line numbers, notes, queued sources, archived claims, what a claim said before or why it changed, and text on a page that isn't a claim.
 
@@ -26,7 +28,9 @@ A knowr can have read-only copies of spaces that a knowr on another device keeps
 
 A link is what a knowr gets copies over. Each is in `links.yaml` in the data folder: an ID (`l_` and 12 letters and digits), the other knowr's address, when it was made, and whether rules in its copies are rules here too (`rules`, off by default). Its token is in `link-<ID>.key` beside it, and its certificate authority, if it has one, in `link-<ID>.crt`, both with mode 0600. A link is kept only once its knowr has taken the token.
 
-Every minute, knowr asks each linked knowr which spaces it gives, then for each one's copy. The other knowr never calls back.
+`knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` makes one, and gets the first copies. The token is of a client of type `copy`, which the other knowr's user adds with `knowr client add copies --type copy --device NAME`. It gets the spaces that the device gets, or the ones named with `--space`. Without `--token-file`, the command asks for the token. `knowr link` lists the links with their copies, and `knowr link URL --remove` removes one. Only an administrator can do these.
+
+Every minute, knowr asks each linked knowr which spaces it gives, then for the copy of each that isn't a device's own. The other knowr never calls back.
 
 - **A space it keeps itself** is never copied, which happens when a data folder was copied to a second computer. The link reports it.
 - **An answer that isn't a copy of the space asked for** changes nothing. knowr checks it against the schema, and that each page's path is one, that no page or claim is there twice, that text is on one line, and that each source is in its list. One over 256 MiB is refused.
@@ -38,6 +42,22 @@ Each copy is one DuckDB file in `copies/<link>/` in the cache folder, so it isn'
 - **A new copy makes a new file,** which takes the place of the one before in one step once it's complete. Reads get the one before until then, and nothing that left the space stays in the file.
 - **Vectors** of claims that stayed are brought over, and the search model reads up to 256 new ones first. More are read in the background, and searches match words, and the claims read so far, meanwhile.
 - **After an update that changes the index's tables,** the index is filled again from the copy, which is in the file too. One in a format that the new version can't read is fetched again.
+
+## Asking a copy
+
+Copies are for the device that knowr runs on. Its user can ask them, and so can each client on it that has every space the device gets and can `ask`. A client with spaces of its own gets none, and neither does another device or another user.
+
+- **With no space named,** a client's questions and hooks are answered from its copies too, each in its place among the spaces it gets ([10-ask.md](10-ask.md)).
+- **By name or ID,** as with any space. A space kept here with the same name comes first, and the ID always works. `user` is the copy of the user's own space, unless there's one here.
+- **Only questions work:** `ask`, `hook`, and `claims`. Anything else on a copy is refused with 403, with the device that keeps it. A copy has only what's current, so an answer about an earlier day or what's archived says that it lacks those, and who keeps the space.
+- **`GET /v0/spaces`** lists them as `copies`, apart from `spaces`: each one's ID, name, kind, device, whether its rules apply here, and when it was last checked. The MCP server instructions have a summary line for each.
+
+## How a link is doing
+
+The Health page and `knowr link` show each link with its copies and when its knowr last answered.
+
+- **A problem,** which counts with the others: a refused token, a space this knowr keeps itself, a space that comes over two links, and an answer that isn't a copy.
+- **Not answering** isn't a problem until it has lasted a week, since a laptop can be asleep.
 
 ## Taking away
 

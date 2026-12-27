@@ -122,6 +122,13 @@ def build_parser() -> argparse.ArgumentParser:
     gone = device_actions.add_parser("remove", help="remove a device and its clients, so their tokens stop working at their next request")
     gone.add_argument("device", help="its name or ID")
 
+    link = commands.add_parser("link", help="get read-only copies of the spaces that knowr on another device gives this one, or list where they come from")
+    link.add_argument("url", nargs="?", metavar="URL", help="that knowr's address; leave it out to list the links and their copies")
+    link.add_argument("--ca-file", metavar="FILE", help="trust the certificate authority in this file for it, as well as the usual ones")
+    link.add_argument("--token-file", metavar="FILE", help="read the token from this file, instead of asking for it")
+    link.add_argument("--rules", action="store_true", help="take rules in its copies as rules here too")
+    link.add_argument("--remove", action="store_true", help="remove the link, with its token and copies")
+
     user = commands.add_parser("user", help="manage the users who can sign in (unstable)")
     user_actions = user.add_subparsers(dest="action", metavar="ACTION", required=True)
     user_actions.add_parser("list", help="list users, their roles, and their priority in disputes")
@@ -1298,7 +1305,7 @@ def cmd_erase(args: argparse.Namespace) -> int:
         print("This space was pushed to another git repository, which keeps its copy.")
     if found["debug_until"]:
         print(f"The debug log can quote it until {found['debug_until']}, when the last of it goes. Delete logs/debug in the data folder to be rid of it now.")
-    print("Erasing can't be undone. It doesn't reach backups, copies of this space, other spaces, or what a model's provider was sent.")
+    print("Erasing can't be undone. It doesn't reach backups, copies of its folder, other spaces, or what a model's provider was sent.")
     if args.dry_run:
         print("Nothing changed.")
         return 0
@@ -1355,6 +1362,40 @@ def cmd_defrag(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_link(args: argparse.Namespace) -> int:
+    client = Client()
+    if args.ca_file or args.token_file:
+        raise UsageError(f"{'--ca-file' if args.ca_file else '--token-file'} names a file on your computer, which the container can't see; run it with the knowr command that knowr install puts there")
+    if args.remove:
+        if not args.url or args.rules:
+            raise UsageError("--remove goes with only the URL of a link")
+        found = next((link for link in client.get("admin", "links")["links"] if args.url.rstrip("/") in (link["id"], link["url"])), None)
+        if found is None:
+            raise UsageError(f"there's no link to {args.url}")
+        print(f"Removed the link to {client.delete('admin', 'links', found['id'])['url']}, with its token and copies.")
+    elif args.url:
+        if sys.stdin.isatty():
+            raise UsageError("give the token on standard input, with a certificate authority after it if it needs one")
+        token, _, certificate = sys.stdin.read().partition("\n")
+        made = client.post("admin", "links", body={"url": args.url, "token": token, "rules": args.rules, **({"certificate": certificate} if certificate.strip() else {})})["link"]
+        names = ", ".join(copy["name"] for copy in made["copies"])
+        print(f"Linked to {made['url']}. {f'Copied {names}.' if names else 'It gives no space to copy yet.'}")
+        if made["problem"] or made["away"]:
+            print(f"knowr: {made['problem'] or made['away']}", file=sys.stderr)
+    elif args.rules:
+        raise UsageError("--rules goes with a URL")
+    else:
+        links = client.get("admin", "links")["links"]
+        if not links:
+            print("No links. knowr link URL gets copies of what knowr on another device gives this one.")
+            return 0
+        _table([("ID", "URL", "COPIES", "RULES", "LAST ANSWERED"), *((link["id"], link["url"], ", ".join(copy["name"] for copy in link["copies"]) or "-", "yes" if link["rules"] else "no", link["answered"] or "never") for link in links)])
+        for link in links:
+            if link["problem"] or link["away"]:
+                print(f"{link['url']}: {link['problem'] or link['away']}")
+    return 0
+
+
 def cmd_lint(args: argparse.Namespace) -> int:
     if args.worksheet:
         receipts = Client().post("admin", "s", args.space, "lint", "worksheets")["changes"]
@@ -1393,6 +1434,7 @@ COMMANDS = {
     "password": cmd_password,
     "client": cmd_client,
     "device": cmd_device,
+    "link": cmd_link,
     "user": cmd_user,
     "space": cmd_space,
     "index": cmd_index,

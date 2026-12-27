@@ -1,5 +1,7 @@
 """Links between two knowrs: copies that arrive, stay when the other is away, and go when they're taken back."""
 
+from datetime import timedelta
+
 import pytest
 import yaml
 
@@ -14,8 +16,9 @@ KILN = "The kiln in the shed fires at cone 6."
 def server(serve):
     """A knowr that keeps two spaces, with a claim in one."""
     served = serve().start()
-    assert served.cli("space", "create", "ferns").returncode == 0
-    write(served, "me", "kiln", "k111111", KILN)
+    for name in ("barn", "ferns"):
+        assert served.cli("space", "create", name).returncode == 0
+    write(served, "barn", "kiln", "k111111", KILN)
     return served
 
 
@@ -43,7 +46,7 @@ def links(tmp_path):
 
 def linked(server, links, *spaces: str) -> str:
     """Links the laptop's knowr to the server's, and returns the token's client."""
-    token = server.client("copies", "copy", *(spaces or ("me", "ferns")), type="copy", device="laptop")
+    token = server.client("copies", "copy", *(spaces or ("barn", "ferns")), type="copy", device="laptop")
     links.add(f"http://127.0.0.1:{server.port}", token)
     links.update()
     return token
@@ -59,13 +62,13 @@ def on_disk(links) -> list:
 
 def test_a_copy_arrives_and_follows_the_space(server, links):
     linked(server, links)
-    assert held(links) == ["ferns", "me"]
-    (kiln,) = [copy for copy in links.copies() if copy.index.space.name == "me"]
+    assert held(links) == ["barn", "ferns"]
+    (kiln,) = [copy for copy in links.copies() if copy.index.space.name == "barn"]
     assert "cone 6" in ask(kiln.index, "kiln") and not kiln.link.rules
     etag, checked = kiln.index.etag, kiln.index.checked
     links.update()
     assert kiln.index.etag == etag and kiln.index.checked > checked
-    write(server, "me", "ferns", "k222222", "The ferns get water on Sundays.")
+    write(server, "barn", "ferns", "k222222", "The ferns get water on Sundays.")
     links.update()
     assert kiln.index.etag != etag and "Sundays" in ask(kiln.index, "ferns water")
     log = server.cli("client", "list").stdout
@@ -75,40 +78,41 @@ def test_a_copy_arrives_and_follows_the_space(server, links):
 def test_what_left_the_space_is_in_no_file(server, links):
     linked(server, links)
     assert any(KILN.encode() in path.read_bytes() for path in on_disk(links))
-    write(server, "me", "kiln", "k333333", "The kiln was sold.")
+    write(server, "barn", "kiln", "k333333", "The kiln was sold.")
     links.update()
-    assert held(links) == ["ferns", "me"] and not any(b"cone 6" in path.read_bytes() for path in on_disk(links))
+    assert held(links) == ["barn", "ferns"] and not any(b"cone 6" in path.read_bytes() for path in on_disk(links))
 
 
 def test_only_a_change_is_sent(server, links):
     token = linked(server, links)
     client = RemoteClient(f"http://127.0.0.1:{server.port}", token)
-    body, etag = client.newer("s", "me", "copy")
-    assert body and client.newer("s", "me", "copy", etag=etag) is None
-    assert client.newer("s", "me", "copy", etag='"other"')[1] == etag
+    body, etag = client.newer("s", "barn", "copy")
+    assert body and client.newer("s", "barn", "copy", etag=etag) is None
+    assert client.newer("s", "barn", "copy", etag='"other"')[1] == etag
 
 
 def test_a_copy_client_can_do_nothing_else(server):
-    token = server.client("copies", "copy", "me", type="copy", device="laptop")
+    token = server.client("copies", "copy", "barn", type="copy", device="laptop")
     for path, body in (("ask", {"query": "kiln"}), ("tell", {"source": "x"}), ("batch", {"sources": []}), ("distill", {})):
-        assert server.http("POST", f"/v0/s/me/{path}", body, token=token).status == 403, path
+        assert server.http("POST", f"/v0/s/barn/{path}", body, token=token).status == 403, path
     assert server.http("GET", "/v0/s/ferns/copy", token=token).status == 404
-    agent = server.client("agent", "read", "me")
-    assert server.http("GET", "/v0/s/me/copy", token=agent).status == 403
+    agent = server.client("agent", "read", "barn")
+    assert server.http("GET", "/v0/s/barn/copy", token=agent).status == 403
 
 
 def test_copies_stay_while_the_other_knowr_is_away(server, links):
     linked(server, links)
     server.stop()
     links.update()
-    assert held(links) == ["ferns", "me"] and "can't reach" in links.shown()[0]["problem"]
+    shown = links.shown()[0]
+    assert held(links) == ["barn", "ferns"] and "can't reach" in shown["away"] and shown["problem"] is None
     links.close()
     again = Links(links.root, links.folder.parent)
-    (kiln,) = [copy for copy in again.copies() if copy.index.space.name == "me"]
+    (kiln,) = [copy for copy in again.copies() if copy.index.space.name == "barn"]
     assert "cone 6" in ask(kiln.index, "kiln")
     server.start()
     again.update()
-    assert again.shown()[0]["problem"] is None and held(again) == ["ferns", "me"]
+    assert again.shown()[0]["away"] is None and held(again) == ["barn", "ferns"]
     again.close()
 
 
@@ -135,13 +139,13 @@ def test_something_in_front_that_refuses_takes_nothing(server, links, monkeypatc
     for status in (401, 403, 404, 502):
         monkeypatch.setattr(RemoteClient, "get", lambda self, *parts, status=status, **more: (_ for _ in ()).throw(ServiceError(status, "a proxy's page")))
         links.update()
-        assert held(links) == ["ferns", "me"], status
+        assert held(links) == ["barn", "ferns"], status
 
 
 def test_it_never_copies_a_space_it_keeps(server, tmp_path):
     root = tmp_path / "copied"
     root.mkdir()
-    links = Links(root, tmp_path / "copied-cache", keeps=lambda: (server.space_id("me"),))
+    links = Links(root, tmp_path / "copied-cache", keeps=lambda: (server.space_id("barn"),))
     linked(server, links)
     assert held(links) == ["ferns"] and "keeps itself" in links.shown()[0]["problem"]
     links.close()
@@ -163,3 +167,88 @@ def test_a_link_that_doesnt_work_isnt_kept(server, links):
         with pytest.raises(LinkError):
             links.add(url, token)
     assert links.all() == [] and list(links.root.iterdir()) == []
+
+
+@pytest.fixture
+def second(serve, server):
+    """A knowr on another device, linked to the server's, which gives it the barn space and the user's own."""
+    assert server.cli("space", "create", "everywhere", "--user").returncode == 0
+    write(server, "everywhere", "tea", "k444444", "Tea is at four.")
+    write(server, "me", "secret", "k555555", "The desk drawer sticks.")
+    token = server.client("copies", "copy", type="copy", device="laptop")
+    server.gives("barn", device="laptop", how="read")
+    served = serve().start()
+    made = served.cli("link", f"http://127.0.0.1:{server.port}", "--rules", input=token + "\n")
+    assert made.returncode == 0, made.stderr
+    assert "barn" in made.stdout and "everywhere" in made.stdout
+    return served
+
+
+def asked(served, space: str, token: str | None = None, **body):
+    path, body = f"/v0/s/{space}/ask", {"query": "kiln cone", **body}
+    return served.http("POST", path, body, token=token) if token else served.local("POST", path, body)
+
+
+def test_a_knowr_answers_from_its_copies(server, second):
+    agent = second.client("codex-laptop")
+    server.stop()
+    listed = second.http("GET", "/v0/spaces", token=agent).body
+    assert [(copy["name"], copy["kind"], copy["rules"]) for copy in listed["copies"]] == [("barn", "shared", True), ("everywhere", "user", True)]
+    assert [space["name"] for space in listed["spaces"]] == ["me"], "the server's own space isn't copied"
+    for which in ("barn", server.space_id("barn")):
+        assert "cone 6" in asked(second, which, agent).body["text"], which
+    assert "four" in asked(second, "user", agent, query="tea").body["text"]
+    assert "cone 6" in asked(second, "barn").body["text"], "the user can ask too"
+    assert "barn:" in second.http("GET", "/v0/instructions", token=agent).body["instructions"]
+    past = asked(second, "barn", agent, as_of="2026-12-01").body["text"]
+    assert "is a copy without past claims" in past and "cone 6" not in past
+    assert "cone 6" in asked(second, "_", agent).body["text"], "naming no space asks the copies too"
+
+
+def test_a_copy_is_only_read(server, second):
+    agent = second.client("codex-laptop")
+    for path in ("tell", "distill"):
+        refused = second.http("POST", f"/v0/s/barn/{path}", {"source": "The kiln is blue."}, token=agent)
+        assert refused.status == 403 and "is kept on" in refused.body["error"], path
+    assert second.local("GET", "/v0/admin/s/barn/review").status in (403, 404)
+
+
+def test_an_agent_with_spaces_of_its_own_gets_no_copy(server, second):
+    listed = second.client("narrow", "read", "me")
+    elsewhere = second.client("codex-shed", "read", device="shed")
+    for token in (listed, elsewhere):
+        assert asked(second, "barn", token).status == 404
+        assert second.http("GET", "/v0/spaces", token=token).body["copies"] == []
+
+
+def test_a_devices_own_space_isnt_given(server):
+    token = server.client("copies", "copy", type="copy", device="laptop")
+    [own] = [space for space in server.http("GET", "/v0/spaces", token=token).body["spaces"] if space["kind"] == "device"]
+    refused = server.http("GET", f"/v0/s/{own['id']}/copy", token=token)
+    assert refused.status == 403 and "own space of laptop" in refused.body["error"]
+
+
+def test_links_are_listed_shown_and_removed(server, second):
+    url = f"http://127.0.0.1:{server.port}"
+    listed = second.cli("link")
+    assert listed.returncode == 0 and url in listed.stdout and "barn, everywhere" in listed.stdout
+    [link] = second.local("GET", "/v0/admin/health").body["links"]
+    assert link["url"] == url and link["problem"] is None and {copy["device"] for copy in link["copies"]} == {"another device"}
+    folder = second.root / "cache" / "copies"
+    assert any(path.is_file() for path in folder.rglob("*"))
+    again = second.cli("link", url, input="knowr_" + "a" * 52 + "\n")
+    assert again.returncode != 0 and "already" in again.stderr
+    assert "no link" in second.cli("link", "https://elsewhere.example", "--remove").stderr
+    removed = second.cli("link", url, "--remove")
+    assert removed.returncode == 0, removed.stderr
+    assert not [path for path in folder.rglob("*") if path.is_file()] and not list((second.root / "data").glob("link-*"))
+    assert "No links" in second.cli("link").stdout and asked(second, "barn").status == 404
+
+
+def test_a_knowr_thats_long_away_is_a_problem(server, links, monkeypatch):
+    linked(server, links)
+    server.stop()
+    links.update()
+    assert links.shown()[0]["problem"] is None
+    monkeypatch.setattr("knowr.links.QUIET", timedelta(0))
+    assert "hasn't answered" in links.shown()[0]["problem"]

@@ -9,6 +9,7 @@ import pytest
 from knowr import copies, intake
 from knowr.ask import AskError, answer, ask
 from knowr.copies import CopyError, CopyIndex, contents, opened, packed
+from knowr.devices import Device
 from knowr.index import Index, IndexBuildError
 from tests.test_index import commit
 
@@ -19,6 +20,7 @@ SENT = {
     "~/.claude/projects/-Users-sam-hidden-folder-kiln-app/memory/a.md": ("claude-code", "memory", "-Users-sam-hidden-folder-kiln-app", "- The app has nine screens.\n"),
 }
 HERE = "d_aaaaaaaaaaaa"
+DEVICE = Device(HERE, "u_aaaaaaaaaaaa", "2026-12-01T09:00:00-08:00", "desk")
 """The device that keeps the space."""
 OPS = "ops\n\nKnowr-Decision: auto\nKnowr-Trust: imported"
 SECRETS = ("Zanzibar", "hidden-folder", "Users", ".claude/", "AGENTS.md", "raw/", "cone 5", "worn out", "Marmalade", "Quagga", "Wombat", "loose words", "#L")
@@ -46,7 +48,7 @@ def filled(space):
 
 def copied(space, name=lambda sender: "Sam"):
     with Index(space).reading() as snapshot:
-        return packed(contents(snapshot, name, HERE))
+        return packed(contents(snapshot, "shared", name, DEVICE))
 
 
 def filled_from(space, path, when=NOW):

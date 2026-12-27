@@ -5,7 +5,7 @@ import shutil
 import threading
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from knowr import edit, meaning
@@ -21,6 +21,8 @@ EVERY = 60.0
 """Seconds between asking a linked knowr for changes."""
 TIMEOUT = 30
 """Seconds to wait for a linked knowr."""
+QUIET = timedelta(days=7)
+"""How long a linked knowr can go without an answer before that's a problem."""
 REFUSED = 401
 """The status that says a link's token no longer works."""
 NOT_THIS = (403, 404)
@@ -48,13 +50,24 @@ class Copy:
     link: Link
     index: CopyIndex
 
+    def shown(self) -> dict:
+        """What others can see of it. checked is when its knowr last said that it's current."""
+        space, checked = self.index.space, self.index.checked
+        return {"id": space.id, "name": space.name, "kind": space.kind, "device": space.kept_on, "rules": self.link.rules, "checked": checked.isoformat(timespec="seconds") if checked else None}
+
 
 @dataclass
 class _State:
-    """How a link is doing: when its knowr last answered, and what's wrong."""
+    """How a link is doing: when its knowr last answered, why it doesn't now, and what else is wrong."""
 
     answered: datetime | None = None
+    away: str | None = None
     problem: str | None = None
+
+
+def check(root: Path) -> None:
+    """Reads links.yaml, which raises if it isn't as it should be."""
+    Kept(root / "links.yaml", "links", HEADER).read()
 
 
 class Links:
@@ -146,15 +159,17 @@ class Links:
         return [Copy(links[link], index) for (link, _), index in held if link in links and index.etag is not None]
 
     def shown(self) -> list[dict]:
-        """How each link is doing, for the Health page."""
-        copies = self.copies()
-        return [
-            {
-                "id": link.id, "url": link.url, "rules": link.rules, "problem": state.problem, "answered": state.answered and state.answered.isoformat(timespec="seconds"),
-                "spaces": [{"id": copy.index.space.id, "name": copy.index.space.name, "checked": copy.index.checked.isoformat(timespec="seconds")} for copy in copies if copy.link.id == link.id and copy.index.checked],
-            }
-            for link in self.all() for state in [self._states.get(link.id, _State())]
-        ]  # fmt: skip
+        """How each link is doing, with its copies. away says why its knowr doesn't answer, which is a problem only once
+        it's been long."""
+        copies, found, now = self.copies(), [], datetime.now().astimezone()
+        for link in self.all():
+            state, own = self._states.get(link.id, _State()), [copy for copy in copies if copy.link.id == link.id]
+            answered = max((when for when in (state.answered, *(copy.index.checked for copy in own)) if when), default=None)
+            problem = state.problem
+            if problem is None and state.away and now - (answered or datetime.fromisoformat(link.created)) > QUIET:
+                problem = f"it hasn't answered for a week or more: {state.away}"
+            found.append({"id": link.id, "url": link.url, "rules": link.rules, "answered": answered.astimezone().isoformat(timespec="seconds") if answered else None, "away": state.away, "problem": problem, "copies": [copy.shown() for copy in own]})
+        return found
 
     def update(self) -> None:
         """Asks each linked knowr for what changed, and takes away what it no longer gives."""
@@ -163,18 +178,21 @@ class Links:
             for gone in {link for link, _ in self._copies} - {link.id for link in links}:
                 self._take_away(gone)
             for link in links:
-                state = self._states.setdefault(link.id, _State())
+                before, away, problem = self._states.get(link.id, _State()), None, None
+                answered = before.answered
                 try:
                     problem = self._follow(link)
-                    state.answered = datetime.now().astimezone()
-                except (Unreachable, ServiceError, CopyError, ValueError) as error:
+                    answered = datetime.now().astimezone()
+                except (Unreachable, ServiceError) as error:
+                    away, problem = str(error), before.problem
+                except (CopyError, ValueError) as error:
                     problem = str(error)
                 except Exception:
                     log.exception("updating the copies from %s failed", link.url)
                     problem = "knowr hit an error; the service log has the details"
-                if problem != state.problem:
-                    log.info("link to %s: %s", link.url, problem or "working")
-                state.problem = problem
+                if (away, problem) != (before.away, before.problem):
+                    log.info("link to %s: %s", link.url, away or problem or "working")
+                self._states[link.id] = _State(answered, away, problem)
 
     def _follow(self, link: Link) -> str | None:
         """Brings a link's copies up to date, and returns what's wrong, if anything is."""
@@ -186,9 +204,10 @@ class Links:
                 self._take_away(link.id)
                 return "its knowr refuses this device's token, so the copies are deleted"
             raise
-        spaces = [entry.get("id") for entry in listed["spaces"]] if isinstance(listed, dict) and isinstance(listed.get("spaces"), list) else None
-        if spaces is None or not all(isinstance(space, str) and SPACE_ID.fullmatch(space) for space in spaces):
-            raise CopyError(f"{link.url} didn't list its spaces")
+        entries = listed.get("spaces") if isinstance(listed, dict) else None
+        if not isinstance(entries, list) or not all(isinstance(entry, dict) and SPACE_ID.fullmatch(str(entry.get("id"))) for entry in entries):
+            raise CopyError("it didn't list its spaces")
+        spaces = [entry["id"] for entry in entries if entry.get("kind") != "device"]
         own, problems = self._keeps(), []
         wanted = [space for space in spaces if space not in own]
         if len(wanted) < len(spaces):

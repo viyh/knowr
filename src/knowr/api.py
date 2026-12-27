@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from knowr import archive, browse, choice, connect, distill, erase, files, hooks, intake, keywords, lint, passwords, review, settings, settle, setup, waiting
+from knowr import archive, browse, choice, connect, copies, distill, erase, files, hooks, intake, keywords, lint, passwords, review, settings, settle, setup, waiting
 from knowr.access import TYPES, Record, records, sent_by
 from knowr.activity import MOST, PAGE, USED_DAYS, Filter
 from knowr.ask import Narrow
@@ -277,7 +277,7 @@ async def timezone(request: Request) -> JSONResponse:
 
 async def list_spaces(request: Request) -> JSONResponse:
     """The spaces the caller can reach, the names of the one it uses when it names none, and of the ones it means by
-    device and user, and for a client, its ID and whether it gets new spaces too."""
+    device and user, for a client, its ID and whether it gets new spaces too, and the copies it can ask."""
     service, caller = _context(request)
     spaces = await run_in_threadpool(service.spaces, caller)
     try:
@@ -287,7 +287,8 @@ async def list_spaces(request: Request) -> JSONResponse:
     names = {space["id"]: space["name"] for space in spaces}
     own = {word: names.get(space or "") for word, space in (await run_in_threadpool(service.own_spaces, caller)).items()}
     client = caller.client and {"id": caller.client.id, "every_space": caller.client.every_space}
-    return JSONResponse({"spaces": spaces, "default_space": names.get(default or ""), "own": own, "client": client})
+    copied = [copy.shown() for copy in await run_in_threadpool(service.copies, caller)]
+    return JSONResponse({"spaces": spaces, "default_space": names.get(default or ""), "own": own, "client": client, "copies": copied})
 
 
 async def show_queue(request: Request) -> JSONResponse:
@@ -295,6 +296,26 @@ async def show_queue(request: Request) -> JSONResponse:
     space = _space(request)
     found = await run_in_threadpool(review.summary, space.repo)
     return JSONResponse({"space": space.name, "changes": [item for item in found if item["status"] == "queued"]})
+
+
+async def copy_endpoint(request: Request) -> Response:
+    """A copy of the space, or 304 if it's still the one that If-None-Match names. A device's own space isn't copied."""
+    service, space = _service(request), _space(request)
+
+    def made() -> tuple[bytes, str]:
+        if owner := service.devices.of_space(space.id):
+            raise ApiError(403, f"{space.name} is the own space of {owner.label}, which isn't copied")
+        here = service.devices.here()
+        assert here is not None
+        with service.index(space).reading() as snapshot:
+            return copies.packed(copies.contents(snapshot, service.devices.kind(space.id), space.senders.name, here))
+
+    body, etag = await run_in_threadpool(made)
+    headers = {"ETag": etag, "Cache-Control": "no-store"}
+    if etag in {tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")}:
+        _record(request).recorded = False
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
 
 
 @records("space", "create")
@@ -881,6 +902,32 @@ async def _own_device(request: Request) -> tuple[Service, Device]:
     return service, device
 
 
+async def list_links(request: Request) -> JSONResponse:
+    """The knowrs on other devices that this one gets copies from, and the copies."""
+    return JSONResponse({"links": await run_in_threadpool(_service(request).links.shown)})
+
+
+@records("link", "create")
+async def add_link(request: Request) -> JSONResponse:
+    """Links to a knowr on another device, and gets the first copies."""
+    service = _service(request)
+    body = _fields(await _body(request), {"url": (str,), "token": (str,), "certificate": (str,), "rules": (bool,)})
+    if not body.get("url") or not body.get("token"):
+        raise ApiError(400, "url and token are required")
+    link = await run_in_threadpool(service.links.add, body["url"], body["token"], body.get("certificate"), bool(body.get("rules")))
+    _record(request).targets = [link.id]
+    await run_in_threadpool(service.links.update)
+    return JSONResponse({"link": next((shown for shown in await run_in_threadpool(service.links.shown) if shown["id"] == link.id), None)})
+
+
+@records("link", "remove")
+async def remove_link(request: Request) -> JSONResponse:
+    """Removes a link, with its token and copies."""
+    link = await run_in_threadpool(_service(request).links.remove, request.path_params["link"])
+    _record(request).targets = [link.id]
+    return JSONResponse({"url": link.url})
+
+
 async def list_users(request: Request) -> JSONResponse:
     service, _ = _context(request)
     names = await run_in_threadpool(service.instance.spaces)
@@ -981,6 +1028,8 @@ async def show_health(request: Request) -> JSONResponse:
     if found["distilling"]["problem"]:
         problem = found["distilling"]["problem"]
         found["problems"].append(problem[:1].upper() + problem[1:])
+    found["links"] = await run_in_threadpool(service.links.shown) if whole else []
+    found["problems"] += [f"The link to {link['url']}: {link['problem']}" for link in found["links"] if link["problem"]]
     found["search"] = await run_in_threadpool(service.searching)
     if found["search"]["problem"]:
         found["problems"].append(f"Searches match words only: {found['search']['problem']}")
@@ -1284,7 +1333,10 @@ def check(request: Request, need: str, *, user: bool = False) -> None:
             request.state.asked = service.asked(name, caller)
             return _about(request, *request.state.asked)
         space = request.state.space = service.space(name, caller, need)
-    except (ApiError, SpaceError):
+    except (ApiError, SpaceError) as error:
+        if isinstance(error, SpaceError) and (copy := service.copy(name, caller)):
+            _about(request, copy)
+            raise ApiError(403, f"{copy.name} is kept on {copy.kept_on}, and only read here; what changes it has to be done there") from None
         with contextlib.suppress(SpaceError):
             _about(request, service.instance.space(name))
         raise

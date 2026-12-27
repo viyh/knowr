@@ -484,3 +484,39 @@ def test_a_container_that_cant_be_repeated_is_refused(container, error):
 def test_a_named_volume_for_the_data_is_kept():
     container = described({"Binds": ["knowr:/data"]}, mounts=[{"Type": "volume", "Name": "knowr", "Destination": "/data"}])
     assert "knowr:/data" in options(container, IMAGE)
+
+
+@pytest.fixture
+def linking(tmp_path):
+    """Runs knowr link against a docker that keeps its words and its input."""
+    (tmp_path / "bin").mkdir()
+    fake = tmp_path / "bin" / "docker"
+    fake.write_text('#!/bin/sh\necho "$*" >"$HOME/words"\ncat >"$HOME/input"\n')
+    fake.chmod(0o755)
+    (tmp_path / "token").write_text("knowr_abc\n")
+    (tmp_path / "ca.crt").write_text("-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----\n")
+
+    def run(*args: str) -> tuple[subprocess.CompletedProcess, str, str]:
+        env = os.environ | {"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path), "KNOWR_CONTAINER": "knowr"}
+        done = subprocess.run(["sh", str(SCRIPT), "link", *args], input="", capture_output=True, text=True, env=env, timeout=60, cwd=tmp_path)
+        return done, *(path.read_text() if (path := tmp_path / name).exists() else "" for name in ("words", "input"))
+
+    return run
+
+
+def test_link_sends_what_its_files_hold_on_standard_input(linking):
+    done, words, given = linking("https://desk.example", "--ca-file", "ca.crt", "--token-file", "token", "--rules")
+    assert done.returncode == 0, done.stderr
+    assert words.split() == ["exec", "-i", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "link", "https://desk.example", "--rules"]
+    assert given == "knowr_abc\n-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----\n"
+
+
+def test_link_lists_and_removes(linking):
+    assert linking()[1].split()[-2:] == ["knowr", "link"]
+    assert linking("https://desk.example", "--remove")[1].split()[-2:] == ["https://desk.example", "--remove"]
+
+
+@pytest.mark.parametrize("args", [["--remove"], ["--rules"], ["https://a.example", "https://b.example"], ["https://a.example", "--token-file", "missing"], ["https://a.example"], ["https://a.example", "--remove", "--rules"], ["--what"]])
+def test_link_refuses_what_it_cant_use(linking, args):
+    done, words, _ = linking(*args)
+    assert done.returncode != 0 and done.stderr and not words

@@ -111,7 +111,7 @@ def send(app, method: str, path: str, key: str | None = None, **headers: str) ->
 
 def filled(path: str, space: str = "crew") -> str:
     """A route's path in space crew, or by its ID."""
-    for name, value in {"space": space, "tool": "codex", "name": "receipt", "client": "c_aaaaaaaaaaaa", "device": "d_aaaaaaaaaaaa", "user": "u_aaaaaaaaaaaa", "record": "x", "action": "pause", "change": "c0000000a", "claim": "k000000"}.items():
+    for name, value in {"space": space, "tool": "codex", "name": "receipt", "client": "c_aaaaaaaaaaaa", "device": "d_aaaaaaaaaaaa", "link": "l_aaaaaaaaaaaa", "user": "u_aaaaaaaaaaaa", "record": "x", "action": "pause", "change": "c0000000a", "claim": "k000000"}.items():
         path = path.replace(f"{{{name}}}", value)
     assert "{" not in path
     return path

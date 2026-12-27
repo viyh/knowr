@@ -13,6 +13,7 @@ from knowr.permissions import ASK, TELL
 from knowr.users import User, Users
 
 if TYPE_CHECKING:
+    from knowr.links import Copy
     from knowr.service import Service
 
 KINDS = ("device", "shared", "user")
@@ -35,16 +36,23 @@ class Place:
 
 def reads(service: "Service", caller: Caller) -> list[Place]:
     """What a client on a device reads when it names no space: every space it may ask there, the device's own first, then
-    shared ones by name, then the user's own. Anyone else reads their default, so there's none here."""
+    shared ones by name, then the user's own, with the copies of other knowrs' in their places. Anyone else reads their default, so there's none here."""
     if caller.client is None or caller.device is None:
         return []
     found = [place(service, caller, service.instance.space(space)) for space in service.instance.spaces() if caller.may(ASK, space)]
+    found += map(copied, service.copies(caller))
     return sorted(found, key=lambda one: (KINDS.index(one.kind), one.name))
 
 
 def place(service: "Service", caller: Caller, space: Space) -> Place:
     """A space as this caller reads it."""
     return Place(service.index(space), space.id, space.name, service.devices.kind(space.id), caller.may(TELL, space.id))
+
+
+def copied(copy: "Copy") -> Place:
+    """A copy of another knowr's space, which nothing here can add to."""
+    space = copy.index.space
+    return Place(copy.index, space.id, space.name, space.kind, False, copy.link.rules, space.kept_on)
 
 
 def make_own(instance: Instance, users: Users, devices: Devices) -> None:

@@ -9,7 +9,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, models, places, review, searching, settings, settle, vacuum
+from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, links, models, places, review, searching, settings, settle, vacuum
 from knowr.activity import Activity
 from knowr.ask import Answer, answer, summary
 from knowr.callers import ADMIN, Caller, Callers
@@ -19,6 +19,7 @@ from knowr.git import GitError
 from knowr.health import Health, load_paused
 from knowr.index import Index
 from knowr.instance import RESERVED, Instance, Space, SpaceError, configured_timezone, seconds
+from knowr.links import Copy, Links
 from knowr.passwords import Checker
 from knowr.permissions import ASK, DISTILL, READS, TELL, VIEW
 from knowr.places import Place
@@ -77,6 +78,7 @@ class Service:
         self.passwords = Checker()
         self._indexes: dict[str, Index] = {}
         self.search = searching.Search(instance)
+        self.links = Links(instance.root, instance.cache, self.search.model, instance.spaces)
         self._lock = threading.Lock()
         self._collecting = threading.Lock()
         self.worksheets = Worksheets()
@@ -303,7 +305,7 @@ class Service:
     def searching(self) -> dict:
         """The search models and the chosen one, and how many claims it has read."""
         with self._lock:
-            progress = [index.progress for index in self._indexes.values()]
+            progress = [index.progress for index in self._indexes.values()] + [copy.index.progress for copy in self.links.copies()]
         return self.search.status(progress)
 
     def read_again(self) -> None:
@@ -316,6 +318,8 @@ class Service:
                     self.refresh(self.instance.space(name))
                 except SpaceError:
                     continue
+            for copy in self.links.copies():
+                copy.index.refresh()
 
         threading.Thread(target=refresh, name="search", daemon=True).start()
 
@@ -329,6 +333,11 @@ class Service:
                     self.index(self.instance.space(name)).reread()
                 except Exception:
                     log.exception("reindexing space %s failed", name)
+            for copy in self.links.copies():
+                try:
+                    copy.index.reread()
+                except Exception:
+                    log.exception("reindexing the copy of space %s failed", copy.index.space.name)
 
         threading.Thread(target=reread, name="reindex", daemon=True).start()
 
@@ -345,9 +354,18 @@ class Service:
         raise ApiError(403, f"{'this client' if caller.client else 'you'} can't do this in space {space.name}: it needs {need}")
 
     def asked(self, which: str, caller: Caller) -> list[Place]:
-        """Where a question is asked: the space with this name or ID, or for _, every one that the caller reads."""
+        """Where a question is asked: the space, or the copy of one, with this name or ID, or for _, every one that the
+        caller reads."""
         found = places.reads(self, caller) if which == DEFAULT_PATH_SPACE else []
-        return found or [places.place(self, caller, self.space(which, caller, ASK))]
+        if found:
+            return found
+        try:
+            return [places.place(self, caller, self.space(which, caller, ASK))]
+        except SpaceError:
+            copy = self.copy(which, caller)
+            if copy is None:
+                raise
+            return [copy]
 
     def _meant(self, which: str, caller: Caller) -> str:
         """The space that a request means by a name, for the names that mean another for each caller."""
@@ -424,6 +442,21 @@ class Service:
             raise SpaceError(f"there's no space named {which!r}")
         self.users.change(caller.user.id, default_space=space.id)
         return space
+
+    def copies(self, caller: Caller) -> list[Copy]:
+        """The copies of other knowrs' spaces that a caller can ask. They're for the device that knowr runs on: its user,
+        when signed in, and each client on it that has every space the device gets."""
+        here = self.devices.here()
+        if here is None or caller.user is None or caller.user.id != here.user:
+            return []
+        if caller.client and not (caller.device and caller.device.id == here.id and here.clients.get(caller.client.id, ()) is None and caller.client.given(ASK)):
+            return []
+        return self.links.copies()
+
+    def copy(self, which: str, caller: Caller) -> Place | None:
+        """The copy with this name or ID that a caller can ask, or with user, the one of the user's own space."""
+        found = map(places.copied, self.copies(caller))
+        return next((space for space in found if which in (space.id, space.name) or (which, space.kind) == ("user", "user")), None)
 
     def index(self, space: Space) -> Index:
         with self._lock:
@@ -669,13 +702,14 @@ class Service:
 
     def instructions(self, caller: Caller, spaces: bool = True) -> str:
         """The MCP server instructions for what the caller may do, then one summary line for each space it can read,
-        unless `spaces` is off."""
-        lines = []
-        for space, name in self.instance.spaces().items() if spaces else ():
-            if not (caller.may(ASK, space) or caller.may(VIEW, space)):
-                continue
+        and each copy, unless `spaces` is off."""
+        lines, found = [], []
+        if spaces:
+            found = [(name, lambda name=name: self.index(self.instance.space(name))) for space, name in self.instance.spaces().items() if caller.may(ASK, space) or caller.may(VIEW, space)]
+            found += [(copy.index.space.name, lambda copy=copy: copy.index) for copy in self.copies(caller)]
+        for name, index in found:
             try:
-                line = summary(self.index(self.instance.space(name)))
+                line = summary(index())
             except Exception:
                 log.exception("summarizing space %s failed", name)
                 continue
@@ -842,6 +876,7 @@ class Service:
 
     def close(self) -> None:
         self.activity.close()
+        self.links.close()
         with self._lock:
             for index in self._indexes.values():
                 index.close()
@@ -863,6 +898,7 @@ def check_files(instance: Instance, users: Users, clients: Clients, devices: Dev
         users.all()
         clients.all()
         devices.all()
+        links.check(instance.root)
         load_paused(instance.paused_file)
         configured_timezone(instance)
     except files.FileError as error:

@@ -5,17 +5,28 @@
   "description": "What GET /v0/s/{space}/copy returns: a space's current claims, for another knowr to answer from.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "space", "ask", "map", "your_files", "sources", "pages"],
+  "required": ["schema", "space", "device", "ask", "map", "your_files", "sources", "pages"],
   "properties": {
     "schema": {"const": "knowr.copy/0"},
     "space": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "description"],
+      "required": ["id", "name", "kind", "description"],
       "properties": {
         "id": {"$ref": "#/$defs/space"},
         "name": {"$ref": "#/$defs/line"},
+        "kind": {"enum": ["user", "shared"], "description": "Whether it's its user's own, or shared. A device's own space is never copied."},
         "description": {"type": "string"}
+      }
+    },
+    "device": {
+      "type": "object",
+      "description": "The device that keeps the space.",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": {"$ref": "#/$defs/line"},
+        "name": {"anyOf": [{"$ref": "#/$defs/line"}, {"type": "null"}], "description": "Null until something on it connects."}
       }
     },
     "ask": {
