@@ -677,6 +677,7 @@ def test_the_same_path_on_two_devices_is_two_files(served):
         refused = push(who, "The ferns are watered on day 5.\n", "ferns")
         assert (refused["status"], refused["reason"]) == ("rejected", "other-device") and refused["error"] == f"desk already sends {path} to ferns, where a file comes from one device"
     assert push(desk, "The ferns are watered on day 6.\n", "ferns")["status"] == "stored", "its own newer version is taken"
+    assert push(laptop, "No longer in its folder.\n", "ferns", deleted=True)["status"] == "stored" and not latest(desk, "ferns")["deleted"], "one device's file being gone says nothing of another's"
     push(desk, "No longer in its folder.\n", "ferns", deleted=True)
     assert push(laptop, "The ferns are watered on day 7.\n", "ferns")["status"] == "stored" and latest(desk, "ferns")["deleted"]
 

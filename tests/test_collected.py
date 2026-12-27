@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from knowr import close, distill, intake, review, settings, waiting
+from knowr import close, distill, intake, review, settings, vacuum, waiting
 from knowr.pages import parse_page
 from tests.test_operations import skip_rest
 from tests.conftest import serving
@@ -277,6 +277,16 @@ def test_a_file_given_another_space_takes_its_claims_with_it(service):
     for spaces in ("spaces: {me: ['**']}", "exclude: [none.md]"):
         path.write_text(f"version: 0\nfolders:\n  - {{name: press, preset: projects, projects: [{PRESS}], {spaces}}}\n")
         assert service.check_collected() == 0 and claims(service, HOSTS) == [stays], "it's the same space"
+
+
+def test_a_space_named_in_two_ways_gets_one_change(service):
+    kiln = shared(service, "kiln-app")
+    ways = (f", spaces: {{kiln-app: [CLAUDE.md], {kiln.id}: [AGENTS.md]}}", "")
+    before, now = (vacuum.parse_folders(f"version: 0\nfolders:\n  - {{name: orchard, preset: projects, projects: [{ORCHARD}]{spaces}}}\n") for spaces in ways)
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        service.batch(kiln, [intake.Item(f"The {name} hangs by the door.\n", "text/markdown", None, origin(f"{ORCHARD}/{name}", "projects", "project-instructions", ORCHARD))], "test", None)
+    [(space, left)] = service.leaving(before, now)
+    assert space.id == kiln.id and sorted(row["path"] for row in left) == [f"{ORCHARD}/AGENTS.md", f"{ORCHARD}/CLAUDE.md"]
 
 
 def test_what_no_list_named_is_left_alone(service):

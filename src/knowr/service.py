@@ -643,7 +643,7 @@ class Service:
 
     def _sent_elsewhere(self, space: Space, items: list[intake.Item], device: str | None) -> dict[int, dict]:
         """The refusal for each file that another device already sends to a user's or shared space, by its place among
-        the items."""
+        the items. A record that a file is gone is never refused."""
         if self.devices.kind(space.id) == "device":
             return {}
         others = [other for other in self.devices.all() if (None if other.here else other.id) != device]
@@ -652,7 +652,7 @@ class Service:
             for other in others:
                 rows = self.origins(space, tool, device=None if other.here else other.id)
                 for at, item in enumerate(items):
-                    if item.origin and item.origin["tool"] == tool and (row := rows.get(item.origin["path"])) and not row["deleted"]:
+                    if item.origin and item.origin["tool"] == tool and not item.origin.get("deleted") and (row := rows.get(item.origin["path"])) and not row["deleted"]:
                         error = f"{other.label} already sends {row['path']} to {space.name}, where a file comes from one device"
                         found[at] = {"status": "rejected", "reason": vacuum.OTHER_DEVICE, "error": error, "problems": []}
         return found
@@ -681,8 +681,9 @@ class Service:
             return removed
 
     def leaving(self, before: vacuum.VacuumFile, now: vacuum.VacuumFile) -> list[tuple[Space, list[dict]]]:
-        """The origins of the files that go from each space when the vacuum's list changes."""
-        found = []
+        """The origins of the files that go from each space when the vacuum's list changes, once for a space that the list
+        names in two ways."""
+        found: dict[str, tuple[Space, list[dict]]] = {}
         for given in dict.fromkeys(["", *(name for folder in before.folders for name, _ in folder.spaces)]):
             space = self.vacuum_space(given or before.space) if before.folders else None
             left = [
@@ -692,8 +693,8 @@ class Service:
                 if vacuum.goes_to(before.folders, tool, path) == given and not self._stays(space, vacuum.goes_to(now.folders, tool, path), now.space)
             ]
             if space and left:
-                found.append((space, left))
-        return found
+                found.setdefault(space.id, (space, []))[1].extend(left)
+        return list(found.values())
 
     def losing(self, before: vacuum.VacuumFile, now: vacuum.VacuumFile) -> list[str]:
         """How many claims go from each space when the vacuum's list changes, for the page that changes it."""
