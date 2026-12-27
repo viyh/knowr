@@ -3,6 +3,13 @@ __pycache__/
 .pytest_cache/
 dist/
 .DS_Store
+# Settings for one computer, and secrets.
+.idea/
+.vscode/
+.claude/settings.local.json
+.env
+.env.*
+*.key
 # Local scratch, eval output, and your own eval cases.
 tmp/
 eval/results/
