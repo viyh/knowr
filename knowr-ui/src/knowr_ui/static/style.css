@@ -684,7 +684,9 @@ button.copy { flex: none; width: 34px; min-height: 34px; padding: 0; justify-con
 
 /* Configuration */
 
-.tabs { display: flex; flex-wrap: wrap; gap: 2px 4px; border-bottom: 1px solid var(--line); }
+.tabs-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); }
+.tabs-row button { flex: none; min-height: 30px; padding: 0 11px; font-size: 13px; }
+.tabs { display: flex; flex-wrap: wrap; align-self: end; gap: 2px 4px; }
 .tabs a { padding: 8px 12px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--soft); font-weight: 550; }
 .tabs a:hover { color: var(--ink); text-decoration: none; }
 .tabs a.here { border-color: var(--accent); color: var(--accent); }
@@ -694,13 +696,15 @@ button.copy { flex: none; width: 34px; min-height: 34px; padding: 0; justify-con
 .setting label, .setting strong { font-weight: 580; }
 .setting p { max-width: 64ch; font-size: 13.5px; color: var(--soft); }
 .setting .chosen { display: block; margin-top: 5px; }
-.setting .usual { color: var(--faint); white-space: nowrap; }
-.setting .usual .link { margin: 0; }
+.setting .value { display: grid; justify-items: start; gap: 4px; }
+.setting .value:has(> [role="switch"]) { justify-items: end; }
+.setting.tall .value { justify-items: stretch; }
+.setting small { font-size: 12.5px; color: var(--faint); }
 .setting.changed::before { content: ""; position: absolute; top: 13px; bottom: 11px; left: -11px; width: 3px; border-radius: 2px; background: var(--change); }
 .box-head + .setting.changed::before { top: 5px; }
 .setting.changed:last-child::before { bottom: 0; }
 .setting.tall { grid-template-columns: minmax(0, 1fr); }
-.setting > select, .setting > input:not([type="checkbox"]) { width: 250px; }
+.setting > select, .setting .value > select, .setting .value > input:not([type="checkbox"]) { width: 250px; }
 .setting .controls { align-items: center; justify-content: flex-end; flex-wrap: wrap; }
 .quantity { display: flex; align-items: center; gap: 8px; }
 .quantity input { width: 96px; }
@@ -802,7 +806,8 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
   .box { overflow-x: auto; }
   .actions:has(.choices) { position: static; }
   .setting { grid-template-columns: minmax(0, 1fr); }
-  .setting:has(> [role="switch"]) { grid-template-columns: minmax(0, 1fr) auto; }
+  .tabs-row { flex-wrap: wrap; padding-bottom: 8px; }
+  .setting:has([role="switch"]) { grid-template-columns: minmax(0, 1fr) auto; }
   .setting .controls { justify-content: flex-start; }
   .entry { flex-direction: column; align-items: stretch; }
   .saving-box { flex-direction: column; align-items: stretch; gap: 10px; }

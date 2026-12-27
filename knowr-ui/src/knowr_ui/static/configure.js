@@ -148,6 +148,13 @@ const SETTINGS = {
   ],
 };
 
+/** The vacuum's times. They're in its own file, not with the other settings. */
+const VACUUM = "vacuum.";
+const TIMING = [
+  ["vacuum.interval", "Check every", "How often it looks for new and changed files.", { units: TIME_UNITS }],
+  ["vacuum.settle", "Wait until unchanged for", "So a file you're still editing isn't sent halfway.", { units: TIME_UNITS }],
+];
+
 let drafts = new Map();
 let drafted = null;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -229,7 +236,7 @@ function rows(kind, value, change) {
 
 /** The field for one setting. */
 function field(key, label, setting, extra, value, change) {
-  const named = { id: key, "aria-describedby": `${key}-note` };
+  const named = { id: key, "aria-describedby": `${key}-note ${key}-default` };
   if (extra.rows) return rows(extra.rows, value, change);
   if (extra.units) return duration(value, extra.units, change, label);
   if (extra.lines) return h("textarea", { ...named, rows: Math.max(2, value.length + 1), spellcheck: "false", oninput: (event) => change(split(event.target.value)) }, value.join("\n"));
@@ -246,40 +253,56 @@ function field(key, label, setting, extra, value, change) {
   return h("input", { ...named, value: value ?? "", list: extra.zones ? "zones" : null, placeholder: extra.zones ? "UTC" : null, spellcheck: "false", oninput: (event) => change(event.target.value.trim() || null) });
 }
 
-function shownDefault(setting, extra) {
-  const { default: value } = setting;
-  if (value === null || value === undefined || extra.rows || extra.long || Array.isArray(value)) return null;
+/** A setting's default in words. */
+function shownDefault({ default: value }, extra) {
+  if (value === null) return extra.unset ?? (extra.zones ? "UTC" : "none");
   if (typeof value === "boolean") return value ? "on" : "off";
+  if (value.length === 0) return "none";
+  if (Array.isArray(value)) return value.join(", ");
   if (extra.choices) return extra.choices[value];
   if (extra.units) return `${parseInt(value, 10)} ${extra.units[value.at(-1)]}`.replace(/^(1 .*)s$/, "$1");
   return value.toLocaleString();
 }
 
-/** One setting: its name, what it does, its field, and a way back to the default. */
-function row(found, [key, label, text, extra = {}], changed) {
-  const setting = found.settings[key];
+const valueOf = (key, setting) => (drafts.has(key) ? drafts.get(key) : setting.value);
+
+/** Keeps a setting's new value until it's saved, or forgets it when it's the saved one. */
+function draft(key, setting, value) {
+  if (same(value, setting.value)) drafts.delete(key);
+  else drafts.set(key, value);
+}
+
+/** One setting: its name, what it does, its field, and its default. */
+function row(settings, [key, label, text, extra = {}], changed) {
+  const setting = settings[key];
+  const group = extra.rows || extra.units;
   const box = h("div", { class: `setting${extra.rows || extra.long || extra.lines ? " tall" : ""}` });
-  const draw = () => {
-    const value = drafts.has(key) ? drafts.get(key) : setting.value;
-    const note = h("p", { id: `${key}-note` });
-    const mark = () => {
-      const now = drafts.has(key) ? drafts.get(key) : setting.value;
-      const usual = shownDefault(setting, extra);
-      box.classList.toggle("changed", drafts.has(key));
-      fill(note, text, text && usual !== null && !same(now, setting.default) && " ",
-        usual !== null && !same(now, setting.default) && h("span", { class: "usual" }, `Default: ${usual}. `, h("button", { type: "button", class: "link", onclick: () => { put(setting.default); draw(); } }, "Use it")));
-    };
-    const put = (next) => {
-      if (same(next, setting.value)) drafts.delete(key);
-      else drafts.set(key, next);
-      mark();
-      changed();
-    };
-    fill(box, h("div", null, h(extra.rows || extra.units ? "strong" : "label", { for: extra.rows || extra.units ? null : key, title: key.replace(/^\w+\./, "") }, label), note), field(key, label, setting, extra, value, put));
+  const mark = () => box.classList.toggle("changed", drafts.has(key));
+  const put = (value) => {
+    draft(key, setting, value);
     mark();
+    changed();
+  };
+  fill(box,
+    h("div", null, h(group ? "strong" : "label", { for: group ? null : key, title: key.replace(/^\w+\./, "") }, label), h("p", { id: `${key}-note` }, text)),
+    h("div", { class: "value" }, field(key, label, setting, extra, valueOf(key, setting), put), h("small", { id: `${key}-default` }, `Default: ${shownDefault(setting, extra)}`)));
+  mark();
+  return box;
+}
+
+/** Puts every setting on a page back to its default, as changes to save. */
+function resetting(settings, reload) {
+  const button = h("button", { onclick: () => {
+    for (const [key, setting] of Object.entries(settings())) draft(key, setting, setting.default);
+    return reload();
+  } }, "Reset to defaults");
+  const draw = () => {
+    const shown = Object.entries(settings());
+    button.hidden = shown.length === 0;
+    button.disabled = shown.every(([key, setting]) => same(valueOf(key, setting), setting.default));
   };
   draw();
-  return box;
+  return [button, draw];
 }
 
 /** Where unsaved changes wait, what a save would loosen, and what went wrong with it. */
@@ -293,7 +316,14 @@ function saving(found, reload) {
       try {
         const versions = Object.fromEntries(Object.entries(found.files).map(([name, file]) => [name, file.version]));
         const zone = drafts.has("instance.timezone");
-        await api.saveSettings(state.space, { settings: Object.fromEntries(drafts), versions, confirm: Boolean(confirm) });
+        const times = [...drafts].filter(([key]) => key.startsWith(VACUUM));
+        const settings = [...drafts].filter(([key]) => !key.startsWith(VACUUM));
+        if (settings.length) await api.saveSettings(state.space, { settings: Object.fromEntries(settings), versions, confirm: Boolean(confirm) });
+        for (const [key] of settings) drafts.delete(key);
+        if (times.length) {
+          const { watch, version } = await api.vacuum();
+          await api.saveVacuum({ watch: { ...watch, ...Object.fromEntries(times.map(([key, value]) => [key.slice(VACUUM.length), value])) }, version });
+        }
         drafts.clear();
         toast(zone ? "Saved. The time zone changes when knowr restarts." : "Saved");
         await refresh();
@@ -589,7 +619,7 @@ function folderForm(found, item, index, close, save) {
   return h("form", { class: "editor", onsubmit: (event) => event.preventDefault() }, h("h3", null, item ? `Change ${item.name}` : "Add a folder"), parts, ending);
 }
 
-async function vacuumTab() {
+async function vacuumTab(changed) {
   let [found, health] = await Promise.all([api.vacuum(), read()]);
   let editing = null;
   const list = h("div");
@@ -637,12 +667,8 @@ async function vacuumTab() {
     editing = null;
     draw();
   };
-  const watch = (key, label, text) => {
-    const box = h("div", { class: "setting" });
-    let value = found.watch[key] ?? found.defaults[key].replace(/^(\d+)s$/, (all, number) => (number % 60 ? all : `${number / 60}m`));
-    const button = h("button", { class: "primary", hidden: true, onclick: () => save({ watch: { ...found.watch, [key]: value } }, "Saved").catch((error) => toast(error.message, { bad: true })) }, "Save");
-    return fill(box, h("div", null, h("strong", null, label), h("p", null, text)), h("div", { class: "controls" }, duration(value, TIME_UNITS, (next) => { value = next; button.hidden = !next; }, label), button));
-  };
+  const inMinutes = (time) => time.replace(/^(\d+)s$/, (all, number) => (number % 60 ? all : `${number / 60}m`));
+  const timing = () => Object.fromEntries(found.folders.length ? Object.entries(found.defaults).map(([name, time]) => [`${VACUUM}${name}`, { value: inMinutes(found.watch[name] ?? time), default: inMinutes(time) }]) : []);
   const add = h("div", { class: "controls" }, h("button", { class: "tinted", onclick: () => { editing = ""; draw(); } }, icon("plus"), "Add a folder"));
   const draw = () => {
     add.hidden = editing === "";
@@ -657,10 +683,11 @@ async function vacuumTab() {
       found.folders.length === 0 && editing !== "" && h("p", { class: "none" }, "No folders yet. Add the agents whose memory knowr should collect."),
       found.folders.length > 0 && editing !== "" && !found.folders.some((folder) => folder.preset === "projects") && h("p", { class: "none" }, "knowr doesn't read your projects' own files, such as AGENTS.md. Add Project files to collect them."));
     fill(times, found.folders.length > 0 && box("Timing", {},
-      watch("interval", "Check every", "How often it looks for new and changed files."),
-      watch("settle", "Wait until unchanged for", "So a file you're still editing isn't sent halfway."),
+      TIMING.map((item) => row(timing(), item, changed)),
       state.spaces.length > 1 && h("div", { class: "setting" }, h("div", null, h("label", { for: "vacuum-space" }, "Space"), h("p", null, "Where it sends what it collects.")),
         h("select", { id: "vacuum-space", onchange: (event) => save({ space: event.target.value }, "Saved").catch((error) => toast(error.message, { bad: true })) }, state.spaces.map((space) => h("option", { value: space.name, selected: space.name === found.space }, space.name))))));
+    if (!found.folders.length) for (const [key] of TIMING) drafts.delete(key);
+    changed();
   };
   draw();
   drawCommand();
@@ -673,7 +700,7 @@ async function vacuumTab() {
     health = await read();
     drawCommand();
     drawAsked();
-  }];
+  }, timing];
 }
 
 // The page
@@ -688,15 +715,19 @@ export async function configurationView(tab = "general") {
   }
   const own = tab in SETTINGS;
   const reload = () => dispatchEvent(new HashChangeEvent("hashchange"));
-  const [found, health, [content, update]] = await Promise.all([
-    api.settings(state.space), tab === "general" || tab === "search" ? read() : null, tab === "models" ? modelsTab() : tab === "vacuum" ? vacuumTab() : [[], null],
+  let changed = () => {};
+  const [found, health, [content, update, timing]] = await Promise.all([
+    api.settings(state.space), tab === "general" || tab === "search" ? read() : null, tab === "models" ? modelsTab() : tab === "vacuum" ? vacuumTab(() => changed()) : [[], null],
   ]);
-  const [bar, changed] = saving(found, reload);
+  const [bar, tally] = saving(found, reload);
+  const settings = own ? Object.fromEntries(SETTINGS[tab].flatMap(([, list]) => list.map(([key]) => [key, found.settings[key]]))) : null;
+  const [reset, check] = own || timing ? resetting(timing ?? (() => settings), reload) : [];
+  if (reset) changed = () => { tally(); check(); };
   const guides = { distilling: GUIDES.distilling, defrag: GUIDES.defrag, search: GUIDES.searching };
   const page = h("div", { class: "column wide configuration" },
     heading("Configuration", state.spaces.length > 1 ? `Settings for the ${state.space} space, and for knowr itself.` : null),
-    h("nav", { class: "tabs", "aria-label": "Settings" }, Object.entries(TABS).map(([name, title]) => h("a", { href: link("configuration", name), class: name === tab ? "here" : null, "aria-current": name === tab ? "page" : null }, title))),
-    own && SETTINGS[tab].map(([title, list], index) => box(title, { beside: index === 0 && guides[tab] && guide(...guides[tab]) }, list.map((item) => row(found, typeof item[2] === "function" ? item.with(2, item[2](health)) : item, changed)))),
+    h("div", { class: "tabs-row" }, h("nav", { class: "tabs", "aria-label": "Settings" }, Object.entries(TABS).map(([name, title]) => h("a", { href: link("configuration", name), class: name === tab ? "here" : null, "aria-current": name === tab ? "page" : null }, title))), reset),
+    own && SETTINGS[tab].map(([title, list], index) => box(title, { beside: index === 0 && guides[tab] && guide(...guides[tab]) }, list.map((item) => row(settings, typeof item[2] === "function" ? item.with(2, item[2](health)) : item, changed)))),
     tab === "general" && [server(health), zones()], content, bar);
   follow(page, update ?? (() => {}));
   return page;
