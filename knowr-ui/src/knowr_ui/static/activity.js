@@ -187,6 +187,7 @@ const PARTS = {
   pages: (path, record) => pageLink(record, path),
   sources: (source) => h("code", { title: "The checksum at the end of the source's file name" }, source),
   changes: (change, record) => linkIn(record, "change", change, code(change)),
+  spaces: (id) => state.spaces.find((space) => space.id === id)?.name ?? code(id),
   targets: (name, { mode }) => (mode === "log" ? h("a", { href: link("activity", new URLSearchParams({ period: "all", trigger: "any", search: name })) }, code(name)) : name),
 };
 

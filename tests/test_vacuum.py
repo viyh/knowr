@@ -123,18 +123,18 @@ def vacuum_cli(tree: Tree, *args: str) -> int:
     return main(["vacuum", "claude-code", "--root", str(tree.mounts), *args])
 
 
-def git(served, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(served.root / "data" / "spaces" / "me"), *args], capture_output=True, text=True, check=True).stdout
+def git(served, *args: str, space: str = "me") -> str:
+    return subprocess.run(["git", "-C", str(served.root / "data" / "spaces" / space), *args], capture_output=True, text=True, check=True).stdout
 
 
-def stored(served) -> dict[str, list[dict]]:
-    """Each change's envelopes, by change id."""
+def stored(served, space: str = "me") -> dict[str, list[dict]]:
+    """Each change's envelopes in a space, by change id."""
     found = {}
-    for ref in git(served, "for-each-ref", "--format=%(refname)", "refs/heads/knowr/c/").split():
-        names = git(served, "diff", "--name-only", f"main...{ref}").split()
+    for ref in git(served, "for-each-ref", "--format=%(refname)", "refs/heads/knowr/c/", space=space).split():
+        names = git(served, "diff", "--name-only", f"main...{ref}", space=space).split()
         sources = {name.rsplit(".", 1)[0]: name for name in names if not name.endswith(".json")}
         found[ref.rsplit("/", 1)[1]] = [
-            json.loads(git(served, "show", f"{ref}:{name}")) | {"source": sources[name.removesuffix(".json")]} for name in names if name.endswith(".json")
+            json.loads(git(served, "show", f"{ref}:{name}", space=space)) | {"source": sources[name.removesuffix(".json")]} for name in names if name.endswith(".json")
         ]
     return found
 
@@ -1319,7 +1319,7 @@ def test_the_vacuum_pushes_over_http_with_a_token(service, tree, tmp_path, monke
     monkeypatch.setenv("KNOWR_TOKEN_FILE", str(token_file))
     monkeypatch.setenv("KNOWR_SOCKET", str(tmp_path / "no-socket"))
     assert vacuum_cli(tree) == 0
-    envelopes = [envelope for group in stored(service).values() for envelope in group]
+    envelopes = [envelope for group in stored(service, "laptop").values() for envelope in group]
     assert len(envelopes) == 6
     assert {(e["client_id"], e["channel"], e["client"]) for e in envelopes} == {(service.local("GET", "/v0/admin/clients").body["clients"][0]["id"], "vacuum", vacuum.CLIENT)}
     assert token not in capsys.readouterr().out + service.logged()

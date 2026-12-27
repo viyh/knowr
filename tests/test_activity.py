@@ -259,6 +259,17 @@ def test_records_from_before_spaces_had_ids_count_for_the_space_they_name(log, c
     activity.close()
 
 
+def test_an_answer_from_several_spaces_counts_for_each(log, activity, clock):
+    both = written(log, clock, [NOON], space=None, spaces=[IDS["me"], IDS["boats"]], mode="search", close=True, claims=["k111111"])
+    [mine] = written(log, clock, [NOON + timedelta(minutes=1)], claims=["k111111"])
+    find = lambda space: ids(activity.find(Filter(fields={"space": [space]})))
+    assert find(IDS["boats"]) == both and find(IDS["me"]) == [mine, *both]
+    found, one = activity.one(both[0])["record"], activity.one(mine)["record"]
+    assert (found["space"], found["space_id"], found["spaces"], one["spaces"]) == (None, None, [IDS["me"], IDS["boats"]], [IDS["me"]])
+    assert [activity.used(IDS[space], "claim")["k111111"]["times"] for space in ("me", "boats")] == [2, 1]
+    assert {space: week["searches"] for space, week in activity.recent()["week"].items()} == {IDS["me"]: 1, IDS["boats"]: 1}
+
+
 def test_recent_use_adds_up_by_space_and_client(log, activity, clock):
     assert activity.recent() == {"week": {}, "searches": {"hour": 0, "average": None}, "vacuumed": {"hour": 0}, "refused": {"count": 0, "last": None}, "clients": []}
     write = lambda **values: log.write(record(clock, **values))

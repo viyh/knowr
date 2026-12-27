@@ -143,11 +143,27 @@ class Clients:
             _in_order(CLIENT_TYPES[type].given if permissions is None and type in CLIENT_TYPES else permissions or ()), expires, sender=sender, tool=tool,
         )  # fmt: skip
         self._check(client)
+        self._check_spaces(client)
         with self._file.changing() as entries:
-            if any((entry["name"], entry.get("user")) == (name, user) for entry in entries):
-                raise ClientError(f"there's already a client named {name!r}")
+            self._check_free(client, entries)
             entries.append(_entry(client))
         return client, token
+
+    def check(self, name: str, type: str, user: str | None, permissions: Iterable[str], *, expires: str | None = None, tool: str | None = None, **_: object) -> None:
+        """Raises if add() would for this client, whatever its spaces are."""
+        client = Client("", name, type, _stamp(self._now()), "", user, permissions=_in_order(permissions), expires=expires, tool=tool)
+        self._check(client)
+        self._check_free(client, self._file.read())
+
+    def match(self, spaces: Mapping[str, Collection[str]]) -> None:
+        """Gives clients these spaces, by their IDs, in place of the ones they have. One that would have none stays."""
+        held = {client.id: client.spaces for client in self.all()}
+        changed = {client: sorted(found) for client, found in spaces.items() if found and client in held and tuple(sorted(found)) != held[client]}
+        if changed:
+            with self._file.changing() as entries:
+                for entry in entries:
+                    entry["spaces"] = changed.get(entry["id"], entry.get("spaces"))
+                entries[:] = [_entry(_client(entry)) for entry in entries]
 
     def rule_tools(self, beside: Collection[str], user: User | None, space: str) -> frozenset[str]:
         """The tools whose memory files can set rules in a space, when a vacuum of the user's sends them: those of the
@@ -164,6 +180,7 @@ class Clients:
         """Adds an agent from its token's hash, and what its sources were recorded under."""
         client = Client(new_id("c"), self.free_name(name, user), "agent", _stamp(self._now()), sha256, user, tuple(spaces), permissions=_in_order(permissions), sender=sender)
         self._check(client)
+        self._check_spaces(client)
         with self._file.changing() as entries:
             entries.append(_entry(client))
 
@@ -198,6 +215,7 @@ class Clients:
             if spaces is not None or every_space:
                 changed = replace(changed, spaces=tuple(sorted(set(spaces or ()))), every_space=every_space)
             self._check(changed)
+            self._check_spaces(changed)
             entries[at] = _entry(changed)
         return changed
 
@@ -220,15 +238,6 @@ class Clients:
             raise ClientError("a client needs at least one permission")
         if kind.shared != (client.user is None):
             raise ClientError(f"a client of type {client.type} {'belongs to no user' if kind.shared else 'needs a user'}")
-        if client.every_space and not kind.shared:
-            raise ClientError(f"a client of type {client.type} can't have every space; name the ones it can use")
-        if client.every_space and client.spaces:
-            raise ClientError("give a client some spaces or every space, not both")
-        if not client.every_space and not client.spaces:
-            raise ClientError("a client needs at least one space")
-        for space in client.spaces:
-            if not SPACE_ID.fullmatch(space):
-                raise ClientError(f"{space!r} isn't a space's ID")
         if kind.dated and not client.expires:
             raise ClientError(f"a client of type {client.type} needs an end date")
         if client.expires:
@@ -240,6 +249,21 @@ class Clients:
                 raise ClientError(f"{client.expires!r} isn't a time with its zone, such as 2026-03-04T08:00:00Z")
             if end <= self._now():
                 raise ClientError("the end date has passed")
+
+    def _check_spaces(self, client: Client) -> None:
+        if client.every_space and not client.shared:
+            raise ClientError(f"a client of type {client.type} can't have every space; name the ones it can use")
+        if client.every_space and client.spaces:
+            raise ClientError("give a client some spaces or every space, not both")
+        if not client.every_space and not client.spaces:
+            raise ClientError("a client needs at least one space")
+        for space in client.spaces:
+            if not SPACE_ID.fullmatch(space):
+                raise ClientError(f"{space!r} isn't a space's ID")
+
+    def _check_free(self, client: Client, entries: list[dict]) -> None:
+        if any((entry["name"], entry.get("user")) == (client.name, client.user) for entry in entries):
+            raise ClientError(f"there's already a client named {client.name!r}")
 
 
 def _client(entry: dict) -> Client:

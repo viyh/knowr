@@ -40,7 +40,7 @@ AFTER = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)(?:_([0-9a-f-]
 """Where a page of records starts: after a record, by its time and ID, or before a time."""
 ACCESS = {
     "version": "BIGINT", "id": "VARCHAR", "time": "TIMESTAMP", "type": "VARCHAR", "action": "VARCHAR", "mode": "VARCHAR", "trigger": "VARCHAR",
-    "outcome": "VARCHAR", "status": "BIGINT", "reason": "VARCHAR", "space": "VARCHAR", "space_id": "VARCHAR", "client": "VARCHAR", "client_version": "VARCHAR", "client_id": "VARCHAR", "client_name": "VARCHAR",
+    "outcome": "VARCHAR", "status": "BIGINT", "reason": "VARCHAR", "space": "VARCHAR", "space_id": "VARCHAR", "spaces": "VARCHAR[]", "client": "VARCHAR", "client_version": "VARCHAR", "client_id": "VARCHAR", "client_name": "VARCHAR",
     "interface": "VARCHAR", "session": "VARCHAR", "token": "VARCHAR", "user": "VARCHAR", "user_id": "VARCHAR", "duration_ms": "BIGINT", "input_chars": "BIGINT",
     "output_chars": "BIGINT", "found": "BIGINT", "close": "BOOLEAN", "claims": "VARCHAR[]", "pages": "VARCHAR[]", "sources": "VARCHAR[]",
     "changes": "VARCHAR[]", "targets": "VARCHAR[]",
@@ -126,8 +126,9 @@ class Activity:
             if name not in ACCESS:
                 raise ValueError(f"records have no {name}")
             columns = (name, f"{name}_id") if name in ("client", "space") else (name,)
-            clauses.append(f"({' OR '.join(f'list_contains(?, a."{column}")' for column in columns)})")
-            values += [list(allowed)] * len(columns)
+            either = [f'list_contains(?, a."{column}")' for column in columns] + (["list_has_any(?, a.spaces)"] if name == "space" else [])
+            clauses.append(f"({' OR '.join(either)})")
+            values += [list(allowed)] * len(either)
         clauses += [f"contains({SEARCHED}, ?)"] * len(words)
         records, paths = self._access(access)
         joined = ""
@@ -218,8 +219,8 @@ class Activity:
             INSERT INTO uses
             WITH today AS MATERIALIZED ({source})
             SELECT ?, space, kind, name, arg_max(called, time), max(time) FILTER (NOT start), count(*) FILTER (NOT start), count(*) FILTER (start) FROM (
-                SELECT space_id AS space, 'claim' AS kind, unnest(claims) AS name, NULL AS called, time, trigger = 'session' AS start FROM today WHERE {asked}
-                UNION ALL SELECT space_id, 'page', unnest(pages), NULL, time, trigger = 'session' FROM today WHERE {asked}
+                SELECT space, 'claim' AS kind, unnest(claims) AS name, NULL AS called, time, trigger = 'session' AS start FROM (SELECT * REPLACE (unnest(spaces) AS space) FROM today WHERE {asked})
+                UNION ALL SELECT space, 'page', unnest(pages), NULL, time, trigger = 'session' FROM (SELECT * REPLACE (unnest(spaces) AS space) FROM today WHERE {asked})
                 UNION ALL SELECT NULL, 'client', coalesce(client_id, client), coalesce(client_name, client), time, false FROM today WHERE outcome = 'ok'
             ) GROUP BY ALL
             """,
@@ -252,10 +253,10 @@ class Activity:
         got = "len(claims) + len(pages) + len(sources) > 0"
         week = self._run(
             f"""
-            SELECT space_id, count(*) FILTER (trigger = 'session'), count(*) FILTER (trigger = 'session' AND {got}),
+            SELECT space, count(*) FILTER (trigger = 'session'), count(*) FILTER (trigger = 'session' AND {got}),
                    count(*) FILTER (trigger = 'prompt'), count(*) FILTER (trigger = 'prompt' AND {got}),
                    count(*) FILTER (trigger = 'call' AND close IS NOT NULL), count(*) FILTER (trigger = 'call' AND NOT close)
-            FROM recent WHERE action = 'ask' AND outcome = 'ok' AND space_id IS NOT NULL GROUP BY space_id
+            FROM (SELECT * REPLACE (unnest(spaces) AS space) FROM recent WHERE action = 'ask' AND outcome = 'ok') GROUP BY space
             """
         )
         hour = [_plain(now - timedelta(hours=1))]
@@ -277,10 +278,11 @@ class Activity:
     # Reading
 
     def _access(self, paths: Sequence[Path]) -> tuple[str, list[Any]]:
-        """SQL for the access records in some files, and its values, each with its space's ID."""
+        """SQL for the access records in some files, and its values, each with its spaces' IDs."""
         source, values = _source(ACCESS, paths)
         names = self.logged_as()
-        return f"SELECT * REPLACE (coalesce(space_id, map(?::VARCHAR[], ?::VARCHAR[])[space]) AS space_id) FROM ({source})", [list(names), list(names.values()), *values]
+        known = f"SELECT * REPLACE (coalesce(space_id, map(?::VARCHAR[], ?::VARCHAR[])[space]) AS space_id) FROM ({source})"
+        return f"SELECT * REPLACE (CASE WHEN len(spaces) > 0 THEN spaces ELSE list_filter([space_id], lambda one: one IS NOT NULL) END AS spaces) FROM ({known})", [list(names), list(names.values()), *values]
 
     def _run(self, sql: str, values: Sequence[Any] = ()) -> list[tuple]:
         """A query's rows, on a connection that can read the logs and nothing else."""

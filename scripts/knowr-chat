@@ -90,7 +90,7 @@ def keep_token(space: str) -> None:
     """Keeps the chat's own token: the one it has, if it still works, or a new one."""
     kept = PRIVATE / f"{CONTAINER}-chat"
     os.environ["KNOWR_SIGN_IN"] = read(PRIVATE / "sign-in")
-    token = knowr(["client", "add", "knowr-chat", "--space", space, "--number", "--kept"], read(kept), "KNOWR_SIGN_IN").strip()
+    token = knowr(["client", "add", "knowr-chat", *(["--space", space] if space != DEFAULT_SPACE else []), "--number", "--kept"], read(kept), "KNOWR_SIGN_IN").strip()
     if token != read(kept):
         PRIVATE.mkdir(mode=0o700, parents=True, exist_ok=True)
         new = kept.with_name(kept.name + ".new")
@@ -241,7 +241,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("model", help="the Ollama model, such as muse-glimmer-1.5:30b")
     parser.add_argument("question", nargs="*", help="the question to ask; leave it out to start a chat")
-    parser.add_argument("--space", default=DEFAULT_SPACE, help="the knowr space to use (default: your default space)")
+    parser.add_argument("--space", default=DEFAULT_SPACE, help="the knowr space to use (default: this device's own)")
     args = parser.parse_args()
 
     try:

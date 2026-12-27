@@ -14,7 +14,7 @@ Usage: knowr-distill [MODEL] [options]
   MODEL               the model to distill with, named in models.yaml in knowr's
                       data folder (default: the one chosen before)
   --space NAME        the space to distill, by its name or ID
-                      (default: your default space)
+                      (default: every space, and new ones too)
   --interval TIME     how often to check for queued changes, such as 60s or 5m
                       (default: distill.interval in knowr's config.yaml)
   --print             print the docker command without running it
@@ -170,15 +170,19 @@ mountable "$kept"
 set -- "$@" -e KNOWR_TOKEN_FILE=/run/secrets/knowr-token --mount "type=bind,src=$kept,dst=/run/secrets/knowr-token,readonly"
 set -- "$@" --mount type=tmpfs,dst=/var/cache/knowr,readonly "$image" knowr distill
 
+KNOWR_SIGN_IN=$(cat "$HOME/.config/knowr/sign-in" 2>/dev/null || true)
+export KNOWR_SIGN_IN
+which=--every-space
+if [ -n "$space" ]; then
+    [ -n "$print_only" ] || space=$(space_id "$space") || exit 1
+    which=--space=$space
+fi
 if [ -z "$print_only" ]; then
-    KNOWR_SIGN_IN=$(cat "$HOME/.config/knowr/sign-in" 2>/dev/null || true)
-    export KNOWR_SIGN_IN
     # The model, from the command or as chosen before.
     model=$(docker exec --env KNOWR_SIGN_IN "$container" knowr model use ${model:+"$model"} </dev/null) || exit 1
-    [ -z "$space" ] || space=$(space_id "$space") || exit 1
-    # Its own token for the space, made the first time, which needs an administrator to be signed in.
+    # Its own token for the space, or for every one, made the first time, which needs an administrator to be signed in.
     token=$({ cat "$kept" 2>/dev/null || true; } | docker exec -i --env KNOWR_SIGN_IN "$container" knowr client add knowr-distill \
-        --type distill --space "${space:-_}" --number --kept) || exit 1
+        --type distill "$which" --number --kept) || exit 1
     (umask 077 && mkdir -p "${kept%/*}" && printf '%s\n' "$token" >"$kept.new" && mv -f "$kept.new" "$kept") || die "can't write $kept"
     [ -n "${KNOWR_QUIET:-}" ] || printf '%s\n' "$model" >&2
     mkdir -p "$failed"
@@ -190,8 +194,7 @@ fi
 options=
 record --space "$space"
 record --interval "$interval"
-set -- docker run -d --name "$container-distill" --restart unless-stopped --label "knowr.options=$options" "$@" --watch --keep-failed /data/failed-runs
-[ -z "$space" ] || set -- "$@" --space "$space"
+set -- docker run -d --name "$container-distill" --restart unless-stopped --label "knowr.options=$options" "$@" --watch --keep-failed /data/failed-runs "$which"
 [ -z "$interval" ] || set -- "$@" --interval "$interval"
 
 if [ -n "$print_only" ]; then

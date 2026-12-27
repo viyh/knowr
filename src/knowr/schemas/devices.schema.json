@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:knowr:schema:devices:0",
   "title": "knowr devices",
-  "description": "/data/devices.yaml. The laptops, servers, and other devices whose agents and vacuums connect to knowr.",
+  "description": "/data/devices.yaml. The laptops, servers, and other devices whose agents and vacuums connect to knowr, the spaces that each gets, and the space that's each user's own.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version"],
@@ -21,13 +21,55 @@
           "user": {"type": "string", "title": "a user's ID", "description": "Whose device it is.", "pattern": "^u_[a-z0-9]{12}$"},
           "created": {"$ref": "#/$defs/timestamp"},
           "here": {"const": true, "description": "It's the device that knowr runs on."},
-          "clients": {"type": "array", "description": "The clients on it.", "items": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string", "title": "a client's ID", "pattern": "^c_[a-z0-9]{12}$"}}}},
+          "space": {"$ref": "#/$defs/space", "description": "Its own space, which no other device gets."},
+          "spaces": {
+            "type": "array",
+            "description": "The other spaces it gets.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id"],
+              "properties": {
+                "id": {"$ref": "#/$defs/space"},
+                "add": {"type": "boolean", "description": "Whether what's on it can add to the space (default: false)."}
+              }
+            }
+          },
+          "clients": {
+            "type": "array",
+            "description": "The clients on it, each with every space that it gets, or a list of them. One with neither has none.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id"],
+              "properties": {
+                "id": {"type": "string", "title": "a client's ID", "pattern": "^c_[a-z0-9]{12}$"},
+                "every_space": {"const": true},
+                "spaces": {"type": "array", "items": {"$ref": "#/$defs/space"}}
+              }
+            }
+          },
           "removed": {"$ref": "#/$defs/timestamp", "description": "When it was removed. It's kept for the names of the sources it sent."}
+        }
+      }
+    },
+    "users": {
+      "type": "array",
+      "default": [],
+      "description": "The users who have a space of their own, which all of their devices get.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "space"],
+        "properties": {
+          "id": {"type": "string", "title": "a user's ID", "pattern": "^u_[a-z0-9]{12}$"},
+          "space": {"$ref": "#/$defs/space"}
         }
       }
     }
   },
   "$defs": {
+    "space": {"type": "string", "title": "a space's ID", "pattern": "^s_[a-z0-9]{12}$"},
     "timestamp": {"type": "string", "title": "a timestamp such as 2026-01-02T03:04:05+00:00", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"}
   }
 }

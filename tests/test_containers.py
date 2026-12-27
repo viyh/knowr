@@ -95,7 +95,7 @@ if args[0] == "rm":
 done("the end of the log" if args[0] == "logs" else "")
 '''
 WATCHER = '''docker rm -f "$KNOWR_CONTAINER${0#knowr}" && echo "$0 $*" >> "$STARTED"'''
-PLAIN = {"vacuum": "knowr vacuum --mounted notes=1a2b --watch", "distill": "knowr distill --watch --keep-failed /data/failed-runs"}
+PLAIN = {"vacuum": "knowr vacuum --mounted notes=1a2b --watch", "distill": "knowr distill --watch --keep-failed /data/failed-runs --every-space"}
 
 
 class Docker:
@@ -231,8 +231,9 @@ def test_update_refuses_before_it_changes_anything(docker, change, error):
 
 def test_update_takes_an_older_scripts_watchers_when_they_had_no_options(docker):
     docker.add("knowr-vacuum", cmd=PLAIN["vacuum"])
+    docker.add("knowr-distill", cmd=PLAIN["distill"].removesuffix(" --every-space"))
     assert docker.knowr("update").returncode == 0
-    assert docker.watched() == ["knowr-vacuum --watch"]
+    assert docker.watched() == ["knowr-vacuum --watch", "knowr-distill "]
 
 
 def test_update_can_change_to_an_image_thats_here(docker):

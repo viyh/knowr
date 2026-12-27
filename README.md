@@ -70,6 +70,7 @@ From then on, every agent you connect can find it.
 **Set up**
 
 - [Connecting agents](docs/connecting-agents.md): Claude Code, Codex, agy, Copilot CLI, Claude Desktop, and Ollama, with hooks
+- [Spaces and devices](docs/spaces.md): what each of your devices gets
 - [Distill](docs/distill.md): a local or hosted model that turns notes into claims
 - [The vacuum](docs/vacuum.md): bringing in the memories your agents already have
 - [Defrag](docs/defrag.md): how knowr keeps itself tidy

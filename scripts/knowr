@@ -158,7 +158,7 @@ watch() {
 check_recorded() {
     [ -z "$(options_of "$1")" ] || return 0
     case $(about "$1" '{{join .Config.Cmd " "}}') in
-        'knowr distill --watch --keep-failed /data/failed-runs') ;;
+        'knowr distill --watch --keep-failed /data/failed-runs' | 'knowr distill --watch --keep-failed /data/failed-runs --every-space') ;;
         *' --space '*) false ;;
         'knowr vacuum --mounted '*' --watch') ;;
         *) false ;;

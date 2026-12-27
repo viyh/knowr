@@ -86,8 +86,8 @@ def build_parser() -> argparse.ArgumentParser:
     create = actions.add_parser("add", help="add a client and print its token, once")
     create.add_argument("name", nargs="?", help="lowercase letters, digits, dots, and dashes (default: what the agent that --tool names calls itself)")
     create.add_argument("--type", choices=CLIENT_TYPES, default="agent", help="what it is, which limits what it can be allowed (default: agent)")
-    create.add_argument("--space", action="append", dest="spaces", help="a space it can use; repeat for more (default: your default space)")
-    create.add_argument("--every-space", action="store_true", help="with --type distill, let it use every space, new ones too")
+    create.add_argument("--space", action="append", dest="spaces", help="a space it can use; repeat for more (default: every one its device gets, or for automation and distill, your default space)")
+    create.add_argument("--every-space", action="store_true", help="every space there is with --type distill, or that its device gets, new ones too")
     create.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do; repeat for more (default for an agent: ask and tell)")
     create.add_argument("--expires", metavar="TIME", help="when it stops working, such as 2026-03-04T08:00:00Z; automation needs one")
     create.add_argument("--tool", help="which agent it is, such as claude-code, so that rules covers its memory files too")
@@ -99,16 +99,21 @@ def build_parser() -> argparse.ArgumentParser:
     changed.add_argument("client", help="its name or ID")
     changed.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do, in place of what it could; repeat for more")
     changed.add_argument("--space", action="append", dest="spaces", help="a space it can use, in place of the ones it has; repeat for more")
-    changed.add_argument("--every-space", action="store_true", help="let a client of type distill use every space, new ones too")
+    changed.add_argument("--every-space", action="store_true", help="let it use every space its device gets, or with type distill, every one there is, new ones too")
     regenerate = actions.add_parser("regenerate", help="give a client a new token in place of its old one, and print it, once")
     regenerate.add_argument("client", help="its name or ID")
     gone = actions.add_parser("remove", help="remove a client, so its token stops working at its next request")
     gone.add_argument("client", help="its name or ID")
     actions.add_parser("generate", help="print a new random token without adding a client")
 
-    device = commands.add_parser("device", help="manage your devices, which agents and vacuums are on")
+    device = commands.add_parser("device", help="manage your devices, and the spaces each one gets")
     device_actions = device.add_subparsers(dest="action", metavar="ACTION", required=True)
-    device_actions.add_parser("list", help="list devices, with the clients on each")
+    device_actions.add_parser("list", help="list devices, with the spaces each one gets and the clients on it")
+    placed = device_actions.add_parser("set", help="give a device a space, or take one from it, from the next request of what's on it")
+    placed.add_argument("device", help="its name or ID")
+    placed.add_argument("--space", action="append", default=[], dest="spaces", help="a space it gets, or user for your own; repeat for more")
+    placed.add_argument("--add", action="store_true", help="let what's on it add to these spaces, instead of only reading them")
+    placed.add_argument("--no-space", action="append", default=[], metavar="SPACE", dest="taken", help="a space it doesn't get any more; repeat for more")
     renamed = device_actions.add_parser("rename", help="give a device another name")
     renamed.add_argument("device", help="its name or ID")
     renamed.add_argument("name", help="lowercase letters, digits, and dashes, at most 32")
@@ -135,6 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
     space_create = space_actions.add_parser("create", help="create a space")
     space_create.add_argument("name", help="lowercase letters, digits, and dashes, at most 32")
     space_create.add_argument("--description", help="what belongs in the space; agents see it")
+    space_create.add_argument("--user", action="store_true", help="make it your own, which all of your devices get to read (default: a shared one, for the devices you pick with knowr device set)")
     space_create.add_argument("--team", action="store_true", help="a team's space: text that looks like personal data is redacted (unstable)")
     space_rename = space_actions.add_parser("rename", help="give a space another name; its ID, and who can use it, stay")
     space_rename.add_argument("space", help="its name or ID")
@@ -152,7 +158,7 @@ def build_parser() -> argparse.ArgumentParser:
     vacuum.add_argument("preset", nargs="?", choices=preset_names(), help="a known tool's files, mounted at ROOT/<preset>")
     vacuum.add_argument("--folders", metavar="FILE", help="a vacuum file (vacuum.yaml), or - to read one from standard input")
     vacuum.add_argument("--mounted", help="without a preset or --folders, the mounts knowr-vacuum made, as --mounts marks them")
-    vacuum.add_argument("--space", help="the space to push to (default: the vacuum file's, or your default space)")
+    vacuum.add_argument("--space", help="the space to push to (default: the vacuum file's, or its device's own)")
     vacuum.add_argument("--host-path", help="with a preset, its folder on the host as origins show it (default: the preset's, such as ~/.claude)")
     vacuum.add_argument("--root", default="/folders", help="where folders are mounted (default: /folders)")
     modes = vacuum.add_mutually_exclusive_group()
@@ -179,7 +185,7 @@ def build_parser() -> argparse.ArgumentParser:
     distill.add_argument("--model", metavar="NAME", help="distill with a model backend named in models.yaml")
     distill.add_argument("--all", action="store_true", help="with --model, distill every queued change, one at a time")
     distill.add_argument("--watch", action="store_true", help="keep distilling queued changes as they arrive, with the model chosen with knowr model use")
-    distill.add_argument("--every-space", action="store_true", help="with --watch, distill queued changes in every space, not only --space (unstable)")
+    distill.add_argument("--every-space", action="store_true", help="with --watch, distill queued changes in every space, not only --space")
     distill.add_argument("--interval", help="with --watch, how often to check, such as 60s (default: distill.interval in config.yaml)")
     distill.add_argument("--keep-failed", metavar="DIR", help="with --watch, save each failed run's replies and problems in DIR")
     distill.add_argument("--mounts", action="store_true", help="print the files knowr-distill mounts from the data folder")
@@ -516,9 +522,8 @@ def cmd_client(args: argparse.Namespace) -> int:
         return 0
     client = Client()
     if args.action == "add":
-        if args.kept and args.every_space:
-            raise UsageError("--kept checks the spaces that --space names, so it can't go with --every-space")
-        if args.kept and (token := _still_works(sys.stdin.read(200).strip(), _space_ids(client, args.spaces or [DEFAULT_SPACE]))):
+        named = args.spaces or ([] if args.every_space or CLIENT_TYPES[args.type].on_device else [DEFAULT_SPACE])
+        if args.kept and (token := _still_works(sys.stdin.read(200).strip(), _space_ids(client, named), client if args.every_space else None)):
             print(token)
             return 0
         from knowr.connect import CALLED, short_name
@@ -560,14 +565,27 @@ def cmd_device(args: argparse.Namespace) -> int:
     if args.action == "rename":
         renamed = client.post("admin", "devices", args.device, body={"name": args.name})
         print(f"{renamed['before']} is now named {renamed['device']['name']}.")
+    elif args.action == "set":
+        if not (args.spaces or args.taken):
+            raise UsageError("say what to change: --space or --no-space")
+        if args.add and not args.spaces:
+            raise UsageError("--add goes with --space")
+        body = {"spaces": dict.fromkeys(args.spaces, "add" if args.add else "read"), "take": args.taken}
+        changed = client.post("admin", "devices", args.device, body={name: value for name, value in body.items() if value})["device"]
+        print(f"{changed['name']} gets {_gets(changed)}.")
     elif args.action == "remove":
         removed = client.delete("admin", "devices", args.device)
         gone = f" and its clients: {', '.join(removed['clients'])}. Their tokens don't work any more" if removed["clients"] else ""
         print(f"Removed {removed['device']['name']}{gone}. What was sent from it stays.")
     else:
         found = client.get("admin", "devices")["devices"]
-        _table([("ID", "NAME", "USER", "CLIENTS"), *((device["id"], device["name"], device["user"], ", ".join(device["clients"]) or "-") for device in found)])
+        _table([("ID", "NAME", "USER", "SPACES", "CLIENTS"), *((device["id"], device["name"], device["user"], _gets(device), ", ".join(device["clients"]) or "-") for device in found)])
     return 0
+
+
+def _gets(device: dict) -> str:
+    """The spaces a device gets, its own first."""
+    return ", ".join([device["space"] or "-", *(f"{space} (read only)" if how == "read" else space for space, how in device["spaces"].items())])
 
 
 def _space_ids(client: Client, spaces: list[str]) -> list[str]:
@@ -578,22 +596,31 @@ def _space_ids(client: Client, spaces: list[str]) -> list[str]:
         return spaces
 
 
-def _still_works(token: str, spaces: list[str]) -> str | None:
-    """The token, if knowr takes it in all of these spaces."""
+def _still_works(token: str, spaces: list[str], widen: Client | None = None) -> str | None:
+    """The token, if knowr takes it in all of these spaces. With widen, who is signed in, its client gets every space
+    first, if they can do that."""
     held = Client()
     held.key = token
+    if not token:
+        return None
     try:
-        for space in spaces if token else ():
+        found = held.get("spaces")["client"]
+        for space in spaces:
             _known_space(held, space)
     except (ServiceError, UsageError):
         return None
-    return token or None
+    if widen and found and not found["every_space"]:
+        with contextlib.suppress(ServiceError):
+            widen.post("admin", "clients", found["id"], body={"every_space": True})
+    return token
 
 
 def _known_space(client: Client, which: str) -> dict:
     """A space by its name or ID, or the default one, with its ID, name, and description."""
     found = client.get("spaces")
-    which = found["default_space"] if which == DEFAULT_SPACE else which
+    if which in found["own"] and found["own"][which] is None:
+        raise UsageError(f"there's no space of this {which}'s own")
+    which = found["default_space"] if which == DEFAULT_SPACE else found["own"].get(which, which)
     if which is None:
         raise UsageError(f"name a space: {', '.join(space['name'] for space in found['spaces']) or 'there are none you can use'}")
     for space in found["spaces"]:
@@ -635,9 +662,10 @@ def _role(text: str) -> tuple[str, str]:
 
 def cmd_space(args: argparse.Namespace) -> int:
     if args.action == "create":
-        body = {"name": args.name, "team": args.team, **({"description": args.description} if args.description else {})}
+        body = {"name": args.name, "team": args.team, "user": args.user, **({"description": args.description} if args.description else {})}
         created = Client().post("admin", "spaces", body=body)
         print(f"Created {'team ' if created['team'] else ''}space {created['name']}: {created['description']}")
+        print("All of your devices read it." if args.user else f"No device gets it yet. To give it to one: knowr device set DEVICE --space {created['name']}")
     elif args.action == "rename":
         renamed = Client().post("admin", "s", args.space, "rename", body={"name": args.name})
         print(f"Renamed space {renamed['before']} to {renamed['name']}. Its ID is still {renamed['id']}.")
@@ -650,8 +678,9 @@ def cmd_space(args: argparse.Namespace) -> int:
         print(_known_space(Client(), args.space)["id"])
     else:
         found = Client().get("admin", "spaces")
-        rows = [("NAME", "ID", "DEFAULT", "DESCRIPTION")]
-        _table(rows + [(space["name"], space["id"], "yes" if space["name"] == found["default_space"] else "-", space["description"]) for space in found["spaces"]])
+        kinds = {"user": "a user's own", "shared": "shared"}
+        rows = [("NAME", "ID", "FOR", "DEFAULT", "DESCRIPTION")]
+        _table(rows + [(space["name"], space["id"], space["device"] or kinds[space["kind"]], "yes" if space["name"] == found["default_space"] else "-", space["description"]) for space in found["spaces"]])
     return 0
 
 

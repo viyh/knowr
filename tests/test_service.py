@@ -162,8 +162,8 @@ def _ids(served, name: str) -> tuple[str, str]:
     return client["id"], next(user["id"] for user in served.local("GET", "/v0/admin/users").body["users"] if user["name"] == client["user"])
 
 
-def _envelope(served, raw_path: str) -> str:
-    repo = served.root / "data" / "spaces" / "me"
+def _envelope(served, raw_path: str, space: str = "me") -> str:
+    repo = served.root / "data" / "spaces" / space
     branches = subprocess.run(["git", "-C", str(repo), "branch", "--list", "knowr/c/*", "--format=%(refname)"], capture_output=True, text=True, check=True)
     for ref in branches.stdout.split():
         shown = subprocess.run(["git", "-C", str(repo), "show", f"{ref}:{raw_path.rsplit('.', 1)[0]}.json"], capture_output=True, text=True)
@@ -331,7 +331,7 @@ def test_the_socket_is_private(served):
 
 
 def test_space_list_and_rebuild(served):
-    assert re.search(r"^me +s_[a-z0-9]{12} +yes +Personal knowledge", served.cli("space", "list").stdout, re.M)
+    assert re.search(r"^me +s_[a-z0-9]{12} +knowr's own device +yes +Personal knowledge", served.cli("space", "list").stdout, re.M)
     assert served.cli("index", "--rebuild", "--space", "me").stdout == "Rebuilt the index for space me.\n"
     before = served.cli("ask", "kex").stdout
     (served.root / "cache" / "index" / f"{served.space_id('me')}.duckdb").unlink()
@@ -650,36 +650,37 @@ def test_a_deletion_record_applies_with_no_distill_and_a_file_that_comes_back_is
 
 def test_the_same_path_on_two_devices_is_two_files(served):
     path = "~/.claude/projects/api/memory/ferns.md"
-    desk, laptop = (served.client(f"vacuum-{name}", type="vacuum", device=name) for name in ("desk", "laptop"))
+    assert served.cli("space", "create", "ferns").returncode == 0
+    desk, laptop = (served.client(f"vacuum-{name}", "", "ferns", type="vacuum", device=name) for name in ("desk", "laptop"))
     ways = {None: served.local, desk: functools.partial(served.http, token=desk), laptop: functools.partial(served.http, token=laptop)}
     devices = {device["name"]: device["id"] for device in served.local("GET", "/v0/admin/devices").body["devices"]}
     ids = {None: None, desk: devices["desk"], laptop: devices["laptop"]}
 
     def push(who: str | None, text: str, **fields) -> dict:
-        answer = ways[who]("POST", "/v0/s/me/batch", {"sources": [{"source": text, "origin": memory_origin(path, **fields)}]})
+        answer = ways[who]("POST", "/v0/s/ferns/batch", {"sources": [{"source": text, "origin": memory_origin(path, **fields)}]})
         assert answer.status == 200, answer.body
         return answer.body["results"][0]["receipt"]
 
     def latest(who: str | None) -> dict:
-        [row] = [row for row in ways[who]("GET", "/v0/s/me/origins/claude-code").body["origins"] if row["path"] == path]
+        [row] = [row for row in ways[who]("GET", "/v0/s/ferns/origins/claude-code").body["origins"] if row["path"] == path]
         return row
 
     made = {who: push(who, f"The ferns are watered on day {number}.\n") for number, who in enumerate(ways, start=1)}
     for who, receipt in made.items():
         assert latest(who)["source"] == receipt["source"], "each device has its own"
-        assert json.loads(_envelope(served, receipt["source"]))["origin"].get("device") == ids[who]
-    waiting = {item["change"] for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"]}
+        assert json.loads(_envelope(served, receipt["source"], "ferns"))["origin"].get("device") == ids[who]
+    waiting = {item["change"] for item in served.local("GET", "/v0/admin/s/ferns/changes").body["changes"]}
     assert {receipt["change"] for receipt in made.values()} <= waiting, "none replaces another's"
 
     push(laptop, "No longer in its folder.\n", deleted=True)
     assert latest(laptop)["deleted"] and not latest(desk)["deleted"] and not latest(None)["deleted"]
-    answer = served.cli("ask", "ferns", "watered").stdout
+    answer = served.cli("ask", "ferns", "watered", "--space", "ferns").stdout
     assert "day 1" in answer and "day 2" in answer and "day 3" not in answer
 
 
 def test_a_vacuum_cant_say_which_device_it_is_on(served):
     origin = memory_origin("~/.claude/CLAUDE.md", device="d_aaaaaaaaaaaa")
-    answer = served.http("POST", "/v0/s/me/batch", {"sources": [{"source": "x\n", "origin": origin}]}, token=served.client("vacuum-shed", type="vacuum", device="shed"))
+    answer = served.http("POST", "/v0/s/_/batch", {"sources": [{"source": "x\n", "origin": origin}]}, token=served.client("vacuum-shed", type="vacuum", device="shed"))
     assert answer.status == 400 and "device" in answer.body["error"]
 
 
@@ -742,10 +743,10 @@ def test_batches_over_the_port_need_a_vacuum(served):
     assert served.http("POST", "/v0/s/me/batch", body).status == 401
     assert served.http("POST", "/v0/s/me/batch", body, token=reader).status == 403
     assert served.http("GET", "/v0/s/me/origins/claude-code", token=reader).status == 403
-    assert served.http("GET", "/v0/s/me/origins/claude-code", token=writer).status == 200
-    answer = served.http("POST", "/v0/s/me/batch", body, token=writer, headers={"User-Agent": "knowr vacuum 0"})
+    assert served.http("GET", "/v0/s/_/origins/claude-code", token=writer).status == 200
+    answer = served.http("POST", "/v0/s/_/batch", body, token=writer, headers={"User-Agent": "knowr vacuum 0"})
     assert answer.status == 200, answer.body
-    envelope = json.loads(_envelope(served, answer.body["results"][0]["receipt"]["source"]))
+    envelope = json.loads(_envelope(served, answer.body["results"][0]["receipt"]["source"], "box"))
     assert (envelope["client_id"], envelope["client"], envelope["channel"]) == (_ids(served, "vacuum-box")[0], "knowr vacuum 0", "vacuum")
 
 

@@ -9,18 +9,18 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, review, searching, settings, settle, vacuum
+from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, places, review, searching, settings, settle, vacuum
 from knowr.activity import Activity
 from knowr.ask import Answer, answer, summary
 from knowr.callers import Caller, Callers
-from knowr.clients import Client, ClientError, Clients
+from knowr.clients import Client, Clients
 from knowr.devices import Device, DeviceError, Devices
 from knowr.git import GitError
 from knowr.health import Health, load_paused
 from knowr.index import Index
-from knowr.instance import Instance, Space, SpaceError, configured_timezone, seconds
+from knowr.instance import RESERVED, Instance, Space, SpaceError, configured_timezone, seconds
 from knowr.passwords import Checker
-from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, TELL, VIEW
+from knowr.permissions import ASK, DISTILL, READS, TELL, VIEW
 from knowr.secrets import ScanError, scanner
 from knowr.sign_ins import SignIns
 from knowr.users import User, Users
@@ -158,19 +158,89 @@ class Service:
         device = self.devices.of(client.id)
         return client.shown(self.instance.spaces()) | {"device": device.label if device else None}
 
-    def add_client(self, name: str, kind: str, user: User | None, spaces: Iterable[str], permissions: Iterable[str], device: str | None = None, **more: Any) -> tuple[Client, str]:
-        """Adds a client, and puts it on the user's device with this name if its type is on one. Returns it with its token."""
-        on_device = CLIENT_TYPES[kind].on_device
-        if device and not on_device:
-            raise ClientError(f"a client of type {kind} isn't on a device")
-        client, token = self.clients.add(name, kind, user.id if user else None, spaces, permissions, **more)
-        if on_device and user:
-            try:
-                self.devices.put(client.id, user, device)
-            except DeviceError:
-                self.clients.remove(client.id)
-                raise
+    def add_client(self, name: str, kind: str, user: User, permissions: Collection[str], spaces: Iterable[str] | None = None, device: str | None = None, **more: Any) -> tuple[Client, str]:
+        """Adds a client to the user's device with this name, with these of the device's spaces, or every one it gets, and
+        returns it with its token. A device that there isn't yet is made, and gets the spaces named."""
+        self.clients.check(name, kind, user.id, permissions, **more)
+        with self._lock:
+            found = self.devices.find(user, device)
+            named = None if spaces is None else self._named(user, spaces)
+            others = [space for space in named or () if space]
+            if found:
+                self._gotten(found, others)
+            else:
+                self._shareable(None, others)
+                found = self.devices.made(user, device)
+                self.devices.give(found.id, {space: not READS.issuperset(permissions) for space in others if space not in found.spaces})
+            places.make_own(self.instance, self.users, self.devices)
+            found = self.devices.get(found.id)
+            listed = None if named is None else [space or found.space for space in named]
+            client, token = self.clients.add(name, kind, user.id, found.gets() if listed is None else listed, permissions, **more)
+            self.devices.put(client.id, found.id, listed)
         return client, token
+
+    def limit_client(self, client: Client, user: User, spaces: Iterable[str] | None) -> Client:
+        """Gives a client that's on a device these of the device's spaces, or every one it gets."""
+        device = self.devices.of(client.id)
+        if device is None:
+            raise ApiError(409, f"{client.name} isn't on a device yet; restart knowr")
+        named = None if spaces is None else self._named(user, spaces)
+        self._gotten(device, [space for space in named or () if space])
+        self.devices.put(client.id, device.id, None if named is None else [space or device.space for space in named])
+        places.write_down(self.clients, self.devices)
+        return self.clients.get(client.id)
+
+    def change_device(self, device: Device, give: Mapping[str, bool], take: Iterable[str]) -> Device:
+        """Gives a device spaces that its user can use, each with whether what's on it can add to it, and takes others.
+        Its own stays, and no other device's can be given."""
+        user = self.users.needed(device.user)
+        given = dict(zip(self._named(user, give), give.values(), strict=True))
+        taken = self._named(user, take)
+        self._shareable(device, [space or device.space for space in (*given, *taken)])
+        self._gotten(device, taken)
+        if taken:
+            self.devices.take(device.id, taken)
+        if given:
+            self.devices.give(device.id, given)
+        places.write_down(self.clients, self.devices)
+        return self.devices.get(device.id)
+
+    def _named(self, user: User, spaces: Iterable[str]) -> list[str | None]:
+        """The IDs of spaces that a user can use, from their names or IDs, or user for their own. None stands for a
+        device's own, which is device, or _."""
+        names, found = self.instance.spaces(), []
+        for which in spaces:
+            if which in (DEFAULT_PATH_SPACE, "device"):
+                found.append(None)
+                continue
+            space = self.devices.user_space(user.id) if which == "user" else next((space for space, name in names.items() if which in (space, name)), None)
+            if space not in names or space not in user.spaces:
+                raise SpaceError(f"{user.name} has no space {'of their own' if which == 'user' else f'named {which!r}'}")
+            found.append(space)
+        return found
+
+    def _gotten(self, device: Device, spaces: Collection[str]) -> None:
+        """Raises unless a device gets all of these spaces."""
+        names = self.instance.spaces()
+        if missing := [names[space] for space in spaces if space not in device.gets()]:
+            raise DeviceError(f"{device.label} doesn't get the space {', '.join(missing)}; knowr device set {device.name or device.id} --space {missing[0]} gives it one")
+
+    def _shareable(self, device: Device | None, spaces: Collection[str]) -> None:
+        """Raises if one of these spaces is a device's own, since it stays with that one."""
+        for space in spaces:
+            if owner := self.devices.of_space(space):
+                name = self.instance.space(space).name
+                own = device is not None and owner.id == device.id
+                raise DeviceError(f"{name} is the own space of {owner.label}, which always has it, and can add to it" if own else f"{name} is only for {owner.label}; for what devices share, make a space with knowr space create")
+
+    def shown_device(self, device: Device) -> dict:
+        """What others can see of a device, with the names of its user, its clients, and its spaces."""
+        names, user = self.instance.spaces(), self.users.get(device.user)
+        return {
+            "id": device.id, "name": device.label, "user": user.name if user else device.user, "here": device.here, "created": device.created,
+            "clients": [client.name for client in self.clients.all() if client.id in device.clients],
+            "space": names.get(device.space or ""), "spaces": {names[space]: "add" if add else "read" for space, add in device.spaces.items() if space in names},
+        }  # fmt: skip
 
     def remove_clients(self, clients: Collection[str]) -> None:
         """Removes clients, by their IDs, so their tokens stop working at the next request."""
@@ -179,10 +249,8 @@ class Service:
         self.health.forget(*clients)
 
     def list_devices(self, user: str | None = None) -> list[dict]:
-        """Every device, or a user's, with its user's name and its clients' names."""
-        names = {user.id: user.name for user in self.users.all()}
-        clients = {client.id: client.name for client in self.clients.all()}
-        return [device.shown() | {"user": names.get(device.user, device.user), "clients": [clients[client] for client in device.clients if client in clients]} for device in self.devices.all() if user in (None, device.user)]
+        """Every device, or a user's."""
+        return [self.shown_device(device) for device in self.devices.all() if user in (None, device.user)]
 
     def remove_device(self, device: Device) -> list[str]:
         """Removes a device with its clients, and returns their names. What they sent stays."""
@@ -235,13 +303,34 @@ class Service:
 
     def space(self, which: str, caller: Caller, need: str) -> Space:
         """The space with this name or ID, if the caller has what's needed in it; one it can't reach looks like one that
-        doesn't exist. _ is the caller's default space."""
-        space = self.instance.space(self.default_space(caller) if which == DEFAULT_PATH_SPACE else which)
+        doesn't exist. _ is the caller's default space, and device and user are its device's own and its user's own."""
+        space = self.instance.space(self._meant(which, caller))
         if not caller.reaches(space.id):
             raise SpaceError(f"there's no space named {which!r}")
-        if not caller.may(need, space.id):
-            raise ApiError(403, f"{'this client' if caller.client else 'you'} can't do this in space {space.name}: it needs {need}")
+        if caller.may(need, space.id):
+            return space
+        if caller.device and need not in READS and not caller.adds(space.id) and caller.client.given(need, space.id):
+            raise ApiError(403, f"{caller.device.label} only reads the space {space.name}; its user can let it add with knowr device set {caller.device.name or caller.device.id} --space {space.name} --add")
+        raise ApiError(403, f"{'this client' if caller.client else 'you'} can't do this in space {space.name}: it needs {need}")
+
+    def _meant(self, which: str, caller: Caller) -> str:
+        """The space that a request means by a name, for the names that mean another for each caller."""
+        if which == DEFAULT_PATH_SPACE:
+            return self.default_space(caller)
+        if which not in RESERVED:
+            return which
+        space = self.own_spaces(caller)[which]
+        if space is None:
+            raise SpaceError(f"there's no space of this {which}'s own")
         return space
+
+    def own_spaces(self, caller: Caller) -> dict[str, str | None]:
+        """The IDs of the caller's own two spaces: its device's, which for a user who signed in is the one that knowr runs
+        on if it's theirs, and its user's."""
+        if caller.user is None:
+            return dict.fromkeys(RESERVED)
+        device = caller.device or (self.devices.here() if caller.client is None else None)
+        return {"device": device.space if device and device.user == caller.user.id else None, "user": self.devices.user_space(caller.user.id)}
 
     def claims(self, space: Space, ids: list[str]) -> list[dict]:
         """The current text of each claim named that the space has, in the order asked."""
@@ -254,22 +343,27 @@ class Service:
         return [found[claim] for claim in ids if claim in found]
 
     def default_space(self, caller: Caller) -> str:
-        """The ID of the space a request that names none uses: the one its user chose if the caller can reach it, or else
-        the only one it can."""
+        """The ID of the space a request that names none uses: a device's own for what's on it, the one that a user chose
+        for someone who signed in, and otherwise the only one it can reach."""
         spaces = {space: name for space, name in self.instance.spaces().items() if caller.reaches(space)}
-        chosen = caller.user.default_space if caller.user else None
+        chosen = caller.device.space if caller.device else caller.user.default_space if caller.user and not caller.client else None
         if chosen in spaces:
             return chosen
         if len(spaces) == 1:
             return next(iter(spaces))
         raise ApiError(400, f"name a space: {', '.join(spaces.values()) or 'there are none you can use'}")
 
-    def create_space(self, name: str, description: str | None, team: bool, caller: Caller) -> Space:
-        """Makes a space, which whoever made it manages."""
+    def create_space(self, name: str, description: str | None, team: bool, caller: Caller, own: bool = False) -> Space:
+        """Makes a space, which whoever made it manages. With own, it's their own, which all of their devices get to read."""
+        if own and self.devices.user_space(caller.user.id):
+            raise DeviceError("you have a space of your own already")
         with self._lock:
             space = self.instance.create_space(name, description, team)
-        if caller.user:
-            self.users.change(caller.user.id, spaces={**caller.user.spaces, space.id: "manager"})
+        if own:
+            self.devices.give_user(caller.user.id, space.id)
+            places.write_down(self.clients, self.devices)
+        elif caller.user:
+            self.users.give(caller.user.id, space.id, "manager")
         return space
 
     def rename_space(self, space: Space, name: str) -> Space:
@@ -284,14 +378,10 @@ class Service:
         return renamed
 
     def choose_default_space(self, which: str, caller: Caller) -> Space:
-        """Has a user, and what they connect, use this space when they name none. The vacuum's list goes on naming the
-        one it used."""
-        space = self.instance.space(which)
+        """Has a user who signed in use this space when they name none."""
+        space = self.instance.space(self._meant(which, caller))
         if caller.user is None or not caller.reaches(space.id):
             raise SpaceError(f"there's no space named {which!r}")
-        owner = self.users.owner()
-        if owner and owner.id == caller.user.id and (before := self.vacuum_space(None)):
-            settings.vacuum_by_id(self.instance, before, unnamed=True)
         self.users.change(caller.user.id, default_space=space.id)
         return space
 
@@ -404,9 +494,11 @@ class Service:
             return removed
 
     def vacuum_space(self, which: str | None) -> Space | None:
-        """The space that a vacuum.yaml names, or the owner's default if it names none. None if there's no such space."""
-        with contextlib.suppress(SpaceError, ApiError):
-            return self.instance.space(which or self.default_space(Caller(self.users.owner())))
+        """The space that a vacuum.yaml names, or if it names none, the own space of the device that knowr runs on. None if
+        there's no such space."""
+        here = self.devices.here()
+        with contextlib.suppress(SpaceError):
+            return self.instance.space(which or (here and here.space) or "")
         return None
 
     def _uncollect(self, space: Space, left: list[dict]) -> int:
@@ -511,12 +603,13 @@ class Service:
         return text + ("\n\n" + "\n".join(lines) if lines else "")
 
     def spaces(self, caller: Caller) -> list[dict]:
-        """The spaces the caller can reach."""
+        """The spaces the caller can reach, each with its kind, and the device whose own it is."""
         result = []
         for space, name in self.instance.spaces().items():
             if caller.reaches(space):
                 config = self.instance.space(space).config
-                result.append({"id": space, "name": name, "description": " ".join(config["description"].split())})
+                device = self.devices.of_space(space)
+                result.append({"id": space, "name": name, "description": " ".join(config["description"].split()), "kind": self.devices.kind(space), "device": device.label if device else None})
         return result
 
     def queued(self, state: dict, spaces: Iterable[str] | None = None) -> int:

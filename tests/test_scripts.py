@@ -249,7 +249,7 @@ def test_vacuum_reads_its_folders_from_knowr(claude, docker, monkeypatch, tmp_pa
     assert calls[1] == ["exec", "knowr", "knowr", "vacuum", "--mounts"]
     assert calls[-1][-5:] == ["knowr", "vacuum", "--mounted", "claude=abc123", "--watch"]
     [client] = [call for call in calls if "client" in call]
-    assert client[client.index("--type") + 1 : client.index("--number")] == ["vacuum", "--space", "garden"]
+    assert client[client.index("--type") + 1 : client.index("--number")] == ["vacuum"]
     assert bind_mounts(calls[-1]) == {f"{claude}/rules": "/folders/claude"}
     assert run("knowr-vacuum", "--remote", "https://knowr.example", "--token-file", "x").returncode == 1
 
@@ -649,7 +649,7 @@ def test_distill_watcher_is_isolated_and_sees_only_what_it_needs(store, docker):
         f"type=bind,src={store}/failed-runs,dst=/data/failed-runs",
         "type=tmpfs,dst=/var/cache/knowr,readonly",
     ]
-    assert args[-6:] == ["knowr", "knowr", "distill", "--watch", "--keep-failed", "/data/failed-runs"]
+    assert args[-7:] == ["knowr", "knowr", "distill", "--watch", "--keep-failed", "/data/failed-runs", "--every-space"]
     assert not (store / "failed-runs").exists()
     listing = docker()[2]
     assert listing[:2] == ["run", "--rm"] and "--network" in listing and listing[listing.index("--network") + 1] == "none"
@@ -670,7 +670,7 @@ def test_watchers_run_the_image_the_knowr_container_runs(claude, store, monkeypa
         monkeypatch.setenv(name, value)
     result = run("knowr-distill", "--print")
     assert result.returncode == 0, result.stderr
-    assert parse_command(result.stdout)[-6] == image
+    assert parse_command(result.stdout)[-7] == image
     monkeypatch.delenv("FAKE_INSPECT")
     monkeypatch.delenv("FAKE_MOUNTS", raising=False)
     result = run("knowr-vacuum", "claude-code", "--path", str(claude), "--print")
@@ -698,7 +698,7 @@ def test_distill_records_its_options_but_not_the_model(store, docker):
     assert run("knowr-distill", "qwen", "--interval", "5m").returncode == 0
     assert recorded(docker) == ["--interval", "5m"]
     client = next(call for call in docker() if "client" in call)
-    assert client[client.index("--space") + 1] == "_"
+    assert "--every-space" in client and "--space" not in " ".join(client).replace("--every-space", "")
     quiet = run("knowr-distill", env=os.environ | {"KNOWR_QUIET": "1"})
     assert (quiet.returncode, quiet.stderr) == (0, "") and recorded(docker) == []
 
@@ -706,12 +706,12 @@ def test_distill_records_its_options_but_not_the_model(store, docker):
 def test_distill_watcher_replaces_a_running_one_and_passes_its_options_on(store, docker):
     result = run("knowr-distill", "claude", "--space", "work", "--interval", "2m")
     assert result.returncode == 0, result.stderr
-    *_, chosen, space, client, check, removal, started = docker()
+    *_, space, chosen, client, check, removal, started = docker()
     assert space == ["exec", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "space", "id", "work"]
     assert chosen == ["exec", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "model", "use", "claude"] and check[-1] == "--check"
-    assert client[:11] == ["exec", "-i", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "client", "add", "knowr-distill", "--type", "distill"] and client[11:13] == ["--space", "s_ofwork"]
+    assert client[:11] == ["exec", "-i", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "client", "add", "knowr-distill", "--type", "distill"] and client[11] == "--space=s_ofwork"
     assert removal == ["rm", "-f", "knowr-distill"]
-    assert started[-8:] == ["distill", "--watch", "--keep-failed", "/data/failed-runs", "--space", "s_ofwork", "--interval", "2m"] and started[:2] == ["run", "-d"]
+    assert started[-7:] == ["distill", "--watch", "--keep-failed", "/data/failed-runs", "--space=s_ofwork", "--interval", "2m"] and started[:2] == ["run", "-d"]
     assert (store / "failed-runs").stat().st_mode & 0o777 == 0o700
     assert "docker run -d --name knowr-distill" in result.stderr
 

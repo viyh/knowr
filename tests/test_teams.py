@@ -21,14 +21,14 @@ def make_token(served, name: str, scope: str, *spaces: str) -> str:
 
 def test_space_create_makes_a_team_space_a_running_service_can_use(served):
     created = served.cli("space", "create", "crew", "--team")
-    assert created.stdout == "Created team space crew: Team knowledge: facts, decisions, procedures, and status the team shares.\n"
+    assert created.stdout.splitlines()[0] == "Created team space crew: Team knowledge: facts, decisions, procedures, and status the team shares."
     root = served.root / "data" / "spaces" / "crew"
     approvals = yaml.safe_load((root / ".knowr" / "approvals.yaml").read_text())
     assert approvals["personal_data"] == {"mode": "redact", "kinds": {}, "allow": []}
-    assert re.search(r"^crew +s_[a-z0-9]{12} +- +Team knowledge", served.cli("space", "list").stdout, re.M)
+    assert re.search(r"^crew +s_[a-z0-9]{12} +shared +- +Team knowledge", served.cli("space", "list").stdout, re.M)
 
     kitchen = served.cli("space", "create", "kitchen", "--description", "Recipes and  what's in the pantry.")
-    assert kitchen.stdout == "Created space kitchen: Recipes and what's in the pantry.\n"
+    assert kitchen.stdout.splitlines()[0] == "Created space kitchen: Recipes and what's in the pantry."
     assert yaml.safe_load((served.root / "data" / "spaces" / "kitchen" / ".knowr" / "approvals.yaml").read_text())["personal_data"]["mode"] == "allow"
 
     token = make_token(served, "crew-writer", "write", "crew")
@@ -180,11 +180,12 @@ def test_undo_user_undoes_what_one_users_agents_applied(serve):
 
 def test_users_are_added_changed_and_removed(served):
     assert served.cli("user", "set", "owner", "--priority", "3").stdout == "Changed owner.\n"
-    served.local("POST", "/v0/admin/users", {"name": "judy", "spaces": {"me": "reader"}, "priority": 10})
+    served.cli("space", "create", "choir")
+    served.local("POST", "/v0/admin/users", {"name": "judy", "spaces": {"choir": "reader"}, "priority": 10})
     row = next(line.split() for line in served.cli("user", "list").stdout.splitlines() if line.startswith("judy "))
-    assert row[1].startswith("u_") and row[2:] == ["-", "me=reader", "10", "-"]
-    assert served.cli("user", "set", "judy", "--role", "me=contributor").returncode == 0
-    for args, said in ((["set", "judy"], "say what to change"), (["set", "judy", "--role", "me"], "a role is written SPACE=ROLE"), (["set", "judy", "--role", "me=boss"], "a role is one of"), (["set", "judy", "--role", "nowhere=reader"], "there's no space named 'nowhere'")):
+    assert row[1].startswith("u_") and row[2:] == ["-", "choir=reader", "10", "-"]
+    assert served.cli("user", "set", "judy", "--role", "choir=contributor").returncode == 0
+    for args, said in ((["set", "judy"], "say what to change"), (["set", "judy", "--role", "choir"], "a role is written SPACE=ROLE"), (["set", "judy", "--role", "choir=boss"], "a role is one of"), (["set", "judy", "--role", "nowhere=reader"], "there's no space named 'nowhere'")):
         refused = served.cli("user", *args)
         assert refused.returncode == 1 and said in refused.stderr
     assert served.cli("user", "remove", "judy").stdout == "Removed judy.\n"

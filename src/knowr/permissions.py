@@ -12,6 +12,8 @@ RULES = "rules"
 """Setting rules: what a client with this tells knowr can be a standing rule, which every agent starts with."""
 PERMISSIONS = (ASK, TELL, DISTILL, RULES, VACUUM)
 """What a client can be given, in the order it's shown."""
+READS = frozenset({ASK, VIEW})
+"""What only reads. On a device, anything else needs one that can add to the space."""
 
 ROLES = {
     "reader": frozenset({ASK, VIEW}),

@@ -9,6 +9,7 @@ from knowr import changes, files
 from knowr.clients import Clients
 from knowr.devices import DeviceError, Devices
 from knowr.git import Repo
+from knowr.instance import Instance
 from knowr.moving import place
 from knowr.users import Users
 
@@ -17,10 +18,13 @@ OWN = "knowr's own device"
 
 @pytest.fixture
 def kept(tmp_path):
-    """The owner, with everyone's clients and devices."""
-    users, clients, devices = Users(tmp_path / "users.yaml"), Clients(tmp_path / "clients.yaml"), Devices(tmp_path / "devices.yaml")
+    """The owner, with everyone's clients and devices, and how knowr starts with them."""
+    instance = Instance(tmp_path / "data", tmp_path / "cache")
+    instance.init()
+    clients, devices = Clients(instance.clients_file), Devices(instance.devices_file)
+    users = Users(instance.users_file, owned=devices.owned)
     users.add("sam", admin=True, member="local")
-    return users, clients, devices
+    return users, clients, devices, lambda name=None: place(instance, users, clients, devices, name)
 
 
 def held(clients, devices, **more) -> dict[str, list[str]]:
@@ -38,40 +42,47 @@ def before(clients, user, name: str, computer: str | None = None, type: str = "a
 
 
 def test_clients_go_on_the_device_they_were_on_and_the_rest_on_knowrs_own(kept):
-    users, clients, devices = kept
+    users, clients, devices, starts = kept
     sam, alex = users.owner(), users.add("alex")
     for name, computer in (("codex-desk", "desk"), ("knowr-vacuum", "desk"), ("agy-barn", "barn"), ("old", None)):
         before(clients, sam, name, computer)
     before(clients, sam, "nightly", "desk", "automation")
     before(clients, alex, "codex", "barn")
     before(clients, alex, "copilot")
-    place(users, clients, devices, "desk")
+    starts("desk")
     everything = [(device.name, device.user, device.here) for device in devices.all()]
     assert everything == [("desk", sam.id, True), ("barn", sam.id, False), ("barn", alex.id, False), ("alex", alex.id, False)]
     assert held(clients, devices) == {"desk": ["codex-desk", "knowr-vacuum", "old"], "barn": ["codex"], "alex": ["copilot"]}
     written = devices._file.path.read_text()
-    place(users, clients, devices, "desk")
+    starts("desk")
     assert devices._file.path.read_text() == written and stat.S_IMODE(devices._file.path.stat().st_mode) == 0o600
     before(clients, sam, "newer")
-    place(users, clients, devices, "another-name")
+    starts("another-name")
     assert held(clients, devices)["desk"][-1] == "newer", "it has a name already"
 
 
 @pytest.mark.parametrize(("computers", "expected"), [(["desk", None], {"desk": ["a0", "a1"]}), (["desk", "barn"], {OWN: [], "desk": ["a0"], "barn": ["a1"]}), ([], {OWN: []})])
 def test_the_only_computer_from_before_is_knowrs_own_if_nothing_names_it(kept, computers, expected):
-    users, clients, devices = kept
+    users, clients, devices, starts = kept
     for number, computer in enumerate(computers):
         before(clients, users.owner(), f"a{number}", computer)
-    place(users, clients, devices)
+    starts()
     assert held(clients, devices) == expected
 
 
+def on(devices, client: str, user, name: str):
+    """Puts a client on a user's device with this name."""
+    device = devices.made(user, name)
+    devices.put(client, device.id)
+    return device
+
+
 def test_a_device_keeps_its_id_and_its_name_is_its_users_own(kept):
-    users, clients, devices = kept
+    users, clients, devices, starts = kept
     sam, alex = users.owner(), users.add("alex")
-    place(users, clients, devices)
-    desk, barn, theirs = devices.put("c_aaaaaaaaaaaa", sam, "desk"), devices.put("c_bbbbbbbbbbbb", sam, "barn"), devices.put("c_cccccccccccc", alex, "desk")
-    assert devices.put("c_dddddddddddd", sam, "desk").id == desk.id != theirs.id
+    starts()
+    desk, barn, theirs = on(devices, "c_aaaaaaaaaaaa", sam, "desk"), on(devices, "c_bbbbbbbbbbbb", sam, "barn"), on(devices, "c_cccccccccccc", alex, "desk")
+    assert on(devices, "c_dddddddddddd", sam, "desk").id == desk.id != theirs.id
     with pytest.raises(DeviceError, match="already a device named 'barn'"):
         devices.rename(desk.id, "barn")
     with pytest.raises(DeviceError, match="lowercase"):
@@ -80,28 +91,32 @@ def test_a_device_keeps_its_id_and_its_name_is_its_users_own(kept):
     devices.rename(barn.id, "desk")
     with pytest.raises(DeviceError, match="use its ID"):
         devices.get("desk")
-    assert devices.get("desk", alex.id) == devices.get(theirs.id) == theirs
+    assert devices.get("desk", alex.id) == devices.get(theirs.id) and devices.get(theirs.id).id == theirs.id
 
 
 def test_a_removed_device_keeps_its_name_and_frees_it(kept):
-    users, clients, devices = kept
-    place(users, clients, devices)
-    first = devices.put("c_aaaaaaaaaaaa", users.owner(), "desk")
+    users, clients, devices, starts = kept
+    starts()
+    first = on(devices, "c_aaaaaaaaaaaa", users.owner(), "desk")
     devices.remove(first.id)
     assert devices.of("c_aaaaaaaaaaaa") is None and [device.name for device in devices.all(removed=True) if device.removed] == ["desk"]
-    assert devices.put("c_bbbbbbbbbbbb", users.owner(), "desk").id != first.id
+    assert on(devices, "c_bbbbbbbbbbbb", users.owner(), "desk").id != first.id
     with pytest.raises(DeviceError, match="knowr runs on this device"):
         devices.remove(devices.all()[0].id)
 
 
 def test_a_user_who_leaves_takes_their_devices_and_knowrs_own_stays(kept):
-    users, clients, devices = kept
+    users, clients, devices, starts = kept
     alex = users.add("alex", admin=True)
-    place(users, clients, devices)
+    starts()
     [own] = devices.all()
-    devices.put("c_aaaaaaaaaaaa", users.owner(), "desk")
+    desk = on(devices, "c_aaaaaaaaaaaa", users.owner(), "desk")
+    devices.settle(desk.id, "s_aaaaaaaaaaaa")
+    devices.give_user(users.owner().id, "s_bbbbbbbbbbbb")
+    assert devices.owned() == {own.space: own.user, "s_aaaaaaaaaaaa": own.user, "s_bbbbbbbbbbbb": own.user}
     devices.leave(users.owner().id, alex.id)
-    assert [(device.id, device.user) for device in devices.all()] == [(own.id, alex.id)]
+    assert [(device.id, device.user, device.space) for device in devices.all()] == [(own.id, alex.id, own.space)]
+    assert devices.owned() == {own.space: alex.id}, "the others are no one's"
 
 
 def test_devices_over_the_api(served):
@@ -114,15 +129,15 @@ def test_devices_over_the_api(served):
     odd = served.local("POST", "/v0/admin/clients", {"name": "odd", "device": "My Desk"})
     assert odd.status == 400 and "odd" not in {client["name"] for client in served.local("GET", "/v0/admin/clients").body["clients"]}
 
-    def envelope(answer) -> dict:
-        found = Repo(served.root / "data" / "spaces" / "me").show(changes.QUEUED_PREFIX + answer.body["change"], changes.envelope_path(answer.body["source"]))
+    def envelope(answer, space: str = "me") -> dict:
+        found = Repo(served.root / "data" / "spaces" / space).show(changes.QUEUED_PREFIX + answer.body["change"], changes.envelope_path(answer.body["source"]))
         return json.loads(found)
 
-    assert envelope(served.http("POST", "/v0/s/me/tell", {"source": "The kiln runs at 1220 C.\n"}, token=token))["device_id"] == listed[1]["id"]
+    assert envelope(served.http("POST", "/v0/s/_/tell", {"source": "The kiln runs at 1220 C.\n"}, token=token), "desk")["device_id"] == listed[1]["id"]
     assert "device_id" not in envelope(served.local("POST", "/v0/s/me/tell", {"source": "Glaze dries overnight.\n"})), "a person told it"
 
     assert served.cli("device", "rename", "desk", "shed").stdout == "desk is now named shed.\n"
-    assert "shed" in served.cli("device", "list").stdout and served.cli("client", "list").stdout.count(" shed ") == 1
+    assert "shed" in served.cli("device", "list").stdout and served.cli("client", "list").stdout.count("  shed  ") == 1
     removed = served.cli("device", "remove", "shed")
     assert removed.stdout == "Removed shed and its clients: codex-desk. Their tokens don't work any more. What was sent from it stays.\n"
     assert served.http("POST", "/v0/s/me/ask", {"query": "kiln"}, token=token).status == 401

@@ -76,7 +76,8 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
         if (owner := folder.stat().st_uid) != os.geteuid():
             raise StartError(f"{folder} belongs to user {owner}, not {os.geteuid()}, so git won't use it; start knowr as user {owner}, or change the data folder's owner")
     created += [f"an ID for space {name}" for name in instance.identify()]
-    users, clients, devices = Users(instance.users_file), Clients(instance.clients_file), Devices(instance.devices_file)
+    clients, devices = Clients(instance.clients_file), Devices(instance.devices_file)
+    users = Users(instance.users_file, owned=devices.owned)
     check_files(instance, users, clients, devices)
     try:
         moving.start(instance, users, clients)
@@ -90,9 +91,9 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
     else:
         log.info("time zone %s", zone)
     setup_code(instance, users)
-    bootstrap(users, clients)
+    bootstrap(users, clients, devices)
     try:
-        moving.place(users, clients, devices, connect.own_device())
+        moving.place(instance, users, clients, devices, connect.own_device())
     except DeviceError as error:
         raise StartError(f"can't name the device that knowr runs on: {error}") from None
     port_text = os.environ.get("KNOWR_PORT", str(PORT))
@@ -155,7 +156,7 @@ def setup_code(instance: Instance, users: Users) -> None:
     setup.create(instance.setup_file, code, setup.MOUNTED_LASTS)
 
 
-def bootstrap(users: Users, clients: Clients) -> None:
+def bootstrap(users: Users, clients: Clients, devices: Devices) -> None:
     """Gives the owner an agent with the token in KNOWR_BOOTSTRAP_TOKEN_FILE."""
     value, owner = _mounted("KNOWR_BOOTSTRAP_TOKEN_FILE"), users.owner()
     if value is None or owner is None:
@@ -164,7 +165,8 @@ def bootstrap(users: Users, clients: Clients) -> None:
         raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE doesn't hold a knowr token; make one with knowr client generate")
     held = next((client for client in clients.all() if (client.name, client.user) == (BOOTSTRAP, owner.id)), None)
     if held is None:
-        space = owner.default_space or next(iter(owner.spaces), None)
+        here = devices.here()
+        space = (here and here.space) or owner.default_space or next(iter(owner.spaces), None)
         if space is None:
             raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE needs a space that the owner can use")
         clients.add(BOOTSTRAP, "agent", owner.id, [space], token=value)

@@ -45,7 +45,7 @@
 |---|---|
 | `knowr distill [--change ID]` | Print a worksheet, or submit operations with `--worksheet ID --ops FILE` |
 | `knowr distill --model NAME [--change ID \| --all]` | Distill queued changes with a model backend from `models.yaml` |
-| `knowr distill --watch [--every-space]` | Keep distilling as changes arrive, with the model chosen with `knowr model use`, in one space or every space (`--every-space` is unstable) |
+| `knowr distill --watch [--every-space]` | Keep distilling as changes arrive, with the model chosen with `knowr model use`, in one space or every space |
 | `knowr model list` | List the model backends in `models.yaml`, and which one distills |
 | `knowr model use [NAME]` | Choose the model that distills unattended, or show it |
 | `knowr model use --search [NAME]` | Choose the [model that searches](search.md) by meaning, or show it |
@@ -79,7 +79,8 @@
 | `knowr client set NAME [--allow PERMISSION] [--space S] [--every-space]` | Change [what a client may do](connecting-agents.md#what-a-client-may-do), or its spaces |
 | `knowr client regenerate NAME` | Give a client a new token in place of its old one |
 | `knowr client remove NAME` | Remove a client, so its token stops working |
-| `knowr device list` | List your [devices](connecting-agents.md#devices), with the clients on each |
+| `knowr device list` | List your [devices](spaces.md), with the spaces each one gets and the clients on it |
+| `knowr device set DEVICE [--space S] [--add] [--no-space S]` | Give a device [spaces](spaces.md#choose-what-a-device-gets) to read, or with `--add`, to add to as well, or take one away |
 | `knowr device rename DEVICE NAME` | Give a device another name |
 | `knowr device remove DEVICE` | Remove a device and its clients, so their tokens stop working |
 | `knowr hook <claude-code\|codex\|agy\|copilot>` | Print context for an agent's hook: the standing rules and topic map at session start, and the notes that match each prompt |
@@ -89,8 +90,8 @@
 
 | Command | Does |
 |---|---|
-| `knowr space list` | List spaces, their IDs, and their descriptions |
-| `knowr space create NAME [--description TEXT] [--team]` | Make a space; a team space redacts what looks like personal data (`--team` is unstable) |
+| `knowr space list` | List [spaces](spaces.md), their IDs, whose each is, and their descriptions |
+| `knowr space create NAME [--description TEXT] [--user] [--team]` | Make a shared space, or with `--user`, your own; a team space redacts what looks like personal data (`--team` is unstable) |
 | `knowr space rename SPACE NAME` | [Rename a space](maintaining.md#rename-a-space-or-choose-your-default) |
 | `knowr space default [SPACE]` | Show your default space, or choose another |
 | `knowr space id [SPACE]` | Print a space's ID, which stays when it's renamed |
@@ -218,7 +219,7 @@ After changing these, `knowr recheck` decides what's already waiting again.
   vacuum.yaml          the folders the vacuum collects
   users.yaml           who can sign in, with hashes of their passwords
   clients.yaml         the programs that connect, with hashes of their tokens
-  devices.yaml         the devices they're on
+  devices.yaml         the devices they're on, and the spaces each one gets
   sign-ins.json        signed-in browsers and terminals, as hashes
   paused.yaml          what's paused
   logs/                what was asked of knowr and what it did, a file for each day

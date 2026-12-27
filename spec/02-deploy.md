@@ -22,7 +22,7 @@ docker run -d --name knowr viyh/knowr
     *.key            models' keys, and runner.key, the host runner's (03-security.md)
     users.yaml       who can sign in, with hashed passwords (03-security.md)
     clients.yaml     the programs that connect, with hashed tokens (03-security.md)
-    devices.yaml     the devices that agents and vacuums are on (03-security.md)
+    devices.yaml     the devices that agents and vacuums are on, and the spaces each gets (03-security.md)
     sign-ins.json    hashes of signed-in browsers' and terminals' keys, once one has signed in (03-security.md)
     setup.json       the hash of the setup code, until it's used (03-security.md)
     paused.yaml      which watchers and vacuum folders are paused, once one has been (12-interfaces.md)
@@ -42,7 +42,7 @@ docker run -d --name knowr viyh/knowr
 
 ## First start
 
-- With no space there yet, creates `/data/spaces/me` with `git init`, default `config.yaml` and `approvals.yaml`, `users.yaml` with an owner who has no password yet, `clients.yaml` with no clients, and `/data/config.yaml` with no time zone set. `me` is the owner's default space.
+- With no space there yet, creates `/data/spaces/me` with `git init`, default `config.yaml` and `approvals.yaml`, `users.yaml` with an owner who has no password yet, `clients.yaml` with no clients, and `/data/config.yaml` with no time zone set. `me` is the owner's default space, and the own space of the device that knowr runs on.
 - Creates no password and no token, and prints or logs nothing secret. `knowr setup` makes the code for choosing the owner's password ([03-security.md](03-security.md#users)).
 
 ## Host backends (opt in)
@@ -53,7 +53,7 @@ docker run -d --name knowr viyh/knowr
 
 ## Unattended distilling (opt in)
 
-`scripts/knowr-distill [NAME]` starts `knowr distill --watch` in its own container, `knowr-distill`, which restarts with Docker and replaces one already running ([07-tell-distill.md](07-tell-distill.md#unattended-distilling)). Its token works only in the space it distills: the default space of the administrator who's signed in, or the one `--space` names. `knowr-distill` and `knowr-vacuum` pass on and record a space's ID, so they go on when it's renamed.
+`scripts/knowr-distill [NAME]` starts `knowr distill --watch` in its own container, `knowr-distill`, which restarts with Docker and replaces one already running ([07-tell-distill.md](07-tell-distill.md#unattended-distilling)). It distills every space, new ones too, or only the one `--space` names, and its token works only there. A token kept from before that covers fewer spaces gets every one when an administrator is signed in. `knowr-distill` and `knowr-vacuum` pass on and record a space's ID, so they go on when it's renamed.
 
 `knowr start` runs the script from the image ([below](#starting-stopping-and-updating)).
 

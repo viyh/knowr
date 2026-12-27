@@ -315,12 +315,13 @@ def knowr(socket_path: Path, *args: str) -> str:
 
 
 def token(socket_path: Path, name: str, scope: str, *spaces: str) -> str:
-    """A new token, for the default space unless spaces are given, made with knowr's own command."""
+    """A new token, for the default space unless spaces are given, which another device gets, made with knowr's own
+    command."""
     result = subprocess.run(
         [
             str(BIN / "knowr"), "client", "add", name,
             *[arg for permission in (("ask",) if scope == "read" else ("ask", "tell", "distill")) for arg in ("--allow", permission)],
-            *[arg for space in spaces for arg in ("--space", space)],
+            *[arg for space in spaces for arg in ("--device", "laptop2", "--space", space)],
         ],
         env={**os.environ, "KNOWR_SOCKET": str(socket_path)},
         capture_output=True,

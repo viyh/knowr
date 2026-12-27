@@ -66,6 +66,8 @@ class Record:
     reason: str | None = None
     space: str | None = None
     space_id: str | None = None
+    spaces: Iterable[str] = ()
+    """The IDs of the spaces it's about, when it's about more than the one that space and space_id name."""
     client: str = "unknown"
     client_version: str | None = None
     client_id: str | None = None
@@ -101,7 +103,8 @@ class Record:
             found[item.name] = getattr(self, item.name)
         found["user"] = self.user and self.user[:MAX_USER]
         found["sources"] = [checksum(path) for path in self.sources]
-        for name in ("claims", "pages", "sources", "changes", "targets"):
+        found["spaces"] = self.spaces or [self.space_id]
+        for name in ("spaces", "claims", "pages", "sources", "changes", "targets"):
             found[name] = [value for value in dict.fromkeys(found[name]) if value]
         return found
 

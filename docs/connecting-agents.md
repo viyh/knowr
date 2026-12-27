@@ -63,15 +63,13 @@ knowr client set claude-code-desk --allow ask --allow tell --allow rules
 | `vacuum` | Sending memory files | The same |
 | `distill` | `distill`, in the spaces you name or every space (`--every-space`) | The same |
 
-No client can review, undo, or erase anything, change a setting, or manage users and clients, whatever it's given. Those take a person who has signed in. A client also can't do more than its user may, in the spaces it was added for.
+No client can review, undo, or erase anything, change a setting, or manage users and clients, whatever it's given. Those take a person who has signed in. A client also can't do more than its user may, in the [spaces its device gets](spaces.md).
 
 ## Devices
 
-Each agent, and each vacuum, is on one of your **devices**: the computer that knowr runs on, or another one that uses the same knowr. knowr adds a device when you add its first client with `--device NAME`.
+Each agent, and each vacuum, is on one of your **devices**: the computer that knowr runs on, or another one that uses the same knowr. knowr adds a device when you add its first client with `--device NAME`. `knowr device list` shows them.
 
-- **To see them,** run `knowr device list`.
-- **To rename one,** run `knowr device rename laptop travel-laptop`. Its agents stay connected.
-- **To cut one off,** such as a laptop you've lost, run `knowr device remove laptop`. The tokens of all its agents and its vacuum stop working at once. What they sent stays.
+Each device has a space of its own, where what its agents tell knowr stays. [Spaces and devices](spaces.md) has how to share more between devices, and what to do when you lose one.
 
 ## From another computer
 

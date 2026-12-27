@@ -161,9 +161,10 @@ def _with_claims(text: str, added: set[str], known: set[str]) -> str:
 
 def serving(instance: Instance) -> Service:
     """A service on an instance's data, without its listeners."""
-    users, clients, devices = Users(instance.users_file), Clients(instance.clients_file), Devices(instance.devices_file)
+    clients, devices = Clients(instance.clients_file), Devices(instance.devices_file)
+    users = Users(instance.users_file, owned=devices.owned)
     start(instance, users, clients)
-    place(users, clients, devices)
+    place(instance, users, clients, devices)
     return Service(instance, users, clients, devices)
 
 
@@ -265,11 +266,21 @@ class Served:
         return _exchange(http.client.HTTPConnection("127.0.0.1", self.port, timeout=30), method, path, body, sent)
 
     def client(self, name: str, allow: str = "write", *spaces: str, **more) -> str:
-        """The token of a new client that can do what allow names."""
+        """The token of a new client that can do what allow names, in these of its device's spaces, which it's given first if
+        it's the one that the service runs on. Another gets those of its first client."""
+        if spaces and more.get("type") != "distill" and not (more.get("device") or more.get("user")):
+            self.gives(*spaces)
         given = {} if more.get("type") in ("vacuum", "distill") else {"permissions": list(ALLOW.get(allow, (allow,)))}
         added = self.local("POST", "/v0/admin/clients", {"name": name, "spaces": list(spaces) or None, **given, **more})
         assert added.status == 200, added.body
         return added.body["token"]
+
+    def gives(self, *spaces: str, device: str | None = None, how: str = "add") -> None:
+        """Gives a device, or the one that the service runs on, these spaces, but its own."""
+        [found] = [one for one in self.local("GET", "/v0/admin/devices").body["devices"] if (one["name"] == device if device else one["here"])]
+        if given := dict.fromkeys(set(spaces) - {found["space"]}, how):
+            answer = self.local("POST", f"/v0/admin/devices/{found['id']}", {"spaces": given})
+            assert answer.status == 200, answer.body
 
     def logged(self) -> str:
         return self.log.read_text()

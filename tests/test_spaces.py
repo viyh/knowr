@@ -1,5 +1,6 @@
 """Spaces in a running knowr: renaming one while it's used, who can use it afterward, and each user's default."""
 
+import re
 import shutil
 import subprocess
 import sys
@@ -51,12 +52,12 @@ def test_a_renamed_space_keeps_its_id_and_who_can_use_it(knowr):
     renamed = knowr.cli("space", "rename", "work", "pottery")
     assert (renamed.stdout, renamed.stderr) == (f"Renamed space work to pottery. Its ID is still {work}.\n", "")
     assert finds(knowr, "pottery", "kiln", token) > 0 and finds(knowr, work, "kiln", token) > 0 and finds(knowr, "_", "kiln", token) > 0
-    assert finds(knowr, "work", "kiln", token) == -404 and names(knowr, knowr.alex) == ["pottery"]
+    assert finds(knowr, "work", "kiln", token) == -404 and names(knowr, knowr.alex) == ["alex", "pottery"]
     [alex] = [user for user in knowr.local("GET", "/v0/admin/users").body["users"] if user["name"] == "alex"]
     [codex] = knowr.local("GET", "/v0/admin/clients", headers=knowr.alex).body["clients"]
-    assert (alex["spaces"], codex["spaces"]) == ({"pottery": "contributor"}, ["pottery"])
+    assert (alex["spaces"], codex["spaces"]) == ({"pottery": "contributor", "alex": "manager"}, ["pottery"])
     shown = knowr.cli("space", "list").stdout.splitlines()
-    assert [line.split()[:3] for line in shown] == [["NAME", "ID", "DEFAULT"], ["me", knowr.space_id("me"), "yes"], ["pottery", work, "-"]]
+    assert [re.split(r"\s{2,}", line)[:4] for line in shown] == [["NAME", "ID", "FOR", "DEFAULT"], ["me", knowr.space_id("me"), "knowr's own device", "yes"], ["pottery", work, "shared", "-"]]
     assert knowr.cli("space", "id", "pottery").stdout == knowr.cli("space", "id", work).stdout == f"{work}\n"
 
     knowr.stop()
@@ -70,7 +71,7 @@ def test_a_new_space_with_an_old_name_is_another_space(knowr):
     assert rename(knowr, "work", "pottery").status == 200
     assert knowr.cli("space", "create", "work").returncode == 0 and knowr.space_id("work") != knowr.space_id("pottery")
     assert tell(knowr, "work", "The desk is by the window.\n", token).status == finds(knowr, "work", "kiln", token) * -1 == 404
-    assert names(knowr, knowr.alex) == ["pottery"] and names(knowr) == ["me", "pottery", "work"]
+    assert names(knowr, knowr.alex) == ["alex", "pottery"] and names(knowr) == ["me", "pottery", "work"]
     owners = knowr.client("owners", "read", "work")
     assert finds(knowr, "work", "kiln", owners) == 0 and finds(knowr, "pottery", "kiln", owners) == -404
 
@@ -162,21 +163,22 @@ def test_watchers_go_on_through_a_rename(knowr, tmp_path):
 
 
 def test_each_user_chooses_a_default_space(knowr):
-    mine, theirs = knowr.client("mine", "write", "me", "work"), knowr.client("theirs", "read", "work", user="alex")
+    mine = knowr.client("mine", "write", "me", "work")
+    knowr.cli("space", "create", "choir")
     default = lambda headers: knowr.local("GET", "/v0/spaces", headers=headers).body["default_space"]
     assert (default(knowr.owner), default(knowr.alex)) == ("me", "work")
     tell(knowr, "work", "The kiln is serviced in May.\n", mine)
     assert finds(knowr, "_", "kiln", mine) == 0
     chosen = knowr.cli("space", "default", "work")
     assert (chosen.stdout, knowr.cli("space", "default").stdout) == ("Your default space is work.\n", "work\n")
-    assert finds(knowr, "_", "kiln", mine) > 0 and "kiln" in knowr.cli("ask", "kiln").stdout
-    assert rename(knowr, "work", "pottery").status == 200 and finds(knowr, "_", "kiln", mine) > 0 and default(knowr.owner) == "pottery"
+    assert finds(knowr, "_", "kiln", mine) == 0 and "kiln" in knowr.cli("ask", "kiln").stdout
+    assert rename(knowr, "work", "pottery").status == 200 and default(knowr.owner) == "pottery"
     refused = knowr.local("POST", "/v0/admin/default-space", {"space": "me"}, headers=knowr.alex)
     assert (refused.status, refused.body) == (404, {"error": "there's no space named 'me'"})
-    assert knowr.local("POST", "/v0/admin/users/alex", {"spaces": {"pottery": "reader", "me": "reader"}}, headers=knowr.owner).status == 200
-    assert default(knowr.alex) is None and finds(knowr, "_", "kiln", theirs) > 0
+    assert knowr.local("POST", "/v0/admin/users/alex", {"spaces": {"pottery": "reader", "choir": "reader"}}, headers=knowr.owner).status == 200
+    assert default(knowr.alex) is None
     asked = knowr.local("POST", "/v0/s/_/ask", {"query": "kiln"}, headers=knowr.alex)
-    assert (asked.status, asked.body) == (400, {"error": "name a space: me, pottery"})
+    assert (asked.status, asked.body) == (400, {"error": "name a space: choir, pottery"})
     assert knowr.local("POST", "/v0/admin/default-space", {"space": "pottery"}, headers=knowr.alex).body["name"] == "pottery" and default(knowr.alex) == "pottery"
     assert default(knowr.owner) == "pottery"
 
@@ -188,7 +190,7 @@ def test_the_vacuum_goes_on_collecting_into_the_same_space(knowr):
     assert knowr.cli("space", "default", "work").returncode == 0
     assert rename(knowr, "me", "notes").status == 200
     assert knowr.local("GET", "/v0/admin/vacuum").body["space"] == "notes"
-    assert yaml.safe_load((knowr.root / "data" / "vacuum.yaml").read_text())["space"] == knowr.space_id("notes")
+    assert "space" not in yaml.safe_load((knowr.root / "data" / "vacuum.yaml").read_text()), "it's the device's own"
 
 
 def test_health_says_which_folder_isnt_used(knowr):

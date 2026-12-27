@@ -1,10 +1,11 @@
 """Who sent a request, worked out from its token or sign-in, and whether they may do what it asks."""
 
 import hmac
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from knowr.clients import Client, Clients, generate
 from knowr.devices import Device, Devices
+from knowr.permissions import CLIENT_TYPES, READS
 from knowr.sign_ins import SignIns
 from knowr.users import Users, User
 
@@ -40,9 +41,15 @@ class Caller:
             return self.client is None and self.user is not None and self.user.admin
         if self.client and not (self.client.given(need, space) and (space is not None or self.client.type == need)):
             return False
+        if space and need not in READS and not self.adds(space):
+            return False
         if self.client and self.client.shared:
             return True
         return self.user is not None and (self.user.admin if space is None else self.user.may(need, space))
+
+    def adds(self, space: str) -> bool:
+        """Whether the device it's on, if it's on one, can add to a space."""
+        return self.device is None or self.device.gets().get(space, False)
 
     @property
     def spaces(self) -> tuple[str, ...]:
@@ -74,7 +81,7 @@ class Callers:
 
     def find(self, presented: str, local: bool) -> Caller | None:
         """Who sent this token or sign-in key, or None if it's no one's, or its user is gone. A sign-in key works only
-        on the socket."""
+        on the socket. A client that's on a device has only what that device gives it."""
         if local and hmac.compare_digest(presented.encode(), self.own_part.encode()):
             return Caller(local=local)
         if local and (signed_in := self.sign_ins.user(presented)):
@@ -84,6 +91,9 @@ class Callers:
         if client is None:
             return None
         user = self.users.get(client.user) if client.user else None
-        return Caller(user, client, local, device=self.devices.of(client.id)) if user or client.shared else None
+        device = self.devices.of(client.id)
+        if CLIENT_TYPES[client.type].on_device:
+            client = replace(client, spaces=tuple(device.gets(client.id)) if device else ())
+        return Caller(user, client, local, device) if user or client.shared else None
 
 

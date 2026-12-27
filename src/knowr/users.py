@@ -3,7 +3,7 @@
 import re
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -53,14 +53,19 @@ class User:
 
 
 class Users:
-    """users.yaml, read again whenever the file changes, and written in one step with mode 0600."""
+    """users.yaml, read again whenever the file changes, and written in one step with mode 0600. owned gives whose each
+    space that's a user's own or a device's is, by their IDs."""
 
-    def __init__(self, path: Path, now: Callable[[], datetime] | None = None):
+    def __init__(self, path: Path, now: Callable[[], datetime] | None = None, owned: Callable[[], Mapping[str, str]] = dict):
         self._now = now or (lambda: datetime.now().astimezone())
         self._file = Kept(path, "users", HEADER)
+        self._owned = owned
 
     def all(self) -> list[User]:
-        return [User(**entry) for entry in self._file.read()]
+        """Every user, each with their roles: manager of the spaces that are their own or their devices', which no one
+        else has a role in, and what they were given in others."""
+        owned = self._owned()
+        return [_with_own(User(**entry), owned) for entry in self._file.read()]
 
     def get(self, who: str | None) -> User | None:
         """The user with this ID or name."""
@@ -95,6 +100,12 @@ class Users:
         at = _find(entries, who)
         _check(User(**{**entries[at], "name": name}), entries[:at] + entries[at + 1 :])
 
+    def give(self, who: str, space: str, role: str) -> None:
+        """Gives a user a role in a space, beside the ones they have."""
+        with self._file.changing() as entries:
+            entry = entries[_find(entries, who)]
+            entry["spaces"] = {**entry.get("spaces", {}), space: role}
+
     def change(self, who: str, **values: object) -> User:
         """Changes some of what's kept of a user, and returns them as they are now."""
         with self._file.changing() as entries:
@@ -104,7 +115,7 @@ class Users:
             _check(user, others)
             _keep_one(entries, [*others, _entry(user)])
             entries[at] = _entry(user)
-        return user
+        return _with_own(user, self._owned())
 
     def remove(self, who: str) -> User:
         with self._file.changing() as entries:
@@ -114,6 +125,11 @@ class Users:
             _keep_one(entries, entries[:at] + entries[at + 1 :])
             gone = User(**entries.pop(at))
         return gone
+
+
+def _with_own(user: User, owned: Mapping[str, str]) -> User:
+    given = {space: role for space, role in user.spaces.items() if space not in owned}
+    return replace(user, spaces=given | {space: "manager" for space, owner in owned.items() if owner == user.id})
 
 
 def _ready(entries: list[dict]) -> bool:
@@ -151,49 +167,54 @@ def _check(user: User, others: list[dict]) -> None:
 
 
 class Kept:
-    """A YAML file that holds one list, read again whenever it changes, and written in one step with mode 0600."""
+    """A YAML file that holds a list, or more than one, read again whenever it changes, and written in one step with mode
+    0600. The first list has the file's name, and is the one meant when none is named."""
 
-    def __init__(self, path: Path, name: str, header: str):
+    def __init__(self, path: Path, name: str, header: str, *more: str):
         self.path = path
+        self._names = (name, *more)
         self._name = name
         self._header = header
         self._lock = threading.RLock()
         self._seen: tuple[int, int, int] | None = None
-        self._entries: list[dict] = []
+        self._lists: dict[str, list[dict]] = {}
 
-    def read(self) -> list[dict]:
+    def read(self, name: str | None = None) -> list[dict]:
         """A copy of the entries, or none if there's no file."""
         with self._lock:
             try:
                 status = self.path.stat()
             except FileNotFoundError:
-                self._seen, self._entries = None, []
+                self._seen, self._lists = None, {}
                 return []
             seen = (status.st_ino, status.st_mtime_ns, status.st_size)
             if seen != self._seen:
-                self._entries = files.load_yaml(self.path, self._name)[self._name]
+                found = files.load_yaml(self.path, self._name)
+                self._lists = {name: found[name] for name in self._names}
                 self._seen = seen
-            return [dict(entry) for entry in self._entries]
+            return [dict(entry) for entry in self._lists.get(name or self._name, [])]
 
-    def changing(self) -> "_Change":
-        """The entries, to change in place in a with block. They're saved when it ends, unless it raises."""
-        return _Change(self)
+    def changing(self, name: str | None = None) -> "_Change":
+        """A list's entries, to change in place in a with block. They're saved when it ends, unless it raises."""
+        return _Change(self, name or self._name)
 
-    def save(self, entries: list[dict]) -> None:
-        text = self._header + yaml.safe_dump({"version": 0, self._name: entries}, sort_keys=False, allow_unicode=True)
+    def save(self, name: str, entries: list[dict]) -> None:
+        lists = {self._name: [], **self._lists, name: entries}
+        kept = {name: lists[name] for name in self._names if lists.get(name) or name == self._name}
+        text = self._header + yaml.safe_dump({"version": 0, **kept}, sort_keys=False, allow_unicode=True)
         files.parse_yaml(text, self._name, self.path.name)
         edit.write(self.path, text, 0o600)
         self._seen = None
 
 
 class _Change:
-    def __init__(self, kept: Kept):
-        self._kept = kept
+    def __init__(self, kept: Kept, name: str):
+        self._kept, self._name = kept, name
 
     def __enter__(self) -> list[dict]:
         self._kept._lock.acquire()
         try:
-            self._entries = self._kept.read()
+            self._entries = self._kept.read(self._name)
         except BaseException:
             self._kept._lock.release()
             raise
@@ -202,7 +223,7 @@ class _Change:
     def __exit__(self, kind: type | None, error: object, trace: object) -> None:
         try:
             if kind is None:
-                self._kept.save(self._entries)
+                self._kept.save(self._name, self._entries)
         finally:
             self._kept._lock.release()
 

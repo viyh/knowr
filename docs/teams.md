@@ -94,7 +94,7 @@ knowr user list
 
 `user add` asks for a first password. `--role` in `user set` replaces all the roles they had, so repeat it for each space. An administrator (`--admin`) manages users, models, and knowr's own settings, which doesn't let them read a space they have no role in.
 
-Each of a user's agents is a [client](connecting-agents.md#each-agents-id-and-token) that belongs to them, and can never do more than they may. If their role goes down, so does what their clients may do, at once.
+Each of a user's agents is a [client](connecting-agents.md#each-agents-id-and-token) that belongs to them, and can never do more than they may. If their role goes down, so does what their clients may do, at once. Each user also picks which of [their devices](spaces.md) get the team's space, and no one else has a role in a device's own space or a user's.
 
 When someone leaves, remove them. Their clients and sign-ins stop working at once, and what their agents added stays, under their name:
 
@@ -132,6 +132,8 @@ On the team's host, add a client for each agent, and send its token to the perso
 knowr client add --tool claude-code --device laptop --user alice --space crew
 ```
 
+A new device gets the space named. For one that's there already, give it the space first, with `knowr device set laptop --space crew --add`.
+
 On their own computer, this connects `claude-code`, `codex`, `agy`, or `copilot`. It shows what changes, asks for the token, and keeps it in `~/.config/knowr`. Their own knowr stays connected as `knowr`, and the team's is added next to it as `knowr-team`:
 
 ```bash
@@ -140,7 +142,7 @@ knowr connect claude-code --url https://knowr.example.com --name knowr-team --ap
 
 Someone with no knowr of their own leaves out `--name`, and the agent gets the team's [hooks](connecting-agents.md#hooks) too ([From another computer](connecting-agents.md#from-another-computer)).
 
-Each server's instructions tell the agent what its spaces are for, and an agent that leaves out the space uses its client's own.
+Each server's instructions tell the agent what its spaces are for, and an agent that leaves out the space uses the only one its client has.
 
 For a script or a CI job, add `--type automation`, which needs an end date (`--expires`).
 

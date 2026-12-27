@@ -47,6 +47,7 @@ knowr start
 
 The watcher runs in its own container, `knowr-distill`. It checks every minute, and starts again with Docker. knowr's data has to be in a folder, as it is after `knowr install`.
 
+- **It distills every [space](spaces.md),** new ones too, so a hosted model is sent what any of them is told. From a clone of this repo, `scripts/knowr-distill --space kiln-app` keeps it to one.
 - **To switch models,** pick another on the Health or Configuration page, or run `knowr model use NAME`. The watcher finishes the change it's on first.
 - **To pause it,** use the buttons on the Health page, or `knowr pause distill` and `knowr resume distill`. `docker stop knowr-distill` stops it.
 - **To cap what it spends,** set `daily_limit` for the model: the most requests in a day, defrags included. The count starts over when the watcher restarts.

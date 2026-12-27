@@ -12,7 +12,7 @@ from knowr.listeners import ADMIN_ROUTES, PORT_ROUTES, ROUTES, SIGN_IN_ROUTES, b
 from tests.conftest import serving
 
 SIGNED_IN = {"owner", "reviewer", "reader", "elsewhere"}
-CLIENTS = {"agent", "distilling agent", "automation", "vacuum", "distill", "distill here", "distill elsewhere", "agent elsewhere", "reader's agent"}
+CLIENTS = {"agent", "distilling agent", "automation", "vacuum", "distill", "distill here", "distill elsewhere", "agent elsewhere", "reader's agent", "agent on a reading device", "vacuum on a reading device", "agent on another device"}
 STRANGERS = {"nobody", "made up", "removed", "signed out"}
 OWN_PART = "knowr's own part"
 WHO = {
@@ -20,7 +20,7 @@ WHO = {
     "anyone": SIGNED_IN | CLIENTS | {OWN_PART},
     "user": SIGNED_IN,
     "admin": {"owner"},
-    "ask": {"owner", "reviewer", "reader", "agent", "distilling agent", "automation", "reader's agent"},
+    "ask": {"owner", "reviewer", "reader", "agent", "distilling agent", "automation", "reader's agent", "agent on a reading device"},
     "view": {"owner", "reviewer", "reader"},
     "tell": {"owner", "reviewer", "agent", "distilling agent"},
     "distill": {"owner", "reviewer", "distilling agent", "distill", "distill here"},
@@ -29,8 +29,8 @@ WHO = {
     "settings": {"owner"},
     "erase": {"owner"},
 }
-"""Who gets through to a route in space me, by what the route needs."""
-KNOWR_WIDE = {"vacuum": {"owner", "vacuum"}, "distill": {"owner", "distill", "distill here", "distill elsewhere"}}
+"""Who gets through to a route in space crew, by what the route needs."""
+KNOWR_WIDE = {"vacuum": {"owner", "vacuum", "vacuum on a reading device"}, "distill": {"owner", "distill", "distill here", "distill elsewhere"}}
 """Who gets through to a route that needs one of these, but isn't about a space."""
 
 
@@ -43,29 +43,37 @@ def knowr(tmp_path_factory):
     """Both listeners of a service whose routes only say that they were reached, and each caller's token or key."""
     instance = Instance(tmp_path_factory.mktemp("permissions") / "data", tmp_path_factory.mktemp("cache"))
     instance.init()
-    create_space(instance.spaces_dir / "team")
+    for name in ("crew", "team"):
+        create_space(instance.spaces_dir / name)
     service = serving(instance)
-    ME, TEAM = (instance.space(name).id for name in ("me", "team"))
+    CREW, TEAM = (instance.space(name).id for name in ("crew", "team"))
     users, clients, sign_ins = service.users, service.clients, service.sign_ins
     hashed = passwords.hashed("a long password for tests")
-    owner = users.change(users.owner().id, name="owner", password=hashed, spaces={ME: "manager", TEAM: "manager"}, default_space=ME)
-    reviewer = users.add("alex", password=hashed, spaces={ME: "reviewer"})
-    reader = users.add("robin", password=hashed, spaces={ME: "reader"})
+    owner = users.change(users.owner().id, name="owner", password=hashed, spaces={CREW: "manager", TEAM: "manager"}, default_space=CREW)
+    reviewer = users.add("alex", password=hashed, spaces={CREW: "reviewer"})
+    reader = users.add("robin", password=hashed, spaces={CREW: "reader"})
     elsewhere = users.add("kim", password=hashed, spaces={TEAM: "manager"})
     keys = {name: sign_ins.create(user.id, "browser", 600) for name, user in (("owner", owner), ("reviewer", reviewer), ("reader", reader), ("elsewhere", elsewhere))}
     for name, type, user, spaces, permissions in (
-        ("agent", "agent", owner, [ME], None),
-        ("distilling agent", "agent", owner, [ME], ["ask", "tell", "distill"]),
-        ("automation", "automation", owner, [ME], None),
-        ("vacuum", "vacuum", owner, [ME], None),
+        ("agent", "agent", owner, [CREW], None),
+        ("distilling agent", "agent", owner, [CREW], ["ask", "tell", "distill"]),
+        ("automation", "automation", owner, [CREW], None),
+        ("vacuum", "vacuum", owner, [CREW], None),
         ("distill", "distill", None, [], None),
-        ("distill here", "distill", None, [ME], None),
+        ("distill here", "distill", None, [CREW], None),
         ("distill elsewhere", "distill", None, [TEAM], None),
         ("agent elsewhere", "agent", owner, [TEAM], ["ask", "tell", "distill"]),
-        ("reader's agent", "agent", reader, [ME, TEAM], ["ask", "tell", "distill"]),
-        ("removed", "agent", owner, [ME], ["ask", "tell", "distill"]),
+        ("reader's agent", "agent", reader, [CREW, TEAM], ["ask", "tell", "distill"]),
+        ("agent on a reading device", "agent", owner, [CREW], ["ask", "tell", "distill"]),
+        ("vacuum on a reading device", "vacuum", owner, [CREW], None),
+        ("agent on another device", "agent", owner, [CREW], ["ask", "tell", "distill"]),
+        ("removed", "agent", owner, [CREW], ["ask", "tell", "distill"]),
     ):
         client, keys[name] = clients.add(name.replace(" ", "-").replace("'", ""), type, user and user.id, spaces, permissions, every_space=not spaces, expires="2999-01-01T00:00:00Z")
+        if type in ("agent", "vacuum"):
+            device = service.devices.made(user, {"agent on a reading device": "laptop2", "vacuum on a reading device": "laptop2", "agent on another device": "laptop3"}.get(name))
+            service.devices.give(device.id, {TEAM: True} if name == "agent on another device" else {CREW: "device" not in name, TEAM: True})
+            service.devices.put(client.id, device.id, spaces)
     clients.remove(client.id)
     keys["signed out"] = sign_ins.create(owner.id, "browser", 600)
     sign_ins.end(keys["signed out"])
@@ -76,7 +84,7 @@ def knowr(tmp_path_factory):
         for name in ("ROUTES", "SIGN_IN_ROUTES", "ADMIN_ROUTES", "PORT_ROUTES"):
             patch.setattr(listeners, name, stubbed(getattr(listeners, name)))
         apps = {"socket": build_app(service, local=True), "port": build_app(service, local=False)}
-    yield apps, keys, ME
+    yield apps, keys, CREW
     service.close()
 
 
@@ -97,8 +105,8 @@ def send(app, method: str, path: str, key: str | None = None, **headers: str) ->
     return statuses[0]
 
 
-def filled(path: str, space: str = "me") -> str:
-    """A route's path in space me, or by its ID."""
+def filled(path: str, space: str = "crew") -> str:
+    """A route's path in space crew, or by its ID."""
     for name, value in {"space": space, "tool": "codex", "name": "receipt", "client": "c_aaaaaaaaaaaa", "device": "d_aaaaaaaaaaaa", "user": "u_aaaaaaaaaaaa", "record": "x", "action": "pause", "change": "c0000000a", "claim": "k000000"}.items():
         path = path.replace(f"{{{name}}}", value)
     assert "{" not in path
@@ -108,11 +116,11 @@ def filled(path: str, space: str = "me") -> str:
 @pytest.mark.parametrize("listener", ["port", "socket"])
 @pytest.mark.parametrize("who", sorted(SIGNED_IN | CLIENTS | STRANGERS | {OWN_PART}))
 def test_each_caller_reaches_only_what_it_may(knowr, listener, who):
-    apps, keys, me = knowr
+    apps, keys, crew = knowr
     routes = {"port": ROUTES + PORT_ROUTES, "socket": ROUTES + SIGN_IN_ROUTES + ADMIN_ROUTES}[listener]
     for method, path, _, need in routes:
         status = send(apps[listener], method, filled(path), keys.get(who))
-        assert "{space}" not in path or send(apps[listener], method, filled(path, me), keys.get(who)) == status, (method, path)
+        assert "{space}" not in path or send(apps[listener], method, filled(path, crew), keys.get(who)) == status, (method, path)
         known = who not in SIGNED_IN | {OWN_PART} or listener == "socket" or need == "nothing"
         wanted = known and who in (WHO if "{space}" in path else WHO | KNOWR_WIDE)[need] and not (who in CLIENTS and path.startswith("/v0/admin/"))
         assert (status == 200) == wanted, (method, path, need, status)
@@ -134,13 +142,13 @@ def test_every_route_says_what_it_needs():
         assert ("{space}" in path) == (need not in ("nothing", "anyone", "user", "admin")) or path in ("/v0/vacuum", "/v0/model"), (method, path)
     assert [path for _, path, _, need in ROUTES + SIGN_IN_ROUTES + ADMIN_ROUTES + PORT_ROUTES if need == "nothing"] == ["/v0/health", "/v0/sign-in", "/v0/setup"]
     changes = {(method, path.removeprefix("/v0/admin/")) for method, path, _, need in ADMIN_ROUTES if need == "user" and method != "GET"}
-    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "default-space"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}"), ("POST", "devices/{device}"), ("DELETE", "devices/{device}")}
+    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "default-space"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}"), ("POST", "spaces"), ("POST", "devices/{device}"), ("DELETE", "devices/{device}")}
 
 
 def test_a_page_somewhere_else_is_refused_even_with_a_token(knowr):
     apps, keys, _ = knowr
-    assert send(apps["port"], "POST", "/v0/s/me/ask", keys["agent"], origin="https://eve.example") == 403
-    assert send(apps["port"], "POST", "/v0/s/me/ask", keys["agent"], host="eve.example") == 403
+    assert send(apps["port"], "POST", "/v0/s/crew/ask", keys["agent"], origin="https://eve.example") == 403
+    assert send(apps["port"], "POST", "/v0/s/crew/ask", keys["agent"], host="eve.example") == 403
 
 
 # A real service
@@ -177,7 +185,7 @@ def test_a_clients_permissions_change_at_once_and_its_token_stays(team):
     assert distill() == 403
     assert change(team.alex, permissions=["ask", "distill"]).body["client"]["permissions"] == ["ask", "distill"] and distill() == 200
     assert team.http("POST", "/v0/s/crew/tell", {"source": "The crew meets on Mondays.\n"}, token=added["token"]).status == 403
-    for body, status in (({"permissions": ["decide"]}, 403), ({"permissions": ["vacuum"]}, 400), ({"permissions": []}, 400), ({"spaces": ["me"]}, 404), ({}, 400)):
+    for body, status in (({"permissions": ["decide"]}, 400), ({"permissions": ["vacuum"]}, 400), ({"permissions": []}, 400), ({"spaces": ["me"]}, 404), ({}, 400)):
         assert change(team.alex, **body).status == status, body
     assert change(team.owner, spaces=["me"]).status == 404
 
@@ -190,12 +198,12 @@ def test_a_distill_client_works_only_in_its_spaces(team):
     assert (added["client"]["spaces"], added["client"]["every_space"], added["client"]["user"]) == (["crew"], False, None)
     assert (distill("crew"), distill("me"), distill("_"), listed()) == (200, 404, 200, ["crew"])
     assert (every := change(every_space=True).body["client"])["every_space"] and every["spaces"] == []
-    assert (distill("crew"), distill("me"), listed()) == (200, 200, ["crew", "me"])
+    assert (distill("crew"), distill("me")) == (200, 200) and {"crew", "me"} < set(listed()), "each device's own too"
     assert change(spaces=["me"]).body["client"]["spaces"] == ["me"] and (distill("crew"), distill("me")) == (404, 200)
     for body, status in (({"spaces": []}, 400), ({"spaces": ["nowhere"]}, 404), ({"spaces": ["me"], "every_space": True}, 400), ({"every_space": False}, 400), ({"permissions": ["ask"]}, 400)):
         assert change(**body).status == status, body
     assert (distill("crew"), distill("me")) == (404, 200)
-    assert team.local("POST", "/v0/admin/clients", {"name": "greedy", "every_space": True}, headers=team.owner).status == 400
+    assert team.local("POST", "/v0/admin/clients", {"name": "greedy", "type": "automation", "every_space": True, "expires": "2999-01-01T00:00:00Z"}, headers=team.owner).status == 400
     assert team.local("POST", "/v0/admin/clients", {"name": "plain", "type": "distill"}, headers=team.owner).body["client"]["spaces"] == ["me"]
 
 

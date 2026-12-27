@@ -8,6 +8,7 @@ import secrets
 import shutil
 import time
 import zoneinfo
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cached_property
@@ -24,6 +25,8 @@ SPACE_FILE = ".knowr/space.yaml"
 """Where a space keeps its ID, in its folder."""
 FIRST_SPACE = "me"
 """The space that knowr makes when there are none."""
+RESERVED = ("device", "user")
+"""What names the caller's own two spaces, their device's and theirs, wherever a space is named."""
 LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"
 TEAM_DESCRIPTION = "Team knowledge: facts, decisions, procedures, and status the team shares."
 SKIPPED_DIRS = {".git", ".knowr", "raw"}
@@ -578,7 +581,16 @@ def duplicate_claims(pages: list[Page]) -> list[Finding]:
     return findings
 
 
+def free_name(taken: Collection[str], *names: str) -> str:
+    """The first of these names that a space can have and none of these does, or the last one with a number after it."""
+    tried = [name[:32].rstrip("-") for name in names]
+    tried += [f"{names[-1][:28].rstrip("-")}-{number}" for number in range(2, len(taken) + len(RESERVED) + 3)]
+    return next(name for name in tried if name not in taken and name not in RESERVED)
+
+
 def _space_name(name: str) -> str:
+    if name in RESERVED:
+        raise SpaceError(f"{name} always means your own {name}'s space, so no space can have that name")
     if not SPACE_NAME.fullmatch(name):
         raise SpaceError(f"{name!r} isn't a space name: lowercase letters, digits, and dashes, at most 32")
     return name
