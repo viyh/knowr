@@ -683,7 +683,7 @@ except ConnectError as error:
     curl -fsS -m 10 ${authority:+--cacert "$authority"} -o /dev/null "$url/v0/health" 2>/dev/null || failed=$?
     case $failed in
         0) ;;
-        60) die "the certificate of $url isn't trusted here. If it's from a private authority, add that authority to this system's trusted certificates, which curl and the agents use" ;;
+        60) die "the certificate of $url isn't trusted here. If you made it yourself, or a private authority did, add it to this system's trusted certificates, which curl and the agents use" ;;
         *) die "can't reach a knowr at $url (curl error $failed)" ;;
     esac
 }

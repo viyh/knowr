@@ -21,13 +21,14 @@ Have your router keep that address for this computer, often called a reserved ad
 
 ```bash
 mkdir -p -m 700 ~/knowr-https && cd ~/knowr-https
+umask 077
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -pkeyopt ec_param_enc:named_curve \
   -sha384 -nodes -days 825 -subj "/CN=knowr" -keyout knowr.key -out knowr.crt \
   -addext "subjectAltName=DNS:laptop1.local,IP:192.0.2.10" -addext "basicConstraints=critical,CA:FALSE" \
   -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=serverAuth"
 ```
 
-Only you can read the folder. `knowr.key` never leaves this computer. `knowr.crt` isn't secret, and goes on the others. It's no authority, so a computer that trusts it trusts it only for this name and address.
+Only you can read the folder and the files that this terminal makes. `knowr.key` never leaves this computer. `knowr.crt` isn't secret, and goes on the others. It's no authority, so a computer that trusts it trusts it only for this name and address.
 
 **3. Save this as `Caddyfile`** in the same folder:
 
@@ -56,11 +57,13 @@ docker run -d --name knowr-https --restart unless-stopped --network knowr -p 443
 
 If this computer has a firewall, let your home network in on port 443. Don't forward that port in your router.
 
+Port 443 is then open on every network that this computer joins, not only at home. On a laptop that you take along, run `docker stop knowr-https` before you leave, and `docker start knowr-https` when you're back.
+
 ## On each other computer
 
 **1. Copy `knowr.crt` to it,** and trust it. This needs an administrator.
 
-On macOS:
+On macOS, this adds it to the system's keychain. [Keychain Access](https://support.apple.com/guide/keychain-access/kyca2431/mac) can do the same:
 
 ```bash
 sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain knowr.crt

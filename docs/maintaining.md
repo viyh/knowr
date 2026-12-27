@@ -42,6 +42,7 @@ knowr update
 - **A change being distilled finishes first,** which can take a few minutes.
 - **It changes nothing** if knowr is up to date, or was started with an option it can't repeat, which it names. Docker Compose has its own way to update.
 - **To change to another image,** such as the latest development build, add `--image viyh/knowr:develop`.
+- **To go back to an older version,** see [below](#go-back-to-an-older-version).
 - **If agents have no port to connect to,** it opens 8765 on this computer, or the one you name with `--agent-port PORT`.
 
 If `knowr update` can't do it, get the new version and [replace the container](#change-a-port-or-another-option):
@@ -49,6 +50,16 @@ If `knowr update` can't do it, get the new version and [replace the container](#
 ```bash
 docker pull viyh/knowr
 ```
+
+### Go back to an older version
+
+`knowr update --image` with an older version's tag starts that one with the same data. It doesn't start if a file has something it doesn't know, and says which. If it's from before devices had spaces of their own, take these away first:
+
+- **Other knowrs that keep copies:** remove each client of the type `copy` with `knowr client remove`. `knowr client list` shows the types.
+- **A hosted model:** switch to a local one, since the older version sends a hosted model every space.
+- **`spaces` in `vacuum.yaml`:** delete it from each folder that has it. Everything from that folder then goes to one space.
+
+That version doesn't know that a device can [only read a space](spaces.md#choose-what-a-device-gets) either, so its agents could add to it. Take such a space from each agent that has `tell` with `knowr client set`, before you go back.
 
 ## Start and stop
 
