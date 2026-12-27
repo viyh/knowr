@@ -194,8 +194,8 @@ def test_no_other_computer_connects_as_the_one_that_knowr_runs_on(knowr):
 def test_a_device_that_never_comes_back_leaves_nothing(knowr):
     asked = knowr.asks("laptop14", CODEX)
     assert knowr.approves(asked).status == 200
-    everything = "".join(knowr.cli(*command).stdout for command in (("device", "list"), ("client", "list"), ("space", "list")))
-    assert "laptop2" in everything and "laptop14" not in everything
+    lists = [knowr.cli(kind, "list") for kind in ("device", "client", "space")]
+    assert all(one.returncode == 0 and one.stdout and "laptop14" not in one.stdout for one in lists)
 
 
 def test_only_the_device_that_was_approved_is_connected(knowr):
