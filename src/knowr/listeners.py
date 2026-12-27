@@ -21,7 +21,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from knowr import access, api, browse, choice, connect, distill, files, hooks, intake, users, review, settings
+from knowr import access, api, browse, choice, connect, distill, files, hooks, intake, models, users, review, settings
 from knowr.activity import LogError
 from knowr.ask import AskError
 from knowr.callers import ADMIN, ANYONE, NOTHING, USER, Caller
@@ -99,7 +99,7 @@ async def _not_found(request: Request, error: Exception) -> JSONResponse:
 
 
 async def _server_error(request: Request, error: Exception) -> JSONResponse:
-    if isinstance(error, (IndexBuildError, files.FileError, LogError)):
+    if isinstance(error, (IndexBuildError, files.FileError, LogError, models.ModelError)):
         return _error(500, str(error))
     asked = [place.index.space for place in getattr(request.state, "asked", ()) if not place.kept_on] or [getattr(request.state, "space", None)]
     for space in filter(None, asked):

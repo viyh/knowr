@@ -7,7 +7,7 @@ import threading
 import time
 import traceback
 from collections import Counter, deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import date, datetime
 from pathlib import Path
 from typing import IO
@@ -32,6 +32,7 @@ STALE_EXIT = 75
 KEEP_FAILED = 20
 KEEP_RUNS = 20
 KEEP_FAILURES = 50
+UNPICKED = "no space is picked for this model, so it distills nothing"
 REPLACED = "{}: changed or closed while it was distilled, so this run stopped"
 
 
@@ -51,6 +52,7 @@ def watch(
     keep: Path | None = None,
     space_name: str | None = None,
     spaces: Callable[[], Mapping[str, str]] | None = None,
+    only: Callable[[], Collection[str]] | None = None,
     report: Callable[..., None] | None = None,
     paused: Callable[[], bool] = lambda: False,
     restart: Callable[[], bool] = lambda: False,
@@ -61,7 +63,8 @@ def watch(
 ) -> int:
     """Distills each queued change in turn with a backend, every interval, until stop is set. When pace() gives a
     number of seconds, that's the interval from then on. space is a space's ID, or without one, spaces gives the name of
-    each space by its ID, and each round covers them all. Then a change is named with its space.
+    each space by its ID, and each round covers them all. Then a change is named with its space. With only, for a hosted
+    model, it leaves every space whose ID that doesn't give, and asks again before each change.
 
     A change whose tries run out isn't tried again until it changes, or until again() names its space and ID, which
     puts it first. That's kept in memory, so after a restart it gets one more go. A backend that fails ends the
@@ -136,7 +139,7 @@ def watch(
         return found
 
     tell(name=name, model=entry.get("model") or entry["command"][0], interval=interval, limit=limit, space=None if spaces is not None else space, used=0, given_up=0, failures=[], totals=totals, runs=[], locked=list(locked))
-    where = "every space" if spaces is not None else f"space {space_name or space}"
+    where = f"space {space_name or space}" if spaces is None else "every space" if only is None else "the spaces picked for it"
     _say(out, f"distilling queued changes in {where} with {name} every {interval:g}s" + (f", at most {limit} requests a day" if limit else ""))
     cycle = 0
     while (cycles is None or cycle < cycles) and not stop.is_set():
@@ -153,6 +156,9 @@ def watch(
         defrags: set[tuple[str, str]] = set()
         try:
             names = spaces() if spaces is not None else {space: space_name or space}
+            if only is not None:
+                picked = only()
+                names = {each: called for each, called in names.items() if each in picked}
             for current in names:
                 listing = client.get("s", current, "queue")["changes"]
                 heads |= {(current, item["change"]): item["head"] for item in listing if item["status"] == "queued"}
@@ -161,7 +167,7 @@ def watch(
             problem(f"can't list the changes: {error}")
             queue: deque[tuple[str, str]] = deque()
         else:
-            if said is not None and (said.startswith("can't list") or (about is not None and about not in heads)):
+            if said is not None and (said.startswith("can't list") or (said == UNPICKED and names) or (about is not None and about not in heads)):
                 said = None
                 tell(problem=None)
             given_up = {key: head for key, head in given_up.items() if heads.get(key) == head}
@@ -169,6 +175,8 @@ def watch(
             take_again()
             failed &= set(heads)
             wanted &= set(heads)
+            if not names and only is not None:
+                problem(UNPICKED)
             queue = deque(sorted((key for key in heads if key not in given_up), key=lambda key: (key not in wanted, key in failed, key in defrags)))
         tell(checked=stamp(), used=used)
         tell_failures()
@@ -199,6 +207,8 @@ def watch(
             label = f"{names[current]}/{change}" if spaces is not None else change
             wanted.discard(key)
             try:
+                if only is not None and current not in only():
+                    continue
                 if guide is None:
                     guide, schema = client.get("schema", "instructions")["text"], client.get("schema", "operations")
                 working = {"space": current, "change": change, "since": stamp(), "requests": 0}

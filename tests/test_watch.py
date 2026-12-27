@@ -383,6 +383,33 @@ def test_with_spaces_each_round_covers_every_space(monkeypatch):
     assert any(line.endswith("crew/pb2: applied by m in 1 try, 1 operation, 0.5s: applied (auto)") for line in lines)
 
 
+def test_a_hosted_model_gets_only_the_spaces_picked_for_it(monkeypatch):
+    queued = {"s_m": {"pa1": "h1", "pa2": "h2"}, "s_c": {"pb1": "h3"}}
+    calls, listed, picked, said = [], [], [], []
+
+    class SpacesClient:
+        def get(self, *parts):
+            if parts[0] == "schema":
+                return {"text": "the guide"} if parts[1] == "instructions" else {"type": "object"}
+            listed.append(parts[1])
+            return {"changes": [{"change": change, "head": head, "status": "queued"} for change, head in queued[parts[1]].items()]}
+
+    def distill(client, space, name, entry, change, guide, schema, before_call=None):
+        calls.append(f"{space}/{change}")
+        queued[space].pop(change)
+        picked.clear()
+        return Outcome(change, "applied", 1, 1, 0.5, "applied (auto)", [], [])
+
+    def report(**state):
+        said.extend(state["problem"] for _ in range("problem" in state))
+
+    monkeypatch.setattr(watcher, "distill", distill)
+    watch = lambda: watcher.watch(SpacesClient(), None, "m", ENTRY, io.StringIO(), sleep=lambda seconds: None, cycles=1, spaces=lambda: {"s_c": "crew", "s_m": "me"}, only=lambda: list(picked), report=report)
+    assert watch() == 0 and (calls, listed) == ([], []) and watcher.UNPICKED in said
+    picked.append("s_m")
+    assert watch() == 0 and calls == ["s_m/pa1"] and listed == ["s_m"], "one that's no longer picked is left at once"
+
+
 def test_an_unexpected_error_fails_one_change_and_the_watcher_goes_on(distills):
     calls, table = distills
     client = FakeClient(pa1="h1", pb2="h2")

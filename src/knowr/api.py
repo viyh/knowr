@@ -314,7 +314,7 @@ async def new_space(request: Request) -> JSONResponse:
     except SpaceError as error:
         raise ApiError(409 if isinstance(error, SpaceTaken) else 400, str(error)) from None
     _about(request, space)
-    return JSONResponse({"id": space.id, "name": space.name, "description": " ".join(space.config["description"].split()), "team": bool(body.get("team"))})
+    return JSONResponse({"id": space.id, "name": space.name, "description": " ".join(space.config["description"].split()), "team": bool(body.get("team")), "note": await run_in_threadpool(service.left_out, space.id, caller)})
 
 
 @records("space", "rename")
@@ -756,7 +756,9 @@ async def add_client(request: Request) -> JSONResponse:
         spaces = await run_in_threadpool(_within, service, user, shared, body.get("spaces") or ([] if every_space else [DEFAULT_PATH_SPACE]), permissions)
         client, token = await run_in_threadpool(lambda: service.clients.add(name, kind, owner, spaces, permissions, every_space=every_space, **more))
     _record(request).targets = [client.id, client.name]
-    return JSONResponse({"client": await run_in_threadpool(service.shown, client), "token": token})
+    device = service.devices.of(client.id)
+    note = await run_in_threadpool(service.left_out, device.space, caller) if device and device.space else None
+    return JSONResponse({"client": await run_in_threadpool(service.shown, client), "token": token, "note": note})
 
 
 def _within(service: Service, user: User | None, shared: bool, spaces: Iterable[str], permissions: Iterable[str]) -> list[str]:
@@ -974,6 +976,8 @@ async def show_health(request: Request) -> JSONResponse:
     found["changed"] = service.logs.changed
     found["problems"] += [problem for problem in (service.logs.problem, service.activity.problem) if problem] + await run_in_threadpool(service.instance.space_problems)
     found["distilling"] = await run_in_threadpool(service.distilling)
+    if not whole:
+        found["distilling"]["spaces"] = {name: sent for name, sent in found["distilling"]["spaces"].items() if name in [names[space] for space in _user(caller).spaces if space in names]}
     if found["distilling"]["problem"]:
         problem = found["distilling"]["problem"]
         found["problems"].append(problem[:1].upper() + problem[1:])
@@ -1058,21 +1062,25 @@ async def show_setups(request: Request) -> JSONResponse:
 
 
 async def show_model(request: Request) -> JSONResponse:
+    """The model that distills, and the IDs of the only spaces it's sent, if it's hosted."""
     service, _ = _context(request)
-    return JSONResponse({"model": await run_in_threadpool(choice.chosen, service.instance)})
+    return JSONResponse({"model": await run_in_threadpool(choice.chosen, service.instance), "spaces": await run_in_threadpool(choice.spaces, service.instance)})
 
 
 @records("model", "use")
 async def use_model(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    body = _fields(await _body(request), {"model": (str,)})
+    body = _fields(await _body(request), {"model": (str,), "spaces": (list,)})
     if not body.get("model"):
         raise ApiError(400, "model is required: a name in models.yaml")
-    used = await run_in_threadpool(choice.use, service.instance, body["model"])
+    spaces = body.get("spaces") or []
+    if not all(isinstance(which, str) for which in spaces):
+        raise ApiError(400, "spaces is a list of names")
+    used = await run_in_threadpool(service.use_model, body["model"], spaces)
     name, before = used["name"], used["before"]
     _record(request).targets = ["distill.model", name]
     note = LOCKED if name in service.health.locked() else None
-    return JSONResponse({"name": name, "model": used["model"], "before": before, "note": note})
+    return JSONResponse({"name": name, "model": used["model"], "spaces": used["spaces"], "before": before, "note": note})
 
 
 async def show_search_model(request: Request) -> JSONResponse:

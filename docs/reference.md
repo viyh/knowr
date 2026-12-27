@@ -47,7 +47,7 @@
 | `knowr distill --model NAME [--change ID \| --all]` | Distill queued changes with a model backend from `models.yaml` |
 | `knowr distill --watch [--every-space]` | Keep distilling as changes arrive, with the model chosen with `knowr model use`, in one space or every space |
 | `knowr model list` | List the model backends in `models.yaml`, and which one distills |
-| `knowr model use [NAME]` | Choose the model that distills unattended, or show it |
+| `knowr model use [NAME] [--space S]` | Choose the model that distills unattended, or show it. A hosted one needs the [spaces it's sent](distill.md#pick-what-a-hosted-model-is-sent), with `--space` once for each |
 | `knowr model use --search [NAME]` | Choose the [model that searches](search.md) by meaning, or show it |
 | `knowr defrag [--dry-run]` | Gather what's about one subject, merge claims that say the same, and organize big pages, or only show how fragmented the space is |
 | `knowr lint` | Check for stale claims, claims whose source has moved on, missing or ungrounded sources, duplicates, broken links, and old changes |

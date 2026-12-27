@@ -5,7 +5,7 @@ What knowr is told starts out as a **source**. Distilling reads it, and turns wh
 These can distill:
 
 - **A local model,** such as one in Ollama. Free, and nothing leaves your computer.
-- **A hosted model,** or a command-line one such as Claude Code. What it distills is sent to its provider.
+- **A hosted model,** or a command-line one such as Claude Code. What it distills is sent to its provider, so it gets only the [spaces you pick](#pick-what-a-hosted-model-is-sent).
 - **A connected agent** that [may distill](connecting-agents.md#what-a-client-may-do), when you tell it to "distill what's waiting in knowr".
 
 ## Set up a model
@@ -47,7 +47,7 @@ knowr start
 
 The watcher runs in its own container, `knowr-distill`. It checks every minute, and starts again with Docker. knowr's data has to be in a folder, as it is after `knowr install`.
 
-- **It distills every [space](spaces.md),** new ones too, so a hosted model is sent what any of them is told. From a clone of this repo, `scripts/knowr-distill --space kiln-app` keeps it to one.
+- **It distills every [space](spaces.md),** new ones too, or with a hosted model, the ones you picked for it. From a clone of this repo, `scripts/knowr-distill --space kiln-app` keeps it to one.
 - **To switch models,** pick another on the Health or Configuration page, or run `knowr model use NAME`. The watcher finishes the change it's on first.
 - **To pause it,** use the buttons on the Health page, or `knowr pause distill` and `knowr resume distill`. `docker stop knowr-distill` stops it.
 - **To cap what it spends,** set `daily_limit` for the model: the most requests in a day, defrags included. The count starts over when the watcher restarts.
@@ -58,6 +58,20 @@ The watcher runs in its own container, `knowr-distill`. It checks every minute, 
 Once a day, when nothing else waits, it also does a [defrag](defrag.md).
 
 **What it can reach:** knowr's socket, `models.yaml`, and the models' key files, all read-only. It can write only to `failed-runs` in the data folder, where it keeps the newest answers that failed every try, which can quote your sources. Its log has one line for each change, and never what a source says.
+
+## Pick what a hosted model is sent
+
+A hosted model distills only the spaces you pick when you choose it, on the Health or Configuration page or with `knowr model use`:
+
+```bash
+knowr model use sonnet --space me --space kiln-app
+```
+
+- **To change them,** choose **Change** under the model, or run the command again with every space it should get.
+- **A new space isn't sent to it.** When you make one, knowr says so, and how to add it. What a space that isn't picked is told waits in its queue, and can still be searched.
+- **Switching to another model** forgets them, so you pick again.
+
+A model counts as hosted when its server is outside your own network, or when a tool on your computer runs it, since that may send text on. knowr can't tell where a program set with `adapter: command` sends what it's given, so it treats one as local.
 
 ## Other models
 

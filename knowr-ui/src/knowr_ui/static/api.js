@@ -56,7 +56,7 @@ export const log = (filters) => send("GET", path("log") + query(filters));
 export const logged = (id) => send("GET", path("log", id));
 export const health = () => send("GET", path("health"));
 export const control = (action, body) => send("POST", path("health", action), body);
-export const useModel = (name) => send("POST", path("model"), { model: name });
+export const useModel = (name, spaces) => send("POST", path("model"), { model: name, ...(spaces && { spaces }) });
 export const useSearchModel = (name) => send("POST", path("search-model"), { model: name });
 export const reindex = () => send("POST", path("search-model", "reindex"));
 export const tryAgain = (space, change) => send("POST", path("health", "again"), { space, change });

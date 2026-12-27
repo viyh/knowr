@@ -649,8 +649,8 @@ td .controls { flex-wrap: wrap; align-items: center; justify-content: flex-end; 
 .made .copyable { width: 100%; margin-top: 0; }
 .adding .chooser { margin: 11px 0; }
 .adding .chooser input { width: 210px; }
-.adding .given { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
-.adding .given label { display: flex; align-items: center; gap: 7px; }
+.adding .given, .switch .given { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.adding .given label, .switch .given label { display: flex; align-items: center; gap: 7px; }
 .adding .given input[type="date"] { width: auto; }
 .adding .faint { margin: 9px 0; }
 .setup p { margin-top: 9px; color: var(--soft); overflow-wrap: anywhere; }
@@ -667,6 +667,9 @@ button.copy { flex: none; width: 34px; min-height: 34px; padding: 0; justify-con
 .switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; margin-bottom: 13px; padding: 11px 13px; background: var(--sunk); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
 .switch > div:first-child { flex: 1 1 260px; }
 .switch p { color: var(--soft); }
+.switch .given { margin-top: 8px; color: var(--ink); }
+.switch .given input { flex: none; width: auto; }
+.sent { margin-bottom: 9px; color: var(--soft); font-size: 14px; }
 .stages { max-width: 460px; }
 .stages + .facts-list { margin-top: 16px; }
 .facts-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 9px 18px; margin-top: 11px; }

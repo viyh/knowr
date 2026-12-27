@@ -198,6 +198,7 @@ def build_parser() -> argparse.ArgumentParser:
     model_actions.add_parser("list", help="list model backends, never a key's value")
     use = model_actions.add_parser("use", help="choose the model that distills, or searches, or show it")
     use.add_argument("name", nargs="?", help="a model named in models.yaml (default: show the chosen one)")
+    use.add_argument("--space", action="append", default=[], metavar="S", dest="spaces", help="a space to send a hosted model, and no other but the ones named; repeat for more")
     use.add_argument("--search", action="store_true", help="the model that searches by meaning: built-in, or a search model in models.yaml")
 
     review = commands.add_parser("review", help="approve or reject queued and waiting changes, in an interactive terminal")
@@ -536,6 +537,8 @@ def cmd_client(args: argparse.Namespace) -> int:
         body = {"name": "-".join(filter(None, (args.name or CALLED.get(args.tool, args.tool), device))), "tool": args.tool, "device": device, "type": args.type, "spaces": args.spaces, "every_space": args.every_space, "permissions": args.allow, "expires": args.expires, "number": args.number, "user": args.user}
         added = client.post("admin", "clients", body={name: value for name, value in body.items() if value})
         print(added["token"])
+        if added["note"]:
+            print(f"knowr: {added['note']}", file=sys.stderr)
         print(f"knowr: added {added['client']['name']} ({added['client']['id']}){"; keep its token now, since knowr can't show it again" if sys.stdout.isatty() else ''}", file=sys.stderr)
     elif args.action == "set":
         body = {name: value for name, value in (("permissions", args.allow), ("spaces", args.spaces), ("every_space", args.every_space)) if value}
@@ -667,6 +670,8 @@ def cmd_space(args: argparse.Namespace) -> int:
         body = {"name": args.name, "team": args.team, "user": args.user, **({"description": args.description} if args.description else {})}
         created = Client().post("admin", "spaces", body=body)
         print(f"Created {'team ' if created['team'] else ''}space {created['name']}: {created['description']}")
+        if created["note"]:
+            print(f"{created['note']}.")
         print("All of your devices read it, and only knowr's own can add to it. To let another: knowr device set DEVICE --space user --add" if args.user else f"No device gets it yet. To give it to one: knowr device set DEVICE --space {created['name']}")
     elif args.action == "rename":
         renamed = Client().post("admin", "s", args.space, "rename", body={"name": args.name})
@@ -864,9 +869,11 @@ def cmd_distill(args: argparse.Namespace) -> int:
 
 def cmd_model(args: argparse.Namespace) -> int:
     if args.action == "use":
-        return _use_search_model(args.name) if args.search else _use_model(args.name)
+        if args.spaces and (args.search or args.name is None):
+            raise UsageError("--space goes with a hosted model that distills: knowr model use NAME --space S")
+        return _use_search_model(args.name) if args.search else _use_model(args.name, args.spaces)
     from knowr import searching
-    from knowr.choice import chosen
+    from knowr.choice import chosen, spaces
     from knowr.instance import Instance
     from knowr.meaning import BUILT_IN
     from knowr.models import BUILT_IN as SHIPPED
@@ -874,9 +881,11 @@ def cmd_model(args: argparse.Namespace) -> int:
     entries = _models()
     used, search = chosen(Instance.from_env()), searching.Search(Instance.from_env()).listing()
     entries.pop(SHIPPED, None)
+    picked, names = spaces(Instance.from_env()), Instance.from_env().spaces()
+    sent = "" if picked is None else f" {', '.join(names[space] for space in picked) or 'no space yet'}"
 
     def use(name: str) -> str:
-        return "distilling" if name == used else ("search" if search["enabled"] else "search (off)") if name == search["model"] else ""
+        return f"distilling{sent}" if name == used else ("search" if search["enabled"] else "search (off)") if name == search["model"] else ""
 
     rows = [("NAME", "ADAPTER", "MODEL", "WHERE", "KEY", "USED FOR"), (SHIPPED, SHIPPED, BUILT_IN, "in knowr", "none", use(SHIPPED))]
     for name, entry in sorted(entries.items()):
@@ -897,15 +906,17 @@ def cmd_model(args: argparse.Namespace) -> int:
     return 0
 
 
-def _use_model(name: str | None) -> int:
+def _use_model(name: str | None, spaces: list[str]) -> int:
     if name is None:
         from knowr.choice import chosen
         from knowr.instance import Instance
 
         print(_needed(chosen(Instance.from_env())))
         return 0
-    used = Client().post("admin", "model", body={"model": name})
+    used = Client().post("admin", "model", body={"model": name, **({"spaces": spaces} if spaces else {})})
     print(f"Distilling uses {used['name']}" + (f" ({used['model']})" if used["model"] != used["name"] else "") + ".")
+    if used["spaces"]:
+        print(f"It's sent what's in {', '.join(used['spaces'])}, and in no other space, new ones included.")
     if used["note"]:
         print(f"To finish the switch, {used['note']}.")
     elif used["before"] not in (None, name):
@@ -976,7 +987,7 @@ def _entry(name: str) -> dict:
 
 
 def _watch(args: argparse.Namespace, client: Client) -> int:
-    from knowr.choice import leaves, unusable
+    from knowr.choice import hosted, leaves, unusable
     from knowr.health import Gauge
     from knowr.instance import Instance
     from knowr.models import FILE, SEARCH, WAITED, ModelError, check, memory
@@ -1013,10 +1024,14 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
             return str(error)
         return None
 
+    def only() -> list[str]:
+        found = client.get("model")
+        return (found["spaces"] or []) if found["model"] == name else []
+
     gauge = Gauge(lambda: memory(entry)) if entry["adapter"] == "openai" and not leaves(entry) else None
     with _reporter(client, "distill", gauge, WAITED) as report:
         return watch(
-            client, space and space["id"], name, entry, sys.stdout, interval=interval, space_name=space and space["name"], changed=lambda: _signature(path) != started, stop=stop, keep=keep, spaces=every, ready=ready, locked=locked,
+            client, space and space["id"], name, entry, sys.stdout, interval=interval, space_name=space and space["name"], changed=lambda: _signature(path) != started, stop=stop, keep=keep, spaces=every, only=only if hosted(entry) else None, ready=ready, locked=locked,
             again=report.take_again, pace=lambda: None if args.interval else report.interval, **_controls(report, stop),
         )
 

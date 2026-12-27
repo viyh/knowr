@@ -53,7 +53,7 @@ docker run -d --name knowr viyh/knowr
 
 ## Unattended distilling (opt in)
 
-`scripts/knowr-distill [NAME]` starts `knowr distill --watch` in its own container, `knowr-distill`, which restarts with Docker and replaces one already running ([07-tell-distill.md](07-tell-distill.md#unattended-distilling)). It distills every space, new ones too, or only the one `--space` names, and its token works only there. A token kept from before that covers fewer spaces gets every one when an administrator is signed in. `knowr-distill` and `knowr-vacuum` pass on and record a space's ID, so they go on when it's renamed.
+`scripts/knowr-distill [NAME]` starts `knowr distill --watch` in its own container, `knowr-distill`, which restarts with Docker and replaces one already running ([07-tell-distill.md](07-tell-distill.md#unattended-distilling)). It distills every space, new ones too, or with a hosted model, those picked for it ([04-store.md](04-store.md#model-backends)), or only the one `--space` names, and its token works only there. A token kept from before that covers fewer spaces gets every one when an administrator is signed in. `knowr-distill` and `knowr-vacuum` pass on and record a space's ID, so they go on when it's renamed.
 
 `knowr start` runs the script from the image ([below](#starting-stopping-and-updating)).
 

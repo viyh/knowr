@@ -23,6 +23,7 @@ const opened = new Set();
 let doing = null;
 let made = null;
 let switching = null;
+let picking = new Set();
 let finding = null;
 let resending = false;
 const period = h("span", { class: "period" });
@@ -182,35 +183,48 @@ const modelList = (act, models, chosen, wanted, named, pick, missing) => h("div"
 /** Why each model that can't be chosen can't be. */
 const reasonsNot = (models, chosen) => models.filter((item) => item.problem && item.name !== chosen).map((item) => h("p", { class: "why" }, `${item.name} can't be chosen yet: ${item.problem}.`));
 
-/** The model that distills, in a list to choose another from, and what a switch means before it's made. */
+/** The model that distills, in a list to choose another from, and what a switch means before it's made. A hosted one is
+ * sent only the spaces picked here. */
 export function chooser(health, redraw, update, { reasons = true } = {}) {
-  const { model: chosen, models, problem } = health.distilling;
+  const { model: chosen, models, problem, spaces } = health.distilling;
   if (!models.length) return [problem && h("p", { class: "problem" }, sentence(problem))];
   const parts = watchers(health);
   const part = parts.find((item) => item.status === "running");
-  const wanted = models.find((item) => item.name === switching && item.name !== chosen);
-  const pick = (name) => {
+  const [used, wanted] = [chosen, switching].map((name) => models.find((item) => item.name === name));
+  const again = wanted !== undefined && wanted === used;
+  const sent = Object.keys(spaces).filter((name) => spaces[name]);
+  const pick = (name, ticked = []) => {
     switching = name;
+    picking = new Set(ticked);
     redraw();
   };
   const change = async (event) => {
-    await press(event.currentTarget, () => api.useModel(wanted.name), part ? `Switching to ${wanted.name}` : `${wanted.name} is chosen`);
+    await press(event.currentTarget, () => api.useModel(wanted.name, wanted.hosted ? [...picking] : undefined),
+      again ? `Changed what ${wanted.name} is sent` : part ? `Switching to ${wanted.name}` : `${wanted.name} is chosen`);
     switching = null;
     await update();
     redraw();
   };
   const waiting = part?.state.queue ?? 0;
+  const boxes = () => h("span", { class: "given" }, Object.keys(spaces).map((name) => h("label", null, h("input", { type: "checkbox", checked: picking.has(name), onchange: (event) => {
+    picking[event.target.checked ? "add" : "delete"](name);
+    asked.querySelector(".primary").disabled = !picking.size;
+  } }), h("span", null, name))));
+  const asked = wanted && question(again ? `Change what ${wanted.name} is sent` : `Switch to ${wanted.name}`, [[
+    !again && part?.state.working && `${part.state.name} finishes the change it's on first.`,
+    !again && waiting > 0 && `${count(waiting, "change")} ${waiting === 1 ? "is" : "are"} waiting to be distilled.`,
+    !again && part?.paused && "Distill stays paused until you resume it.",
+    !wanted.hosted && wanted.leaves && "The text it distills may be sent remotely.",
+    !again && (wanted.limit ? `It makes at most ${count(wanted.limit, "request")} a day.` : wanted.leaves && "It has no daily limit on requests."),
+    wanted.hosted && `It's a hosted model: what it distills is sent to ${wanted.to}. Pick the spaces it's sent. A new space isn't, until you pick it here.`,
+  ].filter(Boolean).join(" "), wanted.hosted && boxes()], again ? "change the spaces" : "switch the model", again ? "Save" : "Switch", change, () => pick(null));
+  if (wanted?.hosted) asked.querySelector(".primary").disabled = !picking.size;
   return [
     problem && h("p", { class: "problem" }, sentence(problem)),
-    modelList("choose a model", models, chosen, wanted, ({ name, model }) => name === model ? name : `${name} (${model})`, pick, chosen === null ? "Choose a model" : null),
+    modelList("choose a model", models, chosen, wanted, ({ name, model }) => name === model ? name : `${name} (${model})`, (name) => pick(name === chosen ? null : name), chosen === null ? "Choose a model" : null),
     reasons && reasonsNot(models, chosen),
-    wanted && question(`Switch to ${wanted.name}`, [
-      part?.state.working && `${part.state.name} finishes the change it's on first.`,
-      waiting > 0 && `${count(waiting, "change")} ${waiting === 1 ? "is" : "are"} waiting to be distilled.`,
-      part?.paused && "Distill stays paused until you resume it.",
-      wanted.leaves && "The text it distills may be sent remotely.",
-      wanted.limit ? `It makes at most ${count(wanted.limit, "request")} a day.` : wanted.leaves && "It has no daily limit on requests.",
-    ].filter(Boolean).join(" "), "switch the model", "Switch", change, () => pick(null)),
+    used?.hosted && !wanted && h("p", { class: "sent" }, sent.length ? `It's sent only ${sent.join(", ")}. ` : "It isn't sent any space yet. ", h("button", { class: "link", "data-act": "pick the spaces", onclick: () => pick(chosen, sent) }, sent.length ? "Change" : "Pick the spaces")),
+    asked,
   ];
 }
 

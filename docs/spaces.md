@@ -63,4 +63,4 @@ In a session there, or in a folder inside it, [the hooks](connecting-agents.md#h
 - **An agent adds to its device's own space,** unless it names another that the device can add to. `device` and `user` name the device's own space and yours.
 - **You,** in the web UI and with `knowr`, use your [default space](maintaining.md#rename-a-space-or-choose-your-default), unless you choose another.
 - **[The vacuum](vacuum.md)** collects into its device's own space, unless its `space` names another, or [its list gives a file one](vacuum.md#choose-where-files-go).
-- **[The model that distills](distill.md)** works in every space.
+- **[The model that distills](distill.md)** works in every space, or if it's a hosted one, in those you [picked for it](distill.md#pick-what-a-hosted-model-is-sent).

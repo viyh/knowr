@@ -9,10 +9,10 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, places, review, searching, settings, settle, vacuum
+from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, models, places, review, searching, settings, settle, vacuum
 from knowr.activity import Activity
 from knowr.ask import Answer, answer, summary
-from knowr.callers import Caller, Callers
+from knowr.callers import ADMIN, Caller, Callers
 from knowr.clients import Client, Clients
 from knowr.devices import Device, DeviceError, Devices
 from knowr.git import GitError
@@ -105,6 +105,32 @@ class Service:
             return choice.chosen(self.instance)
         except files.FileError:
             return None
+
+    def picked(self) -> list[str] | None:
+        """The IDs of the only spaces that the model that distills is sent, if it's a hosted one."""
+        try:
+            return choice.spaces(self.instance)
+        except (files.FileError, models.ModelError):
+            return None
+
+    def distills(self, space: str) -> bool:
+        """Whether a model distills what this space is told."""
+        picked = self.picked()
+        return self.chosen() is not None and "distill" not in self.health.paused and (picked is None or space in picked)
+
+    def use_model(self, name: str, spaces: Iterable[str]) -> dict:
+        """Makes a model the one that distills, and has a hosted one sent only these spaces."""
+        used = choice.use(self.instance, name, [self.instance.space(which).id for which in spaces])
+        picked, names = self.picked(), self.instance.spaces()
+        return used | {"spaces": None if picked is None else [names[space] for space in picked]}
+
+    def left_out(self, space: str, caller: Caller) -> str | None:
+        """What to say of a space that the model that distills isn't sent, since it's hosted and no one picked it."""
+        model, picked, names = self.chosen(), self.picked(), self.instance.spaces()
+        if picked is None or space in picked:
+            return None
+        more = f"To have it distill that too: knowr model use {model} {' '.join(f'--space {names[one]}' for one in (*picked, space))}" if caller.may(ADMIN) else "An administrator can pick it"
+        return f"{model} is a hosted model, so it isn't sent what's in {names[space]}. {more}"
 
     def time(self, section: str, key: str) -> int:
         """A time from config.yaml, in seconds, or its default if the file can't be read."""
@@ -264,10 +290,11 @@ class Service:
         return names
 
     def distilling(self) -> dict:
-        """The models that can distill and the chosen one. One whose key the running watcher doesn't have can't be
-        switched to from here."""
+        """The models that can distill and the chosen one, and by name, whether it's sent each space. One whose key the
+        running watcher doesn't have can't be switched to from here."""
         found = choice.listing(self.instance)
-        locked = self.health.locked()
+        locked, picked = self.health.locked(), found["spaces"]
+        found["spaces"] = {name: picked is None or space in picked for space, name in self.instance.spaces().items()}
         for item in found["models"]:
             if item["problem"] is None and item["name"] in locked:
                 item["problem"] = LOCKED
@@ -668,12 +695,12 @@ class Service:
         return result
 
     def queued(self, state: dict, spaces: Iterable[str] | None = None) -> int:
-        """How many changes a distill watcher has left, by what it reported: the queued ones in its space, or in
-        every space, without the one it's on and those it gave up on. spaces, by ID, counts only the ones in those."""
+        """How many changes a distill watcher has left, by what it reported: the queued ones in its space, or in every
+        space it's sent, without the one it's on and those it gave up on. spaces, by ID, counts only the ones in those."""
         aside = {(item.get("space"), item.get("change")) for item in [state.get("working"), *(state.get("failures") or [])] if isinstance(item, dict)}
-        count = 0
+        count, picked = 0, self.picked()
         for space in self.instance.spaces():
-            if state.get("space") in (None, space) and (spaces is None or space in spaces):
+            if state.get("space") in (None, space) and all(some is None or space in some for some in (spaces, picked)):
                 with contextlib.suppress(SpaceError, GitError):
                     found = changes.open_changes(self.instance.space(space).repo)
                     count += sum(change.status == "queued" and (space, change.id) not in aside for change in found)
@@ -745,7 +772,7 @@ class Service:
                 self.logs.did("clean", "withdrawn", space=space, claims=done["removed"], pages=done["pages"], changes=[done["change"]])
                 self.refresh(space)
             checks = space.config["check"]
-            if not checks["enabled"] or self.chosen() is None or "distill" in self.health.paused:
+            if not checks["enabled"] or not self.distills(space.id):
                 return 0
             found = follow.to_check(space, index)
             if not found:
@@ -792,7 +819,7 @@ class Service:
                 self.refresh(space)
             stage = self._stage.get(space.id)
             if wait:
-                if self.chosen() is None or "distill" in self.health.paused:
+                if not self.distills(space.id):
                     return []
                 state = self.fragmentation(space)
                 unread = state.fragmentation is None and state.claims > 1 and self.index(space).model() is not None

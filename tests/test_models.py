@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+import yaml
 
 from knowr import answers, choice, watcher
 from knowr import models as backends
@@ -562,7 +563,7 @@ def test_the_health_page_lists_the_models_and_whats_wrong_with_the_choice(served
     key = served.root / "data" / "runner.key"
     key.write_text("k" * 40 + "\n")
     try:
-        assert served.cli("model", "use", "sonnet").returncode == 0
+        assert served.cli("model", "use", "sonnet", "--space", "me").returncode == 0
         found = served.local("GET", "/v0/admin/health").body
         shown = {item["name"]: item for item in found["distilling"]["models"]}
         assert found["distilling"]["model"] == "sonnet" and found["distilling"]["problem"] is None
@@ -582,6 +583,70 @@ def test_the_health_page_lists_the_models_and_whats_wrong_with_the_choice(served
 @pytest.mark.parametrize(("url", "leaves"), [("http://host.docker.internal:11434/v1", False), ("http://127.0.0.1:9/v1", False), ("http://192.0.2.7:11434/v1", True), ("https://api.example.com/v1", True)])
 def test_a_model_beyond_this_computer_says_so(url, leaves):
     assert choice.leaves({"adapter": "openai", "url": url}) is leaves
+
+
+@pytest.mark.parametrize(("entry", "hosted"), [
+    *(({"adapter": "openai", "url": f"{url}/v1"}, False) for url in ("http://host.docker.internal:11434", "http://10.0.0.7:11434", "http://[fd00::7]:11434", "http://den:11434", "http://den.local:11434", "http://den.home.arpa")),
+    *(({"adapter": "openai", "url": f"{url}/v1"}, True) for url in ("https://api.example.com", "http://8.8.8.8:11434", "https://den.local.example.com")),
+    ({"adapter": "claude-code"}, True), ({"adapter": "command", "command": ["answer"]}, False),
+])
+def test_a_model_beyond_this_network_is_hosted(entry, hosted):
+    assert choice.hosted(entry) is hosted
+
+
+@pytest.fixture
+def hosted(served, models, unchosen):
+    """A hosted model that can be chosen, and a second space."""
+    path, key = served.root / "data" / "models.yaml", served.root / "data" / "far.key"
+    path.write_text(path.read_text() + "  far:\n    adapter: openai\n    url: https://api.example.com/v1\n    model: far-1\n    api_key_file: far.key\n")
+    key.write_text("k" * 40 + "\n")
+    if "crew" not in served.cli("space", "list").stdout:
+        served.cli("space", "create", "crew")
+    yield unchosen
+    key.unlink()
+
+
+def test_a_hosted_model_is_sent_only_the_spaces_picked_for_it(served, hosted):
+    before, ids = hosted.read_text(), {space: served.space_id(space) for space in ("me", "crew")}
+    refused = served.cli("model", "use", "far")
+    assert refused.returncode == 1 and "is sent to api.example.com. Pick the spaces it's sent: knowr model use far --space NAME" in refused.stderr and "crew, me" in refused.stderr
+    assert "isn't a hosted model" in served.cli("model", "use", "script", "--space", "me").stderr and "nowhere" in served.cli("model", "use", "far", "--space", "nowhere").stderr
+    assert hosted.read_text() == before
+
+    used = served.cli("model", "use", "far", "--space", "crew").stdout
+    assert "It's sent what's in crew, and in no other space, new ones included." in used
+    assert yaml.safe_load(hosted.read_text())["distill"] == {"model": "far", "spaces": [ids["crew"]]}
+    assert served.local("GET", "/v0/model").body == {"model": "far", "spaces": [ids["crew"]]}
+    shown = served.local("GET", "/v0/admin/health").body["distilling"]
+    [far] = [item for item in shown["models"] if item["name"] == "far"]
+    assert (far["hosted"], far["to"], shown["problem"]) == (True, "api.example.com", None) and (shown["spaces"]["me"], shown["spaces"]["crew"]) == (False, True)
+    assert "distilling crew" in served.cli("model", "list").stdout
+
+    assert served.cli("model", "use", "far").returncode == 0, "it keeps what was picked"
+    assert served.local("GET", "/v0/model").body["spaces"] == [ids["crew"]]
+    assert served.cli("model", "use", "far", "--space", "me", "--space", "crew").returncode == 0
+    assert served.local("GET", "/v0/model").body["spaces"] == [ids["me"], ids["crew"]]
+    assert served.cli("model", "use", "script").returncode == 0
+    assert "spaces" not in yaml.safe_load(hosted.read_text())["distill"] and served.local("GET", "/v0/model").body == {"model": "script", "spaces": None}
+    assert served.cli("model", "use", "far").returncode == 1, "a switch away forgets them"
+
+
+def test_a_new_space_isnt_sent_to_a_hosted_model_and_says_so(served, hosted):
+    assert "hosted" not in served.cli("space", "create", "before").stdout
+    assert served.cli("model", "use", "far", "--space", "crew").returncode == 0
+    made = served.cli("space", "create", "after").stdout
+    assert "far is a hosted model, so it isn't sent what's in after. To have it distill that too: knowr model use far --space crew --space after." in made
+    assert served.local("GET", "/v0/model").body["spaces"] == [served.space_id("crew")]
+    added = served.cli("client", "add", "far-codex", "--tool", "codex", "--device", "far-laptop")
+    assert "isn't sent what's in far-laptop" in added.stderr and added.stdout.startswith("knowr_")
+
+
+def test_a_hosted_model_with_no_space_picked_distills_nothing(served, hosted):
+    hosted.write_text("version: 0\ndistill:\n  model: far\n")
+    assert served.local("GET", "/v0/model").body == {"model": "far", "spaces": []}
+    assert any("no space is picked for it, so nothing is distilled" in problem for problem in served.local("GET", "/v0/admin/health").body["problems"])
+    hosted.write_text("version: 0\ndistill:\n  model: far\n  spaces: [s_000000000000]\n")
+    assert served.local("GET", "/v0/model").body["spaces"] == [], "a space that's gone counts for nothing"
 
 
 def test_the_watcher_switches_models(served, models, unchosen):

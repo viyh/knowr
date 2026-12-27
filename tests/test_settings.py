@@ -68,7 +68,7 @@ def test_every_setting_in_the_schemas_is_on_the_page_or_kept_off_it():
         return [leaf for key, value in node["properties"].items() for leaf in leaves(value, root, f"{path}.{key}" if path else key)]
 
     every = {f"{name}.{leaf}" for name, file in settings.FILES.items() for leaf in leaves(files.schema(file.schema), files.schema(file.schema))}
-    assert every - set(settings.SETTINGS) == {*(f"{name}.version" for name in settings.FILES), "instance.distill.model", "instance.search.model"}
+    assert every - set(settings.SETTINGS) == {*(f"{name}.version" for name in settings.FILES), "instance.distill.model", "instance.distill.spaces", "instance.search.model"}
     assert set(settings.SETTINGS) <= every
 
 

@@ -188,6 +188,7 @@ def test_the_model_that_distills_can_be_chosen_but_not_changed(ui, key):
     found = ui.request("GET", "/api/health", key=key)[1]["distilling"]
     assert found["model"] == "small" and [item["model"] for item in found["models"]] == ["small-1"]
     assert ui.request("POST", "/api/model", {"model": "other"}, key=key)[0] == 400
+    assert ui.request("POST", "/api/model", {"model": "small", "spaces": ["me"]}, key=key)[0] == 400, "a local model distills every space"
     assert ui.request("POST", "/api/model", {"model": "small", "url": "http://example.com"}, key=key)[0] == 400
     assert ui.request("GET", "/api/model", key=key)[0] == 404
 
