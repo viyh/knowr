@@ -181,9 +181,13 @@ def test_a_kept_token_for_every_space_gets_every_space(serve):
     listed = lambda: [client["every_space"] for client in served.local("GET", "/v0/admin/clients").body["clients"]]
     one = add("", "--space", "me").stdout
     signed_in = served.env.pop("KNOWR_SIGN_IN")
-    assert add(one, "--every-space").stdout == one and listed() == [False] and add("", "--every-space").returncode == 1, "nobody is signed in"
+    kept = add(one, "--every-space")
+    assert kept.stdout == one and listed() == [False] and add("", "--every-space").returncode == 1, "nobody is signed in"
     served.env["KNOWR_SIGN_IN"] = signed_in
-    assert add(one, "--every-space").stdout == one and listed() == [True]
+    [client] = served.local("GET", "/v0/admin/clients").body["clients"]
+    assert f"knowr-distill ({client['id']}) still works only in me," in kept.stderr and f"knowr login, then knowr client set {client['id']} --every-space" in kept.stderr
+    again = add(one, "--every-space")
+    assert (again.stdout, again.stderr) == (one, "") and listed() == [True]
     served.cli("space", "create", "garden")
     assert add(one, "--every-space").stdout == add(one, "--space", "garden").stdout == one and listed() == [True]
 

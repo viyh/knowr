@@ -538,7 +538,7 @@ def cmd_client(args: argparse.Namespace) -> int:
     client = Client()
     if args.action == "add":
         named = args.spaces or ([] if args.every_space or CLIENT_TYPES[args.type].on_device else [DEFAULT_SPACE])
-        if args.kept and (token := _still_works(sys.stdin.read(200).strip(), _space_ids(client, named), client if args.every_space else None)):
+        if args.kept and (token := _still_works(sys.stdin.read(200).strip(), _space_ids(client, named), client if args.every_space else None, args.name)):
             print(token)
             return 0
         from knowr.connect import CALLED, short_name
@@ -673,22 +673,26 @@ def _space_ids(client: Client, spaces: list[str]) -> list[str]:
         return spaces
 
 
-def _still_works(token: str, spaces: list[str], widen: Client | None = None) -> str | None:
+def _still_works(token: str, spaces: list[str], widen: Client | None = None, name: str | None = None) -> str | None:
     """The token, if knowr takes it in all of these spaces. With widen, who is signed in, its client gets every space
-    first, if they can do that."""
+    first, or if they can't do that, it says so."""
     held = Client()
     held.key = token
     if not token:
         return None
     try:
-        found = held.get("spaces")["client"]
+        listed = held.get("spaces")
         for space in spaces:
             _known_space(held, space)
     except (ServiceError, UsageError):
         return None
+    found = listed["client"]
     if widen and found and not found["every_space"]:
-        with contextlib.suppress(ServiceError):
+        try:
             widen.post("admin", "clients", found["id"], body={"every_space": True})
+        except ServiceError:
+            names = ", ".join(space["name"] for space in listed["spaces"]) or "no space"
+            print(f"knowr: {name or 'the client'} ({found['id']}) still works only in {names}, since only an administrator who's signed in can give it every space. To do that: knowr login, then knowr client set {found['id']} --every-space", file=sys.stderr)
     return token
 
 
