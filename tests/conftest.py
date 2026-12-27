@@ -40,6 +40,14 @@ FAKES = {
 }
 
 
+def pytest_collection_modifyitems(items):
+    """Keeps the tests of a file that shares a fixture on one worker, in their order, with --dist loadgroup."""
+    for item in items:
+        fixtures = item._fixtureinfo.name2fixturedefs
+        if any(one.scope == "module" for name in item.fixturenames for one in fixtures.get(name, ())):
+            item.add_marker(pytest.mark.xdist_group(item.path.as_posix()))
+
+
 def _random(alphabet: str, length: int) -> str:
     return "".join(secrets.choice(alphabet) for _ in range(length))
 
