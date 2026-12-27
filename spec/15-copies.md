@@ -33,11 +33,11 @@ Every minute, knowr asks each linked knowr which spaces it gives, then for each 
 
 ## The index of a copy
 
-Each copy is one DuckDB file in `copies/<link>/` in the cache folder, so it isn't in backups of the data folder, and a new container without a volume there fetches it again. It has the tables and views of a space's own index, and searches read it the same way. Its sources have random names that mean nothing anywhere else, and there's no git repo behind it.
+Each copy is one DuckDB file in `copies/<link>/` in the cache folder, so it isn't in backups of the data folder. A volume of its own holds them ([02-deploy.md](02-deploy.md#one-container)), so they're still there after an update while the other knowr is away. At a start, copies from a link that's gone are deleted. It has the tables and views of a space's own index, and searches read it the same way. Its sources have random names that mean nothing anywhere else, and there's no git repo behind it.
 
 - **A new copy makes a new file,** which takes the place of the one before in one step once it's complete. Reads get the one before until then, and nothing that left the space stays in the file.
 - **Vectors** of claims that stayed are brought over, and the search model reads up to 256 new ones first. More are read in the background, and searches match words, and the claims read so far, meanwhile.
-- **After an update that changes the index's tables,** the copy is fetched again.
+- **After an update that changes the index's tables,** the index is filled again from the copy, which is in the file too. One in a format that the new version can't read is fetched again.
 
 ## Taking away
 

@@ -74,7 +74,7 @@ RUN apt-get update \
 # Any user can write to these folders, so knowr also runs as another one with --user.
 RUN groupadd --gid 10001 knowr \
     && useradd --uid 10001 --gid knowr --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin knowr \
-    && install -d -m 1777 /data /run/knowr /var/cache/knowr
+    && install -d -m 1777 /data /run/knowr /var/cache/knowr /var/cache/knowr/copies
 
 COPY --from=build /opt/knowr /opt/knowr
 

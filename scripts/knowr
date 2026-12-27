@@ -13,6 +13,8 @@ vacuum=$container-vacuum
 distill=$container-distill
 # The version before, while an update starts the new one.
 old=$container-old
+# The volume for copies of other devices' spaces, and where it goes.
+copies=$container-copies:/var/cache/knowr/copies
 # Where install puts this script.
 command=$HOME/.local/bin/knowr
 # Your sign-in, and each agent's token, in files that only you can read.
@@ -258,7 +260,7 @@ install() {
     fi
     # A new folder is only yours to read.
     (umask 077 && mkdir -p "$data")
-    set -- --restart unless-stopped --user "$(id -u):$(id -g)" -v "$data:/data" -p "127.0.0.1:$port:$port" -p "127.0.0.1:$agents:8765" -e "KNOWR_DEVICE=$(hostname)"
+    set -- --restart unless-stopped --user "$(id -u):$(id -g)" -v "$data:/data" -p "127.0.0.1:$port:$port" -p "127.0.0.1:$agents:8765" -e "KNOWR_DEVICE=$(hostname)" -v "$copies"
     [ "$port" = 8767 ] || set -- "$@" -e "KNOWR_UI_PORT=$port"
     [ "$agents" = 8765 ] || set -- "$@" -e "KNOWR_AGENT_PORT=$agents"
     [ "$container" = knowr ] || set -- "$@" -e "KNOWR_CONTAINER=$container"
@@ -267,6 +269,7 @@ install() {
     if ! docker run -d --name "$container" "$@" "$image" >/dev/null || ! answers; then
         docker logs --tail 20 "$container" >&2 2>&1 || true
         docker rm -f -v "$container" >/dev/null 2>&1 || true
+        docker volume rm "${copies%%:*}" >/dev/null 2>&1 || true
         die "knowr didn't start, so its container is removed; what's in $data stays"
     fi
 
@@ -445,6 +448,10 @@ update() {
     eval "set -- $options"
     # This computer's name, unless it was given another.
     set -- -e "KNOWR_DEVICE=$(hostname)" "$@"
+    case " $(about "$old" '{{range .Mounts}}{{.Destination}} {{end}}') " in
+        *" ${copies#*:} "*) ;;
+        *) set -- "$@" -v "$copies" ;;
+    esac
     [ -n "$open" ] || [ -z "$agents" ] || set -- "$@" -p "127.0.0.1:$agents:8765"
     [ -n "$open" ] || [ "${agents:-8765}" = 8765 ] || set -- "$@" -e "KNOWR_AGENT_PORT=$agents"
     [ -z "$network" ] || set -- "$@" --network "$network"

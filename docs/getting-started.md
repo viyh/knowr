@@ -74,7 +74,7 @@ To run the container yourself, make the folder first, so that it's yours:
 
 ```bash
 mkdir -p ~/knowr
-docker run -d --name knowr --restart unless-stopped --user "$(id -u):$(id -g)" -v ~/knowr:/data -p 127.0.0.1:8767:8767 -p 127.0.0.1:8765:8765 viyh/knowr
+docker run -d --name knowr --restart unless-stopped --user "$(id -u):$(id -g)" -v ~/knowr:/data -v knowr-copies:/var/cache/knowr/copies -p 127.0.0.1:8767:8767 -p 127.0.0.1:8765:8765 viyh/knowr
 docker exec knowr knowr setup
 ```
 

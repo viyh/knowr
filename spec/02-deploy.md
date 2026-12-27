@@ -37,6 +37,7 @@ docker run -d --name knowr viyh/knowr
 - **Restarting:** `POST restart` ([12-interfaces.md](12-interfaces.md)) checks `config.yaml`, `users.yaml`, `clients.yaml`, `devices.yaml`, and `paused.yaml` first, then stops the service and starts it again in the same process, with the environment the container was given. It can't change the image, ports, or mounts. It reads `config.yaml` again, so that's when a new time zone takes effect.
 - **knowr never runs as root.** Without `--user`, it runs as the image's own user, 10001. With a bind-mounted folder, start it as yourself, with `--user "$(id -u):$(id -g)"`: Docker on Linux keeps the folder's real owner, so user 10001 can't write there, and files knowr makes belong to you. Make the folder first, since Docker makes a missing one as root. knowr won't start as root, with a data folder it can't write to, or with a space another user owns, which git refuses, and says so.
 - The DuckDB index lives in `/var/cache/knowr` inside the container. It needs no volume: knowr rebuilds it from git on start when it's missing or stale. Large instances can mount a volume there to skip rebuilds. Kingfisher's compiled rules are cached there too; without that cache, the first scan after a start compiles them.
+- Copies of other devices' spaces are in `/var/cache/knowr/copies`, in a named volume, so they outlive the container ([15-copies.md](15-copies.md)). `knowr install` names it after the container, `knowr-copies`, and `knowr update` adds it to a container without one.
 - The search model is in the image, at `KNOWR_SEARCH_MODEL` ([10-ask.md](10-ask.md#searching-by-meaning)). It loads the first time a space needs it and stays in memory. A new index has it read every claim, in the background when there are many.
 - The local socket is `/run/knowr/knowr.sock`. The image declares `/run/knowr` as a volume so the vacuum container can reach the socket. The socket belongs to the user knowr runs as, with mode 0600, so only containers running as that user can connect. `knowr-vacuum` and `knowr-distill` run as the same user as the knowr container.
 - A model backend on the host, such as Ollama, is reached at `host.docker.internal` (see [04-store.md](04-store.md#model-backends)). Docker Desktop and Colima name it already. Docker Engine on Linux needs `--add-host=host.docker.internal:host-gateway`, which `knowr install` and `knowr-distill` add.
@@ -75,7 +76,7 @@ docker run -d --name knowr viyh/knowr
 1. It puts the script, from IMAGE (default `viyh/knowr`), in `~/.local/bin/knowr`. A link there stays as it is, and a file that isn't this script stops the install.
 2. If the container exists already, it says so and ends, with the container and its data unchanged.
 3. It makes the data folder (default `~/knowr`), which only its owner can read if it's new, and starts the service: as the user who runs it, restarting with Docker, and with the web UI's port (default 8767) and the port for agents (default 8765) published on loopback only. It refuses to run as root.
-4. If the service doesn't answer within a minute, it shows the end of the log, removes the container, and leaves the data folder.
+4. If the service doesn't answer within a minute, it shows the end of the log, removes the container and the volume for copies, and leaves the data folder.
 5. It prints a link to choose the owner's username and password, or the web UI's address if the data has an owner already, then how to connect an agent, and, if `~/.local/bin` isn't on the `PATH`, the line that adds it. It changes no shell profile and no agent's settings.
 
 With `--command-only`, it does the first step and ends, for a computer that uses a knowr elsewhere.
@@ -149,7 +150,7 @@ Team spaces, users, sharing, and a compose file with a TLS 1.3 proxy are in [doc
 
 1. Optional: copy the spaces out. If `/data` is a bind mount, they're already a folder. Otherwise use `docker cp knowr:/data/spaces ./knowr-spaces`.
 2. Remove knowr from each client, for example `claude mcp remove knowr`.
-3. `docker rm -f -v knowr`, then remove the folder or volume. `-v` removes the container's own volumes (the socket folder and the index cache), never a bind-mounted folder or a named volume.
+3. `docker rm -f -v knowr`, then `docker volume rm knowr-copies`, and remove the folder or volume. `-v` removes the container's own volumes (the socket folder and the index cache), never a bind-mounted folder or a named volume.
 
 Sources stay untouched throughout: memory files, docs, and CLAUDE.md. knowr never mounts them writable and never writes outside `/data`. Anything that exists only in knowr, such as sources pushed by agents, goes with `/data` unless it's copied out first.
 

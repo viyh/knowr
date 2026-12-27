@@ -146,7 +146,10 @@ knowr index --rebuild
    ```bash
    docker rm -f knowr-vacuum knowr-distill
    docker rm -f -v knowr
+   docker volume rm knowr-copies
    ```
+
+   The last one has the copies of other devices' spaces, if there are any.
 
 3. Delete `~/.local/bin/knowr`, and `~/.config/knowr`, which holds your agents' tokens.
 
