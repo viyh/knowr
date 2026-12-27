@@ -102,8 +102,7 @@ export async function refresh() {
 function failed(error, title = "knowr isn't available") {
   if (error.status === 401) {
     api.forget();
-    welcome();
-    return;
+    return frame ? location.reload() : welcome();
   }
   if (!frame) fill(root, h("div", { class: "welcome" }, h("h1", null, title), h("p", null, error.message), h("button", { class: "primary", onclick: start }, "Try again")));
   else fill(frame.main, h("div", { class: "empty" }, h("h2", null, "That didn't load"), h("p", null, error.message)));
@@ -192,7 +191,7 @@ function userMenu() {
     h("p", null, "Signed in as ", h("strong", null, state.user.name)),
     h("label", null, icon("moon"), h("span", null, "Dark mode"), theme),
     h("button", { onclick: () => { menu.hidePopover(); go("account"); } }, icon("user"), "Account"),
-    h("button", { onclick: async () => { await api.signOut(); welcome(); } }, icon("out"), "Sign out"));
+    h("button", { onclick: async () => { await api.signOut(); location.reload(); } }, icon("out"), "Sign out"));
   const name = `Signed in as ${state.user.name}`;
   return [h("button", { class: "quiet", popovertarget: "user-menu", "aria-label": name, title: name }, icon("user")), menu];
 }
@@ -358,14 +357,26 @@ window.addEventListener("hashchange", () => {
   else if (frame) draw();
 });
 
-// Signing in as someone else in another tab changes who this one is too.
-window.addEventListener("storage", async (event) => {
-  if (!frame || event.key !== api.KEY) return;
+/** Loads the page again if whoever it was for is no longer signed in here. */
+async function recheck() {
+  if (!frame) return;
   try {
     if ((await api.me()).user.id !== state.user.id) location.reload();
   } catch (error) {
-    failed(error);
+    if (error.status === 401) failed(error);
   }
+}
+
+// Signing out, or in as someone else, in another tab changes this one too.
+window.addEventListener("storage", (event) => {
+  if (event.key === api.KEY || event.key === null) recheck();
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) recheck();
+});
+// The browser can show a page it kept from before, as it was.
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) location.reload();
 });
 
 window.addEventListener("keydown", (event) => {
