@@ -26,6 +26,8 @@ docker build -t knowr .
 
 `scripts/test` runs the tests for the files you changed since the last commit, with no network, a few at a time. If another test run is going, it waits for that one to end. A changed module runs the test files that import it, and any other file runs the tests that open it. `scripts/test --since <commit>` counts from an earlier commit, `scripts/test --all` runs every test, and `scripts/test tests/test_ask.py -k budget` runs what you name. Run `scripts/dev uv sync --all-packages` first, and again when the packages change.
 
+A test that takes 5 minutes is stopped and fails, and the output shows what each of its threads was doing. For a shorter limit, add `-o faulthandler_timeout=60`.
+
 A push to `main` or `develop` runs the whole suite on GitHub too, on both platforms. The image is published only if every test passes.
 
 The eval scores a backend from `tmp/models.yaml` on the cases in `eval/cases` (and `eval/private` with `--private`), and writes results to `eval/results/`:

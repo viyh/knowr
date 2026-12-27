@@ -32,3 +32,6 @@ members = ["knowr-mcp", "knowr-ui"]
 [tool.pytest.ini_options]
 testpaths = ["tests", "knowr-mcp/tests", "knowr-ui/tests"]
 addopts = ["-p", "no:cacheprovider", "--import-mode=importlib"]
+# Ends a test that takes this many seconds, and prints what each thread was doing.
+faulthandler_timeout = 300
+faulthandler_exit_on_timeout = true
