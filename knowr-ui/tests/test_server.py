@@ -204,6 +204,22 @@ def test_browsing_and_deciding(ui, session):
     assert ask("GET", "browse/page?path=pages/reference/none.md")[0] == 404
 
 
+def test_erasing_a_source(ui, session):
+    source = json.loads(ui.cli("tell", "-", input="The cellar safe opens with marmalade.\n").stdout)["source"]
+    refused = ui.cli("erase", source)
+    assert refused.returncode != 0 and "interactive terminal" in refused.stderr
+    shown = ui.cli("erase", source, "--dry-run")
+    assert shown.returncode == 0 and source in shown.stdout and "Nothing changed." in shown.stdout
+    status, found, _ = ui.request("GET", f"/api/s/me/erase?source={source}", session=session)
+    assert status == 200 and found["versions"] == [source] and found["claims"] == []
+    assert ui.request("POST", "/api/s/me/erase", {"source": source}, session=session)[0] == 400
+    assert ui.request("POST", "/api/s/me/erase", {"source": source, "key": "0"}, session=session)[0] == 409
+    status, done, _ = ui.request("POST", "/api/s/me/erase", {"source": source, "key": found["key"]}, session=session)
+    assert status == 200 and done["change"]
+    assert ui.request("GET", f"/api/s/me/erase?source={source}", session=session)[0] == 404
+    assert ui.request("GET", "/api/s/me/recent?since=1d", session=session)[1]["changes"][0]["decision"] == "erased by owner"
+
+
 def test_adding_something_new(ui, session):
     def add(text, **fields):
         return ui.request("POST", "/api/s/me/tell", {"source": text, **fields}, session=session)

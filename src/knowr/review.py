@@ -431,7 +431,7 @@ def undo(space: Space, change_id: str, name: str, reason: str, redo: bool = Fals
             for path in sources:
                 files[path] = None
         if not files:
-            raise ReviewError(409, f"change {change_id} has nothing left to undo: " + "; ".join(kept))
+            raise ReviewError(409, f"change {change_id} has nothing left to undo" + (": " + "; ".join(kept) if kept else ""))
         body = "\n".join(f"Left as it is: {line}" for line in kept)
         trailers = [f"Knowr-Undo: {change_id}"]
         trailers += [f"Knowr-Remove: {claim_id}: {one_line(text)}" for claim_id, text in removes.items()]

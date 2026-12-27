@@ -242,6 +242,12 @@ def remove_claim(text: str, path: str, claim_id: str) -> str:
     return newline.join(lines)
 
 
+def remove_lines(lines: list[str], numbers: Iterable[int]) -> None:
+    """Removes lines by number, counted from 1, with one of the two blank lines that would then meet at each."""
+    for number in sorted(set(numbers), reverse=True):
+        _remove(lines, number - 1)
+
+
 def drop_empty_sections(text: str, path: str, wanted: Iterable[tuple[str, ...]]) -> str:
     """Removes the heading of each of these sections that has nothing under it: no text and no subsection.
     Subsections go first, so a section whose subsections all go goes too."""

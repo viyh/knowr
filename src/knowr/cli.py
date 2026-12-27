@@ -176,6 +176,12 @@ def build_parser() -> argparse.ArgumentParser:
         aside.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
         aside.add_argument("--as", dest="reviewer", help="the name to record (default: $KNOWR_REVIEWER, or owner)")
 
+    gone = commands.add_parser("erase", help="erase a source for good, with its claims and every trace in the space's history; this can't be undone")
+    gone.add_argument("source", help="the source's path, such as raw/2026/12/2026-12-12-build-box-ssh-3f9a2c1d.md")
+    gone.add_argument("--dry-run", action="store_true", help="only show what would go")
+    gone.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    gone.add_argument("--as", dest="reviewer", help="the name to record (default: $KNOWR_REVIEWER, or owner)")
+
     recheck = commands.add_parser("recheck", help="decide each waiting change again under the current approval rules, applying what now passes")
     recheck.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
     recheck.add_argument("--dry-run", action="store_true", help="show what would change, and change nothing")
@@ -987,6 +993,42 @@ def cmd_archive(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_erase(args: argparse.Namespace) -> int:
+    if not args.dry_run and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise UsageError("erase needs an interactive terminal, since only a person can confirm it; --dry-run shows what would go")
+    client = Client()
+    found = client.get("admin", "s", args.space, "erase", query={"source": args.source})
+    look = Look()
+
+    def listed(title: str, items: list[str]) -> None:
+        if items:
+            print(look.style(title, "bold"))
+            for item in items:
+                print("\n".join(look.wrap(item, "  ", "    ")))
+
+    listed("Sources to erase:", found["versions"])
+    listed("Claims to erase:", [f"{claim['text']} ({claim['page']})" for claim in found["claims"]])
+    if found["earlier"]:
+        print(f"{plural(found['earlier'], 'claim')} from before, which no page has now, {'goes' if found['earlier'] == 1 else 'go'} too.")
+    if found["pointed"]:
+        print(f"{plural(found['pointed'], 'claim')} {'stays' if found['pointed'] == 1 else 'stay'}, since {found['kept']} still says the same.")
+    listed("Sources to distill again, since a claim to erase came from them too:", found["again"])
+    listed("Not erased, though they have some of the same lines:", [*found["others"], *found["pages"]])
+    if found["pushed"]:
+        print("This space was pushed to another git repository, which keeps its copy.")
+    print("Erasing can't be undone. It doesn't reach backups, copies of this space, other spaces, or what a model's provider was sent.")
+    if args.dry_run:
+        print("Nothing changed.")
+        return 0
+    if input("Type erase to go on: ").strip().lower() != "erase":
+        print("Nothing changed.")
+        return 1
+    name = args.reviewer or os.environ.get("KNOWR_REVIEWER") or "owner"
+    client.post("admin", "s", args.space, "erase", body={"source": args.source, "key": found["key"], "by": name})
+    print(f"Erased {plural(len(found['versions']), 'source')} and {plural(len(found['claims']), 'claim')}.")
+    return 0
+
+
 def cmd_recheck(args: argparse.Namespace) -> int:
     result = Client().post("admin", "s", args.space, "recheck", body={"dry_run": args.dry_run})
     items = result["changes"]
@@ -1079,6 +1121,7 @@ COMMANDS = {
     "undo": cmd_undo,
     "archive": cmd_archive,
     "unarchive": cmd_archive,
+    "erase": cmd_erase,
     "recheck": cmd_recheck,
     "pause": cmd_control,
     "resume": cmd_control,

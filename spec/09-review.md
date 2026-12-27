@@ -148,6 +148,25 @@ A person can archive a claim, or a page. It stays where it is, with its sources 
 - **Seeing it:** `ask` with `archived` ([10-ask.md](10-ask.md)), the Archived filters in the web UI, and the Archived part of a page.
 - An archived claim whose files are no longer collected is removed like any other ([11-vacuum.md](11-vacuum.md)).
 
+## Erasing
+
+A person can erase a source for good. Everything else keeps its text in git; erasing takes it out.
+
+- `knowr erase SOURCE` takes a source's path. It shows what would go and asks for the word `erase`, so it needs an interactive terminal; `--dry-run` only shows. The web UI does the same on a source.
+- **What goes:** the source, and for a file's version, every older version of it. The rest follows from those:
+  - **Claims that cite them,** with everything those claims said before. If a kept version of the file still has the lines a claim cites, the claim stays and cites that version. A claim that also came from another source goes too, and that source is distilled again.
+  - **Checks and defrags** that quote an erased line.
+  - **Open and rejected changes** with only erased sources. A distilled change that rests on an erased claim is queued again.
+  - **Commit messages** that may quote any of it, which keep only what they counted.
+  - **Remote-tracking branches,** failed runs, and the index, which is rebuilt.
+- **What it refuses:** the newest version of a file that's still collected, since the vacuum would send it again; a version that a newer one still waits behind; a source knowr wrote itself; a git folder with local changes, another worktree, an annotated tag, or a stash; and any erase while a model is working on a change of that space.
+- **The history is rewritten.** Every commit from the first with something to erase gets a new ID. The new history is written beside the old one and checked: nothing erased is in it, and every other claim is as it was. Then all branches move in one step, and the old objects are deleted.
+- **Interrupted before the branches move,** it changes nothing. Interrupted after, knowr finishes it when it starts, or within its next round of upkeep. `.git/knowr-erase.json` marks one under way.
+- **What was shown is what goes:** the request carries a key made from it, and is refused if it would now take out something else.
+- It's recorded as a change of its own, with counts and `Knowr-Decision: erased by <name>`, and nothing about what was erased. It can't be undone.
+- **What it names but leaves:** other sources and pages with some of the same lines.
+- **What it can't reach:** backups, clones and remotes, other spaces, and what a model's provider was sent.
+
 ## Review
 
 - `knowr review` shows queued and waiting changes one at a time, oldest first, each as a block with:
@@ -159,7 +178,7 @@ A person can archive a claim, or a page. It stays where it is, with its sources 
 - Headings are bold, and claims added, replaced, and removed are green, yellow, and red, unless `NO_COLOR` is set.
 - **Actions:** approve (apply), reject (with a reason; the branch moves to `knowr/rejected/<id>`), distill again (a waiting change is queued again), or skip. A queued change's worksheet can be printed, so a session can fill it in.
 - `knowr recheck [--dry-run]` decides each waiting change again under the approval rules and config as they are now, after either changes. It works from what the page commit records (the operations' names, the lines skipped, the pages and their kinds, and the reasons that depended on claims as they stood), so nothing is distilled again. One that now passes applies as `auto`; one still waiting gets its new reasons. `--dry-run` only lists what would change.
-- The web UI ([12-interfaces.md](12-interfaces.md#web-ui)) shows the same things and does the same actions: approve, reject, redo, and undo, recorded as done by `owner`. It also archives and brings back claims and pages. It settles disputes, which the CLI doesn't.
-- Review, recent, show, undo, archive, unarchive, and recheck aren't offered over MCP or the network API. The CLI does them all, where review requires an interactive terminal, and the web UI does all but recheck, for a browser that signed in.
+- The web UI ([12-interfaces.md](12-interfaces.md#web-ui)) shows the same things and does the same actions: approve, reject, redo, and undo, recorded as done by `owner`. It also archives and brings back claims and pages, and erases sources. It settles disputes, which the CLI doesn't.
+- Review, recent, show, undo, archive, unarchive, erase, and recheck aren't offered over MCP or the network API. The CLI does them all, where review and erase require an interactive terminal, and the web UI does all but recheck, for a browser that signed in.
 
 That's friction against an agent approving its own changes by accident, not a security boundary. An agent with a shell on the same machine could still run the CLI or edit git directly. There's no review by separate identities over the network.

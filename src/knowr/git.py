@@ -3,8 +3,10 @@
 import fcntl
 import os
 import secrets
+import shutil
 import subprocess
-from collections.abc import Iterable, Iterator, Mapping
+import tempfile
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -20,6 +22,8 @@ ENV = {
     "GIT_TERMINAL_PROMPT": "0",
     "LC_ALL": "C",
 }
+IMPORT_REF = "refs/knowr/import"
+"""Where git keeps the commits of an import until something else points at them."""
 OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "core.quotePath=false"]
 
 
@@ -31,6 +35,48 @@ def _environment() -> dict[str, str]:
 
 class GitError(Exception):
     """A git command that failed."""
+
+
+class Import:
+    """Commits on their way into git through one git fast-import process."""
+
+    def __init__(self, process: subprocess.Popen):
+        self._process = process
+        self._marks: dict[str, int] = {}
+        """The mark of each commit made here, since git can't find one by its ID until the import ends."""
+
+    def commit(
+        self, parents: Sequence[str], author: bytes, committer: bytes, encoding: bytes | None, message: bytes, files: Mapping[str, tuple[str, str | bytes] | None]
+    ) -> str:
+        """Makes a commit from its first parent's files, with some changed: each to a mode and a blob's ID or its
+        content, or removed (None). Returns the new commit's ID."""
+        ref, mark = IMPORT_REF.encode(), len(self._marks) + 1
+        named = [f":{self._marks[parent]}" if parent in self._marks else parent for parent in parents]
+        out = [] if parents else [b"reset %s\n" % ref]
+        out += [b"commit %s\nmark :%d\nauthor %s\ncommitter %s\n" % (ref, mark, author, committer)]
+        out += [b"encoding %s\n" % encoding] if encoding else []
+        out += [b"data %d\n%s\n" % (len(message), message)]
+        out += [b"%s %s\n" % (b"merge" if position else b"from", parent.encode()) for position, parent in enumerate(named)]
+        # Removals go first, so a file can take the place of a folder.
+        for path, entry in sorted(files.items(), key=lambda item: item[1] is not None):
+            name = b'"%s"' % path.encode("utf-8", "surrogateescape").replace(b"\\", b"\\\\").replace(b'"', b'\\"').replace(b"\n", b"\\n")
+            if entry is None:
+                out.append(b"D %s\n" % name)
+            elif isinstance(entry[1], bytes):
+                out.append(b"M %s inline %s\ndata %d\n%s\n" % (entry[0].encode(), name, len(entry[1]), entry[1]))
+            else:
+                out.append(b"M %s %s %s\n" % (entry[0].encode(), entry[1].encode(), name))
+        assert self._process.stdin is not None and self._process.stdout is not None
+        try:
+            self._process.stdin.write(b"".join([*out, b"\nget-mark :%d\n" % mark]))
+            self._process.stdin.flush()
+        except BrokenPipeError:
+            raise GitError("git fast-import stopped") from None
+        made = self._process.stdout.readline().decode().strip()
+        if not made:
+            raise GitError("git fast-import stopped")
+        self._marks[made] = mark
+        return made
 
 
 class Repo:
@@ -158,6 +204,46 @@ class Repo:
         self.run("prune", "--expire=now")
         if any((self.root / ".git" / "objects" / "pack").glob("*.pack")):
             self.run("repack", "-a", "-d", "-q")
+
+    def purge_all(self) -> None:
+        """Deletes everything that no branch or tag reaches, and every reflog. Run it under the write lock."""
+        folder = self.root / ".git"
+        self.run("update-ref", "-d", IMPORT_REF)
+        for name in ("ORIG_HEAD", "FETCH_HEAD", "objects/info/commit-graph"):
+            (folder / name).unlink(missing_ok=True)
+        shutil.rmtree(folder / "objects" / "info" / "commit-graphs", ignore_errors=True)
+        for path in folder.glob("fast_import_crash_*"):
+            path.unlink(missing_ok=True)
+        self.run("reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
+        self.purge(IMPORT_REF)
+
+    @contextmanager
+    def importing(self) -> Iterator[Import]:
+        """Commits made in one go, without touching any branch, the working tree, or the index."""
+        self.run("update-ref", "-d", IMPORT_REF)
+        with tempfile.TemporaryFile() as errors:
+            process = subprocess.Popen(
+                ["git", *OPTIONS, "-C", str(self.root), "fast-import", "--quiet", "--done", "--date-format=raw-permissive"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, env=_environment(),
+            )  # fmt: skip
+            assert process.stdin is not None and process.stdout is not None
+            try:
+                yield Import(process)
+                process.stdin.write(b"done\n")
+                process.stdin.close()
+                if process.wait() != 0:
+                    raise GitError("git fast-import failed")
+            except GitError as error:
+                process.kill()
+                process.wait()
+                errors.seek(0)
+                raise GitError(f"{error}: {errors.read(2000).decode('utf-8', 'replace').strip()}") from None
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                process.stdout.close()
+        self.run("update-ref", "-d", IMPORT_REF)
 
     @contextmanager
     def write_lock(self) -> Iterator[None]:

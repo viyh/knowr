@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from knowr import __version__, archive, browse, choice, connect, distill, files, intake, keywords, lint, members, review, settings, settle, waiting
+from knowr import __version__, archive, browse, choice, connect, distill, erase, files, intake, keywords, lint, members, review, settings, settle, waiting
 from knowr.ask import Narrow
 from knowr.children import Adapter
 from knowr.counts import HOOKS
@@ -417,6 +417,20 @@ async def set_archived(request: Request) -> JSONResponse:
     result = await run_in_threadpool(archive.archive, space, body["target"], name, back)
     service.health.event("applied", f"{name} {'unarchived' if back else 'archived'} {plural(result['claims'], 'claim')}", space.name, result["change"])
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
+
+
+async def show_erase(request: Request) -> JSONResponse:
+    """What erasing a source would take out."""
+    return JSONResponse(await run_in_threadpool(erase.preview, _space(request), request.query_params.get("source") or ""))
+
+
+async def erase_source(request: Request) -> JSONResponse:
+    """Erases the source a person names for good, if that still takes out what they were shown."""
+    service, _ = _context(request)
+    body = _fields(await _body(request), {"source": (str,), "key": (str,), "by": (str,)})
+    if not body.get("source") or not body.get("key"):
+        raise ApiError(400, "source and key are required: a source's path, and the key that came with what erasing it takes out")
+    return JSONResponse(await run_in_threadpool(service.erase, _space(request, write=True), body["source"], body["key"], body.get("by") or "owner"))
 
 
 async def ui_link(request: Request) -> JSONResponse:

@@ -3,7 +3,7 @@
 import * as api from "./api.js";
 import { draw, go, link, refresh, state, titleOf, toast } from "./app.js";
 import { copier, count, date, day, difference, fill, full, h, icon, inline, marked, near, prose, short, time } from "./dom.js";
-import { archiver, arrival, openClaim, origin, quote, strength } from "./drawer.js";
+import { archiver, arrival, openClaim, openErase, origin, quote, strength } from "./drawer.js";
 import { info, KINDS, mainPage } from "./help.js";
 
 const CHANGES = {
@@ -30,6 +30,8 @@ const COUNTS = {
   dispute_claims: ["dispute", "disputed"],
   archive_claim: ["plain", "archived"],
   unarchive_claim: ["add", "brought back"],
+  erase_source: ["remove", "source erased", "sources erased"],
+  erase_claim: ["remove", "claim erased", "claims erased"],
   add_source: ["plain", "source added", "sources added"],
 };
 const PAGE_TAGS = { new: "New page", removed: "Page removed" };
@@ -301,7 +303,7 @@ export function event(item, dated = false, how = "") {
       (item.sources.length > 0 || how) && h("p", { class: "faint" }, [item.sources.length > 0 && origins(item.sources), how].filter(Boolean).join(", ")),
       item.kept.map((text) => h("p", { class: "faint kept" }, "Kept: ", inline(text))),
       item.notes.map((note) => h("p", { class: "faint" }, plain(note)))),
-    h("div", { class: "chips" }, idle && h("span", { class: "chip plain" }, "no changes"), item.undone && h("span", { class: "chip remove" }, "undone"), !item.undone && item.decision !== "auto" && h("span", { class: "chip plain" }, item.decision.match(/^(?:settled|archived|unarchived) (by [^:]+)/)?.[1] ?? "approved"), Object.entries(item.counts).filter(([op]) => op !== "settle_dispute").map(([op, number]) => {
+    h("div", { class: "chips" }, idle && h("span", { class: "chip plain" }, "no changes"), item.undone && h("span", { class: "chip remove" }, "undone"), !item.undone && item.decision !== "auto" && h("span", { class: "chip plain" }, item.decision.match(/^(?:settled|archived|unarchived|erased) (by [^:]+)/)?.[1] ?? "approved"), Object.entries(item.counts).filter(([op]) => op !== "settle_dispute").map(([op, number]) => {
       const [look, one, many] = COUNTS[op] ?? ["plain", op];
       return h("span", { class: `chip ${look}` }, `${number} ${number === 1 ? one : (many ?? one)}`);
     })));
@@ -484,7 +486,8 @@ export async function sourceView(path, from, to) {
       h("p", { class: "path" }, source.path), h("h1", null, origin(source)),
       h("p", { class: "facts" }, h("span", null, facts), source.received && h("span", { title: full(source.received) }, `Added ${date(source.received)}`), h("span", null, source.claims.length ? `Cited by ${count(source.claims.length, "claim")}` : "No claim cites it"),
         source.change && source.status === "waiting" && h("a", { href: link("review", source.change) }, "In Review"), source.change && source.status === "queued" && h("a", { href: link("change", source.change) }, "Queued")),
-      source.origin && h("p", { class: "path" }, source.origin))),
+      source.origin && h("p", { class: "path" }, source.origin)),
+      !["lint", "defrag", "check"].includes(source.channel) && h("button", { class: "small", onclick: () => openErase(source.path) }, icon("erase"), "Erase")),
     numbered(source.text, Number(from) || 0, Number(to) || Number(from) || 0, source.claims));
 }
 

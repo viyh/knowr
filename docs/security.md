@@ -20,7 +20,7 @@ Each space is a git repo, so what was in it can still be read there:
 - **Undone and replaced claims** stay in the history of the space's `main` branch.
 - **Rejected changes** keep their sources on branches named `knowr/rejected/...`. Pushing only `main` to a remote leaves those out.
 
-If a password or key gets in anyway, change it wherever it's used. Rejecting or undoing the change, or archiving the claim, isn't enough.
+If a password or key gets in anyway, change it wherever it's used, then [erase its source](using-knowr.md#erase-a-source-for-good). That takes it out of the space and its history, but not out of backups, copies pushed elsewhere, or what a model's provider was sent.
 
 ## Network access and tokens
 

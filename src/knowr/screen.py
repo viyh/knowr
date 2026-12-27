@@ -102,7 +102,7 @@ def _decision(shown: dict, look: Look) -> list[str]:
     if shown["undone"]:
         undone = f"Then {shown['undone']['decision'].rstrip('.')} ({local_minute(shown['undone']['when'])})."
         lines += look.wrap(undone, "    ", "    ", "yellow")
-    else:
+    elif not decision.startswith("erased by "):
         lines += look.wrap(f"To undo it: knowr undo {shown['change']} --reason TEXT", "    ", "    ", "dim")
     return lines
 

@@ -72,6 +72,8 @@ export const claim = (space, id) => send("GET", path("s", space, "browse", "clai
 export const search = (space, text, filters) => send("GET", path("s", space, "browse", "search") + query({ q: text, ...filters }));
 export const disputes = async (space) => (await send("GET", path("s", space, "browse", "disputes"))).disputes;
 export const archive = (space, target, back = false) => send("POST", path("s", space, "archive"), { target, back });
+export const erasing = (space, source) => send("GET", path("s", space, "erase") + query({ source }));
+export const erase = (space, source, key) => send("POST", path("s", space, "erase"), { source, key });
 export const settle = (space, claim, body) => send("POST", path("s", space, "disputes", claim), body);
 export const tell = (space, body) => send("POST", path("s", space, "tell"), body);
 export const fragmentation = (space) => send("GET", path("s", space, "defrag"));

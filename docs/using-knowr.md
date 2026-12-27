@@ -74,7 +74,7 @@ knowr undo c7c2m9q4h --reason "That was the old server"
 
 What the change added goes, and what it replaced or removed comes back. To also distill its source again, add `--redo`.
 
-Undoing and rejecting don't erase text: [the space's git history keeps it](security.md#what-stays-in-git).
+Undoing and rejecting don't take text out of [the space's git history](security.md#what-stays-in-git). To do that, [erase its source](#erase-a-source-for-good).
 
 ## Archive what you don't need
 
@@ -94,7 +94,22 @@ knowr unarchive kq7m2xa
 
 Only people can archive. If a new source says something you've archived, it's added as a new claim, and the archived one stays as it is.
 
-Archiving doesn't erase anything, so it's no way to [remove a password](security.md#what-stays-in-git).
+Archiving keeps the text. To remove something that should never have gone in, such as a password, erase its source.
+
+## Erase a source for good
+
+Open the source from a claim or a change, choose **Erase**, check what goes, and type `erase`. From a terminal:
+
+```bash
+knowr erase raw/2026/12/2026-12-12-boat-notes-3f9a2c1d.md
+```
+
+- **What goes:** the source, every older version if it's a file, the claims that came from it, and every trace in the space's history. **This can't be undone.**
+- **A file that's still there:** delete it, or take the text out and wait for the vacuum to collect the new version. Then erase the version that had the text.
+- **Claims with another source** go too, and that source is distilled again.
+- **What it can't reach:** backups, copies of the space, other spaces, and what a model's provider was sent. If it was a password or key, change it as well.
+
+Add `--dry-run` to only see what would go. Agents can't erase.
 
 ## Settle a dispute
 

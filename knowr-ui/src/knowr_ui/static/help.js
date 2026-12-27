@@ -16,6 +16,7 @@ export const TERMS = {
   automatic: ["Applies automatically", "If you don't decide by then, knowr makes these changes for you. You can still undo them in Recent."],
   recent: ["Recent", "Changes made to your pages. Most happen without asking you. Open one to see what changed or to undo it."],
   archive: ["Archive", "Sets a claim or a page aside without deleting it. Searches, agents, the sidebar, and defrag leave it out, unless the Archived filter is on. Archiving a page includes its subpages. If a new source says the same thing, it's added as a new claim. The text stays in your files and their history."],
+  erase: ["Erase", "Takes a source out of knowr for good: its text, the claims that came from it with everything they said before, and every trace in the space's history. It's for something that should never have gone in. To set something aside, archive it instead."],
   dispute: ["Dispute", "Claims that contradict each other. Until it's settled, agents see all of them, marked as disputed. What you wrote yourself wins over what an agent noted. Otherwise, if you don't choose in time, knowr keeps the one with the newer source."],
   strength: ["Where a claim comes from", "Reviewed: a person approved it, and the name says who. Added by owner: you wrote it yourself. Agent: an agent told knowr. Imported: knowr collected it from a file, such as an agent's memory."],
   skipped: ["Left out", "Parts of the source that didn't become claims, and why. They're still in the source."],

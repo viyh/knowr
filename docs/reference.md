@@ -34,6 +34,7 @@
 | `knowr show CHANGE` | Show one change, open or applied, as review does |
 | `knowr undo CHANGE --reason TEXT` | Undo an applied change in a new commit; `--redo` distills its source again |
 | `knowr archive TARGET`, `knowr unarchive TARGET` | [Archive](using-knowr.md#archive-what-you-dont-need) a claim, by ID, or a page and its subpages, by path, or bring them back |
+| `knowr erase SOURCE [--dry-run]` | [Erase a source for good](using-knowr.md#erase-a-source-for-good), with its claims and its history, in an interactive terminal |
 | `knowr review [--as NAME]` | Approve, reject, or send back queued and waiting changes, in an interactive terminal |
 | `knowr recheck [--dry-run]` | Decide waiting changes again after the approval rules change, applying what now passes |
 

@@ -266,6 +266,11 @@ class Instance:
         return self.root / "counts.json"
 
     @property
+    def failed_runs(self) -> Path:
+        """Where the distill watcher keeps answers that failed every try."""
+        return self.root / "failed-runs"
+
+    @property
     def sessions_file(self) -> Path:
         return self.root / "sessions.json"
 

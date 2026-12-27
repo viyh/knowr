@@ -50,6 +50,7 @@ The [reference](docs/reference.md) has every command and setting, and [Maintaini
 ## Ask the person first
 
 - Undoing or rejecting changes, or changing approval rules.
+- Erasing a source. It can't be undone, so the person runs `knowr erase` themselves; you can show them what would go with `--dry-run`.
 - Removing the container without knowing where its data is. It's safe only if `/data` is a folder or volume that stays.
 - Publishing a port on anything but `127.0.0.1`.
 - Adding a model that isn't on their computer, since it's sent what it distills.

@@ -109,6 +109,11 @@ class Worksheets:
         with self._lock:
             return self._items.get(worksheet_id)
 
+    def forget(self, space: str) -> None:
+        """Drops a space's worksheets."""
+        with self._lock:
+            self._items = OrderedDict((name, sheet) for name, sheet in self._items.items() if sheet.space != space)
+
 
 def passages(document: dict) -> list[str]:
     """The lines of a worksheet that operations are for, each after the heading above it, to compare with claims by meaning."""

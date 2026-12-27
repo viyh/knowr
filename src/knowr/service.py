@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from knowr import __version__, changes, choice, connect, defrag, distill, files, follow, intake, review, searching, settings, settle, vacuum
+from knowr import __version__, changes, choice, connect, defrag, distill, erase, files, follow, intake, review, searching, settings, settle, vacuum
 from knowr.ask import Answer, answer, summary
 from knowr.counts import CLOSE_TERMS, Counts
 from knowr.git import GitError
@@ -356,6 +356,25 @@ class Service:
                 log.exception("going on with the defrag of space %s failed", space.name)
         return result
 
+    def erase(self, space: Space, source: str, key: str, name: str) -> dict:
+        """Erases a source for good, as erase.preview() showed it."""
+        if self.health.distilling(space.name):
+            raise ApiError(409, "a change is being distilled, and what the model answers can quote its source; pause distilling or wait for it to finish, then try again")
+        result = erase.erase(space, source, key, name, self.index(space).rebuild, self.instance.failed_runs)
+        self.worksheets.forget(space.name)
+        self.health.event("applied", f"{name} erased a source", space.name, result["change"])
+        return result
+
+    def finish_erasing(self, space: Space) -> None:
+        """Goes on with an erase that was interrupted."""
+        if not erase.pending(space):
+            return
+        try:
+            erase.finish(space, self.index(space).rebuild, self.instance.failed_runs)
+            log.info("erase: space %s: finished one that was interrupted", space.name)
+        except Exception:
+            log.exception("finishing an erase in space %s failed", space.name)
+
     def refresh(self, space: Space) -> None:
         try:
             self.index(space).refresh()
@@ -370,6 +389,7 @@ class Service:
                 space = self.instance.space(name)
             except SpaceError:
                 continue
+            self.finish_erasing(space)
             try:
                 self.close_replaced(space)
             except Exception:
@@ -433,6 +453,7 @@ class Service:
         for name in self.instance.space_names():
             try:
                 space = self.instance.space(name)
+                self.finish_erasing(space)
                 done = settle.upkeep(space, self.index(space))
             except Exception:
                 log.exception("upkeep in space %s failed", name)

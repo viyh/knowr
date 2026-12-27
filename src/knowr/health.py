@@ -262,6 +262,12 @@ class Health:
             found = [{change for name, change in part.failures - part.again if name == space} for part in parts]
         return frozenset(set.intersection(*found)) if found else frozenset()
 
+    def distilling(self, space: str) -> bool:
+        """Whether a distill watcher is on one of a space's changes."""
+        with self._lock:
+            working = [part.state.get("working") for part in self._parts.values() if part.kind == "distill" and part.status == "running"]
+        return any(isinstance(item, dict) and item.get("space") == space for item in working)
+
     def locked(self) -> set[str]:
         """The models whose keys the running distill watcher doesn't have."""
         with self._lock:

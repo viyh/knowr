@@ -2,7 +2,7 @@
 
 import * as api from "./api.js";
 import { draw, go, link, refresh, state, titleOf, toast } from "./app.js";
-import { date, fill, full, h, icon, inline } from "./dom.js";
+import { count, date, fill, full, h, icon, inline } from "./dom.js";
 import { info } from "./help.js";
 
 const drawer = document.getElementById("drawer");
@@ -138,6 +138,66 @@ export function archiver(target, back, name) {
   };
   const button = h("button", { class: "small", onclick: does }, icon(back ? "undo" : "archive"), back ? "Unarchive" : "Archive");
   return button;
+}
+
+/** Shows what erasing a source takes out, and erases it once "erase" is typed. */
+export async function openErase(path) {
+  document.querySelector(".claim.open")?.classList.remove("open");
+  opener = document.activeElement;
+  showsClaim = false;
+  drawer.hidden = false;
+  const close = h("button", { class: "quiet", "aria-label": "Close", onclick: closeDrawer }, icon("close"));
+  const head = h("header", null, h("strong", { class: "with-info" }, "Erase for good", info("erase")), close);
+  fill(drawer, head, h("p", { class: "faint" }, "Looking for everything that came from it..."));
+  close.focus({ preventScroll: true });
+  let found;
+  try {
+    found = await api.erasing(state.space, path);
+  } catch (error) {
+    if (head.isConnected) fill(drawer, head, h("p", { class: "problem", role: "alert" }, error.message));
+    return;
+  }
+  if (!head.isConnected) return;
+  const part = (title, items, note) => items.length > 0 && h("section", null, h("h3", null, title), note && h("p", { class: "faint" }, note), h("ul", { class: "notes" }, items.map((item) => h("li", null, item))));
+  const source = (name) => h("a", { class: "path", href: link("source", name) }, name.split("/").at(-1));
+  const problem = h("p", { class: "problem", hidden: true, role: "alert" });
+  const typed = h("input", { type: "text", id: "erase-word", autocomplete: "off", spellcheck: "false", oninput: () => { button.disabled = !ready(); } });
+  const ready = () => typed.value.trim().toLowerCase() === "erase";
+  const submit = async () => {
+    if (!ready() || button.disabled) return;
+    button.disabled = typed.disabled = true;
+    fill(button, "Erasing...");
+    try {
+      await api.erase(state.space, path, found.key);
+    } catch (error) {
+      typed.disabled = false;
+      fill(button, icon("erase"), "Erase for good");
+      button.disabled = !ready();
+      problem.hidden = false;
+      fill(problem, error.message);
+      return;
+    }
+    closeDrawer();
+    toast(`Erased ${count(found.versions.length, "source")} and ${count(found.claims.length, "claim")}`);
+    history.replaceState(null, "", link("recent"));
+    await refresh();
+    await draw();
+  };
+  const button = h("button", { class: "danger", disabled: true, onclick: submit }, icon("erase"), "Erase for good");
+  drawer.onkeydown = (event) => {
+    if (event.key === "Enter" && event.target === typed) submit();
+  };
+  fill(drawer, head,
+    part(count(found.versions.length, "source"), found.versions.map(source), found.versions.length > 1 && "This version of the file and every older one."),
+    part(count(found.claims.length, "claim"), found.claims.map((claim) => [inline(claim.text), h("span", { class: "faint" }, ` On ${titleOf(claim.page)}`)])),
+    found.earlier > 0 && h("p", { class: "faint" }, `${count(found.earlier, "claim")} that no page has now ${found.earlier === 1 ? "goes" : "go"} too.`),
+    found.pointed > 0 && h("p", { class: "faint" }, `${count(found.pointed, "claim")} ${found.pointed === 1 ? "stays" : "stay"}, since the newest version of the file still says the same.`),
+    part("Distilled again", found.again.map(source), "Some of these claims came from here too."),
+    part("Not erased", [...found.others.map(source), ...found.pages.map((page) => h("a", { href: link("page", page) }, titleOf(page)))], "These have some of the same lines."),
+    found.pushed && h("p", { class: "callout" }, "This space was pushed to another git repository, which keeps its copy."),
+    h("div", { class: "add-form" },
+      h("p", null, "This can't be undone. It doesn't reach backups, copies of this space, other spaces, or what a model's provider was sent."),
+      h("label", { for: "erase-word" }, "Type erase to go on"), typed, problem, h("div", { class: "buttons" }, button)));
 }
 
 export async function openClaim(id, from) {
