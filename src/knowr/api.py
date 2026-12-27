@@ -1349,10 +1349,10 @@ async def show_vacuum(request: Request) -> JSONResponse:
 @records("settings")
 async def save_vacuum(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    body = _fields(await _body(request), {"space": (str,), "folders": (list,), "watch": (dict,), "version": (str,)})
+    body = _fields(await _body(request), {"space": (str,), "folders": (list,), "watch": (dict,), "version": (str,), "confirm": (bool,)})
     wanted = {key: body[key] for key in ("space", "folders", "watch") if body.get(key) is not None}
     await run_in_threadpool(service.check_collected)
-    found = await run_in_threadpool(settings.save_vacuum, service.instance, wanted, body.get("version"), service.vacuum_space)
+    found = await run_in_threadpool(settings.save_vacuum, service.instance, wanted, body.get("version"), service.vacuum_space, service.losing, bool(body.get("confirm")))
     _record(request).targets = [f"vacuum.{key}" for key in wanted]
     return JSONResponse({**found, "removed": await run_in_threadpool(service.check_collected)})
 

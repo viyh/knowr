@@ -346,15 +346,17 @@ function saving(found, reload) {
 
 // The server
 
-/** A button that asks once more before it does something. */
+/** A button that asks once more before it does something, and again if the answer says what has to be confirmed. */
 export function asking(name, look, question, yes, run) {
   const box = h("div", { class: "controls" });
-  const first = () => fill(box, h("button", { class: look, onclick: () => { fill(box, h("span", null, question), h("button", { class: look, onclick: go }, yes), h("button", { onclick: first }, "Cancel")); box.querySelector("button").focus(); } }, name));
-  const go = async (event) => {
+  const ask = (words, answer, confirm) => { fill(box, h("span", null, words), h("button", { class: look, onclick: (event) => go(event, confirm) }, answer), h("button", { onclick: first }, "Cancel")); box.querySelector("button").focus(); };
+  const first = () => fill(box, h("button", { class: look, onclick: () => ask(question, yes, false) }, name));
+  const go = async (event, confirm) => {
     event.currentTarget.disabled = true;
     try {
-      await run(box);
+      await run(box, confirm);
     } catch (error) {
+      if (error.data?.confirm) return ask(error.data.confirm.join(" "), `${yes} anyway`, true);
       toast(error.message, { bad: true });
     }
     if (box.isConnected) first();
@@ -610,6 +612,7 @@ function folderForm(found, item, index, close, save) {
   const include = field({ value: (entry.include ?? []).join(", "), placeholder: "**/*.md" });
   const exclude = field({ value: (entry.exclude ?? []).join(", "), placeholder: "Optional" });
   const kind = field({ value: entry.kind ?? "", placeholder: "Optional, such as reference" });
+  const spaces = h("textarea", { rows: 2, spellcheck: "false", placeholder: "user: CLAUDE.md, rules/**" }, Object.entries(entry.spaces ?? {}).map(([space, globs]) => `${space}: ${globs.join(", ")}`).join("\n"));
   const lines = (key, placeholder) => h("textarea", { rows: 2, spellcheck: "false", placeholder }, (entry[key] ?? []).join("\n"));
   const [find, projects, owners, mine, notMine] = [lines("find", "~/Code"), lines("projects", "~/Work/orchard"), lines("owners", "github.com/rowan"), lines("mine", "Optional"), lines("not_mine", "Optional")];
   const enabled = new Set(entry.enable ?? []);
@@ -626,13 +629,20 @@ function folderForm(found, item, index, close, save) {
         part("Also yours", "Projects from someone else's repository that count as yours.", mine, true), part("Leave out", "Projects to never read.", notMine, true),
       ] : part("Folder", chosen ? "Leave it empty for the usual place." : "A folder on this computer, in full or starting with ~/.", path),
       !chosen && part("Files", "Patterns, separated by commas.", include), part(chosen?.projects ? "Leave out files" : "Leave out", "Patterns, separated by commas.", exclude), !chosen && part("What they're for", "A hint for the model.", kind),
+      (state.spaces.length > 1 || entry.spaces) && part("Files for other spaces", "A space's name, or user for your own, then a colon and patterns, separated by commas. One space on each line. A file goes to the first that matches, and the rest go to the vacuum's space.", spaces, true),
       chosen?.options.map((option) => h("label", { class: ABOUT_OPTIONS[option] ? "cell check long" : "cell check" }, h("input", { type: "checkbox", role: "switch", checked: enabled.has(option), onchange: (event) => enabled[event.target.checked ? "add" : "delete"](option) }), h("div", null, h("span", null, OPTIONS[option] ?? option), ABOUT_OPTIONS[option] && h("small", null, ABOUT_OPTIONS[option])))),
       chosen && reads(chosen));
   };
   preset.addEventListener("change", draw);
   draw();
-  const list = (input) => input.value.split(",").map((one) => one.trim()).filter(Boolean);
-  const [ending] = submitting(close, async () => {
+  const parted = (text) => text.split(",").map((one) => one.trim()).filter(Boolean);
+  const list = (input) => parted(input.value);
+  const given = () => split(spaces.value).map((line) => {
+    const [space, globs = ""] = line.split(/:(.*)/s);
+    if (!space.trim() || !parted(globs).length) throw new Error(`Write a space, a colon, and patterns, such as user: CLAUDE.md. This line isn't like that: ${line}`);
+    return [space.trim(), parted(globs)];
+  });
+  const [ending, reset] = submitting(close, async (confirm) => {
     const chosen = found.presets.find((one) => one.name === preset.value);
     const wanted = {
       name: name.value.trim() || chosen?.name, preset: chosen?.name, path: chosen?.projects ? "" : path.value.trim().replace(/(.)\/+$/, "$1"), enable: chosen ? [...enabled].filter((option) => chosen.options.includes(option)) : [],
@@ -641,10 +651,12 @@ function folderForm(found, item, index, close, save) {
     if (!wanted.name) throw new Error("Give the folder a name.");
     if (chosen?.projects && !wanted.find.length && !wanted.projects.length) throw new Error("Name a folder that holds your projects, or a single project.");
     if (!wanted.find.length) wanted.owners = wanted.mine = wanted.not_mine = [];
-    const folder = Object.fromEntries(Object.entries(wanted).filter(([, value]) => value?.length));
-    await save({ folders: item ? found.folders.with(index, folder) : [...found.folders, folder] }, `Saved ${folder.name}`);
+    const others = given();
+    if (new Set(others.map(([space]) => space)).size < others.length) throw new Error("Name each space once.");
+    const folder = { ...Object.fromEntries(Object.entries(wanted).filter(([, value]) => value?.length)), ...(others.length ? { spaces: Object.fromEntries(others) } : {}) };
+    await save({ folders: item ? found.folders.with(index, folder) : [...found.folders, folder] }, `Saved ${folder.name}`, confirm);
   });
-  return h("form", { class: "editor", onsubmit: (event) => event.preventDefault() }, h("h3", null, item ? `Change ${item.name}` : "Add a folder"), parts, ending);
+  return h("form", { class: "editor", oninput: reset, onsubmit: (event) => event.preventDefault() }, h("h3", null, item ? `Change ${item.name}` : "Add a folder"), parts, ending);
 }
 
 async function vacuumTab(changed) {
@@ -683,8 +695,8 @@ async function vacuumTab(changed) {
         owner.includes("/") && h("button", { onclick: () => settle(folder, add(folder, "owners", owner), `knowr will read every project from ${owner}`) }, `All from ${owner.split("/").at(-1)}`),
         h("button", { onclick: () => settle(folder, add(folder, "not_mine", project), `knowr won't read ${project}`) }, "Not mine")))))));
   };
-  const save = async (values, message) => {
-    found = await api.saveVacuum({ ...values, version: found.version });
+  const save = async (values, message, confirm = false) => {
+    found = await api.saveVacuum({ ...values, version: found.version, confirm });
     editing = null;
     toast(found.removed ? `${message}, and removed ${count(found.removed, "claim")} that came only from there. You can undo that in Recent.` : message);
     draw();
@@ -704,9 +716,10 @@ async function vacuumTab(changed) {
       found.folders.map((item, index) => editing === index ? folderForm(found, item, index, close, save) : h("div", { class: "entry" },
         h("div", null, h("div", { class: "named" }, h("strong", null, item.name), item.preset && h("span", { class: "pill" }, PRESETS[item.preset] ?? item.preset)),
           h("p", null, h("code", null, [...(item.find ?? []).map((folder) => `${folder}/*`), ...(item.projects ?? [])].join(", ") || item.path || found.presets.find((one) => one.name === item.preset)?.path), item.include && `, ${item.include.join(", ")}`, item.exclude && `, except ${item.exclude.join(", ")}`,
-            item.enable && `, with ${item.enable.map((option) => (OPTIONS[option] ?? option).toLowerCase()).join(", ")}`)),
+            item.enable && `, with ${item.enable.map((option) => (OPTIONS[option] ?? option).toLowerCase()).join(", ")}`),
+          item.spaces && Object.entries(item.spaces).map(([space, globs]) => h("p", null, h("code", null, globs.join(", ")), ` to ${space === "user" ? "your own space" : space === "device" ? "this device's space" : space}`))),
         h("div", { class: "controls" },
-          asking("Remove", "danger", `Stop collecting ${item.name}?${found.uncollected === "remove" ? " Claims that came only from it go too. You can undo that in Recent." : ""}`, "Remove", () => save({ folders: found.folders.toSpliced(index, 1) }, `Removed ${item.name}`)),
+          asking("Remove", "danger", `Stop collecting ${item.name}?`, "Remove", (_, confirm) => save({ folders: found.folders.toSpliced(index, 1) }, `Removed ${item.name}`, confirm)),
           h("button", { "aria-label": `Edit ${item.name}`, onclick: () => { editing = index; draw(); } }, "Edit")))),
       found.folders.length === 0 && editing !== "" && h("p", { class: "none" }, "No folders yet. Add the agents whose memory knowr should collect."),
       found.folders.length > 0 && editing !== "" && !found.folders.some((folder) => folder.preset === "projects") && h("p", { class: "none" }, "knowr doesn't read your projects' own files, such as AGENTS.md. Add Project files to collect them."));

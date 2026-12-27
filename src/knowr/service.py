@@ -28,6 +28,7 @@ from knowr.places import Place
 from knowr.secrets import ScanError, scanner
 from knowr.sign_ins import SignIns
 from knowr.users import User, Users
+from knowr.words import plural
 from knowr.worksheets import Worksheets
 
 log = logging.getLogger("knowr.service")
@@ -662,6 +663,27 @@ class Service:
             ]
             if space and left:
                 found.append((space, left))
+        return found
+
+    def losing(self, before: vacuum.VacuumFile, now: vacuum.VacuumFile) -> list[str]:
+        """How many claims go from each space when the vacuum's list changes, for the page that changes it."""
+        found = []
+        for space, left in self.leaving(before, now):
+            count = self._backed_only_by(space, left) if space.config["tell"]["uncollected"] == "remove" else 0
+            if count:
+                found.append(f"{plural(count, 'claim')} in {space.name} will be removed, since the files {'it' if count == 1 else 'they'} came from won't go there anymore. You can undo that in Recent.")
+        return found
+
+    def _backed_only_by(self, space: Space, left: list[dict]) -> int:
+        """How many claims have only sources from files that are gone, or that leave now, with at least one of those."""
+        files, gone = {(row["tool"], row["path"]) for row in left}, self.gone(space)
+        with self.index(space).reading() as snapshot:
+            rows = snapshot.con.execute("SELECT path, origin_tool, origin_path FROM raw_source WHERE origin_device IS NULL AND origin_path IS NOT NULL").fetchall()
+            leaving = [source for source, *file in rows if tuple(file) in files]
+            [found] = snapshot.con.execute(
+                "SELECT count(*) FROM (SELECT claim_id FROM claim_source GROUP BY claim_id HAVING bool_and(list_contains(?, raw_path)) AND bool_or(list_contains(?, raw_path)))",
+                [[*gone, *leaving], leaving],
+            ).fetchone()
         return found
 
     def _stays(self, space: Space, given: str, now: str | None, rest: str | None) -> bool:

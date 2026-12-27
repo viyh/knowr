@@ -126,7 +126,7 @@ folders:
 
 ### Choose where files go
 
-The vacuum's files go to its device's own space. To have some of them on all your devices, give them your own space, `user`, or a shared one by its name:
+The vacuum's files go to its device's own space. To have some of them on all your devices, give them your own space, `user`, or a shared one by its name, under **Files for other spaces** when you edit a folder on the Configuration page. The same in `vacuum.yaml`:
 
 ```yaml
 version: 0
@@ -144,7 +144,7 @@ folders:
 
 ### When you stop collecting something
 
-When you take a folder or a project off the list, or exclude some of its files, searches stop showing those files, and the claims that came only from them are removed. A claim with a source from anywhere else stays. It's one change in Recent, so you can undo it. To keep the claims, set **When you stop collecting a folder** under Approvals. If you add the folder again, its files are sent and distilled again.
+When you take a folder or a project off the list, or exclude some of its files, searches stop showing those files, and the claims that came only from them are removed. A claim with a source from anywhere else stays. The Configuration page says how many claims go before it saves, and it's one change in Recent, so you can undo it. To keep the claims, set **When you stop collecting a folder** under Approvals. If you add the folder again, its files are sent and distilled again.
 
 ### When you change or delete something
 

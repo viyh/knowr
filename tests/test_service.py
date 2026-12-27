@@ -681,6 +681,26 @@ def test_the_same_path_on_two_devices_is_two_files(served):
     assert push(laptop, "The ferns are watered on day 7.\n", "ferns")["status"] == "stored" and latest(desk, "ferns")["deleted"]
 
 
+def test_the_vacuums_list_says_how_many_claims_go_before_it_changes(served):
+    folders = [{"name": "sheds", "preset": "projects", "projects": ["~/Code/shed"]}]
+    save = lambda folders, **more: served.local("POST", "/v0/admin/vacuum", {"folders": folders, "version": served.local("GET", "/v0/admin/vacuum").body["version"], **more})
+    assert save(folders).status == 200
+    origin = {"tool": "projects", "label": "project-instructions", "path": "~/Code/shed/AGENTS.md", "project": "~/Code/shed"}
+    sent = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "The shed key hangs by the door.\n", "origin": origin}]}).body["results"][0]
+    sheet = served.local("POST", "/v0/s/me/distill", {"change": sent["receipt"]["change"]}).body
+    page = "pages/reference/shed.md"
+    operations = [
+        {"op": "create_page", "page": page, "kind": "reference", "title": "Shed", "sections": ["Notes"], "keywords": None},
+        {"op": "add_claim", "page": page, "section": "Notes", "text": "The shed key hangs by the door.", "sources": [{"source": "s1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None},
+    ]
+    done = served.local("POST", "/v0/s/me/distill", {"schema": "knowr.operations/0", "worksheet": sheet["worksheet"], "summary": "Shed", "operations": operations, "skipped": []})
+    assert done.body["status"] == "applied", done.body
+    refused = save([])
+    assert (refused.status, refused.body["confirm"]) == (409, ["1 claim in me will be removed, since the files it came from won't go there anymore. You can undo that in Recent."])
+    assert served.local("GET", "/v0/admin/vacuum").body["folders"] == folders, "nothing changed"
+    assert save([], confirm=True).body["removed"] == 1
+
+
 def test_a_vacuum_cant_say_which_device_it_is_on(served):
     origin = memory_origin("~/.claude/CLAUDE.md", device="d_aaaaaaaaaaaa")
     answer = served.http("POST", "/v0/s/_/batch", {"sources": [{"source": "x\n", "origin": origin}]}, token=served.client("vacuum-shed", type="vacuum", device="shed"))

@@ -32,12 +32,22 @@ def service(instance):
     made.close()
 
 
-def listing(service, projects: list[str], **more) -> dict:
-    """Saves the vacuum's list with these projects, as the web UI does, and returns how many claims went."""
+def listing(service, projects: list[str], **more) -> int:
+    """Saves the vacuum's list with these projects, as the web UI does, and returns how many claims went. It has to be
+    confirmed first when any do, with how many."""
     service.check_collected()
     folders = [{"name": "projects", "preset": "projects", "projects": projects, **more}] if projects else []
-    settings.save_vacuum(service.instance, {"folders": folders}, settings.show_vacuum(service.instance, service.vacuum_space)["version"], service.vacuum_space)
-    return service.check_collected()
+    version, warned = settings.show_vacuum(service.instance, service.vacuum_space)["version"], []
+    for confirmed in (False, True):
+        try:
+            settings.save_vacuum(service.instance, {"folders": folders}, version, service.vacuum_space, service.losing, confirmed)
+            break
+        except settings.SettingsError as error:
+            assert not confirmed and error.status == 409 and error.confirm
+            warned = error.confirm
+    removed = service.check_collected()
+    assert sum(int(line.split()[0]) for line in warned) == removed
+    return removed
 
 
 def sent(service, text: str, path: str, device: str | None = None) -> dict:

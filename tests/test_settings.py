@@ -273,6 +273,15 @@ def test_the_vacuums_space_is_kept_by_its_id_and_shown_by_its_name(instance):
             assert vacuum.parse_folders(text).space == after and text.startswith("# Mine.\n")
 
 
+def test_a_list_that_cant_be_used_can_be_saved_over(instance):
+    path = instance.root / "vacuum.yaml"
+    path.write_text("version: 0\nfolders:\n  - {name: notes, preset: nothing-has-this-name}\n")
+    with pytest.raises(vacuum.VacuumError):
+        vacuum.parse_folders(path.read_text())
+    collect(instance, folders=[{"name": "notes", "path": "~/notes", "include": ["*.md"]}])
+    assert [folder.name for folder in vacuum.parse_folders(path.read_text()).folders] == ["notes"]
+
+
 def test_the_spaces_of_a_folders_files_keep_their_order_and_follow_a_rename(instance):
     kiln, shed = (instance.create_space(name, "Pots.") for name in ("kiln-app", "shed"))
     path = instance.root / "vacuum.yaml"

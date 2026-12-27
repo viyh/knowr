@@ -433,6 +433,10 @@ def _read_away(instance: Instance) -> list[str]:
 
 type FindSpace = Callable[[str | None], Space | None]
 """Gives the space that vacuum.yaml names, or the one it uses when it names none."""
+type Losing = Callable[[vacuum.VacuumFile, vacuum.VacuumFile], list[str]]
+"""Says which claims go when the vacuum's list changes from the first to the second."""
+NOTHING = vacuum.VacuumFile(None, [], None, None)
+"""The vacuum's list when there's no file."""
 
 
 def show_vacuum(instance: Instance, find: FindSpace) -> dict:
@@ -446,7 +450,6 @@ def show_vacuum(instance: Instance, find: FindSpace) -> dict:
         "space": space.name if space else data.get("space"),
         "folders": _calling(data["folders"], lambda which: found.name if which not in RESERVED and (found := find(which)) else which),
         "watch": data.get("watch", {}),
-        "uncollected": space.config["tell"]["uncollected"] if space else "keep",
         "defaults": {"interval": f"{vacuum.DEFAULT_INTERVAL:g}s", "settle": f"{vacuum.DEFAULT_SETTLE:g}s"},
         "presets": [
             {
@@ -458,9 +461,9 @@ def show_vacuum(instance: Instance, find: FindSpace) -> dict:
     }
 
 
-def save_vacuum(instance: Instance, wanted: dict, version: str | None, find: FindSpace) -> dict:
+def save_vacuum(instance: Instance, wanted: dict, version: str | None, find: FindSpace, losing: Losing = lambda before, now: [], confirmed: bool = False) -> dict:
     """Changes vacuum.yaml's space, its folders, or its times. It names each space by its ID. With no folders left, the
-    file goes."""
+    file goes. A change that makes claims go, as losing says, has to be confirmed."""
     path = instance.root / VACUUM
 
     def by_id(which: str) -> str:
@@ -478,7 +481,12 @@ def save_vacuum(instance: Instance, wanted: dict, version: str | None, find: Fin
     with edit.LOCK:
         text = _read(path)
         _current(text, version, VACUUM)
+        try:
+            before = vacuum.parse_folders(text, name=VACUUM) if path.is_file() else NOTHING
+        except (vacuum.VacuumError, files.FileError):
+            before = NOTHING
         if wanted.get("folders") == []:
+            _confirm(losing(before, NOTHING), confirmed)
             path.unlink(missing_ok=True)
             return show_vacuum(instance, find)
         steps = (_afresh(text, wanted["folders"]) if wanted.get("folders") else []) + [((key,), value) for key, value in wanted.items() if value]
@@ -493,6 +501,7 @@ def save_vacuum(instance: Instance, wanted: dict, version: str | None, find: Fin
         if find(loaded.space) is None:
             raise SettingsError(400, f"there's no space named {loaded.space!r}" if loaded.space else "choose the space it sends to")
         if changed != text:
+            _confirm(losing(before, loaded), confirmed)
             edit.write(path, changed)
     return show_vacuum(instance, find)
 
@@ -547,15 +556,14 @@ def vacuum_change(instance: Instance) -> tuple[vacuum.VacuumFile, vacuum.VacuumF
     before = known.read_text(encoding="utf-8")
     if before == text:
         return None
-    nothing = vacuum.VacuumFile(None, [], None, None)
     try:
-        now = vacuum.parse_folders(text, name=VACUUM) if text else nothing
+        now = vacuum.parse_folders(text, name=VACUUM) if text else NOTHING
     except (vacuum.VacuumError, files.FileError):
         return None
     try:
-        return vacuum.parse_folders(before, name=COLLECTED) if before else nothing, now, text
+        return vacuum.parse_folders(before, name=COLLECTED) if before else NOTHING, now, text
     except (vacuum.VacuumError, files.FileError):
-        return nothing, now, text
+        return NOTHING, now, text
 
 
 def vacuum_known(instance: Instance, text: str) -> None:
