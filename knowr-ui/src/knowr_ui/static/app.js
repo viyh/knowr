@@ -40,7 +40,7 @@ const NAV = [
 /** The pages for running knowr, under Admin in the sidebar, and who may open each. */
 const ADMIN = [
   ["activity", "Activity", "log", () => state.user.admin],
-  ["health", "Health", "health", () => state.user.admin],
+  ["health", "Health", "health", () => true],
   ["configuration", "Configuration", "sliders", () => state.user.spaces[state.space] === "manager"],
 ];
 

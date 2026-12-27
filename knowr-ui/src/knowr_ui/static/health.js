@@ -95,8 +95,9 @@ const worst = (all) => all.reduce((one, other) => (RANKS.indexOf(other[1]) < RAN
 export const GUIDES = { distilling: ["distill.md", "How distill works"], defrag: ["defrag.md", "How defrag works"], searching: ["search.md", "How searching by meaning works, and adding a model"], vacuum: ["vacuum.md", "How the vacuum works, and what it can collect"] };
 const LOOKS = { pause: "mark-hold", resume: "mark-go", restart: "mark-again" };
 
-/** Pause or Resume, and Restart, for a watcher, or without Restart, for one folder of the vacuum. */
+/** Pause or Resume, and Restart, for a watcher, or without Restart, for one folder of the vacuum. Only an administrator has them. */
 function controls(part, body, name, update, restarts = true) {
+  if (!state.user.admin) return null;
   const act = (action, sign, label, message) => h("button", {
     class: LOOKS[action],
     "data-act": `${action} ${name}`,
@@ -282,7 +283,7 @@ export const searchProblem = ({ model, problem }) => problem && h("p", { class: 
 /** Has every claim read again. It asks first when that sends them beyond this computer. */
 function reindexing({ search }, redraw, update) {
   const { model, models, status, claims } = search;
-  if (["off", "missing", "connecting"].includes(status)) return {};
+  if (!state.user.admin || ["off", "missing", "connecting"].includes(status)) return {};
   const used = models.find((item) => item.name === model);
   const ask = (open) => {
     resending = open;
@@ -364,6 +365,7 @@ const defragStatus = (health) => {
 
 /** Starts a defrag, unless one is under way or there's nothing to look at. */
 function defragging({ defrag: now }, update) {
+  if (!["reviewer", "manager"].includes(state.user.spaces[state.space])) return null;
   const start = async (event) => {
     if (await press(event.currentTarget, () => api.defrag(state.space), ({ started }) => started ? `Defragging: ${count(started, "change")} to distill` : "There's nothing to defrag")) await refresh();
     await update();
@@ -475,7 +477,7 @@ function connections(health, redraw, update) {
       h("button", { onclick: () => ask(null) }, "Cancel"),
       button("Regenerate token", "", "key", `regenerate ${client.id}`, () => ask(`regenerate ${client.id}`)), button("Remove", "mark-remove", "close", `remove ${client.id}`, () => ask(`remove ${client.id}`))];
   };
-  const leave = (part) => part.leaving ? h("span", { class: "faint" }, "Disconnecting")
+  const leave = (part) => !state.user.admin ? null : part.leaving ? h("span", { class: "faint" }, "Disconnecting")
     : button("Disconnect", "mark-hold", "out", `disconnect ${part.id}`, (event) => act(event, () => api.disconnect(part.id), "It ends within a few seconds. Its agent can connect again."));
   const table = (titles, rows) => h("table", { class: "connections" },
     h("thead", null, h("tr", null, titles.map((title) => h("th", { scope: "col" }, title)), h("th", { scope: "col", "aria-label": "Actions" }))),
@@ -678,8 +680,8 @@ export function follow(page, update, failed) {
   next();
 }
 
-/** The last things done, other than reading. */
-const latest = async () => (await api.log([...CHANGES, ["limit", MANY]])).records;
+/** The last things done, other than reading, which only an administrator can see. */
+const latest = async () => !state.user.admin ? [] : (await api.log([...CHANGES, ["limit", MANY]])).records;
 
 /** The page, scrolled to one of its boxes if the address names it. */
 export async function healthView(wanted) {
@@ -737,12 +739,12 @@ export async function healthView(wanted) {
     fill(live, h("span", { class: "dot" }), h("span", null, `Live. knowr ${health.version}, running for `, since(health.started)));
     live.classList.remove("stale");
   };
-  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), name === "activity" && h("a", { href: link("activity", "trigger=any") }, "See all"), GUIDES[name] && guide(...GUIDES[name])] }, name === "distilling" && boxes.model[0], name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)), name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Add a client"), adding(health.client_types, update)));
+  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), name === "activity" && h("a", { href: link("activity", "trigger=any") }, "See all"), GUIDES[name] && guide(...GUIDES[name])] }, state.user.admin && name === "distilling" && boxes.model[0], state.user.admin && name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)), name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Add a client"), adding(health.client_types, update)));
   draw();
   const page = h("div", { class: "column wide health" },
     h("header", { class: "heading" }, h("div", null, h("h1", null, "Health"), live)),
     box("Metrics", {}, boxes.metrics[0]),
-    section("vacuum", "Vacuum"), section("distilling", "Distill"), section("defrag", "Defrag"), section("searching", "Search"), section("connections", "Connections"), section("resources", "Resources"), section("activity", "Activity"));
+    section("vacuum", "Vacuum"), section("distilling", "Distill"), section("defrag", "Defrag"), section("searching", "Search"), section("connections", "Connections"), section("resources", "Resources"), state.user.admin && section("activity", "Activity"));
   measure().catch(() => {});
   follow(page, update, (error) => {
     fill(live, h("span", { class: "dot" }), "Not updating: ", error.message);
