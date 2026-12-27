@@ -63,7 +63,7 @@ flowchart LR
 ```
 
 - **Tokens** start with `knowr_`, are shown once, and are stored only as hashes. [Connecting agents](connecting-agents.md#each-agents-id-and-token) shows how to list, replace, and remove them.
-- **Over the network, administration isn't there at all.** Port 8765 serves only what clients use. Reviewing, settings, users, and clients are reached only through the web UI and the `knowr` command.
+- **Over the network, signing in and administration aren't there at all.** Port 8765 serves only what clients use, and takes only their tokens. Signing in, reviewing, settings, users, and clients are reached only through the web UI and the `knowr` command.
 - **Always publish on `127.0.0.1`.** Without the address, Docker publishes the port on every interface, your network included. Anything beyond loopback goes through a TLS 1.3 proxy.
 - **Host and Origin checks** on every request block browser-based attacks such as DNS rebinding.
 

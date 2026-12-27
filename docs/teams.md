@@ -44,7 +44,7 @@ knowr.example.com {
 }
 ```
 
-Port 8765 stays inside the compose network, and Caddy is what the team's agents reach. The web UI is published for the host itself only. `KNOWR_ALLOWED_HOSTS` lets requests through that name the proxy's host.
+Port 8765 stays inside the compose network, and Caddy is what the team's agents reach, each with its own token. People sign in on the host: the web UI is published for the host itself only, and the `knowr` command runs there. `KNOWR_ALLOWED_HOSTS` lets requests through that name the proxy's host.
 
 Then, on the host, add the `knowr` command, which leaves the running container alone, and print the link to set knowr up:
 

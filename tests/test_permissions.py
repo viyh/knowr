@@ -8,7 +8,7 @@ from starlette.responses import JSONResponse
 
 from knowr import listeners, passwords
 from knowr.instance import Instance, create_space
-from knowr.listeners import ADMIN_ROUTES, PORT_ROUTES, ROUTES, build_app
+from knowr.listeners import ADMIN_ROUTES, PORT_ROUTES, ROUTES, SIGN_IN_ROUTES, build_app
 from tests.conftest import serving
 
 SIGNED_IN = {"owner", "reviewer", "reader", "elsewhere"}
@@ -73,7 +73,7 @@ def knowr(tmp_path_factory):
     keys["made up"] = "knowr_" + "a" * 52
     stubbed = lambda routes: [(method, path, reached, need) for method, path, _, need in routes]
     with pytest.MonkeyPatch.context() as patch:
-        for name in ("ROUTES", "ADMIN_ROUTES", "PORT_ROUTES"):
+        for name in ("ROUTES", "SIGN_IN_ROUTES", "ADMIN_ROUTES", "PORT_ROUTES"):
             patch.setattr(listeners, name, stubbed(getattr(listeners, name)))
         apps = {"socket": build_app(service, local=True), "port": build_app(service, local=False)}
     yield apps, keys, ME
@@ -111,29 +111,30 @@ def test_each_caller_reaches_only_what_it_may(knowr, listener, who):
     apps, keys, me = knowr
     if (who, listener) == ("nobody", "socket"):
         pytest.skip("the socket's own rule for a request with no token")
-    routes = {"port": ROUTES + PORT_ROUTES, "socket": ROUTES + ADMIN_ROUTES}[listener]
+    routes = {"port": ROUTES + PORT_ROUTES, "socket": ROUTES + SIGN_IN_ROUTES + ADMIN_ROUTES}[listener]
     for method, path, _, need in routes:
         status = send(apps[listener], method, filled(path), keys.get(who))
         assert "{space}" not in path or send(apps[listener], method, filled(path, me), keys.get(who)) == status, (method, path)
-        known = who != OWN_PART or listener == "socket" or need == "nothing"
+        known = who not in SIGNED_IN | {OWN_PART} or listener == "socket" or need == "nothing"
         wanted = known and who in (WHO if "{space}" in path else WHO | KNOWR_WIDE)[need] and not (who in CLIENTS and path.startswith("/v0/admin/"))
         assert (status == 200) == wanted, (method, path, need, status)
         if not wanted:
             assert status == 401 if who in STRANGERS or not known else status in (403, 404), (method, path, need, status)
 
 
-def test_administration_is_never_on_the_port(knowr):
+def test_signing_in_and_administration_are_never_on_the_port(knowr):
     apps, keys, _ = knowr
-    for method, path, _, _ in ADMIN_ROUTES:
-        assert path.startswith("/v0/admin/") and send(apps["port"], method, filled(path), keys["owner"]) == 404, path
+    assert all(path.startswith("/v0/admin/") for _, path, _, _ in ADMIN_ROUTES)
+    for method, path, _, _ in SIGN_IN_ROUTES + ADMIN_ROUTES:
+        assert [send(apps["port"], method, filled(path), keys.get(who)) for who in ("agent", "owner", "nobody")] == [404, 401, 401], path
     assert not [path for _, path, _, _ in ROUTES + PORT_ROUTES if "admin" in path]
 
 
 def test_every_route_says_what_it_needs():
-    for method, path, _, need in ROUTES + ADMIN_ROUTES + PORT_ROUTES:
+    for method, path, _, need in ROUTES + SIGN_IN_ROUTES + ADMIN_ROUTES + PORT_ROUTES:
         assert need in WHO, (method, path)
         assert ("{space}" in path) == (need not in ("nothing", "anyone", "user", "admin")) or path in ("/v0/vacuum", "/v0/model"), (method, path)
-    assert [path for _, path, _, need in ROUTES + ADMIN_ROUTES + PORT_ROUTES if need == "nothing"] == ["/v0/health", "/v0/sign-in", "/v0/setup"]
+    assert [path for _, path, _, need in ROUTES + SIGN_IN_ROUTES + ADMIN_ROUTES + PORT_ROUTES if need == "nothing"] == ["/v0/health", "/v0/sign-in", "/v0/setup"]
     changes = {(method, path.removeprefix("/v0/admin/")) for method, path, _, need in ADMIN_ROUTES if need == "user" and method != "GET"}
     assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "default-space"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}")}
 
@@ -289,7 +290,7 @@ def test_setup_gives_the_owner_a_name_and_a_password_once(serve):
     served = serve(KNOWR_UI_PORT="1").start()
     assert served.local("POST", "/v0/sign-in", {"name": "local", "password": "a long password for tests"}).status == 409
     code = served.cli("setup").stdout.split("#setup=")[1].split()[0]
-    set_up = lambda **body: served.http("POST", "/v0/setup", {"code": code, "name": "sam", "password": "a long password for tests", **body})
+    set_up = lambda **body: served.local("POST", "/v0/setup", {"code": code, "name": "sam", "password": "a long password for tests", **body})
     assert (set_up(code="wrong").status, set_up(password="short").status, set_up(name="Not OK").status) == (401, 400, 400)
     done = set_up()
     assert done.status == 200 and done.body["user"]["admin"] and set_up().status == 401

@@ -75,10 +75,11 @@ class Callers:
         self.own_part = generate()
 
     def find(self, presented: str, local: bool) -> Caller | None:
-        """Who sent this token or sign-in key, or None if it's no one's, or its user is gone."""
+        """Who sent this token or sign-in key, or None if it's no one's, or its user is gone. A sign-in key works only
+        on the socket."""
         if local and hmac.compare_digest(presented.encode(), self.own_part.encode()):
             return Caller(local=local)
-        if signed_in := self.sign_ins.user(presented):
+        if local and (signed_in := self.sign_ins.user(presented)):
             user = self.users.get(signed_in)
             return Caller(user, local=local) if user else None
         client = self.clients.verify(presented)

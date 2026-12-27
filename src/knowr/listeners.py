@@ -1,8 +1,8 @@
 """The API's two listeners, with the checks each makes before an endpoint runs.
 
-Both find who sent a request from its token or sign-in, and ROUTES says what each route needs. The local socket also
-serves administration, to users who signed in. The port checks Host, then Origin, before anything else, and serves no
-administration at all."""
+Both find who sent a request, and ROUTES says what each route needs. The local socket also takes sign-ins, and serves
+administration to users who signed in. The port checks Host, then Origin, before anything else, takes only clients'
+tokens, and serves no administration at all."""
 
 import functools
 import json
@@ -143,7 +143,7 @@ class Guard:
                 return await _error(403, "requests from browsers aren't allowed")(scope, receive, send)
         state = scope.setdefault("state", {})
         state["caller"] = None
-        if scope["path"] not in OPEN:
+        if scope["path"] not in (OPEN_ON_SOCKET if self.local else OPEN):
             given = headers.get("authorization")
             try:
                 if given is None and self.local:
@@ -217,7 +217,7 @@ class AccessLog:
             caller = scope["state"].get("caller")
             if isinstance(caller, Caller):
                 access.sent_by(record, caller)
-                if caller.no_token and scope["path"] not in OPEN:
+                if caller.no_token and scope["path"] not in OPEN_ON_SOCKET:
                     self.service.no_token[record.client] = datetime.now().astimezone().isoformat(timespec="seconds")
             if status >= 400 or not scope["path"].startswith(("/v0/admin/health", "/v0/reports")):
                 log.info("%s %s %s %d %s", self.listener, scope["method"], repr(scope["path"])[1:-1], status, caller.name if isinstance(caller, Caller) else "-")
@@ -264,8 +264,6 @@ def _refused(record: access.Record, status: int, body: bytes) -> None:
 
 ROUTES: list[tuple[str, str, Callable, str]] = [
     ("GET", "/v0/health", api.health, NOTHING),
-    ("POST", "/v0/sign-in", api.sign_in, NOTHING),
-    ("POST", "/v0/setup", api.set_up, NOTHING),
     ("GET", "/v0/schema/{name}", api.schema, ANYONE),
     ("GET", "/v0/instructions", api.instructions, ANYONE),
     ("GET", "/v0/spaces", api.list_spaces, ANYONE),
@@ -283,6 +281,12 @@ ROUTES: list[tuple[str, str, Callable, str]] = [
     ("POST", "/v0/s/{space}/distill", api.distill_endpoint, DISTILL),
 ]
 """What both listeners serve: each route's method, path, and endpoint, and what a request needs for it."""
+
+SIGN_IN_ROUTES: list[tuple[str, str, Callable, str]] = [
+    ("POST", "/v0/sign-in", api.sign_in, NOTHING),
+    ("POST", "/v0/setup", api.set_up, NOTHING),
+]
+"""How a person signs in, which only the socket serves."""
 
 ADMIN_ROUTES: list[tuple[str, str, Callable, str]] = [
     ("GET", "/v0/admin/me", api.show_me, USER),
@@ -351,6 +355,10 @@ PORT_ROUTES: list[tuple[str, str, Callable, str]] = [(method, "/mcp", api.mcp_en
 """What only the port serves."""
 
 OPEN = frozenset(path for _, path, _, need in ROUTES if need == NOTHING)
+"""What answers a request from no one."""
+
+OPEN_ON_SOCKET = OPEN | frozenset(path for _, path, _, _ in SIGN_IN_ROUTES)
+"""The same, on the socket."""
 
 
 def _needing(endpoint: Callable, need: str, user: bool) -> Callable:
@@ -366,7 +374,7 @@ def _needing(endpoint: Callable, need: str, user: bool) -> Callable:
 
 def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_HOSTS, adapter: "Adapter | None" = None, ui: "WebUI | None" = None) -> ASGIApp:
     """The API for one listener."""
-    routes = [Route(path, _needing(endpoint, need, False), methods=[method]) for method, path, endpoint, need in ROUTES + ([] if local else PORT_ROUTES)]
+    routes = [Route(path, _needing(endpoint, need, False), methods=[method]) for method, path, endpoint, need in ROUTES + (SIGN_IN_ROUTES if local else PORT_ROUTES)]
     if local:
         routes += [Route(path, _needing(endpoint, need, True), methods=[method]) for method, path, endpoint, need in ADMIN_ROUTES]
     app = Starlette(routes=routes, exception_handlers=EXCEPTION_HANDLERS)
