@@ -302,7 +302,7 @@ def test_apply_puts_a_second_knowr_next_to_the_main_one(computer):
         (["--token-file", "/nowhere"], {}, "can't read /nowhere"),
         (["claude-code", "--token-file", "/etc/hosts"], {}, "--token-file goes with one agent"),
         ([], {"ANSWER": '{"status":"refused"}'}, "it was refused there, so nothing changed"),
-        ([], {"ANSWER": '{"error":"this request to connect has ended"}'}, "nobody typed the code in time, so nothing changed"),
+        ([], {"ANSWER": '{"error":"this request to connect has ended"}'}, "this request to connect has ended, so nothing changed"),
         ([], {"ANSWER": ""}, "nobody typed the code in time, so nothing changed"),
         ([], {"ASKED": '{"error":"too many devices are asking to connect; try again in a few minutes"}'}, "didn't take the request: too many devices are asking to connect; try again in a few minutes; nothing changed"),
         ([], {"ASKED": "<html>"}, "didn't take the request; nothing changed"),

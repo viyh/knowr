@@ -25,7 +25,7 @@ from knowr.devices import Device, DeviceError
 from knowr.instance import Space, SpaceError, SpaceTaken, current_timezone, is_page_path
 from knowr.pages import KINDS
 from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, RULES, TELL, VIEW, role_allows
-from knowr.places import Place
+from knowr.places import Place, own_name
 from knowr.projects import MAX_FOLDER
 from knowr.service import DEFAULT_PATH_SPACE, LOCKED, ApiError, Service, StartError, check_files, log
 from knowr.sign_ins import KINDS as SIGN_IN_KINDS
@@ -959,11 +959,9 @@ async def ask_to_connect(request: Request) -> JSONResponse:
 async def pick_up_tokens(request: Request) -> JSONResponse:
     """Tells the device with this secret whether it still waits or was refused, or gives it its tokens, once."""
     service, body = _service(request), _fields(await _small(request), {"secret": (str,)})
-    found = await run_in_threadpool(service.picked_up, body.get("secret") or "")
-    if found["status"] == "waiting":
-        _record(request).recorded = False
-    else:
-        _record(request).targets = [found["device"]] if "device" in found else []
+    found, device = await run_in_threadpool(service.picked_up, body.get("secret") or "")
+    _record(request).recorded = found["status"] != "waiting"
+    _record(request).targets = [device.id, device.label] if device else []
     return JSONResponse(found)
 
 
@@ -982,16 +980,21 @@ async def look_at_asking(request: Request) -> JSONResponse:
 
 @records("device", "approve")
 async def approve_asking(request: Request) -> JSONResponse:
-    """Connects the device with this code, as the user's. A new one gets these spaces to read, or the user's own."""
+    """Lets the device with this code connect, as the user's, once it picks up its tokens. A new one gets these spaces to
+    read, or the user's own."""
     service, caller, body = await _typed(request, {"name": (str,), "spaces": (list,), "rules": (bool,)})
     spaces = body.get("spaces")
     if not all(isinstance(which, str) for which in spaces or ()):
         raise ApiError(400, "spaces is a list of names")
-    join = lambda asking: service.join(asking, _user(caller), body.get("name"), spaces, bool(body.get("rules")))
-    device = await run_in_threadpool(_decide, service, caller, body, join)
-    _record(request).targets = [device.id, device.label]
-    note = await run_in_threadpool(service.left_out, device.space, caller) if device.space else None
-    return JSONResponse({"device": await run_in_threadpool(service.shown_device, device), "note": note})
+
+    def approve(asking: connecting.Asking) -> tuple[str, Device | None, str | None]:
+        device = service.approve(asking, _user(caller), body.get("name"), spaces, bool(body.get("rules")))
+        name = body.get("name") or asking.device
+        return name, device, None if device else service.left_out(own_name(service.instance, _user(caller), name), caller)
+
+    name, device, note = await run_in_threadpool(_decide, service, caller, body, approve)
+    _record(request).targets = [device.id, name] if device else [name]
+    return JSONResponse({"name": name, "note": note})
 
 
 @records("device", "refuse")

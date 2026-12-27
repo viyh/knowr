@@ -608,6 +608,8 @@ def _approve_device(client: Client, args: argparse.Namespace) -> int:
         raise UsageError("approving a device needs a terminal, or --yes")
     named = {"name": args.name} if args.name else {}
     found = client.post("admin", "asking", body={"code": args.code, **named})
+    if found["taken"]:
+        raise UsageError(f"{found['taken']}; add --name and one")
     device, wanted = found["device"], [one["label"] for one in found["clients"]]
     listed = " and ".join(filter(None, (", ".join(wanted[:-1]), wanted[-1])))
     print(f"{found['name']}, {'a device you have already' if device else 'a new device'}, asks to connect {listed}.")
@@ -633,7 +635,7 @@ def _approve_device(client: Client, args: argparse.Namespace) -> int:
             return 1
     body = {"code": args.code, **named, "rules": args.rules, **({"spaces": picked} if picked else {})}
     joined = client.post("admin", "asking", "approve", body=body)
-    print(f"{joined['device']['name']} is connected. It finishes by itself in a few seconds.")
+    print(f"{joined['name']} can connect now. It finishes by itself in a few seconds.")
     if joined["note"]:
         print(f"{joined['note']}.")
     return 0

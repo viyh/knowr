@@ -62,18 +62,33 @@ class Wanted:
         return (NAMES.get(self.tool or "") or OTHERS[self.type]) + (f" ({self.name})" if self.name else "")
 
 
+@dataclass(frozen=True)
+class Approval:
+    """What someone agreed to: whose device it is, its name, its ID if it was there already, the IDs of the spaces that a
+    new one gets to read, and whether its agents can set rules."""
+
+    user: str
+    name: str
+    device: str | None = None
+    spaces: tuple[str, ...] = ()
+    rules: bool = False
+
+
 @dataclass
 class Asking:
-    """A device that asks: the name it gives itself, and what to connect. clients has the IDs of their clients, in the
-    same order, once someone approved it."""
+    """A device that asks: the name it gives itself, and what to connect. approval is there once someone agreed."""
 
     device: str
     wanted: tuple[Wanted, ...]
     code: str
     sha256: str
     ends: float
-    clients: tuple[str, ...] | None = None
+    approval: Approval | None = None
     refused: bool = False
+
+    @property
+    def decided(self) -> bool:
+        return self.refused or self.approval is not None
 
 
 class Connecting:
@@ -126,7 +141,7 @@ class Connecting:
                 raise Gone("no device is asking with that code. Check it on the device's screen; it works once, for 10 minutes")
             self._tries.right(user)
             yield found
-            if found.refused or found.clients is not None:
+            if found.decided:
                 found.ends = max(found.ends, self._clock() + PICK_UP)
 
     def collect(self, secret: str) -> Asking:
@@ -137,12 +152,12 @@ class Connecting:
             found = next((asking for asking in self._asking if hmac.compare_digest(asking.sha256, wanted)), None)
             if found is None:
                 raise Gone("this request to connect has ended")
-            if found.refused or found.clients is not None:
+            if found.decided:
                 self._asking.remove(found)
             return found
 
     def _waiting(self) -> list[Asking]:
-        return [asking for asking in self._asking if asking.clients is None and not asking.refused]
+        return [asking for asking in self._asking if not asking.decided]
 
     def _sweep(self) -> None:
         now = self._clock()

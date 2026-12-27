@@ -15,8 +15,8 @@ const setting = (name, about, ...control) => h("div", { class: "setting" }, h("d
 /** The device whose settings are open, by its ID. */
 let changing = null;
 
-/** The box that takes a device's code, and then says what it asks for. */
-function connecting(waiting, update) {
+/** The box that takes a device's code, and then says what it asks for. later updates the page once the device is there. */
+function connecting(waiting, update, later) {
   const place = h("div");
   const code = h("input", { class: "code", required: true, maxlength: "16", placeholder: "WDJB-MJHT", "aria-label": "Code", autocomplete: "off", autocapitalize: "characters", spellcheck: "false" });
   const problem = h("p", { class: "problem", role: "alert" });
@@ -34,8 +34,8 @@ function connecting(waiting, update) {
       fill(problem, `${sentence(error.message)}.`);
     }
   };
-  const show = ({ code: typed, name, device, clients, spaces }) => {
-    fill(problem);
+  const show = ({ code: typed, name, taken, device, clients, spaces }) => {
+    fill(problem, taken && `${taken}.`);
     const called = h("input", { value: name, required: true, maxlength: "32", autocomplete: "off", autocapitalize: "none", spellcheck: "false" });
     const boxes = Object.entries(spaces ?? {}).map(([space, own]) => h("input", { type: "checkbox", value: space, checked: own }));
     const rules = h("input", { type: "checkbox" });
@@ -51,9 +51,10 @@ function connecting(waiting, update) {
       const body = { code: code.value, name, rules: rules.checked, ...(spaces && { spaces: boxes.some((one) => one.checked) ? boxes.filter((one) => one.checked).map((one) => one.value) : ["device"] }) };
       try {
         const { note } = await api.approve(body);
-        toast(`${name} is connected. It finishes by itself in a few seconds.`);
+        toast(`${name} can connect now. It finishes by itself in a few seconds.`);
         if (note) toast(`${sentence(note)}.`);
         await update();
+        later();
       } catch (error) {
         fill(problem, `${sentence(error.message)}.`);
       }
@@ -130,9 +131,10 @@ export async function devicesView() {
     const [devices, clients, waiting] = await Promise.all([api.devices(), api.clients(), api.asking()]);
     const focused = page.contains(document.activeElement) && document.activeElement.getAttribute("aria-label");
     const several = new Set(devices.map((device) => device.user)).size > 1;
-    fill(page, heading("Devices", "The computers your agents run on, and the spaces each one gets."), connecting(waiting, update), devices.map((device) => shown(device, clients, several, update)));
+    fill(page, heading("Devices", "The computers your agents run on, and the spaces each one gets."), connecting(waiting, update, later), devices.map((device) => shown(device, clients, several, update)));
     if (focused) page.querySelector(`[aria-label="${CSS.escape(focused)}"]`)?.focus();
   };
+  const later = () => setTimeout(() => page.isConnected && !changing && !page.querySelector(".joining") && !page.querySelector("input.code").value && update(), 5000);
   await update();
   return page;
 }

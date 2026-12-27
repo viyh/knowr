@@ -707,6 +707,11 @@ part() {
     printf '%s\n' "$2" | tr ',' '\n' | sed -n "s/.*\"$1\": *\"\{0,1\}\([A-Za-z0-9_-]\{1,\}\).*/\1/p"
 }
 
+# What knowr says is wrong in its JSON answer.
+reason() {
+    printf '%s' "$1" | tr -cd '[:print:]' | sed -n 's/.*"error": *"\([^"]*\)".*/\1/p'
+}
+
 # Asks the knowr at url for a token for each client in a JSON list, shows the
 # code that someone types there, and waits. The tokens go in tokens, a line
 # each, in the same order.
@@ -717,8 +722,8 @@ ask() {
     every=$(part every "$asked")
     lasts=$(part seconds "$asked")
     if [ -z "$code" ] || [ -z "$held" ]; then
-        why=$(printf '%s' "$asked" | tr -cd '[:print:]' | sed -n 's/.*"error": *"\([^"]*\)".*/: \1/p')
-        die "the knowr at $url didn't take the request$why; nothing changed"
+        why=$(reason "$asked")
+        die "the knowr at $url didn't take the request${why:+: $why}; nothing changed"
     fi
     say "On the computer that runs that knowr, open Devices in the web UI's user menu, and type this code within $((lasts / 60)) minutes:"
     say ""
@@ -735,10 +740,10 @@ ask() {
                 tokens=$(part token "$answer")
                 return ;;
             *'"status":"refused"'*) die "it was refused there, so nothing changed" ;;
-            *'"error"'*) break ;;
+            *'"error"'*) die "$(reason "$answer"), so nothing changed; run this again for another code" ;;
         esac
     done
-    die "nobody typed the code in time, so nothing changed; run this again for another one"
+    die "nobody typed the code in time, so nothing changed; run this again for another code"
 }
 
 # Finds how a container on this computer reaches knowr: by its name, on a

@@ -65,10 +65,14 @@ def make_own(instance: Instance, users: Users, devices: Devices) -> None:
             devices.settle(device.id, own_space(instance, users.needed(device.user), device).id)
 
 
+def own_name(instance: Instance, user: User, device: str | None) -> str:
+    """What a new space for a device is called: the device's name, or if that's taken, its user's name and its own."""
+    return free_name(instance.space_folders(), *([device, f"{user.name}-{device}"] if device else [f"{user.name}-device"]))
+
+
 def own_space(instance: Instance, user: User, device: Device) -> Space:
-    """A new space for a device, with its name, or if that's taken, its user's name and its own."""
-    names = [device.name, f"{user.name}-{device.name}"] if device.name else [f"{user.name}-device"]
-    return instance.create_space(free_name(instance.space_folders(), *names), f"What's only for {device.label}: facts, decisions, procedures, and status.")
+    """A new space for a device."""
+    return instance.create_space(own_name(instance, user, device.name), f"What's only for {device.label}: facts, decisions, procedures, and status.")
 
 
 def write_down(clients: Clients, devices: Devices) -> None:

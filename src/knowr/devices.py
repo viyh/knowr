@@ -113,7 +113,7 @@ class Devices:
             at = next((at for at, device in enumerate(devices) if device.here), len(devices))
             device = replace(devices[at], user=user) if at < len(devices) else Device(new_id("d"), user, self._stamp(), here=True)
             if name and not device.name and _named(devices, user, name) is None:
-                _check(name)
+                check_name(name)
                 device = replace(device, name=name)
             entries[at:] = [_entry(device), *entries[at + 1 :]]
         return device
@@ -123,7 +123,7 @@ class Devices:
         the one that knowr runs on, or for someone who doesn't have that one, a device named after them."""
         if (found := self.find(user, name)) is None:
             name = name or _called(user)
-            _check(name)
+            check_name(name)
             own = self.user_space(user.id)
             found = Device(new_id("d"), user.id, self._stamp(), name, spaces={own: False} if own else {})
             with self._file.changing() as entries:
@@ -190,7 +190,7 @@ class Devices:
                     entries[at] = _entry(replace(held, spaces={**held.spaces, space: held.here}))
 
     def rename(self, device: str, name: str) -> Device:
-        _check(name)
+        check_name(name)
 
         def named(held: Device) -> Device:
             devices = self.all()
@@ -275,6 +275,7 @@ def _named(devices: list[Device], user: str, name: str) -> int | None:
     return next((at for at, device in enumerate(devices) if (device.user, device.name) == (user, name) and not device.removed), None)
 
 
-def _check(name: str) -> None:
+def check_name(name: str) -> None:
+    """Raises unless a device can have this name."""
     if not SPACE_NAME.fullmatch(name):
         raise DeviceError(f"{name!r} isn't a name knowr can use for a device: lowercase letters, digits, and dashes, at most 32")

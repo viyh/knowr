@@ -6,7 +6,7 @@ import re
 import pytest
 
 from knowr import connecting
-from knowr.connecting import Connecting, ConnectingError, Full, Gone
+from knowr.connecting import Approval, Connecting, ConnectingError, Full, Gone
 from knowr.passwords import Wait
 from tests.test_activity import soon
 
@@ -38,11 +38,11 @@ def test_a_code_is_typed_any_way_and_works_until_its_decided(kept):
         with asks.typed(typed, "u_1") as found:
             assert found is asking
     with asks.typed(shown, "u_1") as found:
-        found.clients = ("c_1", "c_2")
+        found.approval = Approval("u_1", "laptop2")
     with pytest.raises(Gone), asks.typed(shown, "u_1"):
         pass
     clock.now += connecting.PICK_UP - 1
-    assert asks.count() == 0 and asks.collect(secret).clients == ("c_1", "c_2"), "there's time to pick up the tokens after a late approval"
+    assert asks.count() == 0 and asks.collect(secret).approval.name == "laptop2", "there's time to pick up the tokens after a late approval"
     with pytest.raises(Gone):
         asks.collect(secret)
 
@@ -112,6 +112,7 @@ def knowr(served):
     served.asks = lambda device, *clients: served.http("POST", "/v0/connect", {"device": device, "clients": list(clients)}).body
     served.collects = lambda asked: served.http("POST", "/v0/connect/tokens", {"secret": asked["secret"]})
     served.approves = lambda asked, **more: served.local("POST", "/v0/admin/asking/approve", {"code": asked["code"], **more})
+    served.device = lambda name: next((device for device in served.local("GET", "/v0/admin/devices").body["devices"] if device["name"] == name), None)
     served.reads = lambda token: {space["name"] for space in served.http("GET", "/v0/spaces", token=token).body["spaces"]}
     return served
 
@@ -124,10 +125,11 @@ def test_a_new_device_gets_its_tokens_once_its_approved(knowr):
     assert (seen["code"], seen["name"], seen["device"]) == (asked["code"], "laptop2", None) and seen["spaces"] == {"everywhere": True, "kiln-app": False}
     assert [(one["label"], one["replaces"], one["permissions"]) for one in seen["clients"]] == [("Codex", None, ["ask", "tell"]), ("the vacuum", None, ["vacuum"])]
 
-    joined = knowr.approves(asked).body["device"]
-    assert (joined["name"], joined["space"], joined["spaces"], joined["more"]) == ("laptop2", "laptop2", {"everywhere": "read"}, ["kiln-app"])
+    assert knowr.approves(asked).body == {"name": "laptop2", "note": None} and knowr.device("laptop2") is None, "nothing is made until it picks up its tokens"
     found = knowr.collects(asked).body
     assert (found["status"], found["device"]) == ("connected", "laptop2")
+    joined = knowr.device("laptop2")
+    assert (joined["space"], joined["spaces"], joined["more"]) == ("laptop2", {"everywhere": "read"}, ["kiln-app"])
     codex, vacuum = (one["token"] for one in found["tokens"])
     assert knowr.reads(codex) == {"laptop2", "everywhere"}
     assert knowr.http("POST", "/v0/s/_/tell", {"source": "The kiln is in the shed.\n"}, token=codex).status == 200 and knowr.http("GET", "/v0/vacuum", token=vacuum).status == 200
@@ -140,9 +142,10 @@ def test_a_device_gets_the_spaces_picked_for_it_and_no_others(knowr):
     for spaces, said in ((["nowhere"], "nowhere"), (["me"], "me is only for"), ([7], "a list of names")):
         refused = knowr.approves(asked, spaces=spaces)
         assert refused.status in (400, 404) and said in refused.body["error"]
-    assert "laptop3" not in knowr.cli("device", "list").stdout, "nothing is made until it's approved"
-    assert knowr.approves(asked, name="desk", spaces=["kiln-app"], rules=True).body["device"]["spaces"] == {"kiln-app": "read"}
+    assert "isn't a name knowr can use" in knowr.approves(asked, name="My Desk").body["error"]
+    assert knowr.approves(asked, name="desk", spaces=["kiln-app"], rules=True).body["name"] == "desk"
     [codex] = knowr.collects(asked).body["tokens"]
+    assert knowr.device("desk")["spaces"] == {"kiln-app": "read"} and knowr.device("laptop3") is None
     assert knowr.reads(codex["token"]) == {"desk", "kiln-app"}
     [client] = [one for one in knowr.local("GET", "/v0/admin/clients").body["clients"] if one["device"] == "desk"]
     assert client["name"] == "codex-mcp-client-desk" and client["permissions"] == ["ask", "tell", "rules"]
@@ -162,6 +165,68 @@ def test_an_agent_that_asks_again_keeps_its_id_and_gets_a_new_token(knowr):
     new = [one["token"] for one in knowr.collects(again).body["tokens"]]
     assert knowr.http("GET", "/v0/spaces", token=old["token"]).status == 401 and all(knowr.http("GET", "/v0/spaces", token=token).status == 200 for token in new)
     assert ids().items() >= before.items() and set(ids()) == {"codex-mcp-client-laptop4", "codex-box-laptop4"}
+
+
+def test_an_agent_that_asks_again_may_do_what_it_could_before(knowr):
+    connect = lambda **more: (asked := knowr.asks("laptop12", CODEX), knowr.approves(asked, **more), knowr.collects(asked))
+    may = lambda: next(one["permissions"] for one in knowr.local("GET", "/v0/admin/clients").body["clients"] if one["device"] == "laptop12")
+    connect()
+    assert knowr.cli("client", "set", "codex-mcp-client-laptop12", "--allow", "ask").returncode == 0
+    connect()
+    assert may() == ["ask"]
+    assert knowr.cli("client", "set", "codex-mcp-client-laptop12", "--allow", "ask", "--allow", "tell").returncode == 0
+    connect(rules=True)
+    assert may() == ["ask", "tell", "rules"]
+
+
+def test_no_other_computer_connects_as_the_one_that_knowr_runs_on(knowr):
+    [own] = [device for device in knowr.local("GET", "/v0/admin/devices").body["devices"] if device["here"]]
+    assert knowr.local("POST", f"/v0/admin/devices/{own['id']}", {"name": "laptop1"}).status == 200
+    asked = knowr.asks("laptop1", CODEX, {"type": "vacuum"})
+    seen = knowr.local("POST", "/v0/admin/asking", {"code": asked["code"]}).body
+    assert seen["taken"] == "laptop1 is the device that knowr runs on, so this one needs another name"
+    assert seen["device"] is None and [one["replaces"] for one in seen["clients"]] == [None, None] and "everywhere" in seen["spaces"]
+    assert knowr.approves(asked).body["error"] == seen["taken"] and knowr.collects(asked).body == {"status": "waiting"}
+    assert "needs another name; add --name" in knowr.cli("device", "approve", asked["code"], "--yes").stderr
+    assert knowr.local("POST", "/v0/admin/asking", {"code": asked["code"], "name": "laptop13"}).body["taken"] is None
+    assert knowr.cli("device", "approve", asked["code"], "--name", "laptop13", "--yes").returncode == 0
+    codex, _ = knowr.collects(asked).body["tokens"]
+    assert knowr.reads(codex["token"]) == {"laptop13", "everywhere"}
+
+
+def test_a_device_that_never_comes_back_leaves_nothing(knowr):
+    asked = knowr.asks("laptop14", CODEX)
+    assert knowr.approves(asked).status == 200
+    everything = "".join(knowr.cli(*command).stdout for command in (("device", "list"), ("client", "list"), ("space", "list")))
+    assert "laptop2" in everything and "laptop14" not in everything
+
+
+def test_only_the_device_that_was_approved_is_connected(knowr):
+    first, second = knowr.asks("laptop16", CODEX), knowr.asks("laptop16", CODEX)
+    assert knowr.approves(first).status == knowr.approves(second, spaces=["kiln-app"]).status == 200, "neither is there yet"
+    [codex] = knowr.collects(first).body["tokens"]
+    refused = knowr.collects(second)
+    assert refused.status == 400 and "laptop16 was connected since this was approved" in refused.body["error"]
+    assert knowr.reads(codex["token"]) == {"laptop16", "everywhere"}
+    again = knowr.asks("laptop16", CODEX)
+    knowr.approves(again)
+    knowr.local("DELETE", f"/v0/admin/devices/{knowr.device('laptop16')['id']}")
+    assert "was removed" in knowr.collects(again).body["error"] and knowr.device("laptop16") is None
+
+
+def test_a_removed_devices_space_is_told_apart_from_a_new_ones(knowr):
+    for _ in range(2):
+        asked = knowr.asks("laptop15", CODEX)
+        knowr.approves(asked)
+        knowr.collects(asked)
+        last = knowr.device("laptop15")
+        assert knowr.local("DELETE", f"/v0/admin/devices/{last['id']}").status == 200
+    asked = knowr.asks("laptop15", CODEX)
+    knowr.approves(asked)
+    knowr.collects(asked)
+    owners = {space["name"]: space["device"] for space in knowr.local("GET", "/v0/spaces").body["spaces"] if "laptop15" in space["name"]}
+    assert sorted(owners.values()) == ["laptop15", "laptop15 (removed)", "laptop15 (removed)"] and owners[knowr.device("laptop15")["space"]] == "laptop15"
+    assert knowr.cli("space", "list").stdout.count("laptop15 (removed)") == 2
 
 
 def test_a_knowr_of_its_own_gets_only_copies(knowr):
@@ -200,8 +265,8 @@ def test_a_device_belongs_to_whoever_approves_it(knowr):
     assert seen["spaces"] == {"kiln-app": False}
     refused = knowr.local("POST", "/v0/admin/asking/approve", {"code": asked["code"], "spaces": ["everywhere"]}, headers=bob)
     assert refused.status == 404 and "bob has no space" in refused.body["error"]
-    assert knowr.local("POST", "/v0/admin/asking/approve", {"code": asked["code"]}, headers=bob).body["device"]["user"] == "bob"
-    assert "everywhere" not in knowr.reads(knowr.collects(asked).body["tokens"][0]["token"])
+    assert knowr.local("POST", "/v0/admin/asking/approve", {"code": asked["code"]}, headers=bob).status == 200
+    assert "everywhere" not in knowr.reads(knowr.collects(asked).body["tokens"][0]["token"]) and knowr.device("laptop7")["user"] == "bob"
 
 
 def test_a_request_cant_ask_for_powers_or_be_long(knowr):
@@ -229,7 +294,7 @@ def test_a_device_is_approved_from_the_command_line(knowr):
     assert "needs a terminal, or --yes" in knowr.cli("device", "approve", asked["code"]).stderr
     done = knowr.cli("device", "approve", asked["code"].lower(), "--space", "kiln-app", "--space", "user", "--yes")
     assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == ["laptop10, a new device, asks to connect Claude Code and Codex.", "It gets a space of its own, and can read kiln-app, everywhere.", "laptop10 is connected. It finishes by itself in a few seconds."]
+    assert done.stdout.splitlines() == ["laptop10, a new device, asks to connect Claude Code and Codex.", "It gets a space of its own, and can read kiln-app, everywhere.", "laptop10 can connect now. It finishes by itself in a few seconds."]
     assert knowr.collects(asked).body["status"] == "connected"
     assert "no device is asking with that code" in knowr.cli("device", "approve", asked["code"], "--yes").stderr
     again = knowr.asks("laptop10", CODEX)
