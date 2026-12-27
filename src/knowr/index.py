@@ -786,8 +786,13 @@ def _new(path: Path) -> duckdb.DuckDBPyConnection:
 
 
 def _remove(path: Path) -> None:
-    for candidate in (path, path.with_name(path.name + ".wal")):
+    for candidate in (path, _log_of(path)):
         candidate.unlink(missing_ok=True)
+
+
+def _log_of(path: Path) -> Path:
+    """Where DuckDB keeps what isn't in an index's file yet."""
+    return path.with_name(path.name + ".wal")
 
 
 def _insert(con, table: str, rows: list[tuple]) -> None:

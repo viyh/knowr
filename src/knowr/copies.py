@@ -17,7 +17,7 @@ import duckdb
 
 from knowr import files, meaning
 from knowr.devices import Device
-from knowr.index import FTS, READ, SCHEMA_VERSION, VECTOR_BATCH, Copied, Index, IndexBuildError, Snapshot, _add_vectors, _connect, _indexed, _insert_named, _model_name, _new, _remove, _size
+from knowr.index import FTS, READ, SCHEMA_VERSION, VECTOR_BATCH, Copied, Index, IndexBuildError, Snapshot, _add_vectors, _connect, _indexed, _insert_named, _log_of, _model_name, _new, _remove, _size
 from knowr.instance import is_page_path
 from knowr.pages import Claim, Page, Section, page_kind
 from knowr.projects import _dashed, _home, HOME_NAME
@@ -204,16 +204,17 @@ class CopyIndex(Index):
             con.execute("INSERT INTO meta VALUES ('checked', ?)", [when.astimezone(UTC).isoformat()])
             con.commit()
 
-    def fill(self, copy: dict, etag: str | None, when: datetime) -> None:
-        """Puts a copy in place of what the index had. The search model's vectors for claims that stayed are kept, and
-        it reads a few new ones first, or many in the background. Until then, reads get the copy before."""
+    def fill(self, copy: dict, etag: str | None, when: datetime, keep: bool = True) -> None:
+        """Puts a copy in place of what the index had. The search model's vectors for claims that stayed are kept, unless
+        keep is false, and it reads a few new ones first, or many in the background. Until then, reads get the copy before."""
         model, config = self.model(), _settings(copy)
         self._new_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         con = _new(self._new_path)
         try:
             con.begin()
             self._write(con, copy)
-            self._keep_vectors(con, model)
+            if keep:
+                self._keep_vectors(con, model)
             self._update_vectors(con, model, _model_name(model))
             con.execute(FTS)
             self._update_keywords(con, config["map"])
@@ -224,7 +225,7 @@ class CopyIndex(Index):
             with self._lock:
                 self._dropped += 1
                 self._close()
-                _remove(self.path)
+                _log_of(self.path).unlink(missing_ok=True)
                 self._new_path.replace(self.path)
                 self._unread = None
                 self._refresh()
@@ -254,11 +255,11 @@ class CopyIndex(Index):
                 con.close()
             if meta.get("schema") == SCHEMA_VERSION or "copy" not in meta:
                 return
-            copy = opened(meta["copy"].encode(), self.space.id)
-        except (duckdb.Error, CopyError) as error:
+            copy, etag, when = opened(meta["copy"].encode(), self.space.id), meta["main"], datetime.fromisoformat(meta["checked"])
+        except (duckdb.Error, CopyError, KeyError, ValueError) as error:
             log.warning("the copy of space %s can't be used (%s); it will be fetched again", self.space.id, error)
             return
-        self.fill(copy, meta["main"], datetime.fromisoformat(meta["checked"]))
+        self.fill(copy, etag, when, keep=False)
 
     def _known(self) -> dict[str, str]:
         """What the file says of the copy it holds."""

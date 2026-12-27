@@ -172,6 +172,25 @@ def test_it_stays_when_a_new_version_changes_the_tables(filled, tmp_path):
     assert index.etag == etag and index.checked == NOW and "cone 6" in ask(index, "kiln")
 
 
+@pytest.mark.parametrize("schema", [None, "0"])
+def test_the_copy_before_stays_if_a_new_one_cant_be_put_in_its_place(filled, tmp_path, search_model, monkeypatch, schema):
+    index, path = filled_from(filled, tmp_path), tmp_path / f"{filled.id}.duckdb"
+    index.close()
+    if schema:
+        with duckdb.connect(str(path)) as con:
+            con.execute("UPDATE meta SET value = ? WHERE key = 'schema'", [schema])
+    held = rows(path, "meta")
+    body, etag = copied(filled)
+
+    def stopped(self, target):
+        raise OSError("stopped")
+
+    monkeypatch.setattr(type(path), "replace", stopped)
+    with pytest.raises(OSError, match="stopped"):
+        CopyIndex(path, filled.id).fill(opened(body, filled.id), etag, NOW)
+    assert rows(path, "meta") == held
+
+
 def test_the_search_model_reads_only_what_a_new_copy_adds(filled, tmp_path, search_model):
     index = filled_from(filled, tmp_path)
     assert "k222222" in ask(index, "where does the app store colours of clay coating"), "it finds by meaning"
