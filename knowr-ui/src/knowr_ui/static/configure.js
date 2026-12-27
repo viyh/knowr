@@ -2,7 +2,7 @@
 // Save sends them together. Models and the vacuum's folders are saved one at a time.
 
 import * as api from "./api.js";
-import { link, readSpaces, refresh, renamed, state, toast } from "./app.js";
+import { link, refresh, renamed, state, toast } from "./app.js";
 import { copyable, guide } from "./connect.js";
 import { box, count, fill, h, hostCommand, icon } from "./dom.js";
 import { chooser, follow, GUIDES, distillStatus, read, searchChooser, searchProblem, searchStatus, since } from "./health.js";
@@ -347,7 +347,7 @@ function saving(found, reload) {
 // The server
 
 /** A button that asks once more before it does something. */
-function asking(name, look, question, yes, run) {
+export function asking(name, look, question, yes, run) {
   const box = h("div", { class: "controls" });
   const first = () => fill(box, h("button", { class: look, onclick: () => { fill(box, h("span", null, question), h("button", { class: look, onclick: go }, yes), h("button", { onclick: first }, "Cancel")); box.querySelector("button").focus(); } }, name));
   const go = async (event) => {
@@ -384,41 +384,7 @@ const server = (health) => box("Server", {},
     asking("Restart", "again", "Restart now?", "Restart", restart)),
 );
 
-/** Who is signed in, their password, and a way to sign out everywhere. */
-function account() {
-  const place = h("div");
-  const field = (label, name, props) => {
-    const input = h("input", { type: "password", name, required: true, ...props });
-    return [input, h("label", null, h("span", null, label), input)];
-  };
-  const close = () => fill(place);
-  const open = () => {
-    const [now, first] = field("Current password", "password", { autocomplete: "current-password" });
-    const [next, second] = field("New password", "new", { autocomplete: "new-password", minlength: "15" });
-    const [again, third] = field("Confirm new password", "again", { autocomplete: "new-password" });
-    const problem = h("p", { class: "problem", role: "alert" });
-    const submit = async (event) => {
-      event.preventDefault();
-      if (next.value !== again.value) return fill(problem, "Passwords don't match.");
-      try {
-        await api.changePassword(now.value, next.value);
-      } catch (error) {
-        return fill(problem, `${sentence(error.message)}.`);
-      }
-      close();
-      toast("Password changed");
-    };
-    fill(place, h("form", { class: "sign-in", onsubmit: submit }, first, second, third, h("div", { class: "controls" }, h("button", { class: "primary" }, "Change password"), h("button", { type: "button", onclick: close }, "Cancel")), problem));
-    now.focus();
-  };
-  return box("Account", {},
-    h("div", { class: "setting" }, h("div", null, h("strong", null, "Username"), h("p", null, state.user.name, state.user.admin && ", an administrator"))),
-    h("div", { class: "setting" }, h("div", null, h("strong", null, "Password"), h("p", null, "Changing it signs you out everywhere else.")), h("button", { onclick: open }, "Change password")), place,
-    h("div", { class: "setting" }, h("div", null, h("strong", null, "Sign-ins"), h("p", null, "You stay signed in when knowr restarts.")),
-      asking("Sign out everywhere", "danger", "Sign out in every browser and terminal?", "Sign out", async () => { await api.signOutAll(); location.reload(); })));
-}
-
-/** The open space's name, and whether it's the user's default. */
+/** The open space's name, and a way to change it. */
 function thisSpace() {
   const { id } = state.spaces.find((space) => space.name === state.space);
   const place = h("div");
@@ -441,21 +407,8 @@ function thisSpace() {
     fill(place, h("form", { class: "sign-in", onsubmit: submit }, h("label", null, h("span", null, "New name"), name), h("div", { class: "controls" }, h("button", { class: "primary" }, "Rename"), h("button", { type: "button", onclick: close }, "Cancel")), problem));
     name.select();
   };
-  const isDefault = h("div");
-  const draw = () => fill(isDefault, state.defaultSpace === state.space ? h("span", { class: "faint" }, "This is your default space") : h("button", { onclick: async () => {
-    try {
-      await api.chooseDefaultSpace(state.space);
-      await readSpaces();
-      draw();
-      toast("Default space changed");
-    } catch (error) {
-      toast(error.message, { bad: true });
-    }
-  } }, "Set as default"));
-  draw();
   return [
     h("div", { class: "setting" }, h("div", null, h("strong", null, "Name"), h("p", null, h("strong", null, state.space), ". Renaming keeps its ID, ", h("code", null, id), ", and who can use it. Links with the old name stop working.")), h("button", { onclick: open }, "Rename")), place,
-    state.spaces.length > 1 && h("div", { class: "setting" }, h("div", null, h("strong", null, "Default space"), h("p", null, "Where you and your agents ask and add when no space is named.")), isDefault),
   ];
 }
 
@@ -804,7 +757,7 @@ export async function configurationView(tab = "general") {
     heading("Configuration", state.spaces.length > 1 ? `Settings for the ${state.space} space, and for knowr itself.` : null),
     h("div", { class: "tabs-row" }, h("nav", { class: "tabs", "aria-label": "Settings" }, Object.entries(TABS).map(([name, title]) => h("a", { href: link("configuration", name), class: name === tab ? "here" : null, "aria-current": name === tab ? "page" : null }, title))), reset),
     own && SETTINGS[tab].map(([title, list], index) => box(title, { beside: index === 0 && guides[tab] && guide(...guides[tab]) }, title === "This space" && thisSpace(), list.map((item) => row(settings, typeof item[2] === "function" ? item.with(2, item[2](health)) : item, changed)))),
-    tab === "general" && [server(health), account(), zones()], content, bar);
+    tab === "general" && [server(health), zones()], content, bar);
   follow(page, update ?? (() => {}));
   return page;
 }

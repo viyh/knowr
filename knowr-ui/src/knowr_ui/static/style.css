@@ -135,7 +135,8 @@ input[type="search"]::-webkit-search-decoration, input[type="search"]::-webkit-s
 .nav { display: grid; gap: 2px; }
 .nav a { display: flex; align-items: center; gap: 11px; padding: 7px 10px; border-radius: 9px; color: var(--soft); font-weight: 550; }
 .nav a span:nth-of-type(1) { flex: 1; }
-.nav .in-menu { display: none; }
+.nav.apart { padding-top: 12px; border-top: 1px solid var(--line); }
+.nav h2 { padding: 0 10px 4px; color: var(--faint); font-size: 12.5px; font-weight: 600; letter-spacing: normal; }
 .nav a:hover, .tree a:hover { background: var(--sunk); color: var(--ink); text-decoration: none; }
 .nav a.here { background: var(--accent-wash); color: var(--accent); }
 .badge { min-width: 22px; padding: 0 7px; border-radius: 11px; font-size: 12px; line-height: 22px; font-weight: 680; text-align: center; background: var(--change-wash); color: var(--change); }
@@ -173,9 +174,13 @@ details[open] > summary .icon { transform: rotate(90deg); }
 .search kbd { position: absolute; right: 11px; top: 9px; color: var(--faint); }
 .search:focus-within kbd { display: none; }
 .menu { display: none; }
-.signed-in { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding-left: 6px; color: var(--soft); font-size: 14px; }
-.signed-in .icon { flex: none; width: 16px; height: 16px; }
-.signed-in span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-menu { inset: 58px 20px auto auto; width: 230px; padding: 6px; border: 1px solid var(--line); border-radius: 11px; background: var(--raised); color: var(--ink); box-shadow: var(--deep); font-size: 14px; }
+.user-menu p { padding: 7px 9px 10px; margin-bottom: 6px; border-bottom: 1px solid var(--line); color: var(--soft); overflow-wrap: anywhere; }
+.user-menu strong { color: var(--ink); }
+.user-menu :is(label, button) { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 9px; border: 0; border-radius: 7px; background: none; font-weight: 500; cursor: pointer; }
+.user-menu :is(label, button):hover { background: var(--sunk); }
+.user-menu .icon { width: 16px; height: 16px; color: var(--soft); }
+.user-menu label span { flex: 1; }
 
 main { flex: 1; overflow-y: auto; outline: none; padding: 8px 20px 60px; }
 .banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 20px 6px; padding: 6px 8px 6px 15px; border-radius: 11px; background: var(--change-wash); font-size: 14px; }
@@ -714,6 +719,7 @@ button.copy { flex: none; width: 34px; min-height: 34px; padding: 0; justify-con
 .tabs a.here { border-color: var(--accent); color: var(--accent); }
 .setting { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 6px 28px; padding: 11px 0; border-top: 1px solid var(--line); }
 .box-head + .setting { border-top: 0; padding-top: 2px; }
+.box > .setting:first-child { border-top: 0; padding-top: 0; }
 .setting:last-child { padding-bottom: 0; }
 .setting label, .setting strong { font-weight: 580; }
 .setting p { max-width: 64ch; font-size: 13.5px; color: var(--soft); }
@@ -784,7 +790,6 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
 @media (max-width: 820px) {
   .frame { grid-template-columns: minmax(0, 1fr); }
   .menu { display: inline-flex; }
-  .guide-button { display: none; }
   .box.page-list { padding-left: 12px; padding-right: 6px; }
   .box.page-list table { font-size: 13px; }
   .page-list td, .page-list th { padding-right: 6px; }
@@ -802,10 +807,10 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
   .record { position: static; }
   .record .groups section:nth-child(n) { grid-column: 1 / -1; }
   .activity-list td:empty { display: none; }
-  .nav .in-menu { display: flex; }
   .sidebar { position: fixed; inset: 0 auto 0 0; width: min(290px, 84vw); z-index: 15; transform: translateX(-102%); visibility: hidden; transition: transform 0.16s; }
   .menu-open .sidebar { transform: none; visibility: visible; box-shadow: var(--deep); }
   .topbar, main { padding-left: 14px; padding-right: 14px; }
+  .user-menu { right: 14px; }
   .banner { margin-left: 14px; margin-right: 14px; }
   .event { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .chips { justify-content: flex-start; max-width: none; }
@@ -844,8 +849,6 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
 }
 
 @media (max-width: 520px) {
-  .signed-in .icon { display: none; }
-  .signed-in span { max-width: 84px; }
   .page-list :is(th, td).for { display: none; }
 }
 

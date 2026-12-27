@@ -14,7 +14,9 @@ What an agent gets from knowr is marked with where it came from, such as `review
 
 ## The web UI
 
-`knowr ui` prints its address. Sign in with the username and password you chose when you set knowr up. The browser stays signed in for 30 days, unless you set another time, sign out, or choose **Sign out everywhere** on the Configuration page. You can change your password there too. Every page shows your username at the top right, next to **Sign out**.
+`knowr ui` prints its address. Sign in with the username and password you chose when you set knowr up. The browser stays signed in for 30 days, unless you set another time or sign out.
+
+The user icon at the top right opens a menu that shows who is signed in, turns dark mode on or off, and signs you out. **Account**, in the same menu, is where you change your password, choose your default space, or sign out everywhere.
 
 | View | What it's for |
 |---|---|

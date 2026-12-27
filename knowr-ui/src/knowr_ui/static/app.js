@@ -1,5 +1,6 @@
 // The web UI: signing in, the frame around every view, and moving between views.
 
+import { accountView } from "./account.js";
 import { activityView } from "./activity.js";
 import * as api from "./api.js";
 import { CONTAINER, copier, count, fill, h, icon } from "./dom.js";
@@ -21,6 +22,7 @@ const VIEWS = {
   activity: activityView,
   health: healthView,
   configuration: configurationView,
+  account: accountView,
   guide: () => guide(link),
   pages: pagesView,
   page: pageView,
@@ -34,10 +36,12 @@ const NAV = [
   ["recent", "Recent", "recent"],
   ["disputes", "Disputes", "dispute"],
   ["pages", "Pages", "pages"],
-  ["activity", "Activity", "log"],
-  ["health", "Health", "health"],
-  ["configuration", "Configuration", "sliders"],
-  ["guide", "How it works", "guide"],
+];
+/** The pages for running knowr, under Admin in the sidebar, and who may open each. */
+const ADMIN = [
+  ["activity", "Activity", "log", () => state.user.admin],
+  ["health", "Health", "health", () => state.user.admin],
+  ["configuration", "Configuration", "sliders", () => state.user.spaces[state.space] === "manager"],
 ];
 
 export const state = { user: null, space: null, spaces: [], defaultSpace: null, overview: null, open: [], problems: 0, paused: false, view: null, args: [], keys: {} };
@@ -163,26 +167,34 @@ function drawFrame() {
       } else location.hash = target;
     }, 220);
   });
-  const theme = h("button", { class: "quiet", "aria-label": "Switch between light and dark", title: "Switch between light and dark", onclick: () => {
-    const next = dark() ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    localStorage.setItem("knowr-theme", next);
-    fill(theme, icon(next === "dark" ? "sun" : "moon"));
-  } }, icon(dark() ? "sun" : "moon"));
   const sidebar = h("nav", { class: "sidebar", id: "sidebar", "aria-label": "Main" });
   const main = h("main", { id: "main", tabindex: "-1" });
   const top = h("header", { class: "topbar" },
     h("button", { class: "quiet menu", "aria-label": "Menu", onclick: () => document.body.classList.toggle("menu-open") }, icon("menu")),
     h("label", { class: "search" }, icon("search"), search, h("kbd", null, "/")),
     h("button", { class: "tinted add-button", title: "Add something (n)", "aria-label": "Add something", onclick: openAdd }, icon("plus"), h("span", null, "Add")),
-    h("button", { class: "quiet guide-button", "aria-label": "How it works", title: "How it works", onclick: () => go("guide") }, icon("guide")),
-    theme,
-    h("span", { class: "signed-in", title: `Signed in as ${state.user.name}` }, icon("user"), h("span", null, state.user.name)),
-    h("button", { class: "quiet", "aria-label": "Sign out", title: "Sign out", onclick: async () => { await api.signOut(); welcome(); } }, icon("out")),
+    h("button", { class: "quiet", "aria-label": "How it works", title: "How it works", onclick: () => go("guide") }, icon("guide")),
+    userMenu(),
   );
   const banner = h("div", { class: "banner", role: "status", hidden: true });
   frame = { sidebar, main, search, banner };
   fill(root, h("div", { class: "frame" }, sidebar, h("div", { class: "stage" }, top, banner, main)));
+}
+
+/** The user icon, and the menu it opens: who is signed in, light or dark, their account, and signing out. */
+function userMenu() {
+  const theme = h("input", { type: "checkbox", role: "switch", onchange: () => {
+    const next = theme.checked ? "dark" : "light";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("knowr-theme", next);
+  } });
+  const menu = h("div", { class: "user-menu", id: "user-menu", popover: "auto", onbeforetoggle: () => { theme.checked = dark(); } },
+    h("p", null, "Signed in as ", h("strong", null, state.user.name)),
+    h("label", null, icon("moon"), h("span", null, "Dark mode"), theme),
+    h("button", { onclick: () => { menu.hidePopover(); go("account"); } }, icon("user"), "Account"),
+    h("button", { onclick: async () => { await api.signOut(); welcome(); } }, icon("out"), "Sign out"));
+  const name = `Signed in as ${state.user.name}`;
+  return [h("button", { class: "quiet", popovertarget: "user-menu", "aria-label": name, title: name }, icon("user")), menu];
 }
 
 /** Says above every view that the debug log is on, until it's dismissed. It shows again the next time the log is turned on. */
@@ -228,6 +240,10 @@ function drawSidebar() {
   if (!frame || !state.overview) return;
   const waiting = state.open.filter((item) => item.status === "waiting").length;
   const badges = { review: waiting, disputes: state.overview.disputes, health: state.problems };
+  const entry = ([view, name, sign]) => h("a", { href: link(view), class: here(view), "aria-current": state.view === view ? "page" : null }, icon(sign), h("span", null, name),
+    view === "health" && state.paused && h("span", { class: "paused", role: "img", "aria-label": "Something is paused", title: "Something is paused" }, icon("pause")),
+    badges[view] > 0 && h("span", { class: `badge ${view}`, "aria-label": count(badges[view], "item") }, badges[view]));
+  const admin = ADMIN.filter(([, , , allowed]) => allowed());
   const tree = h("div", { class: "tree" });
   const drawTree = () => {
     const wanted = filter.toLowerCase();
@@ -253,10 +269,8 @@ function drawSidebar() {
     h("a", { class: "brand", href: link("home") }, h("img", { src: "/static/icon.svg", alt: "", width: "30", height: "30" }), "knowr"),
     state.spaces.length > 1 && h("select", { "aria-label": "Space", onchange: (event) => { location.hash = `#/${encodeURIComponent(event.target.value)}/home`; } },
       state.spaces.map((space) => h("option", { value: space.name, selected: space.name === state.space }, space.name))),
-    h("div", { class: "nav" }, NAV.map(([view, name, sign]) =>
-      h("a", { href: link(view), class: view === "guide" ? `in-menu ${here(view) ?? ""}` : here(view), "aria-current": state.view === view ? "page" : null }, icon(sign), h("span", null, name),
-        view === "health" && state.paused && h("span", { class: "paused", role: "img", "aria-label": "Something is paused", title: "Something is paused" }, icon("pause")),
-        badges[view] > 0 && h("span", { class: `badge ${view}`, "aria-label": count(badges[view], "item") }, badges[view])))),
+    h("div", { class: "nav" }, NAV.map(entry)),
+    admin.length > 0 && h("div", { class: "nav apart", role: "group", "aria-labelledby": "admin" }, h("h2", { id: "admin" }, "Admin"), admin.map(entry)),
     h("div", { class: "filter" }, field),
     tree,
     about());
@@ -309,9 +323,9 @@ export async function draw() {
   }
 }
 
-/** Reads which spaces there are, and which is the user's default. */
+/** Reads who is signed in, which spaces they have, and which is their default. */
 export async function readSpaces() {
-  ({ spaces: state.spaces, default_space: state.defaultSpace } = await api.spaces());
+  [{ user: state.user }, { spaces: state.spaces, default_space: state.defaultSpace }] = await Promise.all([api.me(), api.spaces()]);
 }
 
 /** Goes on in the space that's open by its new name. */
@@ -330,7 +344,7 @@ async function start() {
   }
   if (!api.signedIn()) return welcome();
   try {
-    [{ user: state.user }] = await Promise.all([api.me(), readSpaces()]);
+    await readSpaces();
   } catch (error) {
     return failed(error);
   }
