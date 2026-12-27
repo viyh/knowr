@@ -268,6 +268,18 @@ def test_a_link_goes_even_if_its_token_cant_be_ended(server, second):
     assert not list((second.root / "data").glob("link-*")) and asked(second, "barn").status == 404
 
 
+def test_a_link_goes_from_a_knowr_that_cant_end_a_token(server, links, monkeypatch):
+    """One without the route answers as knowr does for any path it doesn't have."""
+    token = linked(server, links)
+    [link] = links.all()
+    sent = RemoteClient.delete
+    monkeypatch.setattr(RemoteClient, "delete", lambda client, *parts: sent(client, "not-a-route"))
+    assert server.http("DELETE", "/v0/not-a-route", token=token).status == 404
+    assert links.remove(link.url) == (link, False)
+    assert not links.all() and not on_disk(links) and not list(links.folder.parent.glob("link-*"))
+    assert server.http("GET", "/v0/spaces", token=token).status == 200, "the token is left for a person to end"
+
+
 def test_a_copy_client_ends_only_itself(server):
     token, agent = server.client("copies", "copy", type="copy", device="laptop"), server.client("codex-shed")
     assert server.http("DELETE", "/v0/client", token=agent).status == 403 and server.local("DELETE", "/v0/client").status == 403
