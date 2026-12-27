@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from knowr import close, distill, follow, intake, lint, resolve, review, settle
+from knowr import ask, close, distill, follow, intake, lint, resolve, review, settle
 from knowr.pages import parse_page
 from tests.test_operations import skip_rest
 from tests.conftest import serving
@@ -229,6 +229,17 @@ def test_a_persons_rules_come_before_the_notes_but_last_in_the_tool_that_loads_t
     head = "Standing rules, from {}:"
     assert rules_in(service, "press", "codex") == (head.format("the person's own instructions and the space's policy pages"), [TABS, "Rowan answers letters on Mondays."])
     assert rules_in(service, "press", "claude-code") == (head.format("the space's policy pages and the person's instructions that you already have"), ["Rowan answers letters on Mondays.", TABS])
+
+
+def test_a_rule_from_the_same_tool_on_another_device_isnt_one_the_agent_has(service):
+    laptop, desk = "d_4tq9m2x7h3wd", "d_8c3v6n1k5r2p"
+    distilled(service, sent(service, MINE, TABS + "\n", device=laptop)["receipt"]["change"], page(STYLE), claim(STYLE, TABS, 1))
+
+    def head(device: str | None) -> str:
+        return ask.answer(service.index(here(service)), tool="claude-code", device=device).text.split("\n")[2]
+
+    assert head(laptop) == "Standing rules, from the person's instructions that you already have:"
+    assert head(desk) == head(None) == "Standing rules, from the person's own instructions:"
 
 
 # Lines a person deletes

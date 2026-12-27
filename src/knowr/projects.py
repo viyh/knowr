@@ -19,12 +19,12 @@ SELECT v.claim_id, v.page, v.section, list(DISTINCT r.origin_project) FILTER (WH
 FROM current_claim v LEFT JOIN claim_source s ON s.claim_id = v.claim_id LEFT JOIN raw_source r ON r.path = s.raw_path GROUP BY ALL
 """
 WROTE = """
-SELECT s.claim_id, s.raw_path, r.origin_tool, coalesce(list_contains(?, r.origin_label), false) FROM claim_source s JOIN raw_source r ON r.path = s.raw_path
+SELECT s.claim_id, s.raw_path, r.origin_tool, r.origin_device, coalesce(list_contains(?, r.origin_label), false) FROM claim_source s JOIN raw_source r ON r.path = s.raw_path
 WHERE NOT s.kept AND (list_contains(?, r.origin_label) OR r.trust = 'owner')
 """
 LOADED, INSTRUCTED, TOLD = 0, 1, 2
-"""Where a person wrote a claim: in instructions that the session's own tool loads, in others that hold in the session,
-or straight to knowr."""
+"""Where a person wrote a claim: in instructions that the session's own tool loads on its own device, in others that
+hold in the session, or straight to knowr."""
 HOME = re.compile(r"^(?:/Users/[^/]+|/home/[^/]+|/root)(?=/|$)")
 HOME_NAME = re.compile(r"^-(?:(?:Users|home)-[^-]+|root)(?=-|$)")
 """A home folder in the name Claude Code gives a project's."""
@@ -74,14 +74,15 @@ def rules(con, labels: Sequence[str]) -> dict[str, str]:
     return found
 
 
-def wrote(con, labels: Sequence[str], project: Project | None = None, tool: str | None = None) -> dict[str, int]:
+def wrote(con, labels: Sequence[str], project: Project | None = None, tool: str | None = None, device: str | None = None) -> dict[str, int]:
     """The current claims that a person wrote and that hold in a session of this tool in this project, each with where:
-    LOADED, INSTRUCTED, or TOLD, the first that applies. labels name the files a person writes."""
+    LOADED, INSTRUCTED, or TOLD, the first that applies. labels name the files a person writes, and device is the ID of
+    the one the session is on, or None for the one that knowr runs on."""
     found: dict[str, int] = {}
-    for claim_id, path, origin, instructions in con.execute(WROTE, [list(labels), list(labels)]).fetchall():
+    for claim_id, path, origin, origin_device, instructions in con.execute(WROTE, [list(labels), list(labels)]).fetchall():
         if instructions and origin == "projects" and (project is None or path not in project.sources):
             continue
-        where = TOLD if not instructions else LOADED if origin == tool else INSTRUCTED
+        where = TOLD if not instructions else LOADED if (origin, origin_device) == (tool, device) else INSTRUCTED
         found[claim_id] = min(where, found.get(claim_id, where))
     return found
 

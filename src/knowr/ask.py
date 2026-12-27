@@ -114,14 +114,15 @@ def answer(
     narrow: Narrow | None = None,
     archived: bool = False,
     tool: str | None = None,
+    device: str | None = None,
 ) -> Answer:
     """ask, with a count of what it found. With min_terms, a query matches only items that have that many of its words,
     in their text, their headings, or their page's title or keywords, or claims close to it in meaning; when only one
     word counts, it must be what the page or queued source is about, and when none does, nothing matches. With as_of, a
     date, it answers from the claims as they stood then. With folder, the one an agent's session is in, what belongs to
     that project ranks higher. With narrow, a query keeps only some of what it finds. With archived, a query also
-    finds archived claims, and a page is shown with them. tool names the session's agent, such as codex, so the standing
-    rules it loads itself come last."""
+    finds archived claims, and a page is shown with them. tool names the session's agent, such as codex, and
+    device has the ID of the one it's on, unless knowr runs there, so the standing rules it loads itself come last."""
     query = " ".join((query or "").split())
     if page is not None and (query or map):
         raise AskError("ask takes a page or a query, not both")
@@ -165,7 +166,7 @@ def answer(
             body, claims = _whole_page(snapshot, page, budget, archived)
             named = (claims, [page], []) if is_page_path(page) else ([], [], [page])
         elif not query:
-            rules, shown = _rules(snapshot, math.floor(budget * RULES_SHARE), project, tool)
+            rules, shown = _rules(snapshot, math.floor(budget * RULES_SHARE), project, tool, device)
             rest = budget - tokens(rules) - 1 if rules else budget
             contents = _contents(snapshot, rest, project) if map_on else MAP_OFF
             header, body = "ask", f"{rules}\n\n{contents}" if rules else contents
@@ -776,11 +777,11 @@ def rules_head(ranks: Collection[int]) -> str:
     return f"Standing rules, from {series([RULES[rank] for rank in sorted(ranks)])}:"
 
 
-def _rules(snapshot: Snapshot, budget: int, project: projects.Project | None = None, tool: str | None = None) -> tuple[str, tuple[Item, ...]]:
+def _rules(snapshot: Snapshot, budget: int, project: projects.Project | None = None, tool: str | None = None, device: str | None = None) -> tuple[str, tuple[Item, ...]]:
     """The rules that fit in the budget, as text, and those claims; nothing if none fit. They come in the order of RULES,
     each kind in page order: the project's own, from Rules sections; what a person wrote in the project's own files or
     for every project, on any page, or told knowr as a rule; the rest of the policy pages; and what the person wrote in
-    the instructions that the session's tool loads itself. What only clients that can't set rules said isn't one."""
+    the instructions that the session's tool loads itself on this device. What only clients that can't set rules said isn't one."""
     rows = snapshot.con.execute(
         """
         SELECT d.page, d.section, d.claim_id, d.line_from, d.text, p.kind, s.path FROM doc d JOIN page p ON p.path = d.page
@@ -788,7 +789,7 @@ def _rules(snapshot: Snapshot, budget: int, project: projects.Project | None = N
         WHERE d.kind = 'claim' AND d.claim_id IN (SELECT claim_id FROM can_rule) ORDER BY d.page, d.section, d.line_from
         """
     ).fetchall()
-    wrote = projects.wrote(snapshot.con, snapshot.your_files, project, tool)
+    wrote = projects.wrote(snapshot.con, snapshot.your_files, project, tool, device)
 
     def rank(row: tuple) -> int | None:
         where, policy = wrote.get(row[2]), row[5] == "policy"
