@@ -97,7 +97,7 @@ def test_wrong_codes_make_only_that_user_wait(kept):
 
 @pytest.mark.parametrize(("device", "clients"), [
     ("Laptop 2", [CODEX]), ("", [CODEX]), ("laptop2", []), ("laptop2", [CODEX] * 2), ("laptop2", [{"tool": "codex", "name": f"codex-{at}"} for at in range(9)]),
-    ("laptop2", [{"tool": "something"}]), ("laptop2", [{}]), ("laptop2", [{"type": "distill"}]), ("laptop2", [{"type": "vacuum", "tool": "codex"}]), ("laptop2", [{"tool": "codex", "name": "Not A Name"}]),
+    ("laptop2", [{"tool": "something"}]), ("laptop2", [{}]), ("laptop2", [{"type": "distill"}]), ("laptop2", [{"type": "vacuum", "tool": "codex"}]), ("laptop2", [{"tool": "codex", "name": "Not A Name"}]), ("laptop2", [{"tool": "codex", "name": "a" * 57}]),
 ])
 def test_a_request_names_only_what_can_be_on_a_device(kept, device, clients):
     with pytest.raises(ConnectingError):

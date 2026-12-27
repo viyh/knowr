@@ -41,7 +41,7 @@ knowr device list
 - **`--add` lets the agents on it add to the space.** Without it, they can only read.
 - **It applies at once,** to every agent on the device. One that should have fewer gets a list of its own: `knowr client set codex-mcp-client-laptop2 --space kiln-app`.
 - **A device's own space** always stays with it, and can't be given to another.
-- **A new device** gets the spaces you name when you add its first agent: `knowr client add --tool codex --device laptop2 --space kiln-app`.
+- **A new device** gets the spaces you pick when you [approve it](connecting-agents.md#from-another-computer): your own, unless you say otherwise, and only to read.
 
 `knowr device rename laptop2 travel-laptop` gives a device another name, and its agents stay connected.
 

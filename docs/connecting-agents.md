@@ -82,21 +82,22 @@ A second computer can use the same knowr, with no knowr of its own. It needs Doc
 docker run --rm viyh/knowr knowr install --command-only | sh
 ```
 
-**2. Connect the agent.** This shows what changes, and asks for a token:
+**2. Connect your agents,** as many as you name. This shows what changes, and then a code:
 
 ```bash
-knowr connect claude-code --url https://knowr.example.com --apply
+knowr connect claude-code codex --url https://knowr.example.com --apply
 ```
 
-It prints the command that makes the token. Run that one on knowr's computer, signed in, and paste what it prints. The agent gets knowr's tools and [hooks](#hooks), as it does next to knowr.
+**3. Type the code on knowr's computer,** within 10 minutes. Open **Devices** in the web UI's user menu, or run `knowr device approve CODE`. It says what's asking and [what it would get](spaces.md#choose-what-a-device-gets), and nothing is connected until you agree. Go on only if you started it yourself. Your agents then get knowr's tools and [hooks](#hooks), each with a token of its own, as they do next to knowr.
 
-**3. Collect its memory files,** with a token of the vacuum's own, from `knowr client add knowr-vacuum --type vacuum --device NAME`, with the same `--device` as the agent's. Keep it in a file that only you can read. [The vacuum](vacuum.md) has the rest:
+**4. Collect its memory files.** The first time, this shows a code too. [The vacuum](vacuum.md) has the rest:
 
 ```bash
-knowr vacuum claude-code --watch --remote https://knowr.example.com --token-file ~/.config/knowr/vacuum
+knowr vacuum claude-code --watch --remote https://knowr.example.com
 ```
 
 - **If the certificate is from a private authority,** add that authority to the computer's own trusted certificates, which `curl` and the agents use. The vacuum runs in a container that can't see those, so give it the authority's certificate with `--ca-file FILE`.
+- **Where nobody can type a code,** make the token on knowr's computer with `knowr client add --tool codex --device NAME`, or for the vacuum, `knowr client add knowr-vacuum --type vacuum --device NAME`. Keep it in a file that only you can read, and add `--token-file FILE`.
 - **If the address changes,** run `knowr connect` again with the new one.
 - **To use two knowrs from one agent,** such as your own and [a team's](teams.md), name the second: `--name knowr-team`. It gives its tools, and only the main one's hooks run.
 
@@ -117,7 +118,7 @@ knowr update --network agents
 knowr connect codex --files ./agent-home
 ```
 
-If knowr is on another computer, skip the first step and add `--url https://knowr.example.com`. It then asks for a token, as [above](#from-another-computer).
+If knowr is on another computer, skip the first step and add `--url https://knowr.example.com`. It then shows a code, as [above](#from-another-computer).
 
 **3. Start the container** on that network, with the folder copied into its home folder:
 

@@ -88,8 +88,11 @@ class Connecting:
         if not SPACE_NAME.fullmatch(device):
             raise ConnectingError(f"{device!r} isn't a name for a device: lowercase letters, digits, and dashes, at most 32")
         found = tuple(_wanted(one) for one in wanted)
-        if not 1 <= len(found) <= MOST_CLIENTS or len({one.called(device) for one in found}) < len(found):
+        names = {one.called(device) for one in found}
+        if not 1 <= len(found) <= MOST_CLIENTS or len(names) < len(found):
             raise ConnectingError(f"clients is a list of 1 to {MOST_CLIENTS}, each once")
+        if not all(map(NAME.fullmatch, names)):
+            raise ConnectingError("a client's name has lowercase letters, digits, dots, and dashes, at most 64 with the device's name after it")
         secret = generate("")
         with self._lock:
             self._sweep()
@@ -160,6 +163,4 @@ def _wanted(given: Mapping) -> Wanted:
         raise ConnectingError(f"a client's type is one of {', '.join(TYPES)}")
     if (found.type == "agent") != (found.tool in CALLED):
         raise ConnectingError(f"an agent's tool is one of {', '.join(CALLED)}, and nothing else has one")
-    if found.name is not None and not (NAME.fullmatch(found.name) and len(found.name) <= 30):
-        raise ConnectingError("a client's name has lowercase letters, digits, dots, and dashes, at most 30")
     return found

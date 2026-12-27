@@ -134,10 +134,10 @@ knowr client add --tool claude-code --device laptop --user alice --space crew
 
 A new device gets the space named. For one that's there already, give it the space first, with `knowr device set laptop --space crew --add`.
 
-On their own computer, this connects `claude-code`, `codex`, `agy`, or `copilot`. It shows what changes, asks for the token, and keeps it in `~/.config/knowr`. Their own knowr stays connected as `knowr`, and the team's is added next to it as `knowr-team`:
+On their own computer, this connects `claude-code`, `codex`, `agy`, or `copilot`. They put the token in a file that only they can read. This shows what changes, asks, and keeps the token in `~/.config/knowr`, so the file can go. Their own knowr stays connected as `knowr`, and the team's is added next to it as `knowr-team`:
 
 ```bash
-knowr connect claude-code --url https://knowr.example.com --name knowr-team --apply
+knowr connect claude-code --url https://knowr.example.com --name knowr-team --token-file team-token --apply
 ```
 
 Someone with no knowr of their own leaves out `--name`, and the agent gets the team's [hooks](connecting-agents.md#hooks) too ([From another computer](connecting-agents.md#from-another-computer)).

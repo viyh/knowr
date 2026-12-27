@@ -17,6 +17,8 @@ old=$container-old
 copies=$container-copies:/var/cache/knowr/copies
 # Where install puts this script.
 command=$HOME/.local/bin/knowr
+line='
+'
 # Your sign-in, and each agent's token, in files that only you can read.
 private=$HOME/.config/knowr
 signed_in=$private/sign-in
@@ -35,8 +37,9 @@ Usage: knowr install [--data DIR] [--port PORT] [--agent-port PORT]
        knowr login
        knowr logout
        knowr vacuum ...
-       knowr connect AGENT [--url URL [--name NAME]] --apply
-       knowr connect AGENT [--url URL] --files FOLDER
+       knowr connect AGENT... [--url URL [--name NAME] [--token-file FILE]]
+                     --apply
+       knowr connect AGENT... [--url URL [--token-file FILE]] --files FOLDER
        knowr link [URL [--ca-file FILE] [--token-file FILE] [--rules]]
        knowr link URL --remove
 
@@ -53,16 +56,19 @@ Usage: knowr install [--data DIR] [--port PORT] [--agent-port PORT]
   vacuum              collect your agents' memory files; knowr vacuum --help
                       lists its options
   connect             with --apply, show what connecting claude-code, codex,
-                      agy, or copilot changes in its settings, ask, and then
-                      change it; without it, print the steps
+                      agy, or copilot, or several of them, changes in their
+                      settings, ask, and then change it; without it, print the
+                      steps for one
   link                get read-only copies of the spaces that knowr on another
                       device gives this one, or with no URL, list the links
 
   --command-only      don't start knowr, for a computer that uses one elsewhere
-  --url URL           connect to the knowr at this address, on another computer
+  --url URL           connect to the knowr at this address, on another computer;
+                      this shows a code, for someone signed in there to type
   --files FOLDER      put an agent's settings in this folder, for a container
   --ca-file FILE      trust the certificate authority in this file for a link
-  --token-file FILE   read a link's token from this file, instead of asking
+  --token-file FILE   use the token in this file; connect then shows no code, and
+                      link doesn't ask for one
   --rules             take rules in a link's copies as rules here too
   --remove            remove a link, with its token and copies
   --network NETWORK   put knowr on this Docker network too, so that containers
@@ -499,6 +505,31 @@ vacuum() {
         exists "$container" || die "can't get the vacuum from the image $image"
         die "$container isn't running, or is too old for this; try knowr start, then knowr update"
     }
+    url=
+    given=
+    authority=
+    server=knowr
+    last=
+    for word in "$@"; do
+        case $last in
+            --remote) url=$word ;;
+            --token-file) given=$word ;;
+            --ca-file) authority=$word ;;
+        esac
+        last=$word
+    done
+    case " $* " in
+        *' --print '* | *' -h '* | *' --help '*) url= ;;
+    esac
+    if [ -n "$url" ] && [ -z "$given" ]; then
+        # A token of its own from that knowr, unless the one it has works.
+        remote
+        works "$private/vacuum" || {
+            ask '{"type": "vacuum"}'
+            say "$tokens" | keep "$private/vacuum" || die "couldn't write $(short "$private/vacuum")"
+        }
+        set -- "$@" --token-file "$private/vacuum"
+    fi
     KNOWR_QUIET=1 exec sh -c "$script" knowr-vacuum "$@"
 }
 
@@ -630,20 +661,73 @@ remote() {
         "$image" python -c 'import sys
 from knowr.connect import ConnectError, checked, named, short_name
 try:
-    print(checked(sys.argv[1]), named(sys.argv[2]), short_name(sys.argv[3]))
+    print(checked(sys.argv[1]), named(sys.argv[2]), short_name(sys.argv[3]) or "")
 except ConnectError as error:
     sys.exit(f"knowr: {error}")' "$url" "$server" "$(hostname)") || exit 1
     url=${checked%% *}
     reach=$url
-    away=${checked##* }
-    away="${called:+$called }--tool $agent --device ${away:-NAME}"
+    device=${checked##* }
+    device=${device:-laptop}
     failed=0
-    curl -fsS -m 10 -o /dev/null "$url/v0/health" 2>/dev/null || failed=$?
+    curl -fsS -m 10 ${authority:+--cacert "$authority"} -o /dev/null "$url/v0/health" 2>/dev/null || failed=$?
     case $failed in
         0) ;;
         60) die "the certificate of $url isn't trusted here. If it's from a private authority, add that authority to this system's trusted certificates, which curl and the agents use" ;;
         *) die "can't reach a knowr at $url (curl error $failed)" ;;
     esac
+}
+
+# Whether the knowr at reach takes the token in a file, which is a header to
+# send, or for the vacuum, only the token.
+works() {
+    held=$(cat "$1" 2>/dev/null) && [ -n "$held" ] || return 1
+    printf 'Authorization: Bearer %s\n' "${held##* }" |
+        curl -fsS -m 10 ${authority:+--cacert "$authority"} -o /dev/null -H @- "$reach/v0/instructions" 2>/dev/null
+}
+
+# Sends JSON to the knowr at url, on standard input so that no list of
+# processes has it, and prints the answer.
+request() {
+    printf '%s' "$2" | curl -sS -m 10 ${authority:+--cacert "$authority"} -H 'Content-Type: application/json' -d @- "$url/v0/$1" 2>/dev/null || true
+}
+
+# A field in knowr's JSON answer that holds only letters, digits, _, and -.
+part() {
+    printf '%s\n' "$2" | tr ',' '\n' | sed -n "s/.*\"$1\": *\"\{0,1\}\([A-Za-z0-9_-]\{1,\}\).*/\1/p"
+}
+
+# Asks the knowr at url for a token for each client in a JSON list, shows the
+# code that someone types there, and waits. The tokens go in tokens, a line
+# each, in the same order.
+ask() {
+    asked=$(request connect "{\"device\": \"$device\", \"clients\": [$1]}")
+    code=$(part code "$asked")
+    held=$(part secret "$asked")
+    every=$(part every "$asked")
+    lasts=$(part seconds "$asked")
+    if [ -z "$code" ] || [ -z "$held" ]; then
+        why=$(printf '%s' "$asked" | tr -cd '[:print:]' | sed -n 's/.*"error": *"\([^"]*\)".*/: \1/p')
+        die "the knowr at $url didn't take the request$why; nothing changed"
+    fi
+    say "On the computer that runs that knowr, open Devices in the web UI's user menu, and type this code within $((lasts / 60)) minutes:"
+    say ""
+    say "    $code"
+    say ""
+    say "Or run this there: knowr device approve $code"
+    left=$((lasts / every))
+    while [ "$left" -gt 0 ]; do
+        left=$((left - 1))
+        sleep "$every"
+        answer=$(request connect/tokens "{\"secret\": \"$held\"}")
+        case $answer in
+            *'"status":"connected"'*)
+                tokens=$(part token "$answer")
+                return ;;
+            *'"status":"refused"'*) die "it was refused there, so nothing changed" ;;
+            *'"error"'*) break ;;
+        esac
+    done
+    die "nobody typed the code in time, so nothing changed; run this again for another one"
 }
 
 # Finds how a container on this computer reaches knowr: by its name, on a
@@ -659,45 +743,10 @@ beside() {
     url=http://$container:$(docker exec "$container" sh -c 'echo "${KNOWR_PORT:-8765}"')
 }
 
-connect() {
-    agent=
-    url=
-    server=
-    folder=
-    while [ $# -gt 0 ]; do
-        case $1 in
-            --apply) ;;
-            --url | --name | --files)
-                [ $# -ge 2 ] && [ -n "$2" ] || usage
-                case $1 in
-                    --url) url=$2 ;;
-                    --name) server=$2 ;;
-                    *) folder=$2 ;;
-                esac
-                shift ;;
-            -h | --help) usage 0 ;;
-            -*) die "--apply and --files go with an agent's name, --url, and --name, so leave out $1" ;;
-            *)
-                [ -z "$agent" ] || usage
-                agent=$1 ;;
-        esac
-        shift
-    done
-    home=$HOME
+# Where an agent keeps its settings, and what it's called.
+its_own() {
+    agent=$1
     called=
-    kind=tools
-    if [ -n "$folder" ]; then
-        # The folder stands for the home folder of an agent in a container.
-        folder=${folder%/}
-        case $folder in
-            /*) ;;
-            *) folder=$PWD/${folder#./} ;;
-        esac
-        home=$folder
-        kind=file
-        private=$home/.config/knowr
-        CLAUDE_CONFIG_DIR= CODEX_HOME= COPILOT_HOME=
-    fi
     case $agent in
         claude-code)
             program=claude
@@ -723,7 +772,6 @@ connect() {
             tools=${COPILOT_HOME:-$home/.copilot}/mcp-config.json
             hooks=${COPILOT_HOME:-$home/.copilot}/hooks/knowr.json
             then="Start a new session to use it." ;;
-        '') usage ;;
         *) die "this works with claude-code, codex, agy, and copilot; for another agent, leave out --apply to see the steps" ;;
     esac
     if [ -n "$folder" ]; then
@@ -731,85 +779,69 @@ connect() {
         called=$(printf %s "$itself-${folder##*/}" | tr A-Z a-z | tr -cs a-z0-9 - | cut -c1-50)
         called=${called%-}
     fi
-    [ -n "$folder" ] || command -v "$program" >/dev/null || die "there's no $program command here; install it first, or check your PATH"
-    [ -n "$url" ] || [ -z "$server" ] || die "--name goes with --url"
-    server=${server:-knowr}
-    if exists "$container"; then
-        [ -z "$url" ] || [ -n "$folder" ] || [ "$server" != knowr ] || die "this computer has a knowr of its own; to connect $agent to both, add --name knowr-team, or another name"
-        image=$(about "$container" '{{.Image}}')
-        # A newer image under the same name can have taken its place.
-        docker image inspect "$image" >/dev/null 2>&1 || image=$(about "$container" '{{.Config.Image}}')
-    elif [ -z "$url" ]; then
-        die "there's no container named $container; knowr install makes it, and --url connects to a knowr on another computer"
-    fi
-
-    command -v curl >/dev/null || die "knowr's hooks need curl; install it first"
-    if [ -n "$url" ]; then
-        remote
-    else
-        port=$(agent_port)
-        [ -n "$port" ] || die "the port agents connect to isn't open; knowr update --agent-port 8765 opens it"
-        reach=http://127.0.0.1:$port
-        url=$reach
-        away=
-        [ -z "$folder" ] || beside
-    fi
     kept=$private/$agent
     [ "$server" = knowr ] || kept=$private/$server-$agent
-
-    # A token that still works stays.
-    state=new
-    ! curl -fsS -m 10 -o /dev/null -H @"$kept" "$reach/v0/instructions" 2>/dev/null || state=kept
     [ "$server" = knowr ] || hooks=/dev/null
-    before=$(cat "$(there "$tools")" "$(there "$hooks")" | cksum) || die "nothing changed"
+}
+
+# Works out what to change in the agent's settings, and says so.
+changes() {
     remove=
-    [ -n "$folder" ] || remove=$(look old "$tools") || die "nothing changed"
+    [ -n "$folder" ] || remove=$(look old "$tools") || return 1
     # The x keeps the line ends that the shell would drop.
-    add=$(look "$kind" "$tools" && echo x) || die "nothing changed"
+    add=$(look "$kind" "$tools" && echo x) || return 1
     new=x
-    [ "$server" != knowr ] || new=$(look hooks "$hooks" && echo x) || die "nothing changed"
+    [ "$server" != knowr ] || new=$(look hooks "$hooks" && echo x) || return 1
     add=${add%x}
     new=${new%x}
-    if [ -z "$remove$add$new" ] && [ $state = kept ]; then
-        say "There's nothing to change"
-        return
-    fi
-    [ $state = kept ] || say "$agent gets a token of its own, which goes in $(short "$kept")."
-    if [ $state = new ] && [ -n "$away" ]; then
-        say "It comes from the knowr at $url: on that computer, run this, or ask whoever runs it."
-        say ""
-        say "  knowr client add --number $away"
-        say ""
-    fi
-    printf 'Make these changes? [y/N] '
-    read -r answer || say ""
-    case $answer in
-        [yY] | [yY][eE][sS]) ;;
-        *) die "nothing changed" ;;
-    esac
-    if [ $state = new ] && [ -n "$away" ]; then
-        secret 'Token: '
-        token=$(printf '%s' "$typed" | tr -d '[:space:]')
-        printf 'Authorization: Bearer %s\n' "$token" | curl -fsS -m 10 -o /dev/null -H @- "$url/v0/instructions" 2>/dev/null ||
-            die "the knowr at $url doesn't take that token, so nothing changed"
-    fi
-    [ "$(cat "$(there "$tools")" "$(there "$hooks")" | cksum)" = "$before" ] || die "$program's settings changed in the meantime, so nothing changed; run this again"
+}
 
-    # Makes a new folder that only its owner can read, and that git ignores.
-    if [ -n "$folder" ] && [ ! -e "$folder" ]; then
-        (umask 077 && mkdir -p "$folder" && echo '*' >"$folder/.gitignore") || die "couldn't make $(short "$folder"), so nothing changed"
+# A checksum of the agent's settings.
+sum() {
+    cat "$(there "$tools")" "$(there "$hooks")" | cksum | tr ' ' :
+}
+
+# Gets a token for each agent in needed, and keeps it.
+get_tokens() {
+    if [ -n "$given" ]; then
+        its_own "$needed"
+        works "$given" || die "the knowr at $url doesn't take the token in $given, so nothing changed"
+        tokens=$(cat "$given")
+        tokens=${tokens##* }
+    elif [ -n "$away" ]; then
+        wanted=
+        for agent in $needed; do
+            its_own "$agent"
+            wanted="$wanted${wanted:+, }{\"tool\": \"$agent\"${called:+, \"name\": \"$called\"}}"
+        done
+        ask "$wanted"
+    else
+        docker exec --env KNOWR_SIGN_IN "$container" knowr client list >/dev/null 2>&1 || {
+            say "Sign in to add it:"
+            login
+        }
     fi
-    if [ $state = new ]; then
-        if [ -z "$away" ]; then
-            docker exec --env KNOWR_SIGN_IN "$container" knowr client list >/dev/null 2>&1 || {
-                say "Sign in to add it:"
-                login
-            }
+    for agent in $needed; do
+        its_own "$agent"
+        if [ -n "$given$away" ]; then
+            token=${tokens%%"$line"*}
+            tokens=${tokens#*"$line"}
+        else
             token=$(docker exec --env KNOWR_SIGN_IN "$container" knowr client add ${called:+"$called"} --number --tool "$agent") || die "nothing changed"
         fi
         printf 'Authorization: Bearer %s\n' "$token" | keep "$kept" || die "couldn't write $(short "$kept"), so nothing changed"
-    fi
+    done
+}
+
+# Changes an agent's settings.
+apply() {
     again="run this again; its token is kept in $(short "$kept")"
+    case "$seen " in
+        *" $agent=$(sum) "*) ;;
+        *) die "$program's settings changed in the meantime, so they stay as they are; $again" ;;
+    esac
+    # With one agent, what was worked out before still holds.
+    [ -z "$several" ] || changes 2>/dev/null || die "couldn't read $program's settings; $again"
     if [ -n "$remove" ]; then
         sh -c "$remove" >/dev/null </dev/null || die "$program couldn't take out knowr's tools as they were; $again"
         add=$(look tools "$tools" 2>/dev/null && echo x) || die "couldn't read $(short "$tools"); $again"
@@ -826,16 +858,140 @@ connect() {
         replace "$tools" "$add" || die "couldn't write $(short "$tools"); $again"
         chmod go-rwx "$tools"
     fi
-    [ -z "$add" ] || say "knowr's tools are added"
+    [ -z "$add" ] || say "knowr's tools are added${several:+ to $program}"
     if [ -n "$new" ]; then
         replace "$hooks" "$new" || die "couldn't write $(short "$hooks"), so knowr's hooks aren't in it; $again"
         say "knowr's hooks are in $(short "$hooks")"
     fi
+}
+
+connect() {
+    agents=
+    url=
+    server=
+    folder=
+    given=
+    authority=
+    several=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --apply) ;;
+            --url | --name | --files | --token-file)
+                [ $# -ge 2 ] && [ -n "$2" ] || usage
+                case $1 in
+                    --url) url=$2 ;;
+                    --name) server=$2 ;;
+                    --token-file) given=$2 ;;
+                    *) folder=$2 ;;
+                esac
+                shift ;;
+            -h | --help) usage 0 ;;
+            -*) die "--apply and --files go with agents' names, --url, --name, and --token-file, so leave out $1" ;;
+            *)
+                case " $agents " in
+                    *" $1 "*) ;;
+                    *) agents=${agents:+$agents }$1 ;;
+                esac ;;
+        esac
+        shift
+    done
+    [ -n "$agents" ] || usage
+    case $agents in
+        *' '*) several=1 ;;
+    esac
+    [ -n "$url" ] || [ -z "$server" ] || die "--name goes with --url"
+    [ -n "$url" ] || [ -z "$given" ] || die "--token-file goes with --url"
+    [ -z "$several" ] || [ -z "$given" ] || die "--token-file goes with one agent, since each has a token of its own"
+    [ -z "$given" ] || { [ -r "$given" ] && [ -f "$given" ]; } || die "can't read $given"
+    server=${server:-knowr}
+    home=$HOME
+    kind=tools
     if [ -n "$folder" ]; then
-        say "$(short "$folder") is set up as $agent's home folder. It holds a token, so mount it, and keep it out of images and repositories."
-        return
+        # The folder stands for the home folder of an agent in a container.
+        folder=${folder%/}
+        case $folder in
+            /*) ;;
+            *) folder=$PWD/${folder#./} ;;
+        esac
+        home=$folder
+        kind=file
+        private=$home/.config/knowr
+        CLAUDE_CONFIG_DIR= CODEX_HOME= COPILOT_HOME=
     fi
-    say "$then"
+    for agent in $agents; do
+        its_own "$agent"
+        [ -n "$folder" ] || command -v "$program" >/dev/null || die "there's no $program command here; install it first, or check your PATH"
+    done
+    if exists "$container"; then
+        [ -z "$url" ] || [ -n "$folder" ] || [ "$server" != knowr ] || die "this computer has a knowr of its own; to connect to both, add --name knowr-team, or another name"
+        image=$(about "$container" '{{.Image}}')
+        # A newer image under the same name can have taken its place.
+        docker image inspect "$image" >/dev/null 2>&1 || image=$(about "$container" '{{.Config.Image}}')
+    elif [ -z "$url" ]; then
+        die "there's no container named $container; knowr install makes it, and --url connects to a knowr on another computer"
+    fi
+
+    command -v curl >/dev/null || die "knowr's hooks need curl; install it first"
+    away=$url
+    if [ -n "$url" ]; then
+        remote
+    else
+        port=$(agent_port)
+        [ -n "$port" ] || die "the port agents connect to isn't open; knowr update --agent-port 8765 opens it"
+        reach=http://127.0.0.1:$port
+        url=$reach
+        [ -z "$folder" ] || beside
+    fi
+
+    # What's to change, for each agent. A token that still works stays.
+    changing=
+    needed=
+    seen=
+    for agent in $agents; do
+        its_own "$agent"
+        state=new
+        ! works "$kept" || state=kept
+        seen="$seen $agent=$(sum)"
+        changes || die "nothing changed"
+        if [ -z "$remove$add$new" ] && [ $state = kept ]; then
+            say "There's nothing to change${several:+ for $agent}"
+            continue
+        fi
+        changing=${changing:+$changing }$agent
+        [ $state = new ] || continue
+        needed=${needed:+$needed }$agent
+        say "$agent gets a token of its own, which goes in $(short "$kept")."
+    done
+    [ -n "$changing" ] || return 0
+    printf 'Make these changes? [y/N] '
+    read -r answer || say ""
+    case $answer in
+        [yY] | [yY][eE][sS]) ;;
+        *) die "nothing changed" ;;
+    esac
+
+    # Makes a new folder that only its owner can read, and that git ignores.
+    if [ -n "$folder" ] && [ ! -e "$folder" ]; then
+        (umask 077 && mkdir -p "$folder" && echo '*' >"$folder/.gitignore") || die "couldn't make $(short "$folder"), so nothing changed"
+    fi
+    [ -z "$needed" ] || get_tokens
+    for agent in $changing; do
+        its_own "$agent"
+        state=kept
+        case " $needed " in
+            *" $agent "*) state=new ;;
+        esac
+        apply
+        [ -n "$folder" ] || [ -n "$several" ] || say "$then"
+    done
+    if [ -n "$folder" ]; then
+        say "$(short "$folder") is set up as the home folder of $agents. It holds a token, so mount it, and keep it out of images and repositories."
+    elif [ -n "$several" ]; then
+        say "Start a new session of each to use it."
+        case " $changing " in
+            *' codex '*) say "In Codex, run /hooks, and trust knowr's hooks. Codex skips them until you do." ;;
+        esac
+    fi
 }
 
 case ${1:-} in

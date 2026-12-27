@@ -168,6 +168,7 @@ case $1 in
             *"client add"*) [ -n "${REFUSED:-}" ] && exit 1; echo "$TOKEN" ;;
         esac ;;
     run)
+        case $* in *" cat "*) echo 'echo "$0 $*"'; exit ;; esac
         while [ "$1" != python ] && [ "$1" != knowr ]; do shift; done
         [ "$1" = python ] || exec "$PYTHON" -c 'import sys; from knowr.cli import main; sys.exit(main())' $(shift; echo "$@")
         shift
@@ -180,13 +181,19 @@ echo "${0##*/} $*" >>"$CALLS"
 exit "${FAILS:-0}"
 '''
 CURL = '''#!/bin/sh
-[ -z "${EDIT:-}" ] || (sleep 0.5; echo >>"$EDIT") &
 case $* in
     */v0/health*) exit "${HEALTH:-0}" ;;
+    */v0/connect) cat >>"$SENT"; echo "${ASKED:-{\\"code\\":\\"WDJB-MJHT\\",\\"secret\\":\\"a-secret\\",\\"seconds\\":600,\\"every\\":3\\}}"; exit ;;
+    */v0/connect/tokens) cat >>"$SENT"; if [ -e "$SENT.again" ]; then echo "$ANSWER"; else touch "$SENT.again"; echo '{"status":"waiting"}'; fi; exit ;;
     *'-H @- '*) read -r header && [ "$header" = "Authorization: Bearer $GOOD" ] && exit ;;
 esac
 [ -n "${WORKS:-}" ]
 '''
+
+
+def connected(*tokens: str) -> str:
+    """What knowr answers a device that's approved."""
+    return json.dumps({"status": "connected", "device": "laptop2", "tokens": [{"type": "agent", "tool": "codex", "name": None, "token": token} for token in tokens]}, separators=(",", ":"))
 
 
 class Computer:
@@ -194,18 +201,23 @@ class Computer:
     note how they were run, and drop the file named in REMOVES when they take a server out."""
 
     def __init__(self, folder: Path) -> None:
-        self.home, self.bin, self.calls = folder / "home", folder / "bin", folder / "calls"
+        self.home, self.bin, self.calls, self.sent = folder / "home", folder / "bin", folder / "calls", folder / "sent"
         self.home.mkdir()
         self.bin.mkdir()
-        for name in ("docker", "curl", "claude", "codex", "agy", "copilot"):
-            (self.bin / name).write_text({"docker": DOCKER, "curl": CURL}.get(name, AGENT))
+        for name in ("docker", "curl", "sleep", "claude", "codex", "agy", "copilot"):
+            (self.bin / name).write_text({"docker": DOCKER, "curl": CURL, "sleep": "#!/bin/sh\n"}.get(name, AGENT))
             (self.bin / name).chmod(0o755)
 
     def connect(self, *args: str, answer: str = "y\n", **env: str) -> subprocess.CompletedProcess:
+        return self.knowr("connect", *args, answer=answer, **env)
+
+    def knowr(self, *args: str, answer: str = "", **env: str) -> subprocess.CompletedProcess:
         self.calls.write_text("")
+        self.sent.write_text("")
+        self.sent.with_name("sent.again").unlink(missing_ok=True)
         kept = {name: value for name, value in os.environ.items() if name not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME")}
-        env = kept | {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.home), "KNOWR_CONTAINER": "knowr", "CALLS": str(self.calls), "IMAGE": "one", "PORT": "8765", "TOKEN": TOKEN, "REMOVES": "/nonexistent", "PYTHON": sys.executable} | env
-        return subprocess.run(["sh", str(SCRIPT), "connect", *args], input=answer, capture_output=True, text=True, env=env, timeout=60, cwd=self.home)
+        env = kept | {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.home), "KNOWR_CONTAINER": "knowr", "CALLS": str(self.calls), "SENT": str(self.sent), "ANSWER": connected(TOKEN), "IMAGE": "one", "PORT": "8765", "TOKEN": TOKEN, "REMOVES": "/nonexistent", "PYTHON": sys.executable} | env
+        return subprocess.run(["sh", str(SCRIPT), *args], input=answer, capture_output=True, text=True, env=env, timeout=60, cwd=self.home)
 
     def ran(self) -> list[str]:
         return [line for line in self.calls.read_text().splitlines() if not line.startswith("docker ")]
@@ -251,9 +263,12 @@ AWAY = "https://knowr.example.com"
 
 @pytest.mark.parametrize("agent", list(HOOKS))
 def test_apply_connects_an_agent_to_a_knowr_on_another_computer(computer, agent):
-    result = computer.connect(agent, "--url", f"{AWAY}/", "--apply", answer=f"y\n{TOKEN}\n", IMAGE="", GOOD=TOKEN)
+    result = computer.connect(agent, "--url", f"{AWAY}/", "--apply", IMAGE="")
     assert result.returncode == 0, result.stderr
-    assert f"knowr client add --number --tool {agent} --device " in result.stdout and TOKEN not in result.stdout + result.stderr + computer.calls.read_text()
+    asked, *collected = computer.sent.read_text().replace("}{", "}\n{").splitlines()
+    assert json.loads(asked)["clients"] == [{"tool": agent}] and [json.loads(one) for one in collected] == [{"secret": "a-secret"}] * 2
+    assert "\n    WDJB-MJHT\n" in result.stdout and "knowr device approve WDJB-MJHT" in result.stdout and "within 10 minutes" in result.stdout
+    assert not [one for one in (TOKEN, "a-secret") if one in result.stdout + result.stderr + computer.calls.read_text()]
     files = computer.files()
     assert files.pop(f".config/knowr/{agent}") == f"Authorization: Bearer {TOKEN}\n"
     assert json.loads(files.pop(HOOKS[agent][0].removeprefix("~/"))) == json.loads(hooks_config(agent, AWAY))
@@ -268,9 +283,9 @@ def test_apply_connects_an_agent_to_a_knowr_on_another_computer(computer, agent)
 def test_apply_puts_a_second_knowr_next_to_the_main_one(computer):
     assert computer.connect("codex", "--apply").returncode == 0
     before, second = computer.files(), TOKEN.replace("a", "b")
-    refused = computer.connect("codex", "--url", AWAY, "--apply", answer=f"y\n{second}\n", GOOD=second)
+    refused = computer.connect("codex", "--url", AWAY, "--apply", ANSWER=connected(second))
     assert refused.returncode == 1 and "add --name knowr-team" in refused.stderr and computer.files() == before
-    result = computer.connect("codex", "--url", AWAY, "--name", "knowr-team", "--apply", answer=f"y\n{second}\n", GOOD=second)
+    result = computer.connect("codex", "--url", AWAY, "--name", "knowr-team", "--apply", ANSWER=connected(second))
     assert result.returncode == 0, result.stderr
     after = computer.files()
     assert after.pop(".config/knowr/knowr-team-codex") == f"Authorization: Bearer {second}\n"
@@ -282,7 +297,14 @@ def test_apply_puts_a_second_knowr_next_to_the_main_one(computer):
 @pytest.mark.parametrize(
     ("args", "env", "error"),
     [
-        ([], {}, "doesn't take that token, so nothing changed"),
+        (["--token-file", "/etc/hosts"], {}, "doesn't take the token in /etc/hosts, so nothing changed"),
+        (["--token-file", "/nowhere"], {}, "can't read /nowhere"),
+        (["claude-code", "--token-file", "/etc/hosts"], {}, "--token-file goes with one agent"),
+        ([], {"ANSWER": '{"status":"refused"}'}, "it was refused there, so nothing changed"),
+        ([], {"ANSWER": '{"error":"this request to connect has ended"}'}, "nobody typed the code in time, so nothing changed"),
+        ([], {"ANSWER": ""}, "nobody typed the code in time, so nothing changed"),
+        ([], {"ASKED": '{"error":"too many devices are asking to connect; try again in a few minutes"}'}, "didn't take the request: too many devices are asking to connect; try again in a few minutes; nothing changed"),
+        ([], {"ASKED": "<html>"}, "didn't take the request; nothing changed"),
         ([], {"HEALTH": "60"}, "the certificate of https://knowr.example.com isn't trusted here"),
         ([], {"HEALTH": "7"}, "can't reach a knowr at https://knowr.example.com (curl error 7)"),
         (["--name", "a b"], {}, "--name takes up to 32 letters"),
@@ -291,8 +313,55 @@ def test_apply_puts_a_second_knowr_next_to_the_main_one(computer):
     ],
 )
 def test_apply_changes_nothing_if_it_cant_use_the_other_knowr(computer, args, env, error):
-    result = computer.connect("codex", "--url", AWAY, *args, "--apply", answer=f"y\n{TOKEN}\n", IMAGE="", GOOD="another", **env)
+    result = computer.connect("codex", "--url", AWAY, *args, "--apply", IMAGE="", GOOD="another", **env)
     assert result.returncode == 1 and error in result.stderr and "Traceback" not in result.stderr and computer.files() == {}
+
+
+def test_one_code_connects_several_agents_each_with_its_own_token(computer):
+    second = TOKEN.replace("a", "b")
+    result = computer.connect("claude-code", "codex", "claude-code", "--url", AWAY, "--apply", IMAGE="", ANSWER=connected(TOKEN, second))
+    assert result.returncode == 0, result.stderr
+    assert json.loads(computer.sent.read_text().partition("}{")[0] + "}")["clients"] == [{"tool": "claude-code"}, {"tool": "codex"}] and result.stdout.count("WDJB-MJHT") == 2
+    files = computer.files()
+    assert [files[f".config/knowr/{agent}"] for agent in ("claude-code", "codex")] == [f"Authorization: Bearer {token}\n" for token in (TOKEN, second)]
+    assert tomllib.loads(files[".codex/config.toml"])["mcp_servers"]["knowr"] == server_entry("codex", AWAY, token=second)
+    assert result.stdout.count("[y/N]") == 1 and result.stdout.endswith("Start a new session of each to use it.\nIn Codex, run /hooks, and trust knowr's hooks. Codex skips them until you do.\n")
+
+
+def test_several_agents_connect_next_to_knowr_too(computer):
+    assert computer.connect("codex", "--apply").returncode == 0
+    result = computer.connect("codex", "copilot", "--apply", GOOD=TOKEN)
+    assert result.returncode == 0 and "There's nothing to change for codex" in result.stdout and "knowr's tools are added to copilot" in result.stdout, result.stderr
+    assert "client add --number --tool copilot" in computer.calls.read_text() and "--tool codex" not in computer.calls.read_text()
+
+
+def test_a_token_from_a_file_needs_no_code(computer):
+    (computer.home / "token").write_text(f"{TOKEN}\n")
+    result = computer.connect("codex", "--url", AWAY, "--token-file", "token", "--apply", IMAGE="", GOOD=TOKEN)
+    assert result.returncode == 0 and "WDJB" not in result.stdout and computer.sent.read_text() == "", result.stderr
+    assert computer.files()[".config/knowr/codex"] == f"Authorization: Bearer {TOKEN}\n"
+
+
+def test_settings_that_change_while_it_waits_stay_as_they_are(computer):
+    settings = computer.home / ".codex" / "config.toml"
+    settings.parent.mkdir()
+    settings.write_text('model = "one"\n')
+    (computer.bin / "sleep").write_text(f"#!/bin/sh\necho 'model = \"two\"' >{settings}\n")
+    result = computer.connect("codex", "--url", AWAY, "--apply", IMAGE="")
+    assert result.returncode == 1 and "changed in the meantime, so they stay as they are; run this again; its token is kept" in result.stderr
+    assert settings.read_text() == 'model = "two"\n' and computer.files()[".config/knowr/codex"] == f"Authorization: Bearer {TOKEN}\n"
+
+
+def test_the_vacuum_gets_a_token_with_a_code_and_keeps_it(computer):
+    kept = computer.home / ".config" / "knowr" / "vacuum"
+    first = computer.knowr("vacuum", "claude-code", "--watch", "--remote", AWAY, IMAGE="")
+    assert first.returncode == 0 and "WDJB-MJHT" in first.stdout, first.stderr
+    assert first.stdout.endswith(f"knowr-vacuum claude-code --watch --remote {AWAY} --token-file {kept}\n") and kept.read_text() == f"{TOKEN}\n" and kept.stat().st_mode & 0o777 == 0o600
+    assert json.loads(computer.sent.read_text().partition("}{")[0] + "}")["clients"] == [{"type": "vacuum"}]
+    again = computer.knowr("vacuum", "claude-code", "--watch", "--remote", AWAY, IMAGE="", GOOD=TOKEN)
+    assert again.returncode == 0 and "WDJB" not in again.stdout and computer.sent.read_text() == ""
+    for args in (["--token-file", "mine"], ["--print"]):
+        assert computer.knowr("vacuum", "claude-code", "--remote", AWAY, *args, IMAGE="").stdout == f"knowr-vacuum claude-code --remote {AWAY} {' '.join(args)}\n" and computer.sent.read_text() == ""
 
 
 @pytest.mark.parametrize("agent", list(HOOKS))
@@ -307,11 +376,11 @@ def test_a_new_address_replaces_the_one_before(agent):
 @pytest.mark.parametrize(("args", "url"), [([], "http://knowr:8765"), (["--url", AWAY], AWAY)])
 def test_files_sets_up_a_folder_for_an_agent_in_a_container(computer, agent, args, url):
     (computer.bin / PROGRAMS[agent][0]).unlink()
-    result = computer.connect(agent, *args, "--files", "./dev/agent/", answer=f"y\n{TOKEN}\n", GOOD=TOKEN, NETWORK="agents", CODEX_HOME="/nowhere")
+    result = computer.connect(agent, *args, "--files", "./dev/agent/", NETWORK="agents", CODEX_HOME="/nowhere")
     assert result.returncode == 0, result.stderr
-    added = f"client add --number {CALLED[agent]}-agent --tool {agent} --device " if args else f"client add {CALLED[agent]}-agent --number --tool {agent} \n"
-    assert added in (result.stdout if args else computer.calls.read_text())
-    assert "~/dev/agent is set up as " in result.stdout and TOKEN not in result.stdout + result.stderr + computer.calls.read_text()
+    added = f'{{"tool": "{agent}", "name": "{CALLED[agent]}-agent"}}' if args else f"client add {CALLED[agent]}-agent --number --tool {agent} \n"
+    assert added in (computer.sent if args else computer.calls).read_text()
+    assert f"~/dev/agent is set up as the home folder of {agent}." in result.stdout and TOKEN not in result.stdout + result.stderr + computer.calls.read_text()
     files = {name.removeprefix("dev/agent/"): text for name, text in computer.files().items()}
     assert files.pop(".gitignore") == "*\n" and (computer.home / "dev" / "agent").stat().st_mode & 0o777 == 0o700
     assert files.pop(f".config/knowr/{agent}") == f"Authorization: Bearer {TOKEN}\n"

@@ -70,9 +70,9 @@
 
 | Command | Does |
 |---|---|
-| `knowr connect AGENT --apply` | Show what [connecting](connecting-agents.md) Claude Code, Codex, agy, or Copilot CLI changes in its settings, ask, and then change it |
-| `knowr connect AGENT --url URL --apply` | The same, for a knowr [on another computer](connecting-agents.md#from-another-computer) |
-| `knowr connect AGENT [--url URL] --files FOLDER` | Put the settings in a folder, for an agent [in a container](connecting-agents.md#in-a-container) |
+| `knowr connect AGENT... --apply` | Show what [connecting](connecting-agents.md) Claude Code, Codex, agy, or Copilot CLI, or several of them, changes in their settings, ask, and then change it |
+| `knowr connect AGENT... --url URL [--token-file FILE] --apply` | The same, for a knowr [on another computer](connecting-agents.md#from-another-computer). It shows a code to type there, unless a file has the token |
+| `knowr connect AGENT... [--url URL] --files FOLDER` | Put the settings in a folder, for an agent [in a container](connecting-agents.md#in-a-container) |
 | `knowr connect AGENT [--url URL]` | Print the steps that connect Claude Code, Claude Desktop, Codex, agy, or Copilot CLI |
 | `knowr client list` | List the [clients](connecting-agents.md#each-agents-id-and-token): each one's ID, name, type, device, permissions, spaces, and last use |
 | `knowr client add [NAME] [--tool AGENT] [--device NAME] [--type TYPE] [--allow PERMISSION] [--space S] [--every-space] [--expires TIME] [--user NAME]` | Add a client, and print its token once. Without a name, it's named after its tool. With a device, it's on that one, and named after it too |
