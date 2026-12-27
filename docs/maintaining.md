@@ -16,7 +16,7 @@ The last two exist only if you started [unattended distilling](distill.md#leave-
 
 knowr keeps an access log in `logs/access` in the data folder: one line of JSON for everything it's asked or does, with when, by which client, and the claims and pages it touched. It never has what was asked or answered. It's kept for a year (`logs.keep`), a file for each day.
 
-- **To look through it,** open **Activity** in the web UI. It starts with what agents and people did in the last 7 days. Choose a longer period, an action, a client, or only what was refused or failed, or search for a page, a claim, a session, or a client. Click a line for everything that was kept of it.
+- **To look through it,** open **Activity** in the web UI. It starts with what agents and people did in the last 7 days. Choose a longer period, an action, a client, a space, or only what was refused or failed, or search for a page, a claim, a session, or a client. Click a line for everything that was kept of it.
 - **To tell clients apart,** each has [an ID of its own](connecting-agents.md#each-agents-id-and-token), next to its name. Each line also has the user it belongs to.
 - **To find what's out of date,** open **Pages** and sort by **Least used**. Each page and claim also says when it was last used. That goes back only as far as the log does, so give a new log a few weeks. knowr never archives anything because it isn't used.
 

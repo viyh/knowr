@@ -91,8 +91,10 @@ function describe({ action, mode, trigger, reason }) {
 const ending = ({ action, outcome, reason }) => outcome !== "ok" && !ACTIONS[action]?.[3]?.[reason]
   && h("span", { class: `chip ${outcome === "failed" ? "remove" : "change"}` }, reason ? `${outcome}: ${reason}` : outcome);
 
+/** A space's name now, by its ID, if the user can still use it. */
+const named = (id) => state.spaces.find((space) => space.id === id)?.name;
 /** The name that an operation's space has now, if the user can still use it. */
-const spaceOf = ({ space_id: id }) => state.spaces.find((space) => space.id === id)?.name;
+const spaceOf = ({ space_id: id }) => named(id);
 const linkIn = (record, view, name, ...text) => (spaceOf(record) ? h("a", { href: `#/${[spaceOf(record), view, name].map(encodeURIComponent).join("/")}` }, text) : text);
 const pageLink = (record, path) => linkIn(record, "page", path, spaceOf(record) === state.space ? titleOf(path) : path);
 const listed = (nodes) => nodes.map((node, index) => [index > 0 && (index < nodes.length - 1 ? ", " : nodes.length > 2 ? ", and " : " and "), node]);
@@ -115,7 +117,9 @@ const signed = (record) => {
   return h("span", { class: `sign ${record.outcome === "failed" ? "bad" : look}` }, icon(sign));
 };
 const actionOf = (record) => [h("strong", null, record.action), " ", h("span", { class: "does" }, describe(record)[2])];
-const elsewhere = (record) => record.space && spaceOf(record) !== state.space && h("span", { class: "tag" }, spaceOf(record) ?? record.space);
+/** The spaces it's about, unless that's only the one that's open. */
+const elsewhere = (record) => (record.spaces.length > 1 ? h("span", { class: "tag", title: record.spaces.map((id) => named(id) ?? id).join(", ") }, few(record.spaces, (id) => named(id) ?? cut(id)))
+  : record.space && spaceOf(record) !== state.space && h("span", { class: "tag" }, spaceOf(record) ?? record.space));
 
 /** Up to a few of some items, and how many more there are. */
 const few = (items, show, thing) => items.length > 0 && listed([...items.slice(0, FEW).map(show), ...(items.length > FEW ? [thing ? count(items.length - FEW, `more ${thing}`) : `${items.length - FEW} more`] : [])]);
@@ -188,7 +192,7 @@ const PARTS = {
   pages: (path, record) => pageLink(record, path),
   sources: (source) => h("code", { title: "The checksum at the end of the source's file name" }, source),
   changes: (change, record) => linkIn(record, "change", change, code(change)),
-  spaces: (id) => state.spaces.find((space) => space.id === id)?.name ?? code(id),
+  spaces: (id) => named(id) ?? code(id),
   targets: (name, { mode }) => (mode === "log" ? h("a", { href: link("activity", new URLSearchParams({ period: "all", trigger: "any", search: name })) }, code(name)) : name),
 };
 
@@ -316,7 +320,7 @@ function choices(narrowed) {
   const asked = new URLSearchParams(narrowed);
   const among = (name, offered) => (asked.get(name) in offered ? asked.get(name) : Object.keys(offered)[0]);
   return {
-    period: among("period", PERIODS), trigger: among("trigger", TRIGGERS), outcome: among("outcome", OUTCOMES), client: asked.get("client") ?? "", search: asked.get("search") ?? "",
+    period: among("period", PERIODS), trigger: among("trigger", TRIGGERS), outcome: among("outcome", OUTCOMES), client: asked.get("client") ?? "", space: asked.get("space") ?? "", search: asked.get("search") ?? "",
     action: ["changes", ...Object.keys(TYPES), ...Object.keys(ACTIONS)].includes(asked.get("action")) ? asked.get("action") : "",
   };
 }
@@ -329,12 +333,12 @@ function start(period) {
 }
 
 /** What to ask the server for. */
-function asks({ period, trigger, action, client, outcome, search }) {
+function asks({ period, trigger, action, client, space, outcome, search }) {
   const since = start(period);
   return [
     ...(since ? [["since", since.toISOString()]] : []), ...TRIGGERS[trigger][1].map((one) => ["trigger", one]), ...OUTCOMES[outcome][1].map((one) => ["outcome", one]),
     ...(action === "changes" ? CHANGES : action ? [[action in TYPES ? "type" : "action", action]] : []),
-    ...(client ? [["client", client]] : []), ...(search ? [["search", search]] : []),
+    ...(client ? [["client", client]] : []), ...(space ? [["space", space]] : []), ...(search ? [["search", search]] : []),
   ];
 }
 
@@ -450,6 +454,7 @@ export function activityView(narrowed) {
     action: pick("action", "Action", [["", "Any action"], ["changes", "All except read"]].map(option("action")),
       Object.entries(TYPES).map(([type, actions]) => h("optgroup", { label: type }, option("action")([type, `Any ${type}`]), Object.keys(actions).map((name) => option("action")([name, name]))))),
     client: pick("client", "Client"),
+    ...(state.spaces.length > 1 || chosen.space ? { space: pick("space", "Space", [["", "Any space"], ...state.spaces.map(({ id, name }) => [id, name]), ...(chosen.space && !named(chosen.space) ? [[chosen.space, chosen.space]] : [])].map(option("space"))) } : {}),
     outcome: offered("outcome", "Outcome", OUTCOMES),
   };
   const offer = (clients) => {
