@@ -1,0 +1,283 @@
+"""Who can reach what: every route on both listeners, as every kind of caller."""
+
+import asyncio
+import json
+
+import pytest
+from starlette.responses import JSONResponse
+
+from knowr import listeners, passwords
+from knowr.instance import Instance, create_space
+from knowr.listeners import ADMIN_ROUTES, PORT_ROUTES, ROUTES, build_app
+from tests.conftest import serving
+
+SIGNED_IN = {"owner", "reviewer", "reader", "elsewhere"}
+CLIENTS = {"agent", "distilling agent", "automation", "vacuum", "distill", "agent elsewhere", "reader's agent"}
+STRANGERS = {"nobody", "made up", "removed", "signed out"}
+OWN_PART = "knowr's own part"
+WHO = {
+    "nothing": SIGNED_IN | CLIENTS | STRANGERS | {OWN_PART},
+    "anyone": SIGNED_IN | CLIENTS | {OWN_PART},
+    "user": SIGNED_IN,
+    "admin": {"owner"},
+    "ask": {"owner", "reviewer", "reader", "agent", "distilling agent", "automation", "reader's agent"},
+    "view": {"owner", "reviewer", "reader"},
+    "tell": {"owner", "reviewer", "agent", "distilling agent"},
+    "distill": {"owner", "reviewer", "distilling agent", "distill"},
+    "vacuum": {"owner", "reviewer", "vacuum"},
+    "decide": {"owner", "reviewer"},
+    "settings": {"owner"},
+    "erase": {"owner"},
+}
+"""Who gets through to a route in space me, by what the route needs."""
+KNOWR_WIDE = {"vacuum": {"owner", "vacuum"}, "distill": {"owner", "distill"}}
+"""Who gets through to a route that needs one of these, but isn't about a space."""
+
+
+async def reached(request):
+    return JSONResponse({"reached": True})
+
+
+@pytest.fixture(scope="module")
+def knowr(tmp_path_factory):
+    """Both listeners of a service whose routes only say that they were reached, and each caller's token or key."""
+    instance = Instance(tmp_path_factory.mktemp("permissions") / "data", tmp_path_factory.mktemp("cache"))
+    instance.init()
+    create_space(instance.spaces_dir / "team")
+    service = serving(instance)
+    users, clients, sign_ins = service.users, service.clients, service.sign_ins
+    hashed = passwords.hashed("a long password for tests")
+    owner = users.change(users.owner().id, name="owner", password=hashed, spaces={"me": "manager", "team": "manager"})
+    reviewer = users.add("alex", password=hashed, spaces={"me": "reviewer"})
+    reader = users.add("robin", password=hashed, spaces={"me": "reader"})
+    elsewhere = users.add("kim", password=hashed, spaces={"team": "manager"})
+    keys = {name: sign_ins.create(user.id, "browser", 600) for name, user in (("owner", owner), ("reviewer", reviewer), ("reader", reader), ("elsewhere", elsewhere))}
+    for name, type, user, spaces, permissions in (
+        ("agent", "agent", owner, ["me"], None),
+        ("distilling agent", "agent", owner, ["me"], ["ask", "tell", "distill"]),
+        ("automation", "automation", owner, ["me"], None),
+        ("vacuum", "vacuum", owner, ["me"], None),
+        ("distill", "distill", None, [], None),
+        ("agent elsewhere", "agent", owner, ["team"], ["ask", "tell", "distill"]),
+        ("reader's agent", "agent", reader, ["me", "team"], ["ask", "tell", "distill"]),
+        ("removed", "agent", owner, ["me"], ["ask", "tell", "distill"]),
+    ):
+        client, keys[name] = clients.add(name.replace(" ", "-").replace("'", ""), type, user and user.id, spaces, permissions, expires="2999-01-01T00:00:00Z")
+    clients.remove(client.id)
+    keys["signed out"] = sign_ins.create(owner.id, "browser", 600)
+    sign_ins.end(keys["signed out"])
+    keys[OWN_PART] = service.callers.own_part
+    keys["made up"] = "knowr_" + "a" * 52
+    stubbed = lambda routes: [(method, path, reached, need) for method, path, _, need in routes]
+    with pytest.MonkeyPatch.context() as patch:
+        for name in ("ROUTES", "ADMIN_ROUTES", "PORT_ROUTES"):
+            patch.setattr(listeners, name, stubbed(getattr(listeners, name)))
+        apps = {"socket": build_app(service, local=True), "port": build_app(service, local=False)}
+    yield apps, keys
+    service.close()
+
+
+def send(app, method: str, path: str, key: str | None = None, **headers: str) -> int:
+    """The status of a request to an app."""
+    sent = {"host": "localhost", **({"authorization": f"Bearer {key}"} if key else {}), **headers}
+    scope = {"type": "http", "method": method, "path": path, "raw_path": path.encode(), "query_string": b"", "headers": [(name.encode(), value.encode()) for name, value in sent.items()], "scheme": "http", "server": ("localhost", 80), "client": ("127.0.0.1", 1), "http_version": "1.1", "root_path": ""}
+    statuses = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def answered(message):
+        if message["type"] == "http.response.start":
+            statuses.append(message["status"])
+
+    asyncio.run(app(scope, receive, answered))
+    return statuses[0]
+
+
+def filled(path: str) -> str:
+    """A route's path in space me."""
+    for name, value in {"space": "me", "tool": "codex", "name": "receipt", "client": "c_aaaaaaaaaaaa", "user": "u_aaaaaaaaaaaa", "record": "x", "action": "pause", "change": "c0000000a", "claim": "k000000"}.items():
+        path = path.replace(f"{{{name}}}", value)
+    assert "{" not in path
+    return path
+
+
+@pytest.mark.parametrize("listener", ["port", "socket"])
+@pytest.mark.parametrize("who", sorted(SIGNED_IN | CLIENTS | STRANGERS | {OWN_PART}))
+def test_each_caller_reaches_only_what_it_may(knowr, listener, who):
+    apps, keys = knowr
+    if (who, listener) == ("nobody", "socket"):
+        pytest.skip("the socket's own rule for a request with no token")
+    routes = {"port": ROUTES + PORT_ROUTES, "socket": ROUTES + ADMIN_ROUTES}[listener]
+    for method, path, _, need in routes:
+        status = send(apps[listener], method, filled(path), keys.get(who))
+        known = who != OWN_PART or listener == "socket" or need == "nothing"
+        wanted = known and who in (WHO if "{space}" in path else WHO | KNOWR_WIDE)[need] and not (who in CLIENTS and path.startswith("/v0/admin/"))
+        assert (status == 200) == wanted, (method, path, need, status)
+        if not wanted:
+            assert status == 401 if who in STRANGERS or not known else status in (403, 404), (method, path, need, status)
+
+
+def test_administration_is_never_on_the_port(knowr):
+    apps, keys = knowr
+    for method, path, _, _ in ADMIN_ROUTES:
+        assert path.startswith("/v0/admin/") and send(apps["port"], method, filled(path), keys["owner"]) == 404, path
+    assert not [path for _, path, _, _ in ROUTES + PORT_ROUTES if "admin" in path]
+
+
+def test_no_client_reaches_administration_whatever_it_was_given(knowr):
+    apps, keys = knowr
+    for who in CLIENTS:
+        assert {send(apps["socket"], method, filled(path), keys[who]) for method, path, _, _ in ADMIN_ROUTES} <= {403, 404}
+
+
+def test_every_route_says_what_it_needs():
+    for method, path, _, need in ROUTES + ADMIN_ROUTES + PORT_ROUTES:
+        assert need in WHO, (method, path)
+        assert ("{space}" in path) == (need not in ("nothing", "anyone", "user", "admin")) or path in ("/v0/vacuum", "/v0/model"), (method, path)
+    assert [path for _, path, _, need in ROUTES + ADMIN_ROUTES + PORT_ROUTES if need == "nothing"] == ["/v0/health", "/v0/sign-in", "/v0/setup"]
+    changes = {(method, path.removeprefix("/v0/admin/")) for method, path, _, need in ADMIN_ROUTES if need == "user" and method != "GET"}
+    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}")}
+
+
+def test_a_page_somewhere_else_is_refused_even_with_a_token(knowr):
+    apps, keys = knowr
+    assert send(apps["port"], "POST", "/v0/s/me/ask", keys["agent"], origin="https://eve.example") == 403
+    assert send(apps["port"], "POST", "/v0/s/me/ask", keys["agent"], host="eve.example") == 403
+
+
+# A real service
+
+
+@pytest.fixture(scope="module")
+def team(served):
+    """A service with a second space and someone who can only add to it, who is signed in."""
+    served.owner = served.signed_in()
+    served.cli("space", "create", "crew")
+    assert served.local("POST", "/v0/admin/users", {"name": "alex", "password": "another long password", "spaces": {"crew": "contributor"}}).status == 200
+    signed_in = served.local("POST", "/v0/sign-in", {"name": "alex", "password": "another long password"})
+    served.alex = {"Authorization": f"Bearer {signed_in.body['key']}"}
+    return served
+
+
+def test_a_user_cant_give_a_client_more_than_they_have(team):
+    add = lambda headers, **body: team.local("POST", "/v0/admin/clients", {"name": "codex", "spaces": ["crew"], **body}, headers=headers)
+    assert add(team.alex, spaces=["me"]).body == {"error": "alex has no space named 'me'"}
+    assert add(team.alex, permissions=["decide"]).status == 403
+    for type, status in (("distill", 403), ("person", 400)):
+        assert add(team.alex, type=type).status == status
+    refused = add(team.alex, user="owner")
+    assert (refused.status, refused.body) == (403, {"error": "only an administrator can add a client for someone else"})
+    added = add(team.alex)
+    assert added.status == 200 and added.body["client"]["permissions"] == ["ask", "tell"]
+    assert add(team.owner, name="for-alex", user="alex").body["client"]["user"] == added.body["client"]["user"]
+
+
+def test_a_clients_permissions_change_at_once_and_its_token_stays(team):
+    added = team.local("POST", "/v0/admin/clients", {"name": "changed", "spaces": ["crew"]}, headers=team.alex).body
+    change = lambda headers, **body: team.local("POST", f"/v0/admin/clients/{added['client']['id']}", body, headers=headers)
+    distill = lambda: team.http("POST", "/v0/s/crew/distill", {}, token=added["token"]).status
+    assert distill() == 403
+    assert change(team.alex, permissions=["ask", "distill"]).body["client"]["permissions"] == ["ask", "distill"] and distill() == 200
+    assert team.http("POST", "/v0/s/crew/tell", {"source": "The crew meets on Mondays.\n"}, token=added["token"]).status == 403
+    for body, status in (({"permissions": ["decide"]}, 403), ({"permissions": ["vacuum"]}, 400), ({"permissions": []}, 400), ({"spaces": ["me"]}, 404), ({}, 400)):
+        assert change(team.alex, **body).status == status, body
+    assert change(team.owner, spaces=["me"]).status == 404
+    shared = team.local("POST", "/v0/admin/clients", {"name": "shared", "type": "distill"}, headers=team.owner).body["client"]
+    assert team.local("POST", f"/v0/admin/clients/{shared['id']}", {"permissions": ["distill"]}, headers=team.owner).status == 400
+
+
+def test_a_user_sees_and_changes_only_their_own_clients(team):
+    mine = team.local("POST", "/v0/admin/clients", {"name": "mine", "spaces": ["me"]}, headers=team.owner).body["client"]
+    theirs = team.local("POST", "/v0/admin/clients", {"name": "theirs", "spaces": ["crew"]}, headers=team.alex).body["client"]
+    listed = lambda headers: {client["name"] for client in team.local("GET", "/v0/admin/clients", headers=headers).body["clients"]}
+    assert "mine" not in listed(team.alex) and {"mine", "theirs"} <= listed(team.owner)
+    for method, end, body in (("POST", "", {"permissions": ["ask"]}), ("POST", "/token", None), ("DELETE", "", None)):
+        assert team.local(method, f"/v0/admin/clients/{mine['id']}{end}", body, headers=team.alex).status == 404
+    assert team.local("DELETE", f"/v0/admin/clients/{theirs['id']}", headers=team.owner).status == 200 and "theirs" not in listed(team.alex)
+
+
+def test_health_shows_a_user_only_whats_theirs(team):
+    report = lambda token, id, part, **state: team.local("POST", "/v0/reports", {"id": id, "part": part, "every": 5, "state": state}, headers={"Authorization": f"Bearer {token}"}).status
+    tokens = {name: team.local("POST", "/v0/admin/clients", {"name": name, "spaces": [space]}, headers=headers).body["token"] for name, space, headers in (("owners-codex", "me", team.owner), ("alexs-codex", "crew", team.alex))}
+    distill = team.local("POST", "/v0/admin/clients", {"name": "distiller", "type": "distill"}, headers=team.owner).body["token"]
+    secret = team.local("POST", "/v0/s/me/tell", {"source": "The safe is behind the clock.\n"}, headers=team.owner).body["change"]
+    failures = [{"space": space, "change": "c0000000b", "when": "2026-03-04T08:00:00+00:00", "tries": 3} for space in ("me", "crew")]
+    assert report(tokens["owners-codex"], "00000000000000d1", "mcp", calls=1) == report(tokens["alexs-codex"], "00000000000000d2", "mcp", calls=1) == 200
+    assert report(distill, "00000000000000d3", "distill", name="toy", space=None, working={"space": "me", "change": secret}, failures=failures, given_up=2, problem="me/c0000000b: still queued") == 200
+    team.http("POST", "/v0/s/me/ask", {"query": "safe"}, token=tokens["owners-codex"])
+    seen = {who: team.local("GET", "/v0/admin/health", headers=headers).body for who, headers in (("owner", team.owner), ("alex", team.alex))}
+    assert {"owners-codex", "alexs-codex", "distiller"} <= {client["name"] for client in seen["owner"]["clients"]} and "me" in seen["owner"]["week"]
+    assert [part["state"]["working"]["name"] for part in seen["owner"]["parts"] if part["part"] == "distill"] == ["The safe is behind the clock."]
+    assert report(tokens["owners-codex"], "00000000000000d4", "distill", name="toy") == report(team.alex["Authorization"].split()[1], "00000000000000d4", "distill", name="toy") == 403
+    assert report(team.owner["Authorization"].split()[1], "00000000000000d4", "vacuum", folders=[]) == 200
+    assert {client["user"] for client in seen["alex"]["clients"]} == {"alex"} and "me" not in seen["alex"]["week"]
+    assert [part["id"] for part in seen["alex"]["parts"] if part["part"] == "mcp"] == ["00000000000000d2"]
+    [watcher] = [part for part in seen["alex"]["parts"] if part["part"] == "distill"]
+    assert (watcher["state"].get("working"), watcher["state"]["failures"], watcher["state"]["given_up"]) == (None, failures[1:], 1)
+    assert seen["alex"]["problems"] == [] and "safe" not in json.dumps(seen["alex"]) and secret not in json.dumps(seen["alex"])
+
+
+def test_taking_a_role_away_takes_it_from_their_clients_at_once(team):
+    token = team.local("POST", "/v0/admin/clients", {"name": "demoted", "spaces": ["crew"]}, headers=team.alex).body["token"]
+    tell = lambda: team.http("POST", "/v0/s/crew/tell", {"source": "The crew meets on Tuesdays.\n"}, token=token).status
+    assert tell() == 200
+    alex = lambda role: team.local("POST", "/v0/admin/users/alex", {"spaces": role}, headers=team.owner).status
+    assert alex({"crew": "reader"}) == 200 and tell() == 403
+    assert alex({}) == 200 and tell() == 404
+    assert alex({"crew": "contributor"}) == 200 and tell() == 200
+
+
+def test_removing_a_user_ends_their_clients_and_sign_ins(team):
+    team.local("POST", "/v0/admin/users", {"name": "kim", "password": "yet another long password", "spaces": {"crew": "reader"}}, headers=team.owner)
+    key = team.local("POST", "/v0/sign-in", {"name": "kim", "password": "yet another long password"}).body["key"]
+    kim = {"Authorization": f"Bearer {key}"}
+    token = team.local("POST", "/v0/admin/clients", {"name": "codex", "spaces": ["crew"], "permissions": ["ask"]}, headers=kim).body["token"]
+    assert team.http("POST", "/v0/s/crew/ask", {}, token=token).status == 200
+    assert team.local("DELETE", "/v0/admin/users/kim", headers=team.owner).body["clients"] == ["codex"]
+    assert team.http("POST", "/v0/s/crew/ask", {}, token=token).status == 401 and team.local("GET", "/v0/admin/me", headers=kim).status == 401
+
+
+def test_an_agent_cant_undo_erase_settle_or_make_a_client(team):
+    token = team.client("eager", "write", "me")
+    agent = {"Authorization": f"Bearer {token}"}
+    for method, path in (("POST", "s/me/changes/c0000000a/undo"), ("POST", "s/me/changes/c0000000a/approve"), ("POST", "s/me/erase"), ("POST", "s/me/settings"), ("POST", "clients"), ("POST", "users"), ("GET", "log")):
+        assert team.local(method, f"/v0/admin/{path}", {} if method == "POST" else None, headers=agent).status == 403, path
+        assert team.http(method, f"/v0/admin/{path}", {} if method == "POST" else None, token=token).status == 404, path
+
+
+def test_two_containers_of_one_agent_are_two_clients(team):
+    tokens = [team.local("POST", "/v0/admin/clients", {"name": "codex-box", "number": True}, headers=team.owner).body for _ in range(2)]
+    assert [added["client"]["name"] for added in tokens] == ["codex-box", "codex-box-2"]
+    for added in tokens:
+        team.http("POST", "/v0/s/me/ask", {}, token=added["token"], headers={"User-Agent": "codex-mcp-client/1.0"})
+    team.stop()
+    records = [json.loads(line) for path in sorted((team.root / "data" / "logs" / "access").rglob("*.jsonl")) for line in path.read_text().splitlines()]
+    last = [(record["client"], record["client_id"], record["client_name"], record["user"]) for record in records if record["action"] == "ask"][-2:]
+    assert last == [("codex-mcp-client", added["client"]["id"], added["client"]["name"], "owner") for added in tokens]
+    team.start()
+
+
+def test_passwords_change_and_sign_out_everywhere(team):
+    before = dict(team.alex)
+    changed = team.local("POST", "/v0/admin/password", {"password": "another long password", "new": "one more long password"}, headers=team.alex)
+    assert changed.status == 200 and team.local("GET", "/v0/admin/me", headers=before).status == 401
+    team.alex = {"Authorization": f"Bearer {changed.body['key']}"}
+    assert team.local("POST", "/v0/admin/password", {"password": "not it", "new": "one more long password"}, headers=team.alex).status == 403
+    assert team.local("POST", "/v0/sign-in", {"name": "alex", "password": "another long password"}).status == 401
+    assert team.local("POST", "/v0/admin/sign-out", headers=team.alex).status == 200 and team.local("GET", "/v0/admin/me", headers=team.alex).status == 401
+    assert "long password" not in team.logged() + "".join(path.read_text() for path in (team.root / "data" / "logs" / "access").rglob("*.jsonl"))
+
+
+def test_setup_gives_the_owner_a_name_and_a_password_once(serve):
+    served = serve(KNOWR_UI_PORT="1").start()
+    assert served.local("POST", "/v0/sign-in", {"name": "local", "password": "a long password for tests"}).status == 409
+    code = served.cli("setup").stdout.split("#setup=")[1].split()[0]
+    set_up = lambda **body: served.http("POST", "/v0/setup", {"code": code, "name": "sam", "password": "a long password for tests", **body})
+    assert (set_up(code="wrong").status, set_up(password="short").status, set_up(name="Not OK").status) == (401, 400, 400)
+    done = set_up()
+    assert done.status == 200 and done.body["user"]["admin"] and set_up().status == 401
+    assert served.local("GET", "/v0/admin/me", headers={"Authorization": f"Bearer {done.body['key']}"}).body["user"]["name"] == "sam"
+    again = served.cli("setup")
+    assert again.returncode == 1 and "has an owner already" in again.stderr and served.cli("setup", "--reset").returncode == 0
+    assert code not in served.logged()

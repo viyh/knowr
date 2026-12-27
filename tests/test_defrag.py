@@ -9,10 +9,9 @@ from knowr.close import Group
 from knowr.index import Index
 from knowr.instance import Space
 from knowr.pages import parse_page
-from knowr.service import Service
-from knowr.tokens import TokenStore
 from knowr.worksheets import Worksheets
 from tests.test_index import commit, page, versions
+from tests.conftest import serving
 
 BOAT, CREW, RULES = "pages/reference/boat.md", "pages/reference/crew.md", "pages/policy/safety.md"
 RAW = "raw/2026/12/notes-00000000.md"
@@ -543,7 +542,7 @@ def test_a_topic_stays_when_its_subpage_cant_take_it(space):
 
 
 def test_the_service_runs_it_when_its_time_and_on_request(instance, monkeypatch):
-    service = Service(instance, TokenStore(instance.root / "tokens.yaml"))
+    service = serving(instance)
     monkeypatch.setattr(service, "chosen", lambda: "tern")
     space = instance.space("me")
     commit(space, {RAW: "Notes.\n", BOAT: page(("A", "k111111", "Tern is blue.", None)), CREW: page(("A", "k222222", "Tern is blue.", None))})
@@ -696,7 +695,7 @@ def test_pages_cant_join_under_a_kind_of_page(boats, title):
 
 
 def test_the_health_page_says_what_is_being_distilled_and_the_stage(instance, monkeypatch):
-    service = Service(instance, TokenStore(instance.root / "tokens.yaml"))
+    service = serving(instance)
     monkeypatch.setattr(service, "chosen", lambda: "tern")
     space = instance.space("me")
     commit(space, {RAW: "Notes.\n", BOAT: page(("A", "k111111", "Tern is blue.", None)), CREW: page(("A", "k222222", "Tern is blue.", None))})
@@ -731,7 +730,7 @@ def test_the_log_says_what_a_defrag_looked_at(boats):
     space, _ = boats
     answered(boats, SAME)
     answered(boats, Group("strays", ("k444444",), into=BOAT), move(BOAT, "Crew", "k444444"))
-    found = review.recent(space.repo, datetime.now().astimezone() - timedelta(hours=1))
+    found = review.recent(space.repo, space.senders, datetime.now().astimezone() - timedelta(hours=1))
     assert [(item["name"], item["counts"]) for item in found if item["sources"] == ["told via defrag"]] == [("Look at 1 stray claim for boat", {"move_claims": 1}), ("Merge 2 similar claims", {})]
     since = datetime.now().astimezone() - timedelta(hours=1)
-    assert review.recent(space.repo, since, 1) == found[:1] and review.recent(space.repo, datetime.now().astimezone() + timedelta(hours=1)) == []
+    assert review.recent(space.repo, space.senders, since, 1) == found[:1] and review.recent(space.repo, space.senders, datetime.now().astimezone() + timedelta(hours=1)) == []

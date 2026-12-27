@@ -3,7 +3,7 @@
 import pytest
 
 from knowr.files import FileError, load_json, load_yaml, parse_yaml, schema
-from knowr.instance import DEFAULT_CONFIG, DEFAULT_APPROVALS, DEFAULT_TOKENS
+from knowr.instance import DEFAULT_CONFIG, DEFAULT_APPROVALS
 
 SHA = "0" * 64
 
@@ -18,7 +18,7 @@ def error(text: str, schema_name: str = "config") -> FileError:
     return caught.value
 
 
-@pytest.mark.parametrize("name", ["config", "approvals", "tokens", "frontmatter", "envelope"])
+@pytest.mark.parametrize("name", ["config", "approvals", "clients", "users", "frontmatter", "envelope"])
 def test_schemas_are_valid(name):
     assert schema(name)["$id"] == f"urn:knowr:schema:{name}:0"
 
@@ -29,7 +29,6 @@ def test_default_files_match_the_schema_defaults():
     assert parse_yaml("version: 0\n", "approvals", "approvals.yaml")["defaults"] == approvals["defaults"]
     assert approvals["rules"][2] == {"kind": ["procedure", "policy"], "stale_after": "365d"}
     assert parse_yaml("version: 0\n", "approvals", "approvals.yaml")["wait"] == approvals["wait"]
-    assert parse_yaml(DEFAULT_TOKENS, "tokens", "tokens.yaml") == {"version": 0, "tokens": []}
 
 
 def test_values_take_the_types_the_schema_declares():

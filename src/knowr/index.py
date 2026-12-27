@@ -19,10 +19,11 @@ from knowr import approvals, changes, files, meaning
 from knowr.git import Repo
 from knowr.instance import Space, is_page_path
 from knowr.pages import Page, parse_page
+from knowr.users import sender
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "14"
+SCHEMA_VERSION = "15"
 FILE_MODES = ("100644", "100755")
 VECTOR_BATCH = 64
 QUICK = 256
@@ -50,7 +51,7 @@ CREATE TABLE claim_source (claim_id VARCHAR, raw_path VARCHAR, line_from INTEGER
 CREATE TABLE raw_source (path VARCHAR, blob VARCHAR, sha256 VARCHAR, received_at VARCHAR, channel VARCHAR,
     trust VARCHAR, origin_tool VARCHAR, origin_label VARCHAR, origin_path VARCHAR, origin_previous VARCHAR, origin_project VARCHAR,
     origin_modified_at VARCHAR,
-    origin_deleted BOOLEAN, origin_uncollected BOOLEAN, change VARCHAR, status VARCHAR, token VARCHAR);
+    origin_deleted BOOLEAN, origin_uncollected BOOLEAN, change VARCHAR, status VARCHAR, sender VARCHAR);
 CREATE TABLE change (id VARCHAR, head VARCHAR, status VARCHAR, updated TIMESTAMP);
 CREATE TABLE every_doc (id BIGINT NOT NULL, kind VARCHAR, page VARCHAR, section INTEGER, claim_id VARCHAR,
     raw_path VARCHAR, line_from INTEGER, line_to INTEGER, text VARCHAR, passage VARCHAR, archived BOOLEAN);
@@ -798,5 +799,5 @@ def _source_row(path: str, blob: str, envelope: bytes | None, change: str | None
     return (
         path, blob, fields.get("sha256"), fields.get("received_at"), fields.get("channel"), fields.get("trust"),
         origin.get("tool"), origin.get("label"), origin.get("path"), origin.get("previous"), origin.get("project"), origin.get("modified_at"),
-        origin.get("deleted") is True, origin.get("uncollected") is True, change, status, fields.get("token"),
+        origin.get("deleted") is True, origin.get("uncollected") is True, change, status, sender(fields),
     )  # fmt: skip

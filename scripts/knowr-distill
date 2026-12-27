@@ -3,7 +3,8 @@
 # Docker. It reaches knowr through the socket and the model backend through
 # the network, and sees only models.yaml and the models' key files, each
 # mounted read-only, and the folder failed-runs, where it saves the replies
-# of runs that fail.
+# of runs that fail. It has a token of its own, kept for the next time in
+# ~/.config/knowr.
 set -eu
 
 usage() {
@@ -155,11 +156,20 @@ failed=$data/failed-runs
 mountable "$failed"
 [ ! -L "$failed" ] || die "$failed is a link"
 set -- "$@" --mount "type=bind,src=$failed,dst=/data/failed-runs"
+kept=${HOME:?}/.config/knowr/$container-distill
+mountable "$kept"
+set -- "$@" -e KNOWR_TOKEN_FILE=/run/secrets/knowr-token --mount "type=bind,src=$kept,dst=/run/secrets/knowr-token,readonly"
 set -- "$@" --mount type=tmpfs,dst=/var/cache/knowr,readonly "$image" knowr distill
 
 if [ -z "$print_only" ]; then
+    KNOWR_SIGN_IN=$(cat "$HOME/.config/knowr/sign-in" 2>/dev/null || true)
+    export KNOWR_SIGN_IN
     # The model, from the command or as chosen before.
-    model=$(docker exec "$container" knowr model use ${model:+"$model"} </dev/null) || exit 1
+    model=$(docker exec --env KNOWR_SIGN_IN "$container" knowr model use ${model:+"$model"} </dev/null) || exit 1
+    # Its own token, made the first time, which needs an administrator to be signed in.
+    token=$({ cat "$kept" 2>/dev/null || true; } | docker exec -i --env KNOWR_SIGN_IN "$container" knowr client add knowr-distill \
+        --type distill --computer "$(hostname)" --number --kept) || exit 1
+    (umask 077 && mkdir -p "${kept%/*}" && printf '%s\n' "$token" >"$kept.new" && mv -f "$kept.new" "$kept") || die "can't write $kept"
     [ -n "${KNOWR_QUIET:-}" ] || printf '%s\n' "$model" >&2
     mkdir -p "$failed"
     chmod 700 "$failed"

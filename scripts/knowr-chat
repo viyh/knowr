@@ -7,7 +7,8 @@
 
 The chat starts with knowr's topic map, and each message gets the notes that match it, as the Claude Code hooks add
 them. The model can also ask knowr and tell it things. knowr runs in its container (KNOWR_CONTAINER, default:
-knowr), and Ollama answers at OLLAMA_HOST (default: 127.0.0.1:11434).
+knowr), and Ollama answers at OLLAMA_HOST (default: 127.0.0.1:11434). The chat can only ask and tell, with a token of
+its own, which it keeps in ~/.config/knowr. The first chat needs you to be signed in (knowr login).
 
 Usage:
     scripts/knowr-chat MODEL                  start a chat (/clear starts over, /bye exits)
@@ -17,11 +18,13 @@ Usage:
 import argparse
 import json
 import os
+import socket
 import subprocess
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 try:
     import readline  # noqa: F401 - line editing and history for input()
@@ -73,12 +76,37 @@ class ServiceError(Exception):
     """Ollama or knowr could not be reached, or refused a request."""
 
 
-def knowr(args: list[str], stdin: str = "") -> str:
-    """Runs the knowr CLI in its container and returns what it prints."""
-    container = os.environ.get("KNOWR_CONTAINER") or "knowr"
+CONTAINER = os.environ.get("KNOWR_CONTAINER") or "knowr"
+PRIVATE = Path.home() / ".config" / "knowr"
+
+
+def read(path: Path) -> str:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def keep_token(space: str) -> None:
+    """Keeps the chat's own token: the one it has, if it still works, or a new one."""
+    kept = PRIVATE / f"{CONTAINER}-chat"
+    os.environ["KNOWR_SIGN_IN"] = read(PRIVATE / "sign-in")
+    token = knowr(["client", "add", "knowr-chat", "--space", space, "--computer", socket.gethostname(), "--number", "--kept"], read(kept), "KNOWR_SIGN_IN").strip()
+    if token != read(kept):
+        PRIVATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        new = kept.with_name(kept.name + ".new")
+        new.unlink(missing_ok=True)
+        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+            file.write(token + "\n")
+        new.replace(kept)
+    os.environ["KNOWR_TOKEN"] = token
+
+
+def knowr(args: list[str], stdin: str = "", secret: str = "KNOWR_TOKEN") -> str:
+    """Runs the knowr CLI in its container, with the token or sign-in in the variable secret, and returns what it prints."""
     try:
         done = subprocess.run(
-            ["docker", "exec", "-i", "-e", "KNOWR_CLIENT=knowr-chat", container, "knowr", *args], input=stdin, capture_output=True, text=True, timeout=120
+            ["docker", "exec", "-i", "-e", "KNOWR_CLIENT=knowr-chat", "-e", secret, CONTAINER, "knowr", *args], input=stdin, capture_output=True, text=True, timeout=120
         )
     except FileNotFoundError:
         raise ServiceError("docker isn't installed, or isn't on PATH") from None
@@ -218,6 +246,7 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
+        keep_token(args.space)
         notes = context({"hook_event_name": "SessionStart"}, args.space)
     except (ServiceError, ValueError, KeyError) as error:
         sys.exit(f"knowr-chat: can't reach knowr: {error}")

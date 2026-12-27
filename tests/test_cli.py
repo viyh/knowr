@@ -42,18 +42,17 @@ def test_mcp_without_the_adapter(monkeypatch, capsys):
 
 
 def test_cli_constants_match_the_core():
-    from knowr import api, instance, tokens
+    from knowr import api, instance
 
     assert cli.DEFAULT_SPACE == instance.DEFAULT_SPACE
-    assert cli.SCOPES == tokens.SCOPES
     assert cli.SCHEMAS == api.SCHEMAS
 
 
-def test_token_generate_needs_no_service(monkeypatch, tmp_path, capsys):
-    from knowr.tokens import TOKEN
+def test_making_a_token_needs_no_service(monkeypatch, tmp_path, capsys):
+    from knowr.clients import TOKEN
 
     monkeypatch.setenv("KNOWR_SOCKET", str(tmp_path / "missing.sock"))
-    assert cli.main(["token", "generate"]) == 0
+    assert cli.main(["client", "generate"]) == 0
     assert TOKEN.fullmatch(capsys.readouterr().out.strip())
 
 
@@ -159,3 +158,23 @@ def test_a_watcher_takes_the_services_time_zone_unless_tz_is_set(monkeypatch):
 def test_a_citation_says_when_it_is_for_something_kept():
     sources = [{"path": "raw/new.md", "from": 1, "to": 2, "kept": False}, {"path": "raw/old.md", "from": 3, "to": 3, "kept": True}]
     assert screen.cite(sources, {"raw/new.md": 1}, False) == " [1-2, kept from raw/old.md#L3]"
+
+
+def test_a_kept_token_is_printed_again_only_while_it_works(served):
+    served.cli("space", "create", "garden")
+    add = lambda held="", *more: served.cli("client", "add", "knowr-vacuum", "--type", "vacuum", "--computer", "Desk.example", "--number", "--kept", *more, input=held)
+    first = add()
+    assert first.returncode == 0 and "added knowr-vacuum-desk (c_" in first.stderr
+    again = add(first.stdout)
+    assert (again.stdout, again.stderr) == (first.stdout, "")
+    for held, more in (("knowr_made-up", []), (first.stdout, ["--space", "garden"])):
+        other = add(held, *more)
+        assert other.returncode == 0 and other.stdout != first.stdout and "added knowr-vacuum-desk-" in other.stderr
+
+
+def test_client_set_changes_what_a_client_can_do(served):
+    served.cli("client", "add", "changes")
+    changed = served.cli("client", "set", "changes", "--allow", "ask", "--allow", "distill")
+    assert (changed.returncode, changed.stdout) == (0, "changes can ask, distill in me.\n")
+    assert "--allow or --space" in served.cli("client", "set", "changes").stderr
+    assert "can't have" in served.cli("client", "set", served.local("POST", "/v0/admin/clients", {"name": "fixed", "type": "vacuum"}).body["client"]["id"], "--allow", "ask").stderr

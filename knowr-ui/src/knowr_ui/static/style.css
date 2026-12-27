@@ -487,6 +487,14 @@ button.info .icon, summary button.info .icon { width: 15px; height: 15px; color:
 .welcome { min-height: 100dvh; display: grid; justify-items: center; align-content: center; gap: 14px; padding: 24px; text-align: center; }
 .welcome p { max-width: 46ch; color: var(--soft); }
 .welcome .problem { color: var(--remove); }
+.sign-in { display: grid; gap: 12px; width: min(320px, 100%); text-align: left; }
+.sign-in label { display: grid; gap: 5px; font-size: 13.5px; color: var(--soft); }
+.sign-in input { width: 100%; }
+.sign-in button { justify-content: center; margin-top: 4px; }
+.sign-in .problem:empty { display: none; }
+.welcome details { display: grid; justify-items: center; max-width: 46ch; color: var(--soft); }
+.welcome details[open] summary { margin-bottom: 10px; }
+.welcome details .command { margin-top: 12px; }
 .command { display: flex; align-items: center; gap: 14px; padding: 8px 8px 8px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
 .command code { font-size: 14px; }
 
@@ -615,6 +623,7 @@ pre.kept-text { max-height: 420px; overflow-y: auto; padding: 10px 12px; border:
 .standing.wait { color: var(--change); }
 .standing.bad { color: var(--remove); }
 .controls { display: flex; gap: 6px; }
+td .controls label { display: flex; align-items: center; gap: 6px; margin-right: 6px; }
 td .controls { flex-wrap: wrap; align-items: center; justify-content: flex-end; }
 .controls:empty { display: none; }
 .controls button, .controls .button { min-height: 30px; padding: 0 10px; border-radius: 8px; font-size: 13px; }
@@ -626,6 +635,14 @@ td .controls { flex-wrap: wrap; align-items: center; justify-content: flex-end; 
 .connect summary { width: fit-content; padding-right: 6px; font-weight: 580; color: var(--accent); }
 .connect summary .icon { color: inherit; }
 .connect .chooser { margin: 11px 0 3px; }
+.made { display: grid; justify-items: start; gap: 9px; margin-bottom: 14px; padding: 13px 15px; border: 1px solid var(--accent); border-radius: 12px; }
+.made .copyable { width: 100%; margin-top: 0; }
+.adding .chooser { margin: 11px 0; }
+.adding .chooser input { width: 210px; }
+.adding .given { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.adding .given label { display: flex; align-items: center; gap: 7px; }
+.adding .given input[type="date"] { width: auto; }
+.adding .faint { margin: 9px 0; }
 .setup p { margin-top: 9px; color: var(--soft); overflow-wrap: anywhere; }
 .docs { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; }
 .docs .icon { width: 15px; height: 15px; }
@@ -796,6 +813,13 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
   .resources thead { display: none; }
   .box .resources td { padding-right: 0; }
   .resources td::before { content: attr(data-label); display: block; color: var(--soft); font-size: 12.5px; }
+  .connections, .connections tbody { display: block; }
+  .connections thead { display: none; }
+  .connections tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 9px 0; border-top: 1px solid var(--line); }
+  .box .connections td { padding: 3px 8px 3px 0; border: 0; }
+  .connections :is(td:first-child, td:last-child) { grid-column: 1 / -1; }
+  .connections td:last-child .controls { justify-content: flex-start; }
+  .connections td:not(:first-child)[data-label]::before { content: attr(data-label); display: block; color: var(--soft); font-size: 12.5px; }
   :root { --name: 122px; }
   .box-head { align-items: flex-start; min-height: 0; }
   .box-head h2 { min-height: 28px; }

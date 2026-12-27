@@ -1,6 +1,6 @@
-// Requests to the web UI's server, with this browser's session key.
+// Requests to the web UI's server, with this browser's sign-in key.
 
-const KEY = "knowr-session";
+const KEY = "knowr-sign-in";
 
 export class ApiError extends Error {
   constructor(status, message, data = {}) {
@@ -29,21 +29,23 @@ async function send(method, url, body) {
 export const signedIn = () => localStorage.getItem(KEY) !== null;
 export const forget = () => localStorage.removeItem(KEY);
 
-export async function signIn(code) {
-  localStorage.setItem(KEY, (await send("POST", "/sign-in", { code })).session);
-}
+const path = (...parts) => "/api/" + parts.map(encodeURIComponent).join("/");
+const keep = (found) => localStorage.setItem(KEY, found.key);
+
+export const signIn = async (name, password) => keep(await send("POST", "/sign-in", { name, password }));
+export const setUp = async (code, name, password) => keep(await send("POST", "/setup", { code, name, password }));
+export const changePassword = async (password, next) => keep(await send("POST", path("password"), { password, new: next }));
 
 export async function signOut() {
-  await send("POST", "/sign-out", {}).catch(() => {});
+  await send("POST", path("sign-out"), {}).catch(() => {});
   forget();
 }
 
 export async function signOutAll() {
-  await send("POST", "/sign-out-all", {});
+  await send("POST", path("sign-out-all"), {});
   forget();
 }
 
-const path = (...parts) => "/api/" + parts.map(encodeURIComponent).join("/");
 const query = (values) => "?" + new URLSearchParams(values);
 
 export const spaces = async () => (await send("GET", path("spaces"))).spaces;
@@ -66,7 +68,10 @@ export const saveModel = (name, body) => send("POST", path("models", name), body
 export const removeModel = (name, version) => send("DELETE", path("models", name) + query({ version }));
 export const vacuum = () => send("GET", path("vacuum"));
 export const saveVacuum = (body) => send("POST", path("vacuum"), body);
-export const revoke = (token) => send("DELETE", path("tokens", token));
+export const addClient = (body) => send("POST", path("clients"), body);
+export const changeClient = (id, permissions) => send("POST", path("clients", id), { permissions });
+export const regenerateToken = (id) => send("POST", path("clients", id, "token"), {});
+export const removeClient = (id) => send("DELETE", path("clients", id));
 export const overview = (space) => send("GET", path("s", space, "browse"));
 export const used = (space) => send("GET", path("s", space, "used"));
 export const page = (space, name) => send("GET", path("s", space, "browse", "page") + query({ path: name }));

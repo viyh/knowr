@@ -566,9 +566,9 @@ def test_the_health_page_lists_the_models_and_whats_wrong_with_the_choice(served
         assert found["distilling"]["model"] == "sonnet" and found["distilling"]["problem"] is None
         assert (shown["sonnet"]["leaves"], shown["sonnet"]["limit"], shown["down"]["leaves"], shown["script"]["leaves"]) == (True, 20, False, False)
         report = {"id": "00000000000000bb", "part": "distill", "every": 5, "state": {"name": "down", "locked": ["sonnet"]}, "usage": None}
-        assert served.local("POST", "/v0/admin/health/reports", report).body["restart"] is True
+        assert served.local("POST", "/v0/reports", report).body["restart"] is True
         assert "run knowr start" in served.cli("model", "use", "sonnet").stdout
-        served.local("POST", "/v0/admin/health/reports", report | {"ending": True})
+        served.local("POST", "/v0/reports", report | {"ending": True})
         key.unlink()
         assert "Distilling can't use sonnet: start the runner with scripts/knowr-runner, which makes its key" in served.local("GET", "/v0/admin/health").body["problems"]
         path.write_text("version: 0\n")

@@ -1,4 +1,4 @@
-"""Reads the access log: what matches a filter, newest first and a page at a time, when each claim, page, and token was
+"""Reads the access log: what matches a filter, newest first and a page at a time, when each claim, page, and client was
 last used, and what Home and Health add up.
 
 A day's file only grows on its day, so each day is added up once and kept. A search reads the newest files first, and
@@ -40,8 +40,8 @@ AFTER = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)(?:_([0-9a-f-]
 """Where a page of records starts: after a record, by its time and ID, or before a time."""
 ACCESS = {
     "version": "BIGINT", "id": "VARCHAR", "time": "TIMESTAMP", "type": "VARCHAR", "action": "VARCHAR", "mode": "VARCHAR", "trigger": "VARCHAR",
-    "outcome": "VARCHAR", "status": "BIGINT", "reason": "VARCHAR", "space": "VARCHAR", "client": "VARCHAR", "client_version": "VARCHAR", "client_id": "VARCHAR",
-    "interface": "VARCHAR", "session": "VARCHAR", "token": "VARCHAR", "person": "VARCHAR", "duration_ms": "BIGINT", "input_chars": "BIGINT",
+    "outcome": "VARCHAR", "status": "BIGINT", "reason": "VARCHAR", "space": "VARCHAR", "client": "VARCHAR", "client_version": "VARCHAR", "client_id": "VARCHAR", "client_name": "VARCHAR",
+    "interface": "VARCHAR", "session": "VARCHAR", "token": "VARCHAR", "user": "VARCHAR", "user_id": "VARCHAR", "duration_ms": "BIGINT", "input_chars": "BIGINT",
     "output_chars": "BIGINT", "found": "BIGINT", "close": "BOOLEAN", "claims": "VARCHAR[]", "pages": "VARCHAR[]", "sources": "VARCHAR[]",
     "changes": "VARCHAR[]", "targets": "VARCHAR[]",
 }  # fmt: skip
@@ -50,7 +50,7 @@ DEBUG = {
     "as_of": "VARCHAR", "answer": "VARCHAR", "error": "VARCHAR", "redacted": "BOOLEAN",
 }  # fmt: skip
 """The columns of each log's records, in order."""
-SEARCHED = "lower(concat_ws(' ', a.id, client, client_id, session, token, person, array_to_string(claims, ' '), array_to_string(pages, ' '), array_to_string(sources, ' '), array_to_string(changes, ' '), array_to_string(targets, ' '), query, folder, answer, error))"
+SEARCHED = "lower(concat_ws(' ', a.id, client, client_id, client_name, session, token, a.\"user\", user_id, array_to_string(claims, ' '), array_to_string(pages, ' '), array_to_string(sources, ' '), array_to_string(changes, ' '), array_to_string(targets, ' '), query, folder, answer, error))"
 """What a search looks through: the names in an access record, and the text in its debug record."""
 
 
@@ -123,7 +123,7 @@ class Activity:
             if name not in ACCESS:
                 raise ValueError(f"records have no {name}")
             columns = ("client", "client_id") if name == "client" else (name,)
-            clauses.append(f"({' OR '.join(f'list_contains(?, a.{column})' for column in columns)})")
+            clauses.append(f"({' OR '.join(f'list_contains(?, a."{column}")' for column in columns)})")
             values += [list(allowed)] * len(columns)
         clauses += [f"contains({SEARCHED}, ?)"] * len(words)
         records, paths = _source(ACCESS, access)
@@ -165,13 +165,15 @@ class Activity:
         )
         return {name: {"last": last and _local(last), "times": int(times), "starts": int(starts)} for name, last, times, starts in rows}
 
-    def tokens(self) -> dict[str, str]:
-        """When each token was last used, as far back as the log goes."""
-        return {name: _local(last) for name, last in self._uses("SELECT name, max(last) FROM uses WHERE kind = 'token' GROUP BY name")}
+    def used_clients(self) -> dict[str, str]:
+        """When each client with an ID of its own was last used, as far back as the log goes."""
+        return {name: _local(last) for name, last in self._uses("SELECT name, max(last) FROM uses WHERE kind = 'client' AND starts_with(name, 'c_') GROUP BY name")}
 
-    def clients(self) -> list[str]:
-        """The ID of every client that knowr has answered, or its name where a record has no ID."""
-        return [name for (name,) in self._uses("SELECT DISTINCT name FROM uses WHERE kind = 'client' ORDER BY name")]
+    def clients(self) -> list[dict]:
+        """Every client that knowr has answered: its ID, or its program's name where a record has no ID, and what it was
+        last called."""
+        rows = self._uses("SELECT name, arg_max(called, last) FROM uses WHERE kind = 'client' GROUP BY name ORDER BY lower(arg_max(called, last)), name")
+        return [{"id": name, "name": called} for name, called in rows]
 
     def since(self) -> str | None:
         """The day the log starts, or None while it's empty."""
@@ -202,7 +204,7 @@ class Activity:
         return self._run(sql, values)
 
     def _add(self, day: date, path: Path) -> None:
-        """Adds up a day: the claims and pages given to those who asked, and the tokens and clients there were."""
+        """Adds up a day: the claims and pages given to those who asked, and the clients there were."""
         source, paths = _source(ACCESS, [path])
         asked = "action = 'ask' AND outcome = 'ok' AND trigger <> 'auto'"
         self._run("DELETE FROM uses WHERE day = ?", [day])
@@ -210,11 +212,10 @@ class Activity:
             f"""
             INSERT INTO uses
             WITH today AS MATERIALIZED ({source})
-            SELECT ?, space, kind, name, max(time) FILTER (NOT start), count(*) FILTER (NOT start), count(*) FILTER (start) FROM (
-                SELECT space, 'claim' AS kind, unnest(claims) AS name, time, trigger = 'session' AS start FROM today WHERE {asked}
-                UNION ALL SELECT space, 'page', unnest(pages), time, trigger = 'session' FROM today WHERE {asked}
-                UNION ALL SELECT NULL, 'token', token, time, false FROM today WHERE token IS NOT NULL
-                UNION ALL SELECT NULL, 'client', coalesce(client_id, client), time, false FROM today WHERE outcome = 'ok'
+            SELECT ?, space, kind, name, arg_max(called, time), max(time) FILTER (NOT start), count(*) FILTER (NOT start), count(*) FILTER (start) FROM (
+                SELECT space, 'claim' AS kind, unnest(claims) AS name, NULL AS called, time, trigger = 'session' AS start FROM today WHERE {asked}
+                UNION ALL SELECT space, 'page', unnest(pages), NULL, time, trigger = 'session' FROM today WHERE {asked}
+                UNION ALL SELECT NULL, 'client', coalesce(client_id, client), coalesce(client_name, client), time, false FROM today WHERE outcome = 'ok'
             ) GROUP BY ALL
             """,
             [*paths, day],
@@ -223,7 +224,7 @@ class Activity:
     # Adding up what's recent
 
     def recent(self) -> dict:
-        """What the log says of the last RECENT_DAYS days: what agents got from each space, each token's use, and the
+        """What the log says of the last RECENT_DAYS days: what agents got from each space, each client's use, and the
         requests the port refused; and of the last hour, the searches and the files the vacuum sent. It's all nothing
         while a file can't be read."""
         now = self.logs.now()
@@ -255,9 +256,9 @@ class Activity:
         hour = [_plain(now - timedelta(hours=1))]
         [(searches, took)] = self._run("SELECT count(*), avg(duration_ms) FROM recent WHERE action = 'ask' AND outcome = 'ok' AND time > ?", hour)
         [(vacuumed,)] = self._run("SELECT coalesce(sum(len(sources)), 0) FROM recent WHERE action = 'vacuum' AND time > ?", hour)
-        [(refused, last)] = self._run("SELECT count(*), max(time) FROM recent WHERE (action = 'sign-in' AND mode = 'token') OR (token IS NOT NULL AND status = 403)")
-        tokens = self._run(
-            "SELECT token, arg_max(coalesce(client_id, client), time), arg_max(client_version, time), max(time), count(*) FROM recent WHERE token IS NOT NULL GROUP BY token ORDER BY 4 DESC, 1"
+        [(refused, last)] = self._run("SELECT count(*), max(time) FROM recent WHERE (action = 'sign-in' AND mode = 'token') OR (starts_with(client_id, 'c_') AND status = 403)")
+        clients = self._run(
+            "SELECT client_id, arg_max(client, time), arg_max(client_version, time), max(time), count(*) FROM recent WHERE starts_with(client_id, 'c_') GROUP BY client_id ORDER BY 4 DESC, 1"
         )
         names = ("sessions", "with_rules", "prompts", "with_notes", "searches", "nothing_close")
         return {
@@ -265,7 +266,7 @@ class Activity:
             "searches": {"hour": searches, "average": None if took is None else round(took / 1000, 3)},
             "vacuumed": {"hour": int(vacuumed)},
             "refused": {"count": refused, "last": last and _local(last)},
-            "tokens": [{"token": token, "client": client, "version": version, "last": _local(used), "requests": count} for token, client, version, used, count in tokens],
+            "clients": [{"id": id, "client": client, "version": version, "last": _local(used), "requests": count} for id, client, version, used, count in clients],
         }
 
     # Reading
@@ -305,16 +306,20 @@ def _connect(folder: Path) -> duckdb.DuckDBPyConnection:
     con.execute("SET allowed_directories = [?]", [f"{folder}/"])
     con.execute("SET enable_external_access = false")
     con.execute("SET lock_configuration = true")
-    con.execute("CREATE TABLE uses (day DATE, space VARCHAR, kind VARCHAR, name VARCHAR, last TIMESTAMP, times BIGINT, starts BIGINT)")
+    con.execute("CREATE TABLE uses (day DATE, space VARCHAR, kind VARCHAR, name VARCHAR, called VARCHAR, last TIMESTAMP, times BIGINT, starts BIGINT)")
     return con
 
 
 def _source(columns: Mapping[str, str], paths: Sequence[Path]) -> tuple[str, list[Any]]:
-    """SQL for the records in a log's files, and its values. A line that isn't a record is left out."""
+    """SQL for the records in a log's files, and its values. A line that isn't a record is left out.
+    Version 1 of the access log called a user a person."""
     if not paths:
-        return f"SELECT {', '.join(f'NULL::{kind} AS {name}' for name, kind in columns.items())} LIMIT 0", []
-    kinds = ", ".join(f"{name}: '{kind}'" for name, kind in columns.items())
-    return f"SELECT * FROM read_json(?, format = 'newline_delimited', columns = {{{kinds}}}, ignore_errors = true) WHERE id IS NOT NULL AND time IS NOT NULL", [[str(path) for path in paths]]
+        return f"SELECT {', '.join(f'NULL::{kind} AS "{name}"' for name, kind in columns.items())} LIMIT 0", []
+    kept = "*"
+    if "user" in columns:
+        columns, kept = {**columns, "person": "VARCHAR"}, '* EXCLUDE (person) REPLACE (coalesce("user", person) AS "user")'
+    kinds = ", ".join(f"\"{name}\": '{kind}'" for name, kind in columns.items())
+    return f"SELECT {kept} FROM read_json(?, format = 'newline_delimited', columns = {{{kinds}}}, ignore_errors = true) WHERE id IS NOT NULL AND time IS NOT NULL", [[str(path) for path in paths]]
 
 
 def _batches(days: Sequence[date], *logs: Mapping[date, Path]) -> Iterator[list[date]]:

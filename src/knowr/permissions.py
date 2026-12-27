@@ -1,0 +1,49 @@
+"""What a request can need, and the most that each type of client and each role in a space can have.
+
+A request is allowed when its client was given what it needs, the client's type can have it, and the client's user may
+do it in that space. A user who signed in needs only the last."""
+
+from dataclasses import dataclass
+
+ASK, VIEW, TELL, DISTILL, DECIDE, SETTINGS, ERASE = "ask", "view", "tell", "distill", "decide", "settings", "erase"
+VACUUM = "vacuum"
+"""Sending files with where each came from, which only the vacuum does."""
+PERMISSIONS = (ASK, TELL, DISTILL, VACUUM)
+"""What a client can be given, in the order it's shown."""
+
+ROLES = {
+    "reader": frozenset({ASK, VIEW}),
+    "contributor": frozenset({ASK, VIEW, TELL, DISTILL}),
+    "reviewer": frozenset({ASK, VIEW, TELL, DISTILL, DECIDE}),
+    "manager": frozenset({ASK, VIEW, TELL, DISTILL, DECIDE, SETTINGS, ERASE}),
+}
+"""What a user may do in a space, by their role in it."""
+
+
+@dataclass(frozen=True)
+class ClientType:
+    """What a new client of a type gets unless it's told otherwise, and the most it can have, which nothing gives it
+    more than. A shared one works for the whole knowr, not for a user, a dated one always has an end date, and part is
+    what it reports on for the Health page."""
+
+    given: tuple[str, ...]
+    most: tuple[str, ...]
+    shared: bool = False
+    dated: bool = False
+    part: str | None = None
+
+
+CLIENT_TYPES = {
+    "agent": ClientType((ASK, TELL), (ASK, TELL, DISTILL), part="mcp"),
+    "automation": ClientType((ASK,), (ASK, TELL), dated=True),
+    "vacuum": ClientType((VACUUM,), (VACUUM,), part="vacuum"),
+    "distill": ClientType((DISTILL,), (DISTILL,), shared=True, part="distill"),
+}
+
+FROM_USER = {VACUUM: TELL}
+"""What a user needs for their client to do something that no role names."""
+
+
+def role_allows(role: str | None, permission: str) -> bool:
+    """Whether a user with this role in a space may do this there, or have a client do it."""
+    return role is not None and FROM_USER.get(permission, permission) in ROLES[role]

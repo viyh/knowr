@@ -16,12 +16,15 @@ The last lines of `docker logs knowr` say why.
 ## The web UI doesn't open
 
 - **The page doesn't load:** knowr was started without `-p 127.0.0.1:8767:8767`. [Start it again](maintaining.md#change-a-port-or-another-option) with that option.
-- **The link doesn't sign you in:** it works once, within 10 minutes. Get a new one with `knowr ui`.
+- **The setup link doesn't work:** it works once, within an hour. Get a new one with `knowr setup`.
+- **You forgot your password:** run `knowr setup --reset`, and open the link it prints.
 - **You need it from another computer:** the web UI answers only on the computer it runs on.
 
 ## An agent doesn't use knowr
 
 - **It has no knowr tools:** check that `docker ps` lists knowr, then start a new session. An agent that starts while knowr is down gets no tools.
+- **Its token doesn't work, or Health says it connected without one:** run `knowr connect AGENT --apply` again.
+- **It can't distill:** agents can't until you [let them](connecting-agents.md#what-a-client-may-do).
 - **It has them, but doesn't call them:** add the [hooks](connecting-agents.md#hooks), which bring in your rules and matching notes on their own.
 - **Codex ignores the hooks:** run `/hooks` in Codex and trust them. It skips new and changed hooks without saying so.
 - **`agy -p` refuses knowr's tools:** [allow them](connecting-agents.md#agy-in-print-mode) in its settings.

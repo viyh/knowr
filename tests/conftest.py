@@ -21,10 +21,14 @@ from pathlib import Path
 import pytest
 import yaml
 
+from knowr.clients import Clients
 from knowr.git import Repo
 from knowr.instance import Instance, Space, is_page_path
+from knowr.moving import start
 from knowr.pages import CLAIM, DEFINITION
 from knowr.secrets import Rules
+from knowr.service import Service
+from knowr.users import Users
 
 FIXTURES = Path(__file__).resolve().parent.parent / "eval" / "fixtures"
 
@@ -153,7 +157,15 @@ def _with_claims(text: str, added: set[str], known: set[str]) -> str:
     return "\n".join(kept)
 
 
+def serving(instance: Instance) -> Service:
+    """A service on an instance's data, without its listeners."""
+    users, clients = Users(instance.users_file), Clients(instance.clients_file)
+    start(instance, users, clients)
+    return Service(instance, users, clients)
+
+
 KNOWR = str(Path(sys.executable).with_name("knowr"))
+ALLOW = {"read": ("ask",), "write": ("ask", "tell", "distill")}
 
 
 @functools.cache
@@ -165,7 +177,7 @@ def compiled_rules() -> tempfile.TemporaryDirectory:
 
 
 class Served:
-    """A real `knowr serve` distill with its own data, cache, socket, and port, and ways to call it."""
+    """A real `knowr serve` process with its own data, cache, socket, and port, and ways to call it."""
 
     def __init__(self, root: Path, **env: str):
         self.root = root
@@ -217,6 +229,20 @@ class Served:
             sent["Authorization"] = f"Bearer {token}"
         sent.update(headers or {})
         return _exchange(http.client.HTTPConnection("127.0.0.1", self.port, timeout=30), method, path, body, sent)
+
+    def client(self, name: str, allow: str = "write", *spaces: str, **more) -> str:
+        """The token of a new client that can do what allow names."""
+        given = {} if more.get("type") in ("vacuum", "distill") else {"permissions": list(ALLOW.get(allow, (allow,)))}
+        added = self.local("POST", "/v0/admin/clients", {"name": name, "spaces": list(spaces) or None, **given, **more})
+        assert added.status == 200, added.body
+        return added.body["token"]
+
+    def signed_in(self, name: str = "owner", password: str = "a long password for tests") -> dict[str, str]:
+        """The headers of a request from the owner, once they have a username and password."""
+        owner = self.local("GET", "/v0/admin/me").body["user"]
+        assert self.local("POST", f"/v0/admin/users/{owner['id']}", {"name": name, "password": password}).status == 200
+        key = self.local("POST", "/v0/sign-in", {"name": name, "password": password, "kind": "terminal"}).body["key"]
+        return {"Authorization": f"Bearer {key}"}
 
     def logged(self) -> str:
         return self.log.read_text()

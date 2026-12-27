@@ -48,8 +48,8 @@ class ClaimInfo:
     """Where each of its sources came from: the file it's a version of, or else the source."""
     projects: frozenset[str] = frozenset()
     """The projects whose own files its sources came from."""
-    tokens: frozenset[str] = frozenset()
-    """The tokens that sent its sources; an empty string for one sent with none."""
+    users: frozenset[str] = frozenset()
+    """Who sent its sources."""
     dated: datetime | None = None
     """When its newest source was last modified, or else received, if knowr knows. For one a person wrote, the newest
     of what they wrote."""

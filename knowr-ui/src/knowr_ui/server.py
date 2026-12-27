@@ -1,23 +1,16 @@
-"""The web UI's server. The page and its files are open to anyone; everything else needs a session.
+"""The web UI's server. The page and its files are open to anyone; everything else needs a sign-in.
 
-A sign-in link from `knowr ui` carries a code. The page trades the code for a session key, keeps the key in the
-browser's storage for this address, and sends it with each request. Requests go on to knowr's local socket, and only
-the ones in ROUTES.
+The page trades a username and password, or the code from `knowr setup`, for a sign-in key. It keeps the key in the
+browser's storage for this address, and sends it with each request. Requests go on to knowr's local socket with that
+key, and only the ones in ROUTES. knowr checks the key, and what its user may do.
 """
 
-import contextlib
-import hashlib
 import html
 import http.client
 import json
-import logging
 import os
 import re
-import secrets
 import socket
-import tempfile
-import threading
-import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -32,7 +25,6 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from knowr_ui import __version__
 
-log = logging.getLogger("knowr_ui")
 SOCKET = "/run/knowr/knowr.sock"
 STATIC = Path(__file__).parent / "static"
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
@@ -41,10 +33,11 @@ TIMEOUT = 120.0
 
 SPACE = r"s/[^/]+"
 ROUTES = [
-    ("GET", re.compile(r"spaces|health|connect|log(/[^/]+)?")),
+    ("GET", re.compile(r"me|clients|spaces|health|connect|log(/[^/]+)?")),
     ("POST", re.compile(r"health/(pause|resume|restart|disconnect|again)")),
     ("POST", re.compile(r"model|search-model(/reindex)?|restart")),
-    ("DELETE", re.compile(r"(tokens|models)/[^/]+")),
+    ("POST", re.compile(r"sign-out(-all)?|password|clients(/[^/]+(/token)?)?")),
+    ("DELETE", re.compile(r"(clients|models)/[^/]+")),
     ("GET", re.compile(r"models|vacuum")),
     ("POST", re.compile(r"models/[^/]+|vacuum")),
     ("GET", re.compile(rf"{SPACE}/settings")),
@@ -69,63 +62,6 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",
 }
-
-
-class Sessions:
-    """Signed-in browsers, by the hash of their session key, until each one's time runs out. A file keeps them, so
-    they outlive a restart."""
-
-    def __init__(self, path: Path):
-        self._path = path
-        self._lock = threading.Lock()
-        self._held: dict[str, float] = {}
-        try:
-            held = json.loads(path.read_text(encoding="utf-8"))["sessions"]
-            self._held = {str(key): float(expires) for key, expires in held.items()}
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            log.warning("can't read %s, so every browser has to sign in again", path)
-
-    def create(self, lasts: float) -> str:
-        key = secrets.token_urlsafe(32)
-        now = time.time()
-        with self._lock:
-            self._save({held: expires for held, expires in self._held.items() if expires > now} | {_hash(key): now + lasts})
-        return key
-
-    def valid(self, key: str) -> bool:
-        with self._lock:
-            return self._held.get(_hash(key), 0.0) > time.time()
-
-    def end(self, key: str) -> None:
-        with self._lock:
-            if _hash(key) in self._held:
-                self._save({held: expires for held, expires in self._held.items() if held != _hash(key)})
-
-    def end_all(self) -> None:
-        with self._lock:
-            self._save({})
-
-    def _save(self, held: dict[str, float]) -> None:
-        self._held = held
-        try:
-            descriptor, temporary = tempfile.mkstemp(dir=self._path.parent, prefix=".sessions-")
-        except OSError as error:
-            log.warning("can't save %s: %s", self._path, error.strerror)
-            return
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                json.dump({"version": 0, "sessions": held}, handle, indent=1)
-            os.replace(temporary, self._path)
-        except OSError as error:
-            log.warning("can't save %s: %s", self._path, error.strerror)
-            with contextlib.suppress(OSError):
-                os.unlink(temporary)
-
-
-def _hash(key: str) -> str:
-    return hashlib.sha256(key.encode("utf-8", "replace")).hexdigest()
 
 
 class Checks:
@@ -161,37 +97,27 @@ async def index(request: Request) -> Response:
 
 
 async def sign_in(request: Request) -> Response:
-    body = await _body(request)
-    if body is None:
-        return _error(413, "the request is too large")
-    status, data = await run_in_threadpool(_call, "POST", "ui/sign-in", "", body)
-    if status != 200:
-        return Response(data, status, media_type="application/json")
-    return JSONResponse({"session": request.app.state.sessions.create(json.loads(data)["lasts"])})
+    return await _pass_on(request, "sign-in")
 
 
-async def sign_out(request: Request) -> Response:
-    request.app.state.sessions.end(_key(request))
-    return JSONResponse({"signed_out": True})
-
-
-async def sign_out_all(request: Request) -> Response:
-    if not request.app.state.sessions.valid(_key(request)):
-        return _error(401, "sign in with a link from knowr ui")
-    await run_in_threadpool(request.app.state.sessions.end_all)
-    return JSONResponse({"signed_out": True})
+async def set_up(request: Request) -> Response:
+    return await _pass_on(request, "setup")
 
 
 async def api(request: Request) -> Response:
-    if not request.app.state.sessions.valid(_key(request)):
-        return _error(401, "sign in with a link from knowr ui")
     path = request.path_params["path"]
+    if not _key(request):
+        return _error(401, "sign in first")
     if not any(request.method == method and pattern.fullmatch(path) for method, pattern in ROUTES):
         return _error(404, "the web UI has no such request")
+    return await _pass_on(request, f"admin/{path}", _key(request))
+
+
+async def _pass_on(request: Request, path: str, key: str | None = None) -> Response:
     body = await _body(request)
     if body is None:
         return _error(413, "the request is too large")
-    status, data = await run_in_threadpool(_call, request.method, path, urlencode(request.query_params.multi_items()), body)
+    status, data = await run_in_threadpool(_call, request.method, path, urlencode(request.query_params.multi_items()), body, key)
     return Response(data, status, media_type="application/json")
 
 
@@ -217,11 +143,11 @@ class _Connection(http.client.HTTPConnection):
         self.sock.connect(os.environ.get("KNOWR_SOCKET", SOCKET))
 
 
-def _call(method: str, path: str, query: str, body: bytes) -> tuple[int, bytes]:
-    """One administration request to the service, and its status and JSON answer."""
+def _call(method: str, path: str, query: str, body: bytes, key: str | None) -> tuple[int, bytes]:
+    """One request to the service with the browser's sign-in key, and its status and JSON answer."""
     connection = _Connection("localhost", timeout=TIMEOUT)
-    url = "/v0/admin/" + quote(path, safe="/") + (f"?{query}" if query else "")
-    headers = {"User-Agent": f"knowr-ui/{__version__}", **({"Content-Type": "application/json"} if method == "POST" else {})}
+    url = "/v0/" + quote(path, safe="/") + (f"?{query}" if query else "")
+    headers = {"User-Agent": f"knowr-ui/{__version__}", **({"Authorization": f"Bearer {key}"} if key else {}), **({"Content-Type": "application/json"} if method == "POST" else {})}
     try:
         connection.request(method, url, body=(body or b"{}") if method == "POST" else None, headers=headers)
         response = connection.getresponse()
@@ -236,16 +162,14 @@ def _error(status: int, message: str) -> JSONResponse:
     return JSONResponse({"error": message}, status)
 
 
-def build_app(sessions: Path) -> ASGIApp:
+def build_app() -> ASGIApp:
     app = Starlette(
         routes=[
             Route("/", index),
             Route("/sign-in", sign_in, methods=["POST"]),
-            Route("/sign-out", sign_out, methods=["POST"]),
-            Route("/sign-out-all", sign_out_all, methods=["POST"]),
+            Route("/setup", set_up, methods=["POST"]),
             Route("/api/{path:path}", api, methods=["GET", "POST", "DELETE"]),
             Mount("/static", StaticFiles(directory=STATIC)),
         ]
     )
-    app.state.sessions = Sessions(sessions)
     return Checks(app)

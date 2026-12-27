@@ -3,7 +3,8 @@
 import asyncio
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -12,14 +13,19 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from knowr import __version__, archive, browse, choice, connect, distill, erase, files, intake, keywords, lint, members, review, settings, settle, waiting
-from knowr.access import TYPES, Record, client_id, records
+from knowr import archive, browse, choice, connect, distill, erase, files, hooks, intake, keywords, lint, passwords, review, settings, settle, setup, waiting
+from knowr.access import TYPES, Record, records, sent_by
 from knowr.activity import MOST, PAGE, USED_DAYS, Filter
 from knowr.ask import Narrow
+from knowr.callers import ADMIN, NOTHING, Caller
 from knowr.children import Adapter
+from knowr.clients import Client, ClientError
 from knowr.instance import DEFAULT_SPACE, Space, SpaceError, SpaceTaken, current_timezone, is_page_path
 from knowr.pages import KINDS
-from knowr.service import LOCKED, SIGN_IN_WAIT, ApiError, Caller, Service, StartError, check_files, log
+from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, TELL, VIEW, role_allows
+from knowr.service import LOCKED, ApiError, Service, StartError, check_files, log
+from knowr.sign_ins import KINDS as SIGN_IN_KINDS
+from knowr.users import User, UserError
 from knowr.worksheets import DEFRAG_INSTRUCTIONS, INSTRUCTIONS as INTERPRET
 
 SINCE = re.compile(r"([1-9][0-9]{0,4})([hdw])")
@@ -27,10 +33,14 @@ MAX_BODY = 8 * 1024 * 1024
 SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet", "defrag-operations", "instructions", "defrag", "access", "debug")
 HOOKS = ("session", "prompt")
 """What a hook asks for: context for a session's start, or for a prompt."""
-LOCAL_CHANNELS = ("cli", "mcp", "vacuum", "share")
-NETWORK_CHANNELS = ("http", "mcp", "vacuum", "share")
+USER_CHANNELS = ("cli", "share", "mcp")
+CLIENT_CHANNELS = ("http", "mcp", "share")
+"""How a source can say it came, from a user and from a client. The first is what one that doesn't say gets."""
+SIGN_INS = {"browser": "web_ui", "terminal": "cli"}
+"""The section of config.yaml that says how long each kind of sign-in lasts."""
 RESTART_WAIT = 0.2
 MAX_BATCH = 500
+MAX_NAME = 64
 ORIGIN_FIELDS = {
     "tool": (str,),
     "label": (str,),
@@ -44,7 +54,7 @@ ORIGIN_FIELDS = {
 
 
 async def health(request: Request) -> JSONResponse:
-    return JSONResponse({"status": "ok", "version": __version__})
+    return JSONResponse({"status": "ok"})
 
 
 async def schema(request: Request) -> JSONResponse:
@@ -63,7 +73,12 @@ async def instructions(request: Request) -> JSONResponse:
     spaces = request.query_params.get("spaces", "all")
     if spaces not in ("all", "none"):
         raise ApiError(400, "spaces must be all or none")
-    return JSONResponse({"instructions": await run_in_threadpool(service.instructions, caller, spaces == "all")})
+    return JSONResponse({"instructions": await run_in_threadpool(service.instructions, caller, spaces == "all"), "tools": _tools(caller)})
+
+
+def _tools(caller: Caller) -> list[str]:
+    """The MCP tools the caller may use."""
+    return [name for name in (ASK, TELL, DISTILL) if caller.may_somewhere(name)]
 
 
 @records("ask")
@@ -73,6 +88,11 @@ async def ask_endpoint(request: Request) -> JSONResponse:
     body = _fields(await _body(request), fields)
     if body.get("hook") is not None and body["hook"] not in HOOKS:
         raise ApiError(400, f"hook must be one of {', '.join(HOOKS)}")
+    return JSONResponse(await _answered(request, service, body))
+
+
+async def _answered(request: Request, service: Service, body: dict) -> dict:
+    """What ask finds for a request, which also goes in its record."""
     record = _record(request)
     query = body.get("query")
     record.trigger = body.get("hook") or record.trigger
@@ -81,7 +101,8 @@ async def ask_endpoint(request: Request) -> JSONResponse:
     record.text.query = query
     for name in ("folder", "budget", "min_terms", "as_of"):
         setattr(record.text, name, body.get(name))
-    space = _space(request)
+    space, client = _space(request), request.state.caller.client
+    tool = body.get("tool") or hooks.named(record.client, client and client.name)
     found = await run_in_threadpool(
         service.ask,
         space,
@@ -93,13 +114,35 @@ async def ask_endpoint(request: Request) -> JSONResponse:
         body.get("as_of"),
         body.get("folder"),
         bool(body.get("archived")),
-        body.get("tool"),
+        tool,
         body.get("hook"),
     )
     record.found, record.close = found.found, found.close
     record.claims, record.pages, record.sources = found.claims, found.pages, found.sources
     record.output_chars, record.text.answer = len(found.text), found.text
-    return JSONResponse({"text": found.text, "found": found.found})
+    return {"text": found.text, "found": found.found}
+
+
+@records("ask")
+async def hook_endpoint(request: Request) -> Response:
+    """Answers an agent's hook with what the hook prints, given what the agent sent it. One that asks for nothing isn't
+    recorded."""
+    service, _ = _context(request)
+    tool, record = request.path_params["tool"], _record(request)
+    if tool not in hooks.TOOLS:
+        raise ApiError(404, f"{tool} has no hooks here")
+    given = {name: request.query_params.get(name, "") for name in ("budget", "start_budget", "min_terms")}
+    if not all(value == "" or (value.isdecimal() and len(value) < 7) for value in given.values()):
+        raise ApiError(400, "budget, start_budget, and min_terms are whole numbers")
+    asked = hooks.asked(tool, (await _raw_body(request)).decode("utf-8", "replace"), **{name: int(value) for name, value in given.items() if value})
+    if asked is None:
+        record.recorded = False
+        return Response(hooks.nothing(tool), media_type="application/json")
+    event, body = asked
+    record.client, record.client_version, record.interface = hooks.TOOLS[tool], None, "hook"
+    record.session = event.session
+    found = await _answered(request, service, body)
+    return Response(hooks.printed(tool, event, found) or hooks.nothing(tool), media_type="application/json")
 
 
 @records("tell")
@@ -111,19 +154,19 @@ async def tell_endpoint(request: Request) -> JSONResponse:
         raise ApiError(400, "source is required")
     record = _record(request)
     record.input_chars = len(body["source"])
-    channels = LOCAL_CHANNELS if caller.local else NETWORK_CHANNELS
+    channels = CLIENT_CHANNELS if caller.client else USER_CHANNELS
     channel = body.get("channel") or channels[0]
     if channel not in channels:
         raise ApiError(400, f"channel must be one of {', '.join(channels)}")
     client = body.get("client") or (None if caller.local else request.headers.get("user-agent"))
-    space = _space(request, write=True)
+    space = _space(request)
     receipt = await run_in_threadpool(
         lambda: intake.tell(
             space,
             body["source"],
             channel=channel,
             client=client,
-            token=caller.token.name if caller.token else None,
+            sent_by=_sent_by(caller),
             note=body.get("note"),
             media_type=body.get("media_type") or "text/markdown",
             confirm_personal_data=bool(body.get("confirm_personal_data")),
@@ -158,9 +201,8 @@ async def batch_endpoint(request: Request) -> JSONResponse:
     client = body.get("client") or (None if caller.local else request.headers.get("user-agent"))
     record = _record(request)
     record.input_chars = sum(len(item.text) for item in items)
-    space = _space(request, write=True)
-    token = caller.token.name if caller.token else None
-    result = await run_in_threadpool(service.batch, space, items, client, token)
+    space = _space(request)
+    result = await run_in_threadpool(service.batch, space, items, client, _sent_by(caller))
     record.sources = [entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"]
     record.changes = result["changes"]
     if any(entry and entry["status"] == "rejected" for entry in result["results"]):
@@ -178,17 +220,17 @@ async def distill_endpoint(request: Request) -> JSONResponse:
     agent = body.pop("agent", None)
     if agent is not None and not isinstance(agent, str):
         raise ApiError(400, "agent must be a string")
-    if not caller.local:
-        agent = " ".join(part for part in (caller.token.name if caller.token else None, agent) if part) or None
+    if caller.client:
+        agent = " ".join(part for part in (caller.client.name, agent) if part)
     if "operations" not in body and "worksheet" not in body:
         body = _fields(body, {"change": (str,)})
         record.mode = "worksheet"
-        space = _space(request, write=True)
+        space = _space(request)
         sheet = await run_in_threadpool(service.worksheet, space, body.get("change"))
         record.sources = [source["raw"] for source in sheet.get("sources", ())]
         return JSONResponse(sheet)
     record.mode = "submit"
-    space = _space(request, write=True)
+    space = _space(request)
     result = await run_in_threadpool(service.submit, space, body, agent)
     record.changes = [result.get("change"), *result.get("joined", ())]
     if result.get("status") == "invalid":
@@ -228,13 +270,20 @@ async def timezone(request: Request) -> JSONResponse:
 
 
 async def list_spaces(request: Request) -> JSONResponse:
-    service, _ = _context(request)
-    return JSONResponse({"spaces": await run_in_threadpool(service.spaces)})
+    service, caller = _context(request)
+    return JSONResponse({"spaces": await run_in_threadpool(service.spaces, caller)})
+
+
+async def show_queue(request: Request) -> JSONResponse:
+    """The changes that wait to be distilled."""
+    space = _space(request)
+    found = await run_in_threadpool(review.summary, space.repo)
+    return JSONResponse({"space": space.name, "changes": [item for item in found if item["status"] == "queued"]})
 
 
 @records("space", "create")
 async def new_space(request: Request) -> JSONResponse:
-    service, _ = _context(request)
+    service, caller = _context(request)
     body = _fields(await _body(request), {"name": (str,), "description": (str,), "team": (bool,)})
     if body.get("name") is None:
         raise ApiError(400, "name is required")
@@ -242,7 +291,7 @@ async def new_space(request: Request) -> JSONResponse:
     if description is not None and not 0 < len(description.strip()) <= 500:
         raise ApiError(400, "description must be 1 to 500 characters")
     try:
-        space = await run_in_threadpool(service.create_space, body["name"], description, bool(body.get("team")))
+        space = await run_in_threadpool(service.create_space, body["name"], description, bool(body.get("team")), caller)
     except SpaceError as error:
         raise ApiError(409 if isinstance(error, SpaceTaken) else 400, str(error)) from None
     _record(request).space = space.name
@@ -285,7 +334,7 @@ async def show_fragmentation(request: Request) -> JSONResponse:
 @records("defrag")
 async def start_defrag(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    space = _space(request, write=True)
+    space = _space(request)
     receipts = await run_in_threadpool(service.defrag, space)
     record = _record(request)
     record.mode, record.changes = "open" if receipts else None, [receipt["change"] for receipt in receipts]
@@ -318,9 +367,9 @@ async def decide_change(request: Request) -> JSONResponse:
     record = _record(request)
     record.action = action
     body = _fields(await _body(request), {"by": (str,), "reason": (str,), "head": (str,), "redo": (bool,)})
-    space = _space(request, write=True)
+    space = _space(request)
     change, head = request.path_params["change"], body.get("head")
-    by = record.person = body.get("by") or "owner"
+    by = _by(request, body)
     if action == "undo":
         result = await run_in_threadpool(review.undo, space, change, by, body.get("reason") or "", bool(body.get("redo")))
         result["status"] = "undone"
@@ -343,7 +392,7 @@ async def recent_changes(request: Request) -> JSONResponse:
     limit = request.query_params.get("limit") or None
     if limit is not None and not (limit.isascii() and limit.isdigit() and int(limit) > 0):
         raise ApiError(400, "limit is a number of changes, from 1")
-    return JSONResponse({"space": space.name, "since": start.isoformat(), "changes": await run_in_threadpool(review.recent, space.repo, start, limit and int(limit))})
+    return JSONResponse({"space": space.name, "since": start.isoformat(), "changes": await run_in_threadpool(review.recent, space.repo, space.senders, start, limit and int(limit))})
 
 
 def _since(text: str) -> datetime:
@@ -358,7 +407,7 @@ def _since(text: str) -> datetime:
 async def recheck_changes(request: Request) -> JSONResponse:
     service, _ = _context(request)
     body = _fields(await _body(request), {"dry_run": (bool,)})
-    space = _space(request, write=True)
+    space = _space(request)
     dry_run = bool(body.get("dry_run"))
     record = _record(request)
     record.mode = "preview" if dry_run else None
@@ -402,7 +451,7 @@ async def save_keywords(request: Request) -> JSONResponse:
     body = _fields(await _body(request), {"path": (str,), "keywords": (list,), "shown": (list,)})
     if not body.get("path") or body.get("keywords") is None or body.get("shown") is None:
         raise ApiError(400, "path, keywords, and shown are required")
-    space = _space(request, write=True)
+    space = _space(request)
     _record(request).pages = [body["path"]] if is_page_path(body["path"]) else ()
     words = await run_in_threadpool(keywords.save, space, service.index(space), body["path"], body["keywords"], body["shown"])
     return JSONResponse({"keywords": words}, background=BackgroundTask(service.refresh, space))
@@ -465,15 +514,15 @@ async def browse_disputes(request: Request) -> JSONResponse:
 @records("tell")
 async def ui_tell(request: Request) -> JSONResponse:
     """What a person adds in the web UI, on a channel of its own that no other request can name."""
-    service, _ = _context(request)
+    service, caller = _context(request)
     body = _fields(await _body(request), {"source": (str,), "note": (str,), "confirm_personal_data": (bool,)})
     if body.get("source") is None:
         raise ApiError(400, "source is required")
     record = _record(request)
     record.input_chars = len(body["source"])
-    space = _space(request, write=True)
+    space = _space(request)
     receipt = await run_in_threadpool(
-        lambda: intake.tell(space, body["source"], channel="ui", client="knowr-ui", note=body.get("note"), confirm_personal_data=bool(body.get("confirm_personal_data")))
+        lambda: intake.tell(space, body["source"], channel="ui", client="knowr-ui", sent_by=_sent_by(caller), note=body.get("note"), confirm_personal_data=bool(body.get("confirm_personal_data")))
     )
     record.sources, record.changes = [receipt["source"]], [receipt.get("change")]
     return JSONResponse(receipt, background=BackgroundTask(service.refresh, space))
@@ -486,10 +535,10 @@ async def decide_dispute(request: Request) -> JSONResponse:
     keep, remove = body.get("keep") or [], body.get("remove") or []
     if not (keep or remove) or not all(isinstance(claim, str) for claim in [*keep, *remove]):
         raise ApiError(400, "keep and remove are lists of claim IDs that together name every claim in the dispute")
-    space = _space(request, write=True)
-    result = await run_in_threadpool(settle.decide, space, service.index(space), request.path_params["claim"], keep, remove, body.get("by") or "owner", body.get("reason") or "")
+    space = _space(request)
+    result = await run_in_threadpool(settle.decide, space, service.index(space), request.path_params["claim"], keep, remove, _by(request, body), body.get("reason") or "")
     record = _record(request)
-    record.person, record.changes = body.get("by") or "owner", [result["change"]]
+    record.changes = [result["change"]]
     record.claims, record.pages = [*result["kept"], *result["removed"]], result["pages"]
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 
@@ -501,9 +550,9 @@ async def set_archived(request: Request) -> JSONResponse:
     body = _fields(await _body(request), {"target": (str,), "back": (bool,), "by": (str,)})
     if not body.get("target"):
         raise ApiError(400, "target is required: a claim's ID or a page's path")
-    space, name, back = _space(request, write=True), body.get("by") or "owner", bool(body.get("back"))
+    space, name, back = _space(request), _by(request, body), bool(body.get("back"))
     record = _record(request)
-    record.action, record.person = "unarchive" if back else "archive", name
+    record.action = "unarchive" if back else "archive"
     result = await run_in_threadpool(archive.archive, space, body["target"], name, back)
     record.claims, record.pages, record.changes = result["ids"], result["pages"], [result["change"]]
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
@@ -531,40 +580,258 @@ async def erase_source(request: Request) -> JSONResponse:
     if not body.get("source") or not body.get("key"):
         raise ApiError(400, "source and key are required: a source's path, and the key that came with what erasing it takes out")
     record = _record(request)
-    record.person = body.get("by") or "owner"
-    erased = await run_in_threadpool(service.erase, _space(request, write=True), body["source"], body["key"], record.person)
+    erased = await run_in_threadpool(service.erase, _space(request), body["source"], body["key"], _by(request, body))
     _erased(record, erased)
     record.changes = [erased["change"]]
     return JSONResponse(erased)
 
 
-@records("sign-in", "link")
-async def ui_link(request: Request) -> JSONResponse:
-    service, _ = _context(request)
-    ui = request.app.state.ui
-    if ui is None:
-        raise ApiError(409, "the web UI is off; set KNOWR_UI_PORT and publish that port on loopback to turn it on")
-    await run_in_threadpool(ui.start)
-    return JSONResponse({"url": f"http://127.0.0.1:{ui.port}/#code={service.sign_ins.create()}", "expires_in": int(SIGN_IN_WAIT)})
+@records("sign-in", "password")
+async def sign_in(request: Request) -> JSONResponse:
+    """Trades a username and password for a sign-in's key."""
+    service = _service(request)
+    body = _fields(await _body(request), {"name": (str,), "password": (str,), "kind": (str,)})
+    name, password, kind = body.get("name") or "", body.get("password") or "", body.get("kind") or SIGN_IN_KINDS[0]
+    if kind not in SIGN_IN_KINDS:
+        raise ApiError(400, f"kind must be one of {', '.join(SIGN_IN_KINDS)}")
+    if not await run_in_threadpool(service.users.ready):
+        raise ApiError(409, "knowr has no owner yet; run knowr setup to choose a username and password")
+    user = await run_in_threadpool(service.users.get, name)
+    if not await run_in_threadpool(service.passwords.check, name[:MAX_NAME], password, user and user.password):
+        raise ApiError(401, "incorrect username or password")
+    assert user is not None
+    return JSONResponse(await run_in_threadpool(_signed_in, request, user, kind))
 
 
-@records("sign-in", "code")
-async def ui_sign_in(request: Request) -> JSONResponse:
+@records("sign-in", "setup")
+async def set_up(request: Request) -> JSONResponse:
+    """Gives the owner a username and password, for whoever has the code from knowr setup, and signs them in."""
+    service = _service(request)
+    body = _fields(await _body(request), {"code": (str,), "name": (str,), "password": (str,)})
+    spent = ApiError(401, "that setup code was used already or has expired; run knowr setup for a new one")
+    if not setup.valid(service.instance.setup_file, body.get("code") or ""):
+        raise spent
+    owner = await run_in_threadpool(service.users.owner)
+    if owner is None:
+        raise ApiError(409, "knowr has no owner to set up")
+    hashed = await run_in_threadpool(passwords.hashed, body.get("password") or "")
+    name = body.get("name") or owner.name
+    await run_in_threadpool(service.users.check, owner.id, name)
+    if not setup.used(service.instance.setup_file):
+        raise spent
+    user = await run_in_threadpool(lambda: service.users.change(owner.id, name=name, password=hashed, admin=True))
+    await run_in_threadpool(service.sign_ins.end_all, user.id)
+    return JSONResponse(await run_in_threadpool(_signed_in, request, user, SIGN_IN_KINDS[0]))
+
+
+def _signed_in(request: Request, user: User, kind: str) -> dict:
+    """A new sign-in for someone who proved who they are."""
+    service = _service(request)
+    lasts = service.time(SIGN_INS[kind], "sign_in_lasts")
+    record = _record(request)
+    record.user, record.user_id = user.name, user.id
+    return {"key": service.sign_ins.create(user.id, kind, lasts), "user": user.shown(), "lasts": lasts}
+
+
+async def show_me(request: Request) -> JSONResponse:
+    """Who is signed in, and what they may do in each space."""
+    _, caller = _context(request)
+    return JSONResponse({"user": caller.user.shown() if caller.user else None})
+
+
+@records("sign-out")
+async def sign_out(request: Request) -> JSONResponse:
+    await run_in_threadpool(_service(request).sign_ins.end, _presented(request))
+    return JSONResponse({"signed_out": True})
+
+
+@records("sign-out", "everywhere")
+async def sign_out_all(request: Request) -> JSONResponse:
+    service, caller = _context(request)
+    await run_in_threadpool(service.sign_ins.end_all, _user(caller).id)
+    return JSONResponse({"signed_out": True})
+
+
+@records("password", "save")
+async def change_password(request: Request) -> JSONResponse:
+    """Changes the password of who is signed in, and signs them out everywhere else."""
+    service, caller = _context(request)
+    body = _fields(await _body(request), {"password": (str,), "new": (str,)})
+    user = _user(caller)
+    if not await run_in_threadpool(service.passwords.check, user.name, body.get("password") or "", user.password):
+        raise ApiError(403, "incorrect password")
+    hashed = await run_in_threadpool(passwords.hashed, body.get("new") or "")
+    await run_in_threadpool(lambda: service.users.change(user.id, password=hashed))
+    await run_in_threadpool(service.sign_ins.end_all, user.id)
+    return JSONResponse(await run_in_threadpool(_signed_in, request, user, SIGN_IN_KINDS[0]))
+
+
+async def list_clients(request: Request) -> JSONResponse:
+    """The user's clients, or everyone's for an administrator."""
+    service, caller = _context(request)
+    return JSONResponse({"clients": await run_in_threadpool(service.list_clients, None if caller.may(ADMIN) else _user(caller).id)})
+
+
+@records("client", "create")
+async def add_client(request: Request) -> JSONResponse:
+    """Adds a client for the user, or for someone else if they administer knowr, with no more than that user may do,
+    and returns its token, once. With number, a name that's taken gets a number after it."""
+    service, caller = _context(request)
+    body = _fields(await _body(request), {"name": (str,), "type": (str,), "spaces": (list,), "permissions": (list,), "expires": (str,), "number": (bool,), "user": (str,)})
+    kind, user = body.get("type") or "agent", _user(caller)
+    if body.get("user") and body["user"] not in (user.id, user.name):
+        if not caller.may(ADMIN):
+            raise ApiError(403, "only an administrator can add a client for someone else")
+        user = await run_in_threadpool(service.users.needed, body["user"])
+    if kind not in CLIENT_TYPES:
+        raise ApiError(400, f"a client's type is one of {', '.join(CLIENT_TYPES)}")
+    shared = CLIENT_TYPES[kind].shared
+    if shared and not caller.may(ADMIN):
+        raise ApiError(403, f"only an administrator can add a client of type {kind}")
+    spaces = [] if shared else body.get("spaces") or [DEFAULT_SPACE]
+    permissions = CLIENT_TYPES[kind].given if body.get("permissions") is None else body["permissions"]
+    _within(service, user, spaces, permissions)
+    owner = None if shared else user.id
+    name = body.get("name") or kind
+    if body.get("number"):
+        name = await run_in_threadpool(service.clients.free_name, name, owner)
+    client, token = await run_in_threadpool(lambda: service.clients.add(name, kind, owner, spaces, permissions, expires=body.get("expires")))
+    _record(request).targets = [client.id, client.name]
+    return JSONResponse({"client": client.shown(), "token": token})
+
+
+def _within(service: Service, user: User, spaces: Iterable[str], permissions: Iterable[str]) -> None:
+    """Raises unless the user may do all of this in each of the spaces."""
+    if not all(isinstance(value, str) for value in (*spaces, *permissions)):
+        raise ApiError(400, "spaces and permissions are lists of names")
+    for space in spaces:
+        if space not in user.spaces:
+            raise SpaceError(f"{user.name} has no space named {space!r}")
+        service.instance.space(space)
+        if missing := [need for need in permissions if not role_allows(user.spaces[space], need)]:
+            raise ApiError(403, f"{user.name} can't do this in space {space}, so their client can't: {', '.join(missing)}")
+
+
+@records("client", "save")
+async def change_client(request: Request) -> JSONResponse:
+    """Changes what a client may do, or its spaces, to no more than its user may do. It applies from its next request."""
+    service, client = await _own_client(request)
+    body = _fields(await _body(request), {"permissions": (list,), "spaces": (list,)})
+    if not body:
+        raise ApiError(400, "say which permissions or spaces it gets")
+    if client.user is None:
+        raise ApiError(400, f"a client of type {client.type} always has the same permissions, in every space")
+    user = await run_in_threadpool(service.users.needed, client.user)
+    spaces = body.get("spaces") or [space for space in client.spaces if space in user.spaces]
+    _within(service, user, spaces, body.get("permissions") or client.permissions)
+    changed = await run_in_threadpool(service.clients.change, client.id, body.get("permissions"), body.get("spaces"))
+    return JSONResponse({"client": changed.shown()})
+
+
+@records("client", "regenerate")
+async def regenerate_token(request: Request) -> JSONResponse:
+    """Gives a client a new token in place of the one it has, which also turns on one that went unused."""
+    service, client = await _own_client(request)
+    token = await run_in_threadpool(service.clients.regenerate, client.id)
+    return JSONResponse({"client": client.shown(), "token": token})
+
+
+@records("client", "remove")
+async def remove_client(request: Request) -> JSONResponse:
+    service, client = await _own_client(request)
+    await run_in_threadpool(service.clients.remove, client.id)
+    return JSONResponse({"client": client.shown(), "removed": True})
+
+
+async def _own_client(request: Request) -> tuple[Service, Client]:
+    """The client a request names, if it's the user's or they administer knowr."""
+    service, caller = _context(request)
+    try:
+        client = await run_in_threadpool(service.clients.get, request.path_params["client"], None if caller.may(ADMIN) else _user(caller).id)
+    except ClientError as error:
+        raise ApiError(404, str(error)) from None
+    _record(request).targets = [client.id, client.name]
+    return service, client
+
+
+async def list_users(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    body = _fields(await _body(request), {"code": (str,)})
-    if not service.sign_ins.redeem(body.get("code") or ""):
-        raise ApiError(401, "that sign-in link was used already or has expired; run knowr ui for a new one")
-    return JSONResponse({"signed_in": True, "lasts": service.time("web_ui", "sign_in_lasts")})
+    return JSONResponse({"users": [user.shown() for user in await run_in_threadpool(service.users.all)]})
+
+
+USER_FIELDS = {"name": (str,), "password": (str,), "admin": (bool,), "spaces": (dict,), "priority": (int,)}
+
+
+@records("user", "create")
+async def add_user(request: Request) -> JSONResponse:
+    service, _ = _context(request)
+    values = await _user_values(request)
+    name = values.pop("name", None)
+    if not name:
+        raise ApiError(400, "name is required")
+    user = await run_in_threadpool(lambda: service.users.add(name, **values))
+    _record(request).targets = [user.id, user.name]
+    return JSONResponse({"user": user.shown()})
+
+
+@records("user", "save")
+async def change_user(request: Request) -> JSONResponse:
+    """Changes what's given of a user. A new password signs them out everywhere."""
+    service, _ = _context(request)
+    values = await _user_values(request)
+    before = await run_in_threadpool(_known_user, request)
+    user = await run_in_threadpool(lambda: service.users.change(before.id, **values))
+    if "password" in values:
+        await run_in_threadpool(service.sign_ins.end_all, user.id)
+    _record(request).targets = [user.id, user.name]
+    return JSONResponse({"user": user.shown()})
+
+
+@records("user", "remove")
+async def remove_user(request: Request) -> JSONResponse:
+    """Removes a user, with their clients. What they added stays."""
+    service, _ = _context(request)
+    before = await run_in_threadpool(_known_user, request)
+    user = await run_in_threadpool(service.users.remove, before.id)
+    clients = [client for client in await run_in_threadpool(service.clients.all) if client.user == user.id]
+    await run_in_threadpool(service.clients.remove, *(client.id for client in clients))
+    await run_in_threadpool(service.sign_ins.end_all, user.id)
+    _record(request).targets = [user.id, user.name, *(client.id for client in clients)]
+    return JSONResponse({"user": user.shown(), "clients": [client.name for client in clients]})
+
+
+async def _user_values(request: Request) -> dict:
+    """What a request says of a user, with the password hashed."""
+    values = {name: value for name, value in _fields(await _body(request), USER_FIELDS).items() if value is not None}
+    names = _service(request).instance.space_names()
+    for space, role in (values.get("spaces") or {}).items():
+        if space not in names or not isinstance(role, str):
+            raise ApiError(400, f"spaces gives a role in each space; there's no space named {space!r}" if space not in names else "a role is a name")
+    if "password" in values:
+        values["password"] = await run_in_threadpool(passwords.hashed, values["password"])
+    return values
+
+
+def _known_user(request: Request) -> User:
+    try:
+        return _service(request).users.needed(request.path_params["user"])
+    except UserError as error:
+        raise ApiError(404, str(error)) from None
 
 
 async def show_health(request: Request) -> JSONResponse:
-    service, _ = _context(request)
+    """What the Health page shows: all of it for an administrator, and for anyone else, only what's theirs."""
+    service, caller = _context(request)
+    whole = caller.may(ADMIN)
     found = await run_in_threadpool(service.health.snapshot)
+    if not whole:
+        found["parts"] = _own_parts(found["parts"], _user(caller), await run_in_threadpool(service.list_clients, _user(caller).id))
     for part in found["parts"]:
         if part["part"] == "distill":
-            queue = await run_in_threadpool(service.queued, part["state"])
+            queue = await run_in_threadpool(service.queued, part["state"], None if whole else _user(caller).spaces)
             part["state"] = {**await run_in_threadpool(service.named, part["state"]), "queue": queue}
     found["container"] = service.container
+    found["client_types"] = {name: asdict(kind) for name, kind in CLIENT_TYPES.items()}
     found |= await run_in_threadpool(service.used)
     found["debugging"] = service.logs.debugging if service.logs.debug() else None
     found["changed"] = service.logs.changed
@@ -576,7 +843,24 @@ async def show_health(request: Request) -> JSONResponse:
     found["search"] = await run_in_threadpool(service.searching)
     if found["search"]["problem"]:
         found["problems"].append(f"Searches match words only: {found['search']['problem']}")
+    if not whole:
+        user = _user(caller)
+        found["clients"] = [client for client in found["clients"] if client["user"] == user.name]
+        found["week"] = {space: week for space, week in found["week"].items() if user.may(VIEW, space)}
+        found |= {"problems": [], "refused": {"count": 0, "last": None}, "no_token": []}
     return JSONResponse(found)
+
+
+def _own_parts(parts: list[dict], user: User, clients: list[dict]) -> list[dict]:
+    """The user's own watchers and sessions, and the one that distills for everyone, with what it did in their spaces."""
+    ids = {client["id"] for client in clients}
+    sees = lambda item: isinstance(item, dict) and user.may(VIEW, str(item.get("space")))
+    own = [part for part in parts if part["client"] in ids]
+    for part in parts:
+        if part["part"] == "distill":
+            state = {name: [item for item in value if sees(item)] if name in ("failures", "runs") else value for name, value in part["state"].items() if name != "problem" and (name != "working" or sees(value))}
+            own.append({**part, "state": {**state, "given_up": len(state.get("failures") or [])}, "again": [key for key in part["again"] if user.may(VIEW, key[0])]})
+    return own
 
 
 async def show_log(request: Request) -> JSONResponse:
@@ -627,12 +911,13 @@ async def show_logged(request: Request) -> JSONResponse:
 
 
 async def show_setups(request: Request) -> JSONResponse:
-    return JSONResponse({"agents": connect.setups(_context(request)[0].container)})
+    service, _ = _context(request)
+    return JSONResponse({"agents": connect.setups(service.container, service.agent_port)})
 
 
 async def show_model(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    return JSONResponse(await run_in_threadpool(service.distilling))
+    return JSONResponse({"model": await run_in_threadpool(choice.chosen, service.instance)})
 
 
 @records("model", "use")
@@ -675,10 +960,13 @@ async def reindex(request: Request) -> JSONResponse:
 
 
 async def health_report(request: Request) -> JSONResponse:
-    service, _ = _context(request)
+    service, caller = _context(request)
     body = _fields(await _body(request), {"id": (str,), "part": (str,), "every": (int, float), "state": (dict,), "usage": (dict,), "loaded": (dict,), "busy": (int, float), "ending": (bool,)})
     record = _record(request)
-    sender = {name: getattr(record, name) for name in ("client", "client_version", "interface", "session")} | {"client_id": client_id(record.client, members.LOCAL)}
+    if not caller.may(ADMIN) and not (caller.client and body.get("part") == CLIENT_TYPES[caller.client.type].part):
+        raise ApiError(403, f"this caller can't report on {body.get('part')}")
+    sent_by(record, caller)
+    sender = {name: getattr(record, name) for name in ("client", "client_version", "client_id", "client_name", "interface", "session", "user", "user_id")}
     return JSONResponse(service.health.report(body, sender))
 
 
@@ -722,9 +1010,11 @@ async def show_settings(request: Request) -> JSONResponse:
 
 @records("settings")
 async def save_settings(request: Request) -> JSONResponse:
-    service, _ = _context(request)
+    service, caller = _context(request)
     space = _space(request)
     body = _fields(await _body(request), {"settings": (dict,), "versions": (dict,), "confirm": (bool,)})
+    if any(key.startswith("instance.") for key in body.get("settings") or {}) and not caller.may(ADMIN):
+        raise ApiError(403, "only an administrator can change settings for the whole knowr")
     found = await run_in_threadpool(settings.save, service.instance, space, body.get("settings") or {}, body.get("versions") or {}, bool(body.get("confirm")))
     _record(request).targets = list(body["settings"])
     if any(key.startswith("instance.search.") for key in body.get("settings") or {}):
@@ -787,78 +1077,13 @@ async def restart_server(request: Request) -> JSONResponse:
     if service.stop is None:
         raise ApiError(409, "knowr can't restart now")
     try:
-        await run_in_threadpool(check_files, service.instance, service.tokens)
+        await run_in_threadpool(check_files, service.instance, service.users, service.clients)
     except StartError as error:
         raise ApiError(409, f"knowr wouldn't start again: {error}") from None
     _record(request).targets = ["knowr"]
     service.restarting = True
     asyncio.get_running_loop().call_later(RESTART_WAIT, service.stop)
     return JSONResponse({"restarting": True}, 202)
-
-
-async def list_tokens(request: Request) -> JSONResponse:
-    service, _ = _context(request)
-    return JSONResponse({"tokens": await run_in_threadpool(service.list_tokens)})
-
-
-@records("token", "create")
-async def create_token(request: Request) -> JSONResponse:
-    service, caller = _context(request)
-    body = _fields(await _body(request), {"name": (str,), "spaces": (list,), "scope": (str,)})
-    name, scope = body.get("name"), body.get("scope")
-    spaces = body.get("spaces") or [DEFAULT_SPACE]
-    if name is None or scope is None:
-        raise ApiError(400, "name and scope are required")
-    if not all(isinstance(space, str) for space in spaces):
-        raise ApiError(400, "spaces must be a list of space names")
-    for space in spaces:
-        service.space(space, caller)
-    token = await run_in_threadpool(service.tokens.create, name, spaces, scope)
-    _record(request).targets = [name]
-    return JSONResponse({"name": name, "token": token, "spaces": sorted(set(spaces)), "scope": scope})
-
-
-async def list_members(request: Request) -> JSONResponse:
-    service, _ = _context(request)
-    table = await run_in_threadpool(members.load, service.instance.members_file)
-    tokens = await run_in_threadpool(service.tokens.list)
-    names = sorted(set(table) | {token["member"] for token in tokens})
-    listed = [{"member": name, "priority": table.get(name, 0), "tokens": sorted(t["name"] for t in tokens if t["member"] == name)} for name in names]
-    return JSONResponse({"members": listed})
-
-
-@records("member", "save")
-async def set_member(request: Request) -> JSONResponse:
-    service, _ = _context(request)
-    body = _fields(await _body(request), {"priority": (int, type(None))})
-    if "priority" not in body or isinstance(body["priority"], bool):
-        raise ApiError(400, "priority is required: a number, or null to remove the member from members.yaml")
-    name = request.path_params["member"]
-    try:
-        await run_in_threadpool(members.set_priority, service.instance.members_file, name, body["priority"])
-    except members.MemberError as error:
-        raise ApiError(400, str(error)) from None
-    record = _record(request)
-    record.mode, record.targets = "save" if body["priority"] is not None else "remove", [name]
-    return JSONResponse({"member": name, "priority": body["priority"] or 0})
-
-
-@records("member", "revoke")
-async def revoke_member(request: Request) -> JSONResponse:
-    service, _ = _context(request)
-    member = request.path_params["member"]
-    revoked = await run_in_threadpool(service.tokens.revoke_member, member)
-    _record(request).targets = [member, *revoked]
-    return JSONResponse({"member": member, "revoked": revoked})
-
-
-@records("token", "revoke")
-async def revoke_token(request: Request) -> JSONResponse:
-    service, _ = _context(request)
-    name = request.path_params["name"]
-    await run_in_threadpool(service.tokens.revoke, name)
-    _record(request).targets = [name]
-    return JSONResponse({"name": name, "revoked": True})
 
 
 MCP_REQUEST_HEADERS = ("authorization", "content-type", "accept", "user-agent", "mcp-session-id", "mcp-protocol-version", "last-event-id")
@@ -871,6 +1096,7 @@ async def mcp_endpoint(request: Request) -> Response:
         raise ApiError(404, "MCP over HTTP is off: the knowr-mcp package isn't installed")
     body = await _raw_body(request)
     headers = {name: value for name in MCP_REQUEST_HEADERS if (value := request.headers.get(name)) is not None}
+    headers["Knowr-Tools"] = " ".join(_tools(request.state.caller))
     try:
         status, answer_headers, data = await run_in_threadpool(adapter.forward, request.method, headers, body)
     except OSError:
@@ -880,11 +1106,38 @@ async def mcp_endpoint(request: Request) -> Response:
     return Response(data, status, headers=kept)
 
 
+def check(request: Request, need: str, *, user: bool = False) -> None:
+    """Refuses a request that lacks what its route needs. For a route about a space, that's in the space it names,
+    which _space() then returns. user refuses every client, whatever it was given."""
+    caller: Caller | None = request.state.caller
+    if need == NOTHING:
+        return
+    if caller is None:
+        raise ApiError(401, "a valid token is required")
+    if user and caller.client:
+        raise ApiError(403, "only someone who signed in can do this")
+    service, name = _service(request), request.path_params.get("space")
+    if name is None:
+        if not caller.may(need):
+            raise ApiError(403, "only an administrator can do this" if need == ADMIN else f"this needs {need}")
+        return
+    try:
+        space = request.state.space = service.space(name, caller, need)
+    except (ApiError, SpaceError):
+        _record(request).space = name if name in service.instance.space_names() else None
+        raise
+    _record(request).space = space.name
+
+
+def _service(request: Request) -> Service:
+    return request.app.state.service
+
+
 def _context(request: Request) -> tuple[Service, Caller]:
     caller = request.state.caller
     if not isinstance(caller, Caller):
         raise RuntimeError("no caller on the request")
-    return request.app.state.service, caller
+    return _service(request), caller
 
 
 def _record(request: Request) -> Record:
@@ -892,17 +1145,33 @@ def _record(request: Request) -> Record:
     return request.state.record
 
 
-def _space(request: Request, *, write: bool = False) -> Space:
-    """The space the request names, if the caller may use it."""
-    service, caller = _context(request)
-    name, record = request.path_params["space"], _record(request)
-    try:
-        space = service.space(name, caller, write=write)
-    except (ApiError, SpaceError):
-        record.space = name if name in service.instance.space_names() else None
-        raise
-    record.space = space.name
-    return space
+def _space(request: Request) -> Space:
+    """The space the request names, which check() has allowed."""
+    return request.state.space
+
+
+def _user(caller: Caller) -> User:
+    if caller.user is None:
+        raise ApiError(409, "knowr has no owner yet; run knowr setup")
+    return caller.user
+
+
+def _presented(request: Request) -> str:
+    """The token or sign-in key a request came with."""
+    return request.headers.get("authorization", "").partition(" ")[2].strip()
+
+
+def _sent_by(caller: Caller) -> dict[str, str]:
+    """The IDs of who a source came from, for its envelope."""
+    return {**({"user_id": caller.user.id} if caller.user else {}), **({"client_id": caller.client.id} if caller.client else {})}
+
+
+def _by(request: Request, body: Mapping) -> str:
+    """The name to record a decision under: who signed in, or for a request from no one, the name it gives."""
+    _, caller = _context(request)
+    name = (body.get("by") or "owner") if caller.no_token else _user(caller).name
+    _record(request).user = name
+    return name
 
 
 async def _body(request: Request) -> Any:

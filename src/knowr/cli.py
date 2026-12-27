@@ -1,4 +1,4 @@
-"""knowr's command line. Everything but serve, mcp, schema, and token generate goes through the service's socket; the vacuum can also use HTTP with a token."""
+"""knowr's command line. Everything but serve, mcp, setup, ui, schema, and client generate goes through the service's socket; the vacuum can also use HTTP with a token."""
 
 import argparse
 import contextlib
@@ -11,15 +11,15 @@ from pathlib import Path
 from typing import Any
 
 from knowr import __version__, hooks
-from knowr.client import Client, ServiceError, Unreachable, from_env, sender
+from knowr.client import Client, ServiceError, Unreachable, from_env, sender, sign_in_file
 from knowr.files import preset_names
+from knowr.permissions import CLIENT_TYPES, PERMISSIONS
 from knowr.screen import Look, op_counts, folded, render, source_lines, local_minute
 from knowr.words import plural
 
 DEFAULT_SPACE = "me"
 HOST_SCRIPTS = Path("/opt/knowr/share/scripts")
 """Where the image keeps the scripts that run on the host."""
-SCOPES = ("read", "write")
 SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet", "defrag-operations", "instructions", "defrag", "access", "debug")
 
 
@@ -35,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     install = commands.add_parser("install", help="print a script that installs knowr on this computer, to pipe to sh")
     install.add_argument("--data", metavar="DIR", help="the folder for knowr's data (default: ~/knowr)")
     install.add_argument("--port", help="the web UI's port (default: 8767)")
+    install.add_argument("--agent-port", help="the port agents connect to (default: 8765)")
     install.add_argument("--image", help="the image to run (default: viyh/knowr)")
     commands.add_parser("mcp", help="MCP over stdio, for local clients")
     share = commands.add_parser("share", help="send chosen claims or text to another space, here or on another knowr (unstable)")
@@ -49,12 +50,9 @@ def build_parser() -> argparse.ArgumentParser:
     connect = commands.add_parser("connect", help="connect an agent to knowr: print the commands or config, or make the changes")
     connect.add_argument("client", choices=["claude-code", "claude-desktop", "codex", "agy", "copilot"], help="the agent to connect")
     connect.add_argument("--apply", action="store_true", help="show what changes in the agent's settings, ask, and then change them (claude-code, codex, agy, or copilot)")
-    connect.add_argument("--http", action="store_true", help="connect over HTTP with a token from the macOS Keychain, not docker exec")
     connect.add_argument("--container", help="the knowr container's name (default: KNOWR_CONTAINER, or knowr)")
-    connect.add_argument("--port", type=int, default=8765, help="the port knowr is published on, for --http (default: 8765)")
-    connect.add_argument("--url", help="connect to a team's knowr at this URL instead, over HTTPS; needs --member and --computer (unstable)")
-    connect.add_argument("--member", help="with --url, your name on the team; your token is named MEMBER.CLIENT-COMPUTER")
-    connect.add_argument("--computer", help="with --url, a name for the computer the client is on, such as laptop, so each one has its own token")
+    connect.add_argument("--agent-port", type=int, help="the port agents connect to (default: KNOWR_AGENT_PORT, or 8765)")
+    connect.add_argument("--url", help="print how to connect to a knowr somewhere else, over HTTPS, next to the one on this computer (unstable)")
 
     ask = commands.add_parser("ask", help="search a space, fetch a page, or show the standing rules and topic map")
     ask.add_argument("query", nargs="*", help="what to look for; leave it out for the standing rules and topic map")
@@ -71,26 +69,49 @@ def build_parser() -> argparse.ArgumentParser:
     tell.add_argument("--note", help="a short note to keep with the source")
     tell.add_argument("--confirm-personal-data", action="store_true", help="keep personal data the space would otherwise ask about")
 
-    token = commands.add_parser("token", help="manage network tokens")
-    actions = token.add_subparsers(dest="action", metavar="ACTION", required=True)
-    create = actions.add_parser("create", help="create a token and print it, once")
-    create.add_argument("name", help="lowercase letters, digits, dots, and dashes")
-    create.add_argument("--space", action="append", dest="spaces", help=f"a space it can use; repeat for more (default: {DEFAULT_SPACE})")
-    create.add_argument("--scope", choices=SCOPES, required=True, help="read can ask; write can also tell")
-    actions.add_parser("list", help="list tokens, never their values")
-    revoke = actions.add_parser("revoke", help="revoke a token, or every token of a member")
-    revoke.add_argument("name", nargs="?", help="the token")
-    revoke.add_argument("--member", help="revoke every token of this member: the part of a token's name before the first dot, or local for names with none (unstable)")
-    actions.add_parser("generate", help="print a new random token without registering it")
+    setup = commands.add_parser("setup", help="print a link to choose the owner's username and password, for whoever can read knowr's data")
+    setup.add_argument("--reset", action="store_true", help="when the owner has a password already, let them choose another")
+    login = commands.add_parser("login", help="sign in with your username and password, so commands can do what you may do")
+    login.add_argument("--print", action="store_true", dest="printed", help="read a username and a password from standard input, a line each, and print its key")
+    commands.add_parser("logout", help="sign out")
+    commands.add_parser("password", help="change your password, which signs you out everywhere")
 
-    member = commands.add_parser("member", help="list members and set their priority in disputes (unstable)")
-    member_actions = member.add_subparsers(dest="action", metavar="ACTION", required=True)
-    member_actions.add_parser("list", help="list members, their priority, and their tokens")
-    member_set = member_actions.add_parser("set", help="set a member's priority; the higher one wins a dispute")
-    member_set.add_argument("name", help="the member: a token's name up to the first dot, or local for names with none")
-    member_set.add_argument("--priority", type=int, required=True, help="from -1000 to 1000; members not listed have 0")
-    member_remove = member_actions.add_parser("remove", help="remove a member from members.yaml, so their priority is 0")
-    member_remove.add_argument("name")
+    client = commands.add_parser("client", help="manage the programs that connect to knowr, each with its own ID, token, and permissions")
+    actions = client.add_subparsers(dest="action", metavar="ACTION", required=True)
+    actions.add_parser("list", help="list clients, never their tokens")
+    create = actions.add_parser("add", help="add a client and print its token, once")
+    create.add_argument("name", help="lowercase letters, digits, dots, and dashes")
+    create.add_argument("--type", choices=CLIENT_TYPES, default="agent", help="what it is, which limits what it can be allowed (default: agent)")
+    create.add_argument("--space", action="append", dest="spaces", help=f"a space it can use; repeat for more (default: {DEFAULT_SPACE})")
+    create.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do; repeat for more (default for an agent: ask and tell)")
+    create.add_argument("--expires", metavar="TIME", help="when it stops working, such as 2026-03-04T08:00:00Z; automation needs one")
+    create.add_argument("--computer", metavar="NAME", help="add the computer it's on to its name")
+    create.add_argument("--number", action="store_true", help="if the name is taken, add a number to it")
+    create.add_argument("--kept", action="store_true", help="if the token on standard input still works in these spaces, print it again and add nothing")
+    create.add_argument("--user", help="whose client it is, if you administer knowr (default: yours)")
+    changed = actions.add_parser("set", help="change what a client can do, or its spaces, from its next request; its token stays")
+    changed.add_argument("client", help="its name or ID")
+    changed.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do, in place of what it could; repeat for more")
+    changed.add_argument("--space", action="append", dest="spaces", help="a space it can use, in place of the ones it has; repeat for more")
+    regenerate = actions.add_parser("regenerate", help="give a client a new token in place of its old one, and print it, once")
+    regenerate.add_argument("client", help="its name or ID")
+    gone = actions.add_parser("remove", help="remove a client, so its token stops working at its next request")
+    gone.add_argument("client", help="its name or ID")
+    actions.add_parser("generate", help="print a new random token without adding a client")
+
+    user = commands.add_parser("user", help="manage the users who can sign in (unstable)")
+    user_actions = user.add_subparsers(dest="action", metavar="ACTION", required=True)
+    user_actions.add_parser("list", help="list users, their roles, and their priority in disputes")
+    for action, text in (("add", "add a user, and ask for their first password"), ("set", "change a user")):
+        change = user_actions.add_parser(action, help=text)
+        change.add_argument("name", help="lowercase letters, digits, and dashes")
+        change.add_argument("--role", action="append", metavar="SPACE=ROLE", help="their role in a space: reader, contributor, reviewer, or manager; repeat for more" + ("; it replaces the roles they have" if action == "set" else ""))
+        change.add_argument("--priority", type=int, help="from -1000 to 1000; the higher one wins a dispute (default: 0)")
+        change.add_argument("--admin", action=argparse.BooleanOptionalAction, help="whether they administer knowr")
+        if action == "set":
+            change.add_argument("--password", action="store_true", help="ask for a new password, which signs them out everywhere")
+    user_remove = user_actions.add_parser("remove", help="remove a user and their clients; what they added stays")
+    user_remove.add_argument("name")
 
     space = commands.add_parser("space", help="list or create spaces")
     space_actions = space.add_subparsers(dest="action", metavar="ACTION", required=True)
@@ -121,11 +142,11 @@ def build_parser() -> argparse.ArgumentParser:
     hook = commands.add_parser("hook", help="print context from knowr for an agent's hook, given the hook's event on standard input")
     hook.add_argument("tool", choices=hooks.TOOLS)
     hook.add_argument("--space", default=DEFAULT_SPACE, help=f"the space to read (default: {DEFAULT_SPACE})")
-    hook.add_argument("--budget", type=int, default=400, help="the most tokens of notes added to a prompt (default: 400)")
+    hook.add_argument("--budget", type=int, default=hooks.BUDGET, help=f"the most tokens of notes added to a prompt (default: {hooks.BUDGET})")
     hook.add_argument(
         "--start-budget", type=int, default=hooks.MAX_BUDGET, help=f"the most tokens of map at session start (default and most: {hooks.MAX_BUDGET})"
     )
-    hook.add_argument("--min-terms", type=int, default=2, help="how many of a prompt's words a note must have, in its text, its headings, or its page's title or keywords, to be added (default: 2)")
+    hook.add_argument("--min-terms", type=int, default=hooks.MIN_TERMS, help=f"how many of a prompt's words a note must have, in its text, its headings, or its page's title or keywords, to be added (default: {hooks.MIN_TERMS})")
 
     distill = commands.add_parser("distill", help="print a worksheet for a queued change, or submit operations for one")
     distill.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
@@ -150,9 +171,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     review = commands.add_parser("review", help="approve or reject queued and waiting changes, in an interactive terminal")
     review.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
-    review.add_argument("--as", dest="reviewer", help="the name to record as the reviewer (default: $KNOWR_REVIEWER, or owner)")
+    review.add_argument("--as", dest="reviewer", help="the name to record as the reviewer, when no one is signed in (default: $KNOWR_REVIEWER, or owner)")
 
-    commands.add_parser("ui", help="print a link that signs a browser in to the web UI")
+    commands.add_parser("ui", help="print the web UI's address")
 
     recent = commands.add_parser("recent", help="list the changes that applied lately, newest first")
     recent.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
@@ -163,26 +184,26 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
     show.add_argument("--source", action="store_true", help="show every line of its sources")
 
-    undo = commands.add_parser("undo", help="undo an applied change, or what one member's agents applied lately, in new commits on main")
+    undo = commands.add_parser("undo", help="undo an applied change, or what one user's agents applied lately, in new commits on main")
     undo.add_argument("change", nargs="?", help="the change's ID, such as c7c2m9q4h")
-    undo.add_argument("--member", help="instead, undo every change whose sources all came from this member's tokens, newest first (unstable)")
-    undo.add_argument("--since", default="7d", help="with --member, how far back, such as 12h, 7d, or 2w (default: 7d)")
+    undo.add_argument("--user", help="instead, undo every change whose sources all came from this user, newest first (unstable)")
+    undo.add_argument("--since", default="7d", help="with --user, how far back, such as 12h, 7d, or 2w (default: 7d)")
     undo.add_argument("--reason", required=True, help="why, recorded in the commit")
     undo.add_argument("--redo", action="store_true", help="also send its sources back to be distilled again")
     undo.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
-    undo.add_argument("--as", dest="reviewer", help="the name to record (default: $KNOWR_REVIEWER, or owner)")
+    undo.add_argument("--as", dest="reviewer", help="the name to record, when no one is signed in (default: $KNOWR_REVIEWER, or owner)")
 
     for command, text in (("archive", "set a claim, or a page and its subpages, aside: searches and agents leave it out"), ("unarchive", "bring back an archived claim, or a page and its subpages")):
         aside = commands.add_parser(command, help=text)
         aside.add_argument("target", help="a claim's ID, such as kq7m2xa, or a page, such as pages/reference/boat.md")
         aside.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
-        aside.add_argument("--as", dest="reviewer", help="the name to record (default: $KNOWR_REVIEWER, or owner)")
+        aside.add_argument("--as", dest="reviewer", help="the name to record, when no one is signed in (default: $KNOWR_REVIEWER, or owner)")
 
     gone = commands.add_parser("erase", help="erase a source for good, with its claims and every trace in the space's history; this can't be undone")
     gone.add_argument("source", help="the source's path, such as raw/2026/12/2026-12-12-build-box-ssh-3f9a2c1d.md")
     gone.add_argument("--dry-run", action="store_true", help="only show what would go")
     gone.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
-    gone.add_argument("--as", dest="reviewer", help="the name to record (default: $KNOWR_REVIEWER, or owner)")
+    gone.add_argument("--as", dest="reviewer", help="the name to record, when no one is signed in (default: $KNOWR_REVIEWER, or owner)")
 
     recheck = commands.add_parser("recheck", help="decide each waiting change again under the current approval rules, applying what now passes")
     recheck.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
@@ -260,7 +281,7 @@ def _service_timezone(client: Client) -> None:
     if os.environ.get("TZ"):
         return
     try:
-        zone = client.get("admin", "timezone").get("timezone")
+        zone = client.get("timezone").get("timezone")
     except (Unreachable, ServiceError):
         return
     if isinstance(zone, str):
@@ -270,23 +291,18 @@ def _service_timezone(client: Client) -> None:
 def cmd_install(args: argparse.Namespace) -> int:
     """Prints the host's knowr script with its install command filled in."""
     script = (HOST_SCRIPTS / "knowr").read_text(encoding="utf-8")
-    given = [part for name in ("data", "port", "image") if getattr(args, name) for part in (f"--{name}", getattr(args, name))]
+    given = [part for name in ("data", "port", "agent-port", "image") if (value := getattr(args, name.replace("-", "_"))) for part in (f"--{name}", value)]
     print(f"#!/bin/sh\n# Installs knowr. The last lines run what this sets.\nset -- {shlex.join(['install', *given])}\n\n{script.partition(chr(10))[2]}", end="")
     return 0
 
 
 def cmd_connect(args: argparse.Namespace) -> int:
-    from knowr.connect import ConnectError, snippet, team_snippet
+    from knowr.connect import ConnectError, snippet
 
     if args.apply:
         raise UsageError("--apply changes files on your computer, which the container can't see; run it with the knowr command that knowr install puts there")
-    if len({value is None for value in (args.url, args.member, args.computer)}) > 1:
-        raise UsageError("--url, --member, and --computer go together")
     try:
-        if args.url is not None:
-            print(team_snippet(args.client, args.url, args.member, args.computer), end="")
-        else:
-            print(snippet(args.client, http=args.http, container=args.container, port=args.port), end="")
+        print(snippet(args.client, url=args.url, container=args.container, port=args.agent_port), end="")
     except ConnectError as error:
         raise UsageError(str(error)) from None
     return 0
@@ -327,7 +343,7 @@ def cmd_tell(args: argparse.Namespace) -> int:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         raise UsageError("the source isn't UTF-8 text") from None
-    body = {"source": text, "channel": "cli", "media_type": media_type}
+    body = {"source": text, "media_type": media_type}
     if args.note is not None:
         body["note"] = args.note
     if args.confirm_personal_data:
@@ -378,59 +394,177 @@ def cmd_share(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_token(args: argparse.Namespace) -> int:
+def _table(rows: list[tuple[str, ...]]) -> None:
+    widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
+    for row in rows:
+        print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
+
+
+def _new_password(name: str | None = None) -> str:
+    from getpass import getpass
+
+    if not sys.stdin.isatty():
+        raise UsageError("choosing a password needs a terminal")
+    password = getpass(f"New password for {name}: " if name else "New password: ")
+    if getpass("Confirm new password: ") != password:
+        raise UsageError("passwords don't match")
+    return password
+
+
+def _web_ui() -> str:
+    port = os.environ.get("KNOWR_UI_PORT")
+    if not port:
+        raise UsageError("the web UI is off; set KNOWR_UI_PORT and publish that port on loopback to turn it on")
+    return f"http://127.0.0.1:{port}/"
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    from knowr import setup
+    from knowr.instance import Instance
+    from knowr.users import Users
+
+    instance = Instance.from_env()
+    if not instance.users_file.is_file():
+        raise UsageError("there's no knowr data here; run this in knowr's container, once it has started")
+    if Users(instance.users_file).ready() and not args.reset:
+        raise UsageError("knowr has an owner already; sign in with knowr login, or use --reset if the password is lost")
+    address = _web_ui()
+    print(f"{address}#setup={setup.create(instance.setup_file)}\n\nOpen it within an hour to choose your username and password. It works once.")
+    return 0
+
+
+def cmd_login(args: argparse.Namespace) -> int:
+    from getpass import getpass
+
+    if args.printed:
+        name, password = (sys.stdin.readline().rstrip("\n") for _ in range(2))
+    elif sys.stdin.isatty():
+        name, password = input("Username: ").strip(), getpass("Password: ")
+    else:
+        raise UsageError("signing in needs a terminal, or --print")
+    client = Client()
+    client.key = None
+    found = client.post("sign-in", body={"name": name, "password": password, "kind": "terminal"})
+    if args.printed:
+        print(found["key"])
+        print(f"Signed in as {found['user']['name']}, for {_lasting(found['lasts'])}.", file=sys.stderr)
+        return 0
+    path = sign_in_file()
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
+            handle.write(found["key"] + "\n")
+    except OSError as error:
+        raise UsageError(f"can't keep the sign-in in {path}: {error.strerror}") from None
+    print(f"Signed in as {found['user']['name']}, for {_lasting(found['lasts'])}.")
+    return 0
+
+
+def _lasting(seconds: float) -> str:
+    hours = round(seconds / 3600)
+    return plural(hours, "hour") if hours < 48 else plural(round(hours / 24), "day")
+
+
+def cmd_logout(args: argparse.Namespace) -> int:
+    client = Client()
+    if client.key:
+        with contextlib.suppress(ServiceError):
+            client.post("admin", "sign-out")
+    sign_in_file().unlink(missing_ok=True)
+    print("Signed out.")
+    return 0
+
+
+def cmd_password(args: argparse.Namespace) -> int:
+    from getpass import getpass
+
+    if not sys.stdin.isatty():
+        raise UsageError("changing a password needs a terminal")
+    now = getpass("Current password: ")
+    Client().post("admin", "password", body={"password": now, "new": _new_password()})
+    print("Your password is changed. You're signed out everywhere, so sign in again with knowr login.")
+    return 0
+
+
+def cmd_client(args: argparse.Namespace) -> int:
     if args.action == "generate":
-        from knowr.tokens import generate
+        from knowr.clients import generate
 
         print(generate())
         return 0
     client = Client()
-    if args.action == "create":
-        body = {"name": args.name, "spaces": args.spaces or [DEFAULT_SPACE], "scope": args.scope}
-        created = client.post("admin", "tokens", body=body)
-        print(created["token"])
-        print(f"knowr: created token {created['name']}; store it now, since knowr can't show it again", file=sys.stderr)
-    elif args.action == "list":
-        tokens = client.get("admin", "tokens")["tokens"]
-        if not tokens:
-            print("No tokens.")
-        rows = [("NAME", "MEMBER", "SCOPE", "SPACES", "CREATED", "LAST USED")]
-        rows += [(t["name"], t["member"], t["scope"], ",".join(t["spaces"]), t["created"], t["last_used"] or "never") for t in tokens]
-        if tokens:
-            widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
-            for row in rows:
-                print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
-    elif args.action == "revoke":
-        if (args.name is None) == (args.member is None):
-            raise UsageError("give a token's name or --member")
-        if args.member is not None:
-            revoked = client.delete("admin", "members", args.member)["revoked"]
-            print(f"Revoked {args.member}'s tokens: {', '.join(revoked)}.")
-        else:
-            client.delete("admin", "tokens", args.name)
-            print(f"Revoked token {args.name}.")
+    if args.action == "add":
+        if args.kept and (token := _still_works(sys.stdin.read(200).strip(), args.spaces or [])):
+            print(token)
+            return 0
+        from knowr.connect import on_computer
+
+        body = {"name": on_computer(args.name, args.computer or ""), "type": args.type, "spaces": args.spaces, "permissions": args.allow, "expires": args.expires, "number": args.number, "user": args.user}
+        added = client.post("admin", "clients", body={name: value for name, value in body.items() if value})
+        print(added["token"])
+        print(f"knowr: added {added['client']['name']} ({added['client']['id']}){"; keep its token now, since knowr can't show it again" if sys.stdout.isatty() else ''}", file=sys.stderr)
+    elif args.action == "set":
+        body = {name: value for name, value in (("permissions", args.allow), ("spaces", args.spaces)) if value}
+        if not body:
+            raise UsageError("say what to change: --allow or --space")
+        changed = client.post("admin", "clients", args.client, body=body)["client"]
+        print(f"{changed['name']} can {', '.join(changed['permissions'])} in {', '.join(changed['spaces'])}.")
+    elif args.action == "regenerate":
+        regenerated = client.post("admin", "clients", args.client, "token")
+        print(regenerated["token"])
+        print(f"knowr: {regenerated['client']['name']} has a new token, and its old one doesn't work any more", file=sys.stderr)
+    elif args.action == "remove":
+        print(f"Removed {client.delete('admin', 'clients', args.client)['client']['name']}. Its token doesn't work any more.")
+    else:
+        found = client.get("admin", "clients")["clients"]
+        if not found:
+            print("No clients.")
+            return 0
+        rows = [("ID", "NAME", "TYPE", "USER", "PERMISSIONS", "SPACES", "LAST USED")]
+        _table(rows + [(c["id"], c["name"], c["type"], c["user"] or "-", ",".join(c["permissions"]), ",".join(c["spaces"]) or "all", f"{c['last_used'] or 'never'}{' (expired)' if c['expired'] else ''}") for c in found])
     return 0
 
 
-def cmd_member(args: argparse.Namespace) -> int:
+def _still_works(token: str, spaces: list[str]) -> str | None:
+    """The token, if knowr takes it in all of these spaces."""
+    held = Client()
+    held.key = token
+    try:
+        return token if token and set(spaces) <= {space["name"] for space in held.get("spaces")["spaces"]} else None
+    except ServiceError:
+        return None
+
+
+def cmd_user(args: argparse.Namespace) -> int:
     client = Client()
-    if args.action == "set":
-        set_to = client.post("admin", "members", args.name, body={"priority": args.priority})
-        print(f"Member {set_to['member']} has priority {set_to['priority']}.")
+    if args.action == "list":
+        found = client.get("admin", "users")["users"]
+        rows = [("NAME", "ID", "ADMIN", "ROLES", "PRIORITY", "CAN SIGN IN")]
+        _table(rows + [(p["name"], p["id"], "yes" if p["admin"] else "-", ",".join(f"{space}={role}" for space, role in p["spaces"].items()) or "-", str(p["priority"]), "yes" if p["can_sign_in"] else "-") for p in found])
         return 0
     if args.action == "remove":
-        client.request("POST", ("admin", "members", args.name), {"priority": None})
-        print(f"Removed {args.name} from members.yaml; their priority is 0.")
+        gone = client.delete("admin", "users", args.name)
+        print(f"Removed {gone['user']['name']}" + (f", with {', '.join(gone['clients'])}." if gone["clients"] else "."))
         return 0
-    listed = client.get("admin", "members")["members"]
-    if not listed:
-        print("No members.")
-        return 0
-    rows = [("MEMBER", "PRIORITY", "TOKENS")] + [(m["member"], str(m["priority"]), ",".join(m["tokens"]) or "-") for m in listed]
-    widths = [max(len(row[column]) for row in rows) for column in range(3)]
-    for row in rows:
-        print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
+    body: dict[str, Any] = {} if args.role is None else {"spaces": dict(_role(text) for text in args.role)}
+    body |= {name: value for name, value in (("priority", args.priority), ("admin", args.admin)) if value is not None}
+    if args.action == "add" or args.password:
+        body["password"] = _new_password(args.name)
+    if args.action == "add":
+        print(f"Added {client.post('admin', 'users', body={**body, 'name': args.name})['user']['name']}.")
+    elif not body:
+        raise UsageError("say what to change, such as --role or --priority")
+    else:
+        print(f"Changed {client.post('admin', 'users', args.name, body=body)['user']['name']}.")
     return 0
+
+
+def _role(text: str) -> tuple[str, str]:
+    space, equals, role = text.partition("=")
+    if not (space and equals and role):
+        raise UsageError("a role is written SPACE=ROLE, such as team=reviewer")
+    return space, role
 
 
 def cmd_space(args: argparse.Namespace) -> int:
@@ -453,6 +587,17 @@ def cmd_index(args: argparse.Namespace) -> int:
     return 0
 
 
+def _listed_folders() -> dict:
+    """vacuum.yaml from the data folder, for knowr-vacuum, which runs this in knowr's container."""
+    from knowr.instance import Instance
+    from knowr.settings import SettingsError, vacuum_text
+
+    try:
+        return vacuum_text(Instance.from_env())
+    except SettingsError as error:
+        raise UsageError(str(error)) from None
+
+
 def cmd_vacuum(args: argparse.Namespace) -> int:
     from knowr import vacuum
     from knowr.files import FileError
@@ -465,12 +610,12 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
         if args.preset is None and args.folders is None:
             if args.host_path is not None:
                 raise UsageError("--host-path goes with a preset; a vacuum file gives each folder's path")
-            listed = from_env().get("admin", "vacuum", "file")
+            listed = _listed_folders() if args.mounts else from_env().get("vacuum")
             if listed["text"] is None and not (args.watch and args.mounted is not None):
                 raise UsageError("no folders are listed; add one under Vacuum on the web UI's Configuration page, or name a preset")
             loaded = vacuum.VacuumFile(DEFAULT_SPACE, [], None, None) if listed["text"] is None else vacuum.parse_folders(listed["text"], root, "vacuum.yaml")
             if args.mounts:
-                print(f"mounted\t{vacuum.mounted(loaded.folders)}\n{vacuum.mounts(loaded.folders)}", end="")
+                print(f"mounted\t{vacuum.mounted(loaded.folders)}\nspace\t{loaded.space}\n{vacuum.mounts(loaded.folders)}", end="")
                 return 0
             made = set((args.mounted or "").split(","))
             folders = [folder for folder in loaded.folders if vacuum.mounted([folder]) in made and folder.root.is_dir()]
@@ -485,7 +630,7 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
             else:
                 loaded = vacuum.load_folders(Path(args.folders), root)
             if args.mounts:
-                print(vacuum.mounts(loaded.folders), end="")
+                print(f"space\t{loaded.space}\n{vacuum.mounts(loaded.folders)}", end="")
                 return 0
             folders = [folder for folder in loaded.folders if folder.root.is_dir()]
             unmounted = [folder.name for folder in loaded.folders if folder not in folders]
@@ -517,7 +662,7 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
     if args.watch:
         stop = vacuum.stop_on_signals()
         with _reporter(client, "vacuum") as report:
-            return vacuum.watch(client, space, folders, sys.stdout, interval=interval, settle=settle, stop=stop, held=(lambda: report.folders) if report is not None else set, unmounted=unmounted, about=about, **_controls(report, stop))
+            return vacuum.watch(client, space, folders, sys.stdout, interval=interval, settle=settle, stop=stop, held=lambda: report.folders, unmounted=unmounted, about=about, **_controls(report, stop))
     if unmounted and not folders:
         raise UsageError(f"{', '.join(unmounted)} isn't mounted; run knowr vacuum on your computer, outside the container")
     for name in unmounted:
@@ -643,11 +788,13 @@ def cmd_model(args: argparse.Namespace) -> int:
 
 
 def _use_model(name: str | None) -> int:
-    client = Client()
     if name is None:
-        print(_chosen(client))
+        from knowr.choice import chosen
+        from knowr.instance import Instance
+
+        print(_needed(chosen(Instance.from_env())))
         return 0
-    used = client.post("admin", "model", body={"model": name})
+    used = Client().post("admin", "model", body={"model": name})
     print(f"Distilling uses {used['name']}" + (f" ({used['model']})" if used["model"] != used["name"] else "") + ".")
     if used["note"]:
         print(f"To finish the switch, {used['note']}.")
@@ -671,7 +818,10 @@ def _use_search_model(name: str | None) -> int:
 
 def _chosen(client: Client) -> str:
     """The model that distills, from the service."""
-    name = client.get("admin", "model")["model"]
+    return _needed(client.get("model")["model"])
+
+
+def _needed(name: str | None) -> str:
     if name is None:
         raise UsageError("no model is chosen to distill; choose one with knowr model use NAME (knowr model list shows them)")
     return name
@@ -736,7 +886,7 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
     root = Instance.from_env().root
     path = root / FILE
     started = _signature(path)
-    every = (lambda: [space["name"] for space in client.get("admin", "spaces")["spaces"]]) if args.every_space else None
+    every = (lambda: [space["name"] for space in client.get("spaces")["spaces"]]) if args.every_space else None
     stop = stop_on_signals()
     name = _wait_for_choice(client, stop)
     if name is None:
@@ -756,27 +906,24 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
     with _reporter(client, "distill", gauge, WAITED) as report:
         return watch(
             client, args.space, name, entry, sys.stdout, interval=interval, changed=lambda: _signature(path) != started, stop=stop, keep=keep, spaces=every, ready=ready, locked=locked,
-            **({"again": report.take_again, "pace": lambda: None if args.interval else report.interval} if report is not None else {}), **_controls(report, stop),
+            again=report.take_again, pace=lambda: None if args.interval else report.interval, **_controls(report, stop),
         )
 
 
 def _reporter(client: Client, part: str, gauge: Callable[[], dict | None] | None = None, busy: Callable[[], float] | None = None) -> contextlib.AbstractContextManager:
     """What tells the service how a watcher is doing, and with a gauge and busy, what its model uses and how long it has
-    worked, or None for a service on another computer, which takes no reports."""
-    from knowr.client import RemoteClient
+    worked."""
+    from copy import copy
+
     from knowr.health import Reporter
 
-    if isinstance(client, RemoteClient):
-        return contextlib.nullcontext()
-    local = Client(client.path, timeout=5)
-    local.agent = client.agent
-    return Reporter(lambda body: local.post("admin", "health", "reports", body=body), part, busy=busy, **({"gauge": gauge} if gauge else {}))
+    reporting = copy(client)
+    reporting.timeout = 5
+    return Reporter(lambda body: reporting.post("reports", body=body), part, busy=busy, **({"gauge": gauge} if gauge else {}))
 
 
 def _controls(report: Any, stop: Any) -> dict:
     """What a watcher's loop takes from its reporter: where its state goes, and whether to wait or restart."""
-    if report is None:
-        return {}
     return {"report": report, "paused": report.hold, "restart": lambda: report.restart, "sleep": lambda seconds: report.wait(seconds, stop)}
 
 
@@ -818,7 +965,7 @@ def _distill_with_model(args: argparse.Namespace, client: Client) -> int:
 
     client.agent = sender("knowr-cli", "knowr-distill")
     entry = _entry(args.model)
-    queued = [item["change"] for item in client.get("admin", "s", args.space, "changes")["changes"] if item["status"] == "queued"]
+    queued = [item["change"] for item in client.get("s", args.space, "queue")["changes"]]
     if args.change:
         chosen = [args.change]
     elif args.all:
@@ -875,7 +1022,7 @@ def cmd_review(args: argparse.Namespace) -> int:
 def _decide(client: Client, space: str, shown: dict, reviewer: str, look: Look) -> str:
     change, waiting = shown["change"], shown["status"] == "waiting"
     path = ("admin", "s", space, "changes", change)
-    choices = ["[a]pprove", "[r]eject"] + (["[p]rocess again"] if waiting else ["[w]orksheet"]) + (["[f]ull source"] if folded(shown) else []) + ["[s]kip", "[q]uit"]
+    choices = ["[a]pprove", "[r]eject"] + (["[d]istill again"] if waiting else ["[w]orksheet"]) + (["[f]ull source"] if folded(shown) else []) + ["[s]kip", "[q]uit"]
     while True:
         try:
             answer = input(", ".join(choices) + "? ").strip().lower()
@@ -895,7 +1042,7 @@ def _decide(client: Client, space: str, shown: dict, reviewer: str, look: Look) 
                 client.post(*path, "reject", body={"by": reviewer, "reason": reason, "head": shown["head"]})
                 print(f"Rejected {change}.")
                 return "rejected"
-            if answer == "p" and waiting:
+            if answer == "d" and waiting:
                 client.post(*path, "redo", body={"head": shown["head"]})
                 print(f"Sent {change} back to be distilled again.")
                 return "sent back"
@@ -916,8 +1063,7 @@ def _decide(client: Client, space: str, shown: dict, reviewer: str, look: Look) 
 
 
 def cmd_ui(args: argparse.Namespace) -> int:
-    link = Client().post("admin", "ui", "link")
-    print(f"{link['url']}\n\nOpen it within {link['expires_in'] // 60} minutes. It works once.")
+    print(_web_ui())
     return 0
 
 
@@ -961,14 +1107,14 @@ def cmd_show(args: argparse.Namespace) -> int:
 def cmd_undo(args: argparse.Namespace) -> int:
     name = args.reviewer or os.environ.get("KNOWR_REVIEWER") or "owner"
     body = {"by": name, "reason": args.reason, "redo": args.redo}
-    if (args.change is None) == (args.member is None):
-        raise UsageError("give a change or --member")
+    if (args.change is None) == (args.user is None):
+        raise UsageError("give a change or --user")
     client = Client()
-    if args.member is not None:
+    if args.user is not None:
         items = client.get("admin", "s", args.space, "recent", query={"since": args.since})["changes"]
-        theirs = [item for item in items if item["members"] == [args.member] and not item["undone"]]
+        theirs = [item for item in items if item["users"] == [args.user] and not item["undone"]]
         if not theirs:
-            print(f"Nothing from {args.member} applied in space {args.space} in the last {args.since}.")
+            print(f"Nothing from {args.user} applied in space {args.space} in the last {args.since}.")
             return 0
         failed = 0
         for item in theirs:
@@ -1116,8 +1262,12 @@ COMMANDS = {
     "connect": cmd_connect,
     "tell": cmd_tell,
     "share": cmd_share,
-    "member": cmd_member,
-    "token": cmd_token,
+    "setup": cmd_setup,
+    "login": cmd_login,
+    "logout": cmd_logout,
+    "password": cmd_password,
+    "client": cmd_client,
+    "user": cmd_user,
     "space": cmd_space,
     "index": cmd_index,
     "vacuum": cmd_vacuum,

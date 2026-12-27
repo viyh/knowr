@@ -15,18 +15,18 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from knowr import __version__
+from knowr.callers import Caller
 from knowr.instance import seconds
-from knowr.members import LOCAL
 
 log = logging.getLogger("knowr.access")
 
-VERSION = 1
+VERSIONS = {"access": 2, "debug": 1}
 TYPES = {
     **dict.fromkeys(("ask", "view"), "read"),
     **dict.fromkeys(("tell", "vacuum", "distill"), "write"),
     **dict.fromkeys(("approve", "reject", "redo", "undo", "recheck", "apply", "settle", "archive", "unarchive", "erase", "keywords"), "review"),
     **dict.fromkeys(("check", "defrag", "clean", "lint", "rebuild", "reindex"), "upkeep"),
-    **dict.fromkeys(("start", "stop", "connect", "disconnect", "sign-in", "pause", "resume", "restart", "retry", "settings", "model", "space", "token", "member"), "admin"),
+    **dict.fromkeys(("start", "stop", "connect", "disconnect", "sign-in", "sign-out", "pause", "resume", "restart", "retry", "settings", "model", "space", "client", "user", "password", "token", "member"), "admin"),
 }
 """Every action, with its type."""
 INTERFACES = {"knowr-mcp": "mcp", "knowr-hook": "hook", "knowr-cli": "cli", "knowr-ui": "web", "knowr-vacuum": "internal", "knowr-distill": "internal"}
@@ -36,7 +36,7 @@ PRODUCT = re.compile(r"([!#$%&'*+.^_`|~0-9A-Za-z-]+)(?:/([!#$%&'*+.^_`|~0-9A-Za-
 SESSION = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 REASON = re.compile(r"[a-z][a-z0-9-]{0,39}")
 MAX_NAME = 64
-MAX_PERSON = 200
+MAX_USER = 200
 
 
 @dataclass
@@ -68,10 +68,12 @@ class Record:
     client: str = "unknown"
     client_version: str | None = None
     client_id: str | None = None
+    client_name: str | None = None
     interface: str = "api"
     session: str | None = None
     token: str | None = None
-    person: str | None = None
+    user: str | None = None
+    user_id: str | None = None
     duration_ms: int = 0
     input_chars: int | None = None
     output_chars: int | None = None
@@ -84,17 +86,19 @@ class Record:
     changes: Iterable[str | None] = ()
     targets: Iterable[str] = ()
     text: Text = field(default_factory=Text)
+    recorded: bool = True
+    """Whether the log takes it at all."""
 
     def line(self) -> dict:
         """The access record, as it's written."""
-        found: dict[str, Any] = {"version": VERSION}
+        found: dict[str, Any] = {"version": VERSIONS["access"]}
         for item in fields(self):
-            if item.name == "text":
+            if item.name in ("text", "recorded"):
                 continue
             if item.name == "action":
                 found["type"] = TYPES[self.action]
             found[item.name] = getattr(self, item.name)
-        found["person"] = self.person and self.person[:MAX_PERSON]
+        found["user"] = self.user and self.user[:MAX_USER]
         found["sources"] = [checksum(path) for path in self.sources]
         for name in ("claims", "pages", "sources", "changes", "targets"):
             found[name] = [value for value in dict.fromkeys(found[name]) if value]
@@ -137,9 +141,15 @@ def caller(user_agent: str | None, session: str | None) -> dict:
     }
 
 
-def client_id(client: str, source: str) -> str:
-    """The ID that sets a client apart from every other: its name, and the token it connects with, or LOCAL."""
-    return f"{client}@{source}"
+def sent_by(record: "Record", caller: Caller) -> None:
+    """Adds who sent a request: the user, unless knowr was told another name, and the client's ID and own name. One
+    that came over the socket as no one has its program's name and @local for an ID."""
+    if caller.user and not caller.no_token:
+        record.user, record.user_id = caller.user.name, caller.user.id
+    if caller.client:
+        record.client_id, record.client_name = caller.client.id, caller.client.name
+    elif caller.no_token:
+        record.client_id = f"{record.client}@local"
 
 
 def records(action: str, mode: str | None = None) -> Callable:
@@ -176,7 +186,7 @@ class Log:
     def did(self, action: str, mode: str | None = None, *, began: float | None = None, **values: Any) -> None:
         """Records what knowr did on its own; began is the monotonic time it started."""
         took = 0 if began is None else round((time.monotonic() - began) * 1000)
-        self.write(Record(action=action, mode=mode, **{"time": stamp(self.now()), "trigger": "auto", "client": "knowr", "client_version": __version__, "client_id": client_id("knowr", LOCAL), "interface": "internal", "duration_ms": took, **values}))
+        self.write(Record(action=action, mode=mode, **{"time": stamp(self.now()), "trigger": "auto", "client": "knowr", "client_version": __version__, "interface": "internal", "duration_ms": took, **values}))
 
     def write(self, record: Record) -> None:
         """Adds a record to the access log, and its text to the debug log if that's on. It never raises: a problem is
@@ -214,7 +224,7 @@ class Log:
         redacted = text.query is not None and not self.safe(record.space, text.query)
         if redacted:
             found["query"] = found["answer"] = None
-        return {"version": VERSION, "id": record.id, "time": record.time, **found, "redacted": redacted}
+        return {"version": VERSIONS["debug"], "id": record.id, "time": record.time, **found, "redacted": redacted}
 
     def _append(self, name: str, line: dict) -> None:
         """Adds a line to its day's file, on a line of its own even if the last one was cut short."""

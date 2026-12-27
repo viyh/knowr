@@ -34,8 +34,8 @@ flowchart LR
     browser("Your browser")
   end
   subgraph box["knowr container"]
-    sock("Unix socket<br/>no token")
-    port("Port 8765<br/>token required")
+    sock("Unix socket<br/>administration too")
+    port("Port 8765<br/>agents and scripts")
     ui("Web UI<br/>port 8767")
     api("One HTTP API:<br/>ask, tell, distill")
     intake("Intake:<br/>size, secrets, duplicates")
@@ -43,11 +43,11 @@ flowchart LR
   end
   data[("/data: spaces as<br/>Markdown in git")]
 
-  agent -->|"stdio MCP<br/>via docker exec"| sock
-  cli -->|"docker exec"| sock
-  vac -->|"shared socket"| sock
-  net -->|"bearer token"| port
-  browser -->|"one-time link"| ui
+  agent -->|"token"| port
+  cli -->|"sign-in"| sock
+  vac -->|"token"| sock
+  net -->|"token"| port
+  browser -->|"sign-in"| ui
   ui --> sock
   sock --> api
   port --> api
@@ -64,7 +64,8 @@ flowchart LR
 ```
 
 - **One container, one data folder.** No database server and no queue. The service starts the MCP adapter, and the web UI when it's on, as child processes.
-- **Local by default.** The Unix socket needs no token, because anything that can run `docker exec` already administers the instance. The HTTP port isn't published by default; when you publish it, every request needs a token. The [web UI](using-knowr.md#the-web-ui) has a port of its own, which isn't reachable either until you publish it, and a browser signs in with a one-time link.
+- **Local by default.** The installer opens both ports on this computer only: one for agents and scripts, and one for the [web UI](using-knowr.md#the-web-ui).
+- **Everything says who it is.** A person signs in with a username and password. Each program is a [client](connecting-agents.md#each-agents-id-and-token) with a token of its own, belongs to a user, and may do only what it was given. knowr checks both on every request.
 - **Every part reports in.** The vacuum, the models that distill, and MCP sessions tell knowr how they're doing through the same socket, and the web UI's Health page shows it live. Nothing needs access to Docker.
 - **Git is the source of truth.** Each space is a git repo of Markdown pages and raw sources. The DuckDB index is a cache: delete it, and knowr rebuilds it from git.
 - **Search runs inside, and interpreting doesn't.** Search is full-text (BM25), plus a small model in the image that finds claims [by meaning](search.md), on the CPU and with no network, unless you choose one that a server runs. Interpreting sources is done by the calling agent, or by a model backend you name, guided by a worksheet, and knowr checks and applies the answer.

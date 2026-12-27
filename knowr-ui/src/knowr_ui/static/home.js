@@ -46,7 +46,7 @@ const line = (name, text) => h("div", { class: "doing" }, h("strong", null, name
 
 function distilling(health) {
   const parts = health.parts.filter((part) => part.part === "distill");
-  if (!parts.length) return line("Distill", "No model is running. New sources are searchable right away, and agents can turn them into claims.");
+  if (!parts.length) return line("Distill", "No model is running. New sources are searchable right away, and an agent that may distill can turn them into claims.");
   return parts.map((part) => {
     const { name, working } = part.state;
     const text = part.status !== "running" ? ["Last reported ", since(part.seen, " ago"), "."]
@@ -103,7 +103,7 @@ const step = (done, number, name, text, ...rest) => h("li", { class: done ? "don
 
 /** What to do first in a space that holds nothing yet. */
 const welcome = (health, agents) => h("ol", { class: "steps" },
-  step(health.parts.some((part) => part.part === "mcp") || health.tokens.length > 0, 1, "Connect an agent", "It then starts each session with what knowr holds, and adds what it learns.", connecting(agents)),
+  step(health.parts.some((part) => part.part === "mcp") || health.clients.length > 0, 1, "Connect an agent", "It then starts each session with what knowr holds, and adds what it learns.", connecting(agents)),
   step(running(health, "vacuum").length > 0, 2, "Start the vacuum", "It collects what your agents already saved in their memory files, and keeps watching them.", copyable(hostCommand("vacuum claude-code --watch")), docs("vacuum.md", "More about the vacuum")),
   step(false, 3, "Add something yourself", "A fact, a decision, a preference, or how something is done.", h("button", { class: "primary", onclick: openAdd }, icon("plus"), "Add")));
 

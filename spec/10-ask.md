@@ -1,14 +1,14 @@
 # ask
 
 **Request:**
-- `space`: defaults to the token's only space, or `me` locally.
+- `space`: defaults to the caller's only space, or `me` ([12-interfaces.md](12-interfaces.md#http)).
 - `query`: text to search for. Words are matched separately and ranked, and claims are also matched by meaning (below). Each call should ask about one topic, in plain words ("how container images are tagged"). Leave it empty for a map of the whole space.
 - `page`: a page path to fetch whole, instead of a query. Its first lines name the rest of its subject: its subpages, or for a subpage, its main page ([04-store.md](04-store.md#pages)). A raw source's path works too, and returns the source with its origin.
 - `map`: return matching pages and sections instead of passages (below).
 - `budget`: in tokens (characters divided by 4), from 1 to 100,000; defaults to `default_budget`. It covers everything below the answer's first line.
 - `as_of`: a date, to see what knowr knew then. This works from the index's history: the claims that were current at the end of that day in the service's time zone, grouped by page and section, each tagged with what has become of it since (`replaced by kxxxxxx on DATE`, `removed on DATE`, `archived on DATE`, or `reworded on DATE`). The full-text index holds only the present, so claims are ranked by how many of the query's words they contain; with no query, every claim then is listed, by page. `as_of` doesn't combine with `page` or `map`, and queued sources aren't shown.
 - `archived`: with a query or `page`, also show what's archived, tagged `archived` ([09-review.md](09-review.md#archiving)). Without it, an archived page is refused, and a page is returned without its archived claims.
-- `tool`: the session's agent, `claude-code`, `codex`, `agy`, or `copilot`, so the standing rules it loads itself come last (below). Hooks send it, and so does the MCP server when its client is one of them.
+- `tool`: the session's agent, `claude-code`, `codex`, `agy`, or `copilot`, so the standing rules it loads itself come last (below). Hooks send it. Without it, knowr goes by the program that asks, then by its client's name: whichever starts like one of these agents' own names.
 - `folder`: the folder an agent's session is in, as an absolute path, so what belongs to its project ranks higher (below). Hooks send it. It works with a query or alone, not with `page`, `map`, or `as_of`.
 
 **How it answers:**
@@ -64,7 +64,7 @@ A map shows what a space covers, so an agent that knows nothing about it can fin
   1. In a session whose folder belongs to a project ([12-interfaces.md](12-interfaces.md)), the project's own rules: the claims in `Rules` sections that are on the page whose file is named for the project's folder, or that came from the project's files.
   2. What a person wrote: claims on any page that cite a file they write for every project or one of this project's own (a label in `your_files`), and those on `policy` pages that they told knowr themselves (trust `owner`).
   3. The other claims on `policy` pages.
-  4. With `tool`, the claims that cite instructions the tool loads itself, such as `~/.claude/CLAUDE.md` in Claude Code.
+  4. The claims that cite instructions the session's agent loads itself, such as `~/.claude/CLAUDE.md` in Claude Code.
 
   They get at most half the budget; rules that don't fit are counted by page in a "More" line, and if not even that fits, the rules are left out. Then it returns the space's table of contents, in the budget that's left: its description, counts of pages, claims, and queued sources, then folders, pages, and their sections. Pages show their kind, number of claims, date of last change, and keywords; sections show their number of claims and keywords. If that doesn't fit the budget, sections are dropped first, then pages are summarized by folder with counts, then folders that don't fit are counted in a "More" line. Queued sources follow in the budget that's left, newest first: each with its path, origin, status, and date received, and its frontmatter `description` or else its first line, cut at 120 characters. Sources that don't fit are counted in a "More" line by the project they came from, else their folder, else the channel for sources that were told. Replaced versions and deleted files aren't listed.
 - **A query with `map`:** the same entries, but only those that match, ranked by their best results, each with the words it matched. A page lists the words matched by its title, keywords, and text before its first heading; a section lists the words matched by its heading, claims, and text. Matching queued sources are counted at the end.

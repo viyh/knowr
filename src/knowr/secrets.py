@@ -16,7 +16,7 @@ import yaml
 from kingfisher_sdk import DetectionPolicy, Rules, Scanner
 
 KNOWR_TOKEN_RULE = "knowr.token"
-KNOWR_TOKEN = re.compile(r"(?<![A-Za-z0-9_])knowr_[a-z2-7]{52}(?![A-Za-z0-9_])")
+KNOWR_TOKEN = re.compile(r"(?<![A-Za-z0-9_])knowrs?_[a-z2-7]{52}(?![A-Za-z0-9_])")
 SCAN_TIMEOUT = 10.0
 
 

@@ -10,9 +10,11 @@ from pathlib import Path
 import pytest
 
 from knowr.cli import build_parser
+from knowr.connect import HOOKS, hooks_config, server_entry
 from knowr.vacuum import FOLDERS_ROOT
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+HERE = "http://127.0.0.1:8765"
 DECOYS = ["settings.json", ".credentials.json", "skills", "plugins", ".jsonl", "outside"]
 
 
@@ -34,11 +36,13 @@ def docker(tmp_path, monkeypatch):
         'for word do [ "$word" != vacuum ] || { while [ "$1" != vacuum ]; do shift; done; '
         f'exec "{sys.executable}" -c "import sys; from knowr.cli import main; sys.exit(main())" "$@"; }}; done; '
         'exit "${FAKE_STATUS:-0}"; }; done\n'
+        'for arg do [ "$arg" != --kept ] || { [ "${FAKE_CLIENT_STATUS:-0}" = 0 ] || exit 1; kept=$(cat); echo "${kept:-knowr_made-up}"; exit; }; done\n'
         '[ "$1" != exec ] || exit "${FAKE_EXEC_STATUS:-0}"\n'
         'for arg do [ "$arg" != --check ] || exit "${FAKE_CHECK_STATUS:-0}"; done\n'
     )
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(tmp_path))
 
     def calls():
         if not log.exists():
@@ -89,14 +93,15 @@ def parse_command(text):
 
 
 def mounts(args):
-    return [args[i + 1] for i, arg in enumerate(args) if arg == "--mount"]
+    """What a command mounts, but for its own token."""
+    return [args[i + 1] for i, arg in enumerate(args) if arg == "--mount" and "dst=/run/secrets/knowr-token," not in args[i + 1]]
 
 
 def test_knowr_runs_the_cli_in_the_container(docker, monkeypatch):
     monkeypatch.setenv("KNOWR_REVIEWER", "Pat Example")
     result = run("knowr", "ask", "ssh key exchange", stdin=subprocess.DEVNULL)
     assert result.returncode == 0, result.stderr
-    assert docker() == [["exec", "-i", "--env", "KNOWR_REVIEWER=Pat Example", "knowr", "knowr", "ask", "ssh key exchange"]]
+    assert docker() == [["exec", "-i", "--env", "KNOWR_SIGN_IN", "--env", "KNOWR_REVIEWER=Pat Example", "knowr", "knowr", "ask", "ssh key exchange"]]
 
 
 def test_knowr_container_name_can_change_and_the_reviewer_comes_from_git(docker, monkeypatch, tmp_path):
@@ -110,8 +115,8 @@ def test_knowr_container_name_can_change_and_the_reviewer_comes_from_git(docker,
     config.write_text("")
     run("knowr", "--version", stdin=subprocess.DEVNULL, cwd=tmp_path)
     assert docker() == [
-        ["exec", "-i", "--env", "KNOWR_REVIEWER=Judy Example", "knowr-test", "knowr", "--version"],
-        ["exec", "-i", "--env", "KNOWR_REVIEWER=", "knowr-test", "knowr", "--version"],
+        ["exec", "-i", "--env", "KNOWR_SIGN_IN", "--env", "KNOWR_REVIEWER=Judy Example", "knowr-test", "knowr", "--version"],
+        ["exec", "-i", "--env", "KNOWR_SIGN_IN", "--env", "KNOWR_REVIEWER=", "knowr-test", "knowr", "--version"],
     ]
 
 
@@ -167,14 +172,15 @@ def test_the_claude_code_hooks_file_runs_the_hook_and_never_blocks():
     assert "matcher" not in settings["hooks"]["UserPromptSubmit"][0]
     for groups in settings["hooks"].values():
         (hook,) = groups[0]["hooks"]
-        assert hook == {"type": "command", "command": "docker exec -i knowr knowr hook claude-code 2>/dev/null || true", "timeout": 10}
+        assert hook["command"].endswith("2>/dev/null || true") and (hook["type"], hook["timeout"]) == ("command", 10)
 
 
-def test_the_claude_code_files_match_the_docs():
+def test_the_agents_files_match_knowr_connect():
+    for agent in HOOKS:
+        assert (SCRIPTS / f"{agent}-hooks.json").read_text() == hooks_config(agent, HERE) + "\n"
     settings = json.loads((SCRIPTS / "claude-code-mcp.json").read_text())
-    assert settings == {"mcpServers": {"knowr": {"command": "docker", "args": ["exec", "-i", "knowr", "knowr", "mcp"]}}}
-    readme = (SCRIPTS.parent / "README.md").read_text()
-    assert "claude mcp add --scope user knowr -- docker exec -i knowr knowr mcp" in readme
+    assert settings == {"mcpServers": {"knowr": server_entry("claude-code", HERE)}}
+    assert "knowr connect claude-code --apply" in (SCRIPTS.parent / "README.md").read_text()
     hooks = (SCRIPTS.parent / "docs" / "connecting-agents.md").read_text()
     assert "--settings ~/knowr-repo/scripts/claude-code-hooks.json --mcp-config ~/knowr-repo/scripts/claude-code-mcp.json" in hooks
 
@@ -220,9 +226,10 @@ def test_vacuum_with_nothing_to_read(tmp_path):
 def test_vacuum_watch_replaces_a_running_watcher(claude, docker):
     result = run("knowr-vacuum", "claude-code", "--path", str(claude), "--watch")
     assert result.returncode == 0, result.stderr
-    image, query, inspect, removal, started = docker()
+    image, query, client, inspect, removal, started = docker()
     assert image == ["inspect", "--format", "{{.Image}}", "knowr"]
     assert query[-4:] == ["knowr", "vacuum", "claude-code", "--mounts"]
+    assert client[:9] == ["exec", "-i", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "client", "add", "knowr-vacuum"] and client[-2:] == ["--number", "--kept"]
     assert (inspect[0], inspect[-1]) == ("inspect", "knowr")
     assert removal == ["rm", "-f", "knowr-vacuum"]
     assert started[:6] == ["run", "-d", "--name", "knowr-vacuum", "--restart", "unless-stopped"]
@@ -249,13 +256,15 @@ def test_vacuum_usage_errors(args):
 
 def test_vacuum_reads_its_folders_from_knowr(claude, docker, monkeypatch, tmp_path):
     listing = tmp_path / "listed"
-    listing.write_text(f"mounted\tclaude=abc123\nfolder\tclaude\t-\t{claude}/rules\t-\t\n")
+    listing.write_text(f"mounted\tclaude=abc123\nspace\tgarden\nfolder\tclaude\t-\t{claude}/rules\t-\t\n")
     monkeypatch.setenv("FAKE_MOUNTS", str(listing))
     result = run("knowr-vacuum", "--watch")
     assert result.returncode == 0, result.stderr
     calls = docker()
     assert calls[1] == ["exec", "knowr", "knowr", "vacuum", "--mounts"]
     assert calls[-1][-5:] == ["knowr", "vacuum", "--mounted", "claude=abc123", "--watch"]
+    [client] = [call for call in calls if "client" in call]
+    assert client[client.index("--type") + 1 : client.index("--computer")] == ["vacuum", "--space", "garden"]
     assert bind_mounts(calls[-1]) == {f"{claude}/rules": "/folders/claude"}
     assert run("knowr-vacuum", "--remote", "https://knowr.example", "--token-file", "x").returncode == 1
 
@@ -505,7 +514,7 @@ def test_vacuum_mounts_what_a_vacuum_file_lists(claude, docker, tmp_path, monkey
     monkeypatch.setenv("FAKE_MOUNTS", str(listing))
     result = run("knowr-vacuum", "--folders", str(listing_file), "--dry-run")
     assert result.returncode == 0, result.stderr
-    _, query, _, started = docker()
+    _, query, _, _, started = docker()
     assert query == ["run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "knowr", "knowr", "vacuum", "--folders", "-", "--mounts"]
     home = tmp_path.resolve()
     found = {}
@@ -563,7 +572,7 @@ def test_vacuum_pushes_to_a_remote_service_with_a_token_file(claude, tmp_path):
     assert not any("/run/knowr" in spec for spec in mounts(args))
     assert {"type=tmpfs,dst=/data,readonly", "type=tmpfs,dst=/var/cache/knowr,readonly"} <= set(mounts(args))
     assert args[args.index("-e") : args.index("-e") + 4] == ["-e", "KNOWR_URL=https://knowr.example", "-e", "KNOWR_TOKEN_FILE=/run/secrets/knowr-token"]
-    assert f"type=bind,src={token.resolve()},dst=/run/secrets/knowr-token,readonly" in mounts(args)
+    assert f"type=bind,src={token.resolve()},dst=/run/secrets/knowr-token,readonly" in args
     assert "not read by the script" not in " ".join(args)
 
 
@@ -707,8 +716,9 @@ def test_distill_records_its_options_but_not_the_model(store, docker):
 def test_distill_watcher_replaces_a_running_one_and_passes_its_options_on(store, docker):
     result = run("knowr-distill", "claude", "--space", "work", "--interval", "2m")
     assert result.returncode == 0, result.stderr
-    *_, chosen, check, removal, started = docker()
-    assert chosen == ["exec", "knowr", "knowr", "model", "use", "claude"] and check[-1] == "--check"
+    *_, chosen, client, check, removal, started = docker()
+    assert chosen == ["exec", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "model", "use", "claude"] and check[-1] == "--check"
+    assert client[:11] == ["exec", "-i", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "client", "add", "knowr-distill", "--type", "distill"]
     assert removal == ["rm", "-f", "knowr-distill"]
     assert started[-8:] == ["distill", "--watch", "--keep-failed", "/data/failed-runs", "--space", "work", "--interval", "2m"] and started[:2] == ["run", "-d"]
     assert (store / "failed-runs").stat().st_mode & 0o777 == 0o700
@@ -747,11 +757,28 @@ def test_distill_watcher_checks_the_model_and_starts_anyway(store, docker, monke
 
 def test_distill_watcher_uses_the_model_chosen_before(store, docker, monkeypatch):
     assert run("knowr-distill").returncode == 0
-    assert ["exec", "knowr", "knowr", "model", "use"] in docker()
+    assert ["exec", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "model", "use"] in docker()
     monkeypatch.setenv("FAKE_EXEC_STATUS", "1")
     started = len(docker())
     assert run("knowr-distill").returncode == 1
     assert not any(call[0] == "rm" or call[:2] == ["run", "-d"] for call in docker()[started:])
+
+
+@pytest.mark.parametrize(("command", "watcher"), [(["knowr-vacuum", "claude-code"], "knowr-vacuum"), (["knowr-distill"], "knowr-distill")])
+def test_each_watcher_keeps_a_token_of_its_own(claude, store, docker, monkeypatch, command, watcher):
+    monkeypatch.delenv("FAKE_INSPECT", raising=False) if watcher == "knowr-vacuum" else None
+    monkeypatch.delenv("FAKE_MOUNTS", raising=False) if watcher == "knowr-vacuum" else None
+    kept = claude.parent / ".config" / "knowr" / watcher
+    monkeypatch.setenv("FAKE_CLIENT_STATUS", "1")
+    assert run(*command).returncode == 1 and not kept.exists() and not any(call[:1] == ["rm"] for call in docker())
+    monkeypatch.setenv("FAKE_CLIENT_STATUS", "0")
+    for held in ("knowr_made-up", "knowr_held"):
+        assert run(*command).returncode == 0
+        assert kept.read_text() == f"{held}\n" and kept.stat().st_mode & 0o777 == 0o600 and kept.parent.stat().st_mode & 0o777 == 0o700
+        kept.write_text("knowr_held\n")
+    started = docker()[-1]
+    assert f"type=bind,src={kept},dst=/run/secrets/knowr-token,readonly" in started and "KNOWR_TOKEN_FILE=/run/secrets/knowr-token" in started
+    assert not any("knowr_" in arg for call in docker() for arg in call if arg != "KNOWR_SIGN_IN")
 
 
 def test_printing_the_distill_command_chooses_nothing(store, docker):

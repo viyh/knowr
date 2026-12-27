@@ -26,11 +26,11 @@ def settle_disputes(space: Space, index: Index, now: datetime | None = None, ove
     now = now or datetime.now().astimezone()
     with index.reading() as snapshot:
         rows = snapshot.con.execute("SELECT claim_id, page, disputes, recorded_from FROM current_claim").fetchall()
-        facts = distill.known(snapshot.con, space.approvals)
+        facts = distill.known(snapshot.con, space.approvals, space.senders)
     current = {row[0]: (row[1], local_time(row[3])) for row in rows}
     pages = {row[0]: row[1] for row in rows}
     sides = {claim_id: side_of(info) for claim_id, info in facts.items()}
-    table = space.members
+    table = space.senders.priorities
     late = {row[0] for row in rows if (now - local_time(row[3])).total_seconds() >= wait or any(_outranks(sides, table, row[0], other) for other in row[2])}
     due = [(row[0], list(row[2])) for row in rows if row[2] and (row[0] in late or any(other not in current for other in row[2]))]
     settled: list[dict] = []
@@ -73,7 +73,7 @@ def settle_disputes(space: Space, index: Index, now: datetime | None = None, ove
 
 
 def _outranks(sides: Mapping[str, Side], table: Mapping[str, int], claim_id: str, other: str) -> bool:
-    """Whether a person wrote just one of two claims in a space with one member, which needs no wait."""
+    """Whether a person wrote just one of two claims in a space with one user, which needs no wait."""
     if claim_id not in sides or other not in sides or not alone((sides[claim_id], sides[other])):
         return False
     mine, theirs = weigh([sides[claim_id], sides[other]], table)

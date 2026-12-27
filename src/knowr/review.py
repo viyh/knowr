@@ -11,11 +11,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from textwrap import shorten
 
-from knowr import changes, close, edits, members
+from knowr import changes, close, edits
 from knowr.approvals import reasons_in
 from knowr.git import GitError, Repo
 from knowr.instance import Space, is_page_path
 from knowr.pages import parse_page
+from knowr.users import Senders, sender
 from knowr.words import one_line, plural
 
 REASON_LIMIT = 300
@@ -351,7 +352,7 @@ def added(repo: Repo, entries: Sequence[dict]) -> dict[str, list[str]]:
     return found
 
 
-def recent(repo: Repo, since: datetime, limit: int | None = None) -> list[dict]:
+def recent(repo: Repo, senders: Senders, since: datetime, limit: int | None = None) -> list[dict]:
     """Changes that applied since a time, newest first, and at most limit of them: when, the files their sources came
     from, what a defrag's or a check's looked at, counts of what they changed, their decision, the notes approval rules
     made when it applied them on its own, and what the claims that stayed say, for a settled dispute. Checks that
@@ -370,11 +371,11 @@ def recent(repo: Repo, since: datetime, limit: int | None = None) -> list[dict]:
     for entry in reversed(entries):
         kept = {claim.id: claim.text for page in set(entry["settled"].values()) for claim in parse_page(pages[f"{entry['last']}:{page}"].decode("utf-8", "replace"), page).claims}
         origins = []
-        senders = set()
+        users = set()
         for path in sources[entry["change"]]:
             envelope = json.loads(blobs[f"{entry['last']}:{changes.envelope_path(path)}"])
             origins.append(_origin(envelope))
-            senders.add(members.member(envelope.get("token")))
+            users.add(senders.name(sender(envelope)))
         reasons = reasons_in(entry["approvals"])
         found.append({
             "change": entry["change"],
@@ -382,7 +383,7 @@ def recent(repo: Repo, since: datetime, limit: int | None = None) -> list[dict]:
             "name": starts(texts[looked[entry["change"]]].decode("utf-8", "replace"), True) if entry["change"] in looked else None,
             "summary": entry["summary"],
             "sources": origins,
-            "members": sorted(senders),
+            "users": sorted(users),
             "counts": changes.op_counts(entry["ops"]),
             "decision": entry["decision"],
             "notes": reasons[:-1] if entry["decision"] == "auto" else [],

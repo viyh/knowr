@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 KNOWR = str(Path(sys.executable).with_name("knowr"))
+PASSWORD = "a long password for tests"
 
 
 def free_port() -> int:
@@ -45,9 +46,9 @@ class UI:
             except OSError:
                 time.sleep(0.05)
 
-    def request(self, method, path, body=None, session=None, **headers):
+    def request(self, method, path, body=None, key=None, **headers):
         """A request's status, JSON or text answer, and headers. A header given as None isn't sent."""
-        sent = {"Host": f"127.0.0.1:{self.port}", "Content-Type": "application/json"} | ({"Authorization": f"Bearer {session}"} if session else {})
+        sent = {"Host": f"127.0.0.1:{self.port}", "Content-Type": "application/json"} | ({"Authorization": f"Bearer {key}"} if key else {})
         sent |= {name.title(): value for name, value in headers.items()}
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         try:
@@ -62,12 +63,15 @@ class UI:
     def cli(self, *args, input=None):
         return subprocess.run([KNOWR, *args], env=self.env, input=input, capture_output=True, text=True, timeout=60)
 
-    def link(self):
-        return re.fullmatch(rf"http://127\.0\.0\.1:{self.port}/#code=(\S+)\n\nOpen it within 10 minutes\. It works once\.\n", self.cli("ui").stdout)[1]
+    def setup_code(self, *args):
+        return re.match(rf"http://127\.0\.0\.1:{self.port}/#setup=(\S+)\n\nOpen it within an hour", self.cli("setup", *args).stdout)[1]
 
-    def sign_in(self):
-        code = self.link()
-        return code, self.request("POST", "/sign-in", {"code": code})[1]["session"]
+    def set_up(self):
+        """Chooses the owner's username and password, and returns the key of their sign-in."""
+        return self.request("POST", "/setup", {"code": self.setup_code(), "name": "sam", "password": PASSWORD})[1]["key"]
+
+    def sign_in(self, password=None):
+        return self.request("POST", "/sign-in", {"name": "sam", "password": password or PASSWORD})[1]["key"]
 
 
 @pytest.fixture(scope="module")
@@ -81,8 +85,8 @@ def ui(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def session(ui):
-    return ui.sign_in()[1]
+def key(ui):
+    return ui.set_up()
 
 
 def test_the_page_runs_only_its_own_scripts(ui):
@@ -94,97 +98,129 @@ def test_the_page_runs_only_its_own_scripts(ui):
     assert ui.request("GET", "/static/../server.py")[0] == 404
 
 
-def test_a_link_signs_in_once(ui):
-    code, session = ui.sign_in()
-    assert ui.request("GET", "/api/spaces", session=session)[1]["spaces"][0]["name"] == "me"
-    status, answer, _ = ui.request("POST", "/sign-in", {"code": code})
+def test_signing_in_needs_the_right_name_and_password(ui, key):
+    for name, password in (("sam", "not the password"), ("someone", PASSWORD), ("", "")):
+        status, answer, _ = ui.request("POST", "/sign-in", {"name": name, "password": password})
+        assert (status, answer["error"]) == (401, "incorrect username or password")
+    mine = ui.sign_in()
+    assert mine != key and ui.request("GET", "/api/me", key=mine)[1]["user"]["name"] == "sam"
+    assert ui.request("GET", "/api/spaces", key=mine)[1]["spaces"][0]["name"] == "me"
+    assert ui.request("POST", "/api/sign-out", {}, key=mine)[0] == 200
+    assert ui.request("GET", "/api/spaces", key=mine)[0] == 401
+
+
+def test_a_setup_link_works_once_and_can_reset_a_password(own):
+    own.set_up()
+    assert own.cli("setup").returncode == 1
+    code = own.setup_code("--reset")
+    before = own.sign_in()
+    assert own.request("POST", "/setup", {"code": code, "name": "sam", "password": "short"})[0] == 400
+    assert own.request("POST", "/setup", {"code": code, "name": "sam", "password": PASSWORD})[0] == 200
+    status, answer, _ = own.request("POST", "/setup", {"code": code, "name": "sam", "password": PASSWORD})
     assert status == 401 and "used already" in answer["error"]
-    assert ui.request("POST", "/sign-out", {}, session=session)[0] == 200
-    assert ui.request("GET", "/api/spaces", session=session)[0] == 401
+    assert own.request("GET", "/api/me", key=before)[0] == 401
 
 
-def test_a_sign_in_lasts_as_long_as_the_setting(ui):
-    config, kept = ui.root / "data" / "config.yaml", ui.root / "data" / "sessions.json"
-    before, known = config.read_text(), set(json.loads(kept.read_text())["sessions"]) if kept.exists() else set()
-    try:
-        for text, lasts in ((before, 30 * 86400), (before + "web_ui:\n  sign_in_lasts: 12h\n", 12 * 3600), ("not: [valid", 30 * 86400)):
-            code = ui.link()
-            config.write_text(text)
-            assert ui.request("POST", "/sign-in", {"code": code})[0] == 200
-            config.write_text(before)
-            sessions = json.loads(kept.read_text())["sessions"]
-            [new] = set(sessions) - known
-            known.add(new)
-            assert abs(sessions[new] - time.time() - lasts) < 60
-    finally:
-        config.write_text(before)
+def test_a_sign_in_lasts_as_long_as_the_setting(own):
+    config, kept = own.root / "data" / "config.yaml", own.root / "data" / "sign-ins.json"
+    own.set_up()
+    before = config.read_text()
+    held = lambda: json.loads(kept.read_text())["sign_ins"]
+    for text, lasts in ((before, 30 * 86400), (before + "web_ui:\n  sign_in_lasts: 12h\n", 12 * 3600), ("not: [valid", 30 * 86400)):
+        known = set(held())
+        config.write_text(text)
+        assert own.sign_in()
+        [new] = set(held()) - known
+        assert abs(held()[new]["until"] - time.time() - lasts) < 60 and held()[new]["kind"] == "browser"
 
 
 @pytest.mark.parametrize("path", ["/api/spaces", "/api/health", "/api/log", "/api/connect", "/api/s/me/browse", "/api/s/me/used", "/api/s/me/changes", "/api/s/me/recent"])
-def test_every_request_needs_a_session(ui, path):
+def test_every_request_needs_a_sign_in(ui, path):
     assert ui.request("GET", path)[0] == 401
-    assert ui.request("GET", path, session="wrong")[0] == 401
+    assert ui.request("GET", path, key="wrong")[0] == 401
+    status, answer, _ = ui.request("GET", path)
+    assert (status, answer["error"]) == (401, "sign in first")
 
 
-def test_other_sites_and_hosts_are_refused(ui, session):
+def test_other_sites_and_hosts_are_refused(ui, key):
     for origin in ("http://evil.example", "http://127.0.0.1:1", "null", f"https://127.0.0.1:{ui.port}"):
-        assert ui.request("POST", "/api/s/me/changes/c0000000z/approve", {}, session=session, origin=origin)[0] == 403
+        assert ui.request("POST", "/api/s/me/changes/c0000000z/approve", {}, key=key, origin=origin)[0] == 403
     assert ui.request("GET", "/", host="evil.example")[0] == 403
     assert ui.request("GET", "/", host=f"localhost:{ui.port}")[0] == 200
 
 
 @pytest.mark.parametrize("method,path", [
-    ("GET", "/api/tokens"), ("POST", "/api/tokens"), ("GET", "/api/members"), ("POST", "/api/spaces"), ("POST", "/api/s/me/rebuild"),
-    ("POST", "/api/health/reports"), ("POST", "/api/health/stop"), ("POST", "/api/ui/link"), ("GET", "/api/s/me/browse/..%2F..%2F..%2Ftokens"), ("POST", "/api/s/me/changes/c0000000z/drop"),
+    ("GET", "/api/users"), ("POST", "/api/users"), ("GET", "/api/tokens"), ("POST", "/api/spaces"), ("POST", "/api/s/me/rebuild"),
+    ("POST", "/api/health/reports"), ("POST", "/api/health/stop"), ("POST", "/api/reports"), ("GET", "/api/s/me/browse/..%2F..%2F..%2Ftokens"), ("POST", "/api/s/me/changes/c0000000z/drop"),
 ])  # fmt: skip
-def test_only_review_and_browsing_get_through(ui, session, method, path):
-    status, answer, _ = ui.request(method, path, {} if method == "POST" else None, session=session)
+def test_only_review_and_browsing_get_through(ui, key, method, path):
+    status, answer, _ = ui.request(method, path, {} if method == "POST" else None, key=key)
     assert (status, answer["error"]) == (404, "the web UI has no such request")
 
 
-def test_health_shows_the_sign_in_and_that_the_web_ui_runs(ui, session):
-    status, found, _ = ui.request("GET", "/api/health", session=session)
+def test_health_shows_the_sign_in_and_that_the_web_ui_runs(ui, key):
+    status, found, _ = ui.request("GET", "/api/health", key=key)
     assert status == 200 and {"name": "The web UI", "running": True} in found["services"]
-    [entered] = ui.request("GET", "/api/log?action=sign-in&outcome=ok&limit=1", session=session)[1]["records"]
-    assert entered["mode"] == "code" and ui.request("GET", f"/api/log/{entered['id']}", session=session)[1] == {"record": entered, "text": None}
-    assert ui.request("GET", "/api/s/me/used", session=session)[1]["days"] == 90
+    [entered] = ui.request("GET", "/api/log?action=sign-in&outcome=ok&limit=1", key=key)[1]["records"]
+    assert entered["mode"] in ("setup", "password") and entered["user"] == "sam" and ui.request("GET", f"/api/log/{entered['id']}", key=key)[1] == {"record": entered, "text": None}
+    assert ui.request("GET", "/api/s/me/used", key=key)[1]["days"] == 90
     assert found["problems"] == []
-    status, answer, _ = ui.request("POST", "/api/health/pause", {"part": "vacuum"}, session=session)
+    status, answer, _ = ui.request("POST", "/api/health/pause", {"part": "vacuum"}, key=key)
     assert (status, answer["error"]) == (400, "the vacuum isn't running")
-    status, answer, _ = ui.request("POST", "/api/health/again", {"space": "me", "change": "c0000000z"}, session=session)
+    status, answer, _ = ui.request("POST", "/api/health/again", {"space": "me", "change": "c0000000z"}, key=key)
     assert (status, answer["error"]) == (400, "no running model gave up on that change")
 
 
-def test_it_shows_how_to_connect_each_agent(ui, session):
-    status, found, _ = ui.request("GET", "/api/connect", session=session)
+def test_it_shows_how_to_connect_each_agent(ui, key):
+    status, found, _ = ui.request("GET", "/api/connect", key=key)
     assert status == 200
     assert [agent["name"] for agent in found["agents"]] == ["Claude Code", "Codex", "agy", "Copilot", "Claude Desktop", "Ollama"]
 
 
-def test_the_model_that_distills_can_be_chosen_but_not_changed(ui, session):
+def test_the_model_that_distills_can_be_chosen_but_not_changed(ui, key):
     (ui.root / "data" / "models.yaml").write_text("version: 0\nmodels:\n  small:\n    adapter: openai\n    url: http://host.docker.internal:9/v1\n    model: small-1\n")
-    status, answer, _ = ui.request("POST", "/api/model", {"model": "small"}, session=session)
+    status, answer, _ = ui.request("POST", "/api/model", {"model": "small"}, key=key)
     assert status == 200 and (answer["name"], answer["before"]) == ("small", None)
-    found = ui.request("GET", "/api/health", session=session)[1]["distilling"]
+    found = ui.request("GET", "/api/health", key=key)[1]["distilling"]
     assert found["model"] == "small" and [item["model"] for item in found["models"]] == ["small-1"]
-    assert ui.request("POST", "/api/model", {"model": "other"}, session=session)[0] == 400
-    assert ui.request("POST", "/api/model", {"model": "small", "url": "http://example.com"}, session=session)[0] == 400
-    assert ui.request("GET", "/api/model", session=session)[0] == 404
+    assert ui.request("POST", "/api/model", {"model": "other"}, key=key)[0] == 400
+    assert ui.request("POST", "/api/model", {"model": "small", "url": "http://example.com"}, key=key)[0] == 400
+    assert ui.request("GET", "/api/model", key=key)[0] == 404
 
 
-def test_a_token_can_be_revoked_but_not_made_or_listed(ui, session):
-    assert ui.cli("token", "create", "ui-try", "--scope", "read").returncode == 0
-    assert ui.request("DELETE", "/api/tokens/ui-try")[0] == 401
-    assert ui.request("DELETE", "/api/tokens/ui-try", session=session)[:2] == (200, {"name": "ui-try", "revoked": True})
-    assert "ui-try" not in ui.cli("token", "list").stdout
-    assert ui.request("DELETE", "/api/s/me/changes/c0000000z", session=session)[0] == 404
-    assert ui.request("POST", "/api/health/disconnect", {"id": "0123456789abcdef"}, session=session)[0] == 400
-    assert ui.request("POST", "/api/search-model/reindex", {}, session=session)[0] == 200
+def test_a_client_can_be_added_given_a_new_token_and_removed(ui, key):
+    assert ui.request("POST", "/api/clients", {"name": "ui-try"})[0] == 401
+    status, added, _ = ui.request("POST", "/api/clients", {"name": "ui-try", "permissions": ["ask"]}, key=key)
+    assert status == 200 and (added["client"]["user"], added["client"]["permissions"]) == (ui.request("GET", "/api/me", key=key)[1]["user"]["id"], ["ask"])
+    shown = ui.request("GET", "/api/health", key=key)[1]["clients"]
+    assert [client["name"] for client in shown if client["id"] == added["client"]["id"]] == ["ui-try"] and added["token"] not in json.dumps(shown)
+    changed = ui.request("POST", f"/api/clients/{added['client']['id']}", {"permissions": ["ask", "distill"]}, key=key)[1]["client"]
+    assert changed["permissions"] == ["ask", "distill"]
+    status, regenerated, _ = ui.request("POST", f"/api/clients/{added['client']['id']}/token", {}, key=key)
+    assert status == 200 and regenerated["token"] != added["token"]
+    assert ui.request("GET", "/api/me", key=regenerated["token"])[0] == 403
+    assert ui.request("DELETE", f"/api/clients/{added['client']['id']}", key=key)[1]["removed"]
+    assert ui.request("GET", "/api/me", key=regenerated["token"])[0] == 401
 
 
-def test_browsing_and_deciding(ui, session):
+def test_a_password_can_be_changed(own):
+    key = own.set_up()
+    other = own.sign_in()
+    assert own.request("POST", "/api/password", {"password": "not it", "new": "another long password"}, key=key)[0] == 403
+    status, changed, _ = own.request("POST", "/api/password", {"password": PASSWORD, "new": "another long password"}, key=key)
+    assert status == 200 and [own.request("GET", "/api/me", key=held)[0] for held in (key, other, changed["key"])] == [401, 401, 200]
+    assert own.request("POST", "/sign-in", {"name": "sam", "password": PASSWORD})[0] == 401 and own.sign_in("another long password")
+
+
+def test_only_what_the_web_ui_offers_can_be_changed(ui, key):
+    assert ui.request("DELETE", "/api/s/me/changes/c0000000z", key=key)[0] == 404
+    assert ui.request("POST", "/api/health/disconnect", {"id": "0123456789abcdef"}, key=key)[0] == 400
+    assert ui.request("POST", "/api/search-model/reindex", {}, key=key)[0] == 200
+
+
+def test_browsing_and_deciding(ui, key):
     def ask(method, path, body=None):
-        return ui.request(method, f"/api/s/me/{path}", body, session=session)
+        return ui.request(method, f"/api/s/me/{path}", body, key=key)
 
     for text in ("The guest network is called Larkspur.\n", "The attic light is on circuit 4.\n"):
         assert ui.cli("tell", "-", input=text).returncode == 0
@@ -200,53 +236,53 @@ def test_browsing_and_deciding(ui, session):
     assert ask("POST", f"changes/{first['change']}/approve", {"by": "owner", "head": shown["head"]})[1]["status"] == "applied"
     assert ask("POST", f"changes/{second['change']}/reject", {"by": "owner", "reason": "Wrong circuit", "head": second["head"]})[1]["status"] == "rejected"
     assert ask("GET", "changes")[1]["changes"] == []
-    assert ask("GET", "recent?since=1d")[1]["changes"][0]["decision"] == "approved by owner"
+    assert ask("GET", "recent?since=1d")[1]["changes"][0]["decision"] == "approved by sam"
     status, answer, _ = ask("POST", f"changes/{first['change']}/undo", {"by": "owner", "reason": "Testing"})
     assert status == 409 and "nothing left to undo" in answer["error"]
     assert ask("GET", "browse/page?path=pages/reference/none.md")[0] == 404
 
 
-def test_erasing_a_source(ui, session):
+def test_erasing_a_source(ui, key):
     source = json.loads(ui.cli("tell", "-", input="The cellar safe opens with marmalade.\n").stdout)["source"]
     refused = ui.cli("erase", source)
     assert refused.returncode != 0 and "interactive terminal" in refused.stderr
     shown = ui.cli("erase", source, "--dry-run")
     assert shown.returncode == 0 and source in shown.stdout and "Nothing changed." in shown.stdout
-    status, found, _ = ui.request("GET", f"/api/s/me/erase?source={source}", session=session)
+    status, found, _ = ui.request("GET", f"/api/s/me/erase?source={source}", key=key)
     assert status == 200 and found["versions"] == [source] and found["claims"] == []
-    assert ui.request("POST", "/api/s/me/erase", {"source": source}, session=session)[0] == 400
-    assert ui.request("POST", "/api/s/me/erase", {"source": source, "key": "0"}, session=session)[0] == 409
-    status, done, _ = ui.request("POST", "/api/s/me/erase", {"source": source, "key": found["key"]}, session=session)
+    assert ui.request("POST", "/api/s/me/erase", {"source": source}, key=key)[0] == 400
+    assert ui.request("POST", "/api/s/me/erase", {"source": source, "key": "0"}, key=key)[0] == 409
+    status, done, _ = ui.request("POST", "/api/s/me/erase", {"source": source, "key": found["key"]}, key=key)
     assert status == 200 and done["change"]
-    assert ui.request("GET", f"/api/s/me/erase?source={source}", session=session)[0] == 404
-    assert ui.request("GET", "/api/s/me/recent?since=1d", session=session)[1]["changes"][0]["decision"] == "erased by owner"
+    assert ui.request("GET", f"/api/s/me/erase?source={source}", key=key)[0] == 404
+    assert ui.request("GET", "/api/s/me/recent?since=1d", key=key)[1]["changes"][0]["decision"] == "erased by sam"
 
 
-def test_adding_something_new(ui, session):
+def test_adding_something_new(ui, key):
     def add(text, **fields):
-        return ui.request("POST", "/api/s/me/tell", {"source": text, **fields}, session=session)
+        return ui.request("POST", "/api/s/me/tell", {"source": text, **fields}, key=key)
 
     status, receipt, _ = add("The well pump is on circuit 9.\n", note="From the panel label")
     assert (status, receipt["status"]) == (200, "queued")
-    shown = ui.request("GET", f"/api/s/me/changes/{receipt['change']}", session=session)[1]
+    shown = ui.request("GET", f"/api/s/me/changes/{receipt['change']}", key=key)[1]
     assert (shown["sources"][0]["channel"], shown["sources"][0]["trust"]) == ("ui", "owner")
-    assert ui.request("GET", "/api/s/me/browse/search?q=well+pump", session=session)[1]["found"] == 1
+    assert ui.request("GET", "/api/s/me/browse/search?q=well+pump", key=key)[1]["found"] == 1
     assert add("  ")[0] == 422
     assert add("x", channel="mcp")[0] == 400
     assert ui.request("POST", "/api/s/me/tell", {"source": "x"})[0] == 401
-    assert ui.request("POST", f"/api/s/me/changes/{receipt['change']}/reject", {"by": "owner", "reason": "Testing"}, session=session)[0] == 200
+    assert ui.request("POST", f"/api/s/me/changes/{receipt['change']}/reject", {"by": "owner", "reason": "Testing"}, key=key)[0] == 200
 
 
-def test_settling_a_dispute_reaches_the_service(ui, session):
-    status, answer, _ = ui.request("POST", "/api/s/me/disputes/k000000", {"keep": ["k000000"], "by": "owner"}, session=session)
+def test_settling_a_dispute_reaches_the_service(ui, key):
+    status, answer, _ = ui.request("POST", "/api/s/me/disputes/k000000", {"keep": ["k000000"], "by": "owner"}, key=key)
     assert status == 409 and "isn't disputing" in answer["error"]
     for body in ({}, {"keep": [], "remove": []}, {"keep": "k000000"}, {"remove": [1]}):
-        assert ui.request("POST", "/api/s/me/disputes/k000000", body, session=session)[0] == 400
+        assert ui.request("POST", "/api/s/me/disputes/k000000", body, key=key)[0] == 400
 
 
-def test_undoing_takes_a_claim_back(ui, session):
+def test_undoing_takes_a_claim_back(ui, key):
     def ask(method, path, body=None):
-        return ui.request(method, f"/api/s/me/{path}", body, session=session)
+        return ui.request(method, f"/api/s/me/{path}", body, key=key)
 
     assert ui.cli("tell", "-", input="The kiln fires at 1200 C.\n").returncode == 0
     sheet = json.loads(ui.cli("distill").stdout)["worksheet"]
@@ -264,8 +300,8 @@ def test_undoing_takes_a_claim_back(ui, session):
     assert ask("GET", "browse/page?path=pages/reference/kiln.md")[0] == 404
 
 
-def test_a_large_request_is_refused(ui, session):
-    assert ui.request("POST", "/api/s/me/changes/c0000000z/reject", {"reason": "x" * (5 * 1024 * 1024)}, session=session)[0] == 413
+def test_a_large_request_is_refused(ui, key):
+    assert ui.request("POST", "/api/s/me/changes/c0000000z/reject", {"reason": "x" * (5 * 1024 * 1024)}, key=key)[0] == 413
 
 
 @pytest.fixture
@@ -280,45 +316,45 @@ def own(tmp_path):
 
 def test_the_page_names_the_container(own):
     assert '<meta name="knowr-container" content="kb">' in own.request("GET", "/")[1]
-    assert own.sign_in() and "docker exec -i kb knowr mcp" in own.request("GET", "/api/connect", session=own.sign_in()[1])[1]["agents"][0]["steps"][1]["copy"]
+    assert "KNOWR_CONTAINER=kb knowr connect claude-code --apply" == own.request("GET", "/api/connect", key=own.set_up())[1]["agents"][0]["steps"][0]["copy"]
 
 
 def test_a_restart_keeps_browsers_signed_in_and_signing_out_everywhere_ends_them(own):
-    session, other = own.sign_in()[1], own.sign_in()[1]
-    kept = own.root / "data" / "sessions.json"
-    assert kept.stat().st_mode & 0o777 == 0o600 and session not in kept.read_text()
+    key, other = own.set_up(), own.sign_in()
+    kept = own.root / "data" / "sign-ins.json"
+    assert kept.stat().st_mode & 0o777 == 0o600 and key not in kept.read_text()
     assert own.request("POST", "/api/restart", {})[0] == 401
-    before = own.request("GET", "/api/health", session=session)[1]["started"]
+    before = own.request("GET", "/api/health", key=key)[1]["started"]
     (own.root / "data" / "config.yaml").write_text("version: 0\ntimezone: Nowhere/Town\n")
-    status, answer, _ = own.request("POST", "/api/restart", {}, session=session)
+    status, answer, _ = own.request("POST", "/api/restart", {}, key=key)
     assert status == 409 and "Nowhere/Town" in answer["error"]
     (own.root / "data" / "config.yaml").write_text("version: 0\ntimezone: Asia/Tokyo\n")
-    assert own.request("POST", "/api/restart", {}, session=session)[0] == 202
+    assert own.request("POST", "/api/restart", {}, key=key)[0] == 202
     deadline = time.monotonic() + 30
     while True:
         assert time.monotonic() < deadline and own.process.poll() is None, (own.root / "service.log").read_text()
         try:
-            status, found, _ = own.request("GET", "/api/health", session=session)
+            status, found, _ = own.request("GET", "/api/health", key=key)
             if status == 200 and found["started"] != before:
                 break
         except OSError:
             pass
         time.sleep(0.05)
     assert "time zone Asia/Tokyo" in (own.root / "service.log").read_text()
-    assert own.request("POST", "/sign-out-all", {}, session="wrong")[0] == 401
-    assert own.request("POST", "/sign-out-all", {}, session=session)[0] == 200
-    assert [own.request("GET", "/api/spaces", session=key)[0] for key in (session, other)] == [401, 401]
+    assert own.request("POST", "/api/sign-out-all", {}, key="wrong")[0] == 401
+    assert own.request("POST", "/api/sign-out-all", {}, key=key)[0] == 200
+    assert [own.request("GET", "/api/spaces", key=held)[0] for held in (key, other)] == [401, 401]
 
 
 def test_settings_are_shown_saved_and_guarded(own):
-    session = own.sign_in()[1]
+    key = own.set_up()
     assert own.request("GET", "/api/s/me/settings")[0] == 401
-    found = own.request("GET", "/api/s/me/settings", session=session)[1]
+    found = own.request("GET", "/api/s/me/settings", key=key)[1]
     assert found["settings"]["config.ask.default_budget"]["value"] == found["settings"]["config.ask.default_budget"]["default"]
 
     def save(settings, **more):
-        versions = {name: file["version"] for name, file in own.request("GET", "/api/s/me/settings", session=session)[1]["files"].items()}
-        return own.request("POST", "/api/s/me/settings", {"settings": settings, "versions": versions, **more}, session=session)[:2]
+        versions = {name: file["version"] for name, file in own.request("GET", "/api/s/me/settings", key=key)[1]["files"].items()}
+        return own.request("POST", "/api/s/me/settings", {"settings": settings, "versions": versions, **more}, key=key)[:2]
 
     assert save({"config.ask.default_budget": 3000, "approvals.wait.removal": True})[0] == 200
     log = subprocess.run(["git", "-C", own.root / "data" / "spaces" / "me", "log", "-1", "--format=%s"], capture_output=True, text=True).stdout
@@ -327,33 +363,33 @@ def test_settings_are_shown_saved_and_guarded(own):
     assert status == 409 and answer["confirm"] == ["Removed claims no longer wait for you."]
     assert save({"approvals.wait.removal": False}, confirm=True)[0] == 200
     assert save({"config.ask.default_budget": 1})[0] == 400 and save({"config.version": 1})[0] == 400
-    assert own.request("GET", "/api/s/me/settings", session=session)[1]["settings"]["config.ask.default_budget"]["value"] == 3000
-    [first, *_] = own.request("GET", "/api/log?action=settings&outcome=ok", session=session)[1]["records"]
+    assert own.request("GET", "/api/s/me/settings", key=key)[1]["settings"]["config.ask.default_budget"]["value"] == 3000
+    [first, *_] = own.request("GET", "/api/log?action=settings&outcome=ok", key=key)[1]["records"]
     assert (first["client"], first["interface"], first["targets"]) == ("knowr-ui", "web", ["approvals.wait.removal"])
 
 
 def test_a_pages_keywords_can_be_changed(own):
-    session, root = own.sign_in()[1], own.root / "data" / "spaces" / "me"
+    key, root = own.set_up(), own.root / "data" / "spaces" / "me"
     (root / "pages" / "reference").mkdir(parents=True, exist_ok=True)
     (root / "pages" / "reference" / "pump.md").write_text("---\ntitle: Pump\nkeywords: [water]\n---\n# Pump\n\nIt runs at 06:00.\n")
     subprocess.run(["git", "-C", root, "add", "pages"], check=True)
     subprocess.run(["git", "-C", root, "-c", "user.name=Alice", "-c", "user.email=alice@example.com", "commit", "--quiet", "-m", "add a page"], check=True)
-    [page] = own.request("GET", "/api/s/me/browse", session=session)[1]["pages"]
+    [page] = own.request("GET", "/api/s/me/browse", key=key)[1]["pages"]
     body = {"path": page["path"], "keywords": [*page["keywords"], "made-up topic"], "shown": page["keywords"]}
     assert own.request("POST", "/api/s/me/keywords", body)[0] == 401
-    assert own.request("POST", "/api/s/me/keywords", {"path": page["path"]}, session=session)[0] == 400
-    status, saved, _ = own.request("POST", "/api/s/me/keywords", body, session=session)
+    assert own.request("POST", "/api/s/me/keywords", {"path": page["path"]}, key=key)[0] == 400
+    status, saved, _ = own.request("POST", "/api/s/me/keywords", body, key=key)
     assert status == 200 and saved["keywords"] == body["keywords"]
-    assert own.request("GET", f"/api/s/me/browse/page?path={page['path']}", session=session)[1]["keywords"] == body["keywords"]
-    assert own.request("POST", "/api/s/me/keywords", body, session=session)[0] == 409
+    assert own.request("GET", f"/api/s/me/browse/page?path={page['path']}", key=key)[1]["keywords"] == body["keywords"]
+    assert own.request("POST", "/api/s/me/keywords", body, key=key)[0] == 409
 
 
 def test_models_are_added_changed_and_removed(own):
-    session = own.sign_in()[1]
+    key = own.set_up()
     (own.root / "data" / "api.key").write_text("made-up-value\n")
 
     def ask(method, path="", body=None):
-        return own.request(method, f"/api/models{path}", body, session=session)[:2]
+        return own.request(method, f"/api/models{path}", body, key=key)[:2]
 
     found = ask("GET")[1]
     assert [model["name"] for model in found["models"]] == ["built-in"] and found["keys"] == ["api.key"]
@@ -368,14 +404,14 @@ def test_models_are_added_changed_and_removed(own):
 
 
 def test_the_vacuums_folders_are_listed_for_it(own):
-    session = own.sign_in()[1]
+    key = own.set_up()
     assert "no folders are listed" in own.cli("vacuum", "--mounts").stderr
-    found = own.request("GET", "/api/vacuum", session=session)[1]
+    found = own.request("GET", "/api/vacuum", key=key)[1]
     body = {"folders": [{"name": "notes", "path": "~/notes", "include": ["**/*.md"]}], "version": found["version"]}
-    status, saved, _ = own.request("POST", "/api/vacuum", body, session=session)
+    status, saved, _ = own.request("POST", "/api/vacuum", body, key=key)
     assert status == 200 and [folder["name"] for folder in saved["folders"]] == ["notes"]
-    assert own.request("POST", "/api/vacuum", body, session=session)[0] == 409
-    assert own.request("GET", "/api/vacuum/file", session=session)[0] == 404
+    assert own.request("POST", "/api/vacuum", body, key=key)[0] == 409
+    assert own.request("GET", "/api/vacuum/file", key=key)[0] == 404
     printed = own.cli("vacuum", "--mounts").stdout
     assert printed.startswith("mounted\tnotes=") and "~/notes" in printed
     assert "notes isn't mounted" in own.cli("vacuum").stderr

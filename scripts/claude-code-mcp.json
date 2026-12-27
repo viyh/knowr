@@ -1,5 +1,9 @@
 {
   "mcpServers": {
-    "knowr": {"command": "docker", "args": ["exec", "-i", "knowr", "knowr", "mcp"]}
+    "knowr": {
+      "type": "http",
+      "url": "http://127.0.0.1:8765/mcp",
+      "headersHelper": "sed 's/\\(.*\\): \\(.*\\)/{\"\\1\": \"\\2\"}/' \"$HOME/.config/knowr/claude-code\""
+    }
   }
 }

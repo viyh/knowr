@@ -52,7 +52,9 @@ const TYPES = {
     stop: ["off", "", "Stopped", { lost: "Stopped reporting" }],
     connect: ["link", "good", "Connected"],
     disconnect: ["link", "", "Disconnected", { lost: "Disconnected" }],
-    "sign-in": ["key", "", "Signed in to the web UI", { link: "Made a sign-in link", token: "Used a token that isn't valid" }],
+    "sign-in": ["key", "", "Signed in", { setup: "Set up knowr", link: "Made a sign-in link", token: "Invalid token" }],
+    "sign-out": ["out", "", "Signed out", { everywhere: "Signed out everywhere" }],
+    password: ["key", "", "Changed a password"],
     pause: ["pause", "wait", "Paused"],
     resume: ["play", "good", "Resumed"],
     restart: ["restart", "", "Restarted"],
@@ -60,6 +62,8 @@ const TYPES = {
     settings: ["sliders", "", "Changed settings"],
     model: ["sliders", "", "Changed a model", { use: "Chose a model", save: "Saved a model", remove: "Removed a model" }],
     space: ["plus", "", "Created a space"],
+    client: ["key", "", "Changed a client", { create: "Added a client", regenerate: "Regenerated a token", remove: "Removed a client" }],
+    user: ["key", "", "Changed a user", { create: "Added a user", remove: "Removed a user" }],
     token: ["key", "", "Changed a token", { create: "Created a token", revoke: "Revoked a token" }],
     member: ["key", "", "Changed a member", { save: "Saved a member's rights", remove: "Removed a member's rights", revoke: "Revoked a member's tokens" }],
   },
@@ -93,6 +97,7 @@ const listed = (nodes) => nodes.map((node, index) => [index > 0 && (index < node
 function touched({ space, action, mode, outcome, claims, pages, sources, changes, targets }) {
   if (pages.length) return [claims.length > 0 && `${count(claims.length, "claim")} on `, few(pages, (path) => pageLink(space, path), "page")];
   if (claims.length) return count(claims.length, "claim");
+  if (["client", "user"].includes(action) && targets.length > 1) return withId(targets[1], targets[0]);
   if (targets.length && mode !== "log") return few(targets, (name) => name);
   if (sources.length > 1 || (sources.length && !changes.length)) return count(sources.length, "source");
   if (changes.length === 1) return linkIn(space, "change", changes[0], h("code", null, changes[0]));
@@ -110,6 +115,8 @@ const elsewhere = ({ space }) => space && space !== state.space && h("span", { c
 /** Up to a few of some items, and how many more there are. */
 const few = (items, show, thing) => items.length > 0 && listed([...items.slice(0, FEW).map(show), ...(items.length > FEW ? [thing ? count(items.length - FEW, `more ${thing}`) : `${items.length - FEW} more`] : [])]);
 const cut = (id) => (id.length > LONG ? `${id.slice(0, SHORT)}\u2026` : id);
+/** A name, and an ID in short; hovering shows the whole ID. */
+const withId = (name, id, short = id) => [name, " ", h("span", { class: "faint", title: id }, `(${cut(short)})`)];
 const took = (ms) => (ms < 1000 ? `${ms} ms` : seconds(ms / 1000));
 const characters = (size) => count(size, "character");
 const inTokens = (size) => [characters(size), h("div", { class: "faint" }, `about ${count(Math.ceil(size / 4), "token")}`)];
@@ -119,11 +126,10 @@ const copied = (text) => text && h("span", { class: "with-info" }, code(text), c
 /** The client's given name, or else what its program calls itself. */
 const nameOf = ({ client, client_name: name }) => name ?? client;
 
-/** The client's name, and its ID in short; hovering shows the whole ID. An ID that starts with the program is cut to the rest. */
+/** The client's name, and its ID in short. An ID that starts with the program is cut to the rest. */
 function clientOf(record) {
   const { client, client_id: id } = record;
-  if (!id) return nameOf(record);
-  return [nameOf(record), " ", h("span", { class: "faint", title: id }, `(${cut(id.startsWith(`${client}@`) ? id.slice(client.length + 1) : id)})`)];
+  return id ? withId(nameOf(record), id, id.startsWith(`${client}@`) ? id.slice(client.length + 1) : id) : nameOf(record);
 }
 
 /** A field's name in the log as a label, without its unit: "client_id" is "Client ID", and "duration_ms" is "Duration". */
@@ -158,13 +164,14 @@ const GROUPS = {
     client_name: [({ client_name: name }) => name],
     client_version: [({ client_version: version }) => version],
     interface: [(record) => record.interface],
-    user: [({ user, person }) => user ?? person],
+    user: [({ user }) => user],
     token: [({ token }) => token],
   },
   IDs: {
     id: [({ id }) => code(id), ({ id }) => copied(id)],
     session: [({ session }) => session && h("code", { title: session }, cut(session)), ({ session }) => copied(session)],
     client_id: [({ client_id: id }) => code(id), ({ client_id: id }) => copied(id)],
+    user_id: [({ user_id: id }) => code(id), ({ user_id: id }) => copied(id)],
   },
 };
 const LOOKS = { ok: "add", refused: "change", failed: "remove" };
@@ -440,7 +447,9 @@ export function activityView(narrowed) {
   };
   const offer = (clients) => {
     if (selects.client === document.activeElement && selects.client.options.length) return;
-    fill(selects.client, [["", "Any client"], ...[...new Set([...clients, ...(chosen.client ? [chosen.client] : [])])].map((client) => [client, client])].map(option("client")));
+    const names = new Map(clients.map(({ id, name }) => [id, name === id || clients.filter((one) => one.name === name).length === 1 ? name : `${name} (${id})`]));
+    if (chosen.client && !names.has(chosen.client)) names.set(chosen.client, chosen.client);
+    fill(selects.client, [["", "Any client"], ...names].map(option("client")));
   };
   offer([]);
   let timer;

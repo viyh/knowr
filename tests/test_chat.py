@@ -22,7 +22,10 @@ with open(os.environ["FAKE_LOG"], "a") as log:
 if config.get("status"):
     print(config.get("error", "Error: No such container: knowr"), file=sys.stderr)
     sys.exit(config["status"])
-command = sys.argv[7]
+command = sys.argv[9]
+if command == "client":
+    print(config.get("token", "knowr_made-up"))
+    sys.exit()
 if command == "hook":
     event = json.loads(stdin)
     text = config.get("map" if event["hook_event_name"] == "SessionStart" else "notes")
@@ -84,8 +87,11 @@ def knowr(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_KNOWR", str(config))
     monkeypatch.setenv("FAKE_LOG", str(log))
     monkeypatch.delenv("KNOWR_CONTAINER", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
 
     class Knowr:
+        kept = tmp_path / ".config" / "knowr" / "knowr-chat"
+
         def set(self, **values):
             config.write_text(json.dumps(values))
 
@@ -140,13 +146,25 @@ def test_a_question_gets_the_map_the_notes_that_match_and_what_the_model_asks(kn
     assert system["role"] == "system" and system["content"].endswith("\n\n" + MAP)
     assert user == {"role": "user", "content": "Add the requests package.\n\n" + NOTES}
     assert second["messages"][-1] == {"role": "tool", "tool_name": "knowr_ask", "content": "## pages/reference/python.md\n- Always install Python packages with uv. [1]"}
-    hooks, ask = knowr.calls()[:2], knowr.calls()[2]
-    assert [entry["args"] for entry in hooks] == [["exec", "-i", "-e", "KNOWR_CLIENT=knowr-chat", "knowr", "knowr", "hook", "claude-code", "--space", "me"]] * 2
+    _, *hooks, ask = knowr.calls()
+    assert [entry["args"] for entry in hooks] == [["exec", "-i", "-e", "KNOWR_CLIENT=knowr-chat", "-e", "KNOWR_TOKEN", "knowr", "knowr", "hook", "claude-code", "--space", "me"]] * 2
     assert [json.loads(entry["stdin"]) for entry in hooks] == [
         {"hook_event_name": "SessionStart"},
         {"hook_event_name": "UserPromptSubmit", "prompt": "Add the requests package."},
     ]
-    assert ask["args"] == ["exec", "-i", "-e", "KNOWR_CLIENT=knowr-chat", "knowr", "knowr", "ask", "--space", "me", "--", "python package manager"]
+    assert ask["args"] == ["exec", "-i", "-e", "KNOWR_CLIENT=knowr-chat", "-e", "KNOWR_TOKEN", "knowr", "knowr", "ask", "--space", "me", "--", "python package manager"]
+
+
+def test_the_chat_keeps_a_token_of_its_own(knowr, ollama):
+    ollama(say("Hello."), say("Hello again."))
+    assert run("gemma4:26b", "hi", "--space", "garden").returncode == 0
+    added = knowr.calls()[0]
+    assert added["args"][:10] == ["exec", "-i", "-e", "KNOWR_CLIENT=knowr-chat", "-e", "KNOWR_SIGN_IN", "knowr", "knowr", "client", "add"] and added["stdin"] == ""
+    assert "garden" in added["args"] and "--kept" in added["args"]
+    assert knowr.kept.read_text() == "knowr_made-up\n" and knowr.kept.stat().st_mode & 0o777 == 0o600 and knowr.kept.parent.stat().st_mode & 0o777 == 0o700
+    assert run("gemma4:26b", "hi").returncode == 0
+    assert [call["stdin"] for call in knowr.calls() if "client" in call["args"]] == ["", "knowr_made-up"]
+    assert not any("knowr_made-up" in call["args"] for call in knowr.calls())
 
 
 def test_nothing_is_added_when_nothing_matches(knowr, ollama):
@@ -170,7 +188,7 @@ def test_tell_keeps_the_text_with_a_note_naming_the_model(knowr, ollama, monkeyp
 
     assert result.returncode == 0, result.stderr
     tell = knowr.calls()[-1]
-    assert tell["args"] == ["exec", "-i", "-e", "KNOWR_CLIENT=knowr-chat", "knowr-test", "knowr", "tell", "-", "--space", "team", "--note", "knowr-chat with qwen4"]
+    assert tell["args"] == ["exec", "-i", "-e", "KNOWR_CLIENT=knowr-chat", "-e", "KNOWR_TOKEN", "knowr-test", "knowr", "tell", "-", "--space", "team", "--note", "knowr-chat with qwen4"]
     assert tell["stdin"] == "Never use tabs."
     assert server.requests[1]["messages"][-1] == {"role": "tool", "tool_name": "knowr_tell", "content": '{"receipt": "r1"}'}
     assert "[knowr tell] Never use tabs." in result.stderr

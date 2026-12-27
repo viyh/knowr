@@ -1,11 +1,18 @@
 """What `knowr connect AGENT --apply` changes in an agent's own settings. The host script gives this a settings file on
 standard input, in a container with no network:
 
-    python -m knowr.agent_settings tools|hooks AGENT CONTAINER PATH <FILE
+    python -m knowr.agent_settings KIND AGENT CONTAINER URL TOKEN PATH <FILE
+
+TOKEN is new if the agent gets a new token, so a copy of an old one has to go, and otherwise kept.
 
 It says on standard error what it would change in the file at PATH, and never shows what else is in it. On standard
-output it prints the command that adds knowr's tools, or the whole file with knowr's hooks added. Nothing there means
-that nothing needs to change."""
+output, by kind:
+
+    old    the command that takes out knowr's tools as they were set up before, if they need to be replaced
+    tools  what adds knowr's tools: a command for Claude Code, and the whole file for the others, with PLACE for the token
+    hooks  the whole file with knowr's hooks
+
+Nothing there means that nothing needs to change."""
 
 import copy
 import json
@@ -14,39 +21,103 @@ import sys
 import tomllib
 from collections.abc import Iterator
 
-from knowr.connect import ADD, adapter, command_line, hooks_config, layout
+from knowr.connect import add_command, command_line, hooks_config, layout, old_hook, server_entry, toml_table
 
 SPACE = " \t\r\n"
-SERVERS = {"claude-code": "mcpServers", "codex": "mcp_servers", "agy": "mcpServers", "copilot": "mcpServers"}
-"""Where each agent's settings list its MCP servers."""
+PROGRAMS = {"claude-code": ("claude", "mcp", "remove", "--scope", "user", "knowr"), "codex": ("codex", "mcp", "remove", "knowr"), "agy": ("agy", "mcp", "remove", "knowr"), "copilot": ("copilot", "mcp", "remove", "knowr")}
+"""Each agent's own command to take knowr's tools out."""
+PLACE = "{knowr-token}"
+"""Where the token goes in a file that knowr writes."""
 
 
 class SettingsError(Exception):
     """A settings file that knowr can't safely add to."""
 
 
-def tools(agent: str, container: str, text: str, path: str) -> tuple[str | None, str]:
-    """The command that adds knowr's tools to an agent with these settings, or None if it has them, and what to say."""
-    servers = _fields(_read(text, path, toml=agent == "codex"), SERVERS[agent], path)
-    server = servers.get("knowr")
-    wanted = adapter(container)
-    if server is None:
-        command = command_line(*ADD[agent], *wanted)
-        return command, f"To add knowr's tools, this runs:\n\n  {command}\n"
-    if isinstance(server, dict) and [server.get("command"), *(server.get("args") or [])] == wanted:
-        return None, f"knowr's tools are in {path} already.\n"
-    remove = command_line(*("remove" if word == "add" else word for word in ADD[agent][:-1]))
-    return None, f"{path} has an MCP server named knowr that's set up another way, so it stays as it is. To replace it, run this first:\n\n  {remove}\n"
+def old(agent: str, container: str, url: str, fresh: bool, text: str, path: str) -> tuple[str | None, str]:
+    """The command that takes out knowr's tools, if knowr set them up to start its adapter in the container, or if they
+    hold a token that a fresh one replaces."""
+    server = _servers(agent, text, path).get("knowr")
+    before = ["docker", "exec", "-i", container, "knowr", "mcp"]
+    starts = isinstance(server, dict) and [server.get("command"), *(server.get("args") or [])] == before
+    holds = fresh and agent != "claude-code" and _bare(server) == _bare(server_entry(agent, url))
+    return command_line(*PROGRAMS[agent]) if starts or holds else None, ""
 
 
-def hooks(agent: str, container: str, text: str, path: str) -> tuple[str | None, str]:
-    """An agent's settings file with knowr's hooks added, or None if it has them, and what to say."""
+def tools(agent: str, container: str, url: str, fresh: bool, text: str, path: str) -> tuple[str | None, str]:
+    """What adds knowr's tools to an agent with these settings, or None if it has them, and what to say."""
+    servers = _servers(agent, text, path)
+    entry = server_entry(agent, url)
+    command = old(agent, container, url, fresh, text, path)[0]
+    if "knowr" in servers and not command:
+        if _bare(servers["knowr"]) == _bare(entry):
+            return None, f"knowr's tools are in {path} already.\n"
+        remove = command_line(*PROGRAMS[agent])
+        return None, f"{path} has an MCP server named knowr that's set up another way, so it stays as it is. To replace it, run this first:\n\n  {remove}\n"
+    first = f"To take out knowr's tools as they were set up before, this runs:\n\n  {command}\n\n" if command else ""
+    if agent == "claude-code":
+        added = add_command(entry)
+        return added, f"{first}To add knowr's tools, this runs:\n\n  {added}\n"
+    say = f"{first}To add knowr's tools, this goes in {path}, with a token of its own, and the rest of the file stays as it is:\n\n"
+    say += toml_table("knowr", entry) if agent == "codex" else layout({"mcpServers": {"knowr": entry}}) + "\n"
+    if command:
+        return None, say
+    entry = server_entry(agent, url, token=PLACE)
+    if agent == "codex":
+        return _with_table(text, entry, path), say
+    text = text if text.strip() else "{}\n"
+    merged = _read(text, path)
+    _merge(merged, ["mcpServers", "knowr"], entry)
+    new = insert(text, ["mcpServers", "knowr"], entry)
+    if json.loads(new) != merged:
+        raise SettingsError(f"knowr can't tell where its tools go in {path}")
+    return new, say
+
+
+def _servers(agent: str, text: str, path: str) -> dict:
+    """The MCP servers in an agent's settings."""
+    return _fields(_read(text, path, toml=agent == "codex"), "mcp_servers" if agent == "codex" else "mcpServers", path)
+
+
+def _bare(server: object) -> object:
+    """A server without its token, and without what its agent adds to it on its own."""
+    if not isinstance(server, dict):
+        return server
+    kept = {name: value for name, value in server.items() if name not in ("tools", "disabled", "enabled")}
+    return {name: sorted(value) if name in ("headers", "http_headers") and isinstance(value, dict) else value for name, value in kept.items()}
+
+
+def _with_table(text: str, entry: dict, path: str) -> str:
+    """Codex's settings with knowr's table at their end."""
+    table = toml_table("knowr", entry)
+    new = f"{text.rstrip()}\n\n{table}" if text.strip() else table
+    wanted = _read(text, path, toml=True)
+    wanted.setdefault("mcp_servers", {})["knowr"] = entry
+    try:
+        same = tomllib.loads(new) == wanted
+    except tomllib.TOMLDecodeError:
+        same = False
+    if not same:
+        raise SettingsError(f"knowr can't tell where its tools go in {path}")
+    return new
+
+
+def hooks(agent: str, container: str, url: str, fresh: bool, text: str, path: str) -> tuple[str | None, str]:
+    """An agent's settings file with knowr's hooks added, or None if it has them, and what to say. Hooks that knowr set
+    up to run in the container get the new command in place."""
     text = text if text.strip() else "{}\n"
     settings = _read(text, path)
-    wanted = json.loads(hooks_config(agent, container))
+    wanted = json.loads(hooks_config(agent, url))
+    [command] = set(_commands(wanted))
+    before = json.dumps(old_hook(agent, container))
+    if before in text:
+        text = text.replace(before, json.dumps(command))
+        settings, replaced = _read(text, path), True
+    else:
+        replaced = False
     found = _missing(agent, settings, wanted, path)
-    if not found:
-        same = all(command in set(_commands(settings)) for command in _commands(wanted))
+    if not found and not replaced:
+        same = command in set(_commands(settings))
         return None, f"knowr's hooks are in {path} already{'' if same else ', set up another way, so they stay as they are'}.\n"
     merged, new = copy.deepcopy(settings), text
     for keys, value in found:
@@ -54,15 +125,18 @@ def hooks(agent: str, container: str, text: str, path: str) -> tuple[str | None,
         new = insert(new, keys, value)
     if json.loads(new) != merged:
         raise SettingsError(f"knowr can't tell where its hooks go in {path}")
-    shown: dict = {}
-    for keys, value in found:
-        _merge(shown, keys, value)
-    return new, f"To add knowr's hooks, this goes in {path}, and the rest of the file stays as it is:\n\n{layout(shown)}\n"
+    say = f"To have knowr's hooks in {path} use the token, this becomes their command:\n\n  {command}\n" if replaced else ""
+    if found:
+        shown: dict = {}
+        for keys, value in found:
+            _merge(shown, keys, value)
+        say += f"{chr(10) if say else ''}To add knowr's hooks, this goes in {path}, and the rest of the file stays as it is:\n\n{layout(shown)}\n"
+    return new, say
 
 
 def _missing(agent: str, settings: dict, wanted: dict, path: str) -> list[tuple[list[str], object]]:
     """The hooks that the settings lack: where each goes, and what goes there. A list is added to at its end."""
-    ours = re.compile(rf"\bknowr hook {agent}\b")
+    ours = re.compile(rf"\bknowr hook {agent}\b|/hook/{agent}\b")
     if agent == "agy":
         there = "knowr" in settings or any(ours.search(command) for command in _commands(settings))
         return [] if there else [([name], value) for name, value in wanted.items()]
@@ -190,16 +264,17 @@ def _skip(text: str, at: int) -> int:
 
 
 def main() -> int:
-    kind, agent, container, path = sys.argv[1:]
+    kind, agent, container, url, token, path = sys.argv[1:]
     try:
-        result, say = {"tools": tools, "hooks": hooks}[kind](agent, container, sys.stdin.buffer.read().decode("utf-8"), path)
+        result, say = {"old": old, "tools": tools, "hooks": hooks}[kind](agent, container, url, token == "new", sys.stdin.buffer.read().decode("utf-8"), path)
     except UnicodeDecodeError:
         print(f"knowr: {path} isn't UTF-8 text", file=sys.stderr)
         return 1
     except SettingsError as error:
         print(f"knowr: {error}; knowr connect {agent} prints what to add by hand", file=sys.stderr)
         return 1
-    print(say, file=sys.stderr)
+    if say:
+        print(say, file=sys.stderr)
     sys.stdout.buffer.write((result or "").encode("utf-8"))
     return 0
 

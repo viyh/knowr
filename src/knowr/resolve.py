@@ -10,11 +10,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import PurePosixPath
 
-from knowr import members, approvals
+from knowr import approvals
+from knowr.approvals import ClaimInfo
 from knowr.defrag import lost_words
 from knowr.intake import slug
 from knowr.operations import Base, normalize
-from knowr.approvals import ClaimInfo
 from knowr.pages import Claim, claim_kind, main_page, page_kind, page_path
 from knowr.projects import named_for
 
@@ -33,34 +33,34 @@ class Resolved:
 
 @dataclass(frozen=True)
 class Side:
-    """Who backs one side of a dispute: the members who sent its sources, and whether a person wrote one of them."""
+    """Who backs one side of a dispute: the users who sent its sources, and whether a user wrote one of them."""
 
-    members: frozenset[str] = frozenset()
+    users: frozenset[str] = frozenset()
     yours: bool = False
 
     def __or__(self, other: "Side") -> "Side":
-        return Side(self.members | other.members, self.yours or other.yours)
+        return Side(self.users | other.users, self.yours or other.yours)
 
 
 def side_of(info: ClaimInfo | None) -> Side:
     """The side an existing claim stands for."""
     if info is None:
         return Side()
-    return Side(frozenset(members.member(token or None) for token in info.tokens), info.yours)
+    return Side(info.users, info.yours)
 
 
 def weigh(sides: Sequence[Side], table: Mapping[str, int]) -> list[int]:
-    """Each side's support: the summed weight of the members behind it, each counted once, where a member's weight is
-    their priority plus 1, and never below 0. When one member is behind every side, as in a personal space, a side has
+    """Each side's support: the summed weight of the users behind it, each counted once, where a user's weight is
+    their priority plus 1, and never below 0. When one user is behind every side, as in a personal space, a side has
     support only if a person wrote it, however many agents noted the other."""
     if alone(sides):
         return [int(side.yours) for side in sides]
-    return [sum(max(table.get(name, 0) + 1, 0) for name in side.members) for side in sides]
+    return [sum(max(table.get(name, 0) + 1, 0) for name in side.users) for side in sides]
 
 
 def alone(sides: Sequence[Side]) -> bool:
-    """Whether one member is behind every side."""
-    return len(set().union(*(side.members for side in sides))) <= 1
+    """Whether one user is behind every side."""
+    return len(set().union(*(side.users for side in sides))) <= 1
 
 
 def lead(approvals_doc: Mapping, sides: Sequence[Side]) -> int:
@@ -74,16 +74,15 @@ def resolve(
     claims: Mapping[str, ClaimInfo],
     approvals_doc: Mapping,
     table: Mapping[str, int],
-    senders: Mapping[str, str | None],
+    senders: Mapping[str, str],
     origins: Mapping[str, str],
     dates: Mapping[str, datetime | None],
     yours: Collection[str] = (),
     projects: Mapping[str, str | None] | None = None,
 ) -> Resolved:
-    """The operations, rewritten. table gives members' priorities, senders the token that sent each worksheet ref's
-    source, origins where each one came from: its file, or else the source, and dates when each was last modified, or else
-    received. yours has the refs of sources a person wrote, projects the project of each that's a project's own file.
-    A claim that the same operations replace or remove isn't disputed."""
+    """The operations, rewritten. table gives users's priorities, senders who sent each worksheet ref's source, origins
+    where each one came from: its file, or else the source, and dates when each was last modified, or else received.
+    yours has the refs of sources a user wrote, projects the project of each that's a project's own file. A claim that the same operations replace or remove isn't disputed."""
     resolver = _Resolver(base, claims, approvals_doc, table, senders, origins, dates, yours, projects or {})
     out = Resolved([])
     operations, out.notes = resolver.keep_apart(operations)
@@ -106,7 +105,7 @@ class _Resolver:
         self.wait = approvals.waits(approvals_doc)
         self.lower = (approvals_doc.get("disputes") or {}).get("lower_priority", "dispute")
         self.late = approvals_doc.get("late_facts", "history")
-        self.sender = min((table.get(members.member(token), 0) for token in senders.values()), default=0)
+        self.sender = min((table.get(who, 0) for who in senders.values()), default=0)
         self.disputed: dict[str, set[str]] = {}
         self.marks: dict[str, tuple[str, ...]] = {}
         for page in base.pages.values():
@@ -120,7 +119,7 @@ class _Resolver:
 
     def priority(self, claim_id: str) -> int:
         info = self.claims.get(claim_id)
-        return members.priority(self.table, [token or None for token in info.tokens]) if info and info.tokens else 0
+        return max((self.table.get(who, 0) for who in info.users), default=0) if info else 0
 
     def side(self, claim_id: str) -> Side:
         return side_of(self.claims.get(claim_id))
@@ -128,10 +127,10 @@ class _Resolver:
     def new(self, operation: dict) -> Side:
         """The side the operation's own sources stand for."""
         refs = [source["source"] for source in operation["sources"]]
-        return Side(frozenset(members.member(self.senders.get(ref)) for ref in refs), any(ref in self.yours for ref in refs))
+        return Side(frozenset(self.senders[ref] for ref in refs), any(ref in self.yours for ref in refs))
 
     def outranked(self, operation: dict) -> bool:
-        """Whether a person wrote the claim an operation changes and not the operation, in a space with one member."""
+        """Whether a user wrote the claim an operation changes and not the operation, in a space with one user."""
         mine, theirs = self.new(operation), self.side(operation["claim"])
         return alone((mine, theirs)) and theirs.yours and not mine.yours
 
@@ -308,7 +307,7 @@ class _Resolver:
                 return self.contest(operation, [target], operation["reason"])
         if self.priority(target) > self.sender and self.lower != "replace":
             if self.lower == "note":
-                return [], [f"left out a change to {target}, which a member with higher priority backs"]
+                return [], [f"left out a change to {target}, which a user with higher priority backs"]
             return self.contest(operation, [target], operation["reason"])
         if self.outranked(operation):
             if lost_words(operation["text"], [self.text(target)]):
@@ -320,8 +319,8 @@ class _Resolver:
         return [operation], []
 
     def backs(self, operation: dict) -> tuple[list[dict], list[str]]:
-        """A new source for one side of a dispute adds its members to that side, and whether a person wrote it; the side
-        settles the dispute once its support is far enough ahead of every rival's. A member already behind the side adds
+        """A new source for one side of a dispute adds its users to that side, and whether a user wrote it; the side
+        settles the dispute once its support is far enough ahead of every rival's. A user already behind the side adds
         nothing."""
         winner = operation["claim"]
         rivals = sorted(self.disputed[winner])

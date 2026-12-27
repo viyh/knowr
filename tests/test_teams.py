@@ -8,16 +8,14 @@ from pathlib import Path
 
 import yaml
 
-from knowr.tokens import TOKEN
-
 KNOWR = str(Path(sys.executable).with_name("knowr"))
 
 def make_token(served, name: str, scope: str, *spaces: str) -> str:
-    result = served.cli("token", "create", name, "--scope", scope, *[arg for space in spaces for arg in ("--space", space)])
-    assert result.returncode == 0, result.stderr
-    token = result.stdout.strip()
-    assert TOKEN.fullmatch(token)
-    return token
+    """The token of a client, of the user before the dot if its name has one."""
+    user, dot, client = name.rpartition(".")
+    if dot and not any(known["name"] == user for known in served.local("GET", "/v0/admin/users").body["users"]):
+        served.local("POST", "/v0/admin/users", {"name": user, "spaces": dict.fromkeys(spaces, "contributor")})
+    return served.client(client, scope, *spaces, **({"user": user} if dot else {}))
 
 
 def test_space_create_makes_a_team_space_a_running_service_can_use(served):
@@ -50,32 +48,30 @@ def test_space_create_refuses_mistakes(served):
     assert not (served.root / "data" / "spaces" / "sneaky").exists()
 
 
-def test_members_have_tokens_named_member_dot_client(served):
+def test_each_clients_sources_say_whose_they_are(served):
     served.cli("space", "create", "band")
     claude = make_token(served, "alice.claude-code", "write", "band")
     codex = make_token(served, "alice.codex", "read", "band")
     bob = make_token(served, "bob.laptop", "write", "band")
     own = make_token(served, "laptop", "read", "band")
-    rows = {line.split()[0]: line.split()[1] for line in served.cli("token", "list").stdout.splitlines()[1:]}
-    assert (rows["alice.claude-code"], rows["alice.codex"], rows["bob.laptop"], rows["laptop"]) == ("alice", "alice", "bob", "local")
+    listed = {(client["user"], client["name"]): client["id"] for client in served.local("GET", "/v0/admin/clients").body["clients"]}
+    assert {("alice", "claude-code"), ("alice", "codex"), ("bob", "laptop"), ("local", "laptop")} <= set(listed)
+    users = {user["name"]: user["id"] for user in served.local("GET", "/v0/admin/users").body["users"]}
 
     told = served.http("POST", "/v0/s/band/tell", {"source": "The band rehearses in the garage.\n"}, token=claude)
     assert told.status == 200
     repo = served.root / "data" / "spaces" / "band"
     shown = subprocess.run(["git", "-C", str(repo), "show", f"knowr/c/{told.body['change']}:{told.body['source'].rsplit('.', 1)[0]}.json"], capture_output=True, text=True, check=True)
     envelope = json.loads(shown.stdout)
-    assert envelope["token"] == "alice.claude-code"
+    assert (envelope["user_id"], envelope["client_id"], envelope["token"]) == (users["alice"], listed["alice", "claude-code"], None)
 
-    revoked = served.cli("token", "revoke", "--member", "alice")
-    assert revoked.stdout == "Revoked alice's tokens: alice.claude-code, alice.codex.\n"
+    assert served.cli("user", "remove", "alice").stdout == "Removed alice, with claude-code, codex.\n"
     for token in (claude, codex):
         assert served.http("POST", "/v0/s/band/ask", {"query": "garage"}, token=token).status == 401
     for token in (bob, own):
         assert served.http("POST", "/v0/s/band/ask", {"query": "garage"}, token=token).status == 200
-    nobody = served.cli("token", "revoke", "--member", "alice")
-    assert (nobody.returncode, nobody.stderr) == (1, "knowr: member 'alice' has no tokens\n")
-    neither = served.cli("token", "revoke")
-    assert neither.returncode != 0 and "give a token's name or --member" in neither.stderr
+    nobody = served.cli("user", "remove", "alice")
+    assert (nobody.returncode, nobody.stderr) == (1, "knowr: there's no one named 'alice'\n")
 
 
 def test_underscore_names_the_callers_default_space(served):
@@ -90,7 +86,7 @@ def test_underscore_names_the_callers_default_space(served):
     assert served.http("POST", "/v0/s/studio/ask", {"query": "landlord"}, token=only).body["found"] > 0
     assert served.http("POST", "/v0/s/_/ask", {"query": "landlord"}, token=both).body["found"] == 0
     refused = served.http("POST", "/v0/s/_/ask", {"query": "landlord"}, token=two)
-    assert (refused.status, refused.body) == (400, {"error": "name a space: this token can use garden, studio"})
+    assert (refused.status, refused.body) == (400, {"error": "name a space: garden, studio"})
     assert served.local("POST", "/v0/s/_/ask", {"query": "landlord"}).status == 200
 
 
@@ -132,7 +128,7 @@ def test_share_reaches_another_knowr_with_its_token(serve):
     shared = subprocess.run([KNOWR, *args], env={**home.env, "KNOWR_SHARE_TOKEN": token}, capture_output=True, text=True, timeout=60)
     assert shared.returncode == 0, shared.stderr
     envelope, text = stored(team, "crew", json.loads(shared.stdout))
-    assert (envelope["channel"], envelope["token"], text) == ("share", "alice.share", "The crew's build box is forge.\n")
+    assert (envelope["channel"], envelope["client_id"], text) == ("share", team.local("GET", "/v0/admin/clients").body["clients"][0]["id"], "The crew's build box is forge.\n")
     plain = subprocess.run([KNOWR, *args[:3], "--url", "http://knowr.example.com", *args[5:]], env={**home.env, "KNOWR_SHARE_TOKEN": token},
                            capture_output=True, text=True, timeout=60)  # fmt: skip
     assert plain.returncode == 1 and "use https for a knowr service beyond loopback" in plain.stderr
@@ -161,7 +157,7 @@ def distill_by_hand(served, space: str, token: str, text: str, claim: str, page:
     return result["change"]
 
 
-def test_undo_member_undoes_what_one_members_agents_applied(serve):
+def test_undo_user_undoes_what_one_users_agents_applied(serve):
     served = serve().start()
     served.cli("space", "create", "crew")
     mallory = make_token(served, "mallory.claude-code", "write", "crew")
@@ -170,23 +166,24 @@ def test_undo_member_undoes_what_one_members_agents_applied(serve):
     distill_by_hand(served, "crew", bob, "Backups run at midnight.\n", "Backups run at midnight.", "pages/reference/bob.md")
     mallorys.append(distill_by_hand(served, "crew", mallory, "The printer is broken.\n", "The printer is broken.", "pages/reference/mallory.md"))
 
-    undone = served.cli("undo", "--member", "mallory", "--since", "1d", "--reason", "a misconfigured agent", "--space", "crew")
+    undone = served.cli("undo", "--user", "mallory", "--since", "1d", "--reason", "a misconfigured agent", "--space", "crew")
     assert undone.returncode == 0, undone.stderr
     assert [line.split(":")[0] for line in undone.stdout.splitlines()] == [f"Undone {change}" for change in reversed(mallorys)]
     root = served.root / "data" / "spaces" / "crew" / "pages" / "reference"
     assert not (root / "mallory.md").exists() and "midnight" in (root / "bob.md").read_text()
-    again = served.cli("undo", "--member", "mallory", "--since", "1d", "--reason", "again", "--space", "crew")
+    again = served.cli("undo", "--user", "mallory", "--since", "1d", "--reason", "again", "--space", "crew")
     assert again.stdout == "Nothing from mallory applied in space crew in the last 1d.\n"
     neither = served.cli("undo", "--reason", "x")
-    assert neither.returncode == 1 and "give a change or --member" in neither.stderr
+    assert neither.returncode == 1 and "give a change or --user" in neither.stderr
 
 
-def test_members_get_a_priority(served):
-    assert served.cli("member", "set", "judy", "--priority", "10").stdout == "Member judy has priority 10.\n"
-    make_token(served, "judy.laptop", "read", "me")
-    listed = served.cli("member", "list").stdout
-    assert any(line.split()[:3] == ["judy", "10", "judy.laptop"] for line in listed.splitlines())
-    bad = served.cli("member", "set", "Bad.Name", "--priority", "1")
-    assert bad.returncode == 1 and "isn't a member name" in bad.stderr
-    assert served.cli("member", "remove", "judy").returncode == 0
-    assert yaml.safe_load((served.root / "data" / "members.yaml").read_text())["members"] == {}
+def test_users_are_added_changed_and_removed(served):
+    assert served.cli("user", "set", "local", "--priority", "3").stdout == "Changed local.\n"
+    served.local("POST", "/v0/admin/users", {"name": "judy", "spaces": {"me": "reader"}, "priority": 10})
+    row = next(line.split() for line in served.cli("user", "list").stdout.splitlines() if line.startswith("judy "))
+    assert row[1].startswith("u_") and row[2:] == ["-", "me=reader", "10", "-"]
+    assert served.cli("user", "set", "judy", "--role", "me=contributor").returncode == 0
+    for args, said in ((["set", "judy"], "say what to change"), (["set", "judy", "--role", "me"], "a role is written SPACE=ROLE"), (["set", "judy", "--role", "me=boss"], "a role is one of"), (["set", "judy", "--role", "nowhere=reader"], "there's no space named 'nowhere'")):
+        refused = served.cli("user", *args)
+        assert refused.returncode == 1 and said in refused.stderr
+    assert served.cli("user", "remove", "judy").stdout == "Removed judy.\n"

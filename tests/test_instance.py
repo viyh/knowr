@@ -19,15 +19,13 @@ def instance(tmp_path):
     return instance
 
 
-def test_first_start_creates_the_space_and_the_token_file(tmp_path):
+def test_first_start_creates_the_space(tmp_path):
     instance = Instance(tmp_path / "data")
-    assert instance.init() == ["space me", "config.yaml", "tokens.yaml"]
+    assert instance.init() == ["space me", "config.yaml"]
     space = instance.space("me")
     assert space.config["description"].startswith("Personal knowledge")
     assert space.config["tell"]["vacuum_action"] == "rules"
     assert space.approvals["rules"][0] == {"kind": "status", "stale_after": "30d"}
-    assert instance.tokens() == {"version": 0, "tokens": []}
-    assert stat.S_IMODE(instance.tokens_file.stat().st_mode) == 0o600
     assert instance.space_names() == ["me"]
 
 
@@ -140,7 +138,7 @@ def zone(monkeypatch):
 
 
 def test_first_start_writes_a_config_file_with_no_time_zone(instance):
-    assert instance.settings() == {"version": 0, "distill": {"interval": "60s"}, "search": {"enabled": True, "model": "built-in"}, "web_ui": {"sign_in_lasts": "30d"}, "logs": {"keep": "365d", "debug": False, "keep_debug": "7d"}}
+    assert instance.settings() == {"version": 0, "distill": {"interval": "60s"}, "search": {"enabled": True, "model": "built-in"}, "web_ui": {"sign_in_lasts": "30d"}, "cli": {"sign_in_lasts": "1h"}, "logs": {"keep": "365d", "debug": False, "keep_debug": "7d"}}
     assert "# timezone: America/Los_Angeles" in instance.config_file.read_text()
 
 

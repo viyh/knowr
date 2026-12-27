@@ -135,9 +135,9 @@ def test_distill_requests_are_checked(served):
         assert (answer.status, error in answer.body.get("error", "")) == (status, True), (body, answer.body)
 
 
-def test_distill_over_the_port_needs_a_write_token_and_review_isnt_there(served):
+def test_distill_over_the_port_needs_distill_and_review_isnt_there(served):
     tell(served, STORAGE + "Case 3.\n")
-    reader, writer = (served.cli("token", "create", name, "--scope", scope).stdout.strip() for name, scope in (("reader", "read"), ("processor", "write")))
+    reader, writer = (served.client("reader", "read"), served.client("processor"))
     assert served.http("POST", "/v0/s/me/distill", {}, token=reader).status == 403
     sheet = served.http("POST", "/v0/s/me/distill", {}, token=writer).body
     answer = served.http("POST", "/v0/s/me/distill", {**operations(sheet, "pages/reference/storage-port.md"), "agent": "remote-model"}, token=writer)
@@ -237,9 +237,9 @@ def test_review_can_send_back_and_print_a_worksheet(served):
     sheet = worksheet(served, first)
     served.local("POST", "/v0/s/me/distill", operations(sheet, "pages/reference/storage-three.md"))
     prompt = "[s]kip, [q]uit?"
-    code, output = drive(served, [(prompt, "w"), (prompt, "p"), (prompt, "q")])
+    code, output = drive(served, [(prompt, "w"), (prompt, "d"), (prompt, "q")])
     assert code == 0, output
-    assert "[p]rocess again, [s]kip" in output
+    assert "[d]istill again, [s]kip" in output
     assert "Type one of the letters in brackets." in output
     assert f"Sent {first} back" in output
     code, output = drive(served, [(prompt, "w"), (prompt, "q")])

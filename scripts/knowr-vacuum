@@ -1,7 +1,8 @@
 #!/bin/sh
 # Starts the knowr vacuum in a container that sees only the files it may
 # read, each mounted read-only. Locally it has no network and reaches knowr
-# through the socket; with --remote it reaches knowr over HTTPS with a token.
+# through the socket; with --remote it reaches knowr over HTTPS. Either way it
+# has a token of its own, kept for the next time in ~/.config/knowr.
 set -eu
 
 usage() {
@@ -23,7 +24,7 @@ knowr's data folder, which the web UI's Configuration page edits.
   --interval TIME     with --watch, how often to check, such as 60s or 5m
   --settle TIME       with --watch, how long a file stays unchanged before it's sent
   --remote URL        push to a knowr service over HTTPS, not the local container
-  --token-file FILE   with --remote, a file that holds a write token
+  --token-file FILE   with --remote, a file that holds a vacuum client's token
   --print             print the docker command without running it
 
 KNOWR_CONTAINER names the knowr container (default: knowr), and
@@ -319,6 +320,7 @@ mount_listed() {
                 [ -z "$project_real" ] ||
                     mount_entry "$project_real" "$project_place" "$field3" "$field4" "$folder_excluded" ;;
             mounted) marks=$name ;;
+            space) listed_space=$name ;;
             '') ;;
             *) die "the image listed something knowr-vacuum doesn't know: $line_type" ;;
         esac
@@ -330,6 +332,7 @@ EOF
 
 preset=
 marks=
+listed_space=
 root=
 folders=
 space=
@@ -431,16 +434,24 @@ else
 fi
 set -- "$@" --read-only --cap-drop ALL --security-opt no-new-privileges
 tz=
+# Its own token, made the first time, which needs you to be signed in.
+kept=$home/.config/knowr/$container-vacuum
+if [ -z "$remote$print_only" ]; then
+    KNOWR_SIGN_IN=$(cat "$home/.config/knowr/sign-in" 2>/dev/null || true)
+    export KNOWR_SIGN_IN
+    token=$({ cat "$kept" 2>/dev/null || true; } | docker exec -i --env KNOWR_SIGN_IN "$container" knowr client add knowr-vacuum \
+        --type vacuum --space "${space:-${listed_space:-me}}" --computer "$(hostname)" --number --kept) || exit 1
+    (umask 077 && mkdir -p "${kept%/*}" && printf '%s\n' "$token" >"$kept.new" && mv -f "$kept.new" "$kept") || die "can't write $kept"
+fi
+token_file=${token_file:-$kept}
 if [ -n "$remote" ]; then
     # You, since you can read the files, but never root.
     user=$(id -u):$(id -g)
     [ "${user%%:*}" != 0 ] || user=
     folder=$(real_folder "$(dirname -- "$token_file")") || die "$token_file isn't a file"
-    real=$folder/$(basename -- "$token_file")
-    [ -f "$real" ] || die "$token_file isn't a file"
-    mountable "$real" || exit 1
-    set -- "$@" -e "KNOWR_URL=$remote" -e KNOWR_TOKEN_FILE=/run/secrets/knowr-token \
-        --mount "type=bind,src=$real,dst=/run/secrets/knowr-token,readonly"
+    token_file=$folder/$(basename -- "$token_file")
+    [ -f "$token_file" ] || die "$token_file isn't a file"
+    set -- "$@" -e "KNOWR_URL=$remote"
 else
     # Only the folder that holds knowr's socket, read-only.
     socket_mount=$(docker inspect --format \
@@ -460,6 +471,8 @@ EOF
     # The same time zone as knowr, for the file times it records.
     tz=${tz#TZ=}
 fi
+mountable "$token_file" || exit 1
+set -- "$@" -e KNOWR_TOKEN_FILE=/run/secrets/knowr-token --mount "type=bind,src=$token_file,dst=/run/secrets/knowr-token,readonly"
 [ -z "$tz" ] || set -- "$@" -e "TZ=$tz"
 # The user knowr runs as, the only one who can use its socket.
 [ -z "$user" ] || set -- "$@" --user "$user"

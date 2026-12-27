@@ -509,6 +509,7 @@ name = "knowr"
 version = "0.1.0.dev0"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "duckdb" },
     { name = "fastembed" },
     { name = "jsonschema" },
@@ -525,6 +526,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = ">=51,<52" },
     { name = "duckdb", specifier = ">=2.0.1,<3" },
     { name = "fastembed", specifier = ">=0.10.0,<0.11" },
     { name = "jsonschema", specifier = ">=4.25" },

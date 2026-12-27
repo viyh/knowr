@@ -58,7 +58,7 @@ def tell(
     *,
     channel: str,
     client: str | None = None,
-    token: str | None = None,
+    sent_by: Mapping[str, str] | None = None,
     note: str | None = None,
     media_type: str = "text/markdown",
     origin: Mapping | None = None,
@@ -67,7 +67,7 @@ def tell(
     confirm_personal_data: bool = False,
 ) -> dict:
     """Stores a source on a new change branch and returns a receipt; returns the earlier receipt for a duplicate.
-    refers names raw sources on main that its worksheet shows beside it. Text that looks like personal data is kept,
+    sent_by has the IDs of the user and the client that sent it. refers names raw sources on main that its worksheet shows beside it. Text that looks like personal data is kept,
     redacted, or refused until the sender confirms it, as the space's personal_data settings say; lint sources quote
     claims already in the space and aren't checked. A defrag's source is never a duplicate, since it looks at what's
     there now."""
@@ -93,7 +93,7 @@ def tell(
         if base is None:
             raise RuntimeError(f"space {space.name} has no main branch")
         path = source_path(text, checksum, received, origin, EXTENSIONS[media_type], {item.path for item in stored})
-        envelope = _envelope(space, checksum, media_type, received, channel, client, token, note, origin, refers, marks)
+        envelope = _envelope(space, checksum, media_type, received, channel, client, sent_by, note, origin, refers, marks)
         change = changes.new_id(repo)
         message = f"knowr: add source\n\nKnowr-Change: {change}\nKnowr-Source: sha256:{checksum}\n"
         files = {path: data, changes.envelope_path(path): (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()}
@@ -120,7 +120,7 @@ def tell_batch(
     channel: str,
     budget: int,
     client: str | None = None,
-    token: str | None = None,
+    sent_by: Mapping[str, str] | None = None,
     now: datetime | None = None,
     gone: Collection[str] = (),
     newest: Mapping[tuple[str, str], str] | None = None,
@@ -172,7 +172,7 @@ def tell_batch(
                 if (earlier := _find(repo, stored if among is None else among, checksum)) is not None:
                     results[position] = {"status": "duplicate", "receipt": _receipt(repo, earlier)}
                     continue
-            envelope = _envelope(space, checksum, item.media_type, received, channel, client, token, item.note, item.origin, marks=marks)
+            envelope = _envelope(space, checksum, item.media_type, received, channel, client, sent_by, item.note, item.origin, marks=marks)
             _scan(space, item.text, item.note)
         except SourceRejected as error:
             results[position] = _rejection(error)
@@ -263,7 +263,7 @@ def _check(text: str, media_type: str, note: str | None) -> bytes:
 
 
 def _envelope(
-    space: Space, checksum: str, media_type: str, received: datetime, channel: str, client, token, note, origin, refers: Sequence[str] = (), marks: Mapping | None = None
+    space: Space, checksum: str, media_type: str, received: datetime, channel: str, client, sent_by, note, origin, refers: Sequence[str] = (), marks: Mapping | None = None
 ) -> dict:
     """The envelope stored beside a source; an origin that doesn't fit the schema rejects the source."""
     envelope = {
@@ -273,10 +273,11 @@ def _envelope(
         "received_at": received.isoformat(),
         "channel": channel,
         "client": client[:200] if client else None,
-        "token": token,
+        "token": None,
         "trust": space.config["channels"].get(channel, "agent"),
         "note": note,
         "origin": dict(origin) if origin is not None else None,
+        **(sent_by or {}),
     }
     if refers:
         envelope["refers"] = list(refers)

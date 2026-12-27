@@ -14,7 +14,7 @@ What an agent gets from knowr is marked with where it came from, such as `review
 
 ## The web UI
 
-`knowr ui` prints a link that signs a browser in. It works once, within 10 minutes. After that, the browser stays signed in for 30 days, unless you set another time, sign out, or choose **Sign out all browsers** on the Configuration page.
+`knowr ui` prints its address. Sign in with the username and password you chose when you set knowr up. The browser stays signed in for 30 days, unless you set another time, sign out, or choose **Sign out everywhere** on the Configuration page. You can change your password there too.
 
 | View | What it's for |
 |---|---|

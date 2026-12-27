@@ -1,4 +1,4 @@
-"""Small clients for the service's API, using only the standard library: over the local socket, or over HTTP with a token."""
+"""Small clients for the service's API, using only the standard library: over the local socket, or over HTTP. Both send a token or a sign-in."""
 
 import http.client
 import json
@@ -62,6 +62,7 @@ class Client:
         self.where = self.path
         self.agent = sender("knowr-cli")
         self.session: str | None = None
+        self.key = credential()
 
     def get(self, *parts: str, query: dict[str, str] | None = None) -> Any:
         return self.request("GET", parts, query=query)
@@ -104,8 +105,8 @@ class Client:
         return UnixConnection(self.path, self.timeout)
 
     def _headers(self) -> dict[str, str]:
-        """Who asks, for the access log: the program, and the agent's session if there's one."""
-        return {"User-Agent": self.agent, **({"Knowr-Session": self.session} if self.session else {})}
+        """Who asks: the token or sign-in, and for the access log, the program and the agent's session if there's one."""
+        return {"User-Agent": self.agent, **({"Authorization": f"Bearer {self.key}"} if self.key else {}), **({"Knowr-Session": self.session} if self.session else {})}
 
     def _prefix(self) -> str:
         return ""
@@ -126,7 +127,7 @@ class RemoteClient(Client):
         self.host = parts.hostname
         self.port = parts.port
         self.base = parts.path.rstrip("/")
-        self.token = token
+        self.key = token
         self.timeout = timeout
         self.where = url
         self.agent = sender("knowr-cli")
@@ -139,11 +140,28 @@ class RemoteClient(Client):
         context.minimum_version = ssl.TLSVersion.TLSv1_3
         return http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout, context=context)
 
-    def _headers(self) -> dict[str, str]:
-        return {**super()._headers(), "Authorization": f"Bearer {self.token}"}
-
     def _prefix(self) -> str:
         return self.base
+
+
+def sign_in_file() -> Path:
+    """Where knowr login keeps this computer's sign-in."""
+    return Path(os.environ.get("KNOWR_SIGN_IN_FILE") or Path.home() / ".config" / "knowr" / "sign-in")
+
+
+def credential() -> str | None:
+    """What a program sends to say who it is: the token in KNOWR_TOKEN_FILE or KNOWR_TOKEN, or else the sign-in in
+    KNOWR_SIGN_IN or the one that knowr login kept."""
+    if os.environ.get("KNOWR_TOKEN_FILE"):
+        return token_from(os.environ["KNOWR_TOKEN_FILE"])
+    if os.environ.get("KNOWR_TOKEN"):
+        return os.environ["KNOWR_TOKEN"].strip()
+    if "KNOWR_SIGN_IN" in os.environ:
+        return os.environ["KNOWR_SIGN_IN"].strip() or None
+    try:
+        return sign_in_file().read_text(encoding="utf-8").strip() or None
+    except (OSError, UnicodeDecodeError, RuntimeError):
+        return None
 
 
 def from_env() -> Client:
@@ -151,13 +169,16 @@ def from_env() -> Client:
     url = os.environ.get("KNOWR_URL")
     if not url:
         return Client()
-    token_file = os.environ.get("KNOWR_TOKEN_FILE")
-    if not token_file:
+    if not os.environ.get("KNOWR_TOKEN_FILE"):
         raise ValueError("KNOWR_URL needs KNOWR_TOKEN_FILE, a file that holds a token")
+    return RemoteClient(url, token_from(os.environ["KNOWR_TOKEN_FILE"]))
+
+
+def token_from(token_file: str) -> str:
     try:
         token = Path(token_file).read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError):
         raise ValueError("can't read KNOWR_TOKEN_FILE") from None
     if not token.startswith("knowr_") or any(character.isspace() for character in token):
         raise ValueError("KNOWR_TOKEN_FILE doesn't hold a knowr token")
-    return RemoteClient(url, token)
+    return token

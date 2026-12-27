@@ -10,14 +10,14 @@ docker logs knowr-distill
 docker logs knowr-vacuum
 ```
 
-The last two exist only if you started [unattended distilling](distill.md#leave-it-running) and [the vacuum](vacuum.md). These logs never hold token values or what a source says.
+The last two exist only if you started [unattended distilling](distill.md#leave-it-running) and [the vacuum](vacuum.md). These logs never hold passwords, tokens, or what a source says.
 
 ## See what was used
 
 knowr keeps an access log in `logs/access` in the data folder: one line of JSON for everything it's asked or does, with when, by which client, and the claims and pages it touched. It never has what was asked or answered. It's kept for a year (`logs.keep`), a file for each day.
 
-- **To look through it,** open **Activity** in the web UI. It starts with what agents and people did in the last 7 days. Choose a longer period, an action, a client, or only what was refused or failed, or search for a page, a claim, a session, or a token. Click a line for everything that was kept of it.
-- **To tell clients apart,** each has an ID: its own name for itself, then where it connects from. `codex-mcp-client@local` is Codex on the computer knowr runs on, and `codex-mcp-client@alice.codex-laptop` is Codex with that [token](teams.md#members). Give each computer its own token, and each has its own ID.
+- **To look through it,** open **Activity** in the web UI. It starts with what agents and people did in the last 7 days. Choose a longer period, an action, a client, or only what was refused or failed, or search for a page, a claim, a session, or a client. Click a line for everything that was kept of it.
+- **To tell clients apart,** each has [an ID of its own](connecting-agents.md#each-agents-id-and-token), next to its name. Each line also has the user it belongs to.
 - **To find what's out of date,** open **Pages** and sort by **Least used**. Each page and claim also says when it was last used. That goes back only as far as the log does, so give a new log a few weeks. knowr never archives anything because it isn't used.
 
 Any tool that reads JSON Lines can search it too. With [DuckDB](https://duckdb.org/), this lists the claims that agents and people used most:
@@ -42,6 +42,7 @@ knowr update
 - **A change being distilled finishes first,** which can take a few minutes.
 - **It changes nothing** if knowr is up to date, or was started with an option it can't repeat, which it names. Docker Compose has its own way to update.
 - **To change to another image,** such as the latest development build, add `--image viyh/knowr:develop`.
+- **If agents have no port to connect to,** it opens 8765 on this computer, or the one you name with `--agent-port PORT`.
 
 If `knowr update` can't do it, get the new version and [replace the container](#change-a-port-or-another-option):
 
@@ -60,16 +61,16 @@ knowr start
 
 ## Change a port or another option
 
-Docker sets these when it makes a container, so replace it. Your data stays in `~/knowr`. **If you started knowr without `-v ~/knowr:/data`, [move your data to a folder](#move-your-data-to-a-folder) first,** since this removes it.
+Docker sets these when it makes a container, so replace it. Your data stays in `~/knowr`, with your users and clients. **If you started knowr without `-v ~/knowr:/data`, [move your data to a folder](#move-your-data-to-a-folder) first,** since this removes it.
 
 ```bash
 knowr stop
 docker rm -v knowr
-docker run --rm viyh/knowr knowr install --port 9767 | sh
+docker run --rm viyh/knowr knowr install --port 9767 --agent-port 9765 | sh
 knowr start
 ```
 
-The last line starts the vacuum and distilling again. For an option that `install` doesn't have, use [your own `docker run`](getting-started.md#without-the-installer) in its place. To turn the web UI off, add `-e KNOWR_UI_PORT=` to that, and leave out `-p`.
+The last line starts the vacuum and distilling again. After changing the port for agents, run `knowr connect AGENT --apply` again for each one. For an option that `install` doesn't have, use [your own `docker run`](getting-started.md#without-the-installer) in its place. To turn the web UI off, add `-e KNOWR_UI_PORT=` to that, and leave out `-p`.
 
 ## Back up and restore
 
@@ -82,10 +83,10 @@ knowr start
 ```
 
 - **To restore,** stop knowr, put the copy back at `~/knowr`, and start it.
-- **To move to another computer,** copy the folder to `~/knowr` there, and [install knowr](getting-started.md#1-install-knowr).
-- **Keep copies private.** The folder holds everything knowr knows, and any API keys you put there in `.key` files.
+- **To move to another computer,** copy the folder to `~/knowr` there, [install knowr](getting-started.md#1-install-knowr), and connect your agents there.
+- **Keep copies private.** The folder holds everything knowr knows, hashes of passwords and tokens, and any API keys you put there in `.key` files.
 
-Each space is a git repo, so you can also push `~/knowr/spaces/me` to a private remote. It has your pages, sources, and that space's settings, but not your models or tokens.
+Each space is a git repo, so you can also push `~/knowr/spaces/me` to a private remote. It has your pages, sources, and that space's settings, but not your models, users, or clients.
 
 ## Move your data to a folder
 
@@ -132,8 +133,8 @@ knowr index --rebuild
    docker rm -f -v knowr
    ```
 
-3. Delete `~/.local/bin/knowr`.
+3. Delete `~/.local/bin/knowr`, and `~/.config/knowr`, which holds your agents' tokens.
 
 Your spaces stay in `~/knowr`, as Markdown in git, until you delete it.
 
-knowr never changes your memory files. Outside its data folder, it changes only its own command, `~/.local/bin/knowr`, and an agent's settings when you say yes to `knowr connect --apply`.
+knowr never changes your memory files. Outside its data folder, it changes only its own command, `~/.local/bin/knowr`, the tokens in `~/.config/knowr`, and an agent's settings when you say yes to `knowr connect --apply`.

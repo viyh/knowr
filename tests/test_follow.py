@@ -8,9 +8,8 @@ import pytest
 
 from knowr import close, distill, follow, intake, lint, resolve, review, settle
 from knowr.pages import parse_page
-from knowr.service import Service
-from knowr.tokens import TokenStore
 from tests.test_operations import skip_rest
+from tests.conftest import serving
 
 MINE = "~/.claude/CLAUDE.md"
 NOTES = "~/.codex/memories/MEMORY.md"
@@ -24,7 +23,7 @@ FRENCH = "Write commit subjects in French."
 
 @pytest.fixture
 def service(instance):
-    made = Service(instance, TokenStore(instance.root / "tokens.yaml"))
+    made = serving(instance)
     yield made
     made.close()
 
@@ -116,7 +115,7 @@ def test_a_claim_a_person_corrects_on_its_page_is_theirs(service):
     here(service).repo.run("commit", "-qam", "Fix the indent rule")
     service.refresh(here(service))
     with service.index(here(service)).reading() as snapshot:
-        assert distill.known(snapshot.con, here(service).approvals)[note].yours
+        assert distill.known(snapshot.con, here(service).approvals, here(service).senders)[note].yours
     change = sent(service, NOTES, TABS + "\nRowan really does indent with tabs.\n", "2026-12-20")["receipt"]["change"]
     assert "which you wrote" in distilled(service, change, replaced(note, TABS, 1))["approvals"]
     assert said(service) == {note: SPACES} and followed(service) is None
@@ -148,7 +147,7 @@ def test_an_agent_can_add_words_to_what_a_person_wrote_but_take_none_out(service
     [added] = distilled(service, change, replaced(mine, more, 1))["added"]
     assert said(service) == {added: more}
     with service.index(here(service)).reading() as snapshot:
-        assert distill.known(snapshot.con, here(service).approvals)[added].yours
+        assert distill.known(snapshot.con, here(service).approvals, here(service).senders)[added].yours
 
 
 def test_agents_disagreeing_is_settled_by_the_newer_note_after_a_while(service):
@@ -558,7 +557,7 @@ def test_related_claims_are_checked_once_and_again_when_one_changes(service, sea
     assert [set(group.claims) for group in follow.to_check(space, index)] == [{mine, note}]
     checked(service, close.Group("check", (mine, note)))
     assert follow.to_check(space, index) == []
-    assert len(review.applied_changes(space.repo)) == 3 and len(review.recent(space.repo, datetime.now().astimezone() - timedelta(days=1))) == 2
+    assert len(review.applied_changes(space.repo)) == 3 and len(review.recent(space.repo, space.senders, datetime.now().astimezone() - timedelta(days=1))) == 2
     change = sent(service, MINE, "Install packages with Parcelo.\n", "2026-12-10")["receipt"]["change"]
     [new] = distilled(service, change, replaced(mine, "Install packages with Parcelo.", 1))["added"]
     assert [set(group.claims) for group in follow.to_check(space, index)] == [{new, note}]

@@ -7,16 +7,16 @@
 
 ## Commands
 
-[Installing knowr](getting-started.md#1-install-knowr) puts `knowr` on your computer. `docker exec -it knowr knowr COMMAND` runs these too, except for the first table's. Commands that work on a space take `--space S`; the default is `me`. `knowr COMMAND --help` lists every option.
+[Installing knowr](getting-started.md#1-install-knowr) puts `knowr` on your computer. Sign in with `knowr login` before the commands that need to know who you are. Commands that work on a space take `--space S`; the default is `me`. `knowr COMMAND --help` lists every option.
 
 ### Install and run
 
 | Command | Does |
 |---|---|
-| `docker run --rm viyh/knowr knowr install [--data DIR] [--port PORT] [--image IMAGE]` | Print a script that [installs knowr](getting-started.md#1-install-knowr); pipe it to `sh` to run it |
+| `docker run --rm viyh/knowr knowr install [--data DIR] [--port PORT] [--agent-port PORT] [--image IMAGE]` | Print a script that [installs knowr](getting-started.md#1-install-knowr); pipe it to `sh` to run it |
 | `knowr start` | Start knowr, the vacuum, and distilling; run it again after adding a folder or a model's key |
 | `knowr stop` | Stop all three until `knowr start` |
-| `knowr update [--image IMAGE] [--no-pull]` | [Update knowr](maintaining.md#update), or change to another image |
+| `knowr update [--image IMAGE] [--no-pull] [--agent-port PORT]` | [Update knowr](maintaining.md#update), change to another image, or open the port agents connect to |
 | `knowr vacuum [PRESET] [--dry-run \| --watch]` | Collect your agents' memory files, once or as they change; `knowr vacuum --help` lists [every option](vacuum.md) |
 
 ### Ask and tell
@@ -55,16 +55,29 @@
 | `knowr resume vacuum\|distill [--folder NAME]` | Let what's paused go on |
 | `knowr restart vacuum\|distill` | Restart a watcher, which also has a model try failed changes again |
 
+### Sign in
+
+| Command | Does |
+|---|---|
+| `knowr setup [--reset]` | Print a link to choose the owner's username and password; `--reset` is for a lost password |
+| `knowr login` | Sign in, so that commands can do what you may do |
+| `knowr logout` | Sign out |
+| `knowr password` | Change your password, which signs you out everywhere |
+| `knowr ui` | Print the [web UI](using-knowr.md#the-web-ui)'s address |
+
 ### Connect
 
 | Command | Does |
 |---|---|
-| `knowr connect CLIENT --apply` | Show what connecting Claude Code, Codex, agy, or Copilot CLI changes in its settings, ask, and then change it |
-| `knowr connect CLIENT [--http]` | Print the commands or config that connect Claude Code, Claude Desktop, Codex, agy, or Copilot CLI |
-| `knowr ui` | Print a link that signs a browser in to the [web UI](using-knowr.md#the-web-ui) |
+| `knowr connect AGENT --apply` | Show what [connecting](connecting-agents.md) Claude Code, Codex, agy, or Copilot CLI changes in its settings, ask, and then change it |
+| `knowr connect AGENT` | Print the steps that connect Claude Code, Claude Desktop, Codex, agy, or Copilot CLI |
+| `knowr client list` | List the [clients](connecting-agents.md#each-agents-id-and-token): each one's ID, name, type, permissions, spaces, and last use |
+| `knowr client add NAME [--type TYPE] [--allow PERMISSION] [--space S] [--expires TIME] [--user NAME]` | Add a client, and print its token once |
+| `knowr client set NAME [--allow PERMISSION] [--space S]` | Change [what a client may do](connecting-agents.md#what-a-client-may-do), or its spaces |
+| `knowr client regenerate NAME` | Give a client a new token in place of its old one |
+| `knowr client remove NAME` | Remove a client, so its token stops working |
 | `knowr hook <claude-code\|codex\|agy\|copilot>` | Print context for an agent's hook: the standing rules and topic map at session start, and the notes that match each prompt |
-| `knowr mcp` | MCP over stdio, for local clients |
-| `knowr token create\|list\|revoke\|generate` | Manage network tokens; `revoke --member NAME` revokes every token of a member (unstable) |
+| `knowr mcp` | MCP over stdio, with a client's token in `KNOWR_TOKEN` |
 
 ### Spaces and files
 
@@ -75,14 +88,19 @@
 | `knowr index --rebuild` | Rebuild the index from git |
 | `knowr schema NAME` | Print a JSON Schema (`envelope`, `operations`, `defrag-operations`, `receipt`, `vacuum`, `preset`, `worksheet`, `access`, or `debug`), or a guide for the agent that distills: `instructions`, or `defrag` |
 
-### Teams (unstable)
+### Teams
+
+These are unstable, and may change without notice.
 
 | Command | Does |
 |---|---|
-| `knowr connect CLIENT --url URL --member NAME --computer NAME` | Print the setup that connects a member's client to a team's knowr (unstable) |
-| `knowr share (CLAIM... \| --text TEXT) --to SPACE [--from SPACE] [--url URL]` | Send chosen claims or text to another space, here or on another knowr, after a personal-data check (unstable) |
-| `knowr undo --member NAME [--since 7d] --reason TEXT` | Undo what one member's agents applied lately, newest first (unstable) |
-| `knowr member list\|set NAME --priority N\|remove NAME` | Members' priorities in disputes (unstable) |
+| `knowr user list` | List the [users](teams.md#users), with their roles and priorities |
+| `knowr user add NAME [--role SPACE=ROLE] [--priority N] [--admin]` | Add a user, and ask for their first password |
+| `knowr user set NAME [--role SPACE=ROLE] [--priority N] [--admin] [--password]` | Change a user |
+| `knowr user remove NAME` | Remove a user and their clients; what they added stays |
+| `knowr connect AGENT --url URL` | Print the steps that connect an agent to a team's knowr |
+| `knowr share (CLAIM... \| --text TEXT) --to SPACE [--from SPACE] [--url URL]` | Send chosen claims or text to another space, here or on another knowr, after a personal-data check |
+| `knowr undo --user NAME [--since 7d] --reason TEXT` | Undo what one user's agents applied lately, newest first |
 
 ## Settings
 
@@ -100,6 +118,7 @@ In `config.yaml` in the data folder:
 | `search.enabled` | `true` | Whether searches use a [search model](search.md) |
 | `search.model` | `built-in` | Which one: `built-in`, or one in `models.yaml` |
 | `web_ui.sign_in_lasts` | `30d` | How long a browser stays signed in, from its next sign-in |
+| `cli.sign_in_lasts` | `1h` | How long `knowr login` lasts, from the next one |
 | `logs.keep` | `365d` | How long the [access log](maintaining.md#see-what-was-used) is kept |
 | `logs.debug` | `false` | Whether to also log the text of questions, prompts, answers, and errors |
 | `logs.keep_debug` | `7d` | How long that text is kept |
@@ -144,9 +163,9 @@ In `.knowr/approvals.yaml`, next to the space's `config.yaml`:
 | `apply_after` | `1d` | How long a change waits for you before it applies on its own |
 | `rules` | none | An action or `stale_after` for some pages, by `kind` or `path`. The last rule that matches wins. |
 | `your_files` | your instruction files and rules, and those of your projects | Which collected files you write yourself. What they say wins over what agents noted. |
-| `disputes.lead` | `1` | On a [team](teams.md#when-members-disagree), how much more support one side needs to win a dispute at once |
+| `disputes.lead` | `1` | On a [team](teams.md#when-people-disagree), how much more support one side needs to win a dispute at once |
 | `disputes.settle_after` | `1d` | How long a dispute stays open before knowr settles it |
-| `disputes.lower_priority` | `dispute` | On a [team](teams.md#when-members-disagree), what a lower-priority member's change to a higher-priority member's claim does: `dispute`, `replace`, or `note` |
+| `disputes.lower_priority` | `dispute` | On a [team](teams.md#when-people-disagree), what a lower-priority user's change to a higher-priority user's claim does: `dispute`, `replace`, or `note` |
 | `late_facts` | `history` | What to do with a fact older than the claim it would replace: keep it as `history`, or make it a `dispute` |
 | `undated_since` | `source` | The date of a claim without one: its newest source's, or the day it was `recorded` |
 | `personal_data` | `allow` | What happens to text that looks like personal data. See [Teams](teams.md#making-the-teams-space). |
@@ -188,9 +207,9 @@ After changing these, `knowr recheck` decides what's already waiting again.
   config.yaml          settings for all of knowr
   models.yaml          the models that can distill or search
   vacuum.yaml          the folders the vacuum collects
-  tokens.yaml          network tokens, as hashes
-  members.yaml         members' priorities, for teams
-  sessions.json        signed-in browsers, as hashes
+  users.yaml           who can sign in, with hashes of their passwords
+  clients.yaml         the programs that connect, with hashes of their tokens
+  sign-ins.json        signed-in browsers and terminals, as hashes
   paused.yaml          what's paused
   logs/                what was asked of knowr and what it did, a file for each day
   collected.yaml       the vacuum's folders as knowr last saw them
@@ -209,9 +228,11 @@ On knowr's run command, with `-e`:
 |---|---|---|
 | `KNOWR_CONTAINER` | `knowr` | The container's name, for the commands knowr shows you |
 | `KNOWR_UI_PORT` | `8767` | The web UI's port. Empty turns it off. |
-| `KNOWR_PORT` | `8765` | The port for HTTP clients |
+| `KNOWR_PORT` | `8765` | The port for agents and scripts, inside the container |
+| `KNOWR_AGENT_PORT` | `8765` | The port agents connect to on this computer, for the steps knowr shows you |
 | `KNOWR_ALLOWED_HOSTS` | none | Host names to answer besides local ones, such as a proxy's |
-| `KNOWR_BOOTSTRAP_TOKEN_FILE` | none | A file that holds a first `write` token, made with `knowr token generate` |
+| `KNOWR_SETUP_CODE_FILE` | none | A file that holds the code for the first setup, at least 20 characters, in place of the one `knowr setup` makes |
+| `KNOWR_BOOTSTRAP_TOKEN_FILE` | none | A file that holds a first agent's token, made with `knowr client generate` |
 | `TZ` | none | The time zone |
 
 For the `knowr` command and [the scripts](../scripts/), on your computer:

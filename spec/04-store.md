@@ -19,7 +19,7 @@ Each space is a git repo at `/data/spaces/<name>/`:
 ```
 
 - Space names are lowercase `a-z0-9-`, at most 32 characters. The first start creates `me`; `knowr space create <name> [--description TEXT] [--team]` adds others, and a running service uses a new space at once. A team space's approval rules redact personal data (`personal_data.mode: redact`), and its description says it holds what the team shares ([09-review.md](09-review.md)).
-- API paths and tokens name the space, so adding spaces later changes nothing for existing clients ([12-interfaces.md](12-interfaces.md)).
+- API paths and clients name the space, so adding spaces later changes nothing for existing clients ([12-interfaces.md](12-interfaces.md)).
 
 `.knowr/config.yaml`:
 
@@ -84,7 +84,7 @@ channels:
 
 ## Model backends
 
-`/data/models.yaml`, next to `tokens.yaml`, names the model backends that `knowr distill --model NAME` can use, and the search models. knowr knows no model ecosystem: a backend is an OpenAI-compatible API, a program, or a command-line tool that the host runner runs.
+`/data/models.yaml`, next to `config.yaml`, names the model backends that `knowr distill --model NAME` can use, and the search models. knowr knows no model ecosystem: a backend is an OpenAI-compatible API, a program, or a command-line tool that the host runner runs.
 
 ```yaml
 version: 0
@@ -141,11 +141,11 @@ runner:                      # optional: where the runner answers
 
 The web UI's Configuration page and the admin routes behind it ([12-interfaces.md](12-interfaces.md)) edit these files in place. The files stay the source of truth, and anyone can edit them by hand.
 
-- **What can change:** everything in a space's `config.yaml`, `approvals.yaml`, and `secrets.yaml`, and `timezone`, `distill.interval`, `search.enabled`, `web_ui.sign_in_lasts`, `logs.keep`, `logs.debug`, and `logs.keep_debug` in the data folder's `config.yaml`; the models in `models.yaml`; and the space, folders, and times in the data folder's `vacuum.yaml` ([11-vacuum.md](11-vacuum.md#vacuum-file)). `runner.yaml`, the runner's address, `api_key_env`, and models that run a program are changed only in their files.
+- **What can change:** everything in a space's `config.yaml`, `approvals.yaml`, and `secrets.yaml`, and `timezone`, `distill.interval`, `search.enabled`, `web_ui.sign_in_lasts`, `cli.sign_in_lasts`, `logs.keep`, `logs.debug`, and `logs.keep_debug` in the data folder's `config.yaml`; the models in `models.yaml`; and the space, folders, and times in the data folder's `vacuum.yaml` ([11-vacuum.md](11-vacuum.md#vacuum-file)). `runner.yaml`, the runner's address, `api_key_env`, and models that run a program are changed only in their files.
 - **Only what changed is rewritten.** Comments and everything else stay as they are. The result has to pass the file's schema and differ only in the values that were sent, or nothing is written.
 - **A space's settings are committed** to main as one commit, `knowr: change settings`, which lists each setting with its old and new value. A file with edits that aren't committed is refused.
 - **Nothing is overwritten:** each request names the version it was shown, and a file that has changed since is refused.
-- **A change that loosens a check** answers 409 with the reasons in `confirm`, and is made once it's sent again with `confirm: true`: less waiting for a person, longer sign-ins to the web UI, turning on the debug log, more trust for a channel, more personal data kept, a new exception, a changed or removed secret rule, a new label for your own instructions, a higher daily limit for a model whose text may leave the computer, or text or a key going to another address.
+- **A change that loosens a check** answers 409 with the reasons in `confirm`, and is made once it's sent again with `confirm: true`: less waiting for a person, longer sign-ins to the web UI or the command line, turning on the debug log, more trust for a channel, more personal data kept, a new exception, a changed or removed secret rule, a new label for your own instructions, a higher daily limit for a model whose text may leave the computer, or text or a key going to another address.
 - **The models that distill and search** can't be removed until another one is chosen. A model can't change from one use to the other.
 
 ## Formats

@@ -9,7 +9,7 @@ import { healthView, holding } from "./health.js";
 import { grouped, guide } from "./help.js";
 import { homeView } from "./home.js";
 import { pagesView } from "./pages.js";
-import { disputesView, sourceView, pageView, changeView, recentView, reviewView, searchView } from "./views.js";
+import { disputesView, sourceView, pageView, changeView, recentView, reviewView, searchView, sentence } from "./views.js";
 
 const POLL = 20000;
 const root = document.getElementById("app");
@@ -105,20 +105,47 @@ function failed(error) {
   else fill(frame.main, h("div", { class: "empty" }, h("h2", null, "That didn't load"), h("p", null, error.message)));
 }
 
-function welcome(message) {
+/** The page for someone who isn't signed in. With the code from knowr setup, it asks for a new username and password. */
+function welcome(code) {
   frame = null;
   closeDrawer();
-  const command = `docker exec ${CONTAINER} knowr ui`;
+  const command = `docker exec ${CONTAINER} knowr setup`;
+  const problem = h("p", { class: "problem", role: "alert" });
+  const field = (label, props) => {
+    const input = h("input", { required: true, ...props });
+    return [input, h("label", null, h("span", null, label), input)];
+  };
+  const [name, naming] = field("Username", { name: "username", autocomplete: "username", autocapitalize: "none", spellcheck: "false", maxlength: "64" });
+  const [password, typing] = field("Password", { type: "password", name: "password", autocomplete: code ? "new-password" : "current-password", ...(code ? { minlength: "15" } : {}) });
+  const [again, repeating] = field("Confirm password", { type: "password", name: "again", autocomplete: "new-password" });
+  const button = h("button", { class: "primary" }, code ? "Set up knowr" : "Sign in");
+  const submit = async (event) => {
+    event.preventDefault();
+    if (code && password.value !== again.value) return fill(problem, "Passwords don't match.");
+    button.disabled = true;
+    fill(problem);
+    try {
+      await (code ? api.setUp(code, name.value.trim(), password.value) : api.signIn(name.value.trim(), password.value));
+      await start();
+    } catch (error) {
+      fill(problem, `${sentence(error.message)}.`);
+      button.disabled = false;
+      password.select();
+    }
+  };
   fill(
     root,
     h("div", { class: "welcome" },
       h("img", { src: "/static/icon.svg", alt: "", width: "52", height: "52" }),
-      h("h1", null, "Sign in to knowr"),
-      h("p", null, "Run this command, then open the link it prints."),
-      h("div", { class: "command" }, h("code", null, command), copier(command)),
-      message && h("p", { class: "problem" }, message),
+      h("h1", null, code ? "Set up knowr" : "Sign in to knowr"),
+      code && h("p", null, "Choose a username and password. A username has lowercase letters, digits, and dashes. A password has at least 15 characters."),
+      h("form", { class: "sign-in", onsubmit: submit }, naming, typing, code && repeating, button, problem),
+      !code && h("details", null, h("summary", null, "First time here, or forgot your password?"),
+        h("p", null, "Run this command, then open the link it prints. If you forgot your password, add --reset."),
+        h("div", { class: "command" }, h("code", null, command), copier(command))),
     ),
   );
+  name.focus();
 }
 
 function drawFrame() {
@@ -282,14 +309,10 @@ export async function draw() {
 }
 
 async function start() {
-  const code = location.hash.match(/^#code=(.+)$/)?.[1];
+  const code = location.hash.match(/^#setup=(.+)$/)?.[1];
   if (code) {
     history.replaceState(null, "", location.pathname);
-    try {
-      await api.signIn(code);
-    } catch (error) {
-      if (!api.signedIn()) return welcome(error.message);
-    }
+    return welcome(code);
   }
   if (!api.signedIn()) return welcome();
   try {
@@ -302,7 +325,7 @@ async function start() {
 }
 
 window.addEventListener("hashchange", () => {
-  if (location.hash.startsWith("#code=")) location.reload();
+  if (location.hash.startsWith("#setup=")) location.reload();
   else if (frame) draw();
 });
 

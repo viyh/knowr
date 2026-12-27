@@ -7,7 +7,7 @@ import { copyable, guide } from "./connect.js";
 import { box, count, fill, h, hostCommand, icon } from "./dom.js";
 import { chooser, follow, GUIDES, distillStatus, read, searchChooser, searchProblem, searchStatus, since } from "./health.js";
 import { info, KINDS } from "./help.js";
-import { heading } from "./views.js";
+import { heading, sentence } from "./views.js";
 
 const TABS = { general: "General", vacuum: "Vacuum", distilling: "Distill", defrag: "Defrag", search: "Search", approvals: "Approvals", privacy: "Privacy", models: "Models" };
 
@@ -39,6 +39,7 @@ const SETTINGS = {
     ["knowr", [
       ["instance.timezone", "Time zone", "For the dates and times knowr records and shows. It changes when knowr restarts. If the container sets TZ, that's used instead.", { zones: true }],
       ["instance.web_ui.sign_in_lasts", "Stay signed in for", "How long a browser stays signed in to this web UI. A change applies from its next sign-in.", { units: RUN_UNITS }],
+      ["instance.cli.sign_in_lasts", "Stay signed in to the command line for", "How long knowr login lasts. Until then, any program running as you can use that sign-in. A change applies from the next one.", { units: RUN_UNITS }],
     ]],
     ["Logs", [
       ["instance.logs.keep", "Keep the access log for", "It has one line for everything knowr is asked or does: when, by which client, and the claims and pages it touched, but not what was asked or answered.", { units: LOG_UNITS }],
@@ -112,9 +113,9 @@ const SETTINGS = {
       ["approvals.rules", "Rules for some pages", "The last rule that matches a page decides for it.", { rows: "rule" }],
     ]],
     ["Disputes and dates", [
-      ["approvals.disputes.lead", "Lead that settles a dispute", "How much more support one side needs to win on its own. Only matters when the space has several members.", { unit: "ahead" }],
+      ["approvals.disputes.lead", "Lead that settles a dispute", "How much more support one side needs to win on its own. Only matters when several users add to the space.", { unit: "ahead" }],
       ["approvals.disputes.settle_after", "Settle a dispute after", "Then the side with more support wins, or on a tie the one with the newer source. What you wrote wins over an agent's note at once.", { units: WAIT_UNITS }],
-      ["approvals.disputes.lower_priority", "When a lower-priority member disagrees", "Only matters when the space has several members.", { choices: { dispute: "Make it a dispute", replace: "Replace the claim", note: "Leave it out, with a note" } }],
+      ["approvals.disputes.lower_priority", "When a lower-priority user disagrees", "Only matters when several users add to the space.", { choices: { dispute: "Make it a dispute", replace: "Replace the claim", note: "Leave it out, with a note" } }],
       ["approvals.late_facts", "Older facts that arrive late", "What to do with a fact older than the claim it would replace.", { choices: { history: "Keep as an earlier version", dispute: "Make it a dispute" } }],
       ["approvals.undated_since", "Date of a claim without one", "What an older fact is compared with.", { choices: { source: "Its newest source's date", recorded: "The day it was recorded" } }],
       ["approvals.defaults.stale_after", "Claims go stale after", "How long without a new source before knowr lint lists a claim to check again. Rules can set their own.", { units: LONG_UNITS }],
@@ -381,8 +382,40 @@ async function restart(box) {
 const server = (health) => box("Server", {},
   h("div", { class: "setting" }, h("div", null, h("strong", null, "Restart knowr"), h("p", null, `Version ${health.version}, running for `, since(health.started), ". A restart takes a few seconds. Agents can't use knowr until it's back.")),
     asking("Restart", "again", "Restart now?", "Restart", restart)),
-  h("div", { class: "setting" }, h("div", null, h("strong", null, "Signed-in browsers"), h("p", null, "Browsers stay signed in when knowr restarts. This signs out every one, including this one.")),
-    asking("Sign out all browsers", "danger", "Sign out everywhere?", "Sign out", async () => { await api.signOutAll(); location.reload(); })));
+);
+
+/** The password of who is signed in, and a way to sign out everywhere. */
+function account() {
+  const place = h("div");
+  const field = (label, name, props) => {
+    const input = h("input", { type: "password", name, required: true, ...props });
+    return [input, h("label", null, h("span", null, label), input)];
+  };
+  const close = () => fill(place);
+  const open = () => {
+    const [now, first] = field("Current password", "password", { autocomplete: "current-password" });
+    const [next, second] = field("New password", "new", { autocomplete: "new-password", minlength: "15" });
+    const [again, third] = field("Confirm new password", "again", { autocomplete: "new-password" });
+    const problem = h("p", { class: "problem", role: "alert" });
+    const submit = async (event) => {
+      event.preventDefault();
+      if (next.value !== again.value) return fill(problem, "Passwords don't match.");
+      try {
+        await api.changePassword(now.value, next.value);
+      } catch (error) {
+        return fill(problem, `${sentence(error.message)}.`);
+      }
+      close();
+      toast("Password changed");
+    };
+    fill(place, h("form", { class: "sign-in", onsubmit: submit }, first, second, third, h("div", { class: "controls" }, h("button", { class: "primary" }, "Change password"), h("button", { type: "button", onclick: close }, "Cancel")), problem));
+    now.focus();
+  };
+  return box("Account", {},
+    h("div", { class: "setting" }, h("div", null, h("strong", null, "Password"), h("p", null, "Changing it signs you out everywhere else.")), h("button", { onclick: open }, "Change password")), place,
+    h("div", { class: "setting" }, h("div", null, h("strong", null, "Sign-ins"), h("p", null, "You stay signed in when knowr restarts.")),
+      asking("Sign out everywhere", "danger", "Sign out in every browser and terminal?", "Sign out", async () => { await api.signOutAll(); location.reload(); })));
+}
 
 // Models
 
@@ -728,7 +761,7 @@ export async function configurationView(tab = "general") {
     heading("Configuration", state.spaces.length > 1 ? `Settings for the ${state.space} space, and for knowr itself.` : null),
     h("div", { class: "tabs-row" }, h("nav", { class: "tabs", "aria-label": "Settings" }, Object.entries(TABS).map(([name, title]) => h("a", { href: link("configuration", name), class: name === tab ? "here" : null, "aria-current": name === tab ? "page" : null }, title))), reset),
     own && SETTINGS[tab].map(([title, list], index) => box(title, { beside: index === 0 && guides[tab] && guide(...guides[tab]) }, list.map((item) => row(settings, typeof item[2] === "function" ? item.with(2, item[2](health)) : item, changed)))),
-    tab === "general" && [server(health), zones()], content, bar);
+    tab === "general" && [server(health), account(), zones()], content, bar);
   follow(page, update ?? (() => {}));
   return page;
 }

@@ -50,12 +50,10 @@ class Setup:
     instructions: str
     guide: str
     operations: dict
+    tools: tuple[str, ...]
 
 
-TOOLS = {"claude-code": "claude-code", "codex": "codex", "antigravity": "agy", "copilot": "copilot"}
-"""The agents that ask is told about, so standing rules they load themselves come last, by how their clients' names start."""
-
-
+TOOLS = ("ask", "tell", "distill")
 HELLO = ("initialize", "server/discover")
 """The first message of a connection, in older versions of MCP and in newer ones."""
 
@@ -79,7 +77,6 @@ def build(client: Client, setup: Setup, session: str | None = None) -> MCPServer
         space: Space = DEFAULT_SPACE,
     ) -> str:
         body = {"query": query, "page": page, "map": map or None, "budget": budget, "as_of": as_of, "archived": archived or None}
-        body["tool"] = next((tool for name, tool in TOOLS.items() if (client_name(ctx) or "").lower().startswith(name)), None)
         result = await _call(client, ("s", space, "ask"), {key: value for key, value in body.items() if value is not None}, ctx, session)
         return result["text"]
 
@@ -147,6 +144,9 @@ def build(client: Client, setup: Setup, session: str | None = None) -> MCPServer
                 body["agent"] = name
         return json.dumps(await _call(client, ("s", space, "distill"), body, ctx, session), indent=2, ensure_ascii=False)
 
+    for name in TOOLS:
+        if name not in setup.tools:
+            server.remove_tool(name)
     return server
 
 
@@ -169,8 +169,7 @@ class Presence:
     async def note(self, ctx: Any, call_next: Any) -> Any:
         """Middleware that sees each message: it takes the client's name as the client connects, and counts its calls."""
         if ctx.method in HELLO:
-            params = ctx.params or {}
-            info = params.get("clientInfo") or (params.get("_meta") or {}).get("io.modelcontextprotocol/clientInfo") or {}
+            info = client_info(ctx.params or {})
             self.agent = sender(info.get("name"), info.get("version"))
             self.state = {**self.state, "client": " ".join(str(info[key]) for key in ("name", "version") if info.get(key))[:200] or None}
         elif ctx.method == "tools/call":
@@ -206,7 +205,7 @@ class Presence:
     def _send(self, **extra: Any) -> dict:
         with contextlib.suppress(Exception):
             body = {"id": self.id, "part": "mcp", "every": self.EVERY, "state": self.state, **extra}
-            return self.client.request("POST", ("admin", "health", "reports"), body, {"User-Agent": self.agent, "Knowr-Session": self.id}) or {}
+            return self.client.request("POST", ("reports",), body, {"User-Agent": self.agent, "Knowr-Session": self.id}) or {}
         return {}
 
 
@@ -221,7 +220,7 @@ def http_app(client: Client, setup: Setup) -> Any:
         json_response=True,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
-    posts = TokenInstructions(app, client)
+    posts = ForItsToken(app, client)
 
     async def only_posts(scope: dict, receive: Any, send: Any) -> None:
         refused = scope["type"] == "http" and scope["method"] != "POST"
@@ -231,9 +230,10 @@ def http_app(client: Client, setup: Setup) -> Any:
     return only_posts
 
 
-class TokenInstructions:
-    """Gives a client that initializes over HTTP the instructions for its own token: the base text, then a line for
-    each space the token can read. If they can't be fetched, the client gets the base text."""
+class ForItsToken:
+    """Gives a client that connects over HTTP the instructions for its own token: what it may do, then a line for each
+    space it can read. If they can't be fetched, the client gets the base text. Of the tools, it lists only those that
+    the Knowr-Tools header, which the service sets, says the token may use."""
 
     def __init__(self, app: Any, client: Client):
         self.app = app
@@ -260,7 +260,8 @@ class TokenInstructions:
                 return {"type": "http.request", "body": body, "more_body": False}
             return await receive()
 
-        if not _initializes(body):
+        message = _message(body)
+        if message.get("method") not in (*HELLO, "tools/list"):
             await self.app(scope, replay, send)
             return
         held: list[dict] = []
@@ -272,14 +273,17 @@ class TokenInstructions:
         start = next(message for message in held if message["type"] == "http.response.start")
         data = b"".join(message.get("body", b"") for message in held if message["type"] == "http.response.body")
         if start["status"] == 200:
-            authorization = next((value.decode("latin-1") for name, value in scope["headers"] if name.lower() == b"authorization"), None)
-            info = json.loads(body).get("params", {}).get("clientInfo") or {}
-            data = await anyio.to_thread.run_sync(lambda: self._rewrite(data, authorization, sender(info.get("name"), info.get("version"))))
+            sent = {name.lower(): value.decode("latin-1") for name, value in scope["headers"]}
+            if message["method"] in HELLO:
+                info = client_info(message.get("params") or {})
+                data = await anyio.to_thread.run_sync(lambda: self._instruct(data, sent.get(b"authorization"), sender(info.get("name"), info.get("version"))))
+            elif b"knowr-tools" in sent:
+                data = _only(data, sent[b"knowr-tools"].split())
         headers = [(name, value) for name, value in start.get("headers", []) if name.lower() != b"content-length"]
         await send({**start, "headers": headers + [(b"content-length", str(len(data)).encode())]})
         await send({"type": "http.response.body", "body": data, "more_body": False})
 
-    def _rewrite(self, data: bytes, authorization: str | None, agent: str) -> bytes:
+    def _instruct(self, data: bytes, authorization: str | None, agent: str) -> bytes:
         try:
             answer = json.loads(data)
             result = answer["result"]
@@ -288,25 +292,45 @@ class TokenInstructions:
             result["instructions"] = self.client.request("GET", ("instructions",), headers={"Authorization": authorization, "User-Agent": agent})["instructions"]
         except (ValueError, KeyError, TypeError, ServiceError, Unreachable, OSError):
             return data
-        return json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
+        return _encoded(answer)
 
 
-def _initializes(body: bytes) -> bool:
+def _only(data: bytes, tools: list[str]) -> bytes:
+    """The answer to tools/list with only these tools."""
+    answer = json.loads(data)
+    if "result" in answer:
+        answer["result"]["tools"] = [tool for tool in answer["result"]["tools"] if tool["name"] in tools]
+    return _encoded(answer)
+
+
+def _encoded(answer: dict) -> bytes:
+    return json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _message(body: bytes) -> dict:
+    """The JSON-RPC message in a request, or nothing if it isn't one."""
     try:
         message = json.loads(body)
     except ValueError:
-        return False
-    return isinstance(message, dict) and message.get("method") == "initialize"
+        return {}
+    return message if isinstance(message, dict) else {}
 
 
-def connect(client: Client, wait: float, spaces: bool = True) -> Setup:
-    """Fetches the server instructions, with a line for each space unless `spaces` is off, the interpretation guide,
-    and the operations schema, waiting up to `wait` seconds for the service to start."""
+def client_info(params: dict) -> dict:
+    """The name and version that a client gives as it connects."""
+    return params.get("clientInfo") or (params.get("_meta") or {}).get("io.modelcontextprotocol/clientInfo") or {}
+
+
+def connect(client: Client, wait: float, own: bool = True) -> Setup:
+    """Fetches the server instructions, the interpretation guide, and the operations schema, waiting up to `wait` seconds
+    for the service to start. own gives the client its own instructions and tools; without it, the server is for every
+    client, with each one's own added later."""
     deadline = time.monotonic() + wait
     while True:
         try:
-            instructions = client.get("instructions", query="" if spaces else "spaces=none")["instructions"]
-            return Setup(instructions, client.get("schema", "instructions")["text"], client.get("schema", "operations"))
+            found = client.get("instructions", query="" if own else "spaces=none")
+            tools = tuple(found["tools"]) if own else TOOLS
+            return Setup(found["instructions"], client.get("schema", "instructions")["text"], client.get("schema", "operations"), tools)
         except Unreachable:
             if time.monotonic() >= deadline:
                 raise
@@ -350,7 +374,7 @@ def _header(ctx: Context, name: str) -> str | None:
 
 def forwarded(ctx: Context, session: str | None = None) -> dict[str, str]:
     """The headers to pass on to the API: who asks, with the connection's ID over stdio, and the request's token over
-    HTTP. There, a client that gives no name is named by its own User-Agent."""
+    HTTP (over stdio, the client adds its own). There, a client that gives no name is named by its own User-Agent."""
     try:
         info = ctx.session.client_params.client_info
         agent = sender(info.name, info.version)

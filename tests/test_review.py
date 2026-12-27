@@ -325,7 +325,7 @@ def test_a_applied_change_is_listed_shown_and_undone(setup):
     with index.reading() as snapshot:
         strength = snapshot.con.execute("SELECT strength FROM fact_claim_version WHERE claim_id = 'kp2r8tc' AND recorded_to IS NULL").fetchone()[0]
     added = applied_changes(space, index, change)["added"]
-    [found] = review.recent(space.repo, datetime.now().astimezone() - timedelta(hours=1))
+    [found] = review.recent(space.repo, space.senders, datetime.now().astimezone() - timedelta(hours=1))
     assert (found["change"], found["decision"], found["summary"]) == (change, "approved by Judy Example", "Key exchange changed")
     assert found["counts"] == {"replace_claim": 1, "add_source": 1, "remove_claim": 1, "create_page": 1, "add_claim": 1}
     assert found["sources"] == ["told via mcp"] and found["notes"] == [] and found["undone"] is None
@@ -342,7 +342,7 @@ def test_a_applied_change_is_listed_shown_and_undone(setup):
     message = space.repo.run("log", "-1", "--format=%B", "main")
     assert f"Knowr-Undo: {change}\n" in message and "Knowr-Decision: undone by Judy Example: Wrong box.\n" in message
     assert review.detail(space.repo, change)["status"] == "undone"
-    assert review.recent(space.repo, datetime.now().astimezone() - timedelta(hours=1))[0]["undone"]["decision"] == "undone by Judy Example: Wrong box."
+    assert review.recent(space.repo, space.senders, datetime.now().astimezone() - timedelta(hours=1))[0]["undone"]["decision"] == "undone by Judy Example: Wrong box."
     with index.reading() as snapshot:
         rows = dict(snapshot.con.execute("SELECT claim_id, status FROM fact_claim_version WHERE recorded_to IS NULL").fetchall())
         restored = snapshot.con.execute("SELECT strength FROM fact_claim_version WHERE claim_id = 'kp2r8tc' AND recorded_to IS NULL").fetchone()[0]

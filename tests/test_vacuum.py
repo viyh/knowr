@@ -771,7 +771,7 @@ def test_the_cli_reads_a_vacuum_file(service, tree, tmp_path, monkeypatch, capsy
     path.write_text("version: 0\nfolders:\n  - name: claude-code\n    preset: claude-code\n    path: /home/pat/.claude\n")
     monkeypatch.setattr(sys, "stdin", io.StringIO(path.read_text()))
     assert main(["vacuum", "--folders", "-", "--mounts"]) == 0
-    assert capsys.readouterr().out == "folder\tclaude-code\tclaude-code\t/home/pat/.claude\t-\t\n" + CLAUDE_MOUNTS.replace("\tclaude\t", "\tclaude-code\t")
+    assert capsys.readouterr().out == "space\tme\nfolder\tclaude-code\tclaude-code\t/home/pat/.claude\t-\t\n" + CLAUDE_MOUNTS.replace("\tclaude\t", "\tclaude-code\t")
     assert main(["vacuum", "claude-code", "--mounts"]) == 0
     assert capsys.readouterr().out == "folder\tclaude-code\tclaude-code\t~/.claude\t-\t\n" + CLAUDE_MOUNTS.replace("\tclaude\t", "\tclaude-code\t")
     assert main(["vacuum", "--folders", str(path), "--root", str(tree.mounts), "--dry-run"]) == 0
@@ -1323,9 +1323,9 @@ def test_preset_project_mistakes(monkeypatch, top, error):
 
 
 def test_the_vacuum_pushes_over_http_with_a_token(service, tree, tmp_path, monkeypatch, capsys):
-    created = service.cli("token", "create", "laptop", "--scope", "write")
+    token = service.client("laptop", type="vacuum")
     token_file = tmp_path / "token"
-    token_file.write_text(created.stdout)
+    token_file.write_text(token + "\n")
     token_file.chmod(0o600)
     monkeypatch.setenv("KNOWR_URL", f"http://127.0.0.1:{service.port}")
     monkeypatch.setenv("KNOWR_TOKEN_FILE", str(token_file))
@@ -1333,17 +1333,17 @@ def test_the_vacuum_pushes_over_http_with_a_token(service, tree, tmp_path, monke
     assert vacuum_cli(tree) == 0
     envelopes = [envelope for group in stored(service).values() for envelope in group]
     assert len(envelopes) == 6
-    assert {(e["token"], e["channel"], e["client"]) for e in envelopes} == {("laptop", "vacuum", vacuum.CLIENT)}
-    assert created.stdout.strip() not in capsys.readouterr().out + service.logged()
+    assert {(e["client_id"], e["channel"], e["client"]) for e in envelopes} == {(service.local("GET", "/v0/admin/clients").body["clients"][0]["id"], "vacuum", vacuum.CLIENT)}
+    assert token not in capsys.readouterr().out + service.logged()
 
 
-def test_a_read_token_cant_push(service, tree, tmp_path, monkeypatch, capsys):
+def test_an_agents_token_cant_push(service, tree, tmp_path, monkeypatch, capsys):
     token_file = tmp_path / "token"
-    token_file.write_text(service.cli("token", "create", "reader", "--scope", "read").stdout)
+    token_file.write_text(service.client("reader"))
     monkeypatch.setenv("KNOWR_URL", f"http://localhost:{service.port}/")
     monkeypatch.setenv("KNOWR_TOKEN_FILE", str(token_file))
     assert vacuum_cli(tree) == 1
-    assert capsys.readouterr().err == "knowr: this token can only read space me\n"
+    assert capsys.readouterr().err == "knowr: this client can't do this in space me: it needs vacuum\n"
 
 
 def test_remote_addresses_and_token_files(tmp_path, monkeypatch):
@@ -1370,4 +1370,7 @@ def test_remote_addresses_and_token_files(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="can't read KNOWR_TOKEN_FILE"):
         from_env()
     monkeypatch.delenv("KNOWR_URL")
-    assert type(from_env()) is Client
+    secret.write_text("knowr_x\n")
+    monkeypatch.setenv("KNOWR_TOKEN_FILE", str(secret))
+    here = from_env()
+    assert type(here) is Client and here.key == "knowr_x"

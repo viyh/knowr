@@ -14,7 +14,7 @@ PORT = 8765
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="knowr-mcp",
-        description="Serves knowr's API to MCP clients over stdio, through the service's local socket (KNOWR_SOCKET).",
+        description="Serves knowr's API to MCP clients over stdio, through the service's local socket (KNOWR_SOCKET), with the client's token (KNOWR_TOKEN).",
     )
     parser.add_argument("--version", action="version", version=f"knowr-mcp {__version__}")
     parser.add_argument(
@@ -27,14 +27,15 @@ def main(argv: list[str] | None = None) -> int:
     from knowr_mcp.client import Client, ServiceError, Unreachable
     from knowr_mcp.server import Presence, build, connect, http_app
 
-    client = Client()
+    token = os.environ.pop("KNOWR_TOKEN", "").strip() or None
+    client = Client(token=token)
     try:
-        setup = connect(client, WAIT, spaces=args.http is None)
+        setup = connect(client, WAIT, own=args.http is None)
     except (Unreachable, ServiceError) as error:
         print(f"knowr-mcp: {error}", file=sys.stderr)
         return 1
     if args.http is None:
-        presence = Presence(Client(timeout=5))
+        presence = Presence(Client(timeout=5, token=token))
         server = build(client, setup, presence.id)
         with presence:
             server.middleware.append(presence.note)

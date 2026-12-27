@@ -7,9 +7,8 @@ import pytest
 
 from knowr import close, distill, intake, review, settings, waiting
 from knowr.pages import parse_page
-from knowr.service import Service
-from knowr.tokens import TokenStore
 from tests.test_operations import skip_rest
+from tests.conftest import serving
 
 ORCHARD = "~/Code/orchard"
 PRESS = "~/Code/press"
@@ -27,7 +26,7 @@ def origin(path: str, tool: str = "projects", label: str = "project-instructions
 
 @pytest.fixture
 def service(instance):
-    made = Service(instance, TokenStore(instance.root / "tokens.yaml"))
+    made = serving(instance)
     listing(made, [ORCHARD, PRESS])
     yield made
     made.close()

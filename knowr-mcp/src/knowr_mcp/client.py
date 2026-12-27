@@ -41,11 +41,13 @@ class _UnixConnection(http.client.HTTPConnection):
 
 
 class Client:
-    """Sends JSON requests to the service: over its Unix socket, or to a port when given a host and port."""
+    """Sends JSON requests to the service: over its Unix socket, or to a port when given a host and port. With a token,
+    it goes with every request that doesn't have one of its own."""
 
-    def __init__(self, path: str | None = None, timeout: float = TIMEOUT, *, port: tuple[str, int] | None = None):
+    def __init__(self, path: str | None = None, timeout: float = TIMEOUT, *, port: tuple[str, int] | None = None, token: str | None = None):
         self.path = path or os.environ.get("KNOWR_SOCKET", SOCKET)
         self.port = port
+        self.token = token
         self.timeout = timeout
 
     def get(self, *parts: str, query: str = "") -> Any:
@@ -59,7 +61,7 @@ class Client:
     ) -> Any:
         url = "/v0/" + "/".join(quote(part, safe="") for part in parts) + (f"?{query}" if query else "")
         payload = None if body is None else json.dumps(body).encode()
-        headers = {**(headers or {}), **({"Content-Type": "application/json"} if payload is not None else {})}
+        headers = {**({"Authorization": f"Bearer {self.token}"} if self.token else {}), **(headers or {}), **({"Content-Type": "application/json"} if payload is not None else {})}
         if self.port:
             connection: http.client.HTTPConnection = http.client.HTTPConnection(*self.port, timeout=self.timeout)
         else:

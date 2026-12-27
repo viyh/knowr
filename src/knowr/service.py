@@ -1,40 +1,50 @@
-"""What knowr serves: the instance, its token store, and one index per space, shared by the local socket and the port."""
+"""What knowr serves: the instance, its users and clients, and one index per space, shared by the local socket and the port."""
 
 import contextlib
 import logging
 import os
-import secrets
 import threading
-import time
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
 from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, review, searching, settings, settle, vacuum
 from knowr.activity import Activity
 from knowr.ask import Answer, answer, summary
+from knowr.callers import Caller, Callers
+from knowr.clients import Clients
 from knowr.git import GitError
 from knowr.health import Health, load_paused
 from knowr.index import Index
 from knowr.instance import DEFAULT_SPACE, Instance, Space, SpaceError, configured_timezone, seconds
+from knowr.passwords import Checker
+from knowr.permissions import ASK, DISTILL, TELL, VIEW
 from knowr.secrets import ScanError, scanner
-from knowr.tokens import Token, TokenStore
+from knowr.sign_ins import SignIns
+from knowr.users import Users
 from knowr.worksheets import Worksheets
 
 log = logging.getLogger("knowr.service")
 DEFAULT_PATH_SPACE = "_"
 CLOSE_TERMS = 2
 """The min_terms that a search's query must find something with, for what it found to be close."""
-SIGN_IN_WAIT = 600.0
-"""Seconds a web UI sign-in link works for."""
 INSTRUCTIONS = (
     "knowr is the knowledge base for this space. Call ask before working on a topic: one topic a call, in "
-    "plain words; call it with no query for the space's standing rules and what it covers. When you learn something durable "
-    "(a fact, decision, preference, procedure, or change in status), call tell with the text. To turn queued sources "
-    "into claims, call distill, fill in the worksheet it returns, and call distill again with the operations. knowr "
-    "decides what applies; only people review or undo changes. If tell fails because knowr is down, keep the text "
-    "in your own memory files instead; knowr's vacuum can pick it up from there."
+    "plain words; call it with no query for the space's standing rules and what it covers."
 )
+MORE = {
+    TELL: (
+        "When you learn something durable (a fact, decision, preference, procedure, or change in status), call tell with "
+        "the text. knowr decides what applies; only people review or undo changes. If tell fails because knowr is down, "
+        "keep the text in your own memory files instead; knowr's vacuum can pick it up from there."
+    ),
+    DISTILL: (
+        "To turn queued sources into claims, call distill, fill in the worksheet it returns, and call distill again with "
+        "the operations."
+    ),
+}
+"""What the instructions add for a client that may use each of the other tools."""
 
 
 class StartError(Exception):
@@ -49,59 +59,26 @@ class ApiError(Exception):
         super().__init__(message)
 
 
-@dataclass(frozen=True)
-class Caller:
-    """Who is calling: local administration over the socket, or a verified network token."""
-
-    local: bool = False
-    token: Token | None = None
-
-    def can_read(self, space: str) -> bool:
-        return self.local or (self.token is not None and self.token.can_read(space))
-
-    def can_write(self, space: str) -> bool:
-        return self.local or (self.token is not None and self.token.can_write(space))
-
-
-LOCAL = Caller(local=True)
-
-
-class SignIns:
-    """The codes in web UI sign-in links. Each works once, for SIGN_IN_WAIT seconds."""
-
-    def __init__(self):
-        self._codes: dict[str, float] = {}
-        self._lock = threading.Lock()
-
-    def create(self) -> str:
-        code = secrets.token_urlsafe(32)
-        now = time.monotonic()
-        with self._lock:
-            self._codes = {held: expires for held, expires in self._codes.items() if expires > now}
-            self._codes[code] = now + SIGN_IN_WAIT
-        return code
-
-    def redeem(self, code: str) -> bool:
-        with self._lock:
-            expires = self._codes.pop(code, None)
-        return expires is not None and expires > time.monotonic()
-
-
 LOCKED = "run knowr start, so the watcher's container gets its key"
 
 
 class Service:
-    """The instance, its token store, and one index per space, shared by both listeners."""
+    """The instance, its users and clients, and one index per space, shared by both listeners."""
 
-    def __init__(self, instance: Instance, tokens: TokenStore):
+    def __init__(self, instance: Instance, users: Users, clients: Clients):
         self.instance = instance
-        self.tokens = tokens
+        self.users = users
+        self.clients = clients
+        self.sign_ins = SignIns(instance.sign_ins_file)
+        self.callers = Callers(users, clients, self.sign_ins)
+        self.passwords = Checker()
+        self.no_token: dict[str, str] = {}
+        """Each program that has connected with neither a token nor a sign-in since knowr started, and when it last did."""
         self._indexes: dict[str, Index] = {}
         self.search = searching.Search(instance)
         self._lock = threading.Lock()
         self._collecting = threading.Lock()
         self.worksheets = Worksheets()
-        self.sign_ins = SignIns()
         self._fragmentation: dict[str, tuple[tuple, defrag.State]] = {}
         self._defragged: dict[str, datetime] = {}
         self._stage: dict[str, int | None] = {}
@@ -113,7 +90,7 @@ class Service:
         """Held while a run starts or goes on, so its changes open once."""
         self._opened: dict[str, int] = {}
         """How many changes the stage under way in each space started with."""
-        self.container = connect.own_container()
+        self.container, self.agent_port = connect.own_container(), connect.own_port()
         self.restarting = False
         self.stop: Any = None
         self._log_settings: tuple[tuple | None, dict] | None = None
@@ -160,21 +137,19 @@ class Service:
             return False
 
     def used(self) -> dict:
-        """What the access log says of recent use, with only the tokens there are now."""
+        """What the access log says of recent use, with every client there is now, and what connects as no one."""
         found = self.activity.recent()
-        created = {token["name"]: datetime.fromisoformat(token["created"]) for token in self.tokens.list()}
-        return {**found, "tokens": [item for item in found["tokens"] if item["token"] in created and datetime.fromisoformat(item["last"]) >= created[item["token"]]]}
+        used = {item["id"]: item for item in found["clients"]}
+        return {**found, "clients": [client | {"recent": used.get(client["id"])} for client in self.list_clients()], "no_token": [{"client": name, "last": last} for name, last in sorted(self.no_token.items())]}
 
-    def list_tokens(self) -> list[dict]:
-        """Every token, with when it was last used."""
-        last = self.activity.tokens()
-        found = []
-        for token in self.tokens.list():
-            used = last.get(token["name"])
-            if used and datetime.fromisoformat(used) >= datetime.fromisoformat(token["created"]):
-                token["last_used"] = used
-            found.append(token)
-        return found
+    def list_clients(self, user: str | None = None) -> list[dict]:
+        """Every client, or a user's, with its user's name, when it was last used, and whether its token still works."""
+        names = {user.id: user.name for user in self.users.all()}
+        last, now = self.activity.used_clients(), datetime.now().astimezone()
+        return [
+            client.shown() | {"user": names.get(client.user or "", client.user), "last_used": last.get(client.id, client.last_used), "expired": client.expired(now)}
+            for client in self.clients.all() if user is None or client.user == user
+        ]  # fmt: skip
 
     def distilling(self) -> dict:
         """The models that can distill and the chosen one. One whose key the running watcher doesn't have can't be
@@ -218,15 +193,15 @@ class Service:
 
         threading.Thread(target=reread, name="reindex", daemon=True).start()
 
-    def space(self, name: str, caller: Caller, *, write: bool = False) -> Space:
-        """The named space, if the caller may use it; a space a token can't read looks like one that doesn't exist.
+    def space(self, name: str, caller: Caller, need: str) -> Space:
+        """The named space, if the caller has what's needed in it; one it can't reach looks like one that doesn't exist.
         _ names the caller's default space."""
         if name == DEFAULT_PATH_SPACE:
             name = self.default_space(caller)
-        if not caller.can_read(name):
+        if not caller.reaches(name):
             raise SpaceError(f"there's no space named {name!r}")
-        if write and not caller.can_write(name):
-            raise ApiError(403, f"this token can only read space {name}")
+        if not caller.may(need, name):
+            raise ApiError(403, f"{'this client' if caller.client else 'you'} can't do this in space {name}: it needs {need}")
         return self.instance.space(name)
 
     def claims(self, space: Space, ids: list[str]) -> list[dict]:
@@ -240,17 +215,20 @@ class Service:
         return [found[claim] for claim in ids if claim in found]
 
     def default_space(self, caller: Caller) -> str:
-        """The space a request that names none uses: over the socket, me; for a token, its only space, or me if it
-        can read it."""
-        if caller.token is None or DEFAULT_SPACE in caller.token.spaces:
+        """The space a request that names none uses: me if the caller can reach it, or else its only one."""
+        if caller.reaches(DEFAULT_SPACE):
             return DEFAULT_SPACE
-        if len(caller.token.spaces) == 1:
-            return caller.token.spaces[0]
-        raise ApiError(400, f"name a space: this token can use {', '.join(caller.token.spaces)}")
+        if len(caller.spaces) == 1:
+            return caller.spaces[0]
+        raise ApiError(400, f"name a space: {', '.join(caller.spaces) or 'there are none you can use'}")
 
-    def create_space(self, name: str, description: str | None, team: bool) -> Space:
+    def create_space(self, name: str, description: str | None, team: bool, caller: Caller) -> Space:
+        """Makes a space, which whoever made it manages."""
         with self._lock:
-            return self.instance.create_space(name, description, team)
+            space = self.instance.create_space(name, description, team)
+        if caller.user:
+            self.users.change(caller.user.id, spaces={**caller.user.spaces, name: "manager"})
+        return space
 
     def index(self, space: Space) -> Index:
         with self._lock:
@@ -305,7 +283,7 @@ class Service:
             for row in rows
         }
 
-    def batch(self, space: Space, items: list[intake.Item], client: str | None, token: str | None) -> dict:
+    def batch(self, space: Space, items: list[intake.Item], client: str | None, sent_by: Mapping[str, str]) -> dict:
         """Stores a batch from the vacuum, pointing each changed file's origin at its latest version on main (none
         when that records its deletion), drops older versions that are still waiting, then applies records of
         deleted files."""
@@ -323,7 +301,7 @@ class Service:
             for item in items
         ]
         budget = space.config["tell"]["worksheet_budget"]
-        result = intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, token=token, gone=self.gone(space), newest=newest)
+        result = intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, sent_by=sent_by, gone=self.gone(space), newest=newest)
         self.close_replaced(space, frozenset(entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"))
         return result
 
@@ -442,11 +420,11 @@ class Service:
         self.search.wake()
 
     def instructions(self, caller: Caller, spaces: bool = True) -> str:
-        """The MCP server instructions, then one summary line for each space the caller can read, unless `spaces` is
-        off."""
+        """The MCP server instructions for what the caller may do, then one summary line for each space it can read,
+        unless `spaces` is off."""
         lines = []
         for name in self.instance.space_names() if spaces else ():
-            if not caller.can_read(name):
+            if not (caller.may(ASK, name) or caller.may(VIEW, name)):
                 continue
             try:
                 line = summary(self.index(self.instance.space(name)))
@@ -455,22 +433,24 @@ class Service:
                 continue
             if line:
                 lines.append(line)
-        return INSTRUCTIONS + ("\n\n" + "\n".join(lines) if lines else "")
+        text = " ".join([INSTRUCTIONS, *(more for need, more in MORE.items() if caller.may_somewhere(need))])
+        return text + ("\n\n" + "\n".join(lines) if lines else "")
 
-    def spaces(self) -> list[dict]:
+    def spaces(self, caller: Caller) -> list[dict]:
+        """The spaces the caller can reach."""
         result = []
-        for name in self.instance.space_names():
+        for name in filter(caller.reaches, self.instance.space_names()):
             config = self.instance.space(name).config
             result.append({"name": name, "description": " ".join(config["description"].split())})
         return result
 
-    def queued(self, state: dict) -> int:
+    def queued(self, state: dict, spaces: Iterable[str] | None = None) -> int:
         """How many changes a distill watcher has left, by what it reported: the queued ones in its space, or in
-        every space, without the one it's on and those it gave up on."""
+        every space, without the one it's on and those it gave up on. spaces counts only the ones in those."""
         aside = {(item.get("space"), item.get("change")) for item in [state.get("working"), *(state.get("failures") or [])] if isinstance(item, dict)}
         count = 0
         for name in self.instance.space_names():
-            if state.get("space") in (None, name):
+            if state.get("space") in (None, name) and (spaces is None or name in spaces):
                 with contextlib.suppress(SpaceError, GitError):
                     found = changes.open_changes(self.instance.space(name).repo)
                     count += sum(change.status == "queued" and (name, change.id) not in aside for change in found)
@@ -610,10 +590,11 @@ class Service:
             self._indexes.clear()
 
 
-def check_files(instance: Instance, tokens: TokenStore) -> None:
+def check_files(instance: Instance, users: Users, clients: Clients) -> None:
     """Reads the files knowr needs to start."""
     try:
-        tokens.list()
+        users.all()
+        clients.all()
         load_paused(instance.paused_file)
         configured_timezone(instance)
     except files.FileError as error:

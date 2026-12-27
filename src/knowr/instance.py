@@ -160,16 +160,16 @@ apply_after: 1d
 
 # A claim that contradicts another is kept next to it, marked as disputing it,
 # until one side's support is far enough ahead. A side's support is the
-# priority plus 1 of each member behind it, each counted once. In a space with
-# one member, what a person wrote (your_files) wins over what agents noted, and
+# priority plus 1 of each user behind it, each counted once. In a space with
+# one user, what a person wrote (your_files) wins over what agents noted, and
 # the newer of two things a person wrote wins.
 disputes:
-  # How far ahead a side's support must be to win, in a space with several members.
+  # How far ahead a side's support must be to win, in a space with several users.
   lead: 1
   # After this long, the side with more support wins, or on a tie the one with the
   # newer source.
   settle_after: 1d
-  # A lower-priority member replacing a higher-priority member's claim:
+  # A lower-priority user replacing a higher-priority user's claim:
   # dispute, replace, or note (left out, with a note).
   lower_priority: dispute
 
@@ -219,12 +219,6 @@ version: 0
 # timezone: America/Los_Angeles
 """
 
-DEFAULT_TOKENS = """\
-# Network tokens, stored only as SHA-256 hashes. Manage them with knowr token.
-version: 0
-tokens: []
-"""
-
 
 class SpaceError(Exception):
     """A space that doesn't exist or can't be used."""
@@ -250,6 +244,14 @@ class Instance:
         return self.root / "spaces"
 
     @property
+    def users_file(self) -> Path:
+        return self.root / "users.yaml"
+
+    @property
+    def clients_file(self) -> Path:
+        return self.root / "clients.yaml"
+
+    @property
     def tokens_file(self) -> Path:
         return self.root / "tokens.yaml"
 
@@ -272,8 +274,13 @@ class Instance:
         return self.root / "failed-runs"
 
     @property
-    def sessions_file(self) -> Path:
-        return self.root / "sessions.json"
+    def sign_ins_file(self) -> Path:
+        return self.root / "sign-ins.json"
+
+    @property
+    def setup_file(self) -> Path:
+        """The hash of the code that lets someone choose the owner's username and password."""
+        return self.root / "setup.json"
 
     @property
     def config_file(self) -> Path:
@@ -295,12 +302,6 @@ class Instance:
             self.root.mkdir(parents=True, exist_ok=True)
             self.config_file.write_text(DEFAULT_SETTINGS, encoding="utf-8")
             created.append("config.yaml")
-        if not self.tokens_file.exists():
-            self.root.mkdir(parents=True, exist_ok=True)
-            descriptor = os.open(self.tokens_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(descriptor, "w") as tokens:
-                tokens.write(DEFAULT_TOKENS)
-            created.append("tokens.yaml")
         return created
 
     def space_names(self) -> list[str]:
@@ -326,9 +327,6 @@ class Instance:
         create_space(root, description, team)
         return Space(name, root, self.cache)
 
-    def tokens(self) -> dict:
-        return files.load_yaml(self.tokens_file, "tokens")
-
 
 @dataclass
 class Space:
@@ -343,11 +341,11 @@ class Space:
         return Repo(self.root)
 
     @property
-    def members(self) -> dict[str, int]:
-        """Each listed member's priority, from the instance's members.yaml, read each time."""
-        from knowr import members
+    def senders(self) -> "Senders":
+        """Who sent each source, and each user's weight in a dispute, from the instance's users.yaml, read each time."""
+        from knowr.users import Users, Senders
 
-        return members.load(self.root.parent.parent / "members.yaml")
+        return Senders(Users(self.root.parent.parent / "users.yaml").all())
 
     @cached_property
     def config(self) -> dict:

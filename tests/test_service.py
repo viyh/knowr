@@ -13,25 +13,20 @@ import jsonschema
 import pytest
 
 from knowr import __version__, files
-from knowr.instance import create_space
 from knowr import service as service_module
 from knowr import serving
 from knowr.api import MAX_BODY
+from knowr.clients import digest, generate
+from knowr.instance import create_space
 from knowr.listeners import host_name
-from knowr.service import INSTRUCTIONS, SignIns
-from knowr.tokens import TOKEN, digest, generate
+from knowr.service import INSTRUCTIONS, MORE
 
 
 NAMES = itertools.count(1)
 
 
 def make_token(served, name: str | None, scope: str, *spaces: str) -> str:
-    name = name or f"token-{next(NAMES)}"
-    result = served.cli("token", "create", name, "--scope", scope, *[arg for space in spaces for arg in ("--space", space)])
-    assert result.returncode == 0, result.stderr
-    token = result.stdout.strip()
-    assert TOKEN.fullmatch(token)
-    return token
+    return served.client(name or f"client-{next(NAMES)}", scope, *spaces)
 
 
 def tell(served, text: str, **fields) -> dict:
@@ -43,7 +38,7 @@ def tell(served, text: str, **fields) -> dict:
 def test_health_needs_no_token_and_says_little(served):
     answer = served.http("GET", "/v0/health")
     assert answer.status == 200
-    assert answer.body == {"status": "ok", "version": __version__}
+    assert answer.body == {"status": "ok"}
     assert "server" not in answer.headers
 
 
@@ -97,50 +92,65 @@ def test_host_name():
         assert host_name(bad) == ""
 
 
-def test_a_read_token_asks_and_can_be_revoked(served):
+def test_a_client_that_can_ask_asks_and_can_be_removed(served):
     token = make_token(served, "laptop", "read")
-    text = (served.root / "data" / "tokens.yaml").read_text()
+    text = (served.root / "data" / "clients.yaml").read_text()
     assert token not in text and digest(token) in text
-    assert stat.S_IMODE((served.root / "data" / "tokens.yaml").stat().st_mode) == 0o600
+    assert stat.S_IMODE((served.root / "data" / "clients.yaml").stat().st_mode) == 0o600
 
     answer = served.http("POST", "/v0/s/me/ask", {"query": "anything"}, token=token)
     assert answer.status == 200
     assert answer.body["text"].startswith('ask "anything" (budget 2000, used ')
     refused = served.http("POST", "/v0/s/me/tell", {"source": "a fact"}, token=token)
     assert refused.status == 403
-    assert refused.body == {"error": "this token can only read space me"}
+    assert refused.body == {"error": "this client can't do this in space me: it needs tell"}
 
-    listed = served.cli("token", "list")
-    row = next(line for line in listed.stdout.splitlines() if line.startswith("laptop "))
-    assert row.split()[:4] == ["laptop", "local", "read", "me"]
-    assert "never" not in row
+    listed = served.cli("client", "list")
+    row = next(line.split() for line in listed.stdout.splitlines() if " laptop " in line)
+    assert row[0].startswith("c_") and row[1:6] == ["laptop", "agent", "local", "ask", "me"] and row[6] != "never"
 
-    assert served.cli("token", "revoke", "laptop").stdout == "Revoked token laptop.\n"
+    assert served.cli("client", "remove", "laptop").stdout == "Removed laptop. Its token doesn't work any more.\n"
     assert served.http("POST", "/v0/s/me/ask", {"query": "anything"}, token=token).status == 401
     assert token not in served.logged()
 
 
-def test_token_commands_refuse_mistakes(served):
+def test_client_commands_refuse_mistakes(served):
     make_token(served, "twice", "read")
-    again = served.cli("token", "create", "twice", "--scope", "read")
-    assert (again.returncode, again.stderr) == (1, "knowr: there's already a token named 'twice'\n")
-    missing = served.cli("token", "create", "elsewhere", "--scope", "read", "--space", "nowhere")
-    assert (missing.returncode, missing.stderr) == (1, "knowr: there's no space named 'nowhere'\n")
-    unknown = served.cli("token", "revoke", "ghost")
-    assert (unknown.returncode, unknown.stderr) == (1, "knowr: there's no token named 'ghost'\n")
+    again = served.cli("client", "add", "twice")
+    assert (again.returncode, again.stderr) == (1, "knowr: there's already a client named 'twice'\n")
+    missing = served.cli("client", "add", "elsewhere", "--space", "nowhere")
+    assert (missing.returncode, missing.stderr) == (1, "knowr: local has no space named 'nowhere'\n")
+    unknown = served.cli("client", "remove", "ghost")
+    assert (unknown.returncode, unknown.stderr) == (1, "knowr: there's no client 'ghost'\n")
 
 
-def test_a_write_token_tells_over_http(served):
+def test_a_client_that_can_tell_tells_over_http(served):
     token = make_token(served, "ci", "write")
     answer = served.http("POST", "/v0/s/me/tell", {"source": "The CI runner moved to the closet box."}, token=token, headers={"User-Agent": "curl/8.17"})
     assert answer.status == 200
     envelope = json.loads(_envelope(served, answer.body["source"]))
-    assert (envelope["channel"], envelope["client"], envelope["token"], envelope["trust"]) == ("http", "curl/8.17", "ci", "agent")
-    for channel in ("cli",):
-        refused = served.http("POST", "/v0/s/me/tell", {"source": "x", "channel": channel}, token=token)
-        assert refused.status == 400
-        assert refused.body == {"error": "channel must be one of http, mcp, vacuum, share"}
+    assert (envelope["channel"], envelope["client"], envelope["client_id"], envelope["user_id"], envelope["token"], envelope["trust"]) == ("http", "curl/8.17", *_ids(served, "ci"), None, "agent")
+    refused = served.http("POST", "/v0/s/me/tell", {"source": "x", "channel": "cli"}, token=token)
+    assert (refused.status, refused.body) == (400, {"error": "channel must be one of http, mcp, share"})
     assert "closet box" not in served.logged()
+
+
+def test_tell_works_from_the_command_with_a_token_or_as_a_person(served, monkeypatch):
+    def stored(text: str) -> tuple:
+        told = served.cli("tell", "-", input=text)
+        assert told.returncode == 0, told.stderr
+        envelope = json.loads(_envelope(served, json.loads(told.stdout)["source"]))
+        return envelope["channel"], envelope.get("client_id")
+
+    assert stored("The barn has two doors.") == ("cli", None)
+    monkeypatch.setitem(served.env, "KNOWR_TOKEN", make_token(served, "nightly", "write"))
+    assert stored("The barn has three doors.") == ("http", _ids(served, "nightly")[0])
+
+
+def _ids(served, name: str) -> tuple[str, str]:
+    """The IDs of a client and of its user."""
+    [client] = [client for client in served.local("GET", "/v0/admin/clients").body["clients"] if client["name"] == name]
+    return client["id"], next(user["id"] for user in served.local("GET", "/v0/admin/users").body["users"] if user["name"] == client["user"])
 
 
 def _envelope(served, raw_path: str) -> str:
@@ -153,7 +163,7 @@ def _envelope(served, raw_path: str) -> str:
     raise AssertionError(f"no envelope for {raw_path}")
 
 
-def test_tokens_reach_only_their_spaces(served):
+def test_clients_reach_only_their_spaces(served):
     create_space(served.root / "data" / "spaces" / "work")
     token = make_token(served, "home", "write", "me")
     for path, body in (("/v0/s/work/ask", {"query": "x"}), ("/v0/s/work/tell", {"source": "x"})):
@@ -168,7 +178,7 @@ def test_tokens_reach_only_their_spaces(served):
 
 def test_administration_is_only_on_the_socket(served):
     token = make_token(served, "admin-try", "write")
-    for method, path in (("GET", "/v0/admin/tokens"), ("POST", "/v0/admin/tokens"), ("DELETE", "/v0/admin/tokens/admin-try"), ("GET", "/v0/admin/spaces"), ("GET", "/v0/admin/health"), ("POST", "/v0/admin/health/reports"), ("POST", "/v0/admin/health/pause"), ("POST", "/v0/admin/s/me/rebuild")):
+    for method, path in (("GET", "/v0/admin/clients"), ("POST", "/v0/admin/clients"), ("DELETE", "/v0/admin/clients/admin-try"), ("GET", "/v0/admin/spaces"), ("GET", "/v0/admin/health"), ("POST", "/v0/admin/health/pause"), ("POST", "/v0/admin/s/me/rebuild")):
         answer = served.http(method, path, {} if method == "POST" else None, token=token)
         assert answer.status == 404, (method, path)
     assert served.local("GET", "/v0/admin/spaces").status == 200
@@ -246,7 +256,7 @@ def test_ask_requests_are_checked(served, body, headers, status, error):
 
 def test_tell_requests_are_checked(served):
     assert served.local("POST", "/v0/s/me/tell", {}).body == {"error": "source is required"}
-    assert served.local("POST", "/v0/s/me/tell", {"source": "x", "channel": "http"}).body == {"error": "channel must be one of cli, mcp, vacuum, share"}
+    assert served.local("POST", "/v0/s/me/tell", {"source": "x", "channel": "http"}).body == {"error": "channel must be one of cli, share, mcp"}
     assert served.local("POST", "/v0/s/me/tell", {"source": "x", "origin": {}}).body == {"error": "unknown field 'origin'"}
     empty = served.local("POST", "/v0/s/me/tell", {"source": "  \n"})
     assert (empty.status, empty.body["reason"]) == (422, "empty")
@@ -269,10 +279,40 @@ def test_unknown_routes_and_methods(served):
 
 def test_instructions_end_with_a_line_per_space(served):
     instructions = served.local("GET", "/v0/instructions").body["instructions"]
-    assert instructions.startswith(INSTRUCTIONS + "\n\n")
+    assert instructions.startswith(" ".join([INSTRUCTIONS, *MORE.values()]) + "\n\n")
     assert "\nme: Personal knowledge: facts, decisions, preferences, procedures, and status." in instructions
-    assert served.local("GET", "/v0/instructions?spaces=none").body["instructions"] == INSTRUCTIONS
+    assert served.local("GET", "/v0/instructions?spaces=none").body["instructions"] == " ".join([INSTRUCTIONS, *MORE.values()])
     assert served.local("GET", "/v0/instructions?spaces=some").status == 400
+
+
+@pytest.mark.parametrize(("allow", "tools"), [("ask", ["ask"]), ("tell", ["tell"]), ("distill", ["distill"]), ("write", ["ask", "tell", "distill"])])
+def test_instructions_name_only_the_tools_a_client_may_use(served, allow, tools):
+    found = served.http("GET", "/v0/instructions?spaces=none", token=served.client(f"told-{allow}", allow)).body
+    assert found == {"instructions": " ".join([INSTRUCTIONS, *(text for name, text in MORE.items() if name in tools)]), "tools": tools}
+
+
+@pytest.mark.parametrize(("name", "program", "has"), [("claude-code-desk", "curl/8", True), ("desk", "claude-code/2.1 knowr-mcp/1", True), ("codex-mcp-client-desk", "curl/8", False)])
+def test_ask_puts_the_rules_an_agent_loads_itself_last(told, name, program, has):
+    found = told.http("POST", "/v0/s/me/ask", {}, token=told.client(name, "ask"), headers={"User-Agent": program})
+    assert "Indent with tabs." in found.body["text"]
+    assert ("the person's instructions that you already have" in found.body["text"]) == has
+
+
+@pytest.fixture(scope="module")
+def told(served):
+    """A service with a rule from the instructions a person wrote for Claude Code."""
+    origin = {"tool": "claude-code", "label": "user-instructions", "path": "~/.claude/CLAUDE.md"}
+    [change] = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "Indent with tabs.\n", "origin": origin}]}).body["changes"]
+    sheet = served.local("POST", "/v0/s/me/distill", {"change": change}).body
+    assert sheet["sources"][0]["text"] == "1: Indent with tabs.\n"
+    page, cited = "pages/policy/style.md", [{"source": "s1", "from": 1, "to": 1}]
+    operations = [
+        {"op": "create_page", "page": page, "kind": "policy", "title": "Style", "sections": ["Rules"], "keywords": None},
+        {"op": "add_claim", "page": page, "section": "Rules", "text": "Indent with tabs.", "sources": cited, "valid_from": None, "valid_until": None},
+    ]
+    answer = served.local("POST", "/v0/s/me/distill", {"schema": "knowr.operations/0", "worksheet": sheet["worksheet"], "summary": "Style", "operations": operations, "skipped": []})
+    assert answer.body["status"] == "applied", answer.body
+    return served
 
 
 def test_schemas_are_served(served):
@@ -301,7 +341,7 @@ def test_space_list_and_rebuild(served):
 def test_requests_are_logged_without_secrets(served):
     token = make_token(served, "logged", "read")
     served.http("POST", "/v0/s/me/ask", {"query": "kex"}, token=token)
-    wanted = ["knowr.service: port POST /v0/s/me/ask 200 logged", "knowr.service: socket POST /v0/admin/tokens 200 -"]
+    wanted = [f"knowr.service: port POST /v0/s/me/ask 200 {_ids(served, 'logged')[0]}", "knowr.service: socket POST /v0/admin/clients 200 -"]
     deadline = time.monotonic() + 10
     while (missing := [end for end in wanted if not any(line.endswith(end) for line in served.logged().splitlines())]) and time.monotonic() < deadline:
         time.sleep(0.05)
@@ -316,14 +356,14 @@ def test_health_shows_reports_and_requests_without_any_text(served):
     tell(served, "The cellar door sticks when it rains.\n")
     state = {"name": "qwen", "model": "qwen4", "space": "me"}
     body = {"id": "0123456789abcdef", "part": "distill", "every": 5, "state": state, "usage": None, "busy": 1.5, "loaded": {"memory": 9, "gpu": 9, "disk": 8}}
-    assert served.local("POST", "/v0/admin/health/reports", body).status == 200
-    assert served.local("POST", "/v0/admin/health/reports", body | {"part": "other"}).status == 400
-    assert served.local("POST", "/v0/admin/health/reports", body | {"extra": 1}).status == 400
+    assert served.local("POST", "/v0/reports", body).status == 200
+    assert served.local("POST", "/v0/reports", body | {"part": "other"}).status == 400
+    assert served.local("POST", "/v0/reports", body | {"extra": 1}).status == 400
     found = served.local("GET", "/v0/admin/health").body
     open_changes = [item for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"] if item["status"] == "queued"]
     assert [part["state"] for part in found["parts"] if part["part"] == "distill"] == [state | {"queue": len(open_changes)}]
     assert [found["resources"]["model"][key] for key in ("name", "disk")] == ["qwen", 8]
-    assert "health-try" in [item["token"] for item in found["tokens"]]
+    assert "health-try" in [item["name"] for item in found["clients"]]
     assert found["searches"]["hour"] >= 1 and found["storage"]["used"] > 0
     assert "cellar" not in json.dumps(found) and token not in json.dumps(found)
     assert "/v0/admin/health 200" not in served.logged()
@@ -333,7 +373,7 @@ def test_health_counts_the_queue_as_it_is_now(served):
     body = {"id": "00000000000000ab", "part": "distill", "every": 5, "usage": None}
 
     def queue(**state) -> int:
-        served.local("POST", "/v0/admin/health/reports", body | {"state": {"name": "counter", **state}})
+        served.local("POST", "/v0/reports", body | {"state": {"name": "counter", **state}})
         return next(part["state"]["queue"] for part in served.local("GET", "/v0/admin/health").body["parts"] if part["id"] == body["id"])
 
     before = queue(space="me")
@@ -345,26 +385,26 @@ def test_health_counts_the_queue_as_it_is_now(served):
     served.local("POST", f"/v0/admin/s/me/changes/{second}/reject", {"reason": "test cleanup"})
     assert queue(space="me") == before + 1
     served.local("POST", f"/v0/admin/s/me/changes/{first}/reject", {"reason": "test cleanup"})
-    served.local("POST", "/v0/admin/health/reports", body | {"state": {"name": "counter"}, "ending": True})
+    served.local("POST", "/v0/reports", body | {"state": {"name": "counter"}, "ending": True})
 
 
 def test_a_change_a_model_gave_up_on_can_be_tried_again(served):
     state = {"name": "qwen", "failures": [{"space": "me", "change": "c0000000a"}]}
     body = {"id": "00000000000000aa", "part": "distill", "every": 5, "state": state, "usage": None}
-    assert served.local("POST", "/v0/admin/health/reports", body).status == 200
+    assert served.local("POST", "/v0/reports", body).status == 200
     asked = served.local("POST", "/v0/admin/health/again", {"space": "me", "change": "c0000000a"})
     assert (asked.status, asked.body) == (200, {"names": ["qwen"]})
-    assert served.local("POST", "/v0/admin/health/reports", body).body["again"] == [["me", "c0000000a"]]
+    assert served.local("POST", "/v0/reports", body).body["again"] == [["me", "c0000000a"]]
     assert served.local("POST", "/v0/admin/health/again", {"space": "me", "change": "c0000000b"}).status == 400
-    served.local("POST", "/v0/admin/health/reports", body | {"ending": True})
+    served.local("POST", "/v0/reports", body | {"ending": True})
 
 
-def test_a_revoked_token_leaves_the_health_page(served):
+def test_a_removed_client_leaves_the_health_page(served):
     token = make_token(served, "leaving-try", "read")
     served.http("POST", "/v0/s/me/ask", {"query": "kex"}, token=token)
-    shown = lambda: [item["token"] for item in served.local("GET", "/v0/admin/health").body["tokens"]]
+    shown = lambda: [item["name"] for item in served.local("GET", "/v0/admin/health").body["clients"]]
     assert "leaving-try" in shown()
-    assert served.local("DELETE", "/v0/admin/tokens/leaving-try").status == 200
+    assert served.local("DELETE", "/v0/admin/clients/leaving-try").status == 200
     assert "leaving-try" not in shown()
     assert served.http("POST", "/v0/s/me/ask", {"query": "kex"}, token=token).status == 401
     assert "leaving-try" not in shown()
@@ -372,26 +412,26 @@ def test_a_revoked_token_leaves_the_health_page(served):
 
 def test_the_cli_pauses_one_folder_of_the_vacuum(served):
     body = {"id": "fedcba9876543211", "part": "vacuum", "every": 5, "state": {"folders": [{"name": "notes"}]}}
-    served.local("POST", "/v0/admin/health/reports", body)
+    served.local("POST", "/v0/reports", body)
     assert served.cli("pause", "vacuum", "--folder", "notes").stdout.startswith("Paused vacuuming notes.")
-    assert served.local("POST", "/v0/admin/health/reports", body).body == {"folders": ["notes"], "paused": False, "restart": False, "again": []}
+    assert served.local("POST", "/v0/reports", body).body == {"folders": ["notes"], "paused": False, "restart": False, "again": []}
     assert served.cli("resume", "vacuum", "--folder", "notes").stdout == "Resumed vacuuming notes.\n"
     assert "unrecognized arguments: --folder" in served.cli("restart", "vacuum", "--folder", "notes").stderr
-    served.local("POST", "/v0/admin/health/reports", body | {"ending": True})
+    served.local("POST", "/v0/reports", body | {"ending": True})
 
 
 def test_the_cli_pauses_resumes_and_restarts(served):
     body = {"id": "fedcba9876543210", "part": "distill", "every": 5, "state": {"name": "pausing"}}
-    served.local("POST", "/v0/admin/health/reports", body)
+    served.local("POST", "/v0/reports", body)
     paused = served.cli("pause", "distill")
     assert paused.returncode == 0 and paused.stdout.startswith("Paused distilling.")
-    assert served.local("POST", "/v0/admin/health/reports", body).body == {"paused": True, "restart": False, "again": [], "interval": 60}
+    assert served.local("POST", "/v0/reports", body).body == {"paused": True, "restart": False, "again": [], "interval": 60}
     assert served.cli("resume", "distill").stdout == "Resumed distilling.\n"
     assert served.cli("restart", "distill").returncode == 0
-    assert served.local("POST", "/v0/admin/health/reports", body).body == {"paused": False, "restart": True, "again": [], "interval": 60}
+    assert served.local("POST", "/v0/reports", body).body == {"paused": False, "restart": True, "again": [], "interval": 60}
     refused = served.cli("resume", "vacuum")
     assert refused.returncode != 0 and "the vacuum isn't paused" in refused.stderr
-    served.local("POST", "/v0/admin/health/reports", body | {"ending": True})
+    served.local("POST", "/v0/reports", body | {"ending": True})
 
 
 # Starting and stopping
@@ -440,7 +480,7 @@ def test_the_bootstrap_token_is_registered_and_rotated(serve, tmp_path):
     secret_file.write_text(first + "\n")
     service = serve(KNOWR_BOOTSTRAP_TOKEN_FILE=str(secret_file)).start()
     assert service.http("POST", "/v0/s/me/ask", {"query": "x"}, token=first).status == 200
-    assert service.cli("token", "list").stdout.splitlines()[1].split()[:4] == ["bootstrap", "local", "write", "me"]
+    assert service.cli("client", "list").stdout.splitlines()[1].split()[1:6] == ["bootstrap", "agent", "local", "ask,tell", "me"]
     assert service.stop() == 0
 
     second = generate()
@@ -462,12 +502,12 @@ def test_a_bad_bootstrap_file_stops_the_start(serve, tmp_path, content, message)
     assert "not a token" not in service.logged()
 
 
-def test_a_broken_tokens_file_stops_the_start(serve):
+def test_a_broken_clients_file_stops_the_start(serve):
     service = serve()
     (service.root / "data").mkdir()
-    (service.root / "data" / "tokens.yaml").write_text("version: 0\ntokens: [{name: x}]\n")
+    (service.root / "data" / "clients.yaml").write_text("version: 0\nclients: [{name: x}]\n")
     assert service.run() == 1
-    assert "tokens.yaml" in service.logged()
+    assert "clients.yaml" in service.logged()
 
 
 def test_a_broken_paused_file_stops_the_start(serve):
@@ -486,8 +526,8 @@ def test_the_service_says_which_time_zone_it_uses(serve):
     (service.root / "data" / "config.yaml").write_text("version: 0\ntimezone: America/Los_Angeles\n")
     service.start()
     assert "time zone America/Los_Angeles\n" in service.logged()
-    assert service.local("GET", "/v0/admin/timezone").body == {"timezone": "America/Los_Angeles"}
-    assert service.http("GET", "/v0/admin/timezone", token=make_token(service, None, "write", "me")).status == 404
+    assert service.local("GET", "/v0/timezone").body == {"timezone": "America/Los_Angeles"}
+    assert service.http("GET", "/v0/timezone").status == 401
 
 
 def test_tz_comes_before_the_time_zone_in_config_yaml(serve):
@@ -495,7 +535,7 @@ def test_tz_comes_before_the_time_zone_in_config_yaml(serve):
     (service.root / "data").mkdir()
     (service.root / "data" / "config.yaml").write_text("version: 0\ntimezone: America/Los_Angeles\n")
     service.start()
-    assert service.local("GET", "/v0/admin/timezone").body == {"timezone": "Europe/Berlin"}
+    assert service.local("GET", "/v0/timezone").body == {"timezone": "Europe/Berlin"}
     assert service.cli("recent").returncode == 0
 
 
@@ -647,16 +687,17 @@ def test_batch_requests_are_checked(served, body, error):
     assert (answer.status, answer.body) == (400, {"error": error})
 
 
-def test_batches_over_the_port_need_a_write_token(served):
-    reader, writer = make_token(served, None, "read"), make_token(served, "vacuum-box", "write")
+def test_batches_over_the_port_need_a_vacuum(served):
+    reader, writer = make_token(served, None, "write"), served.client("vacuum-box", type="vacuum")
     body = {"sources": [{"source": "Sent from another machine's vacuum.\n", "origin": memory_origin("~/.claude/CLAUDE.md", kind=None)}]}
     assert served.http("POST", "/v0/s/me/batch", body).status == 401
     assert served.http("POST", "/v0/s/me/batch", body, token=reader).status == 403
-    assert served.http("GET", "/v0/s/me/origins/claude-code", token=reader).status == 200
+    assert served.http("GET", "/v0/s/me/origins/claude-code", token=reader).status == 403
+    assert served.http("GET", "/v0/s/me/origins/claude-code", token=writer).status == 200
     answer = served.http("POST", "/v0/s/me/batch", body, token=writer, headers={"User-Agent": "knowr vacuum 0"})
     assert answer.status == 200, answer.body
     envelope = json.loads(_envelope(served, answer.body["results"][0]["receipt"]["source"]))
-    assert (envelope["token"], envelope["client"], envelope["channel"]) == ("vacuum-box", "knowr vacuum 0", "vacuum")
+    assert (envelope["client_id"], envelope["client"], envelope["channel"]) == (_ids(served, "vacuum-box")[0], "knowr vacuum 0", "vacuum")
 
 
 def test_the_web_ui_is_off_unless_its_port_is_set(served):
@@ -673,16 +714,6 @@ def test_a_bad_web_ui_port_stops_the_start(serve, port):
     assert "KNOWR_UI_PORT must be a port number other than KNOWR_PORT" in service.logged()
 
 
-def test_a_sign_in_code_works_once_and_expires(monkeypatch):
-    codes = SignIns()
-    code = codes.create()
-    assert codes.redeem(code) and not codes.redeem(code) and not codes.redeem("")
-    late = codes.create()
-    now = service_module.time.monotonic()
-    monkeypatch.setattr(service_module.time, "monotonic", lambda: now + service_module.SIGN_IN_WAIT + 1)
-    assert not codes.redeem(late)
-
-
 def test_only_the_web_ui_can_add_as_the_owner(served):
     token = make_token(served, None, "write")
     assert served.local("POST", "/v0/s/me/tell", {"source": "x", "channel": "ui"}).status == 400
@@ -690,9 +721,9 @@ def test_only_the_web_ui_can_add_as_the_owner(served):
     assert served.http("POST", "/v0/admin/s/me/tell", {"source": "x"}, token=token).status == 404
 
 
-def test_browsing_and_web_ui_sign_in_are_only_on_the_socket(served):
+def test_browsing_is_only_on_the_socket(served):
     token = make_token(served, None, "write")
-    for method, path in (("GET", "/v0/admin/s/me/browse"), ("GET", "/v0/admin/s/me/browse/search?q=x"), ("POST", "/v0/admin/ui/link"), ("POST", "/v0/admin/ui/sign-in")):
+    for method, path in (("GET", "/v0/admin/s/me/browse"), ("GET", "/v0/admin/s/me/browse/search?q=x"), ("GET", "/v0/admin/me"), ("POST", "/v0/admin/sign-out")):
         assert served.http(method, path, {} if method == "POST" else None, token=token).status == 404
     assert served.local("GET", "/v0/admin/s/me/browse").body["space"] == "me"
     assert served.local("GET", "/v0/admin/s/me/browse/page?path=pages/reference/none.md").status == 404

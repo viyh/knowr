@@ -301,7 +301,7 @@ def to_check(space: Space, index: Index) -> list[Group]:
     files do now, or what a person took out."""
     standing = look(space, index)
     with index.reading() as snapshot:
-        facts = distill.known(snapshot.con, space.approvals)
+        facts = distill.known(snapshot.con, space.approvals, space.senders)
         yours, dates = {claim_id for claim_id, info in facts.items() if info.yours}, {claim_id: info.since for claim_id, info in facts.items() if not info.yours}
         rows, skip, looked = close.claims(snapshot.con) + close.reworded(snapshot.con, yours), disputed(snapshot.con), before(space, snapshot.con)
         settings, rules = snapshot.config, projects.rules(snapshot.con, approvals.your_files(space.approvals))
@@ -335,7 +335,7 @@ def repeats(space: Space, index: Index) -> list[Group]:
         return []
     found = []
     with index.reading() as snapshot:
-        facts = distill.known(snapshot.con, space.approvals)
+        facts = distill.known(snapshot.con, space.approvals, space.senders)
         recorded = dict(snapshot.con.execute("SELECT claim_id, recorded_from FROM current_claim").fetchall())
         looked, skip = before(space, snapshot.con), disputed(snapshot.con)
         cutoff = min(snapshot.config["check"][key] for key in ("similar", "same_page"))

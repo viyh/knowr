@@ -107,7 +107,7 @@ def watch(
     def replaced() -> bool:
         """Whether the change in progress has changed or closed since it was listed. When knowr can't say, it hasn't."""
         try:
-            listing = client.get("admin", "s", current, "changes")["changes"]
+            listing = client.get("s", current, "queue")["changes"]
         except (Unreachable, ServiceError):
             return False
         return not any((item["change"], item["head"], item["status"]) == (change, heads[key], "queued") for item in listing)
@@ -153,7 +153,7 @@ def watch(
         try:
             names = spaces() if spaces is not None else [space]
             for current in names:
-                listing = client.get("admin", "s", current, "changes")["changes"]
+                listing = client.get("s", current, "queue")["changes"]
                 heads |= {(current, item["change"]): item["head"] for item in listing if item["status"] == "queued"}
                 defrags |= {(current, item["change"]) for item in listing if item.get("origins") == ["told via defrag"]}
         except (Unreachable, ServiceError) as error:

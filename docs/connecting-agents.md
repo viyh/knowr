@@ -6,7 +6,7 @@ knowr gives every agent the same three tools, over [MCP](https://modelcontextpro
 knowr connect claude-code --apply
 ```
 
-This shows what it would change in the agent's settings, asks, and then changes it: it adds knowr's tools, with the agent's own command, and knowr's [hooks](#hooks). It works with `claude-code`, `codex`, `agy`, and `copilot`, which is GitHub Copilot CLI. Everything else in the settings stays as it is, and so does anything of knowr's that's there already.
+This shows what it would change in the agent's settings, asks, and then changes it: it adds knowr's tools, with a token of the agent's own, and knowr's [hooks](#hooks). It works with `claude-code`, `codex`, `agy`, and `copilot`, which is GitHub Copilot CLI. Everything else in the settings stays as it is, and so does anything of knowr's that's there already.
 
 To do it by hand, or for another agent, leave out `--apply`. It prints what to run or paste, and changes nothing. **Connect an agent**, on the web UI's Health page, shows the same.
 
@@ -18,9 +18,40 @@ To do it by hand, or for another agent, leave out `--apply`. It prints what to r
 | Copilot CLI | `knowr connect copilot --apply` | Yes | Yes |
 | Claude Desktop | `knowr connect claude-desktop` | Yes | No |
 | Ollama | [`knowr-chat`](#chat-with-a-local-model) | Yes | Built in |
-| Any other MCP client | `docker exec -i knowr knowr mcp`, over stdio | Yes | No |
+| Any other MCP client | [With a token](#other-clients) | Yes | No |
 
-Agents on this computer connect through `docker exec` and need no token. One that can't run `docker` connects [over HTTP](#over-http).
+Agents connect to `http://127.0.0.1:8765`, which only this computer can reach.
+
+## Each agent's ID and token
+
+Every program that connects is a **client**, with an ID, a token, and permissions of its own, and it belongs to one user. The same agent on two computers is two clients, so you can tell them apart and remove one without the other.
+
+- **Its name** is what the agent calls itself, then the computer's name, such as `claude-code-desk` or `codex-mcp-client-laptop`. Its ID, such as `c_4tq9m2x7h3wd`, never changes.
+- **Its token** is in `~/.config/knowr`, in a file that only you can read, where the hooks and Claude Code read it. Codex, agy, and Copilot CLI also keep a copy in their own settings, which only you can read either.
+- **To see your clients,** run `knowr client list`, or open **Health** in the web UI. Each shows when it was last used.
+- **To cut one off,** choose **Edit**, then **Remove**, or run `knowr client remove NAME`. Its token stops working at once. `knowr connect AGENT --apply` connects the agent again, with a new one.
+- **To give a client you set up yourself a new token,** choose **Edit**, then **Regenerate token**, or run `knowr client regenerate NAME`.
+
+A client that isn't used for 90 days stops working until it gets a new token.
+
+## What a client may do
+
+A new agent may `ask` and `tell`. To let one [distill](distill.md) too, choose **Edit** next to it on the Health page, or name everything it may do:
+
+```bash
+knowr client set claude-code-desk --allow ask --allow tell --allow distill
+```
+
+An agent sees only the tools it may use, so start a new session after a change.
+
+| Type | May have | Starts with |
+|---|---|---|
+| `agent` | `ask`, `tell`, `distill` | `ask`, `tell` |
+| `automation`, for a script | `ask`, `tell` | `ask`, and it always has an end date |
+| `vacuum` | Sending memory files | The same |
+| `distill` | `distill`, in every space | The same |
+
+No client can review, undo, or erase anything, change a setting, or manage users and clients, whatever it's given. Those take a person who has signed in. A client also can't do more than its user may, in the spaces it was added for.
 
 ## Hooks
 
@@ -76,23 +107,23 @@ With no question, it starts a chat: `/clear` starts over, and `/bye` exits. What
 - `KNOWR_CONTAINER` names knowr's container (default: `knowr`).
 - `OLLAMA_HOST` is where Ollama answers, as Ollama reads it (default: `127.0.0.1:11434`).
 
-## Over HTTP
+## Other clients
 
-An agent that can't run `docker` connects to `http://127.0.0.1:8765/mcp` with a token. [Publish the port](security.md#network-access-and-tokens) on loopback first. Then this prints the steps for Claude Code or Codex on macOS, which keep the token in the Keychain:
+For any other MCP client, or a script, add a client. This prints its token, once:
 
 ```bash
-knowr connect claude-code --http
+knowr client add my-agent
+knowr client add nightly-report --type automation --expires 2027-06-30T00:00:00Z
 ```
 
-- **Claude Code** runs a `headersHelper` command at each connection, which prints the token from the Keychain as an `Authorization` header. Nothing is cached in its config.
-- **Codex** reads the token from `KNOWR_TOKEN`, which the printed command sets from the Keychain when you start it.
-- **On Linux, or with another client,** make a token with `knowr token create NAME --scope write`, keep it in your secret store, and send it as `Authorization: Bearer TOKEN`.
+- **Over HTTP:** connect to `http://127.0.0.1:8765/mcp`, and send the token as `Authorization: Bearer TOKEN`. A script can use [the API](../spec/12-interfaces.md#http) on the same port.
+- **Over stdio:** run `docker exec -i --env KNOWR_TOKEN knowr knowr mcp`, with the token in `KNOWR_TOKEN`. Claude Desktop connects this way.
 
-`read` tokens can `ask`, and `write` tokens can also `tell` and `distill`. knowr records the token's name with each source. Revoke one on the Health page, or with `knowr token revoke NAME`.
+Keep the token in a file that only you can read or in a secret store, never on a command line, where other programs can see it.
 
 ## While knowr is down
 
-`tell` doesn't queue: an agent's MCP connection runs through the knowr container, so when knowr is down there's nothing to hold the text. The fallback is the agent's own memory files, which the [vacuum](vacuum.md) reads and sends once knowr is back:
+`tell` doesn't queue: when knowr is down, there's nothing to hold the text. The fallback is the agent's own memory files, which the [vacuum](vacuum.md) reads and sends once knowr is back:
 
 - **knowr's instructions and `tell`'s error** say to keep the text in the agent's own memory files when `tell` fails because knowr is down.
 - **An agent that starts while knowr is down** gets no knowr tools and no instructions. For Claude Code, `knowr connect claude-code` prints a line to add to `~/.claude/CLAUDE.md` that covers this case.

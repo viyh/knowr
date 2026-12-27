@@ -39,7 +39,7 @@ def value(box, form):
     return {{
         "{{{{.Id}}}}": "id", "{{{{.State.Running}}}} {{{{.State.Restarting}}}}": f"{{str(box['running']).lower()}} false", "{{{{.Image}}}}": box["image"], "{{{{.Config.Image}}}}": box["ref"], "{{{{range .Mounts}}}}{{{{.Destination}}}} {{{{end}}}}": " ".join(box.get("sees", [])),
         '{{{{index .Config.Labels "knowr.options"}}}}': label, '{{{{join .Config.Cmd " "}}}}': box["cmd"],
-    }}.get(form, f"{{box['image']}} {{box['socket']}}")
+    }}.get(form, box.get("port", "8765") if "PortBindings" in form else "bridge" if "NetworkMode" in form else f"{{box['image']}} {{box['socket']}}")
 
 
 if args[0] == "inspect" and args[1] == "--type":
@@ -54,6 +54,8 @@ if args[0] == "exec":
         done(state["script"]) if box["image"] not in state["bare"] else done("no such file", 1)
     if args[2] == "python":
         done(subprocess.run([sys.executable, *args[3:]], capture_output=True, text=True).stdout.strip() if "datetime" in args[4] else "")
+    if args[2] == "sh" and "KNOWR_PORT" in args[4]:
+        done("8765")
     if args[2] == "sh":
         done("\\n".join(state["keys"]))
     asked = " ".join(args[3:5])
@@ -71,6 +73,8 @@ if args[0] == "run" and "knowr.container" in args[-1]:
     done("--env 'NOTE=two words' -v /srv/knowr:/data") if not state["refuses"] else done(state["refuses"], 1)
 if args[0] == "run" and "cat" in args:
     done(state["host"])
+if args[0] == "run" and "--entrypoint" in args:
+    done("the port is already allocated", 125) if state["taken"] else done()
 if args[0] == "run":
     name, ref = args[args.index("--name") + 1], args[-1]
     there[name] = {{"image": images[ref], "ref": ref, "running": images[ref] not in state["broken"], "labels": {{}}, "cmd": "", "socket": "new", "args": args}}
@@ -101,7 +105,7 @@ class Docker:
         (self.bin / "docker").chmod(0o755)
         self.state = {
             "containers": {}, "images": {"viyh/knowr": "one"}, "newest": {"viyh/knowr": "two"}, "untagged": ["one"], "broken": [], "bare": [], "removed": [], "calls": [],
-            "refuses": "", "interrupt": False, "taken": False, "keys": [], "host": SCRIPT.read_text().rstrip(), "script": WATCHER, "answers": {"--version": ["knowr 2.0", 0], "vacuum --mounts": ["knowr: no folders are listed", 1], "model use": ["knowr: no model is chosen", 1], "knowr ui": ["http://127.0.0.1:8767/#a-link", 0], "ui": ["http://127.0.0.1:8767/#a-link", 0]},
+            "refuses": "", "interrupt": False, "taken": False, "keys": [], "host": SCRIPT.read_text().rstrip(), "script": WATCHER, "answers": {"--version": ["knowr 2.0", 0], "vacuum --mounts": ["knowr: no folders are listed", 1], "model use": ["knowr: no model is chosen", 1], "setup": ["http://127.0.0.1:8767/#setup=a-code", 0]},
         }
 
     def add(self, name: str, *, options: str = "", cmd: str = "", running: bool = True, image: str = "one") -> None:
@@ -157,6 +161,26 @@ def test_update_does_nothing_without_a_newer_image(docker):
     result = docker.knowr("update")
     assert (result.returncode, result.stdout) == (0, "Getting viyh/knowr\nknowr is up to date\n")
     assert not [call for call in docker.state["calls"] if call[0] in ("stop", "rename", "rm")]
+
+
+def test_update_opens_the_port_agents_connect_to(docker):
+    docker.state["containers"]["knowr"]["port"] = ""
+    assert docker.knowr("update").returncode == 0
+    assert docker.state["containers"]["knowr"]["args"][-3:] == ["-p", "127.0.0.1:8765:8765", "viyh/knowr"]
+
+
+def test_update_opens_another_port_when_asked_even_without_a_newer_image(docker):
+    docker.state["newest"]["viyh/knowr"] = "one"
+    docker.state["containers"]["knowr"]["port"] = ""
+    assert docker.knowr("update", "--agent-port", "9765").returncode == 0
+    assert {"127.0.0.1:9765:8765", "KNOWR_AGENT_PORT=9765"} <= set(docker.state["containers"]["knowr"]["args"])
+
+
+def test_update_leaves_a_port_thats_in_use(docker):
+    docker.state["containers"]["knowr"]["port"], docker.state["taken"] = "", True
+    refused = docker.knowr("update", "--agent-port", "9765")
+    assert refused.returncode == 1 and "port 9765 is in use; nothing changed" in refused.stderr and docker.running() == {"knowr": "one"}
+    assert "knowr update --agent-port PORT opens another" in docker.knowr("update").stdout
 
 
 @pytest.mark.parametrize("fails", ["broken", "interrupt"])
@@ -290,21 +314,28 @@ def test_install_puts_the_command_in_place_and_starts_knowr(docker, capsys, monk
     data, me = docker.home / "knowr", f"{os.getuid()}:{os.getgid()}"
     assert data.stat().st_mode & 0o777 == 0o700
     started = docker.state["containers"]["knowr"]["args"]
-    assert started[:12] == ["run", "-d", "--name", "knowr", "--restart", "unless-stopped", "--user", me, "-v", f"{data}:/data", "-p", "127.0.0.1:8767:8767"]
+    assert started[:14] == ["run", "-d", "--name", "knowr", "--restart", "unless-stopped", "--user", me, "-v", f"{data}:/data", "-p", "127.0.0.1:8767:8767", "-p", "127.0.0.1:8765:8765"]
     assert started[-1] == "viyh/knowr" and "-e" not in started
-    for line in (f"with its data in {data}", "http://127.0.0.1:8767/#a-link", 'export PATH="$HOME/.local/bin:$PATH"', "knowr connect claude-code"):
+    for line in (f"with its data in {data}", "http://127.0.0.1:8767/#setup=a-code", 'export PATH="$HOME/.local/bin:$PATH"', "knowr connect claude-code"):
         assert line in result.stdout
+
+
+def test_install_with_data_that_has_an_owner_says_where_to_sign_in(docker):
+    docker.state["containers"].clear()
+    docker.state["answers"]["setup"] = ["knowr: knowr has an owner already", 1]
+    result = docker.knowr("install")
+    assert result.returncode == 0 and "To sign in, open http://127.0.0.1:8767\n" in result.stdout and "knowr connect claude-code" in result.stdout
 
 
 def test_install_takes_a_folder_a_port_and_an_image(docker, capsys, monkeypatch):
     docker.state["containers"].clear()
     docker.state["images"]["viyh/knowr:next"] = "two"
-    piped = printed(capsys, monkeypatch, "--data", "my notes", "--port", "9767", "--image", "viyh/knowr:next")
+    piped = printed(capsys, monkeypatch, "--data", "my notes", "--port", "9767", "--agent-port", "9765", "--image", "viyh/knowr:next")
     result = docker.knowr(piped=piped, KNOWR_CONTAINER="kb", PATH=f"{docker.bin}{os.pathsep}{docker.command.parent}{os.pathsep}{os.environ['PATH']}")
     assert result.returncode == 0, result.stderr
     started = docker.state["containers"]["kb"]["args"]
-    assert f"{docker.home}/my notes:/data" in started and "127.0.0.1:9767:9767" in started and started[-1] == "viyh/knowr:next"
-    assert [started[at + 1] for at, part in enumerate(started) if part == "-e"] == ["KNOWR_UI_PORT=9767", "KNOWR_CONTAINER=kb"]
+    assert f"{docker.home}/my notes:/data" in started and "127.0.0.1:9767:9767" in started and "127.0.0.1:9765:8765" in started and started[-1] == "viyh/knowr:next"
+    assert [started[at + 1] for at, part in enumerate(started) if part == "-e"] == ["KNOWR_UI_PORT=9767", "KNOWR_AGENT_PORT=9765", "KNOWR_CONTAINER=kb"]
     assert "add its folder to your PATH" not in result.stdout
 
 
@@ -330,7 +361,7 @@ def test_an_install_that_fails_leaves_no_container(docker, fails):
     assert docker.state["containers"] == {}
 
 
-@pytest.mark.parametrize(("args", "error"), [(["--data", "a:b"], "a colon"), (["--port", "web"], "needs a number")])
+@pytest.mark.parametrize(("args", "error"), [(["--data", "a:b"], "a colon"), (["--port", "web"], "need a number"), (["--agent-port", "web"], "need a number")])
 def test_install_refuses_what_docker_cant_use(docker, args, error):
     docker.state["containers"].clear()
     result = docker.knowr("install", *args)
@@ -364,7 +395,7 @@ def test_vacuum_runs_the_images_script(docker):
     assert stopped.returncode == 1 and "try knowr start" in stopped.stderr
 
 
-@pytest.mark.parametrize("args", [["start", "now"], ["stop", "--force"], ["update", "--image"], ["update", "now"], ["install", "here"], ["install", "--data"]])
+@pytest.mark.parametrize("args", [["start", "now"], ["stop", "--force"], ["update", "--image"], ["update", "now"], ["update", "--agent-port"], ["install", "here"], ["install", "--data"], ["login", "me"], ["logout", "now"]])
 def test_usage_errors(docker, args):
     result = docker.knowr(*args)
     assert result.returncode == 2 and result.stderr.startswith("Usage: knowr install")

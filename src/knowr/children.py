@@ -53,14 +53,14 @@ class Child:
 
 
 class WebUI(Child):
-    """knowr-ui, the web UI, on a port of its own. It calls the local socket for people who have signed in."""
+    """knowr-ui, the web UI, on a port of its own. It calls the local socket with each user's own sign-in."""
 
-    def __init__(self, command: str, api_socket: Path, port: int, sessions: Path):
-        super().__init__("the web UI", [command, "--port", str(port), "--sessions", str(sessions)], {"KNOWR_SOCKET": str(api_socket)})
+    def __init__(self, command: str, api_socket: Path, port: int):
+        super().__init__("the web UI", [command, "--port", str(port)], {"KNOWR_SOCKET": str(api_socket)})
         self.port = port
 
     @classmethod
-    def from_env(cls, api_socket: Path, api_port: int, sessions: Path) -> "WebUI | None":
+    def from_env(cls, api_socket: Path, api_port: int) -> "WebUI | None":
         """The web UI on the port KNOWR_UI_PORT names, or None when it isn't set."""
         text = os.environ.get("KNOWR_UI_PORT")
         if not text:
@@ -70,7 +70,7 @@ class WebUI(Child):
         command = shutil.which("knowr-ui")
         if command is None:
             raise StartError("KNOWR_UI_PORT is set, but the knowr-ui package isn't installed")
-        return cls(command, api_socket, int(text), sessions)
+        return cls(command, api_socket, int(text))
 
 
 class Adapter(Child):
@@ -81,17 +81,17 @@ class Adapter(Child):
     WAIT = 15.0
     TIMEOUT = 600.0
 
-    def __init__(self, command: str, path: Path, api_socket: Path, port: int):
-        super().__init__("the MCP adapter", [command, "--http", str(path)], {"KNOWR_SOCKET": str(api_socket), "KNOWR_PORT": str(port)})
+    def __init__(self, command: str, path: Path, api_socket: Path, port: int, token: str):
+        super().__init__("the MCP adapter", [command, "--http", str(path)], {"KNOWR_SOCKET": str(api_socket), "KNOWR_PORT": str(port), "KNOWR_TOKEN": token})
         self.path = path
 
     @classmethod
-    def find(cls, path: Path, api_socket: Path, port: int) -> "Adapter | None":
+    def find(cls, path: Path, api_socket: Path, port: int, token: str) -> "Adapter | None":
         command = shutil.which("knowr-mcp")
         if command is None:
             log.info("MCP over HTTP is off: the knowr-mcp package isn't installed")
             return None
-        return cls(command, path, api_socket, port)
+        return cls(command, path, api_socket, port, token)
 
     def clean(self) -> None:
         with contextlib.suppress(FileNotFoundError):

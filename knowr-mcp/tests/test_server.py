@@ -51,9 +51,9 @@ def socket_path(service):
     return service[0]
 
 
-def session(socket_path: Path, calls):
+def session(socket_path: Path, calls, **env):
     """Runs calls(client) against knowr-mcp started over stdio, and returns what it returns."""
-    parameters = StdioServerParameters(command=str(BIN / "knowr-mcp"), env={"KNOWR_SOCKET": str(socket_path)})
+    parameters = StdioServerParameters(command=str(BIN / "knowr-mcp"), env={"KNOWR_SOCKET": str(socket_path), **env})
 
     async def run():
         async with Client(parameters, read_timeout_seconds=60) as client:
@@ -75,7 +75,7 @@ def test_tools_and_instructions(socket_path):
     assert "\nme: Personal knowledge: facts, decisions, preferences, procedures, and status." in instructions
     by_name = {tool.name: tool for tool in tools}
     assert set(by_name) == {"ask", "tell", "distill"}
-    assert "call distill, fill in the worksheet" in instructions
+    assert "call tell with the text" in instructions and "call distill, fill in the worksheet" in instructions
     assert set(by_name["ask"].input_schema["properties"]) == {"query", "page", "map", "budget", "as_of", "archived", "space"}
     assert by_name["ask"].input_schema.get("required", []) == []
     assert set(by_name["tell"].input_schema["properties"]) == {"source", "note", "space", "confirm_personal_data"}
@@ -274,7 +274,7 @@ def test_distill_hands_out_a_worksheet_and_takes_operations(socket_path):
 def test_over_http_a_team_token_sees_its_own_space(service):
     socket_path, port = service
     knowr(socket_path, "space", "create", "crew", "--team")
-    alice = token(socket_path, "alice.claude-code", "write", "crew")
+    alice = token(socket_path, "claude-code", "write", "crew")
 
     async def as_alice(client):
         told = await client.call_tool("tell", {"source": "The crew deploys on Thursdays."})
@@ -297,7 +297,11 @@ def knowr(socket_path: Path, *args: str) -> str:
 def token(socket_path: Path, name: str, scope: str, *spaces: str) -> str:
     """A new token, for the default space unless spaces are given, made with knowr's own command."""
     result = subprocess.run(
-        [str(BIN / "knowr"), "token", "create", name, "--scope", scope, *[arg for space in spaces for arg in ("--space", space)]],
+        [
+            str(BIN / "knowr"), "client", "add", name,
+            *[arg for permission in (("ask",) if scope == "read" else ("ask", "tell", "distill")) for arg in ("--allow", permission)],
+            *[arg for space in spaces for arg in ("--space", space)],
+        ],
         env={**os.environ, "KNOWR_SOCKET": str(socket_path)},
         capture_output=True,
         text=True,
@@ -361,10 +365,11 @@ def test_mcp_over_http_acts_with_the_callers_token(service):
         return client.instructions, tools, found, refused
 
     instructions, tools, found, refused = over_http(port, reader, as_reader)
-    assert instructions.startswith("knowr is the knowledge base for this space.") and tools == {"ask", "tell", "distill"}
+    assert instructions.startswith("knowr is the knowledge base for this space.") and tools == {"ask"}
+    assert "call tell" not in instructions and "call distill" not in instructions
     assert "\nme: Personal knowledge" in instructions
     assert not found.is_error
-    assert refused.is_error and "this token can only read space me" in text(refused)
+    assert refused.is_error and "this client can't do this in space me: it needs tell" in text(refused)
 
     async def as_writer(client):
         return await client.call_tool("tell", {"source": "The http test box runs Debian 13.", "note": "over HTTP"})
@@ -376,24 +381,39 @@ def test_mcp_over_http_acts_with_the_callers_token(service):
     envelope_path = stored["source"].rsplit(".", 1)[0] + ".json"
     shown = subprocess.run(["git", "-C", str(repo), "show", f"knowr/c/{stored['change']}:{envelope_path}"], capture_output=True, text=True, check=True)
     envelope = json.loads(shown.stdout)
-    assert (envelope["channel"], envelope["token"], envelope["note"]) == ("mcp", "http-writer", "over HTTP")
-    assert envelope["client"]
+    assert (envelope["channel"], envelope["token"], envelope["note"]) == ("mcp", None, "over HTTP")
+    assert envelope["client"] and envelope["client_id"].startswith("c_") and envelope["user_id"].startswith("u_")
 
 
-@pytest.mark.parametrize("name, tool", [("claude-code", "claude-code"), ("codex-mcp-client", "codex"), ("antigravity-client", "agy"), ("copilot-cli", "copilot"), ("leaver", None)])
-def test_ask_says_which_agent_asks(socket_path, name, tool):
-    bodies = []
+def test_mcp_over_stdio_acts_with_the_token_its_given(service):
+    socket_path, _ = service
+
+    async def tell(client):
+        return await client.call_tool("tell", {"source": "The stdio test box runs Debian 13."})
+
+    reader, writer = token(socket_path, "stdio-reader", "read"), token(socket_path, "stdio-writer", "write")
+    refused = session(socket_path, tell, KNOWR_TOKEN=reader)
+    assert refused.is_error and "Unknown tool: tell" in text(refused)
+    stored = json.loads(text(session(socket_path, tell, KNOWR_TOKEN=writer)))
+    repo = socket_path.parent.parent / "data" / "spaces" / "me"
+    envelope_path = stored["source"].rsplit(".", 1)[0] + ".json"
+    shown = subprocess.run(["git", "-C", str(repo), "show", f"knowr/c/{stored['change']}:{envelope_path}"], capture_output=True, text=True, check=True)
+    assert json.loads(shown.stdout)["client_id"].startswith("c_")
+
+
+def test_ask_says_which_agent_asks(socket_path):
+    named = []
 
     class Service(server.Client):
-        def request(self, method, parts, body=None, *args, **options):
+        def request(self, method, parts, body=None, headers=None, **options):
             if parts[-1] == "ask":
-                bodies.append(body)
-            return super().request(method, parts, body, *args, **options)
+                named.append(headers["User-Agent"].split()[0])
+            return super().request(method, parts, body, headers, **options)
 
     async def run():
         client = Service(str(socket_path))
-        async with Client(server.build(client, server.connect(client, 5)), client_info=Implementation(name=name, version="1")) as session:
+        async with Client(server.build(client, server.connect(client, 5)), client_info=Implementation(name="codex-mcp-client", version="1")) as session:
             return await session.call_tool("ask", {})
 
     assert not asyncio.run(run()).is_error
-    assert bodies[0].get("tool") == tool
+    assert named == ["codex-mcp-client/1"]

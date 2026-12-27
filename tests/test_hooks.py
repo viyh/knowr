@@ -208,3 +208,32 @@ def test_agy_gets_the_map_at_session_start_and_an_empty_object_for_nothing(notes
 def test_the_sessions_folder_is_sent_only_when_it_can_be_looked_up(cwd, folder):
     event = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "NAS", "cwd": cwd})
     assert hooks.read("codex", event).folder == folder
+
+
+@pytest.mark.parametrize(
+    "names, tool",
+    [
+        (("claude-code", None), "claude-code"),
+        (("codex-mcp-client", "press-desk"), "codex"),
+        (("curl", "antigravity-client-desk"), "agy"),
+        (("agy", None), "agy"),
+        (("Copilot-CLI", None), "copilot"),
+        (("claude-ai", "leaver"), None),
+        ((None, None), None),
+    ],
+)
+def test_an_agent_is_known_by_its_programs_name_or_its_clients(names, tool):
+    assert hooks.named(*names) == tool
+
+
+@pytest.mark.parametrize("tool", list(hooks.TOOLS))
+def test_a_hook_gets_the_same_over_http_as_from_the_command(notes, tool):
+    token = notes.client(f"{tool}-hooks", "ask")
+    for event in (prompt("When does the NAS scrub its pool?"), prompt("Nothing here matches at all"), {"session_id": "s2", "hook_event_name": "SessionStart", "cwd": "/work"}):
+        sent = json.dumps(event).encode()
+        answer = notes.http("POST", f"/v0/s/_/hook/{tool}", sent, token=token)
+        assert answer.status == 200, answer.body
+        assert (answer.body or {}) == json.loads(notes.cli("hook", tool, input=sent.decode()).stdout or "{}")
+    assert notes.http("POST", f"/v0/s/_/hook/{tool}", sent).status == 401
+    assert notes.http("POST", f"/v0/s/_/hook/{tool}", b"not json", token=token).status == 200
+    assert notes.http("POST", "/v0/s/_/hook/another", sent, token=token).status == 404

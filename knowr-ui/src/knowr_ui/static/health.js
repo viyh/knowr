@@ -3,7 +3,7 @@
 import { CHANGES, activityList } from "./activity.js";
 import * as api from "./api.js";
 import { link, press, refresh, state } from "./app.js";
-import { connecting, guide } from "./connect.js";
+import { connecting, copyable, guide } from "./connect.js";
 import { box, count, facts, fill, full, h, hostCommand, icon, seconds } from "./dom.js";
 import { TERMS, info } from "./help.js";
 
@@ -20,7 +20,8 @@ const SVG = "http://www.w3.org/2000/svg";
 
 let offset = 0;
 const opened = new Set();
-let revoking = null;
+let doing = null;
+let made = null;
 let switching = null;
 let finding = null;
 let resending = false;
@@ -218,7 +219,7 @@ export const went = (health, change) => {
 function distilling(health) {
   const { model: chosen, models } = health.distilling;
   const parts = watchers(health);
-  if (!parts.length) return none("No model is running. New sources are searchable right away, and agents can turn them into claims. To do that automatically, choose a model on the Configuration page, then run ", h("code", null, hostCommand("start")), " in a terminal.");
+  if (!parts.length) return none("No model is running. New sources are searchable right away, and an agent that may distill can turn them into claims. To do that automatically, choose a model on the Configuration page, then run ", h("code", null, hostCommand("start")), " in a terminal.");
   return parts.map((part) => {
     const { name, model, working, queue, checked, interval, totals, limit, used, problem, given_up: failed } = part.state;
     const next = replaced(health, part);
@@ -423,34 +424,83 @@ function longList(name, limit, items, build, redraw) {
 
 const sessions = (health) => health.parts.filter((part) => part.part === "mcp");
 
+/** Who can connect, what connects now, and what still does without a token. */
 function connections(health, redraw, update) {
   const act = async (event, run, message) => {
     await press(event.currentTarget, run, message);
-    revoking = null;
+    doing = null;
     await update();
     redraw();
   };
-  const ask = (token) => {
-    revoking = token;
+  const ask = (what) => {
+    doing = what;
     redraw();
   };
+  const button = (name, look, sign, key, onclick) => h("button", { class: look, "data-act": key, onclick }, icon(sign), name);
+  const actions = (client) => {
+    const sure = (question, yes, run, message) => [h("span", null, question), h("button", { class: "danger", "data-act": doing, onclick: (event) => act(event, run, message) }, yes), h("button", { onclick: () => ask(null) }, "Cancel")];
+    if (doing === `remove ${client.id}`) return sure("Remove this client?", "Remove", async () => { await api.removeClient(client.id); if (made?.client.id === client.id) made = null; }, `Removed ${client.name}`);
+    if (doing === `regenerate ${client.id}`) return sure("The current token will stop working. Regenerate it?", "Regenerate", async () => { made = await api.regenerateToken(client.id); }, `${client.name} has a new token`);
+    const edit = () => ask({ edit: client.id, given: new Set(client.permissions) });
+    if (doing?.edit !== client.id) return button("Edit", "", "sliders", `edit ${client.id}`, edit);
+    const pick = (one) => h("input", { type: "checkbox", value: one, checked: doing.given.has(one), onchange: (event) => doing.given[event.target.checked ? "add" : "delete"](one) });
+    const { most } = health.client_types[client.type];
+    return [most.length > 1 && most.map((one) => h("label", null, pick(one), h("span", null, one))),
+      most.length > 1 && h("button", { class: "primary", onclick: (event) => act(event, () => api.changeClient(client.id, [...doing.given]), `Changed ${client.name}`) }, "Save"),
+      h("button", { onclick: () => ask(null) }, "Cancel"),
+      button("Regenerate token", "", "key", `regenerate ${client.id}`, () => ask(`regenerate ${client.id}`)), button("Remove", "mark-remove", "close", `remove ${client.id}`, () => ask(`remove ${client.id}`))];
+  };
   const leave = (part) => part.leaving ? h("span", { class: "faint" }, "Disconnecting")
-    : h("button", { class: "mark-hold", "data-act": `disconnect ${part.id}`, onclick: (event) => act(event, () => api.disconnect(part.id), "It ends within a few seconds. Its agent can connect again.") }, icon("out"), "Disconnect");
-  const revoke = ({ token }) => revoking !== token ? h("button", { class: "mark-remove", "data-act": `revoke ${token}`, onclick: () => ask(token) }, icon("close"), "Revoke")
-    : [h("span", null, "Revoke it for good?"), h("button", { class: "danger", "data-act": `revoke ${token}`, "aria-label": `Revoke ${token} for good`, onclick: (event) => act(event, () => api.revoke(token), `Revoked ${token}`) }, "Revoke"), h("button", { onclick: () => ask(null) }, "Cancel")];
-  const rows = [
-    ...sessions(health).map((part) => [[part.client ?? part.state.client ?? "An MCP client", part.version], "Open session", part.started, since(part.started), part.state.calls, leave(part)]),
-    ...health.tokens.map((token) => [[token.client ?? "An HTTP client", token.version], `Token ${token.token}`, token.last, since(token.last, " ago"), token.requests, revoke(token)]),
-  ].sort((a, b) => b[2].localeCompare(a[2]));
+    : button("Disconnect", "mark-hold", "out", `disconnect ${part.id}`, (event) => act(event, () => api.disconnect(part.id), "It ends within a few seconds. Its agent can connect again."));
+  const table = (titles, rows) => h("table", { class: "connections" },
+    h("thead", null, h("tr", null, titles.map((title) => h("th", { scope: "col" }, title)), h("th", { scope: "col", "aria-label": "Actions" }))),
+    h("tbody", null, rows.map(([cells, doable]) => h("tr", null, cells.map((cell, at) => h("td", { "data-label": titles[at] }, cell)), h("td", null, h("div", { class: "controls" }, doable))))));
+  const named = (name, note) => [h("strong", null, name), note && [" ", h("span", { class: "faint" }, note)]];
+  const several = new Set(health.clients.map((client) => client.user).filter(Boolean)).size > 1;
+  const clients = [...health.clients].sort((a, b) => (b.last_used ?? "").localeCompare(a.last_used ?? ""));
+  const open = sessions(health);
   return [
-    rows.length === 0 ? none("No agent is connected right now.") : longList("connections", MANY, rows, (shown) => h("table", null,
-      h("thead", null, h("tr", null, ["Client", "Connects with", "Open for, or last used", "Calls, last 7 days"].map((title) => h("th", { scope: "col" }, title)), h("th", { scope: "col", "aria-label": "Actions" }))),
-      h("tbody", null, shown.map(([[client, version], how, , when, calls, action]) => h("tr", null, h("td", null, h("strong", null, client), version && [" ", h("span", { class: "faint" }, version)]), h("td", null, how), h("td", null, when), h("td", null, calls.toLocaleString()), h("td", null, h("div", { class: "controls" }, action)))))), redraw),
+    health.no_token.length > 0 && h("p", { class: "problem" }, "Connected without a token since knowr started: ", health.no_token.map(({ client, last }, at) => [at > 0 && ", ", h("strong", null, client), " (", since(last, " ago"), ")"]), ". Connect each agent again to give it a token, and sign in with knowr login for commands."),
+    made && h("div", { class: "made" },
+      h("p", null, "Token for ", h("strong", null, made.client.name), ". Copy it now. You won't be able to see it again."), copyable(made.token),
+      h("button", { onclick: () => { made = null; redraw(); } }, "Done")),
+    clients.length === 0 ? none("No clients yet.") : longList("connections", MANY, clients, (shown) => table(["Client", ...(several ? ["User"] : []), "Permissions", "Spaces", "Last used", "Calls, last 7 days"], shown.map((client) => [[
+      named(client.name, `${client.id}${client.recent?.version ? `, version ${client.recent.version}` : ""}`), ...(several ? [client.user ?? "Everyone"] : []), client.permissions.join(", "), client.spaces.join(", ") || "All",
+      client.expired ? h("span", { class: "problem" }, "Expired") : client.last_used ? since(client.last_used, " ago") : "Never", (client.recent?.requests ?? 0).toLocaleString()], actions(client)])), redraw),
+    open.length > 0 && [h("h3", null, "Sessions"), longList("sessions", MANY, open, (shown) => table(["Client", "Connected for", "Calls"], shown.map((part) => [[
+      named(part.client ?? part.state.client ?? "An MCP client", part.version), since(part.started), part.state.calls.toLocaleString()], leave(part)])), redraw)],
     facts([
       ...health.services.map((service) => [service.name, service.running ? "Running" : h("span", { class: "problem" }, "Stopped")]),
       health.refused.count > 0 && [["Refused requests", info("refused")], [health.refused.count.toLocaleString(), ", last ", since(health.refused.last, " ago")]],
     ]),
   ];
+}
+
+/** A form that adds a client in this space, of any type that works for one user. */
+function adding(types, update) {
+  const name = h("input", { required: true, maxlength: "64", placeholder: "such as codex-desk", autocomplete: "off", autocapitalize: "none", spellcheck: "false" });
+  const kind = h("select", { onchange: () => show() }, Object.keys(types).filter((type) => !types[type].shared).map((type) => h("option", { value: type }, type)));
+  const expires = h("input", { type: "date", required: true });
+  const more = h("div", { class: "given" });
+  let boxes = [];
+  const show = () => {
+    const { given, most, dated } = types[kind.value];
+    boxes = (most.length > 1 ? most : []).map((one) => h("input", { type: "checkbox", value: one, checked: given.includes(one) }));
+    fill(more, boxes.map((one) => h("label", null, one, h("span", null, one.value))), dated && h("label", null, h("span", null, "Expires"), expires));
+  };
+  show();
+  const submit = async (event) => {
+    event.preventDefault();
+    const body = { name: name.value.trim(), type: kind.value, spaces: [state.space] };
+    if (boxes.length) body.permissions = boxes.filter((one) => one.checked).map((one) => one.value);
+    if (types[kind.value].dated) body.expires = new Date(`${expires.value}T23:59:59`).toISOString();
+    if (!(await press(event.submitter, async () => { made = await api.addClient(body); }, `Added ${body.name}`))) return;
+    name.value = "";
+    await update();
+  };
+  return h("form", { class: "adding", onsubmit: submit },
+    h("div", { class: "chooser" }, h("label", null, h("span", null, "Name"), name), h("label", null, h("span", null, "Type"), kind)), more,
+    h("p", { class: "faint" }, `It can use the space ${state.space}. You'll see its token once.`), h("button", { class: "primary" }, "Add client"));
 }
 
 const shape = (tag, attributes) => {
@@ -546,7 +596,7 @@ function metrics(health) {
   const sum = (...keys) => totals.reduce((all, item) => keys.reduce((part, key) => part + item[key], all), 0);
   const [took, tokens, done] = [sum("seconds"), sum("tokens"), sum("applied", "waiting", "queued")];
   const open = sessions(health).length;
-  const recent = health.tokens.filter((token) => elapsed(token.last) < HOUR).length;
+  const recent = health.clients.filter((client) => client.recent && elapsed(client.recent.last) < HOUR).length;
   const cell = (name, about, value, note, ...target) => h("div", null, h("dt", null, target.length ? h("a", { href: link(...target) }, name) : name, about), h("dd", null, h("strong", null, value), h("span", null, note)));
   return [
     h("dl", null,
@@ -562,7 +612,7 @@ function metrics(health) {
       cell("Distill speed", info("speed"), tokens && took ? Math.round(tokens / took).toLocaleString() : "-", "tokens/s"),
       cell("Per change", info("pace"), done ? seconds(took / done) : "-", "on average"),
       cell("Vacuumed", info("vacuumed"), count(vacuumed.hour, "file"), "in the last hour"),
-      cell("Connections", info("connections"), (open + recent).toLocaleString(), recent ? `${open} open, ${count(recent, "token")}` : "open now")),
+      cell("Connections", info("connections"), (open + recent).toLocaleString(), recent ? `${open} open, ${count(recent, "client")}` : "open now")),
   ];
 }
 
@@ -608,14 +658,14 @@ export async function healthView(wanted) {
   health = { ...health, did };
   const live = h("p", { class: "live" });
   const boxes = {
-    metrics: [h("div", { class: "metrics" }), metrics, (now) => [now.storage, now.searches, now.vacuumed, now.tokens, now.parts.map((part) => [part.part, part.state.totals]), state.overview, state.open]],
+    metrics: [h("div", { class: "metrics" }), metrics, (now) => [now.storage, now.searches, now.vacuumed, now.clients, now.parts.map((part) => [part.part, part.state.totals]), state.overview, state.open]],
     model: [h("div"), (now) => chooser(now, () => draw("model"), update), (now) => [now.distilling, watchers(now).map((part) => [part.id, part.status, part.paused, part.state.name, Boolean(part.state.working), switching && part.state.queue])]],
     distilling: [h("div"), distilling, (now) => [now.distilling, watchers(now), now.defrag?.open, now.defrag?.running]],
     finder: [h("div"), (now) => searchChooser(now, () => draw("finder"), update, { asked: reindexing(now, redrawSearch, update).question }), (now) => [now.search.model, now.search.models, now.search.enabled, now.search.status]],
     searching: [h("div"), searching, (now) => now.search],
     defrag: [h("div"), defrag, (now) => [now.defrag, now.search.status, STATUS.distilling(now)]],
     vacuum: [h("div"), (now) => vacuum(now, update), vacuums],
-    connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.tokens, now.services, now.refused]],
+    connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.clients, now.no_token, now.services, now.refused, made]],
     resources: [h("div"), resources, (now) => now.resources],
     activity: [h("div"), (now) => (now.did.length ? activityList(now.did) : none("Nothing yet.")), (now) => now.did],
   };
@@ -658,7 +708,7 @@ export async function healthView(wanted) {
     fill(live, h("span", { class: "dot" }), h("span", null, `Live. knowr ${health.version}, running for `, since(health.started)));
     live.classList.remove("stale");
   };
-  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), name === "activity" && h("a", { href: link("activity", "trigger=any") }, "See all"), GUIDES[name] && guide(...GUIDES[name])] }, name === "distilling" && boxes.model[0], name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)));
+  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), name === "activity" && h("a", { href: link("activity", "trigger=any") }, "See all"), GUIDES[name] && guide(...GUIDES[name])] }, name === "distilling" && boxes.model[0], name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)), name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Add a client"), adding(health.client_types, update)));
   draw();
   const page = h("div", { class: "column wide health" },
     h("header", { class: "heading" }, h("div", null, h("h1", null, "Health"), live)),

@@ -76,7 +76,7 @@ def test_archiving_a_page_takes_its_subpages_and_undo_brings_them_back(boats):
         answer(index, page=BOAT)
     assert "diesel" in answer(index, page=BOAT, archived=True).text
     assert browse.page(index, BOAT)["is_archived"]
-    (entry,) = review.recent(space.repo, datetime(2026, 12, 2, tzinfo=UTC))
+    (entry,) = review.recent(space.repo, space.senders, datetime(2026, 12, 2, tzinfo=UTC))
     assert entry["summary"] == "Archived Boat, 3 claims" and entry["decision"] == "archived by sam" and entry["counts"] == {"archive_claim": 3}
     changes = review.detail(space.repo, done["change"])["pages"]
     assert [claim["change"] for changed in changes for claim in changed["claims"]] == ["archived"] * 3

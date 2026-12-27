@@ -15,7 +15,9 @@
     "channel": {"enum": ["mcp", "http", "cli", "ui", "vacuum", "lint", "share", "defrag", "check"]},
     "refers": {"type": "array", "description": "Raw sources on main that the worksheet shows beside this one, for claims to cite.", "items": {"type": "string", "pattern": "^raw/"}},
     "client": {"type": ["string", "null"], "maxLength": 200},
-    "token": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
+    "token": {"type": ["string", "null"], "description": "The name of the network token it came with, for a source from before clients had IDs.", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
+    "user_id": {"type": "string", "description": "The ID of the user whose source it is. A source knowr writes itself has none.", "pattern": "^u_[a-z0-9]{12}$"},
+    "client_id": {"type": "string", "description": "The ID of the client that sent it, if one did.", "pattern": "^c_[a-z0-9]{12}$"},
     "trust": {"enum": ["owner", "agent", "imported"]},
     "note": {"type": ["string", "null"], "maxLength": 2000},
     "personal_data": {

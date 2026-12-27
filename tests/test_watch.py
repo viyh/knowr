@@ -367,7 +367,7 @@ def test_with_spaces_each_round_covers_every_space(monkeypatch):
         def get(self, *parts):
             if parts[0] == "schema":
                 return {"text": "the guide"} if parts[1] == "instructions" else {"type": "object"}
-            return {"changes": [{"change": change, "head": head, "status": "queued"} for change, head in queued[parts[2]].items()]}
+            return {"changes": [{"change": change, "head": head, "status": "queued"} for change, head in queued[parts[1]].items()]}
 
     def distill(client, space, name, entry, change, guide, schema, before_call=None):
         calls.append(f"{space}/{change}")

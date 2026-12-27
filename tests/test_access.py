@@ -188,32 +188,33 @@ def test_what_is_refused_says_why(served, fake):
     assert pick(lost, "space", "status", "reason") == (None, 404, "not-found")
 
 
-def test_the_same_agent_has_an_id_for_each_computer(served):
-    tokens = {name: served.cli("token", "create", name, "--scope", "read").stdout.strip() for name in ("sam.codex-barn", "sam.codex-boat")}
+def test_the_same_agent_with_two_tokens_has_two_ids(served):
+    tokens = {name: served.client(name, "read") for name in ("codex-barn", "codex-boat")}
+    ids = {client["name"]: client["id"] for client in served.local("GET", "/v0/admin/clients").body["clients"]}
     headers = {"User-Agent": "codex-mcp-client/0.5 knowr-mcp/1.0"}
     ask = lambda token: served.http("POST", "/v0/s/me/ask", {}, token=token, headers=headers)
-    found = [new(served, lambda token=token: ask(token))[0]["client_id"] for token in tokens.values()]
-    assert found == ["codex-mcp-client@sam.codex-barn", "codex-mcp-client@sam.codex-boat"]
+    found = [pick(new(served, lambda token=token: ask(token))[0], "client", "client_id", "client_name", "user") for token in tokens.values()]
+    assert found == [("codex-mcp-client", ids[name], name, "local") for name in tokens]
     [here] = new(served, lambda: served.local("POST", "/v0/s/me/ask", {}, headers=headers))
     [hooked] = new(served, lambda: served.cli("hook", "codex", input=json.dumps({"hook_event_name": "SessionStart"})))
     assert here["client_id"] == hooked["client_id"] == "codex-mcp-client@local"
     [stranger] = new(served, lambda: ask("knowr_wrong"))
     assert (stranger["client"], stranger["client_id"]) == ("codex-mcp-client", None)
-    assert logged(served)[0]["client_id"] == "knowr@local"
+    assert pick(logged(served)[0], "client", "client_id") == ("knowr", None)
 
 
 def test_every_use_of_a_token_is_recorded(served):
-    token = served.cli("token", "create", "deck", "--scope", "read").stdout.strip()
-    never = served.local("GET", "/v0/admin/tokens").body["tokens"]
-    assert [item["last_used"] for item in never if item["name"] == "deck"] == [None]
+    token = served.client("deck", "read")
+    listed = lambda: [client for client in served.local("GET", "/v0/admin/clients").body["clients"] if client["name"] == "deck"]
+    [never] = listed()
+    assert never["last_used"] is None
     [connected] = new(served, lambda: served.http("GET", "/v0/instructions", token=token))
-    assert pick(connected, "type", "action", "token", "status") == ("admin", "connect", "deck", 200)
+    assert pick(connected, "type", "action", "client_name", "status") == ("admin", "connect", "deck", 200)
     [refused] = new(served, lambda: served.http("POST", "/v0/s/me/tell", {"source": "x"}, token=token))
-    assert pick(refused, "action", "space", "token", "status", "reason") == ("tell", "me", "deck", 403, "forbidden")
+    assert pick(refused, "action", "space", "client_id", "status", "reason") == ("tell", "me", never["id"], 403, "forbidden")
     [stranger] = new(served, lambda: served.http("GET", "/v0/instructions"))
-    assert pick(stranger, "action", "mode", "token", "outcome", "reason") == ("sign-in", "token", None, "refused", "unauthorized")
-    used = served.local("GET", "/v0/admin/tokens").body["tokens"]
-    assert all(item["last_used"] for item in used if item["name"] == "deck")
+    assert pick(stranger, "action", "mode", "client_id", "outcome", "reason") == ("sign-in", "token", None, "refused", "unauthorized")
+    assert listed()[0]["last_used"]
     assert token not in json.dumps([connected, refused, stranger])
 
 
@@ -221,7 +222,7 @@ def test_each_decision_is_recorded_as_what_it_was(served):
     [told] = new(served, lambda: served.cli("tell", "-", input="The mast is in the rafters.\n"))
     [change] = told["changes"]
     decide = lambda action, **body: served.local("POST", f"/v0/admin/s/me/changes/{change}/{action}", {"by": "ada", **body})
-    assert [pick(found, "type", "action", "person", "changes", "outcome") for found in new(served, lambda: decide("reject", reason="not needed"))] == [("review", "reject", "ada", [change], "ok")]
+    assert [pick(found, "type", "action", "user", "changes", "outcome") for found in new(served, lambda: decide("reject", reason="not needed"))] == [("review", "reject", "ada", [change], "ok")]
     assert [pick(found, "action", "outcome") for found in new(served, lambda: decide("undo", reason="again"))] == [("undo", "refused")]
     for back, action in ((False, "archive"), (True, "unarchive")):
         assert [found["action"] for found in new(served, lambda: served.local("POST", "/v0/admin/s/me/archive", {"target": "pages/none.md", "back": back}))] == [action]
@@ -231,12 +232,12 @@ def test_each_decision_is_recorded_as_what_it_was(served):
     [unknown] = new(served, lambda: served.local("POST", "/v0/admin/health/explode", {"part": "distill"}))
     assert pick(unknown, "outcome", "status") == ("refused", 400) and served.local("GET", "/v0/admin/health").body["problems"] == []
     report = {"id": "00000000000000ef", "part": "distill", "every": 5, "state": {"name": "qwen"}, "usage": None}
-    [began] = new(served, lambda: served.local("POST", "/v0/admin/health/reports", report, headers={"User-Agent": "knowr-distill/1.0"}))
+    [began] = new(served, lambda: served.local("POST", "/v0/reports", report, headers={"User-Agent": "knowr-distill/1.0"}))
     assert pick(began, "action", "client", "interface", "trigger", "targets") == ("start", "knowr-distill", "internal", "auto", ["distill"])
     for action in ("pause", "resume"):
         [done] = new(served, lambda: served.local("POST", f"/v0/admin/health/{action}", {"part": "distill"}))
         assert pick(done, "action", "targets", "outcome") == (action, ["distill"], "ok")
-    [ended] = new(served, lambda: served.local("POST", "/v0/admin/health/reports", report | {"ending": True}))
+    [ended] = new(served, lambda: served.local("POST", "/v0/reports", report | {"ending": True}))
     assert pick(ended, "action", "client", "outcome") == ("stop", "knowr-distill", "ok")
     for path in ("defrag", "lint/worksheets"):
         [looked] = new(served, lambda: served.local("POST", f"/v0/admin/s/me/{path}", {}))
@@ -245,7 +246,7 @@ def test_each_decision_is_recorded_as_what_it_was(served):
 
 def test_what_changes_nothing_and_shows_nothing_isnt_recorded(served):
     before = len(logged(served))
-    for path in ("/v0/health", "/v0/admin/health", "/v0/admin/tokens", "/v0/admin/s/me/changes", "/v0/admin/s/me/browse", "/v0/schema/receipt", "/v0/nothing"):
+    for path in ("/v0/health", "/v0/admin/health", "/v0/admin/clients", "/v0/admin/me", "/v0/admin/s/me/changes", "/v0/admin/s/me/browse", "/v0/schema/receipt", "/v0/nothing"):
         served.local("GET", path)
     assert [item["action"] for item in new(served, lambda: served.cli("ask"))] == ["ask"] and len(logged(served)) == before + 1
 
@@ -253,7 +254,7 @@ def test_what_changes_nothing_and_shows_nothing_isnt_recorded(served):
 def test_an_agents_connection_is_recorded_as_it_opens_and_ends(served):
     report = {"id": "00000000000000cd", "part": "mcp", "every": 5, "state": {"calls": 0}, "usage": None}
     headers = {"User-Agent": "codex-mcp-client/0.5 knowr-mcp/1.0", "Knowr-Session": report["id"]}
-    send = lambda **extra: served.local("POST", "/v0/admin/health/reports", report | extra, headers=headers)
+    send = lambda **extra: served.local("POST", "/v0/reports", report | extra, headers=headers)
     [opened] = new(served, send)
     assert pick(opened, "action", "client", "client_version", "interface", "trigger", "session") == ("connect", "codex-mcp-client", "0.5", "mcp", "session", report["id"])
     send()
@@ -261,6 +262,16 @@ def test_an_agents_connection_is_recorded_as_it_opens_and_ends(served):
     assert (part["client"], part["version"]) == ("codex-mcp-client@local", "0.5")
     [ended] = new(served, lambda: send(ending=True))
     assert pick(ended, "action", "session", "outcome", "client_id") == ("disconnect", report["id"], "ok", "codex-mcp-client@local")
+
+
+def test_an_agents_connection_is_recorded_under_its_client_and_user(served):
+    headers = {"User-Agent": "codex-mcp-client/0.5 knowr-mcp/1.0", "Authorization": f"Bearer {served.client('codex-shed', 'read')}"}
+    [client] = [client for client in served.local("GET", "/v0/admin/clients").body["clients"] if client["name"] == "codex-shed"]
+    [user] = served.local("GET", "/v0/admin/users").body["users"]
+    report = {"id": "00000000000000ce", "part": "mcp", "every": 5, "state": {"calls": 0}, "usage": None}
+    for extra, action in (({}, "connect"), ({"ending": True}, "disconnect")):
+        [found] = new(served, lambda: served.local("POST", "/v0/reports", report | extra, headers=headers))
+        assert pick(found, "action", "client_id", "client_name", "user", "user_id") == (action, client["id"], "codex-shed", user["name"], user["id"])
 
 
 def test_the_debug_log_is_turned_on_by_a_confirmed_setting(served, fake):

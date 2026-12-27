@@ -1,10 +1,14 @@
 """The API's two listeners, with the checks each makes before an endpoint runs.
 
-The local socket needs no token and also serves administration. The port checks Host, then Origin, then a token on every
-request except /v0/health, and serves no administration at all."""
+Both find who sent a request from its token or sign-in, and ROUTES says what each route needs. The local socket also
+serves administration, to users who signed in. The port checks Host, then Origin, before anything else, and serves no
+administration at all."""
 
+import functools
 import json
 import time
+from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from starlette.applications import Starlette
@@ -12,19 +16,22 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from knowr import access, api, browse, choice, distill, files, intake, members, review, settings
+from knowr import access, api, browse, choice, distill, files, intake, users, review, settings
 from knowr.activity import LogError
 from knowr.ask import AskError
+from knowr.callers import ADMIN, ANYONE, NOTHING, USER, Caller
 from knowr.children import Adapter, WebUI
+from knowr.clients import ClientError
 from knowr.health import HealthError
 from knowr.index import IndexBuildError
 from knowr.instance import SpaceError
-from knowr.service import LOCAL, ApiError, Caller, Service, log
-from knowr.tokens import TokenError, TokenStore
+from knowr.passwords import PasswordError, Wait
+from knowr.permissions import ASK, VACUUM, DECIDE, DISTILL, ERASE, SETTINGS, TELL, VIEW
+from knowr.service import ApiError, Service, log
 from knowr.worksheets import WorksheetError
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
@@ -72,6 +79,13 @@ async def _bad_request(request: Request, error: Exception) -> JSONResponse:
     return _error(400, str(error))
 
 
+async def _too_many(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, Wait)
+    answer = _error(429, str(error), reason="wrong-passwords")
+    answer.headers["Retry-After"] = str(error.seconds)
+    return answer
+
+
 async def _not_found(request: Request, error: Exception) -> JSONResponse:
     return _error(404, str(error))
 
@@ -91,7 +105,10 @@ EXCEPTION_HANDLERS = {
     HealthError: _bad_request,
     choice.ChoiceError: _bad_request,
     browse.BrowseError: _not_found,
-    TokenError: _bad_request,
+    ClientError: _bad_request,
+    users.UserError: _bad_request,
+    Wait: _too_many,
+    PasswordError: _bad_request,
     SpaceError: _not_found,
     distill.DistillError: _status_error,
     review.ReviewError: _status_error,
@@ -100,47 +117,42 @@ EXCEPTION_HANDLERS = {
 }
 
 
-class LocalCaller:
-    """Marks every request on the socket as local administration."""
-
-    def __init__(self, app: ASGIApp):
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            scope.setdefault("state", {})["caller"] = LOCAL
-        await self.app(scope, receive, send)
-
-
 class Guard:
-    """The port's checks, in order: Host, then Origin, then the token. Only /v0/health needs no token."""
+    """Finds who sent a request before anything else runs. On the port, Host and then Origin come first. A request from
+    no one gets only what needs nothing. On the socket, one with neither a token nor a sign-in is the owner's."""
 
-    def __init__(self, app: ASGIApp, tokens: TokenStore, hosts: tuple[str, ...]):
+    def __init__(self, app: ASGIApp, service: Service, *, local: bool, hosts: tuple[str, ...]):
         self.app = app
-        self.tokens = tokens
+        self.service = service
+        self.local = local
         self.hosts = hosts
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             return
         headers = Headers(scope=scope)
-        hosts = headers.getlist("host")
-        if len(hosts) != 1 or host_name(hosts[0]) not in self.hosts:
-            return await _error(403, "this Host isn't allowed")(scope, receive, send)
-        if "origin" in headers:
-            return await _error(403, "requests from browsers aren't allowed")(scope, receive, send)
-        if scope["path"] != "/v0/health":
-            scheme, _, value = headers.get("authorization", "").partition(" ")
-            token = None
-            if scheme.lower() == "bearer":
-                try:
-                    token = await run_in_threadpool(self.tokens.verify, value.strip())
-                except Exception:
-                    log.exception("checking a token failed")
-                    return await _error(500, "knowr can't read its tokens; the service log has the details")(scope, receive, send)
-            if token is None:
-                return await _error(401, "a valid token is required")(scope, receive, send)
-            scope.setdefault("state", {})["caller"] = Caller(token=token)
+        if not self.local:
+            hosts = headers.getlist("host")
+            if len(hosts) != 1 or host_name(hosts[0]) not in self.hosts:
+                return await _error(403, "this Host isn't allowed")(scope, receive, send)
+            if "origin" in headers:
+                return await _error(403, "requests from browsers aren't allowed")(scope, receive, send)
+        state = scope.setdefault("state", {})
+        state["caller"] = None
+        if scope["path"] not in OPEN:
+            given = headers.get("authorization")
+            try:
+                if given is None and self.local:
+                    state["caller"] = await run_in_threadpool(self.service.callers.owner)
+                else:
+                    scheme, _, value = (given or "").partition(" ")
+                    presented = value.strip() if scheme.lower() == "bearer" else ""
+                    state["caller"] = await run_in_threadpool(self.service.callers.find, presented, self.local)
+            except Exception:
+                log.exception("finding who sent a request failed")
+                return await _error(500, "knowr can't read who may use it; the service log has the details")(scope, receive, send)
+            if state["caller"] is None:
+                return await _error(401, "a valid token is required" if not self.local else "sign in, or send a valid token")(scope, receive, send)
         await self.app(scope, receive, send)
 
 
@@ -160,13 +172,14 @@ def host_name(value: str) -> str:
 
 
 class AccessLog:
-    """Logs each request, but for the Health page's own: listener, method, path, status, and token name. Never headers
-    or bodies. Then, once it's answered, adds it to the access log if it's an operation, or if a token sent it."""
+    """Logs each request, but for the Health page's own: listener, method, path, status, and who sent it. Never headers
+    or bodies. Then, once it's answered, adds it to the access log if it's an operation, or if a client sent it."""
 
-    def __init__(self, app: ASGIApp, listener: str, logs: access.Log):
+    def __init__(self, app: ASGIApp, listener: str, service: Service):
         self.app = app
         self.listener = listener
-        self.logs = logs
+        self.service = service
+        self.logs = service.logs
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -198,12 +211,13 @@ class AccessLog:
             await self.app(scope, counted, capture)
         finally:
             caller = scope["state"].get("caller")
-            record.token = caller.token.name if isinstance(caller, Caller) and caller.token else None
-            if caller is not None:
-                record.client_id = access.client_id(record.client, record.token or members.LOCAL)
-            if status >= 400 or not scope["path"].startswith("/v0/admin/health"):
-                log.info("%s %s %s %d %s", self.listener, scope["method"], repr(scope["path"])[1:-1], status, record.token or "-")
-            if self._names(record, scope, status):
+            if isinstance(caller, Caller):
+                access.sent_by(record, caller)
+                if caller.no_token and scope["path"] not in OPEN:
+                    self.service.no_token[record.client] = datetime.now().astimezone().isoformat(timespec="seconds")
+            if status >= 400 or not scope["path"].startswith(("/v0/admin/health", "/v0/reports")):
+                log.info("%s %s %s %d %s", self.listener, scope["method"], repr(scope["path"])[1:-1], status, caller.name if isinstance(caller, Caller) else "-")
+            if self._names(record, scope, status, caller):
                 record.status, record.duration_ms = status, round((ended - began) * 1000)
                 record.input_chars = record.input_chars if record.input_chars is not None else sent or None
                 record.output_chars = record.output_chars if record.output_chars is not None else came
@@ -211,20 +225,20 @@ class AccessLog:
                     _refused(record, status, error)
                 await run_in_threadpool(self.logs.write, record)
 
-    def _names(self, record: access.Record, scope: Scope, status: int) -> bool:
-        """Names what a request did, and returns whether the access log records it. One with a token that asks for nothing
-        else, such as what an agent reads when it connects, is a connection, so the log has every use of a token."""
-        endpoint = scope.get("endpoint")
+    def _names(self, record: access.Record, scope: Scope, status: int, caller: Caller | None) -> bool:
+        """Names what a request did, and returns whether the access log records it. One from a client on the port that
+        asks for nothing else, such as what an agent reads when it connects, is a connection."""
+        endpoint = getattr(scope.get("endpoint"), "__wrapped__", None)
         if operation := getattr(endpoint, "operation", None):
             action, mode = operation
             record.action, record.mode = record.action or action, record.mode or mode
         elif endpoint is api.mcp_endpoint:
             return False
-        elif record.token:
+        elif caller and caller.client and self.listener == "port":
             record.action = "connect"
-        elif self.listener == "port" and status in (401, 403):
+        elif caller is None and status in (401, 403):
             record.action, record.mode = "sign-in", "token"
-        return bool(record.action)
+        return bool(record.action) and (record.recorded or status >= 400)
 
 
 def _characters(body: bytes | None) -> int:
@@ -244,83 +258,113 @@ def _refused(record: access.Record, status: int, body: bytes) -> None:
     record.text.error = str(found["error"]) if found.get("error") else None
 
 
+ROUTES: list[tuple[str, str, Callable, str]] = [
+    ("GET", "/v0/health", api.health, NOTHING),
+    ("POST", "/v0/sign-in", api.sign_in, NOTHING),
+    ("POST", "/v0/setup", api.set_up, NOTHING),
+    ("GET", "/v0/schema/{name}", api.schema, ANYONE),
+    ("GET", "/v0/instructions", api.instructions, ANYONE),
+    ("GET", "/v0/spaces", api.list_spaces, ANYONE),
+    ("GET", "/v0/timezone", api.timezone, ANYONE),
+    ("POST", "/v0/reports", api.health_report, ANYONE),
+    ("GET", "/v0/vacuum", api.vacuum_file, VACUUM),
+    ("GET", "/v0/model", api.show_model, DISTILL),
+    ("POST", "/v0/s/{space}/ask", api.ask_endpoint, ASK),
+    ("POST", "/v0/s/{space}/hook/{tool}", api.hook_endpoint, ASK),
+    ("POST", "/v0/s/{space}/claims", api.claims_endpoint, ASK),
+    ("POST", "/v0/s/{space}/tell", api.tell_endpoint, TELL),
+    ("POST", "/v0/s/{space}/batch", api.batch_endpoint, VACUUM),
+    ("GET", "/v0/s/{space}/origins/{tool}", api.origins_endpoint, VACUUM),
+    ("GET", "/v0/s/{space}/queue", api.show_queue, DISTILL),
+    ("POST", "/v0/s/{space}/distill", api.distill_endpoint, DISTILL),
+]
+"""What both listeners serve: each route's method, path, and endpoint, and what a request needs for it."""
+
+ADMIN_ROUTES: list[tuple[str, str, Callable, str]] = [
+    ("GET", "/v0/admin/me", api.show_me, USER),
+    ("POST", "/v0/admin/sign-out", api.sign_out, USER),
+    ("POST", "/v0/admin/sign-out-all", api.sign_out_all, USER),
+    ("POST", "/v0/admin/password", api.change_password, USER),
+    ("GET", "/v0/admin/clients", api.list_clients, USER),
+    ("POST", "/v0/admin/clients", api.add_client, USER),
+    ("POST", "/v0/admin/clients/{client}", api.change_client, USER),
+    ("POST", "/v0/admin/clients/{client}/token", api.regenerate_token, USER),
+    ("DELETE", "/v0/admin/clients/{client}", api.remove_client, USER),
+    ("GET", "/v0/admin/users", api.list_users, ADMIN),
+    ("POST", "/v0/admin/users", api.add_user, ADMIN),
+    ("POST", "/v0/admin/users/{user}", api.change_user, ADMIN),
+    ("DELETE", "/v0/admin/users/{user}", api.remove_user, ADMIN),
+    ("GET", "/v0/admin/spaces", api.list_spaces, USER),
+    ("POST", "/v0/admin/spaces", api.new_space, ADMIN),
+    ("GET", "/v0/admin/health", api.show_health, USER),
+    ("GET", "/v0/admin/log", api.show_log, ADMIN),
+    ("GET", "/v0/admin/log/{record}", api.show_logged, ADMIN),
+    ("POST", "/v0/admin/health/disconnect", api.disconnect_session, ADMIN),
+    ("POST", "/v0/admin/health/again", api.try_again, ADMIN),
+    ("POST", "/v0/admin/health/{action}", api.control_part, ADMIN),
+    ("GET", "/v0/admin/connect", api.show_setups, USER),
+    ("POST", "/v0/admin/restart", api.restart_server, ADMIN),
+    ("GET", "/v0/admin/models", api.show_models, ADMIN),
+    ("POST", "/v0/admin/models/{name}", api.save_model, ADMIN),
+    ("DELETE", "/v0/admin/models/{name}", api.remove_model, ADMIN),
+    ("GET", "/v0/admin/vacuum", api.show_vacuum, ADMIN),
+    ("POST", "/v0/admin/vacuum", api.save_vacuum, ADMIN),
+    ("POST", "/v0/admin/model", api.use_model, ADMIN),
+    ("GET", "/v0/admin/search-model", api.show_search_model, USER),
+    ("POST", "/v0/admin/search-model", api.use_search_model, ADMIN),
+    ("POST", "/v0/admin/search-model/reindex", api.reindex, ADMIN),
+    ("GET", "/v0/admin/s/{space}/settings", api.show_settings, SETTINGS),
+    ("POST", "/v0/admin/s/{space}/settings", api.save_settings, SETTINGS),
+    ("POST", "/v0/admin/s/{space}/rebuild", api.rebuild, SETTINGS),
+    ("GET", "/v0/admin/s/{space}/defrag", api.show_fragmentation, VIEW),
+    ("POST", "/v0/admin/s/{space}/defrag", api.start_defrag, DECIDE),
+    ("GET", "/v0/admin/s/{space}/lint", api.lint_space, VIEW),
+    ("POST", "/v0/admin/s/{space}/lint/worksheets", api.lint_worksheets, DECIDE),
+    ("GET", "/v0/admin/s/{space}/changes", api.list_changes, VIEW),
+    ("GET", "/v0/admin/s/{space}/changes/{change}", api.show_change, VIEW),
+    ("POST", "/v0/admin/s/{space}/changes/{change}/{action}", api.decide_change, DECIDE),
+    ("GET", "/v0/admin/s/{space}/recent", api.recent_changes, VIEW),
+    ("POST", "/v0/admin/s/{space}/recheck", api.recheck_changes, DECIDE),
+    ("GET", "/v0/admin/s/{space}/browse", api.browse_space, VIEW),
+    ("GET", "/v0/admin/s/{space}/browse/page", api.browse_page, VIEW),
+    ("GET", "/v0/admin/s/{space}/browse/source", api.browse_source, VIEW),
+    ("GET", "/v0/admin/s/{space}/browse/claims/{claim}", api.browse_claim, VIEW),
+    ("GET", "/v0/admin/s/{space}/browse/search", api.browse_search, VIEW),
+    ("GET", "/v0/admin/s/{space}/browse/disputes", api.browse_disputes, VIEW),
+    ("GET", "/v0/admin/s/{space}/used", api.show_uses, VIEW),
+    ("POST", "/v0/admin/s/{space}/keywords", api.save_keywords, DECIDE),
+    ("POST", "/v0/admin/s/{space}/tell", api.ui_tell, TELL),
+    ("POST", "/v0/admin/s/{space}/disputes/{claim}", api.decide_dispute, DECIDE),
+    ("POST", "/v0/admin/s/{space}/archive", api.set_archived, DECIDE),
+    ("GET", "/v0/admin/s/{space}/erase", api.show_erase, ERASE),
+    ("POST", "/v0/admin/s/{space}/erase", api.erase_source, ERASE),
+]
+"""What only the socket serves, and only to someone who signed in, whatever a client was given."""
+
+PORT_ROUTES: list[tuple[str, str, Callable, str]] = [(method, "/mcp", api.mcp_endpoint, ANYONE) for method in ("GET", "POST", "DELETE")]
+"""What only the port serves."""
+
+OPEN = frozenset(path for _, path, _, need in ROUTES if need == NOTHING)
+
+
+def _needing(endpoint: Callable, need: str, user: bool) -> Callable:
+    """The endpoint, once the request has what it needs. user leaves out clients."""
+
+    @functools.wraps(endpoint)
+    async def checked(request: Request) -> Response:
+        api.check(request, need, user=user)
+        return await endpoint(request)
+
+    return checked
+
+
 def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_HOSTS, adapter: "Adapter | None" = None, ui: "WebUI | None" = None) -> ASGIApp:
-    """The API for one listener. Administration routes exist only on the socket's app, and /mcp only on the port's."""
-    routes = [
-        Route("/v0/health", api.health),
-        Route("/v0/schema/{name}", api.schema),
-        Route("/v0/instructions", api.instructions),
-        Route("/v0/s/{space}/ask", api.ask_endpoint, methods=["POST"]),
-        Route("/v0/s/{space}/tell", api.tell_endpoint, methods=["POST"]),
-        Route("/v0/s/{space}/batch", api.batch_endpoint, methods=["POST"]),
-        Route("/v0/s/{space}/origins/{tool}", api.origins_endpoint),
-        Route("/v0/s/{space}/claims", api.claims_endpoint, methods=["POST"]),
-        Route("/v0/s/{space}/distill", api.distill_endpoint, methods=["POST"]),
-    ]
+    """The API for one listener."""
+    routes = [Route(path, _needing(endpoint, need, False), methods=[method]) for method, path, endpoint, need in ROUTES + ([] if local else PORT_ROUTES)]
     if local:
-        routes += [
-            Route("/v0/admin/spaces", api.list_spaces),
-            Route("/v0/admin/spaces", api.new_space, methods=["POST"]),
-            Route("/v0/admin/timezone", api.timezone),
-            Route("/v0/admin/health", api.show_health),
-            Route("/v0/admin/log", api.show_log),
-            Route("/v0/admin/log/{record}", api.show_logged),
-            Route("/v0/admin/health/reports", api.health_report, methods=["POST"]),
-            Route("/v0/admin/health/disconnect", api.disconnect_session, methods=["POST"]),
-            Route("/v0/admin/health/again", api.try_again, methods=["POST"]),
-            Route("/v0/admin/health/{action}", api.control_part, methods=["POST"]),
-            Route("/v0/admin/connect", api.show_setups),
-            Route("/v0/admin/restart", api.restart_server, methods=["POST"]),
-            Route("/v0/admin/models", api.show_models),
-            Route("/v0/admin/models/{name}", api.save_model, methods=["POST"]),
-            Route("/v0/admin/models/{name}", api.remove_model, methods=["DELETE"]),
-            Route("/v0/admin/vacuum", api.show_vacuum),
-            Route("/v0/admin/vacuum", api.save_vacuum, methods=["POST"]),
-            Route("/v0/admin/vacuum/file", api.vacuum_file),
-            Route("/v0/admin/s/{space}/settings", api.show_settings),
-            Route("/v0/admin/s/{space}/settings", api.save_settings, methods=["POST"]),
-            Route("/v0/admin/model", api.show_model),
-            Route("/v0/admin/model", api.use_model, methods=["POST"]),
-            Route("/v0/admin/search-model", api.show_search_model),
-            Route("/v0/admin/search-model", api.use_search_model, methods=["POST"]),
-            Route("/v0/admin/search-model/reindex", api.reindex, methods=["POST"]),
-            Route("/v0/admin/s/{space}/rebuild", api.rebuild, methods=["POST"]),
-            Route("/v0/admin/s/{space}/defrag", api.show_fragmentation),
-            Route("/v0/admin/s/{space}/defrag", api.start_defrag, methods=["POST"]),
-            Route("/v0/admin/s/{space}/lint", api.lint_space),
-            Route("/v0/admin/s/{space}/lint/worksheets", api.lint_worksheets, methods=["POST"]),
-            Route("/v0/admin/s/{space}/changes", api.list_changes),
-            Route("/v0/admin/s/{space}/changes/{change}", api.show_change),
-            Route("/v0/admin/s/{space}/changes/{change}/{action}", api.decide_change, methods=["POST"]),
-            Route("/v0/admin/s/{space}/recent", api.recent_changes),
-            Route("/v0/admin/s/{space}/recheck", api.recheck_changes, methods=["POST"]),
-            Route("/v0/admin/s/{space}/browse", api.browse_space),
-            Route("/v0/admin/s/{space}/browse/page", api.browse_page),
-            Route("/v0/admin/s/{space}/used", api.show_uses),
-            Route("/v0/admin/s/{space}/keywords", api.save_keywords, methods=["POST"]),
-            Route("/v0/admin/s/{space}/browse/source", api.browse_source),
-            Route("/v0/admin/s/{space}/browse/claims/{claim}", api.browse_claim),
-            Route("/v0/admin/s/{space}/browse/search", api.browse_search),
-            Route("/v0/admin/s/{space}/browse/disputes", api.browse_disputes),
-            Route("/v0/admin/s/{space}/tell", api.ui_tell, methods=["POST"]),
-            Route("/v0/admin/s/{space}/disputes/{claim}", api.decide_dispute, methods=["POST"]),
-            Route("/v0/admin/s/{space}/archive", api.set_archived, methods=["POST"]),
-            Route("/v0/admin/s/{space}/erase", api.show_erase),
-            Route("/v0/admin/s/{space}/erase", api.erase_source, methods=["POST"]),
-            Route("/v0/admin/ui/link", api.ui_link, methods=["POST"]),
-            Route("/v0/admin/ui/sign-in", api.ui_sign_in, methods=["POST"]),
-            Route("/v0/admin/tokens", api.list_tokens),
-            Route("/v0/admin/tokens", api.create_token, methods=["POST"]),
-            Route("/v0/admin/tokens/{name}", api.revoke_token, methods=["DELETE"]),
-            Route("/v0/admin/members", api.list_members),
-            Route("/v0/admin/members/{member}", api.set_member, methods=["POST"]),
-            Route("/v0/admin/members/{member}", api.revoke_member, methods=["DELETE"]),
-        ]
-    else:
-        routes.append(Route("/mcp", api.mcp_endpoint, methods=["GET", "POST", "DELETE"]))
+        routes += [Route(path, _needing(endpoint, need, True), methods=[method]) for method, path, endpoint, need in ADMIN_ROUTES]
     app = Starlette(routes=routes, exception_handlers=EXCEPTION_HANDLERS)
     app.state.service = service
     app.state.adapter = adapter
     app.state.ui = ui
-    inner: ASGIApp = LocalCaller(app) if local else Guard(app, service.tokens, hosts)
-    return AccessLog(inner, "socket" if local else "port", service.logs)
+    return AccessLog(Guard(app, service, local=local, hosts=hosts), "socket" if local else "port", service)

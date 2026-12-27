@@ -14,16 +14,20 @@ from typing import Any
 
 import uvicorn
 
-from knowr import __version__, connect
+from knowr import __version__, connect, moving, setup
 from knowr.children import Adapter, WebUI
 from knowr.client import SOCKET
+from knowr.clients import TOKEN, ClientError, Clients
+from knowr.files import FileError
 from knowr.instance import DEFAULT_SPACE, Instance, use_timezone
 from knowr.listeners import LOCAL_HOSTS, build_app
 from knowr.service import Service, StartError, check_files, log
-from knowr.tokens import BOOTSTRAP, TOKEN, TokenStore
+from knowr.users import Users, UserError
 
 PORT = 8765
 UPKEEP_INTERVAL = 300.0
+BOOTSTRAP = "bootstrap"
+"""The name of the client whose token knowr is started with."""
 
 
 class _Server(uvicorn.Server):
@@ -70,8 +74,12 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
         folder = instance.spaces_dir / name
         if (owner := folder.stat().st_uid) != os.geteuid():
             raise StartError(f"{folder} belongs to user {owner}, not {os.geteuid()}, so git won't use it; start knowr as user {owner}, or change the data folder's owner")
-    tokens = TokenStore(instance.tokens_file)
-    check_files(instance, tokens)
+    users, clients = Users(instance.users_file), Clients(instance.clients_file)
+    check_files(instance, users, clients)
+    try:
+        moving.start(instance, users, clients)
+    except (FileError, UserError, ClientError) as error:
+        raise StartError(f"can't bring over tokens.yaml and members.yaml: {error}") from None
     zone = use_timezone(instance)
     for item in created:
         log.info("created %s", item)
@@ -79,14 +87,15 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
         log.info("time zone UTC; set timezone in config.yaml in the data folder to use another")
     else:
         log.info("time zone %s", zone)
-    bootstrap(tokens)
+    setup_code(instance, users)
+    bootstrap(users, clients)
     port_text = os.environ.get("KNOWR_PORT", str(PORT))
     if not port_text.isdigit() or not 0 < int(port_text) < 65536:
         raise StartError("KNOWR_PORT must be a port number")
     extra = os.environ.get("KNOWR_ALLOWED_HOSTS", "")
     hosts = LOCAL_HOSTS + tuple(host.strip().lower() for host in extra.split(",") if host.strip())
     socket_path = Path(os.environ.get("KNOWR_SOCKET", SOCKET))
-    ui = WebUI.from_env(socket_path, int(port_text), instance.sessions_file)
+    ui = WebUI.from_env(socket_path, int(port_text))
     unix = bind_unix(socket_path)
     try:
         tcp = socket.create_server(("0.0.0.0", int(port_text)))
@@ -95,7 +104,7 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
         socket_path.unlink()
         raise StartError(f"can't listen on port {port_text}: {error.strerror}") from None
     try:
-        service = Service(instance, tokens)
+        service = Service(instance, users, clients)
     except connect.ConnectError as error:
         unix.close()
         tcp.close()
@@ -104,20 +113,44 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
     return service, unix, tcp, socket_path, hosts, ui
 
 
-def bootstrap(tokens: TokenStore) -> None:
-    """Registers the token in KNOWR_BOOTSTRAP_TOKEN_FILE as a write token for the default space."""
-    path = os.environ.get("KNOWR_BOOTSTRAP_TOKEN_FILE")
+def _mounted(variable: str) -> str | None:
+    """What the file that a variable names holds, or None if the variable isn't set."""
+    path = os.environ.get(variable)
     if not path:
-        return
+        return None
     try:
-        value = Path(path).read_text(encoding="utf-8").strip()
+        return Path(path).read_text(encoding="utf-8").strip()
     except OSError as error:
-        raise StartError(f"can't read KNOWR_BOOTSTRAP_TOKEN_FILE: {error.strerror}") from None
+        raise StartError(f"can't read {variable}: {error.strerror}") from None
     except UnicodeDecodeError:
-        raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE isn't UTF-8 text") from None
+        raise StartError(f"{variable} isn't UTF-8 text") from None
+
+
+def setup_code(instance: Instance, users: Users) -> None:
+    """Until knowr has an owner who can sign in, takes the setup code in KNOWR_SETUP_CODE_FILE."""
+    code = _mounted("KNOWR_SETUP_CODE_FILE")
+    if users.ready():
+        return
+    if code is None:
+        log.info("knowr has no owner yet; knowr setup prints a link to choose a username and password")
+        return
+    if len(code) < setup.SHORTEST:
+        raise StartError(f"KNOWR_SETUP_CODE_FILE needs a code of at least {setup.SHORTEST} characters")
+    setup.create(instance.setup_file, code, setup.MOUNTED_LASTS)
+
+
+def bootstrap(users: Users, clients: Clients) -> None:
+    """Gives the owner an agent with the token in KNOWR_BOOTSTRAP_TOKEN_FILE."""
+    value, owner = _mounted("KNOWR_BOOTSTRAP_TOKEN_FILE"), users.owner()
+    if value is None or owner is None:
+        return
     if not TOKEN.fullmatch(value):
-        raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE doesn't hold a knowr token; make one with knowr token generate")
-    tokens.register(BOOTSTRAP, value, [DEFAULT_SPACE], "write")
+        raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE doesn't hold a knowr token; make one with knowr client generate")
+    held = next((client for client in clients.all() if (client.name, client.user) == (BOOTSTRAP, owner.id)), None)
+    if held is None:
+        clients.add(BOOTSTRAP, "agent", owner.id, [DEFAULT_SPACE], token=value)
+    elif not clients.has(held.id, value):
+        clients.regenerate(held.id, value)
 
 
 def bind_unix(path: Path) -> socket.socket:
@@ -168,7 +201,7 @@ async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts:
         "ws": "none",
         "timeout_graceful_shutdown": 10,
     }
-    adapter = Adapter.find(Path(unix.getsockname()).parent / "mcp.sock", Path(unix.getsockname()), tcp.getsockname()[1])
+    adapter = Adapter.find(Path(unix.getsockname()).parent / "mcp.sock", Path(unix.getsockname()), tcp.getsockname()[1], service.callers.own_part)
     servers = [
         _Server(uvicorn.Config(build_app(service, local=True, ui=ui), **options)),
         _Server(uvicorn.Config(build_app(service, local=False, hosts=hosts, adapter=adapter), **options)),
@@ -196,7 +229,7 @@ async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts:
     if ui:
         ui.start()
         service.health.children["The web UI"] = ui.running
-        log.info("the web UI is on port %d; knowr ui prints a link to sign in", ui.port)
+        log.info("the web UI is on port %d; knowr ui prints its address", ui.port)
     try:
         await asyncio.gather(servers[0].serve([unix]), servers[1].serve([tcp]))
     finally:

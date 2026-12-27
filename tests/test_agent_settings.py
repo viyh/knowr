@@ -4,16 +4,19 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
 
-from knowr.agent_settings import SettingsError, hooks, insert, tools
+from knowr.agent_settings import PLACE, PROGRAMS, SettingsError, hooks, insert, old, tools
 from knowr.cli import main
-from knowr.connect import HOOKS, hooks_config, snippet
+from knowr.connect import HOOKS, TOOLS, command_line, hooks_config, old_hook, server_entry, toml_table
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "knowr"
 SECRET = "sk-made-up-value"
+TOKEN = "knowr_" + "a" * 52
+HERE = "http://127.0.0.1:8765"
 STDIO = {"command": "docker", "args": ["exec", "-i", "knowr", "knowr", "mcp"]}
 CLAUDE = f"""{{
     "env": {{"API_KEY": "{SECRET}"}},
@@ -33,19 +36,26 @@ CLAUDE = f"""{{
 
 
 def ours(agent: str) -> dict:
-    return json.loads(hooks_config(agent, "knowr"))
+    return json.loads(hooks_config(agent, HERE))
+
+
+def there(agent: str, server: dict) -> str:
+    """An agent's settings with this as knowr's MCP server."""
+    if agent == "codex":
+        return "[mcp_servers.knowr]\n" + "".join(f"{name} = {json.dumps(value)}\n" for name, value in server.items()) if "http_headers" not in server else toml_table("knowr", server)
+    return json.dumps({"mcpServers": {"knowr": server}})
 
 
 @pytest.mark.parametrize("agent", list(HOOKS))
 @pytest.mark.parametrize("text", ["", "\n", "{}", "{ }\n"])
 def test_hooks_go_in_an_empty_file(agent, text):
-    new, say = hooks(agent, "knowr", text, "a file")
+    new, say = hooks(agent, "knowr", HERE, False, text, "a file")
     assert json.loads(new) == ours(agent)
-    assert new.rstrip() == hooks_config(agent, "knowr").rstrip() and hooks_config(agent, "knowr") in say
+    assert new.rstrip() == hooks_config(agent, HERE).rstrip() and hooks_config(agent, HERE) in say
 
 
 def test_hooks_go_after_the_ones_that_are_there():
-    new, say = hooks("claude-code", "knowr", CLAUDE, "a file")
+    new, say = hooks("claude-code", "knowr", HERE, False, CLAUDE, "a file")
     was, now = json.loads(CLAUDE), json.loads(new)
     assert now["hooks"]["SessionStart"] == was["hooks"]["SessionStart"] + ours("claude-code")["hooks"]["SessionStart"]
     assert now["hooks"]["UserPromptSubmit"] == ours("claude-code")["hooks"]["UserPromptSubmit"]
@@ -57,16 +67,32 @@ def test_hooks_go_after_the_ones_that_are_there():
 
 @pytest.mark.parametrize("agent", list(HOOKS))
 def test_hooks_that_are_there_are_left_alone(agent):
-    new, _ = hooks(agent, "knowr", "", "a file")
-    assert hooks(agent, "knowr", new, "a file") == (None, "knowr's hooks are in a file already.\n")
-    own = new.replace(f"knowr hook {agent}", f"knowr hook {agent} --budget 900")
-    unchanged, say = hooks(agent, "knowr", own, "a file")
+    new, _ = hooks(agent, "knowr", HERE, False, "", "a file")
+    assert hooks(agent, "knowr", HERE, False, new, "a file") == (None, "knowr's hooks are in a file already.\n")
+    own = new.replace(f"/hook/{agent}", f"/hook/{agent}?budget=900")
+    unchanged, say = hooks(agent, "knowr", HERE, False, own, "a file")
     assert unchanged is None and "set up another way" in say
+
+
+@pytest.mark.parametrize("agent", list(HOOKS))
+def test_hooks_from_before_tokens_get_the_new_command_in_place(agent):
+    before = hooks_config(agent, HERE).replace(json.dumps(ours_command(agent)), json.dumps(old_hook(agent, "knowr")))
+    text = before.replace("{", '{\n  "note": "' + SECRET + '",', 1)
+    new, say = hooks(agent, "knowr", HERE, False, text, "a file")
+    assert json.loads(new) == {"note": SECRET, **ours(agent)} and "docker exec" not in new
+    assert "becomes their command" in say and SECRET not in say
+    other = before.replace("exec -i knowr", "exec -i kb")
+    assert hooks(agent, "knowr", HERE, False, other, "a file")[0] is None
+
+
+def ours_command(agent: str) -> str:
+    found = json.dumps(ours(agent))
+    return json.loads(found[found.index('"curl') :].split('", "timeout')[0] + '"')
 
 
 def test_a_hook_that_is_missing_is_added():
     half = json.dumps({"hooks": {"SessionStart": ours("codex")["hooks"]["SessionStart"]}})
-    new, say = hooks("codex", "knowr", half, "a file")
+    new, say = hooks("codex", "knowr", HERE, False, half, "a file")
     assert json.loads(new) == ours("codex") and '"SessionStart"' not in say
 
 
@@ -90,33 +116,58 @@ def test_inserting_keeps_the_files_own_layout(text, keys, value, expected):
 )
 def test_a_file_it_cant_read_is_refused(text, error):
     with pytest.raises(SettingsError, match=error):
-        hooks("claude-code", "knowr", text, "a file")
+        hooks("claude-code", "knowr", HERE, False, text, "a file")
 
 
-@pytest.mark.parametrize(
-    ("agent", "there", "other"),
-    [
-        ("claude-code", json.dumps({"mcpServers": {"knowr": {"type": "stdio", **STDIO, "env": {}}}}), '{"mcpServers": {"knowr": {"type": "http", "url": "http://127.0.0.1:8765/mcp"}}}'),
-        ("codex", f'[mcp_servers.knowr]\ncommand = "docker"\nargs = {STDIO["args"]}', '[mcp_servers.knowr]\nurl = "http://127.0.0.1:8765/mcp"'),
-        ("copilot", json.dumps({"mcpServers": {"knowr": {**STDIO, "type": "local", "tools": ["*"]}}}), '{"mcpServers": {"knowr": {"type": "http", "url": "http://127.0.0.1:8765/mcp"}}}'),
-        ("agy", json.dumps({"mcpServers": {"knowr": {**STDIO, "disabled": False}}}), '{"mcpServers": {"knowr": {"command": "docker", "args": ["exec", "-i", "kb", "knowr", "mcp"]}}}'),
-    ],
-)
-def test_tools_are_added_with_the_agents_own_command(agent, there, other):
-    command, say = tools(agent, "knowr", "", "a file")
-    assert command in snippet(agent) and command in say
-    assert tools(agent, "knowr", there, "a file") == (None, "knowr's tools are in a file already.\n")
-    unchanged, say = tools(agent, "knowr", other, "a file")
-    assert unchanged is None and " mcp remove " in say
+@pytest.mark.parametrize("agent", list(HOOKS))
+def test_tools_go_in_and_are_left_alone_once_theyre_there(agent):
+    new, say = tools(agent, "knowr", HERE, True, "", "a file")
+    entry = server_entry(agent, HERE, token=PLACE)
+    if agent == "claude-code":
+        assert new.startswith("claude mcp add-json --scope user knowr ") and new in say and PLACE not in new
+    else:
+        assert (tomllib.loads(new)["mcp_servers"] if agent == "codex" else json.loads(new)["mcpServers"]) == {"knowr": entry}
+        assert "Bearer TOKEN" in say and PLACE not in say
+    held = there(agent, server_entry(agent, HERE, token=TOKEN))
+    assert tools(agent, "knowr", HERE, False, held, "a file") == (None, "knowr's tools are in a file already.\n")
+    unchanged, say = tools(agent, "knowr", HERE, False, there(agent, {"command": "knowr-mcp", "args": []}), "a file")
+    assert unchanged is None and " mcp remove " in say and "set up another way" in say
     with pytest.raises(SettingsError, match="isn't valid"):
-        tools(agent, "knowr", "{", "a file")
+        tools(agent, "knowr", HERE, True, "{", "a file")
+
+
+@pytest.mark.parametrize("agent", list(HOOKS))
+def test_tools_from_before_tokens_or_with_an_old_token_are_taken_out_first(agent):
+    remove = command_line(*PROGRAMS[agent])
+    before = there(agent, STDIO)
+    assert old(agent, "knowr", HERE, False, before, "")[0] == remove and old(agent, "kb", HERE, False, before, "")[0] is None
+    new, say = tools(agent, "knowr", HERE, True, before, "a file")
+    assert remove in say and (new is None) == (agent != "claude-code")
+    held = there(agent, server_entry(agent, HERE, token=TOKEN))
+    assert old(agent, "knowr", HERE, False, held, "")[0] is None and old(agent, "knowr", HERE, True, held, "")[0] == (None if agent == "claude-code" else remove)
+    assert TOKEN not in tools(agent, "knowr", HERE, True, held, "a file")[1]
+    assert old(agent, "knowr", HERE, True, "", "")[0] is None
+
+
+def test_codexs_own_settings_stay_as_they_are():
+    text = f'# mine\nmodel   = "large"\n\n[env]\nAPI_KEY = "{SECRET}"\n'
+    new, say = tools("codex", "knowr", HERE, True, text, "a file")
+    assert new.startswith(text) and SECRET not in say and tomllib.loads(new)["env"] == {"API_KEY": SECRET}
+    with pytest.raises(SettingsError, match="can't tell where its tools go"):
+        tools("codex", "knowr", HERE, True, 'mcp_servers = { other = { command = "x" } }\n', "a file")
 
 
 DOCKER = '''#!/bin/sh
-echo "docker $*" >>"$CALLS"
+echo "docker $(echo "$*" | tr '\\n' ' ')" >>"$CALLS"
 case $1 in
-    inspect) case $* in *Config.Image*) echo two ;; *) echo "$IMAGE" ;; esac ;;
+    inspect) case $* in *Config.Image*) echo two ;; *NetworkMode*) echo bridge ;; *PortBindings*) echo "$PORT" ;; *) echo "$IMAGE" ;; esac ;;
     image) [ "$3" != gone ] ;;
+    exec)
+        case $* in
+            *KNOWR_PORT*) echo 8765 ;;
+            *client_name*) shift 3; exec "$PYTHON" "$@" ;;
+            *"client add"*) [ -n "${REFUSED:-}" ] && exit 1; echo "$TOKEN" ;;
+        esac ;;
     run)
         while [ "$1" != python ]; do shift; done
         shift
@@ -125,26 +176,31 @@ esac
 '''
 AGENT = '''#!/bin/sh
 echo "${0##*/} $*" >>"$CALLS"
-[ -z "${EDIT:-}" ] || echo >>"$EDIT"
+[ "$2" != remove ] || rm -f "$REMOVES"
 exit "${FAILS:-0}"
+'''
+CURL = '''#!/bin/sh
+[ -z "${EDIT:-}" ] || (sleep 0.5; echo >>"$EDIT") &
+[ -n "${WORKS:-}" ]
 '''
 
 
 class Computer:
-    """A home folder, with a docker that runs the image's code here, and agents that only note how they were run."""
+    """A home folder, with a docker that runs the image's code here and gives TOKEN to a new client, and agents that only
+    note how they were run, and drop the file named in REMOVES when they take a server out."""
 
     def __init__(self, folder: Path) -> None:
         self.home, self.bin, self.calls = folder / "home", folder / "bin", folder / "calls"
         self.home.mkdir()
         self.bin.mkdir()
-        for name in ("docker", "claude", "codex", "agy", "copilot"):
-            (self.bin / name).write_text(DOCKER if name == "docker" else AGENT)
+        for name in ("docker", "curl", "claude", "codex", "agy", "copilot"):
+            (self.bin / name).write_text({"docker": DOCKER, "curl": CURL}.get(name, AGENT))
             (self.bin / name).chmod(0o755)
 
     def connect(self, *args: str, answer: str = "y\n", **env: str) -> subprocess.CompletedProcess:
         self.calls.write_text("")
         kept = {name: value for name, value in os.environ.items() if name not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME")}
-        env = kept | {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.home), "KNOWR_CONTAINER": "knowr", "CALLS": str(self.calls), "IMAGE": "one", "PYTHON": sys.executable} | env
+        env = kept | {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.home), "KNOWR_CONTAINER": "knowr", "CALLS": str(self.calls), "IMAGE": "one", "PORT": "8765", "TOKEN": TOKEN, "REMOVES": "/nonexistent", "PYTHON": sys.executable} | env
         return subprocess.run(["sh", str(SCRIPT), "connect", *args], input=answer, capture_output=True, text=True, env=env, timeout=60, cwd=self.home)
 
     def ran(self) -> list[str]:
@@ -163,14 +219,27 @@ def computer(tmp_path):
 def test_apply_connects_an_agent(computer, agent):
     result = computer.connect(agent, "--apply")
     assert result.returncode == 0, result.stderr
-    path = HOOKS[agent][0]
-    assert path in result.stderr
+    path, kept = HOOKS[agent][0], f"~/.config/knowr/{agent}"
+    assert path in result.stderr and TOKEN not in result.stdout + result.stderr + computer.calls.read_text()
     last = "Start Codex, run /hooks, and trust knowr's hooks. Codex skips them until you do." if agent == "codex" else "Start a new session to use it."
-    assert result.stdout == f"Make these changes? [y/N] knowr's tools are added\nknowr's hooks are added to {path}\n{last}\n"
-    assert computer.ran() == [tools(agent, "knowr", "", "")[0]]
-    assert {name: json.loads(text) for name, text in computer.files().items()} == {path.removeprefix("~/"): ours(agent)}
+    assert result.stdout == f"{agent} gets a token of its own, which goes in {kept}.\nMake these changes? [y/N] knowr's tools are added\nknowr's hooks are in {path}\n{last}\n"
+    assert [line.partition(" {")[0] for line in computer.ran()] == (["claude mcp add-json --scope user knowr"] if agent == "claude-code" else [])
+    files = computer.files()
+    assert files.pop(kept.removeprefix("~/")) == f"Authorization: Bearer {TOKEN}\n"
+    assert (computer.home / kept.removeprefix("~/")).stat().st_mode & 0o777 == 0o600
+    assert json.loads(files.pop(path.removeprefix("~/"))) == ours(agent)
+    if agent != "claude-code":
+        settings = TOOLS[agent].removeprefix("~/")
+        assert files.pop(settings) == there_whole(agent) and (computer.home / settings).stat().st_mode & 0o077 == 0
+    assert files == {}
+    assert "client add --number " in computer.calls.read_text()
     runs = [line for line in computer.calls.read_text().splitlines() if line.startswith("docker run")]
-    assert len(runs) == 2 and all("--network none --read-only" in line and str(computer.home) not in line for line in runs)
+    assert len(runs) == 3 and all("--network none --read-only" in line and str(computer.home) not in line for line in runs)
+
+
+def there_whole(agent: str) -> str:
+    """The settings of an agent that had none, with knowr's tools."""
+    return tools(agent, "knowr", HERE, True, "", "")[0].replace(PLACE, TOKEN)
 
 
 @pytest.mark.parametrize("answer", ["", "\n", "n\n", "yellow\n"])
@@ -191,26 +260,56 @@ def test_apply_keeps_a_files_link_permissions_and_contents(computer):
     result = computer.connect("--apply", "claude-code")
     assert result.returncode == 0, result.stderr
     assert link.is_symlink() and kept.stat().st_mode & 0o777 == 0o600
-    assert kept.read_text() == hooks("claude-code", "knowr", CLAUDE.rstrip(), "")[0]
+    assert kept.read_text() == hooks("claude-code", "knowr", HERE, False, CLAUDE.rstrip(), "")[0]
     assert SECRET not in result.stdout + result.stderr
     assert [path.name for path in kept.parent.iterdir()] == ["settings.json"]
 
 
 def test_apply_says_when_theres_nothing_to_change(computer):
-    computer.connect("agy", "--apply")
-    (computer.home / ".gemini/config/mcp_config.json").write_text(json.dumps({"mcpServers": {"knowr": STDIO}}))
+    assert computer.connect("agy", "--apply").returncode == 0
     before = computer.files()
-    result = computer.connect("agy", "--apply", answer="")
+    result = computer.connect("agy", "--apply", answer="", WORKS="1")
     assert result.returncode == 0 and "There's nothing to change" in result.stdout
-    assert computer.ran() == [] and computer.files() == before
+    assert computer.ran() == [] and computer.files() == before and "client add" not in computer.calls.read_text()
+
+
+@pytest.mark.parametrize("agent", ["codex", "agy", "copilot"])
+def test_apply_moves_an_agent_from_the_container_to_its_own_token(computer, agent):
+    settings, hooked = (computer.home / path.removeprefix("~/") for path in (TOOLS[agent], HOOKS[agent][0]))
+    for path in (settings, hooked):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(there(agent, STDIO))
+    hooked.write_text(hooks_config(agent, HERE).replace(json.dumps(ours_command(agent)), json.dumps(old_hook(agent, "knowr"))))
+    result = computer.connect(agent, "--apply", REMOVES=str(settings))
+    assert result.returncode == 0, result.stderr
+    assert computer.ran() == [command_line(*PROGRAMS[agent])]
+    assert settings.read_text() == there_whole(agent) and json.loads(hooked.read_text()) == ours(agent)
+
+
+def test_apply_replaces_a_token_that_stopped_working(computer):
+    assert computer.connect("codex", "--apply").returncode == 0
+    settings, newer = computer.home / ".codex" / "config.toml", TOKEN.replace("a", "b")
+    again = computer.connect("codex", "--apply", TOKEN=newer, REMOVES=str(settings))
+    assert again.returncode == 0, again.stderr
+    assert newer in settings.read_text() and TOKEN not in "".join(computer.files().values())
 
 
 def test_apply_follows_the_folders_and_the_name_that_are_set(computer):
-    assert computer.connect("claude-code", "--apply", CLAUDE_CONFIG_DIR=str(computer.home / "one"), KNOWR_CONTAINER="kb").returncode == 0
+    assert computer.connect("claude-code", "--apply", CLAUDE_CONFIG_DIR=str(computer.home / "one"), KNOWR_CONTAINER="kb", PORT="9000").returncode == 0
     assert computer.connect("codex", "--apply", CODEX_HOME=str(computer.home / "two")).returncode == 0
     assert computer.connect("copilot", "--apply", COPILOT_HOME=str(computer.home / "three")).returncode == 0
-    files = computer.files()
-    assert set(files) == {"one/settings.json", "two/hooks.json", "three/hooks/knowr.json"} and "docker exec -i kb knowr hook claude-code" in files["one/settings.json"]
+    files = {name: text for name, text in computer.files().items() if not name.startswith(".config/")}
+    assert set(files) == {"one/settings.json", "two/hooks.json", "two/config.toml", "three/hooks/knowr.json", "three/mcp-config.json"} and "http://127.0.0.1:9000/v0/s/_/hook/claude-code" in files["one/settings.json"]
+
+
+def test_apply_needs_the_port_agents_connect_to(computer):
+    result = computer.connect("codex", "--apply", PORT="")
+    assert result.returncode == 1 and "knowr update --agent-port 8765 opens it" in result.stderr and computer.files() == {}
+
+
+def test_apply_changes_nothing_if_it_cant_add_a_client(computer):
+    result = computer.connect("codex", "--apply", REFUSED="1")
+    assert result.returncode == 1 and "nothing changed" in result.stderr and computer.files() == {}
 
 
 def test_apply_uses_the_newer_image_if_the_one_that_runs_is_gone(computer):
@@ -219,21 +318,16 @@ def test_apply_uses_the_newer_image_if_the_one_that_runs_is_gone(computer):
         assert f"no-new-privileges {used} python" in computer.calls.read_text()
 
 
-def test_apply_stops_if_the_agent_cant_add_the_tools_or_the_file_changes(computer):
-    failed = computer.connect("codex", "--apply", FAILS="1")
-    assert failed.returncode == 1 and "codex couldn't add knowr's tools" in failed.stderr and computer.files() == {}
-    path = computer.home / ".codex" / "hooks.json"
-    path.parent.mkdir()
-    path.write_text("{}")
-    raced = computer.connect("codex", "--apply", EDIT=str(path))
-    assert raced.returncode == 1 and "changed in the meantime" in raced.stderr and path.read_text() == "{}\n"
+def test_apply_stops_if_the_agent_cant_add_the_tools(computer):
+    failed = computer.connect("claude-code", "--apply", FAILS="1")
+    assert failed.returncode == 1 and "claude couldn't add knowr's tools; run this again; its token is kept" in failed.stderr
+    assert list(computer.files()) == [".config/knowr/claude-code"]
 
 
 @pytest.mark.parametrize(
     ("args", "env", "error"),
     [
         (["claude-desktop", "--apply"], {}, "works with claude-code, codex, agy, and copilot"),
-        (["codex", "--apply", "--http"], {}, "leave out --http"),
         (["codex", "--apply"], {"IMAGE": ""}, "there's no container named knowr"),
         (["--apply"], {}, "Usage: knowr install"),
     ],

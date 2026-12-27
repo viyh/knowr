@@ -1,15 +1,16 @@
-"""What would wait for a person settles on its own: conflicts become disputes, member priority and third sources
+"""What would wait for a user settles on its own: conflicts become disputes, users' priority and third sources
 settle them, and late facts become history."""
 
 from datetime import datetime, timedelta
 
 import pytest
 
-from knowr import browse, distill, intake, members, review, settle, waiting
+from knowr import browse, distill, intake, review, settle, waiting
 from knowr.index import Index
 from knowr.instance import Space
 from knowr.pages import parse_page
 from knowr.review import ReviewError
+from knowr.users import Users
 from knowr.worksheets import Worksheets
 from tests.test_operations import skip_rest
 
@@ -32,7 +33,7 @@ def file(name: str, modified: str) -> dict:
 
 
 def distilled(space, text: str, *operations: dict, token: str | None = None, origin: dict | None = None) -> dict:
-    receipt = intake.tell(space, text, channel="mcp", token=token, origin=origin, now=NOW)
+    receipt = intake.tell(space, text, channel="mcp", sent_by={"token": token} if token else None, origin=origin, now=NOW)
     index, sheets = Index(space), Worksheets()
     try:
         sheet = distill.worksheet(index, sheets, receipt["change"])
@@ -54,8 +55,12 @@ def conflict(claim_id: str = "kp2r8tc", text: str | None = CLAIM) -> dict:
 
 
 def ranks(space, **priorities: int) -> None:
+    users = Users(space.root.parent.parent / "users.yaml")
     for name, value in priorities.items():
-        members.set_priority(space.root.parent.parent / "members.yaml", name, value)
+        if users.get(name):
+            users.change(name, priority=value)
+        else:
+            users.add(name, priority=value, member=name)
 
 
 def test_a_conflict_becomes_a_dispute_that_keeps_both_claims(space):
@@ -68,7 +73,7 @@ def test_a_conflict_becomes_a_dispute_that_keeps_both_claims(space):
     assert now[added].text == CLAIM and now[added].section == ("Key exchange",)
 
 
-def test_the_member_with_the_higher_priority_wins_a_conflict_at_once(space):
+def test_the_person_with_the_higher_priority_wins_a_conflict_at_once(space):
     ranks(space, judy=10, bob=-5)
     won = distilled(space, KEX, conflict(), token="judy.claude-code")
     assert won["replaced"] == {"kp2r8tc": won["added"][0]} and won["approvals"].startswith("applied (replaced kp2r8tc: the new claim has more support (11 to 1)")
@@ -320,7 +325,7 @@ def test_a_dispute_between_three_settles_as_chosen_and_undoes(space, remove, reo
         done = settle.decide(space, index, sides[0], *choice(list(sides), *gone), "owner")
         now = claims(space)
         assert set(before) - set(now) == set(gone) and all(claim.footnote.disputes == () for claim in now.values())
-        listed = review.recent(space.repo, NOW)[0]
+        listed = review.recent(space.repo, space.senders, NOW)[0]
         assert listed["kept"] == [before[side] for side in sides if side not in gone] and listed["counts"].get("remove_claim", 0) == len(gone)
         assert review.detail(space.repo, done["change"])["settled"] is True
         assert review.undo(space, done["change"], "owner", "Not sure yet.")["kept"] == []
@@ -342,7 +347,7 @@ def test_a_settled_dispute_is_listed_shown_and_undone(space, side):
         else:
             remove = {"new": ["kp2r8tc"], "old": [disputed], "all": [], "none": [disputed, "kp2r8tc"]}[side]
             done = settle.decide(space, index, disputed, *choice([disputed, "kp2r8tc"], *remove), "owner")
-        listed = review.recent(space.repo, NOW)[0]
+        listed = review.recent(space.repo, space.senders, NOW)[0]
         assert (listed["change"], listed["sources"], listed["kept"]) == (done["change"], [], [before[claim] for claim in done["kept"]])
         assert listed["decision"] == ("auto" if side == "time" else "settled by owner")
         assert listed["counts"] == {"settle_dispute": 1, **({"remove_claim": len(done["removed"])} if side != "all" else {})}
@@ -377,7 +382,7 @@ def test_two_disputes_settled_at_once_are_undone_apart(space):
         [undone] = [item["change"] for item in done if item["removed"] == [first]]
         review.undo(space, undone, "owner", "Both are true.")
         assert first in claims(space) and second not in claims(space)
-        assert [bool(item["undone"]) for item in review.recent(space.repo, NOW) if item["kept"]].count(True) == 1
+        assert [bool(item["undone"]) for item in review.recent(space.repo, space.senders, NOW) if item["kept"]].count(True) == 1
     finally:
         index.close()
 

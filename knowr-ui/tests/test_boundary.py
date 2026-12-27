@@ -76,7 +76,7 @@ def test_the_activity_page_shows_every_field_by_its_name_in_the_log():
     schema = json.loads((ROOT.parent / "src" / "knowr" / "schemas" / "access.schema.json").read_text())["properties"]
     tables = [re.search(rf"^const {table} = \{{\n(.*?)^\}};", script, re.MULTILINE | re.DOTALL)[1] for table in ("GROUPS", "PARTS")]
     shown = {name for table in tables for name in re.findall(r"^ {2,4}([a-z]\w*): ", table, re.MULTILINE)}
-    assert schema.keys() - shown == {"version", "person"}
+    assert schema.keys() - shown == {"version"}
 
 
 def test_every_icon_a_script_asks_for_is_drawn():

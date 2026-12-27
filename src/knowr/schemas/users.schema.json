@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:users:0",
+  "title": "knowr users",
+  "description": "/data/users.yaml. Who can sign in, and their role in each space. Holds only Argon2id hashes of passwords, never the passwords.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {"type": "integer", "const": 0},
+    "users": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "created"],
+        "properties": {
+          "id": {"type": "string", "title": "u_ and 12 letters and digits", "pattern": "^u_[a-z0-9]{12}$"},
+          "name": {"type": "string", "title": "lowercase letters, digits, and dashes", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
+          "created": {"$ref": "#/$defs/timestamp"},
+          "password": {"type": "string", "title": "an Argon2id hash", "pattern": "^\\$argon2id\\$"},
+          "admin": {"type": "boolean", "description": "Whether they manage users, models, and knowr's own settings. It doesn't let them read a space."},
+          "spaces": {
+            "type": "object",
+            "description": "Their role in each space.",
+            "propertyNames": {"pattern": "^[a-z0-9][a-z0-9-]{0,31}$"},
+            "additionalProperties": {"enum": ["reader", "contributor", "reviewer", "manager"]}
+          },
+          "priority": {"type": "integer", "minimum": -1000, "maximum": 1000, "description": "In a dispute, the claim backed by the user with the higher priority wins."},
+          "member": {"type": "string", "title": "lowercase letters, digits, and dashes", "description": "What their sources were recorded under before users had IDs.", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "timestamp": {"type": "string", "title": "a timestamp such as 2026-12-12T15:01:47-08:00", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"}
+  }
+}

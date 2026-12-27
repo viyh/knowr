@@ -6,7 +6,7 @@ These can distill:
 
 - **A local model,** such as one in Ollama. Free, and nothing leaves your computer.
 - **A hosted model,** or a command-line one such as Claude Code. What it distills is sent to its provider.
-- **A connected agent,** when you tell it to "distill what's waiting in knowr".
+- **A connected agent** that [may distill](connecting-agents.md#what-a-client-may-do), when you tell it to "distill what's waiting in knowr".
 
 ## Set up a model
 

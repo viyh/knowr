@@ -23,31 +23,23 @@ What one agent learns, every other agent knows:
 - **Keeps itself tidy.** Notes about one subject are gathered on one page, repeated ones are merged, and big pages are split.
 - **Finds what you mean.** Search matches words, and claims that say the same thing in other words. It runs on the CPU, with no network and nothing to set up.
 - **Any model, or none.** Search and storage need none. To organize what it's told, use a local one through Ollama, or a paid one.
-- **Safe by default.** Nothing is open to your network, there are no passwords to set, and knowr refuses secrets it recognizes.
+- **Safe by default.** Nothing is open to your network, each agent has a token of its own and only the permissions you give it, and knowr refuses secrets it recognizes.
 
 ## Quick start
 
-**1. Install knowr.** You need [Docker](https://docs.docker.com/get-started/get-docker/). This starts knowr, with your data in `~/knowr`, and prints a link to its web UI. Leave out `| sh` to [see what it does](docs/getting-started.md#1-install-knowr) first.
+**1. Install knowr.** You need [Docker](https://docs.docker.com/get-started/get-docker/). This starts knowr, with your data in `~/knowr`, and prints a link where you choose a username and password. Leave out `| sh` to [see what it does](docs/getting-started.md#1-install-knowr) first.
 
 ```bash
 docker run --rm viyh/knowr knowr install | sh
 ```
 
-**2. [Connect your agent](docs/connecting-agents.md):**
+**2. [Connect your agent](docs/connecting-agents.md).** This shows what it changes in the agent's settings, and asks first:
 
 ```bash
-# Claude Code
-claude mcp add --scope user knowr -- docker exec -i knowr knowr mcp
-
-# Codex
-codex mcp add knowr -- docker exec -i knowr knowr mcp
-
-# agy
-agy mcp add knowr -- docker exec -i knowr knowr mcp
-
-# Copilot CLI
-copilot mcp add knowr -- docker exec -i knowr knowr mcp
+knowr connect claude-code --apply
 ```
+
+For another agent, use `codex`, `agy`, or `copilot`.
 
 **3. Give it something to remember.** In any project, tell your agent:
 

@@ -10,10 +10,10 @@ from knowr import archive, browse, changes, distill, erase, intake, review, scre
 from knowr.git import GitError
 from knowr.pages import parse_page
 from knowr.review import ReviewError
-from knowr.service import ApiError, Service
-from knowr.tokens import TokenStore
+from knowr.service import ApiError
 from tests.test_collected import HOSTS, claim, distilled, origin, page
 from tests.test_index import commit
+from tests.conftest import serving
 
 NOW = datetime.fromisoformat("2026-12-10T09:00:00-08:00")
 FILE = "~/Code/orchard/notes.md"
@@ -24,7 +24,7 @@ SHED = "The tool shed is behind the old press house."
 
 @pytest.fixture
 def service(instance):
-    made = Service(instance, TokenStore(instance.root / "tokens.yaml"))
+    made = serving(instance)
     yield made
     made.close()
 
@@ -84,7 +84,7 @@ def test_a_told_source_goes_with_its_claims_and_every_trace(service, me):
     me.repo.run("fsck", "--strict", "--no-dangling")
     assert not me.repo.run("status", "--porcelain")
     assert not erase.pending(me)
-    [latest, *_] = review.recent(me.repo, NOW - timedelta(days=1))
+    [latest, *_] = review.recent(me.repo, me.senders, NOW - timedelta(days=1))
     assert latest["change"] == done["change"] and latest["summary"] == "Erased 1 source and 1 claim" and latest["decision"] == "erased by sam"
     assert latest["counts"] == {"erase_source": 1, "erase_claim": 1}
     assert "To undo it" not in screen.render(review.detail(me.repo, done["change"]), None, None, screen.Look())

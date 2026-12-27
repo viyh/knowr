@@ -45,7 +45,7 @@
       "properties": {
         "lead": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 1, "description": "How far ahead one side's support must be to settle a dispute."},
         "settle_after": {"$ref": "#/$defs/wait", "default": "1d", "description": "After this long with nothing else settling it, the side with more support wins, or on a tie the newer claim."},
-        "lower_priority": {"enum": ["dispute", "replace", "note"], "default": "dispute", "description": "A lower-priority member replacing a higher-priority member's claim: a dispute, a plain replacement, or left out with a note."}
+        "lower_priority": {"enum": ["dispute", "replace", "note"], "default": "dispute", "description": "A lower-priority user replacing a higher-priority user's claim: a dispute, a plain replacement, or left out with a note."}
       }
     },
     "late_facts": {"enum": ["history", "dispute"], "default": "history", "description": "A fact older than the claim it would replace: kept as a past version (or left out, if only its source is older), or treated as a dispute."},

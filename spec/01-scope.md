@@ -2,7 +2,7 @@
 
 **What knowr has:**
 - one container with one or more spaces, each a git repo;
-- local access with no secrets, MCP over stdio and HTTP, and token-authenticated HTTP;
+- users who sign in, and clients with a token and permissions of their own, over MCP (HTTP and stdio) and HTTP;
 - `tell`, `ask`, and `distill`, with worksheets that the calling agent or a model backend fills in, by hand or unattended;
 - search by words and by meaning, and a topic map of each space, with automatic keywords;
 - defrags, which gather each subject's claims on one main page and its subpages;
@@ -10,7 +10,7 @@
 - an optional [web UI](12-interfaces.md#web-ui);
 - the vacuum, for Claude Code, Codex, agy, and other folders;
 - deterministic maintenance checks;
-- team spaces, members, and sharing between spaces, all unstable.
+- team spaces, users with roles, and sharing between spaces, all unstable.
 
 **What it doesn't have:**
 - exporters;
@@ -30,7 +30,7 @@
 - knowr never edits prose that people wrote. It only adds, replaces, or removes claims, and adds pages and sections.
 - Claims change only through operations submitted to `distill`, the joins a defrag's answer names, a dispute being settled, files the vacuum no longer collects, an undo, and people's direct git edits.
 - Code decides. The agent proposes operations; knowr validates them, applies them, and decides by approval rules what applies. A person can undo any change, and a space can make changes wait for review.
-- Everything except the spaces' git repos and the token file can be rebuilt from git.
+- Everything except the spaces' git repos and the files with users and clients can be rebuilt from git.
 
 ## Terms
 

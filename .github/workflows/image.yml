@@ -76,16 +76,18 @@ jobs:
       - name: Test
         run: |
           mkdir "$RUNNER_TEMP/data"
+          docker run --rm knowr:test knowr client generate > "$RUNNER_TEMP/token"
+          token="-v $RUNNER_TEMP/token:/run/token:ro -e KNOWR_BOOTSTRAP_TOKEN_FILE=/run/token"
           # As the image's own user, then as this one with a folder of its own.
           for options in "" "--user $(id -u):$(id -g) -v $RUNNER_TEMP/data:/data"; do
-            docker run -d --name knowr $options knowr:test
+            docker run -d --name knowr $token $options knowr:test
             for i in $(seq 60); do
               docker logs knowr 2>&1 | grep -q "serving on" && break
               sleep 1
             done
             docker logs knowr
-            echo "The build box uses mlkem768x25519-sha256 for SSH key exchange." | docker exec -i knowr knowr tell -
-            docker exec knowr knowr ask "ssh key exchange" | grep -q mlkem768x25519-sha256
+            echo "The build box uses mlkem768x25519-sha256 for SSH key exchange." | docker exec -i -e KNOWR_TOKEN_FILE=/run/token knowr knowr tell -
+            docker exec -e KNOWR_TOKEN_FILE=/run/token knowr knowr ask "ssh key exchange" | grep -q mlkem768x25519-sha256
             docker rm -f -v knowr
           done
 
