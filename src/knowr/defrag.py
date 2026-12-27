@@ -249,7 +249,8 @@ class State:
 
 
 def apart(rules: Mapping[str, str], first: str, other: str) -> bool:
-    """Whether two claims are rules for different places, by projects.rules: two projects, or one and everywhere."""
+    """Whether two claims are rules for different places, by projects.rules: two projects, one and everywhere,
+    or one and just a folder or an agent in it."""
     return first in rules and other in rules and rules[first] != rules[other]
 
 

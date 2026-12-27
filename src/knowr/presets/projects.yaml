@@ -4,11 +4,12 @@ tool: projects
 projects: true
 mount:
   - file: "**/AGENTS.md"
-  - file: CLAUDE.md
-  - file: CLAUDE.local.md
+  - file: "**/AGENTS.override.md"
+  - file: "**/CLAUDE.md"
+  - file: "**/CLAUDE.local.md"
   - file: .claude/CLAUDE.md
   - folder: .claude/rules
-  - file: GEMINI.md
+  - file: "**/GEMINI.md"
   - file: .agents/AGENTS.md
   - file: .agents/GEMINI.md
   - folder: .agents/rules
@@ -16,10 +17,13 @@ read:
   - glob: "**/AGENTS.md"
     label: project-instructions
     about: The project's instructions for any agent, and those of its subfolders
-  - glob: CLAUDE.md
+  - glob: "**/AGENTS.override.md"
     label: project-instructions
-    about: Its instructions for Claude Code
-  - glob: CLAUDE.local.md
+    about: What Codex reads in place of the AGENTS.md beside it
+  - glob: "**/CLAUDE.md"
+    label: project-instructions
+    about: Its instructions for Claude Code, and those of its subfolders
+  - glob: "**/CLAUDE.local.md"
     label: project-instructions
     about: Your own instructions there for Claude Code
   - glob: .claude/CLAUDE.md
@@ -28,9 +32,9 @@ read:
   - glob: .claude/rules/**/*.md
     label: project-rules
     about: Its rules for Claude Code
-  - glob: GEMINI.md
+  - glob: "**/GEMINI.md"
     label: project-instructions
-    about: Its instructions for Gemini CLI and agy
+    about: Its instructions for Gemini CLI and agy, and those of its subfolders
   - glob: .agents/AGENTS.md
     label: project-instructions
     about: The same as AGENTS.md, in the project's .agents folder

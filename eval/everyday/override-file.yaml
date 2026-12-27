@@ -1,0 +1,28 @@
+id: override-file
+about: Codex reads AGENTS.override.md in place of the AGENTS.md beside it, and other agents don't, so both files count.
+find: ["~/Code"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/Code/kiln/AGENTS.md: |
+        # Kiln
+
+        - Run `make check` before every commit.
+        - Store temperatures in Celsius.
+    expect:
+      says: ["make check", "Celsius"]
+  - at: 2026-12-10
+    write:
+      ~/Code/kiln/AGENTS.override.md: |
+        # Kiln
+
+        - Run `make quick` before every commit.
+        - Store temperatures in Celsius.
+    expect:
+      says: ["codex.*make quick", "make check"]
+      once: ["Celsius"]
+  - at: 2026-12-12
+    delete: ["~/Code/kiln/AGENTS.override.md"]
+    expect:
+      says: ["make check", "Celsius"]
+      never: ["make quick"]

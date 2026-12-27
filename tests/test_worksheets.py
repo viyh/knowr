@@ -6,7 +6,7 @@ from datetime import datetime
 import jsonschema
 import pytest
 
-from knowr import changes, files, intake
+from knowr import changes, files, intake, limits
 from knowr.ask import tokens
 from knowr.index import Index
 from knowr.instance import Space
@@ -146,6 +146,31 @@ def test_a_vacuum_batch_lists_each_source_with_its_origin(basic):
     }
     assert sorted(lines for _, lines in sheet.sources.values()) == [1, 2]
     assert {sheet.sources[entry["ref"]][0] for entry in sources} == {entry["raw"] for entry in sources}
+
+
+def test_an_origin_says_where_an_instruction_file_holds():
+    project = "~/Code/orchard"
+    cases = {
+        f"{project}/AGENTS.md": "",
+        f"{project}/CLAUDE.local.md": "",
+        f"{project}/.claude/CLAUDE.md": "",
+        f"{project}/.agents/rules/imports.md": "",
+        f"{project}/packages/api/GEMINI.md": "in packages/api",
+        f"{project}/AGENTS.override.md": "for Codex",
+        f"{project}/web/AGENTS.override.md": "for Codex and in web",
+    }
+    assert {path: limits.limit(path, project) for path in cases} == cases
+    assert limits.limit("~/.codex/AGENTS.override.md", None) == "for Codex" and limits.limit("~/.claude/CLAUDE.md", None) == limits.limit(None, None) == ""
+
+
+def test_only_a_file_that_holds_in_one_place_gets_a_note_on_it(basic):
+    space, index = basic
+    origin = {"tool": "projects", "label": "project-instructions", "project": "~/Code/orchard", "previous": None}
+    items = [intake.Item(f"Rule {name}.\n", "text/markdown", None, {**origin, "path": f"~/Code/orchard/{name}"}) for name in ("AGENTS.md", "web/CLAUDE.md")]
+    intake.tell_batch(space, items, channel="vacuum", budget=6000, client="test", now=NOW)
+    notes = {entry["text"]: entry["note"] for entry in worksheet(index).document["sources"]}
+    assert notes["1: Rule AGENTS.md.\n"] is None
+    assert notes["1: Rule web/CLAUDE.md.\n"].startswith('Every line holds only in web. Name that in each new claim ("In web, ...").')
 
 
 def test_a_page_the_source_names_comes_first_with_all_its_claims(basic):

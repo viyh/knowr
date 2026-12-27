@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from knowr import changes, close
+from knowr import changes, close, limits
 from knowr.approvals import ClaimInfo
 from knowr.ask import MEANING_WEIGHT, RANK_OFFSET, tokens
 from knowr.index import Snapshot, local_time
@@ -49,6 +49,10 @@ READ_LINES = 400
 """The most lines of a worksheet's sources that are compared with claims by meaning."""
 NAMED = re.compile(rf"\b{CLAIM_ID}\b")
 REFERRED = "Already on main, shown for claims to cite: write no operations for its lines."
+LIMITED = (
+    "Every line holds only {limit}. Name that in each new claim (\"{example}, ...\"). A claim without that limit still holds "
+    "everywhere else: if a line says the same, `add_source`, and if it differs, `add_claim`, never `flag_conflict` or `replace_claim`."
+)
 CURRENT_CLAIMS = """
     SELECT v.claim_id, v.page, v.section, v.text, v.strength, v.valid_from, v.valid_until,
            v.recorded_from, coalesce(d.line_from, 0), v.disputes
@@ -80,6 +84,8 @@ class Worksheet:
     """The refs of sources knowr lint wrote."""
     group: close.Group | None = None
     """For a defrag, the claims to look at."""
+    names: dict[str, str] = field(default_factory=dict)
+    """By ref, the agent and folder a source is limited to, which its claims may name."""
     failed: Counter[str] = field(default_factory=Counter)
     """How many problems of each kind its failed submissions had, together."""
 
@@ -177,6 +183,7 @@ def build(
     envelopes = {path: json.loads(data[blob]) for path, (_, blob) in listed.items()}
 
     sources, refs, texts, queries, work = [], {}, [], [], []
+    names: dict[str, str] = {}
     versions: dict[str, tuple[str, list[str], list[str]]] = {}
     for number, (path, blob, received_at, channel, tool, source, origin_path, project, deleted, _) in enumerate(rows, start=1):
         ref = f"s{number}"
@@ -186,7 +193,7 @@ def build(
             "ref": ref,
             "raw": path,
             "origin": _origin(channel, envelope.get("client"), tool, source, origin_path, project, deleted),
-            "note": envelope.get("note"),
+            "note": "\n".join(filter(None, [envelope.get("note"), _limited(origin_path, project)])) or None,
             "text": "".join(f"{line_number}: {line}\n" for line_number, line in enumerate(lines, start=1)),
         }
         query = lines
@@ -200,6 +207,7 @@ def build(
             query = (changed + gone) or lines
         sources.append(entry)
         refs[ref] = (path, len(lines))
+        names[ref] = limits.names(origin_path, project)
         texts.append("\n".join(lines))
         queries.append("\n".join(query))
         wanted = {number for start, end in entry["changed"] for number in range(start, end + 1)} if "changed" in entry else None
@@ -225,6 +233,7 @@ def build(
             "text": "".join(f"{line_number}: {line}\n" for line_number, line in enumerate(lines, start=1)),
         })  # fmt: skip
         refs[ref] = (path, len(lines))
+        names[ref] = limits.names(origin_path, project)
         referred.add(ref)
     today = max(row[2] for row in rows)[:10]
 
@@ -249,7 +258,7 @@ def build(
     if parts:
         document["parts"] = parts
     lint = frozenset(f"s{number}" for number, row in enumerate(rows, start=1) if row[3] == "lint")
-    return Worksheet(worksheet_id, snapshot.space, change_id, base, head, refs, document, left_out=left_out, referred=frozenset(referred), lint=lint)
+    return Worksheet(worksheet_id, snapshot.space, change_id, base, head, refs, document, left_out=left_out, referred=frozenset(referred), lint=lint, names=names)
 
 
 def _defrag(snapshot: Snapshot, worksheet_id: str, change_id: str, base: str, head: str, path: str, blob: str, today: str, facts: Mapping[str, ClaimInfo]) -> Worksheet:
@@ -364,6 +373,12 @@ def _told(entry: dict, facts: Mapping[str, ClaimInfo], was: list[str]) -> dict:
         "files": sorted("/".join(PurePosixPath(path).parts[-2:]) for path in info.files),
         **({"from": entry["from"]} if entry["from"] else {}),
     }
+
+
+def _limited(path: str | None, project: str | None) -> str:
+    """What a worksheet says of a file that holds for only one agent or folder; empty for any other."""
+    limit = limits.limit(path, project)
+    return LIMITED.format(limit=limit, example=limit[:1].upper() + limit[1:]) if limit else ""
 
 
 def _parts(work: list[tuple[str, int, str]], budget: int) -> list[list[dict]]:

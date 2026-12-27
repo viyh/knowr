@@ -292,6 +292,7 @@ def codex(tmp_path, monkeypatch):
     monkeypatch.setenv("CODEX_HOME", str(root))
     for name in (
         "AGENTS.md",
+        "AGENTS.override.md",
         "memories_v2/MEMORY.md",
         "memories_v2/extensions/ad_hoc/instructions.md",
         "memories_v2/extensions/ad_hoc/database.md",
@@ -325,6 +326,7 @@ def test_vacuum_codex_mounts_only_the_allowlist_from_codex_home(codex, docker):
     root = codex.resolve()
     assert bind_mounts(args) == {
         f"{root}/AGENTS.md": "/folders/codex/AGENTS.md",
+        f"{root}/AGENTS.override.md": "/folders/codex/AGENTS.override.md",
         f"{root}/memories_v2/MEMORY.md": "/folders/codex/memories_v2/MEMORY.md",
         f"{root}/memories_v2/extensions/ad_hoc": "/folders/codex/memories_v2/extensions/ad_hoc",
     }
@@ -348,6 +350,7 @@ def test_vacuum_codex_session_summaries_need_the_option(codex, docker, tmp_path)
     root = codex.resolve()
     assert bind_mounts(parse_command(result.stdout)) == {
         f"{root}/AGENTS.md": "/folders/codex/AGENTS.md",
+        f"{root}/AGENTS.override.md": "/folders/codex/AGENTS.override.md",
         f"{root}/memories_v2/MEMORY.md": "/folders/codex/memories_v2/MEMORY.md",
         f"{root}/memories_v2/extensions/ad_hoc": "/folders/codex/memories_v2/extensions/ad_hoc",
         f"{root}/memories_v2/rollout_summaries": "/folders/codex/memories_v2/rollout_summaries",
@@ -368,7 +371,12 @@ def gemini(tmp_path, monkeypatch):
         ".gemini/extensions/demo/GEMINI.md",
         "Code/orchard/AGENTS.md",
         "Code/orchard/packages/api/AGENTS.md",
+        "Code/orchard/packages/api/AGENTS.override.md",
+        "Code/orchard/packages/api/CLAUDE.md",
+        "Code/orchard/packages/api/CLAUDE.local.md",
+        "Code/orchard/packages/api/GEMINI.md",
         "Code/orchard/packages/api/vendor/left/AGENTS.md",
+        "Code/orchard/packages/api/vendor/left/CLAUDE.md",
         "Code/orchard/node_modules/right/AGENTS.md",
         "Code/orchard/.git/AGENTS.md",
         "Code/orchard/.agents/rules/imports.md",
@@ -411,6 +419,10 @@ def test_vacuum_mounts_the_projects_a_folder_lists(gemini):
     assert bind_mounts(parse_command(result.stdout)) == {
         f"{home}/Code/orchard/AGENTS.md": "/folders/projects/0/AGENTS.md",
         f"{home}/Code/orchard/packages/api/AGENTS.md": "/folders/projects/0/packages/api/AGENTS.md",
+        f"{home}/Code/orchard/packages/api/AGENTS.override.md": "/folders/projects/0/packages/api/AGENTS.override.md",
+        f"{home}/Code/orchard/packages/api/CLAUDE.md": "/folders/projects/0/packages/api/CLAUDE.md",
+        f"{home}/Code/orchard/packages/api/CLAUDE.local.md": "/folders/projects/0/packages/api/CLAUDE.local.md",
+        f"{home}/Code/orchard/packages/api/GEMINI.md": "/folders/projects/0/packages/api/GEMINI.md",
         f"{home}/Code/orchard/.agents/AGENTS.md": "/folders/projects/0/.agents/AGENTS.md",
         f"{home}/Code/orchard/.agents/GEMINI.md": "/folders/projects/0/.agents/GEMINI.md",
         f"{home}/Code/orchard/.agents/rules": "/folders/projects/0/.agents/rules",

@@ -74,6 +74,7 @@ Each folder in the vacuum's list has a type, which decides what's read. Any file
 | | `~/.claude/rules/**/*.md` | Your rules |
 | | `~/.claude/projects/*/memory/**/*.md` | What Claude remembers about each project, except its index, MEMORY.md |
 | **Codex** | `~/.codex/AGENTS.md` | Your instructions for every project |
+| | `~/.codex/AGENTS.override.md` | What Codex reads in place of that AGENTS.md |
 | | `~/.codex/memories_v2/MEMORY.md` | What Codex remembers |
 | | `~/.codex/memories_v2/extensions/ad_hoc/**/*.md` | Notes you add, except Codex's own instructions.md |
 | | `~/.codex/memories_v2/rollout_summaries/*.md` | Summaries of sessions, if you turn them on |
@@ -86,18 +87,19 @@ Each folder in the vacuum's list has a type, which decides what's read. Any file
 | | `~/.gemini/config/GEMINI.md` | The same, in agy's config folder |
 | | `~/.gemini/config/rules/**/*.md` | Your rules |
 | **Project files** | `**/AGENTS.md` | The project's instructions for any agent, and those of its subfolders |
-| | `CLAUDE.md` | Its instructions for Claude Code |
-| | `CLAUDE.local.md` | Your own instructions there for Claude Code |
+| | `**/AGENTS.override.md` | What Codex reads in place of the AGENTS.md beside it |
+| | `**/CLAUDE.md` | Its instructions for Claude Code, and those of its subfolders |
+| | `**/CLAUDE.local.md` | Your own instructions there for Claude Code |
 | | `.claude/CLAUDE.md` | The same as CLAUDE.md, in the project's .claude folder |
 | | `.claude/rules/**/*.md` | Its rules for Claude Code |
-| | `GEMINI.md` | Its instructions for Gemini CLI and agy |
+| | `**/GEMINI.md` | Its instructions for Gemini CLI and agy, and those of its subfolders |
 | | `.agents/AGENTS.md` | The same as AGENTS.md, in the project's .agents folder |
 | | `.agents/GEMINI.md` | The same as GEMINI.md, in the project's .agents folder |
 | | `.agents/rules/**/*.md` | Its rules |
 | **Other files** | Any folder you choose | Only the files that match the patterns you give |
 
 - **Claude Code, Codex, and agy** each read only their own folder, never your projects.
-- **Project files** are read only in [your own projects](#project-files), whichever agents you use there. `AGENTS.md` is the [open format](https://agents.md/) for telling any agent how to work on a project. As the format describes, one in a subfolder counts too, but not in a hidden folder, `node_modules`, or `vendor`.
+- **Project files** are read only in [your own projects](#project-files), whichever agents you use there. `AGENTS.md` is the [open format](https://agents.md/) for telling any agent how to work on a project. One in a subfolder counts too, as do the other files marked `**/`, but not in a hidden folder, `node_modules`, or `vendor`.
 - **Claude Code** makes a memory folder for each project you use it in. To have knowr find new ones without starting the vacuum again, turn on New projects on their own on the Configuration page, or list `enable: [new_projects]` in `vacuum.yaml`. The vacuum can then see all of `~/.claude/projects`, transcripts too, though it still reads only the memory files and has no network. It's off unless you turn it on.
 - **Codex** uses `$CODEX_HOME` in place of `~/.codex` when that's set. It keeps memories only with `memories = true` under `[features]` in its config, and writes them hours after a session. Its session summaries are close to transcripts, so they're off unless you turn on Session summaries on the Configuration page, or list `enable: [rollout_summaries]` in `vacuum.yaml`.
 
@@ -119,6 +121,8 @@ folders:
 **A project's rules stay in that project.** They go on the project's own page, which only sessions in that project get. When one differs from your general rules, both stay: the project's applies there, and the general one everywhere else. A general rule doesn't replace what knowr has about one project either, unless that only repeats what the rule said before you changed it.
 
 **The vacuum's container can see the whole folder,** read-only and with no network, since Docker can't mount a file that isn't there yet. It still reads only the files in the table above, and which repository each project comes from. To give it less, list single projects under `projects` instead of `find`: then only their instruction files are mounted, and new projects aren't found.
+
+**A subfolder's rules stay in that subfolder.** A claim from an instruction file in one names the folder, so it sits beside the project's own rule instead of replacing it. In the same way, a claim from an `AGENTS.override.md` says it's for Codex, since other agents still read the `AGENTS.md` beside it.
 
 ### When you stop collecting something
 

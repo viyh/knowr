@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from knowr import close, distill, follow, intake, resolve, review, settle
+from knowr import close, distill, follow, intake, lint, resolve, review, settle
 from knowr.pages import parse_page
 from knowr.service import Service
 from knowr.tokens import TokenStore
@@ -510,6 +510,25 @@ def test_a_check_leaves_a_projects_rule_beside_a_general_one(service):
     [own] = distilled(service, change, page("pages/reference/orchard.md"), claim("pages/reference/orchard.md", SPACES, 1))["added"]
     result = checked(service, close.Group("check", (general, own)), {"op": "remove_claim", "claim": general, "by": own, "reason": "It changed."})
     assert result["removed"] == [] and "rules for different places" in result["approvals"] and len(said(service)) == 2
+
+
+@pytest.mark.parametrize("path, limit", [(f"{ORCHARD}/web/CLAUDE.md", "web"), (f"{ORCHARD}/AGENTS.override.md", "Codex")])
+def test_a_check_leaves_a_rule_for_one_folder_or_agent_beside_the_projects(service, path, limit):
+    own = "pages/reference/orchard.md"
+    [top] = told(service, f"{ORCHARD}/AGENTS.md", TABS, where=own)
+    change = sent(service, path, SPACES + "\n", "2026-12-10")["receipt"]["change"]
+    [narrow] = distilled(service, change, claim(own, f"For `{limit}`, indent with two spaces.", 1))["added"]
+    result = checked(service, close.Group("check", (top, narrow)), {"op": "remove_claim", "claim": top, "by": narrow, "reason": "It changed."})
+    assert result["removed"] == [] and "rules for different places" in result["approvals"] and len(said(service)) == 2
+
+
+def test_a_claim_can_name_the_folder_its_file_is_in_but_no_other(service):
+    own = "pages/reference/orchard.md"
+    change = sent(service, f"{ORCHARD}/web/CLAUDE.md", SPACES + "\n")["receipt"]["change"]
+    [problem] = distilled(service, change, page(own), claim(own, "In `mobile`, indent with two spaces.", 1))["problems"]
+    assert "mobile" in problem["message"]
+    assert distilled(service, change, page(own), claim(own, "In `web`, indent with two spaces.", 1))["status"] == "applied"
+    assert [finding for finding in lint.lint(here(service), service.index(here(service))) if finding.code == "grounding"] == []
 
 
 def test_a_general_rule_leaves_what_a_claim_says_about_one_subject(service):

@@ -800,6 +800,7 @@ def test_vacuum_command_mistakes(args, error, capsys):
 SUMMARY = "memories_v2/rollout_summaries/2026-01-02T03-04-05-abcd-orchard_deploys.md"
 CODEX_MOUNTS = (
     "mount\tcodex\t.\t.\tfile\tAGENTS.md\n"
+    "mount\tcodex\t.\t.\tfile\tAGENTS.override.md\n"
     "mount\tcodex\t.\t.\tfile\tmemories_v2/MEMORY.md\n"
     "mount\tcodex\t.\t.\tfolder\tmemories_v2/extensions/ad_hoc\n"
     "mount\tcodex\t.\t.\tfile\tmemories/MEMORY.md\n"
@@ -814,6 +815,7 @@ def codex(tmp_path):
     root = tmp_path / "folders" / "codex"
     files = {
         "AGENTS.md": "# Instructions\n\n- Sign every commit.\n",
+        "AGENTS.override.md": "# Instructions\n\n- Sign every tag.\n",
         "memories_v2/MEMORY.md": "# Memory\n\n- The orchard service deploys with Docker Compose on press-02.\n",
         "memories_v2/extensions/ad_hoc/database.md": "The orchard service uses PostgreSQL 17.\n",
         "memories_v2/extensions/ad_hoc/team/owners.md": "Bob owns the nightly imports.\n",
@@ -866,6 +868,7 @@ def test_codex_sends_its_memories_and_reads_nothing_else(service, codex, watched
     folders = {path.removeprefix("~/.codex/"): envelope["origin"]["label"] for path, envelope in envelopes.items()}
     assert folders == {
         "AGENTS.md": "user-instructions",
+        "AGENTS.override.md": "user-instructions",
         "memories/MEMORY.md": "memory",
         "memories_v2/MEMORY.md": "memory",
         "memories_v2/extensions/ad_hoc/database.md": "ad-hoc-note",
@@ -968,6 +971,9 @@ def projects(tmp_path):
     files = {
         "0/AGENTS.md": "# Orchard\n\n- Deploy with Docker Compose on press-02.\n",
         "0/packages/api/AGENTS.md": "- The API listens on port 8443.\n",
+        "0/packages/api/AGENTS.override.md": "- The API logs to standard error.\n",
+        "0/packages/api/CLAUDE.md": "- Name each route for its crop.\n",
+        "0/packages/api/CLAUDE.local.md": "- The test basket is under the bench.\n",
         "0/CLAUDE.md": "- Run the tests before a commit.\n",
         "0/CLAUDE.local.md": "- The shears hang by the door.\n",
         "0/.claude/CLAUDE.md": "- Water the seedlings first.\n",
@@ -975,6 +981,7 @@ def projects(tmp_path):
         "0/.agents/AGENTS.md": "- The orchard gate opens at dawn.\n",
         "0/.agents/rules/imports.md": "- Nightly imports run from systemd timers.\n",
         "1/GEMINI.md": "# Press\n\n- press-01 is retired.\n",
+        "1/notes/GEMINI.md": "- Notes are in English.\n",
     }
     decoys = [
         "0/README.md",
@@ -987,8 +994,11 @@ def projects(tmp_path):
         "0/.git/AGENTS.md",
         "0/node_modules/left/AGENTS.md",
         "0/packages/api/vendor/right/AGENTS.md",
-        "0/packages/api/CLAUDE.md",
-        "1/notes/GEMINI.md",
+        "0/packages/api/vendor/right/CLAUDE.md",
+        "0/node_modules/left/GEMINI.md",
+        "0/.git/AGENTS.override.md",
+        "0/.git/CLAUDE.md",
+        "1/notes/CLAUDE.md.bak",
     ]
     made = _laid_out(root, files, decoys, tmp_path / "outside")
     (root / "0/.agents/rules/link.md").symlink_to(made.outside / "private.md")
@@ -1034,13 +1044,16 @@ def test_projects_send_their_agent_files_and_read_nothing_else(service, projects
     seen = list(watched)
     lines = capsys.readouterr().out.splitlines()
 
-    assert lines[0] == "vacuum: 9 files in projects: 9 new, 0 changed, 0 unchanged"
+    assert lines[0] == "vacuum: 13 files in projects: 13 new, 0 changed, 0 unchanged"
     assert sorted(line.split(":")[0] for line in lines if line.startswith("Sent ")) == [f"Sent project {PRESS}", f"Sent project {ORCHARD}"]
     assert lines[-1] == f"Skipped {ORCHARD}/.agents/rules/link.md: symbolic link"
     origins = {path: (e["origin"]["tool"], e["origin"]["label"], e["origin"]["project"]) for path, e in by_path(envelope for group in stored(service).values() for envelope in group).items()}
     assert origins == {
         f"{ORCHARD}/AGENTS.md": ("projects", "project-instructions", ORCHARD),
         f"{ORCHARD}/packages/api/AGENTS.md": ("projects", "project-instructions", ORCHARD),
+        f"{ORCHARD}/packages/api/AGENTS.override.md": ("projects", "project-instructions", ORCHARD),
+        f"{ORCHARD}/packages/api/CLAUDE.md": ("projects", "project-instructions", ORCHARD),
+        f"{ORCHARD}/packages/api/CLAUDE.local.md": ("projects", "project-instructions", ORCHARD),
         f"{ORCHARD}/CLAUDE.md": ("projects", "project-instructions", ORCHARD),
         f"{ORCHARD}/CLAUDE.local.md": ("projects", "project-instructions", ORCHARD),
         f"{ORCHARD}/.claude/CLAUDE.md": ("projects", "project-instructions", ORCHARD),
@@ -1048,6 +1061,7 @@ def test_projects_send_their_agent_files_and_read_nothing_else(service, projects
         f"{ORCHARD}/.agents/AGENTS.md": ("projects", "project-instructions", ORCHARD),
         f"{ORCHARD}/.agents/rules/imports.md": ("projects", "project-rules", ORCHARD),
         f"{PRESS}/GEMINI.md": ("projects", "project-instructions", PRESS),
+        f"{PRESS}/notes/GEMINI.md": ("projects", "project-instructions", PRESS),
     }
     assert MARKER not in git(service, "log", "--all", "-p") and MARKER not in service.logged()
     opened = {path for event, path in seen if event == "open" and path.startswith(str(projects.mounts))}
@@ -1057,11 +1071,11 @@ def test_projects_send_their_agent_files_and_read_nothing_else(service, projects
 
 def test_what_a_projects_folder_mounts_and_leaves_out(projects):
     (listed,) = vacuum.parse_folders(PROJECTS, projects.mounts).folders
-    kinds = [("file", "**/AGENTS.md"), ("file", "CLAUDE.md"), ("file", "CLAUDE.local.md"), ("file", ".claude/CLAUDE.md"), ("folder", ".claude/rules"), ("file", "GEMINI.md"), ("file", ".agents/AGENTS.md"), ("file", ".agents/GEMINI.md"), ("folder", ".agents/rules")]
+    kinds = [("file", "**/AGENTS.md"), ("file", "**/AGENTS.override.md"), ("file", "**/CLAUDE.md"), ("file", "**/CLAUDE.local.md"), ("file", ".claude/CLAUDE.md"), ("folder", ".claude/rules"), ("file", "**/GEMINI.md"), ("file", ".agents/AGENTS.md"), ("file", ".agents/GEMINI.md"), ("folder", ".agents/rules")]
     assert vacuum.mounts([listed]) == "folder\tprojects\tprojects\t-\t-\t\n" + "".join(
         f"mount\tprojects\t{place}\t{number}\t{kind}\t{pattern}\n" for number, place in enumerate((ORCHARD, PRESS)) for kind, pattern in kinds
     )
-    assert vacuum.single_files(listed) == [projects.root / name for name in ("0/AGENTS.md", "0/packages/api/AGENTS.md", "0/CLAUDE.md", "0/CLAUDE.local.md", "0/.claude/CLAUDE.md", "0/.agents/AGENTS.md", "1/GEMINI.md")]
+    assert vacuum.single_files(listed) == [projects.root / name for name in ("0/AGENTS.md", "0/packages/api/AGENTS.md", "0/packages/api/AGENTS.override.md", "0/CLAUDE.md", "0/packages/api/CLAUDE.md", "0/CLAUDE.local.md", "0/packages/api/CLAUDE.local.md", "0/.claude/CLAUDE.md", "0/.agents/AGENTS.md", "1/GEMINI.md", "1/notes/GEMINI.md")]
     excluded = vacuum.Folder("projects", projects.root, None, "projects", exclude=("packages/**",), projects=(ORCHARD,))
     assert [candidate.display for candidate in vacuum.candidates(excluded) if not candidate.skip] == [f"{ORCHARD}/{name}" for name in ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules/ladders.md", ".agents/AGENTS.md", ".agents/rules/imports.md")]
 

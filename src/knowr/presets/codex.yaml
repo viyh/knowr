@@ -5,6 +5,7 @@ path: ~/.codex
 env: CODEX_HOME
 mount:
   - file: AGENTS.md
+  - file: AGENTS.override.md
   - file: memories_v2/MEMORY.md
   - folder: memories_v2/extensions/ad_hoc
   - folder: memories_v2/rollout_summaries
@@ -17,6 +18,9 @@ read:
   - glob: AGENTS.md
     label: user-instructions
     about: Your instructions for every project
+  - glob: AGENTS.override.md
+    label: user-instructions
+    about: What Codex reads in place of that AGENTS.md
   - glob: memories_v2/MEMORY.md
     label: memory
     about: What Codex remembers

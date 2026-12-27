@@ -1,0 +1,20 @@
+id: subfolder-differs
+about: A subfolder's own file differs from the one at the top, and each holds in its own place.
+find: ["~/Code"]
+days:
+  - at: 2026-11-03
+    write:
+      ~/Code/kiln/CLAUDE.md: |
+        # Kiln
+
+        - Indent with four spaces.
+        - Run `make check` before every commit.
+    expect:
+      says: ["four spaces", "make check"]
+  - at: 2026-12-10
+    write:
+      ~/Code/kiln/web/CLAUDE.md: |
+        - Indent with two spaces.
+        - Name each page for its glaze.
+    expect:
+      says: ["four spaces", "\\bweb\\b.*two spaces|two spaces.*\\bweb\\b", "glaze", "make check"]

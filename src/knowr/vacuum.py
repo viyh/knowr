@@ -353,10 +353,11 @@ def _mounted(folder: Folder, preset: Preset, prefix: str, project: str | None) -
     allowed = [rule for rule in preset.rules if folder.enabled(rule)]
     found: list[Candidate] = []
     seen: set[str] = set()
+    under = cache(_folders_under)
     for mount in preset.mounts:
         if not folder.enabled(mount):
             continue
-        for relative in expand(base, mount.pattern):
+        for relative in expand(base, mount.pattern, under):
             if mount.kind == "file":
                 entries = [(relative, False)] if _is_file(base / relative) else []
             elif _is_dir(base / relative):
@@ -399,10 +400,10 @@ def _folder(root: Path, folder: str) -> list[tuple[str, bool]]:
     return sorted(found)
 
 
-def expand(root: Path, pattern: str) -> list[str]:
+def expand(root: Path, pattern: str, under: Callable[[Path], list[str]] | None = None) -> list[str]:
     """The paths under root a mount pattern names, sorted: each * matches one name that doesn't start with a dot, a **
     at the start matches any number of folders but hidden ones and other people's code, and every folder on the way
-    must be a real folder, not a link."""
+    must be a real folder, not a link. under finds the folders ** matches, when several patterns share them."""
     found = [""]
     for part in pattern.split("/"):
         following = []
@@ -411,7 +412,7 @@ def expand(root: Path, pattern: str) -> list[str]:
             if prefix and not _is_dir(folder):
                 continue
             if part == "**":
-                following += _folders_under(root)
+                following += (under or _folders_under)(root)
             elif part == "*":
                 try:
                     names = sorted(entry.name for entry in os.scandir(folder) if not entry.name.startswith("."))
@@ -657,9 +658,10 @@ def single_files(folder: Folder) -> list[Path]:
     found = []
     for place, display in folder.places:
         base = folder.root / place if place else folder.root
+        under = cache(_folders_under)
         for mount in () if display in folder.find else preset.mounts:
             if mount.kind == "file" and folder.enabled(mount):
-                found += [base / relative for relative in expand(base, mount.pattern) if _is_file(base / relative)]
+                found += [base / relative for relative in expand(base, mount.pattern, under) if _is_file(base / relative)]
     return found
 
 

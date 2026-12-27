@@ -5,6 +5,7 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from knowr import limits
 from knowr.pages import claim_kind, page_kind
 
 MAX_FOLDER = 4096
@@ -13,7 +14,8 @@ MAX_FOLDER = 4096
 
 RULES = """
 SELECT v.claim_id, v.page, v.section, list(DISTINCT r.origin_project) FILTER (WHERE r.origin_tool = 'projects' AND r.origin_project IS NOT NULL),
-    coalesce(bool_or((r.trust = 'owner' OR list_contains(?, r.origin_label)) AND r.origin_tool IS DISTINCT FROM 'projects'), false)
+    coalesce(bool_or((r.trust = 'owner' OR list_contains(?, r.origin_label)) AND r.origin_tool IS DISTINCT FROM 'projects'), false),
+    list(DISTINCT [r.origin_path, coalesce(r.origin_project, '')]) FILTER (WHERE r.origin_path IS NOT NULL AND list_contains(?, r.origin_label))
 FROM current_claim v LEFT JOIN claim_source s ON s.claim_id = v.claim_id LEFT JOIN raw_source r ON r.path = s.raw_path GROUP BY ALL
 """
 WROTE = """
@@ -59,13 +61,16 @@ def named_for(page: str, folder: str) -> bool:
 
 
 def rules(con, labels: Sequence[str]) -> dict[str, str]:
-    """Each current rule with the project whose own it is, or nothing for one that holds everywhere: one on a policy
-    page, one that a person wrote outside any project's files, or one with no source from a project's. labels name the
-    files a person writes."""
+    """Each current rule with the place it holds: the project whose own it is, or nothing for one that holds everywhere,
+    which is one on a policy page, one that a person wrote outside any project's files, or one with no source from a
+    project's. After it comes the agent or folder that every file a person wrote it in is limited to, if they all are.
+    labels name the files a person writes."""
     found = {}
-    for claim_id, page, section, projects, general in con.execute(RULES, [list(labels)]).fetchall():
+    for claim_id, page, section, projects, general, files in con.execute(RULES, [list(labels), list(labels)]).fetchall():
         if claim_kind(page_kind(page), section) == "policy":
-            found[claim_id] = min(projects) if projects and not general and page_kind(page) != "policy" else ""
+            project = min(projects) if projects and not general and page_kind(page) != "policy" else ""
+            limited = {limits.limit(path, own or None) for path, own in files or []}
+            found[claim_id] = " ".join(filter(None, [project, "" if "" in limited else " or ".join(sorted(limited))]))
     return found
 
 

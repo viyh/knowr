@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import PurePosixPath
 
-from knowr import __version__, approvals, changes
+from knowr import __version__, approvals, changes, limits
 from knowr.git import Repo
 from knowr.index import Index, local_time
 from knowr.instance import Space, is_page_path
@@ -50,7 +50,9 @@ def lint(space: Space, index: Index, today: date | None = None) -> list[Finding]
         if path.startswith(f"{PAGES}/") and not path.startswith(tuple(f"{PAGES}/{kind}/" for kind in KINDS)):
             findings.append(Finding("page-folder", path, None, f"not in a kind's folder, so it's read as reference; move it under {PAGES}/ in {', '.join(KINDS)}"))
     with index.reading() as snapshot:
-        received = {row[0]: row[1] for row in snapshot.con.execute("SELECT path, received_at FROM raw_source").fetchall()}
+        rows = snapshot.con.execute("SELECT path, received_at, origin_path, origin_project FROM raw_source").fetchall()
+        received = {row[0]: row[1] for row in rows}
+        names = {row[0]: limits.names(row[2], row[3]) for row in rows}
         recorded = {
             row[0]: local_time(row[1]).date()
             for row in snapshot.con.execute(
@@ -60,7 +62,7 @@ def lint(space: Space, index: Index, today: date | None = None) -> list[Finding]
         sources = snapshot.con.execute(
             "SELECT path, origin_tool, origin_path, origin_deleted, received_at, change, status FROM raw_source"
         ).fetchall()
-    findings += _sources(repo, main, pages, present, received)
+    findings += _sources(repo, main, pages, present, received, names)
     files = _files(row[:5] for row in sources if row[6] == "applied")
     findings += _stale(space.approvals, pages, recorded, _refreshed(repo, main, pages, files), today)
     findings += _duplicates(pages)
@@ -99,7 +101,7 @@ def _resolve(folder: PurePosixPath, relative: str) -> str | None:
     return "/".join(parts)
 
 
-def _sources(repo, main: str, pages: dict[str, Page], present: set[str], received: dict[str, str]) -> list[Finding]:
+def _sources(repo, main: str, pages: dict[str, Page], present: set[str], received: dict[str, str], names: dict[str, str]) -> list[Finding]:
     """Cited raw files that are missing, line ranges outside them, and claims whose checkable tokens aren't in their
     sources, checked as the distill run checks them, with the files a claim cites as its sources."""
     cited = sorted({source.path for page in pages.values() for claim in page.claims if claim.footnote for source in claim.footnote.cited})
@@ -122,6 +124,7 @@ def _sources(repo, main: str, pages: dict[str, Page], present: set[str], receive
                     checkable = False
                     continue
                 quoted += lines[source.path][source.start - 1 : source.end]
+                quoted.append(names.get(source.path, ""))
                 whole += lines[source.path]
                 day = (received.get(source.path) or "")[:10]
                 if day:

@@ -623,7 +623,7 @@ def _grounding(operations: Sequence[dict], worksheet: Worksheet, base: Base) -> 
             if claim is None:
                 continue
             cited = _cited_text(operation, worksheet)
-            missing = [token for token in _missing(claim.text, cited, worksheet) if not WHEN.fullmatch(token)]
+            missing = [token for token in _missing(claim.text, operation, worksheet) if not WHEN.fullmatch(token)]
             if missing and not _repeats(claim.text, cited):
                 listed = "; ".join(_where(token, worksheet) for token in dict.fromkeys(missing))
                 hint = "Cite lines that say what the claim says, or use add_claim for what these lines say. Use replace_claim only when they show that the claim is wrong now, and keep the rest of it as worded"
@@ -641,7 +641,7 @@ def _grounding(operations: Sequence[dict], worksheet: Worksheet, base: Base) -> 
 def _unsupported(operation: dict, worksheet: Worksheet, base: Base) -> list[str]:
     """The checkable tokens of an operation's text that its cited lines don't have, and that a replacement doesn't keep
     from its claim."""
-    missing = _missing(operation["text"], _cited_text(operation, worksheet), worksheet)
+    missing = _missing(operation["text"], operation, worksheet)
     if missing and operation["op"] == "replace_claim":
         keeps = kept(_claim(base, operation["claim"]), operation["text"], worksheet, operation)
         missing = [token for token in missing if token not in keeps]
@@ -668,9 +668,11 @@ def _cited_text(operation: dict, worksheet: Worksheet) -> str:
     )
 
 
-def _missing(text: str, cited: str, worksheet: Worksheet) -> list[str]:
-    """The checkable tokens of a claim's text that its cited lines don't have. The worksheet's date and the day before
-    count as present."""
+def _missing(text: str, operation: dict, worksheet: Worksheet) -> list[str]:
+    """The checkable tokens of a claim's text that the lines an operation cites don't have. The worksheet's date and the
+    day before count as present, and so do the agent and folder that a cited source is limited to."""
+    names = {worksheet.names.get(source["source"], "") for source in operation["sources"]}
+    cited = "\n".join([_cited_text(operation, worksheet), *sorted(names)])
     today = date.fromisoformat(worksheet.document["today"])
     everywhere = "\n".join("\n".join(source_lines(worksheet, ref)) for ref in worksheet.sources)
     return ungrounded(text, cited, everywhere, {today.isoformat(), (today - timedelta(days=1)).isoformat()})
@@ -694,7 +696,7 @@ def kept(old: Claim | None, text: str, worksheet: Worksheet, operation: dict) ->
         return []
     cited = _cited_text(operation, worksheet)
     before, after, source = _words(old.text), _words(text), set(_words(cited))
-    missing = list(dict.fromkeys(_missing(text, cited, worksheet)))
+    missing = list(dict.fromkeys(_missing(text, operation, worksheet)))
     changed = {token for token in missing if _part_changed(token, old.text, cited)}
     if not changed and not (set(after) & source) - set(before):
         return []

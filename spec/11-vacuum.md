@@ -111,12 +111,15 @@ path: ~/.codex
 env: CODEX_HOME
 mount:
   - file: AGENTS.md
+  - file: AGENTS.override.md
   - file: memories_v2/MEMORY.md
   - folder: memories_v2/extensions/ad_hoc
   - folder: memories_v2/rollout_summaries
     option: rollout_summaries
 read:
   - glob: AGENTS.md
+    label: user-instructions
+  - glob: AGENTS.override.md
     label: user-instructions
   - glob: memories_v2/MEMORY.md
     label: memory
@@ -164,7 +167,7 @@ never:
 
 Codex keeps memories only with `[features] memories = true` in its config. It summarizes a session after it has been idle for `memories.min_rollout_idle_hours` (1 to 48, default 6), at the next start, and applies the summaries into `MEMORY.md`. Only interactive sessions count.
 
-- **Mounts and reads,** in `~/.codex` or `$CODEX_HOME`, for each of `memories_v2/` and the older `memories/`: `MEMORY.md` (`memory`) and the notes people add in `extensions/ad_hoc/` (`ad-hoc-note`), except Codex's own `instructions.md` there. Also `AGENTS.md` (`user-instructions`).
+- **Mounts and reads,** in `~/.codex` or `$CODEX_HOME`, for each of `memories_v2/` and the older `memories/`: `MEMORY.md` (`memory`) and the notes people add in `extensions/ad_hoc/` (`ad-hoc-note`), except Codex's own `instructions.md` there. Also `AGENTS.md` and `AGENTS.override.md` (`user-instructions`).
 - **Option `rollout_summaries`:** each session's summary in `rollout_summaries/*.md` (`session-summary`). These are close to transcripts, so they're off by default.
 - **Never mounted:** `sessions/`, `auth.json`, `config.toml`, the SQLite databases, `raw_memories.md`, `memory_summary.md` (it restates `MEMORY.md`), and the memory folder's `.git/`.
 
@@ -179,7 +182,8 @@ agy has no memory store of its own: asked to remember something, it writes `AGEN
 
 The files that tell agents how to work on a project, whichever agent they're for. `AGENTS.md` is an open format ([agents.md](https://agents.md/)): plain Markdown with no required fields, where the one nearest the file being worked on counts.
 
-- **Mounts and reads,** in each project: every `AGENTS.md`, at the top and in subfolders, `CLAUDE.md`, `CLAUDE.local.md`, and `GEMINI.md` at the top, `CLAUDE.md` in `.claude/`, and `AGENTS.md` and `GEMINI.md` in `.agents/` (`project-instructions`), and `.claude/rules/**/*.md` and `.agents/rules/**/*.md` (`project-rules`).
+- **Mounts and reads,** in each project: every `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, and `GEMINI.md`, at the top and in subfolders, `CLAUDE.md` in `.claude/`, and `AGENTS.md` and `GEMINI.md` in `.agents/` (`project-instructions`), and `.claude/rules/**/*.md` and `.agents/rules/**/*.md` (`project-rules`).
+- **Files that hold in one place:** an instruction file in a subfolder holds only in that folder, and an `AGENTS.override.md`, here or in `~/.codex`, only for Codex, which reads it in place of the `AGENTS.md` beside it. The worksheet says so ([07-tell-distill.md](07-tell-distill.md)), claims from them name the folder or the agent, and a rule that differs from the project's own stays beside it.
 - **Never read:** anything in hidden folders other than those files in `.agents/` and `.claude/`, in `node_modules`, or in `vendor`.
 - **`projects`** lists single projects. Each one's files are mounted on their own.
 - **`find`** lists folders that hold projects. Each folder directly inside one that has any of these files is a project, whether it's there now or comes later. Hidden folders, symbolic links, and other working trees of a repository (a `.git` file) aren't, and neither are the files of a repository inside a project. The whole folder is mounted, read-only, since Docker can't mount a file that isn't there yet; the allowlist inside the container decides what's read.
