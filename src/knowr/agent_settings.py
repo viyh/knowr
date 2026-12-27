@@ -11,6 +11,7 @@ output, by kind:
 
     old    the command that takes out knowr's tools as they were set up before, if they need to be replaced
     tools  what adds knowr's tools: a command for Claude Code, and the whole file for the others, with PLACE for the token
+    file   the same as tools, but the whole file for Claude Code too, for a folder that has no agent to run a command
     hooks  the whole file with knowr's hooks
 
 Nothing there means that nothing needs to change."""
@@ -69,11 +70,18 @@ def tools(agent: str, container: str, url: str, fresh: bool, text: str, path: st
     if agent == "claude-code":
         added = add_command(entry, name)
         return added, f"{first}To add knowr's tools, this runs:\n\n  {added}\n"
-    say = f"{first}To add knowr's tools, this goes in {path}, with a token of its own, and the rest of the file stays as it is:\n\n"
-    say += toml_table(name, entry) if agent == "codex" else layout({"mcpServers": {name: entry}}) + "\n"
     if command:
-        return None, say
-    entry = server_entry(agent, url, name, PLACE)
+        return None, first + _adding(agent, entry, path, name)
+    return in_file(agent, container, url, fresh, text, path, name)
+
+
+def in_file(agent: str, container: str, url: str, fresh: bool, text: str, path: str, name: str = NAME) -> tuple[str | None, str]:
+    """An agent's settings file with knowr's tools added, or None if it has them, and what to say."""
+    if name in _servers(agent, text, path):
+        if old(agent, container, url, fresh, text, path, name)[0]:
+            raise SettingsError(f"{path} has an MCP server named {name} with another address or an older token; take it out, or use an empty folder")
+        return tools(agent, container, url, fresh, text, path, name)
+    say, entry = _adding(agent, server_entry(agent, url, name), path, name), server_entry(agent, url, name, PLACE)
     if agent == "codex":
         return _with_table(text, name, entry, path), say
     text = text if text.strip() else "{}\n"
@@ -83,6 +91,13 @@ def tools(agent: str, container: str, url: str, fresh: bool, text: str, path: st
     if json.loads(new) != merged:
         raise SettingsError(f"knowr can't tell where its tools go in {path}")
     return new, say
+
+
+def _adding(agent: str, entry: dict, path: str, name: str) -> str:
+    """What to say about a server that goes in a settings file."""
+    token = "" if agent == "claude-code" else ", with a token of its own"
+    shown = toml_table(name, entry) if agent == "codex" else layout({"mcpServers": {name: entry}}) + "\n"
+    return f"To add knowr's tools, this goes in {path}{token}, and the rest of the file stays as it is:\n\n{shown}"
 
 
 def _servers(agent: str, text: str, path: str) -> dict:
@@ -277,7 +292,7 @@ def _skip(text: str, at: int) -> int:
 def main() -> int:
     kind, agent, container, url, token, path, name = sys.argv[1:]
     try:
-        result, say = {"old": old, "tools": tools, "hooks": hooks}[kind](agent, container, url, token == "new", sys.stdin.buffer.read().decode("utf-8"), path, name)
+        result, say = {"old": old, "tools": tools, "file": in_file, "hooks": hooks}[kind](agent, container, url, token == "new", sys.stdin.buffer.read().decode("utf-8"), path, name)
     except UnicodeDecodeError:
         print(f"knowr: {path} isn't UTF-8 text", file=sys.stderr)
         return 1

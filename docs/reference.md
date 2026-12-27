@@ -72,6 +72,7 @@
 |---|---|
 | `knowr connect AGENT --apply` | Show what [connecting](connecting-agents.md) Claude Code, Codex, agy, or Copilot CLI changes in its settings, ask, and then change it |
 | `knowr connect AGENT --url URL --apply` | The same, for a knowr [on another computer](connecting-agents.md#from-another-computer) |
+| `knowr connect AGENT [--url URL] --files FOLDER` | Put the settings in a folder, for an agent [in a container](connecting-agents.md#in-a-container) |
 | `knowr connect AGENT [--url URL]` | Print the steps that connect Claude Code, Claude Desktop, Codex, agy, or Copilot CLI |
 | `knowr client list` | List the [clients](connecting-agents.md#each-agents-id-and-token): each one's ID, name, type, permissions, spaces, and last use |
 | `knowr client add [NAME] [--tool AGENT] [--computer NAME] [--type TYPE] [--allow PERMISSION] [--space S] [--every-space] [--expires TIME] [--user NAME]` | Add a client, and print its token once. Without a name, it's named after its tool, and either way after its computer |
@@ -231,7 +232,7 @@ On knowr's run command, with `-e`:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `KNOWR_CONTAINER` | `knowr` | The container's name, for the commands knowr shows you |
+| `KNOWR_CONTAINER` | `knowr` | The container's name, for the commands knowr shows you. knowr answers to it on a Docker network |
 | `KNOWR_UI_PORT` | `8767` | The web UI's port. Empty turns it off. |
 | `KNOWR_PORT` | `8765` | The port for agents and scripts, inside the container |
 | `KNOWR_AGENT_PORT` | `8765` | The port agents connect to on this computer, for the steps knowr shows you |

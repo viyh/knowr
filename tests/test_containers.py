@@ -39,7 +39,7 @@ def value(box, form):
     return {{
         "{{{{.Id}}}}": "id", "{{{{.State.Running}}}} {{{{.State.Restarting}}}}": f"{{str(box['running']).lower()}} false", "{{{{.Image}}}}": box["image"], "{{{{.Config.Image}}}}": box["ref"], "{{{{range .Mounts}}}}{{{{.Destination}}}} {{{{end}}}}": " ".join(box.get("sees", [])),
         '{{{{index .Config.Labels "knowr.options"}}}}': label, '{{{{join .Config.Cmd " "}}}}': box["cmd"],
-    }}.get(form, box.get("port", "8765") if "PortBindings" in form else "bridge" if "NetworkMode" in form else f"{{box['image']}} {{box['socket']}}")
+    }}.get(form, box.get("port", "8765") if "PortBindings" in form else box.get("network", "bridge") if "NetworkMode" in form else f"{{box['image']}} {{box['socket']}}")
 
 
 if args[0] == "inspect" and args[1] == "--type":
@@ -60,6 +60,8 @@ if args[0] == "exec":
         done("\\n".join(state["keys"]))
     asked = " ".join(args[3:5])
     done(*state["answers"].get(asked, ["", 0]))
+if args[0] == "network":
+    done() if args[2] == "agents" else done("no such network", 1)
 if args[0] == "pull":
     images[args[2]] = state["newest"].get(args[2]) or done("no such image", 1)
     done()
@@ -181,6 +183,19 @@ def test_update_leaves_a_port_thats_in_use(docker):
     refused = docker.knowr("update", "--agent-port", "9765")
     assert refused.returncode == 1 and "port 9765 is in use; nothing changed" in refused.stderr and docker.running() == {"knowr": "one"}
     assert "knowr update --agent-port PORT opens another" in docker.knowr("update").stdout
+
+
+def test_update_puts_knowr_on_a_network_even_without_a_newer_image(docker):
+    docker.state["newest"]["viyh/knowr"] = "one"
+    missing = docker.knowr("update", "--network", "nowhere")
+    assert missing.returncode == 1 and "docker network create nowhere makes it" in missing.stderr and docker.running() == {"knowr": "one"}
+    assert docker.knowr("update", "--network", "agents").returncode == 0
+    assert docker.state["containers"]["knowr"]["args"][-3:] == ["--network", "agents", "viyh/knowr"]
+    docker.state["containers"]["knowr"]["network"] = "agents"
+    assert "knowr is up to date" in docker.knowr("update", "--network", "agents").stdout
+    docker.state["containers"]["knowr"]["network"] = "others"
+    refused = docker.knowr("update", "--network", "agents")
+    assert refused.returncode == 1 and "on a network of its own already" in refused.stderr
 
 
 @pytest.mark.parametrize("fails", ["broken", "interrupt"])

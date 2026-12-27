@@ -93,8 +93,10 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
     port_text = os.environ.get("KNOWR_PORT", str(PORT))
     if not port_text.isdigit() or not 0 < int(port_text) < 65536:
         raise StartError("KNOWR_PORT must be a port number")
-    extra = os.environ.get("KNOWR_ALLOWED_HOSTS", "")
-    hosts = LOCAL_HOSTS + tuple(host.strip().lower() for host in extra.split(",") if host.strip())
+    try:
+        hosts = allowed_hosts()
+    except connect.ConnectError as error:
+        raise StartError(str(error)) from None
     socket_path = Path(os.environ.get("KNOWR_SOCKET", SOCKET))
     ui = WebUI.from_env(socket_path, int(port_text))
     unix = bind_unix(socket_path)
@@ -112,6 +114,14 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
         socket_path.unlink()
         raise StartError(str(error)) from None
     return service, unix, tcp, socket_path, hosts, ui
+
+
+def allowed_hosts() -> tuple[str, ...]:
+    """The names knowr answers to: this computer's, the ones in KNOWR_ALLOWED_HOSTS, and its container's, which other
+    containers on its network use. A container's name with a dot could be someone's domain, so it's left out."""
+    named = tuple(host.strip().lower() for host in os.environ.get("KNOWR_ALLOWED_HOSTS", "").split(",") if host.strip())
+    own = connect.own_container().lower()
+    return LOCAL_HOSTS + named + (() if "." in own else (own,))
 
 
 def _mounted(variable: str) -> str | None:

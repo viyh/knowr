@@ -748,6 +748,13 @@ def test_browsing_is_only_on_the_socket(served):
     assert served.local("GET", "/v0/admin/s/none/browse").status == 404
 
 
+@pytest.mark.parametrize(("container", "own"), [("", ("knowr",)), ("KB", ("kb",)), ("knowr.example.com", ())])
+def test_knowr_answers_to_its_containers_name(monkeypatch, container, own):
+    monkeypatch.setenv("KNOWR_CONTAINER", container)
+    monkeypatch.setenv("KNOWR_ALLOWED_HOSTS", " Notes.example.com ,")
+    assert serving.allowed_hosts() == ("localhost", "127.0.0.1", "::1", "notes.example.com", *own)
+
+
 def test_knowr_does_not_start_as_root(monkeypatch):
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     with pytest.raises(serving.StartError, match="doesn't run as root"):

@@ -52,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     connect = commands.add_parser("connect", help="connect an agent to knowr: print the commands or config, or make the changes")
     connect.add_argument("client", choices=["claude-code", "claude-desktop", "codex", "agy", "copilot"], help="the agent to connect")
     connect.add_argument("--apply", action="store_true", help="show what changes in the agent's settings, ask, and then change them (claude-code, codex, agy, or copilot)")
+    connect.add_argument("--files", metavar="FOLDER", help="put the agent's settings in this folder, laid out as its home folder, for an agent in a container")
     connect.add_argument("--container", help="the knowr container's name (default: KNOWR_CONTAINER, or knowr)")
     connect.add_argument("--agent-port", type=int, help="the port agents connect to (default: KNOWR_AGENT_PORT, or 8765)")
     connect.add_argument("--url", help="the address of a knowr on another computer, such as https://knowr.example.com")
@@ -308,8 +309,8 @@ def cmd_install(args: argparse.Namespace) -> int:
 def cmd_connect(args: argparse.Namespace) -> int:
     from knowr.connect import ConnectError, snippet
 
-    if args.apply:
-        raise UsageError("--apply changes files on your computer, which the container can't see; run it with the knowr command that knowr install puts there")
+    if args.apply or args.files:
+        raise UsageError(f"{'--apply' if args.apply else '--files'} changes files on your computer, which the container can't see; run it with the knowr command that knowr install puts there")
     try:
         print(snippet(args.client, url=args.url, name=args.name, container=args.container, port=args.agent_port), end="")
     except ConnectError as error:

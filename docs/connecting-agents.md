@@ -93,6 +93,38 @@ knowr vacuum claude-code --watch --remote https://knowr.example.com --token-file
 - **If the address changes,** run `knowr connect` again with the new one.
 - **To use two knowrs from one agent,** such as your own and [a team's](teams.md), name the second: `--name knowr-team`. It gives its tools, and only the main one's hooks run.
 
+## In a container
+
+An agent in a container, such as a dev container, gets a folder that stands for its home folder, with its settings, its hooks, and a token. The container needs `curl` for the hooks, and nothing else of knowr's.
+
+**1. Let containers reach knowr.** On knowr's own computer, that takes a Docker network they share. You do this once:
+
+```bash
+docker network create agents
+knowr update --network agents
+```
+
+**2. Make the folder.** It shows what goes in it, and asks first:
+
+```bash
+knowr connect codex --files ./agent-home
+```
+
+If knowr is on another computer, skip the first step and add `--url https://knowr.example.com`. It then asks for a token, as [above](#from-another-computer).
+
+**3. Start the container** on that network, with the folder copied into its home folder:
+
+```bash
+docker run -it --network agents -v ./agent-home:/agent-home:ro my-agent-image sh -c 'cp -R /agent-home/. ~ && exec codex'
+```
+
+Or mount the folder as the whole home folder, which also keeps the agent's sign-in between runs.
+
+- **The folder holds a token.** Only you can read it, and git leaves it alone. Mount it, and don't build it into an image. If the container runs as another user, that user has to be able to read it.
+- **The copy replaces** settings files that the image has at the same paths. To add to those instead, put them in the folder before the second step.
+- **Give each container its own folder** if you want knowr to tell them apart. Each folder's token is a client of its own, named for the agent and the folder.
+- **On the shared network,** other containers reach knowr's ports too, over plain HTTP that doesn't leave the computer. They still need a token, or a password for the web UI, so put only containers you trust there.
+
 ## Hooks
 
 An agent calls `ask` when it decides to. Hooks make that automatic in Claude Code, Codex, agy, and Copilot CLI: each session starts with your standing rules (the project's own, what your instruction files say, and the other claims on your `policy` pages, with the ones the agent loads itself last) and a map of what knowr covers, and each prompt gets the notes that match it.

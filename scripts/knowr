@@ -2,8 +2,8 @@
 # Runs the knowr CLI inside the knowr container. install, start, stop, update,
 # and vacuum run here instead, since they work on the containers: the service,
 # and the vacuum and distill watchers. So do login and logout, which keep your
-# sign-in for the other commands, and connect --apply, which changes an agent's
-# settings.
+# sign-in for the other commands, and connect --apply and --files, which change
+# an agent's settings.
 # KNOWR_CONTAINER names the container (default: knowr). KNOWR_IMAGE names the
 # image where there's no container (default: viyh/knowr).
 set -eu
@@ -29,10 +29,12 @@ Usage: knowr install [--data DIR] [--port PORT] [--agent-port PORT]
        knowr start
        knowr stop
        knowr update [--image IMAGE] [--no-pull] [--agent-port PORT]
+                    [--network NETWORK]
        knowr login
        knowr logout
        knowr vacuum ...
        knowr connect AGENT [--url URL [--name NAME]] --apply
+       knowr connect AGENT [--url URL] --files FOLDER
 
   install             put the knowr command in ~/.local/bin, and start knowr
   start               start knowr, the vacuum if it has folders, and distilling
@@ -52,6 +54,9 @@ Usage: knowr install [--data DIR] [--port PORT] [--agent-port PORT]
 
   --command-only      don't start knowr, for a computer that uses one elsewhere
   --url URL           connect to the knowr at this address, on another computer
+  --files FOLDER      put an agent's settings in this folder, for a container
+  --network NETWORK   put knowr on this Docker network too, so that containers
+                      on it can connect
   --name NAME         what the agent's settings call that knowr (default: knowr);
                       with another name, it gives its tools and no hooks
   --data DIR          the folder for knowr's data (default: ~/knowr)
@@ -360,6 +365,7 @@ update() {
     image=
     pull=1
     agents=
+    network=
     while [ $# -gt 0 ]; do
         case $1 in
             --image)
@@ -374,6 +380,10 @@ update() {
                     '' | *[!0-9]*) die "--agent-port needs a number" ;;
                 esac
                 shift ;;
+            --network)
+                [ $# -ge 2 ] && [ -n "$2" ] || usage
+                network=$2
+                shift ;;
             -h | --help) usage 0 ;;
             *) usage ;;
         esac
@@ -381,6 +391,13 @@ update() {
     done
     exists "$container" || die "there's no container named $container; if an update didn't finish, knowr start goes back to the version before it"
     ! exists "$old" || die "the last update didn't finish, and left the version before it as $old; if knowr works, remove that with docker rm -v $old"
+    if [ -n "$network" ]; then
+        case $(about "$container" '{{.HostConfig.NetworkMode}}') in
+            "$network") network= ;;
+            bridge | default) docker network inspect "$network" >/dev/null 2>&1 || die "there's no Docker network named $network; docker network create $network makes it" ;;
+            *) die "$container is on a network of its own already; docs/maintaining.md shows how to change its options by hand" ;;
+        esac
+    fi
     image=${image:-$(about "$container" '{{.Config.Image}}')}
     before=$(about "$container" '{{.Image}}')
     if [ -n "$pull" ]; then
@@ -389,7 +406,7 @@ update() {
     fi
     after=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null) || die "there's no image $image on this computer; nothing changed"
     open=$(agent_port)
-    if [ "$after" = "$before" ] && { [ -z "$agents" ] || [ -n "$open" ]; }; then
+    if [ "$after" = "$before" ] && [ -z "$network" ] && { [ -z "$agents" ] || [ -n "$open" ]; }; then
         refresh "$image"
         say "knowr is up to date"
         return
@@ -428,6 +445,7 @@ update() {
     eval "set -- $options"
     [ -n "$open" ] || [ -z "$agents" ] || set -- "$@" -p "127.0.0.1:$agents:8765"
     [ -n "$open" ] || [ "${agents:-8765}" = 8765 ] || set -- "$@" -e "KNOWR_AGENT_PORT=$agents"
+    [ -z "$network" ] || set -- "$@" --network "$network"
     docker run -d --name "$container" "$@" "$image" >/dev/null
     answers || exit 1
     trap - EXIT HUP INT TERM
@@ -550,8 +568,9 @@ from knowr.connect import ConnectError, checked, named, short_name
 try:
     print(checked(sys.argv[1]), named(sys.argv[2]), short_name(sys.argv[3]))
 except ConnectError as error:
-    sys.exit(f"knowr: {error}")' "$url" "$server" "$(hostname)") || exit 1
+    sys.exit(f"knowr: {error}")' "$url" "$server" "$computer") || exit 1
     url=${checked%% *}
+    reach=$url
     away=${checked##* }
     away="--tool $agent${away:+ --computer $away}"
     failed=0
@@ -563,54 +582,88 @@ except ConnectError as error:
     esac
 }
 
+# Finds how a container on this computer reaches knowr: by its name, on a
+# Docker network that they share.
+beside() {
+    case $(about "$container" '{{.HostConfig.NetworkMode}}') in
+        bridge | default | host | none | container:*)
+            die "containers can't reach $container yet. Make a Docker network for them, and put knowr on it: docker network create agents, then knowr update --network agents" ;;
+    esac
+    case $container in
+        *[!A-Za-z0-9-]*) die "containers can't connect to one named $container; a name has to be letters, digits, and - for this" ;;
+    esac
+    url=http://$container:$(docker exec "$container" sh -c 'echo "${KNOWR_PORT:-8765}"')
+}
+
 connect() {
     agent=
     url=
     server=
+    folder=
     while [ $# -gt 0 ]; do
         case $1 in
             --apply) ;;
-            --url | --name)
+            --url | --name | --files)
                 [ $# -ge 2 ] && [ -n "$2" ] || usage
-                if [ "$1" = --url ]; then url=$2; else server=$2; fi
+                case $1 in
+                    --url) url=$2 ;;
+                    --name) server=$2 ;;
+                    *) folder=$2 ;;
+                esac
                 shift ;;
             -h | --help) usage 0 ;;
-            -*) die "--apply goes with an agent's name, --url, and --name, so leave out $1" ;;
+            -*) die "--apply and --files go with an agent's name, --url, and --name, so leave out $1" ;;
             *)
                 [ -z "$agent" ] || usage
                 agent=$1 ;;
         esac
         shift
     done
+    home=$HOME
+    computer=$(hostname)
+    kind=tools
+    if [ -n "$folder" ]; then
+        # The folder stands for the home folder of an agent in a container.
+        folder=${folder%/}
+        case $folder in
+            /*) ;;
+            *) folder=$PWD/${folder#./} ;;
+        esac
+        home=$folder
+        computer=${folder##*/}
+        kind=file
+        private=$home/.config/knowr
+        CLAUDE_CONFIG_DIR= CODEX_HOME= COPILOT_HOME=
+    fi
     case $agent in
         claude-code)
             program=claude
-            tools=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
-            hooks=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json
+            tools=${CLAUDE_CONFIG_DIR:-$home}/.claude.json
+            hooks=${CLAUDE_CONFIG_DIR:-$home/.claude}/settings.json
             then="Start a new session to use it." ;;
         codex)
             program=codex
-            tools=${CODEX_HOME:-$HOME/.codex}/config.toml
-            hooks=${CODEX_HOME:-$HOME/.codex}/hooks.json
+            tools=${CODEX_HOME:-$home/.codex}/config.toml
+            hooks=${CODEX_HOME:-$home/.codex}/hooks.json
             then="Start Codex, run /hooks, and trust knowr's hooks. Codex skips them until you do." ;;
         agy)
             program=agy
-            tools=$HOME/.gemini/config/mcp_config.json
-            hooks=$HOME/.gemini/config/hooks.json
+            tools=$home/.gemini/config/mcp_config.json
+            hooks=$home/.gemini/config/hooks.json
             then="Start a new session to use it." ;;
         copilot)
             program=copilot
-            tools=${COPILOT_HOME:-$HOME/.copilot}/mcp-config.json
-            hooks=${COPILOT_HOME:-$HOME/.copilot}/hooks/knowr.json
+            tools=${COPILOT_HOME:-$home/.copilot}/mcp-config.json
+            hooks=${COPILOT_HOME:-$home/.copilot}/hooks/knowr.json
             then="Start a new session to use it." ;;
         '') usage ;;
-        *) die "--apply works with claude-code, codex, agy, and copilot; for another agent, leave it out to see the steps" ;;
+        *) die "this works with claude-code, codex, agy, and copilot; for another agent, leave out --apply to see the steps" ;;
     esac
-    command -v "$program" >/dev/null || die "there's no $program command here; install it first, or check your PATH"
+    [ -n "$folder" ] || command -v "$program" >/dev/null || die "there's no $program command here; install it first, or check your PATH"
     [ -n "$url" ] || [ -z "$server" ] || die "--name goes with --url"
     server=${server:-knowr}
     if exists "$container"; then
-        [ -z "$url" ] || [ "$server" != knowr ] || die "this computer has a knowr of its own; to connect $agent to both, add --name knowr-team, or another name"
+        [ -z "$url" ] || [ -n "$folder" ] || [ "$server" != knowr ] || die "this computer has a knowr of its own; to connect $agent to both, add --name knowr-team, or another name"
         image=$(about "$container" '{{.Image}}')
         # A newer image under the same name can have taken its place.
         docker image inspect "$image" >/dev/null 2>&1 || image=$(about "$container" '{{.Config.Image}}')
@@ -624,20 +677,23 @@ connect() {
     else
         port=$(agent_port)
         [ -n "$port" ] || die "the port agents connect to isn't open; knowr update --agent-port 8765 opens it"
-        url=http://127.0.0.1:$port
+        reach=http://127.0.0.1:$port
+        url=$reach
         away=
+        [ -z "$folder" ] || beside
     fi
     kept=$private/$agent
     [ "$server" = knowr ] || kept=$private/$server-$agent
 
     # A token that still works stays.
     state=new
-    ! curl -fsS -m 10 -o /dev/null -H @"$kept" "$url/v0/instructions" 2>/dev/null || state=kept
+    ! curl -fsS -m 10 -o /dev/null -H @"$kept" "$reach/v0/instructions" 2>/dev/null || state=kept
     [ "$server" = knowr ] || hooks=/dev/null
     before=$(cat "$(there "$tools")" "$(there "$hooks")" | cksum) || die "nothing changed"
-    remove=$(look old "$tools") || die "nothing changed"
+    remove=
+    [ -n "$folder" ] || remove=$(look old "$tools") || die "nothing changed"
     # The x keeps the line ends that the shell would drop.
-    add=$(look tools "$tools" && echo x) || die "nothing changed"
+    add=$(look "$kind" "$tools" && echo x) || die "nothing changed"
     new=x
     [ "$server" != knowr ] || new=$(look hooks "$hooks" && echo x) || die "nothing changed"
     add=${add%x}
@@ -667,13 +723,17 @@ connect() {
     fi
     [ "$(cat "$(there "$tools")" "$(there "$hooks")" | cksum)" = "$before" ] || die "$program's settings changed in the meantime, so nothing changed; run this again"
 
+    # Makes a new folder that only its owner can read, and that git ignores.
+    if [ -n "$folder" ] && [ ! -e "$folder" ]; then
+        (umask 077 && mkdir -p "$folder" && echo '*' >"$folder/.gitignore") || die "couldn't make $(short "$folder"), so nothing changed"
+    fi
     if [ $state = new ]; then
         if [ -z "$away" ]; then
             docker exec --env KNOWR_SIGN_IN "$container" knowr client list >/dev/null 2>&1 || {
                 say "Sign in to add it:"
                 login
             }
-            token=$(docker exec --env KNOWR_SIGN_IN "$container" knowr client add --number --tool "$agent" --computer "$(hostname)") || die "nothing changed"
+            token=$(docker exec --env KNOWR_SIGN_IN "$container" knowr client add --number --tool "$agent" --computer "$computer") || die "nothing changed"
         fi
         printf 'Authorization: Bearer %s\n' "$token" | keep "$kept" || die "couldn't write $(short "$kept"), so nothing changed"
     fi
@@ -683,18 +743,25 @@ connect() {
         add=$(look tools "$tools" 2>/dev/null && echo x) || die "couldn't read $(short "$tools"); $again"
         add=${add%x}
     fi
-    if [ -n "$add" ] && [ "$agent" = claude-code ]; then
+    if [ -n "$add" ] && [ "$agent$folder" = claude-code ]; then
         sh -c "$add" >/dev/null </dev/null || die "$program couldn't add knowr's tools; $again"
     elif [ -n "$add" ]; then
         token=$(cat "$kept")
         token=${token##* }
-        replace "$tools" "${add%%"{knowr-token}"*}$token${add#*"{knowr-token}"}" || die "couldn't write $(short "$tools"); $again"
+        case $add in
+            *"{knowr-token}"*) add=${add%%"{knowr-token}"*}$token${add#*"{knowr-token}"} ;;
+        esac
+        replace "$tools" "$add" || die "couldn't write $(short "$tools"); $again"
         chmod go-rwx "$tools"
     fi
     [ -z "$add" ] || say "knowr's tools are added"
     if [ -n "$new" ]; then
         replace "$hooks" "$new" || die "couldn't write $(short "$hooks"), so knowr's hooks aren't in it; $again"
         say "knowr's hooks are in $(short "$hooks")"
+    fi
+    if [ -n "$folder" ]; then
+        say "$(short "$folder") is set up as $agent's home folder. It holds a token, so mount it, and keep it out of images and repositories."
+        return
     fi
     say "$then"
 }
@@ -714,7 +781,7 @@ case ${1:-} in
         exit ;;
     connect)
         case " $* " in
-            *' --apply '*)
+            *' --apply '* | *' --files '*)
                 shift
                 connect "$@"
                 exit ;;

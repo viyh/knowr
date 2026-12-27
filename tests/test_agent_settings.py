@@ -160,7 +160,7 @@ def test_codexs_own_settings_stay_as_they_are():
 DOCKER = '''#!/bin/sh
 echo "docker $(echo "$*" | tr '\\n' ' ')" >>"$CALLS"
 case $1 in
-    inspect) case $* in *Config.Image*) echo two ;; *NetworkMode*) echo bridge ;; *PortBindings*) echo "$PORT" ;; *) echo "$IMAGE" ;; esac ;;
+    inspect) case $* in *Config.Image*) echo two ;; *NetworkMode*) echo "${NETWORK:-bridge}" ;; *PortBindings*) echo "$PORT" ;; *) echo "$IMAGE" ;; esac ;;
     image) [ "$3" != gone ] ;;
     exec)
         case $* in
@@ -301,6 +301,41 @@ def test_a_new_address_replaces_the_one_before(agent):
     assert old(agent, "knowr", AWAY, True, held, "")[0] == command_line(*PROGRAMS[agent], "knowr")
     new, say = hooks(agent, "knowr", AWAY, True, hooks_config(agent, HERE), "a file")
     assert json.loads(new) == json.loads(hooks_config(agent, AWAY)) and "becomes their command" in say
+
+
+@pytest.mark.parametrize("agent", list(HOOKS))
+@pytest.mark.parametrize(("args", "url"), [([], "http://knowr:8765"), (["--url", AWAY], AWAY)])
+def test_files_sets_up_a_folder_for_an_agent_in_a_container(computer, agent, args, url):
+    (computer.bin / PROGRAMS[agent][0]).unlink()
+    result = computer.connect(agent, *args, "--files", "./dev/agent/", answer=f"y\n{TOKEN}\n", GOOD=TOKEN, NETWORK="agents", CODEX_HOME="/nowhere")
+    assert result.returncode == 0, result.stderr
+    assert "~/dev/agent is set up as " in result.stdout and TOKEN not in result.stdout + result.stderr + computer.calls.read_text()
+    files = {name.removeprefix("dev/agent/"): text for name, text in computer.files().items()}
+    assert files.pop(".gitignore") == "*\n" and (computer.home / "dev" / "agent").stat().st_mode & 0o777 == 0o700
+    assert files.pop(f".config/knowr/{agent}") == f"Authorization: Bearer {TOKEN}\n"
+    assert json.loads(files.pop(HOOKS[agent][0].removeprefix("~/"))) == json.loads(hooks_config(agent, url))
+    held = files.pop(TOOLS[agent].removeprefix("~/"))
+    assert (tomllib.loads(held)["mcp_servers"] if agent == "codex" else json.loads(held)["mcpServers"]) == {"knowr": server_entry(agent, url, token=TOKEN)}
+    assert files == {} and computer.ran() == []
+    again = computer.connect(agent, *args, "--files", "dev/agent", answer="", NETWORK="agents", WORKS="1")
+    assert again.returncode == 0 and "There's nothing to change" in again.stdout, again.stderr
+
+
+@pytest.mark.parametrize(
+    ("env", "error"),
+    [({}, "docker network create agents, then knowr update --network agents"), ({"NETWORK": "agents", "KNOWR_CONTAINER": "my.knowr"}, "containers can't connect to one named my.knowr")],
+)
+def test_files_needs_a_network_that_containers_share_with_knowr(computer, env, error):
+    result = computer.connect("codex", "--files", "agent", **env)
+    assert result.returncode == 1 and error in result.stderr and computer.files() == {}
+
+
+def test_files_leaves_an_older_setup_in_the_folder(computer):
+    held = computer.home / "agent" / ".codex" / "config.toml"
+    held.parent.mkdir(parents=True)
+    held.write_text(there("codex", server_entry("codex", "http://knowr:8765", token=TOKEN)))
+    result = computer.connect("codex", "--files", "agent", NETWORK="agents")
+    assert result.returncode == 1 and "take it out, or use an empty folder" in result.stderr and list(computer.files()) == ["agent/.codex/config.toml"]
 
 
 def test_the_steps_need_no_knowr_on_this_computer(computer):
