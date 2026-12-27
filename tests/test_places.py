@@ -2,15 +2,19 @@
 
 import json
 import re
+from dataclasses import replace
+from itertools import product
 
 import pytest
 
 from knowr import changes, files
+from knowr.callers import Caller
 from knowr.clients import Clients
 from knowr.devices import Devices
 from knowr.git import Repo
 from knowr.instance import RESERVED, Instance, SpaceError, free_name
 from knowr.moving import place, start
+from knowr.permissions import PERMISSIONS
 from knowr.users import Users
 from tests.test_activity import soon
 
@@ -68,6 +72,49 @@ def test_one_computer_keeps_its_space_as_its_own(kept):
     assert kept.users.owner().spaces == dict.fromkeys(before, "manager")
     written = kept.instance.devices_file.read_text(), kept.instance.clients_file.read_text()
     assert kept.move("laptop1") and (kept.instance.devices_file.read_text(), kept.instance.clients_file.read_text()) == written
+
+
+def test_a_client_without_the_devices_own_space_keeps_its_list(kept):
+    kept.space("garden")
+    agent = kept.client("codex", "garden")
+    assert kept.move() == {"laptop1": {"me": BOTH, "garden": BOTH}} and kept.listed(agent) == ["garden"]
+
+
+@pytest.mark.parametrize("computers", [(None, None), (None, "laptop2"), ("laptop2", "laptop3")])
+@pytest.mark.parametrize("theirs", [(), ("me",), ("garden",)])
+def test_no_client_can_do_more_or_less_than_before(tmp_path, computers, theirs):
+    choices, permissions = (("me",), ("garden",), ("me", "garden")), (("ask",), ("tell",), ("ask", "tell"), ("distill",))
+    for number, (one, other) in enumerate(product(choices, choices)):
+        kept = Kept(tmp_path / str(number))
+        kept.space("garden")
+        alex = kept.users.add("alex", spaces={kept.instance.find(space)[0]: "contributor" for space in theirs}) if theirs else None
+        added = [kept.client(f"a{at}", *spaces, computer=computer, permissions=permissions[(number + at) % 4]) for at, (spaces, computer) in enumerate(zip((one, other), computers, strict=True))]
+        added += [kept.client("b", *theirs, user=alex)] if alex else []
+        spaces, users = tuple(kept.instance.spaces()), {user.id: user for user in kept.users.all()}
+        could = {(client.id, space, need) for client in kept.clients.all() for space in spaces for need in PERMISSIONS if client.given(need, space) and users[client.user].may(need, space)}
+        kept.move()
+        users = {user.id: user for user in kept.users.all()}
+        callers = [Caller(users[client.user], replace(client, spaces=tuple(device.gets(client.id))), device=device) for client in kept.clients.all() if (device := kept.devices.of(client.id))]
+        assert {(caller.client.id, space, need) for caller in callers for space in spaces for need in PERMISSIONS if caller.may(need, space)} == could, (one, other)
+        assert could and len(callers) == len(added)
+
+
+def test_a_move_that_was_stopped_goes_on_as_it_began(kept, monkeypatch):
+    kept.client("codex", "me"), kept.client("codex-laptop2", "me", computer="laptop2")
+    settle = kept.devices.settle
+
+    def stopped(device: str, *more):
+        if kept.devices.get(device).here:
+            raise OSError("stopped")
+        return settle(device, *more)
+
+    monkeypatch.setattr(kept.devices, "settle", stopped)
+    with pytest.raises(OSError, match="stopped"):
+        kept.move()
+    monkeypatch.undo()
+    kept.move()
+    me = kept.instance.find("me")[0]
+    assert kept.devices.kind(me) == "user" and [device.gets()[me] for device in kept.devices.all()] == [BOTH, BOTH]
 
 
 def test_a_space_that_the_owners_other_devices_have_too_becomes_their_own(kept):

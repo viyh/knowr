@@ -81,7 +81,7 @@ def _share(instance: Instance, users: Users, clients: Clients, devices: Devices)
         own = default = owner.default_space if owner.default_space in names else next(iter(names)) if len(names) == 1 else None
         if any(default in user.spaces for user in users.all() if user.id != owner.id):
             own = None
-        elif any(default in spaces for device in waiting[:-1] for spaces in had[device.id].values()):
+        elif default in devices.owned() or any(default in spaces for device in waiting[:-1] for spaces in had[device.id].values()):
             own = None
             if devices.user_space(owner.id) is None:
                 devices.give_user(owner.id, default)
@@ -94,5 +94,6 @@ def _share(instance: Instance, users: Users, clients: Clients, devices: Devices)
                 if space == own or devices.of_space(space) is None:
                     gets[space] = max(gets.get(space, ()), in_space(held[client].permissions), key=len)
         space = own if device.here and own else own_space(instance, users.needed(device.user), device).id
-        lists = {client: None if set(gets) <= set(spaces) else tuple(spaces) for client, spaces in had[device.id].items()}
+        everything = {*gets, own} if space == own else set(gets)
+        lists = {client: None if everything <= set(spaces) else tuple(spaces) for client, spaces in had[device.id].items()}
         devices.settle(device.id, space, {given: permissions for given, permissions in gets.items() if given != space}, lists)
