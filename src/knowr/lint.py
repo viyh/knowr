@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta
 from pathlib import PurePosixPath
 
 from knowr import __version__, approvals, changes, limits
+from knowr.changes import File
 from knowr.git import Repo
 from knowr.index import Index, local_time
 from knowr.instance import Space, is_page_path
@@ -60,10 +61,10 @@ def lint(space: Space, index: Index, today: date | None = None) -> list[Finding]
             ).fetchall()
         }
         sources = snapshot.con.execute(
-            "SELECT path, origin_tool, origin_path, origin_deleted, received_at, change, status FROM raw_source"
+            "SELECT path, origin_tool, origin_path, origin_computer, origin_deleted, received_at, change, status FROM raw_source"
         ).fetchall()
     findings += _sources(repo, main, pages, present, received, names)
-    files = _files(row[:5] for row in sources if row[6] == "applied")
+    files = _files(row[:6] for row in sources if row[7] == "applied")
     findings += _stale(space.approvals, pages, recorded, _refreshed(repo, main, pages, files), today)
     findings += _duplicates(pages)
     findings += _source_changed(repo, main, pages, present, files)
@@ -172,14 +173,14 @@ def _duplicates(pages: dict[str, Page]) -> list[Finding]:
 
 @dataclass
 class Files:
-    """The files sources came from, by tool and path, with their versions on main."""
+    """The files sources came from, with their versions on main."""
 
-    of: dict[str, tuple[str, str]] = field(default_factory=dict)
+    of: dict[str, File] = field(default_factory=dict)
     """Each source's file."""
-    versions: dict[tuple[str, str], list[tuple[datetime, str, bool]]] = field(default_factory=lambda: defaultdict(list))
+    versions: dict[File, list[tuple[datetime, str, bool]]] = field(default_factory=lambda: defaultdict(list))
     """Each file's sources: when each came in, its path, and whether it records that the file was deleted."""
 
-    def newest(self, file: tuple[str, str]) -> tuple[datetime, str, bool]:
+    def newest(self, file: File) -> tuple[datetime, str, bool]:
         return max(self.versions[file], key=lambda version: version[0])
 
     def records(self) -> set[str]:
@@ -188,11 +189,11 @@ class Files:
 
 
 def _files(rows: Iterable[tuple]) -> Files:
-    """The files of applied sources, from each one's path, its tool, the path it came from, whether it records a deletion, and when it came in."""
+    """The files of applied sources, from each one's path, its tool, the path it came from, its computer, whether it records a deletion, and when it came in."""
     found = Files()
-    for path, tool, origin_path, deleted, received_at in rows:
+    for path, tool, origin_path, computer, deleted, received_at in rows:
         if origin_path:
-            found.of[path] = (tool or "", origin_path)
+            found.of[path] = (tool or "", origin_path, computer or "")
             found.versions[found.of[path]].append((datetime.fromisoformat(received_at), path, bool(deleted)))
     return found
 
@@ -293,7 +294,7 @@ def _days(duration: str) -> int:
 def _old_changes(sources: list[tuple], today: date, limit: int) -> list[Finding]:
     """Queued or waiting changes whose oldest source arrived more than limit days ago."""
     arrived: dict[str, str] = defaultdict(lambda: "9999")
-    for _path, _tool, _origin, _deleted, received_at, change, status in sources:
+    for *_, received_at, change, status in sources:
         if change and status != "applied":
             arrived[change] = min(arrived[change], received_at)
     found = []
@@ -326,13 +327,13 @@ def open_worksheets(space: Space, index: Index, today: date | None = None, now: 
         cited: dict[str, list[str]] = defaultdict(list)
         for claim_id, raw_path in con.execute("SELECT claim_id, raw_path FROM claim_source WHERE NOT kept ORDER BY claim_id, raw_path").fetchall():
             cited[claim_id].append(raw_path)
-        sources = con.execute("SELECT path, origin_tool, origin_path, origin_deleted, received_at, status, channel, blob FROM raw_source").fetchall()
+        sources = con.execute("SELECT path, origin_tool, origin_path, origin_computer, origin_deleted, received_at, status, channel, blob FROM raw_source").fetchall()
         waiting = [blob for *_, status, channel, blob in sources if status != "applied" and channel == "lint"]
         listed = set()
         for data in snapshot.repo.read_blobs(waiting).values():
             listed |= set(re.findall(rf"\b{CLAIM_ID}\b", data.decode("utf-8", "replace")))
-    files = _files(row[:5] for row in sources if row[5] == "applied")
-    groups: dict[tuple[str, str] | None, list[Finding]] = defaultdict(list)
+    files = _files(row[:6] for row in sources if row[6] == "applied")
+    groups: dict[File | None, list[Finding]] = defaultdict(list)
     for item in findings:
         claim_id = NAMED.match(item.message).group(1)
         if claim_id in listed:
@@ -341,7 +342,7 @@ def open_worksheets(space: Space, index: Index, today: date | None = None, now: 
         groups[keys[0] if keys else None].append(item)
     day = (today or date.today()).isoformat()
     receipts = []
-    for key in sorted(groups, key=lambda key: (key is None, key or ("", ""))):
+    for key in sorted(groups, key=lambda key: (key is None, key or ())):
         _, newest, deleted = files.newest(key) if key is not None else (None, "", True)
         refers = [] if deleted else [newest]
         for start in range(0, len(groups[key]), BATCH):
@@ -350,7 +351,7 @@ def open_worksheets(space: Space, index: Index, today: date | None = None, now: 
     return receipts
 
 
-def _worksheet_text(day: str, key: tuple[str, str] | None, refers: list[str], findings: list[Finding], texts: dict[str, str]) -> str:
+def _worksheet_text(day: str, key: File | None, refers: list[str], findings: list[Finding], texts: dict[str, str]) -> str:
     """The lint source for one file's claims: what to do with them, then each claim's finding."""
     if key is None:
         head = f"knowr lint, {day}: claims with findings that need judgment and no file the vacuum sent versions of."

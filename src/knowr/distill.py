@@ -18,6 +18,7 @@ from typing import Any
 
 from knowr import __version__, approvals, changes, close, defrag, edits, follow, intake, projects, resolve, review, secrets
 from knowr.approvals import RANK, ClaimInfo, Decision
+from knowr.changes import file_of
 from knowr.git import GitError, Repo
 from knowr.index import Index, local_time
 from knowr.instance import Space, is_page_path
@@ -38,7 +39,7 @@ AUTO_DECISION = "Knowr-Decision: auto"
 CLAIMS = """
 SELECT v.claim_id, v.strength, v.valid_from, v.recorded_from,
     max(coalesce(left(r.origin_modified_at, 10), left(r.received_at, 10))) FILTER (WHERE NOT s.kept),
-    list(DISTINCT r.origin_path) FILTER (WHERE r.origin_path IS NOT NULL AND NOT s.kept),
+    list(DISTINCT coalesce(r.origin_computer || ':', '') || r.origin_path) FILTER (WHERE r.origin_path IS NOT NULL AND NOT s.kept),
     list(DISTINCT coalesce(r.origin_path, s.raw_path)) FILTER (WHERE NOT s.kept),
     list(DISTINCT coalesce(r.sender, '')) FILTER (WHERE NOT s.kept),
     list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE NOT s.kept),
@@ -404,7 +405,7 @@ def _decide(
     from_vacuum = any(envelope.get("channel") == "vacuum" for envelope in envelopes.values())
     lint = {ref for ref, envelope in envelopes.items() if envelope.get("channel") == "lint"}
     skipped = [{**entry, "own": entry["source"] in own} for entry in submission["skipped"] if not knowr_wrote(entry, entry["source"] in lint)]
-    files = {ref: (envelope.get("origin") or {}).get("path") for ref, envelope in envelopes.items()}
+    files = {ref: f"{file[2]}:{file[1]}".removeprefix(":") for ref, envelope in envelopes.items() if (file := file_of(envelope))}
     origins = [envelope.get("origin") for envelope in envelopes.values()]
     moved = {claim_id for operation in submission["operations"] if operation["op"] in ("move_claims", "merge_claims") for claim_id in operation["claims"]}
     origins += [{"tool": approvals.PROJECTS, "project": project} for claim_id in moved if claim_id in claims for project in claims[claim_id].projects]

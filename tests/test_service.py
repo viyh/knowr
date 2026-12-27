@@ -1,5 +1,6 @@
 """The service end to end: a real `knowr serve`, called over its socket, its port, and the CLI."""
 
+import functools
 import itertools
 import json
 import os
@@ -632,6 +633,40 @@ def test_a_deletion_record_applies_with_no_distill_and_a_file_that_comes_back_is
     assert record["change"] in served.cli("recent").stdout
     back = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "Zones moved to /var/dns.\n", "origin": memory_origin(path, project="api")}]})
     assert json.loads(_envelope(served, back.body["results"][0]["receipt"]["source"]))["origin"]["previous"] is None
+
+
+def test_the_same_path_on_two_computers_is_two_files(served):
+    path = "~/.claude/projects/api/memory/ferns.md"
+    desk, laptop = (served.client(f"vacuum-{name}", type="vacuum") for name in ("desk", "laptop"))
+    ways = {None: served.local, desk: functools.partial(served.http, token=desk), laptop: functools.partial(served.http, token=laptop)}
+    ids = {None: None, desk: _ids(served, "vacuum-desk")[0], laptop: _ids(served, "vacuum-laptop")[0]}
+
+    def push(who: str | None, text: str, **fields) -> dict:
+        answer = ways[who]("POST", "/v0/s/me/batch", {"sources": [{"source": text, "origin": memory_origin(path, **fields)}]})
+        assert answer.status == 200, answer.body
+        return answer.body["results"][0]["receipt"]
+
+    def latest(who: str | None) -> dict:
+        [row] = [row for row in ways[who]("GET", "/v0/s/me/origins/claude-code").body["origins"] if row["path"] == path]
+        return row
+
+    made = {who: push(who, f"The ferns are watered on day {number}.\n") for number, who in enumerate(ways, start=1)}
+    for who, receipt in made.items():
+        assert latest(who)["source"] == receipt["source"], "each computer has its own"
+        assert json.loads(_envelope(served, receipt["source"]))["origin"].get("computer") == ids[who]
+    waiting = {item["change"] for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"]}
+    assert {receipt["change"] for receipt in made.values()} <= waiting, "none replaces another's"
+
+    push(laptop, "No longer in its folder.\n", deleted=True)
+    assert latest(laptop)["deleted"] and not latest(desk)["deleted"] and not latest(None)["deleted"]
+    answer = served.cli("ask", "ferns", "watered").stdout
+    assert "day 1" in answer and "day 2" in answer and "day 3" not in answer
+
+
+def test_a_vacuum_cant_say_which_computer_it_is(served):
+    origin = memory_origin("~/.claude/CLAUDE.md", computer="c_aaaaaaaaaaaa")
+    answer = served.http("POST", "/v0/s/me/batch", {"sources": [{"source": "x\n", "origin": origin}]}, token=served.client("vacuum-shed", type="vacuum"))
+    assert answer.status == 400 and "computer" in answer.body["error"]
 
 
 def queued(served) -> int:

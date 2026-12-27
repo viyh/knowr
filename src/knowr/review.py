@@ -546,7 +546,7 @@ def close_replaced(space: Space, newest: frozenset[str] = frozenset()) -> dict[s
     repo = space.repo
     done = {}
     with repo.write_lock():
-        found: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
+        found: dict[changes.File, list[tuple[str, str, str]]] = {}
         heads = {item.id: item.head for item in changes.open_changes(repo)}
         paths = {change_id: changes.added_sources(repo, head) for change_id, head in heads.items()}
         names = [f"{heads[change_id]}:{changes.envelope_path(path)}" for change_id, added in paths.items() for path in added]
@@ -556,9 +556,8 @@ def close_replaced(space: Space, newest: frozenset[str] = frozenset()) -> dict[s
             for path in added:
                 envelope = json.loads(blobs[f"{heads[change_id]}:{changes.envelope_path(path)}"])
                 hashes[path] = {envelope["sha256"], envelope.get("redacted_from") or envelope["sha256"]}
-                origin = envelope.get("origin") or {}
-                if origin.get("tool") and origin.get("path"):
-                    found.setdefault((origin["tool"], origin["path"]), []).append((envelope["received_at"], path, change_id))
+                if file := changes.file_of(envelope):
+                    found.setdefault(file, []).append((envelope["received_at"], path, change_id))
         drop: dict[str, dict[str, str]] = {}
         for versions in found.values():
             versions.sort(key=lambda version: (version[1] in newest, datetime.fromisoformat(version[0]), version[1]))
@@ -596,10 +595,11 @@ def apply_deletions(space: Space) -> tuple[dict[str, str], dict[str, str]]:
             added = changes.added_sources(repo, item.head)
             names = [f"{item.head}:{changes.envelope_path(path)}" for path in added]
             blobs = repo.read_blobs(names)
-            origins = [json.loads(blobs[name]).get("origin") or {} for name in names]
+            envelopes = [json.loads(blobs[name]) for name in names]
+            origins = [envelope.get("origin") or {} for envelope in envelopes]
             if not added or any(origin.get("deleted") is not True for origin in origins):
                 continue
-            left = {(origin["tool"], origin["path"]) for origin in origins if origin.get("uncollected")}
+            left = {changes.file_of(envelope) for envelope, origin in zip(envelopes, origins) if origin.get("uncollected")}
             head = _without_claims(repo, item.head, left) if left and space.config["tell"]["uncollected"] == "remove" else None
             branch = changes.QUEUED_PREFIX + item.id
             try:
@@ -617,9 +617,9 @@ def apply_deletions(space: Space) -> tuple[dict[str, str], dict[str, str]]:
     return done, failed
 
 
-def _without_claims(repo: Repo, head: str, left: Collection[tuple[str, str]]) -> str | None:
+def _without_claims(repo: Repo, head: str, left: Collection[changes.File | None]) -> str | None:
     """The change at head, which only records deleted files, made again on main with a page commit that removes each
-    claim whose sources are all from files that are gone, at least one of them in left, by tool and path. None if
+    claim whose sources are all from files that are gone, at least one of them in left. None if
     there's no such claim."""
     main = repo.resolve(changes.MAIN)
     assert main is not None
@@ -631,14 +631,14 @@ def _without_claims(repo: Repo, head: str, left: Collection[tuple[str, str]]) ->
     pages = [path for path in paths if is_page_path(path)]
     envelopes = [path for path in paths if path.startswith("raw/") and path.endswith(".json")]
     blobs = repo.read_blobs(f"{head}:{path}" for path in pages + envelopes)
-    origin_of: dict[str, tuple[str, str]] = {}
-    versions: dict[tuple[str, str], list[tuple[str, datetime, bool]]] = {}
+    origin_of: dict[str, changes.File] = {}
+    versions: dict[changes.File, list[tuple[str, datetime, bool]]] = {}
     older = set()
     for path in envelopes:
         envelope = json.loads(blobs[f"{head}:{path}"])
         origin = envelope.get("origin") or {}
-        if origin.get("tool") and origin.get("path"):
-            origin_of[path] = key = (origin["tool"], origin["path"])
+        if key := changes.file_of(envelope):
+            origin_of[path] = key
             versions.setdefault(key, []).append((path, datetime.fromisoformat(envelope["received_at"]), origin.get("deleted") is True))
             if origin.get("previous"):
                 older.add(changes.envelope_path(origin["previous"]))

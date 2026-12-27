@@ -283,8 +283,9 @@ class Service:
         close = found if as_of or min_terms > 1 else answer(self.index(space), query, min_terms=CLOSE_TERMS, folder=folder, archived=archived)
         return replace(found, close=bool(close.found))
 
-    def origins(self, space: Space, tool: str, applied: bool = False) -> dict[str, dict]:
+    def origins(self, space: Space, tool: str, applied: bool = False, computer: str | None = None) -> dict[str, dict]:
         """The latest source from each origin path of a tool, by origin path: the one no later source names as previous.
+        They're the files on one computer: the one with this vacuum, by its ID, or knowr's own.
         Of two received at the same time, it's the one still waiting, since older waiting versions are dropped, and then
         the one that isn't a record of a deletion. With applied, it's the latest of those on main."""
         with self.index(space).reading() as snapshot:
@@ -292,13 +293,13 @@ class Service:
                 f"""
                 SELECT r.origin_path, r.sha256, r.path, r.status, r.received_at, r.origin_label, r.origin_project, r.origin_deleted
                 FROM raw_source r LEFT JOIN (SELECT DISTINCT origin_previous FROM raw_source) n ON n.origin_previous = r.path
-                WHERE r.origin_tool = ? AND r.origin_path IS NOT NULL {"AND r.status = 'applied'" if applied else ""}
+                WHERE r.origin_tool = ? AND r.origin_computer IS NOT DISTINCT FROM ? AND r.origin_path IS NOT NULL {"AND r.status = 'applied'" if applied else ""}
                 QUALIFY row_number() OVER (
                     PARTITION BY r.origin_path ORDER BY n.origin_previous IS NOT NULL, CAST(r.received_at AS TIMESTAMPTZ) DESC, r.status = 'applied', coalesce(r.origin_deleted, false), r.path DESC
                 ) = 1
                 ORDER BY r.origin_path
                 """,
-                [tool],
+                [tool, computer],
             ).fetchall()
         return {
             row[0]: {
@@ -308,19 +309,20 @@ class Service:
             for row in rows
         }
 
-    def batch(self, space: Space, items: list[intake.Item], client: str | None, sent_by: Mapping[str, str]) -> dict:
+    def batch(self, space: Space, items: list[intake.Item], client: str | None, sent_by: Mapping[str, str], computer: str | None = None) -> dict:
         """Stores a batch from the vacuum, pointing each changed file's origin at its latest version on main (none
         when that records its deletion), drops older versions that are still waiting, then applies records of
-        deleted files."""
+        deleted files. computer has the vacuum's ID, for one on another computer than knowr's."""
         latest: dict[tuple[str, str], str] = {}
         newest: dict[tuple[str, str], str] = {}
         for tool in sorted({item.origin["tool"] for item in items if item.origin}):
-            newest |= {(tool, path): row["source"] for path, row in self.origins(space, tool).items()}
-            for path, row in self.origins(space, tool, applied=True).items():
+            newest |= {(tool, path): row["source"] for path, row in self.origins(space, tool, computer=computer).items()}
+            for path, row in self.origins(space, tool, applied=True, computer=computer).items():
                 if not row["deleted"]:
                     latest[(tool, path)] = row["source"]
+        where = {"computer": computer} if computer else {}
         items = [
-            intake.Item(item.text, item.media_type, item.note, {**item.origin, "previous": latest.get((item.origin["tool"], item.origin["path"]))})
+            intake.Item(item.text, item.media_type, item.note, {**item.origin, **where, "previous": latest.get((item.origin["tool"], item.origin["path"]))})
             if item.origin
             else item
             for item in items
@@ -333,10 +335,10 @@ class Service:
     def gone(self, space: Space) -> frozenset[str]:
         """The stored sources from files whose latest source records that they're gone."""
         with self.index(space).reading() as snapshot:
-            tools = [row[0] for row in snapshot.con.execute("SELECT DISTINCT origin_tool FROM raw_source WHERE origin_deleted").fetchall()]
-            rows = snapshot.con.execute("SELECT path, origin_tool, origin_path FROM raw_source WHERE origin_path IS NOT NULL").fetchall()
-        found = {(tool, path) for tool in tools for path, row in self.origins(space, tool).items() if row["deleted"]}
-        return frozenset(source for source, tool, path in rows if (tool, path) in found)
+            places = snapshot.con.execute("SELECT DISTINCT origin_tool, origin_computer FROM raw_source WHERE origin_deleted").fetchall()
+            rows = snapshot.con.execute("SELECT path, origin_tool, origin_path, origin_computer FROM raw_source WHERE origin_path IS NOT NULL").fetchall()
+        found = {(tool, path, computer) for tool, computer in places for path, row in self.origins(space, tool, computer=computer).items() if row["deleted"]}
+        return frozenset(source for source, *file in rows if tuple(file) in found)
 
     def check_collected(self) -> int:
         """When the vacuum's list has changed, records each file it had and no longer has as deleted, and removes the

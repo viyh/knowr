@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from knowr import __version__, approvals, changes, close, defrag, distill, intake, projects, review
+from knowr.changes import File
 from knowr.close import Group
 from knowr.defrag import disputed, earlier, lost_words, past
 from knowr.index import Index
@@ -32,9 +33,6 @@ TOOK_OUT = "SELECT text, max(recorded_from) FROM fact_claim_version WHERE status
 """The claims a person took out and hasn't brought back, each with when it went."""
 MARK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+|^\s*#{1,6}\s+|^\s*>\s?")
 HEADING = re.compile(r"\s*#{1,6}\s")
-
-File = tuple[str, str]
-"""A file, by the vacuum's name for its tool and its path."""
 
 
 @dataclass(frozen=True)
@@ -121,15 +119,15 @@ def look(space: Space, index: Index) -> Standing:
         con = snapshot.con
         found.claims = {row[0]: row[1:] for row in con.execute("SELECT claim_id, page, text FROM current_claim WHERE valid_until IS NULL").fetchall()}
         rows = con.execute(
-            "SELECT path, blob, trust, origin_tool, origin_path, origin_label, origin_previous, origin_deleted, origin_uncollected, received_at, status, origin_project FROM raw_source"
+            "SELECT path, blob, trust, origin_tool, origin_path, origin_label, origin_previous, origin_deleted, origin_uncollected, received_at, status, origin_project, origin_computer FROM raw_source"
         ).fetchall()
         cited = con.execute("SELECT claim_id, raw_path, line_from, line_to, kept FROM claim_source").fetchall()
         found.back = {row[0] for row in con.execute("SELECT DISTINCT claim_id FROM fact_claim_version WHERE status = 'removed' AND starts_with(reason, ?) OR edited IS NOT NULL AND recorded_to IS NULL", [TAKEN_OUT]).fetchall()}
         older = {row[6] for row in rows if row[6]}
         of: dict[str, tuple[File | None, bool, str | None]] = {}
         newest: dict[File, tuple] = {}
-        for path, blob, trust, tool, origin, label, _, deleted, uncollected, received, status, project in rows:
-            file = (tool or "", origin) if origin else None
+        for path, blob, trust, tool, origin, label, _, deleted, uncollected, received, status, project, computer in rows:
+            file = (tool or "", origin, computer or "") if origin else None
             of[path] = (file, trust == "owner" or label in labels, project if tool == approvals.PROJECTS else None)
             if file is None:
                 continue

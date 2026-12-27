@@ -14,6 +14,9 @@ REJECTED_PREFIX = "refs/heads/knowr/rejected/"
 ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
 CHANGE_ID = re.compile(r"c[0-9a-hjkmnp-tv-z]{8}")
 
+File = tuple[str, str, str]
+"""A file the vacuum collects: its tool, its path, and the ID of its computer's vacuum, or nothing on knowr's own."""
+
 
 @dataclass(frozen=True)
 class Change:
@@ -48,6 +51,12 @@ def start(repo: Repo, change_id: str, base: str, files: Mapping[str, bytes | Non
 def envelope_path(path: str) -> str:
     """Where a raw source's envelope is."""
     return str(PurePosixPath(path).with_suffix(".json"))
+
+
+def file_of(envelope: Mapping) -> File | None:
+    """The file a source is a version of, if the vacuum collected it."""
+    origin = envelope.get("origin") or {}
+    return (origin["tool"], origin["path"], origin.get("computer") or "") if origin.get("tool") and origin.get("path") else None
 
 
 def op_counts(text: str) -> dict[str, int]:

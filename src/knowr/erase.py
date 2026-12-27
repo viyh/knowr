@@ -17,6 +17,7 @@ from functools import cached_property
 from pathlib import Path
 
 from knowr import changes, close, edits, intake, lines
+from knowr.changes import File, file_of
 from knowr.follow import TAKEN_OUT, plain
 from knowr.git import IMPORT_REF, GitError, Repo
 from knowr.instance import Space, is_page_path
@@ -35,8 +36,6 @@ TELLING = 20
 TRAILER = re.compile(r"(Knowr-[A-Z][A-Za-z-]*): (.*)")
 DECIDED = re.compile(r"((?:undone|rejected|settled) by [^:]+): .*")
 FILE_MODES = ("100644", "100755")
-
-File = tuple[str, str]
 
 
 @dataclass(frozen=True)
@@ -224,18 +223,13 @@ def _parse(data: bytes) -> tuple[tuple[str, ...], bytes, bytes, bytes | None, st
     return tuple(value.decode() for name, value in fields if name == b"parent"), named[b"author"], named[b"committer"], encoding, message.decode("utf-8", "surrogateescape")
 
 
-def _file(envelope: Mapping) -> File | None:
-    origin = envelope.get("origin") or {}
-    return (origin["tool"], origin["path"]) if origin.get("tool") and origin.get("path") else None
-
-
 def _deleted(envelope: Mapping) -> bool:
     return (envelope.get("origin") or {}).get("deleted") is True
 
 
 def _versions(history: History, file: File) -> list[str]:
     """A file's versions and the records of its deletion, oldest first."""
-    found = {path: envelope for path, envelope in history.sources.items() if _file(envelope) == file}
+    found = {path: envelope for path, envelope in history.sources.items() if file_of(envelope) == file}
 
     def depth(path: str) -> int:
         seen = set()
@@ -255,7 +249,7 @@ def _plan(space: Space, history: History, source: str) -> Plan:
         raise ReviewError(409, f"knowr wrote {source} itself; erase the source that its claims came from")
     if _deleted(envelope):
         raise ReviewError(409, f"{source} only records that a file is gone; erase a version of the file")
-    file = _file(envelope)
+    file = file_of(envelope)
     versions, kept = [source], None
     if file is not None:
         every = _versions(history, file)
@@ -336,7 +330,7 @@ def _again(history: History, plan: Plan) -> list[str]:
                 found |= {source.path for source in claim.footnote.cited if source.path not in plan.erased and source.path in history.main}
     newest = set()
     for path in found:
-        file = _file(history.sources[path])
+        file = file_of(history.sources[path])
         versions = [version for version in _versions(history, file) if version in history.main and version not in plan.erased] if file else [path]
         if versions and not _deleted(history.sources[versions[-1]]):
             newest.add(versions[-1])
@@ -539,7 +533,7 @@ class Rewriting:
     def _copy(self, path: str, taken: set[str], now: str) -> tuple[str, dict[str, bytes | None]]:
         """A kept source again, as if it had just come. What was told keeps its date, and a file says when it was changed."""
         envelope = json.loads(json.dumps(self.history.sources[path]))
-        if _file(envelope):
+        if file_of(envelope):
             envelope["received_at"] = now
             envelope["origin"]["previous"] = None
         envelope.pop("refers", None)

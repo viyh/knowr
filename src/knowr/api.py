@@ -203,7 +203,7 @@ async def batch_endpoint(request: Request) -> JSONResponse:
     record = _record(request)
     record.input_chars = sum(len(item.text) for item in items)
     space = _space(request)
-    result = await run_in_threadpool(service.batch, space, items, client, _sent_by(caller))
+    result = await run_in_threadpool(service.batch, space, items, client, _sent_by(caller), _computer(caller))
     record.sources = [entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"]
     record.changes = result["changes"]
     if any(entry and entry["status"] == "rejected" for entry in result["results"]):
@@ -257,10 +257,10 @@ async def claims_endpoint(request: Request) -> JSONResponse:
 
 
 async def origins_endpoint(request: Request) -> JSONResponse:
-    service, _ = _context(request)
+    service, caller = _context(request)
     space = _space(request)
     tool = request.path_params["tool"]
-    origins = await run_in_threadpool(service.origins, space, tool)
+    origins = await run_in_threadpool(lambda: service.origins(space, tool, computer=_computer(caller)))
     return JSONResponse({"tool": tool, "origins": list(origins.values())})
 
 
@@ -1234,6 +1234,11 @@ def _presented(request: Request) -> str:
 def _sent_by(caller: Caller) -> dict[str, str]:
     """The IDs of who a source came from, for its envelope."""
     return {**({"user_id": caller.user.id} if caller.user else {}), **({"client_id": caller.client.id} if caller.client else {})}
+
+
+def _computer(caller: Caller) -> str | None:
+    """The computer whose files a vacuum sends, by the vacuum's ID; None for knowr's own, which uses the socket."""
+    return caller.client.id if caller.client and not caller.local else None
 
 
 def _by(request: Request, body: Mapping) -> str:
