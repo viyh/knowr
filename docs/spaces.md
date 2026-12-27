@@ -85,7 +85,7 @@ Agents on the laptop ask the copies along with the laptop's own spaces, unless t
 
 ## An example: two laptops
 
-laptop1 keeps the knowledge. laptop2 has a knowr of its own, so it works on a train too, and links to laptop1's, which it has to reach [over HTTPS](security.md#network-access-and-tokens).
+laptop1 keeps the knowledge. laptop2 has a knowr of its own, so it works on a train too, and links to laptop1's, which it has to reach [over HTTPS](https.md).
 
 1. **On laptop1,** make a space for what goes everywhere, and one for a project that both work on:
 

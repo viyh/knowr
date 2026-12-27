@@ -74,7 +74,7 @@ Each device has a space of its own, where what its agents tell knowr stays. [Spa
 
 ## From another computer
 
-A second computer can use the same knowr, with no knowr of its own. It needs Docker, and that knowr has to be reachable over HTTPS with TLS 1.3, through [a proxy](security.md#network-access-and-tokens).
+A second computer can use the same knowr, with no knowr of its own. It needs Docker, and that knowr has to be reachable over HTTPS with TLS 1.3. [Reach knowr from your other computers](https.md) sets that up on a home network.
 
 **1. Install the `knowr` command,** without starting knowr:
 
@@ -96,7 +96,7 @@ knowr connect claude-code codex --url https://knowr.example.com --apply
 knowr vacuum claude-code --watch --remote https://knowr.example.com
 ```
 
-- **If the certificate is from a private authority,** add that authority to the computer's own trusted certificates, which `curl` and the agents use. The vacuum runs in a container that can't see those, so give it the authority's certificate with `--ca-file FILE`.
+- **If you made the certificate yourself,** or a private authority did, add it to the computer's own trusted certificates, which `curl` and the agents use. The vacuum runs in a container that can't see those, so give it the certificate with `--ca-file FILE`.
 - **Where nobody can type a code,** make the token on knowr's computer with `knowr client add --tool codex --device NAME`, or for the vacuum, `knowr client add knowr-vacuum --type vacuum --device NAME`. Keep it in a file that only you can read, and add `--token-file FILE`.
 - **If the address changes,** run `knowr connect` again with the new one.
 - **To use two knowrs from one agent,** such as your own and [a team's](teams.md), name the second: `--name knowr-team`. It gives its tools, and only the main one's hooks run.

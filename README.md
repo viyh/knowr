@@ -80,6 +80,7 @@ From then on, every agent you connect can find it.
 
 - [Maintaining knowr](docs/maintaining.md): update, back up, move, and remove it
 - [Security and network access](docs/security.md)
+- [Reach knowr from your other computers](docs/https.md): HTTPS on a home network
 - [Troubleshooting](docs/troubleshooting.md)
 - [Teams](docs/teams.md) (unstable)
 
