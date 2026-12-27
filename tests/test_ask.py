@@ -633,7 +633,7 @@ def test_a_page_belongs_to_the_folder_it_is_named_for(library):
     from knowr import projects
 
     with library.reading() as snapshot:
-        find = lambda folder: projects.find(snapshot.con, folder)
+        find = lambda folder: projects.find([snapshot.con], folder)[0]
         assert find("/srv/home_network").pages == {"pages/reference/home-network.md"}
         assert find("/srv/backups/scripts").name == "backups"
         assert find("/srv/network").pages == {"pages/reference/home-network.md"}

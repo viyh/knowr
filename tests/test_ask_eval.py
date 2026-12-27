@@ -67,6 +67,13 @@ def test_each_expect_check_is_graded(tmp_path, results, capsys):
     assert out.startswith("ask eval at ") and "2 of 5 cases passed" in out and f"t-missing: missing {unbound}" in out
 
 
+def test_a_fixtures_pages_dealt_over_several_spaces_do_as_well_as_in_one(results, capsys, search_model):
+    wanted = ("exact", "rules", "scope")
+    assert run(capsys, *wanted)[0] == 0
+    code, out, _ = run(capsys, "--spaces", "3", "--against", str(sorted(results.iterdir())[-1]), *wanted)
+    assert code == 0 and "no case changed" in out and last(results)["spaces"] == 3
+
+
 def test_direct_asks_are_graded_and_counted_apart_from_prompts(tmp_path, results, capsys):
     cases = tmp_path / "cases"
     unbound = claim_id(UNBOUND)

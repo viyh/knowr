@@ -102,6 +102,8 @@ expect:
 - `folder`: the session's folder, sent as the hook's `cwd`.
 - `budget`, `start_budget`, `min_terms`: the hook's settings, defaulting to those of `knowr hook claude-code` (400, 2000, and 2).
 
+**Several spaces:** `--spaces N` deals each fixture's pages over N spaces, and every case is answered from all of them. With `--against` a run with one space, it shows what splitting the knowledge costs.
+
 **What a session gets:** the session-start answer, then what the prompt hook adds for each prompt, built with the same requests and budgets as `knowr hook claude-code` ([Hooks](12-interfaces.md#hooks)). Along with its text, each answer gives the items it showed in rank order: a claim ID, or the page and line of page text, or the raw path and line of a queued source.
 
 **`[expect]` fields:**

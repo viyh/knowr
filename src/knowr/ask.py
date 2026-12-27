@@ -1,11 +1,16 @@
-"""ask: passages, the topic map, and whole pages from the index, within a token budget."""
+"""ask: passages, the topic map, and whole pages from the index of one space or several, within a token budget."""
 
 import math
 import re
-from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Callable, Collection, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
+from itertools import zip_longest
 from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
 
 from knowr import edits, projects
 from knowr.changes import first_line
@@ -14,6 +19,9 @@ from knowr.instance import is_page_path
 from knowr.meaning import Model, Unavailable
 from knowr.pages import CLAIM, claim_kind, main_page
 from knowr.words import plural, series
+
+if TYPE_CHECKING:
+    from knowr.places import Place
 
 MAX_BUDGET = 100_000
 MAX_ITEMS = 2000
@@ -51,6 +59,8 @@ HIDDEN = (
     "SELECT origin_previous FROM raw_source WHERE origin_previous IS NOT NULL UNION ALL SELECT path FROM raw_source WHERE origin_deleted"
 )
 MAP_OFF = "The topic map is off for this space. Ask with a query, or fetch a page."
+POOL = ThreadPoolExecutor(8, "ask")
+"""Searches several spaces at the same time."""
 
 
 class AskError(Exception):
@@ -62,9 +72,9 @@ def tokens(text: str) -> int:
     return math.ceil(len(text) / 4)
 
 
-def ask(index: Index, query: str | None = None, *, page: str | None = None, map: bool = False, budget: int | None = None) -> str:
+def ask(places: "Index | Sequence[Place]", query: str | None = None, *, page: str | None = None, map: bool = False, budget: int | None = None) -> str:
     """Answers from the index: passages for a query, the map with no query or with map, or a whole page."""
-    return answer(index, query, page=page, map=map, budget=budget).text
+    return answer(places, query, page=page, map=map, budget=budget).text
 
 
 @dataclass(frozen=True)
@@ -72,7 +82,8 @@ class Answer:
     """ask's text, and how much it found: for a query, the items that matched; for the map, pages plus queued sources.
     shown lists the items the text shows: for a query, best first; with no query, the standing rules in page order.
     claims, pages, and sources name what it shows, but for what a map only lists, and close says whether a search found
-    anything close to what was asked, if that was checked."""
+    anything close to what was asked, if that was checked. spaces has the IDs of the spaces it's from, or of all that were
+    asked when it shows nothing."""
 
     text: str
     found: int | None
@@ -81,6 +92,38 @@ class Answer:
     pages: tuple[str, ...] = ()
     sources: tuple[str, ...] = ()
     close: bool | None = None
+    spaces: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Read:
+    """A space that an answer is from, as it is now, and the session's project there."""
+
+    snapshot: Snapshot
+    id: str
+    name: str
+    kind: str
+    rules: bool
+    kept_on: str | None
+    project: projects.Project | None = None
+
+
+@contextmanager
+def _reading(places: "Index | Sequence[Place]") -> Iterator[list[Read]]:
+    """Every place, in its order, read at the same moment. Indexes are locked in the order of their spaces' IDs, so two
+    answers never wait for each other."""
+    if isinstance(places, Index):
+        with places.reading() as snapshot:
+            yield [Read(snapshot, places.space.id, places.space.name, "device", True, None)]
+        return
+    with ExitStack() as stack:
+        found = {place.id: stack.enter_context(place.index.reading()) for place in sorted(places, key=lambda place: place.id)}
+        yield [Read(found[place.id], place.id, place.name, place.kind, place.rules, place.kept_on) for place in places]
+
+
+def _labels(reads: list[Read]) -> dict[str, str]:
+    """What goes before a page's path in each space: the space's name, if there are several."""
+    return {read.id: f"{read.name}: " if len(reads) > 1 else "" for read in reads}
 
 
 @dataclass(frozen=True)
@@ -102,7 +145,7 @@ class Narrow:
 
 
 def answer(
-    index: Index,
+    places: "Index | Sequence[Place]",
     query: str | None = None,
     *,
     page: str | None = None,
@@ -115,6 +158,7 @@ def answer(
     archived: bool = False,
     tool: str | None = None,
     device: str | None = None,
+    public: str | None = None,
 ) -> Answer:
     """ask, with a count of what it found. With min_terms, a query matches only items that have that many of its words,
     in their text, their headings, or their page's title or keywords, or claims close to it in meaning; when only one
@@ -122,7 +166,10 @@ def answer(
     date, it answers from the claims as they stood then. With folder, the one an agent's session is in, what belongs to
     that project ranks higher. With narrow, a query keeps only some of what it finds. With archived, a query also
     finds archived claims, and a page is shown with them. tool names the session's agent, such as codex, and
-    device has the ID of the one it's on, unless knowr runs there, so the standing rules it loads itself come last."""
+    device has the ID of the one it's on, unless knowr runs there, so the standing rules it loads itself come last.
+    places are the spaces to answer from, in the order their rules come. public is the folder that the session's is
+    in whose files other people can read, if there's one. Only what belongs to its project is found there, beside the
+    standing rules."""
     query = " ".join((query or "").split())
     if page is not None and (query or map):
         raise AskError("ask takes a page or a query, not both")
@@ -152,83 +199,82 @@ def answer(
     named: tuple[list[str], list[str], list[str]] | None = None
     narrow = narrow or Narrow(archived=archived)
     by_meaning = query and not map and day is None and narrow.related and not narrow.exact
-    model, vector = _vector(index, query) if by_meaning else (None, None)
-    with index.reading() as snapshot:
-        budget = budget or snapshot.config["ask"]["default_budget"]
-        map_on = snapshot.config["map"]["enabled"]
-        project = projects.find(snapshot.con, folder) if folder else None
+    model, vector = _vector(places, query) if by_meaning else (None, None)
+    with _reading(places) as reads:
+        if folder:
+            own = projects.find([read.snapshot.con for read in reads], folder, public)
+            reads = [replace(read, project=project) for read, project in zip(reads, own, strict=True)]
+        budget = budget or reads[0].snapshot.config["ask"]["default_budget"]
+        spaces = [read.id for read in reads]
         if day is not None:
             header = f'ask "{query}" --as-of {day}' if query else f"ask --as-of {day}"
-            body, found, then = _as_of(snapshot, query, day, budget)
-            named = [row[0] for row in then], [row[1] for row in then], []
+            body, found, then = _as_of(reads, query, day, budget)
+            named = [row[0] for _, row in then], [row[1] for _, row in then], []
+            spaces = [space for space, _ in then] or spaces
         elif page is not None:
             header = f"ask --page {page}"
-            body, claims = _whole_page(snapshot, page, budget, archived)
+            read = _having(reads, page)
+            body, claims = _whole_page(read, _labels(reads)[read.id], page, budget, archived)
             named = (claims, [page], []) if is_page_path(page) else ([], [], [page])
+            spaces = [read.id]
         elif not query:
-            rules, shown = _rules(snapshot, math.floor(budget * RULES_SHARE), project, tool, device)
-            rest = budget - tokens(rules) - 1 if rules else budget
-            contents = _contents(snapshot, rest, project) if map_on else MAP_OFF
-            header, body = "ask", f"{rules}\n\n{contents}" if rules else contents
-            found = _size(snapshot) if map_on else len(shown)
+            header = "ask"
+            body, found, shown = _start(reads, budget, tool, device, bool(public))
         elif map:
-            header, body = f'ask --map "{query}"', _map(snapshot, query, budget) if map_on else MAP_OFF
+            header, body = f'ask --map "{query}"', _map(reads, query, budget)
         else:
-            sources = snapshot.config["ask"]["include_queued"] or narrow.show == "queued"
-            match = (_exact if narrow.exact else _match)(snapshot, query, sources, narrow.archived)
-            keeps = _keeps(snapshot, narrow)
-            match.items = [item for item in match.items if keeps(item)]
-            asked = project if project and project.asked(query) else None
-            if asked:
-                _favor(match, asked)
-            _keep_enough_terms(snapshot, match, min_terms)
-            notes = min_terms > 1
-            if model and vector and snapshot.vectors == model.name and (match.terms or not notes):
-                near = _near(snapshot, vector, model.cutoff(notes), asked, keeps, narrow.archived)
-                match.items = _merged(match.items, near)
-                _drop_weak(snapshot, match, vector, model.cutoff(notes), notes)
-            gaps = _gaps(snapshot, match, narrow.archived) if min_terms == 1 and not narrow.exact else []
-            body, shown = _passages(snapshot, match, budget, gaps)
-            header, found = f'ask "{query}"', len(match.items)
+            body, found, shown = _search(reads, query, budget, min_terms, narrow, model, vector, bool(public))
+            header = f'ask "{query}"'
+            spaces = [item.space for item in shown] or spaces
     if named is None:
         named = [item.claim_id for item in shown if item.claim_id], [item.page for item in shown if item.page], [item.raw_path for item in shown if item.raw_path]
-    return Answer(f"{header} (budget {budget}, used {tokens(body)})\n\n{body}", found, shown, *(tuple(dict.fromkeys(names)) for names in named))
+    claims, pages, sources = (tuple(dict.fromkeys(names)) for names in named)
+    return Answer(f"{header} (budget {budget}, used {tokens(body)})\n\n{body}", found, shown, claims, pages, sources, spaces=tuple(dict.fromkeys(spaces)))
 
 
-def _as_of(snapshot: Snapshot, query: str, day: date, budget: int) -> tuple[str, int, list[tuple]]:
-    """Claims as they stood at the end of a day (local time), from the index's history, with what has become of each
-    since, how many there are, and the rows it shows. The full-text index holds only the present, so claims are ranked
-    by how many of the query's words they contain."""
-    con = snapshot.con
+def _as_of(reads: list[Read], query: str, day: date, budget: int) -> tuple[str, int, list[tuple[str, tuple]]]:
+    """Claims as they stood at the end of a day (local time), from each index's history, with what has become of each
+    since, how many there are, and the rows it shows, each with its space. The full-text index holds only the present, so
+    claims are ranked by how many of the query's words they contain. A copy has no history, so it's left out."""
     end = stored_time(datetime.combine(day + timedelta(days=1), time()))
-    rows = con.execute(
-        """
-        SELECT v.claim_id, v.page, v.section, v.text, v.strength, v.valid_from, v.valid_until, v.said_from,
-               now.status, now.replaced_by, now.recorded_from, now.text
-        FROM fact_claim_version v
-        LEFT JOIN fact_claim_version now ON now.claim_id = v.claim_id AND now.recorded_to IS NULL
-        WHERE v.status = 'current' AND v.recorded_from < ? AND (v.recorded_to IS NULL OR v.recorded_to >= ?)
-        ORDER BY v.page, v.section, v.recorded_from, v.claim_id
-        """,
-        [end, end],
-    ).fetchall()
-    if query:
-        stems = {term for _, term in con.execute("SELECT raw_term, term FROM fts_main_every_doc.analyze_text(?)", [query]).fetchall()}
-        matched = _words(con, [row[3] for row in rows], stems)
-        scored = [(len(words), row) for words, row in zip(matched, rows, strict=True) if words]
-        scored.sort(key=lambda entry: -entry[0])
-        rows = [row for _, row in scored]
+    found: list[tuple[int, str, tuple]] = []
+    titles: dict[tuple[str, str], str] = {}
+    for read in reads:
+        if read.kept_on:
+            continue
+        con = read.snapshot.con
+        rows = con.execute(
+            """
+            SELECT v.claim_id, v.page, v.section, v.text, v.strength, v.valid_from, v.valid_until, v.said_from,
+                   now.status, now.replaced_by, now.recorded_from, now.text
+            FROM fact_claim_version v
+            LEFT JOIN fact_claim_version now ON now.claim_id = v.claim_id AND now.recorded_to IS NULL
+            WHERE v.status = 'current' AND v.recorded_from < ? AND (v.recorded_to IS NULL OR v.recorded_to >= ?)
+            ORDER BY v.page, v.section, v.recorded_from, v.claim_id
+            """,
+            [end, end],
+        ).fetchall()
+        scores = [0] * len(rows)
+        if query:
+            stems = {term for _, term in con.execute("SELECT raw_term, term FROM fts_main_every_doc.analyze_text(?)", [query]).fetchall()}
+            scores = [len(words) for words in _words(con, [row[3] for row in rows], stems)]
+        found += [(score, read.id, row) for score, row in zip(scores, rows, strict=True) if score or not query]
+        titles |= {(read.id, path): title for path, title in con.execute("SELECT path, title FROM every_page").fetchall()}
+    found.sort(key=lambda entry: -entry[0])
+    rows = [(space, row) for _, space, row in found]
+    left_out = _copies(reads, "past claims")
     if not rows:
-        return ("No claims matched then." if query else "No claims then."), 0, []
-    titles = dict(con.execute("SELECT path, title FROM every_page").fetchall())
+        return "\n\n".join(["No claims matched then." if query else "No claims then.", *left_out]), 0, []
+    labels = _labels(reads)
 
     def render(count: int) -> str:
         shown = rows[:count]
         blocks = []
-        for page in dict.fromkeys(row[1] for row in shown):
-            lines = [f"## {page}: {titles[page]}" if page in titles else f"## {page}"]
+        for place in dict.fromkeys((space, row[1]) for space, row in shown):
+            space, page = place
+            lines = [f"## {labels[space]}{page}: {titles[place]}" if place in titles else f"## {labels[space]}{page}"]
             current = None
-            for row in sorted((row for row in shown if row[1] == page), key=lambda row: (row[2], row[7], row[0])):
+            for row in sorted((row for other, row in shown if (other, row[1]) == place), key=lambda row: (row[2], row[7], row[0])):
                 if row[2] and tuple(row[2]) != current:
                     lines.append(f"### {' > '.join(row[2])}")
                 current = tuple(row[2])
@@ -236,10 +282,15 @@ def _as_of(snapshot: Snapshot, query: str, day: date, budget: int) -> tuple[str,
             blocks.append("\n".join(lines))
         if count < len(rows):
             blocks.append(f"More: {plural(len(rows) - count, 'claim')}")
-        return "\n\n".join(blocks)
+        return "\n\n".join(blocks + left_out)
 
     count = _fit_count(render, len(rows), budget)
     return render(count), len(rows), rows[:count]
+
+
+def _copies(reads: list[Read], lacks: str) -> list[str]:
+    """A line for each copy among them, naming what it lacks."""
+    return [f"{read.name} is a copy without {lacks}; {read.kept_on} keeps the space." for read in reads if read.kept_on]
 
 
 def _then_tag(row: tuple) -> str:
@@ -298,6 +349,8 @@ class Item:
     """Whether it has every word of the query."""
     by_meaning: bool = False
     """Whether it was found by meaning alone."""
+    space: str = ""
+    """The ID of the space it's in."""
 
 
 @dataclass
@@ -310,6 +363,85 @@ class Match:
     section_words: dict[tuple[str, int], set[str]]
     section_scores: dict[tuple[str, int], float]
     terms: list[tuple[str, str]]
+
+
+@dataclass
+class Look:
+    """What a search finds in one space."""
+
+    match: Match
+    near: list[Item] | None = None
+    """The claims closest in meaning, closest first; None when it wasn't searched by meaning."""
+    close: dict[str, float] = field(default_factory=dict)
+    """How close in meaning each claim is."""
+    asked: projects.Project | None = None
+    """The session's project, if the query can be about it."""
+    gaps: list[str] = field(default_factory=list)
+
+
+def _search(
+    reads: list[Read], query: str, budget: int, min_terms: int, narrow: Narrow, model: Model | None, vector: list[float] | None, public: bool
+) -> tuple[str, int, tuple[Item, ...]]:
+    """What a query finds in every space, as text, how much there is, and the items the text shows, best first."""
+    notes = min_terms > 1
+
+    def look(read: Read) -> Look:
+        return _look(read, query, min_terms, narrow, model, vector, public)
+
+    looks = list(POOL.map(look, reads)) if len(reads) > 1 else [look(reads[0])]
+    items = _together(reads, looks, model.cutoff(notes) if model else 0.0, notes)
+    gaps = [] if public else [word for word in looks[0].gaps if all(word in look.gaps for look in looks)]
+    left_out = _copies(reads, "archived claims") if narrow.archived else []
+    body, shown = _passages(reads, items, looks[0].match.terms, budget - tokens("\n\n".join(left_out)), gaps)
+    return "\n\n".join([body, *left_out]), len(items), shown
+
+
+def _look(read: Read, query: str, min_terms: int, narrow: Narrow, model: Model | None, vector: list[float] | None, public: bool) -> Look:
+    """What one space has for a query. With public, that's only what belongs to the session's project."""
+    snapshot, project, notes = read.snapshot, read.project, min_terms > 1
+    sources = snapshot.config["ask"]["include_queued"] or narrow.show == "queued"
+    look = Look((_exact if narrow.exact else _match)(snapshot, query, sources, narrow.archived), asked=project if project and project.asked(query) else None)
+    match, narrowed = look.match, _keeps(snapshot, narrow)
+
+    def keeps(item: Item) -> bool:
+        return narrowed(item) and (not public or bool(project and project.holds(item.page, item.claim_id, item.raw_path)))
+
+    match.items = [item for item in match.items if keeps(item)]
+    if look.asked:
+        _favor(match, look.asked)
+    _keep_enough_terms(snapshot, match, min_terms)
+    if model and vector and snapshot.vectors == model.name and (match.terms or not notes):
+        look.near = _near(snapshot, vector, model.cutoff(notes), keeps, narrow.archived)
+        look.close = _closeness(snapshot, vector, [*match.items, *look.near])
+    if not notes and not narrow.exact:
+        look.gaps = _gaps(snapshot, match, narrow.archived)
+    for item in [*match.items, *(look.near or [])]:
+        item.space = read.id
+    return look
+
+
+def _together(reads: list[Read], looks: list[Look], cutoff: float, notes: bool) -> list[Item]:
+    """What every space has for a query, best first. How well words match can't be compared between spaces, so their lists
+    are merged by rank, and by meaning where ranks are equal. How close a meaning is can be."""
+    spaces = {read.id: (order, look) for order, (read, look) in enumerate(zip(reads, looks, strict=True))}
+
+    def raised(item: Item, score: float) -> float:
+        asked = spaces[item.space][1].asked
+        return score * PROJECT_WEIGHT if asked and asked.holds(item.page, item.claim_id, item.raw_path) else score
+
+    def place(entry: tuple[int, Item]) -> tuple:
+        rank, item = entry
+        order, look = spaces[item.space]
+        return rank, -raised(item, look.close.get(item.claim_id, 0.0)), -item.score, order
+
+    items = [item for _, item in sorted(((rank, item) for look in looks for rank, item in enumerate(look.match.items)), key=place)]
+    if all(look.near is None for look in looks):
+        return items
+    near = sorted((item for look in looks for item in look.near or []), key=lambda item: -item.score)[:MEANING_TOP]
+    for item in near:
+        item.score = raised(item, item.score)
+    close = {(space, claim): score for space, (_, look) in spaces.items() for claim, score in look.close.items()}
+    return _strong(_merged(items, sorted(near, key=lambda item: -item.score)), close, cutoff, notes)
 
 
 def _match(snapshot: Snapshot, query: str, with_sources: bool = False, archived: bool = False) -> Match:
@@ -516,18 +648,18 @@ def _favor(match: Match, project: projects.Project) -> None:
     match.items.sort(key=lambda item: -item.score)
 
 
-def _vector(index: Index, query: str) -> tuple[Model | None, list[float] | None]:
-    """The search model and the query's vector, or None for each without a model that answers."""
-    model = index.model()
+def _vector(places: "Index | Sequence[Place]", query: str) -> tuple[Model | None, list[float] | None]:
+    """The search model, which every space has the same one of, and the query's vector, or None for each without a model
+    that answers."""
+    model = (places if isinstance(places, Index) else places[0].index).model()
     try:
         return (model, model.question(query)) if model else (None, None)
     except Unavailable:
         return None, None
 
 
-def _near(snapshot: Snapshot, vector: list[float], cutoff: float, project: projects.Project | None, keeps: Callable[[Item], bool], archived: bool) -> list[Item]:
-    """The claims closest to the query in meaning, closest first, with those that belong to the project raised. The
-    cutoff applies to how close they are, not to what the project adds."""
+def _near(snapshot: Snapshot, vector: list[float], cutoff: float, keeps: Callable[[Item], bool], archived: bool) -> list[Item]:
+    """The claims closest to the query in meaning, closest first."""
     rows = snapshot.con.execute(
         f"""
         SELECT * FROM (
@@ -538,11 +670,7 @@ def _near(snapshot: Snapshot, vector: list[float], cutoff: float, project: proje
         [vector, len(vector), cutoff],
     ).fetchall()
     items = [Item("claim", page, section, claim_id, None, line, text, score, by_meaning=True) for page, section, claim_id, line, text, score in rows]
-    items = [item for item in items if keeps(item)][:MEANING_TOP]
-    for item in items:
-        if project and project.holds(item.page, item.claim_id, None):
-            item.score *= PROJECT_WEIGHT
-    return sorted(items, key=lambda item: -item.score)
+    return [item for item in items if keeps(item)][:MEANING_TOP]
 
 
 def _merged(items: list[Item], near: list[Item]) -> list[Item]:
@@ -551,29 +679,32 @@ def _merged(items: list[Item], near: list[Item]) -> list[Item]:
     ranks: dict[tuple, float] = {}
     for ranked, weight in ((items, 1.0), (near, MEANING_WEIGHT)):
         for rank, item in enumerate(ranked, start=1):
-            place = (item.claim_id, item.page, item.raw_path, item.line)
+            place = (item.space, item.claim_id, item.page, item.raw_path, item.line)
             found.setdefault(place, item)
             ranks[place] = ranks.get(place, 0.0) + weight / (RANK_OFFSET + rank)
     rest = sorted((place for place, item in found.items() if not item.has_all), key=lambda place: -ranks[place])
     return [item for item in items if item.has_all] + [found[place] for place in rest]
 
 
-def _drop_weak(snapshot: Snapshot, match: Match, vector: list[float], cutoff: float, notes: bool) -> None:
-    """Drops claims much further from the query's meaning than the closest one. A claim with every word of the query
-    stays, unless it's for notes on a prompt, and so do claims the search model hasn't read yet and text that isn't a
-    claim."""
-    claims = list({item.claim_id for item in match.items if item.claim_id})
-    close = dict(
-        snapshot.con.execute(
-            """
-            SELECT d.claim_id, max(list_inner_product(v.v, ?::FLOAT[])) FROM every_doc d JOIN vector v ON v.passage = d.passage AND len(v.v) = ?
-            WHERE d.kind = 'claim' AND list_contains(?, d.claim_id) GROUP BY d.claim_id
-            """,
-            [vector, len(vector), claims],
-        ).fetchall()
+def _closeness(snapshot: Snapshot, vector: list[float], items: list[Item]) -> dict[str, float]:
+    """How close to the query in meaning each claim among the items is, for those the search model has read."""
+    claims = list({item.claim_id for item in items if item.claim_id})
+    rows = snapshot.con.execute(
+        """
+        SELECT d.claim_id, max(list_inner_product(v.v, ?::FLOAT[])) FROM every_doc d JOIN vector v ON v.passage = d.passage AND len(v.v) = ?
+        WHERE d.kind = 'claim' AND list_contains(?, d.claim_id) GROUP BY d.claim_id
+        """,
+        [vector, len(vector), claims],
     )
+    return dict(rows.fetchall())
+
+
+def _strong(items: list[Item], close: dict[tuple[str, str], float], cutoff: float, notes: bool) -> list[Item]:
+    """The items without the claims that are much further from the query's meaning than the closest one. A claim with
+    every word of the query stays, unless it's for notes on a prompt, and so do claims the search model hasn't read yet
+    and text that isn't a claim."""
     least = CLOSE_SHARE * max([cutoff, *close.values()])
-    match.items = [item for item in match.items if (item.has_all and not notes) or close.get(item.claim_id, least) >= least]
+    return [item for item in items if (item.has_all and not notes) or close.get((item.space, item.claim_id or ""), least) >= least]
 
 
 def _gaps(snapshot: Snapshot, match: Match, archived: bool = False) -> list[str]:
@@ -603,25 +734,22 @@ def _size(snapshot: Snapshot) -> int:
     return pages + sources
 
 
-def _passages(snapshot: Snapshot, match: Match, budget: int, gaps: list[str]) -> tuple[str, tuple[Item, ...]]:
+def _passages(reads: list[Read], items: list[Item], terms: list[tuple[str, str]], budget: int, gaps: list[str]) -> tuple[str, tuple[Item, ...]]:
     """The best-scoring items that fit in the budget, as text, and those items, best first."""
-    candidates = match.items[:MAX_ITEMS]
+    candidates = items[:MAX_ITEMS]
     if not candidates:
         return "No matches.", ()
-    view = _PassageView(snapshot, match, candidates, gaps)
+    view = _PassageView(reads, items, terms, gaps)
     count = _fit_count(view.render, len(candidates), budget)
     return view.render(count), tuple(candidates[:count])
 
 
-class _PassageView:
-    """Renders the best-scoring items, grouped by page, with a More line for the rest and a line for words found nowhere."""
+class _Facts:
+    """What a space has about the items it gives an answer: their claims, pages, and sources."""
 
-    def __init__(self, snapshot: Snapshot, match: Match, candidates: list[Item], gaps: list[str] | None = None):
-        self.match = match
-        self.gaps = gaps or []
-        self.candidates = candidates
+    def __init__(self, snapshot: Snapshot, items: list[Item], stems: set[str]):
         con = snapshot.con
-        claim_ids = sorted({item.claim_id for item in candidates if item.claim_id})
+        claim_ids = sorted({item.claim_id for item in items if item.claim_id})
         self.claims = {
             row[0]: row[1:]
             for row in con.execute(
@@ -638,12 +766,12 @@ class _PassageView:
         ).fetchall():
             for other in disputes:
                 self.disputed.setdefault(other, []).append(claim_id)
-        pages = sorted({item.page for item in candidates if item.page})
+        pages = sorted({item.page for item in items if item.page})
         self.pages = {
             row[0]: row[1:] for row in con.execute("SELECT path, title, kind || if(archived, ', archived', '') FROM every_page WHERE list_contains(?, path)", [pages]).fetchall()
         }
         self.paths = _section_paths(con, pages)
-        raw_paths = sorted({item.raw_path for item in candidates if item.raw_path})
+        raw_paths = sorted({item.raw_path for item in items if item.raw_path})
         self.sources = {
             row[0]: _source_label(*row[1:])
             for row in con.execute(
@@ -651,8 +779,7 @@ class _PassageView:
                 [raw_paths],
             ).fetchall()
         }
-        stems = {term for _, term in match.terms}
-        prose = [item for item in candidates if item.kind == "prose"]
+        prose = [item for item in items if item.kind == "prose"]
         lines = [line for item in prose for line in item.text.split("\n")]
         found = iter(_words(con, lines, stems))
         self.prose_lines: dict[int, list[str]] = {}
@@ -661,43 +788,34 @@ class _PassageView:
             matched = [line for line in text_lines if next(found)]
             self.prose_lines[id(item)] = [_clip(line.strip()) for line in (matched or text_lines[:1])]
 
-    def render(self, count: int) -> str:
-        shown, rest = self.candidates[:count], self.match.items[count:]
-        blocks = []
-        page_order = list(dict.fromkeys(item.page for item in shown if item.page))
-        for page in page_order:
-            title, kind = self.pages.get(page, (page, "reference"))
-            lines = [f"## {page}: {title} ({kind})"]
-            current = None
-            for item in sorted((item for item in shown if item.page == page), key=lambda item: (item.section or 0, item.line)):
-                path = self.paths.get((page, item.section), ())
-                if path and item.section != current:
-                    lines.append(f"### {' > '.join(path)}")
-                current = item.section
-                if item.kind == "claim":
-                    lines.append(f"- {item.text} {self._tag(item.claim_id, item.by_meaning)}")
-                else:
-                    lines.extend(self.prose_lines[id(item)])
-            blocks.append("\n".join(lines))
-        sources = [item for item in shown if item.kind == "source"]
-        if sources:
-            lines = ["## Queued sources"]
-            for raw_path in dict.fromkeys(item.raw_path for item in sources):
-                numbers = sorted({item.line: item.text for item in sources if item.raw_path == raw_path}.items())
-                spans = []
-                for run in _runs(numbers):
-                    span = f"line {run[0][0]}" if len(run) == 1 else f"lines {run[0][0]}-{run[-1][0]}"
-                    text = " / ".join(_clip(line.strip()) for _, line in run)
-                    spans.append(f'{span}: "{text}"')
-                lines.append(f"- {raw_path} ({self.sources.get(raw_path, 'unknown')}), {'; '.join(spans)}")
-            blocks.append("\n".join(lines))
-        more = self._more(rest, {item.page or SOURCES for item in shown})
-        if more:
-            blocks.append(more)
-        if self.gaps:
-            extra = len(self.gaps) - GAPS_LIMIT
-            blocks.append("Not mentioned anywhere: " + ", ".join(self.gaps[:GAPS_LIMIT]) + (f", and {extra} more" if extra > 0 else ""))
-        return "\n\n".join(blocks)
+    def page(self, label: str, page: str, items: list[Item]) -> str:
+        """The items on a page, in page order, under its title and their headings."""
+        title, kind = self.pages.get(page, (page, "reference"))
+        lines = [f"## {label}{page}: {title} ({kind})"]
+        current = None
+        for item in sorted(items, key=lambda item: (item.section or 0, item.line)):
+            path = self.paths.get((page, item.section), ())
+            if path and item.section != current:
+                lines.append(f"### {' > '.join(path)}")
+            current = item.section
+            if item.kind == "claim":
+                lines.append(f"- {item.text} {self._tag(item.claim_id, item.by_meaning)}")
+            else:
+                lines.extend(self.prose_lines[id(item)])
+        return "\n".join(lines)
+
+    def queued(self, label: str, items: list[Item]) -> str:
+        """The lines of queued sources, by source."""
+        lines = [f"## {label}Queued sources"]
+        for raw_path in dict.fromkeys(item.raw_path for item in items):
+            numbers = sorted({item.line: item.text for item in items if item.raw_path == raw_path}.items())
+            spans = []
+            for run in _runs(numbers):
+                span = f"line {run[0][0]}" if len(run) == 1 else f"lines {run[0][0]}-{run[-1][0]}"
+                text = " / ".join(_clip(line.strip()) for _, line in run)
+                spans.append(f'{span}: "{text}"')
+            lines.append(f"- {raw_path} ({self.sources.get(raw_path, 'unknown')}), {'; '.join(spans)}")
+        return "\n".join(lines)
 
     def _tag(self, claim_id: str | None, by_meaning: bool) -> str:
         found = self.claims.get(claim_id)
@@ -720,46 +838,62 @@ class _PassageView:
             parts.append("by meaning")
         return f"[{', '.join(parts)}]"
 
+
+class _PassageView:
+    """Renders the best-scoring items, grouped by page, with a More line for the rest and a line for words found nowhere."""
+
+    def __init__(self, reads: list[Read], items: list[Item], terms: list[tuple[str, str]], gaps: list[str] | None = None):
+        self.items, self.gaps, self.labels = items, gaps or [], _labels(reads)
+        stems, candidates = {term for _, term in terms}, items[:MAX_ITEMS]
+        self.facts = {read.id: _Facts(read.snapshot, own, stems) for read in reads if (own := [item for item in candidates if item.space == read.id])}
+
+    def render(self, count: int) -> str:
+        shown, rest = self.items[:count], self.items[count:]
+        on: dict[tuple[str, str], list[Item]] = {}
+        queued: dict[str, list[Item]] = {}
+        for item in shown:
+            (on.setdefault((item.space, item.page), []) if item.page else queued.setdefault(item.space, [])).append(item)
+        blocks = [self.facts[space].page(self.labels[space], page, items) for (space, page), items in on.items()]
+        blocks += [self.facts[space].queued(self.labels[space], items) for space, items in queued.items()]
+        more = self._more(rest, {self._place(item) for item in shown})
+        if more:
+            blocks.append(more)
+        if self.gaps:
+            extra = len(self.gaps) - GAPS_LIMIT
+            blocks.append("Not mentioned anywhere: " + ", ".join(self.gaps[:GAPS_LIMIT]) + (f", and {extra} more" if extra > 0 else ""))
+        return "\n\n".join(blocks)
+
+    def _place(self, item: Item) -> str:
+        """The page an item is on, or that it's from a queued source."""
+        return self.labels[item.space] + (item.page or SOURCES)
+
     def _more(self, rest: list[Item], shown: set[str]) -> str:
         if not rest:
             return ""
-        counts: dict[str, int] = {}
-        for item in rest:
-            key = item.page or SOURCES
-            counts[key] = counts.get(key, 0) + 1
         entries = [
             f"{key} ({plural(count, 'more match', 'more matches') if key in shown else plural(count, 'match', 'matches')})"
-            for key, count in counts.items()
+            for key, count in Counter(map(self._place, rest)).items()
         ]
         return _more_line(entries)
 
 
-def _map(snapshot: Snapshot, query: str, budget: int) -> str:
-    match = _match(snapshot, query, snapshot.config["ask"]["include_queued"])
-    words = {term: word for word, term in reversed(match.terms)}
-    order = [word for word, _ in match.terms]
-    ranked = sorted(match.pages, key=lambda page: (-match.pages[page], page))
-    sources = len({item.raw_path for item in match.items if item.kind == "source"})
-    if not ranked and not sources:
+def _map(reads: list[Read], query: str, budget: int) -> str:
+    """The pages and sections that match, best first. Several spaces' pages are merged by their rank in each."""
+    mapped = [read for read in reads if read.snapshot.config["map"]["enabled"]]
+    if not mapped:
+        return MAP_OFF
+    labels = _labels(reads)
+    found = [_map_entries(read, labels[read.id], query) for read in mapped]
+    entries = [entry for ranked in zip_longest(*(entries for entries, _ in found)) for entry in ranked if entry]
+    sources = sum(count for _, count in found)
+    if not entries and not sources:
         return "No matches."
-    con = snapshot.con
-    details = _page_details(con, ranked)
-    entries = []
-    for page in ranked:
-        lines = [_page_line(details[page]) + _matched(match.page_words.get(page, set()), words, order)]
-        if details[page]["keywords"]:
-            lines.append(f"  keywords: {', '.join(details[page]['keywords'])}")
-        sections = [key for key in match.section_scores if key[0] == page and key in match.section_words and key[1] in details[page]["sections"]]
-        for key in sorted(sections, key=lambda key: (-match.section_scores[key], key[1])):
-            path, claims, _ = details[page]["sections"][key[1]]
-            lines.append(f"  - {' > '.join(path)} ({plural(claims, 'claim')})" + _matched(match.section_words[key], words, order))
-        entries.append("\n".join(lines))
     tail = f"Queued sources: {plural(sources, 'match', 'matches')}" if sources else ""
 
     def render(count: int) -> str:
-        blocks = ["\n".join(entries[:count])] if count else []
+        blocks = ["\n".join(text for _, text in entries[:count])] if count else []
         if count < len(entries):
-            blocks.append(_more_line(ranked[count:]))
+            blocks.append(_more_line([page for page, _ in entries[count:]]))
         if tail:
             blocks.append(tail)
         return "\n\n".join(blocks)
@@ -767,21 +901,106 @@ def _map(snapshot: Snapshot, query: str, budget: int) -> str:
     return _fit(render, len(entries), budget)
 
 
+def _map_entries(read: Read, label: str, query: str) -> tuple[list[tuple[str, str]], int]:
+    """A space's matching pages, best first, each with its entry in the map, and how many queued sources match."""
+    snapshot = read.snapshot
+    match = _match(snapshot, query, snapshot.config["ask"]["include_queued"])
+    words = {term: word for word, term in reversed(match.terms)}
+    order = [word for word, _ in match.terms]
+    ranked = sorted(match.pages, key=lambda page: (-match.pages[page], page))
+    details = _page_details(snapshot.con, ranked)
+    entries = []
+    for page in ranked:
+        lines = [label + _page_line(details[page]) + _matched(match.page_words.get(page, set()), words, order)]
+        if details[page]["keywords"]:
+            lines.append(f"  keywords: {', '.join(details[page]['keywords'])}")
+        sections = [key for key in match.section_scores if key[0] == page and key in match.section_words and key[1] in details[page]["sections"]]
+        for key in sorted(sections, key=lambda key: (-match.section_scores[key], key[1])):
+            path, claims, _ = details[page]["sections"][key[1]]
+            lines.append(f"  - {' > '.join(path)} ({plural(claims, 'claim')})" + _matched(match.section_words[key], words, order))
+        entries.append((label + page, "\n".join(lines)))
+    return entries, len({item.raw_path for item in match.items if item.kind == "source"})
+
+
 def _matched(found: set[str], words: dict[str, str], order: list[str]) -> str:
     shown = [word for word in order if any(words.get(term) == word for term in found)]
     return f", matched: {', '.join(dict.fromkeys(shown))}" if shown else ""
 
 
-def rules_head(ranks: Collection[int]) -> str:
-    """The line above the standing rules. ranks has the place in RULES of each kind there are."""
-    return f"Standing rules, from {series([RULES[rank] for rank in sorted(ranks)])}:"
+def _start(reads: list[Read], budget: int, tool: str | None, device: str | None, public: bool) -> tuple[str, int, tuple[Item, ...]]:
+    """The standing rules, then each space's table of contents, how much there is, and the rules it shows. With public,
+    only the pages of the session's project come after the rules."""
+    rules, shown = _rules(reads, math.floor(budget * RULES_SHARE), tool, device)
+    rest = budget - tokens(rules) - 1 if rules else budget
+    if public:
+        pages = [label + _page_line(detail) for read, label in zip(reads, _labels(reads).values(), strict=True) for detail in _own_pages(read)]
+        contents = _fit(lambda count: "\n".join([f"Pages about {_project_name(reads)}, the project this session is in:", *pages[:count]]) if count else "", len(pages), rest)
+        return "\n\n".join(filter(None, [rules, contents])) or "No matches.", len(shown) + len(pages), shown
+    mapped = [read for read in reads if read.snapshot.config["map"]["enabled"]]
+    contents = _every_contents(mapped, rest) if mapped else MAP_OFF
+    found = sum(_size(read.snapshot) for read in mapped) if mapped else len(shown)
+    return f"{rules}\n\n{contents}" if rules else contents, found, shown
 
 
-def _rules(snapshot: Snapshot, budget: int, project: projects.Project | None = None, tool: str | None = None, device: str | None = None) -> tuple[str, tuple[Item, ...]]:
+def _project_name(reads: list[Read]) -> str:
+    return next((read.project.name for read in reads if read.project), "")
+
+
+def _own_pages(read: Read) -> list[dict]:
+    """What the table of contents says about each page of the session's project."""
+    pages = _project_pages(read.snapshot.con, read.project)[:PROJECT_PAGES] if read.project else []
+    details = _page_details(read.snapshot.con, pages)
+    return [details[page] for page in pages]
+
+
+def _every_contents(reads: list[Read], budget: int) -> str:
+    """Each space's table of contents, in order. They share the budget, and what a small one leaves goes to the others."""
+    texts, left = {}, budget
+    for done, read in enumerate(sorted(reads, key=lambda read: _size(read.snapshot))):
+        texts[read.id] = _contents(read.snapshot, left // (len(reads) - done), read.project)
+        left -= tokens(texts[read.id]) + 1
+    return "\n\n".join(texts[read.id] for read in reads)
+
+
+def rules_head(ranks: Collection[int], first: str = "") -> str:
+    """The line above the standing rules. ranks has the place in RULES of each kind there are, and first says which hold
+    where two disagree."""
+    return f"Standing rules, from {series([RULES[rank] for rank in sorted(ranks)])}{first}:"
+
+
+def _first(reads: list[Read]) -> str:
+    """Which space's rules hold where two disagree, for spaces of more than one kind."""
+    kinds: dict[str, list[str]] = {}
+    for read in reads:
+        kinds.setdefault(read.kind, []).append(f"{read.name}'s")
+    if len(kinds) < 2:
+        return ""
+    first, second, *last = (series(names) for names in kinds.values())
+    return f". Where two disagree, {first} hold over {second}" + "".join(f", and those over {names}" for names in last)
+
+
+def _rules(reads: list[Read], budget: int, tool: str | None = None, device: str | None = None) -> tuple[str, tuple[Item, ...]]:
     """The rules that fit in the budget, as text, and those claims; nothing if none fit. They come in the order of RULES,
-    each kind in page order: the project's own, from Rules sections; what a person wrote in the project's own files or
-    for every project, on any page, or told knowr as a rule; the rest of the policy pages; and what the person wrote in
-    the instructions that the session's tool loads itself on this device. What only clients that can't set rules said isn't one."""
+    and within each kind in the order of the spaces, then in page order."""
+    ranked = [(place, order, item) for order, read in enumerate(reads) if read.rules for place, item in _space_rules(read, tool, device)]
+    ranked.sort(key=lambda entry: entry[:2])
+    items = [item for *_, item in ranked]
+    if not items:
+        return "", ()
+    view = _RulesView(reads, items, [])
+    view.head = rules_head({place for place, *_ in ranked}, _first([read for read in reads if read.id in view.facts]))
+    count = _fit_count(view.render, len(items), budget)
+    if count == 0 and tokens(view.render(0)) > budget:
+        return "", ()
+    return view.render(count), tuple(items[:count])
+
+
+def _space_rules(read: Read, tool: str | None, device: str | None) -> list[tuple[int, Item]]:
+    """A space's rules in page order, each with its place in RULES: the project's own, from Rules sections; what a person
+    wrote in the project's own files or for every project, on any page, or told knowr as a rule; the rest of the policy
+    pages; and what the person wrote in the instructions that the session's tool loads itself on this device. What only
+    clients that can't set rules said isn't one."""
+    snapshot, project = read.snapshot, read.project
     rows = snapshot.con.execute(
         """
         SELECT d.page, d.section, d.claim_id, d.line_from, d.text, p.kind, s.path FROM doc d JOIN page p ON p.path = d.page
@@ -801,16 +1020,11 @@ def _rules(snapshot: Snapshot, budget: int, project: projects.Project | None = N
             return 1
         return 2 if policy else None
 
-    ranked = sorted(((place, row) for row in rows if (place := rank(row)) is not None), key=lambda item: item[0])
-    items = [Item("claim", page, section, claim_id, None, line, text, 0.0) for _, (page, section, claim_id, line, text, *_) in ranked]
-    if not items:
-        return "", ()
-    view = _RulesView(snapshot, Match(items, {}, {}, {}, {}, []), items)
-    view.head = rules_head({place for place, _ in ranked})
-    count = _fit_count(view.render, len(items), budget)
-    if count == 0 and tokens(view.render(0)) > budget:
-        return "", ()
-    return view.render(count), tuple(items[:count])
+    return [
+        (place, Item("claim", page, section, claim_id, None, line, text, 0.0, space=read.id))
+        for page, section, claim_id, line, text, *more in rows
+        if (place := rank((page, section, claim_id, line, text, *more))) is not None
+    ]
 
 
 class _RulesView(_PassageView):
@@ -824,11 +1038,8 @@ class _RulesView(_PassageView):
     def _more(self, rest: list[Item], shown: set[str]) -> str:
         if not rest:
             return ""
-        counts: dict[str, int] = {}
-        for item in rest:
-            counts[item.page] = counts.get(item.page, 0) + 1
-        entries = [f"{page} ({plural(count, 'more rule' if page in shown else 'rule')})" for page, count in counts.items()]
-        return _more_line(entries)
+        counts = Counter(map(self._place, rest))
+        return _more_line([f"{page} ({plural(count, 'more rule' if page in shown else 'rule')})" for page, count in counts.items()])
 
 
 def _contents(snapshot: Snapshot, budget: int, project: projects.Project | None = None) -> str:
@@ -1015,25 +1226,33 @@ def _folder_line(folder: str, details: list[dict]) -> str:
     return f"{folder} ({plural(len(details), 'page')}, {plural(claims, 'claim')}{changed})"
 
 
-def _whole_page(snapshot: Snapshot, path: str, budget: int, archived: bool) -> tuple[str, list[str]]:
+def _having(reads: list[Read], path: str) -> Read:
+    """The one space that has a page or raw source."""
+    having = [read for read in reads if read.snapshot.con.execute("SELECT 1 FROM every_page WHERE path = ? UNION ALL SELECT 1 FROM raw_source WHERE path = ?", [path, path]).fetchone()]
+    if len(having) > 1:
+        raise AskError(f"{series([read.name for read in having])} each have {path}; ask again with one of them as the space")
+    if not having:
+        raise AskError(f"space {reads[0].name} has no page or source {path}" if len(reads) == 1 else f"no page or source {path} in {series([read.name for read in reads])}")
+    return having[0]
+
+
+def _whole_page(read: Read, label: str, path: str, budget: int, archived: bool) -> tuple[str, list[str]]:
     """A page or raw source, as many of its lines as fit, and the claims on them."""
-    con = snapshot.con
+    snapshot, con = read.snapshot, read.snapshot.con
     row = con.execute("SELECT text, title, kind, archived FROM every_page WHERE path = ?", [path]).fetchone()
     if row is not None and row[3]:
         if not archived:
             raise AskError(f"{path} is archived; ask for it with archived to read it")
-        head, text = f"{path}: {row[1]} ({row[2]}, archived)", row[0]
+        head, text = f"{label}{path}: {row[1]} ({row[2]}, archived)", row[0]
     elif row is not None:
-        head = _page_line(_page_details(con, [path])[path]) + _around(con, path)
+        head = label + _page_line(_page_details(con, [path])[path]) + _around(con, path)
         text = row[0] if archived else edits.without_archived(row[0], path)
+    elif read.kept_on:
+        raise AskError(f"{read.name} is a copy, which has no sources; {read.kept_on} keeps the space")
     else:
-        found = con.execute(
-            "SELECT blob, channel, origin_tool, origin_label, status, received_at FROM raw_source WHERE path = ?", [path]
-        ).fetchone()
-        if found is None:
-            raise AskError(f"space {snapshot.space.name} has no page or source {path}")
-        head = f"{path} ({_source_label(*found[1:])})"
-        text = snapshot.repo.read_blobs([found[0]])[found[0]].decode("utf-8", "replace")
+        blob, *about = con.execute("SELECT blob, channel, origin_tool, origin_label, status, received_at FROM raw_source WHERE path = ?", [path]).fetchone()
+        head = f"{label}{path} ({_source_label(*about)})"
+        text = snapshot.repo.read_blobs([blob])[blob].decode("utf-8", "replace")
     lines = text.rstrip("\n").split("\n")
 
     def render(count: int) -> str:

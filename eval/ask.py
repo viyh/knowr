@@ -1,7 +1,7 @@
 """The ask eval: runs each case's session through knowr's own hook, in distill, and grades what reached the agent.
 
 Run it in the development image:
-  scripts/dev --offline uv run --all-packages python eval/ask.py [--cases DIR]... [--space PATH] [--against RUN] [CASE ...]
+  scripts/dev --offline uv run --all-packages python eval/ask.py [--cases DIR]... [--space PATH] [--spaces N] [--against RUN] [CASE ...]
 
 Cases are in eval/ask; --cases adds a folder. A case with no fixture runs against a copy of the space at --space.
 Grading follows the Ask eval section of spec/14-eval.md. Results go in eval/results/, which git ignores.
@@ -9,6 +9,7 @@ Grading follows the Ask eval section of spec/14-eval.md. Results go in eval/resu
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -23,12 +24,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "eval"))
 
-from run import make_space  # noqa: E402
+from conftest import build_history  # noqa: E402
+from run import FIXTURES, make_space  # noqa: E402
 
 from knowr import hooks  # noqa: E402
 from knowr.ask import Answer, Item, answer, tokens  # noqa: E402
+from knowr.git import Repo  # noqa: E402
 from knowr.index import Index  # noqa: E402
-from knowr.instance import Space  # noqa: E402
+from knowr.instance import Space, new_id  # noqa: E402
+from knowr.places import Place  # noqa: E402
 
 CASES = ROOT / "eval" / "ask"
 RESULTS = ROOT / "eval" / "results"
@@ -46,22 +50,25 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="eval/ask.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cases", action="append", default=[], metavar="DIR", help="also run the cases in this folder")
     parser.add_argument("--space", metavar="PATH", help="a copy of a space, for cases with no fixture")
+    parser.add_argument("--spaces", type=int, default=1, metavar="N", help="deal each fixture's pages over this many spaces, and answer from all of them")
     parser.add_argument("--against", metavar="RUN", help="an earlier run's results.json, or its folder, to compare with")
     parser.add_argument("wanted", nargs="*", metavar="CASE", help="case IDs or prefixes, such as scope or rules-01 (default: all)")
     args = parser.parse_args(argv)
+    if args.spaces < 1:
+        parser.error("--spaces must be 1 or more")
     try:
         cases = select([CASES, *map(Path, args.cases)], args.wanted)
         earlier = read_run(Path(args.against)) if args.against else None
         with tempfile.TemporaryDirectory() as root:
-            spaces = Spaces(Path(root), Path(args.space) if args.space else None)
+            spaces = Spaces(Path(root), Path(args.space) if args.space else None, args.spaces)
             try:
-                results = [grade(case, session(spaces.index(case), case)) for case in cases]
+                results = [grade(case, session(spaces.places(case), case)) for case in cases]
             finally:
                 spaces.close()
     except CaseError as error:
         print(f"ask eval: {error}", file=sys.stderr)
         return 2
-    run = {"commit": commit(), "space": args.space, "results": results, "summary": summarize(results)}
+    run = {"commit": commit(), "space": args.space, "spaces": args.spaces, "results": results, "summary": summarize(results)}
     folder = RESULTS / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-ask"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "results.json").write_text(json.dumps(run, indent=1) + "\n")
@@ -144,17 +151,20 @@ def _entry(entry) -> bool:
 
 
 class Spaces:
-    """Each fixture's space, built once in a throwaway folder, and a copy of the space at --space."""
+    """Each fixture's space, or the several its pages are dealt over, built once in a throwaway folder, and a copy of the
+    space at --space."""
 
-    def __init__(self, root: Path, space: Path | None):
-        self.root, self.space = root, space
-        self.indexes: dict[str | None, Index] = {}
+    def __init__(self, root: Path, space: Path | None, count: int = 1):
+        self.root, self.space, self.count = root, space, count
+        self.made: dict[str | None, list[Place]] = {}
 
-    def index(self, case: dict) -> Index:
+    def places(self, case: dict) -> list[Place]:
         fixture = case.get("fixture")
-        if fixture not in self.indexes:
-            self.indexes[fixture] = Index(self._build(fixture, case["id"]))
-        return self.indexes[fixture]
+        if fixture not in self.made:
+            built = self._build(fixture, case["id"])
+            spaces = [built] if fixture is None or self.count == 1 else deal(built, fixture, self.count, self.root)
+            self.made[fixture] = [Place(Index(space), space.id, space.name, "shared", True) for space in spaces]
+        return self.made[fixture]
 
     def _build(self, fixture: str | None, case_id: str) -> Space:
         if fixture is None:
@@ -170,19 +180,44 @@ class Spaces:
         return make_space(fixture, self.root)
 
     def close(self) -> None:
-        for index in self.indexes.values():
-            index.close()
+        for places in self.made.values():
+            for place in places:
+                place.index.close()
+
+
+def deal(space: Space, fixture: str, count: int, root: Path) -> list[Space]:
+    """New spaces with a fixture's pages dealt over them in turn, each with the sources its pages cite. The first also
+    has the sources that no page cites."""
+    pages = sorted(path.relative_to(space.root) for path in (space.root / "pages").rglob("*.md"))
+    sources = sorted(path.relative_to(space.root) for path in (space.root / "raw").rglob("*.md"))
+    texts = {page: (space.root / page).read_text() for page in pages}
+    claims = (yaml.safe_load((FIXTURES / f"{fixture}.yaml").read_bytes()) or {}).get("claims") or {}
+    made = []
+    for number in range(count):
+        name, own = f"{fixture}-{number + 1}", pages[number::count]
+        target = root / "data" / "spaces" / name
+        shutil.copytree(space.root / ".knowr", target / ".knowr")
+        about = target / ".knowr" / "space.yaml"
+        about.write_text(about.read_text().replace(space.id, new_id("s")))
+        cited = [source for source in sources if any(str(source) in texts[page] for page in own) or (number == 0 and not any(str(source) in text for text in texts.values()))]
+        for path in (*own, *cited, *(source.with_suffix(".json") for source in cited)):
+            (target / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(space.root / path, target / path)
+        ids = {claim for page in own for claim in re.findall(r"^\[\^(\w+)\]:", texts[page], re.M)}
+        build_history(Repo(target), {claim: about for claim, about in claims.items() if claim in ids})
+        made.append(Space(name, target, root / "cache"))
+    return made
 
 
 class Local:
-    """Stands in for the service: answers the hook's ask requests from the index, in distill, and keeps each answer."""
+    """Stands in for the service: answers the hook's ask requests from the spaces, in distill, and keeps each answer."""
 
-    def __init__(self, index: Index):
-        self.index = index
+    def __init__(self, places: list[Place]):
+        self.places = places
         self.answers: list[Answer] = []
 
     def post(self, *parts: str, body: dict) -> dict:
-        found = answer(self.index, body.get("query"), budget=body.get("budget"), min_terms=body.get("min_terms", 1), folder=body.get("folder"))
+        found = answer(self.places, body.get("query"), budget=body.get("budget"), min_terms=body.get("min_terms", 1), folder=body.get("folder"))
         self.answers.append(found)
         return {"text": found.text, "found": found.found}
 
@@ -196,14 +231,14 @@ class Step:
     answer: Answer
 
 
-def session(index: Index, case: dict) -> list[Step]:
+def session(places: list[Place], case: dict) -> list[Step]:
     """The session start, then each prompt, as `knowr hook claude-code` would add context for them; or each direct
     ask, as an agent would send it."""
     if "asks" in case:
-        found = [(query, answer(index, query, folder=case.get("folder"))) for query in case["asks"]]
+        found = [(query, answer(places, query, folder=case.get("folder"))) for query in case["asks"]]
         return [Step(query, item.text, item) for query, item in found]
     settings = {name: case.get(name, value) for name, value in DEFAULTS.items()}
-    client = Local(index)
+    client = Local(places)
     steps = []
     events = [(None, {"hook_event_name": "SessionStart"})]
     events += [(prompt, {"hook_event_name": "UserPromptSubmit", "prompt": prompt}) for prompt in case["prompts"]]

@@ -47,6 +47,20 @@ A query also finds claims that say the same thing in other words. A search model
 - **While claims are read:** new claims are read in the background when there are more than 256, or when a server runs the model. Until then, `ask` finds by meaning the ones that have been read.
 - **Without the model:** `ask` matches words only when `search.enabled` is off, there's no `KNOWR_SEARCH_MODEL` for the model in the image, or the model can't load or answer. In the last case, the log and the Health page say so, and a server isn't asked again for a minute.
 
+## Several spaces
+
+An agent on a device gets several spaces: the device's own, those shared with it, and its user's. With no space named, `ask` answers from all of them at once, in that order, within one budget. From one space, nothing below applies.
+
+- **Which space:** each page's path has its space's name in front, in a heading, a map, and the "More" line: `## kiln-app: pages/reference/glazes.md: Glazes (reference)`.
+- **Order:** closeness in meaning is compared across spaces, and so are the 20 closest claims and the limit for weak matches. How well words match can't be compared, so each space ranks its own matches by words, and the lists are merged by rank. Where ranks are equal, the claim closer in meaning comes first, and one that belongs to the session's project counts 1.25 times as close. With no search model, the higher score comes first. A map's pages are merged by rank too.
+- **"Not mentioned anywhere"** lists the words that none of the spaces has.
+- **`page`** is looked up in each space. If more than one has it, the answer is an error that names them, and the request has to name one.
+- **`as_of`** ranks the claims of every space together.
+- **The session's project** is the nearest folder that any of the spaces knows. A source whose project is only a folder's name, with no path, can be from any folder with that name.
+- **With no query,** the standing rules of every space come first. They keep the order below, and within each kind they go by space: the device's own, then shared ones by name, then the user's. When they're from more than one kind of space, the line above them says which hold: "Where two disagree, laptop1's hold over kiln-app's, and those over alice's". Then comes each space's table of contents, sharing the budget that's left. What a small one doesn't need goes to the others.
+- **A copy** of a space that another device keeps has no past claims, archived claims, or sources. `as_of`, `archived`, and a source's path say so, and name the device that keeps it. Its rules are only notes unless they're allowed to be rules here.
+- **Settings:** the default budget is the first space's. `include_queued` and `map` are each space's own.
+
 ## The session's project
 
 With `folder`, ask finds the session's project and ranks what belongs to it higher. It only reorders: nothing is added that didn't match, and nothing is hidden.
@@ -56,11 +70,13 @@ With `folder`, ask finds the session's project and ranks what belongs to it high
 - **With a query:** those items score 1.25 times as much, by words and by meaning, unless the query names a project collected from a folder beside this one.
 - **With no query:** when the topic map has no room for every page, it lists up to 10 of the project's pages by name, before the folders, if they fit.
 
+**In a public folder,** whose files other people can read, a session gets the standing rules and what belongs to its project, and nothing else. A prompt finds only the project's claims, text, and queued sources. The project is the session's folder, or one above it that's still in the public one, and a page belongs to it only if its title or file name is exactly the folder's. After the rules, a new session lists only the project's pages, up to 10 from each space, in place of the table of contents. Words found nowhere aren't named.
+
 ## Topic map
 
 A map shows what a space covers, so an agent that knows nothing about it can find its way. It needs no model, and each space can turn it off (`map` in the config, [04-store.md](04-store.md)).
 
-- **No query:** `ask` starts with the space's standing rules, grouped by page and section and tagged as passages are, under a line that says where they're from, such as "Standing rules, from this project's own page and the space's policy pages:". Only claims that can be rules are among them ([09-review.md](09-review.md#who-sets-rules)). They come in this order, each kind in page order:
+- **No query:** `ask` starts with the space's standing rules, grouped by page and section and tagged as passages are, under a line that says where they're from, such as "Standing rules, from this project's own page and the space's policy pages:". From several spaces, it also says which hold where two disagree ([below](#several-spaces)). Only claims that can be rules are among them ([09-review.md](09-review.md#who-sets-rules)). They come in this order, each kind in page order:
   1. In a session whose folder belongs to a project ([12-interfaces.md](12-interfaces.md)), the project's own rules: the claims in `Rules` sections that are on the page whose file is named for the project's folder, or that came from the project's files.
   2. What a person wrote: claims on any page that cite a file they write for every project or one of this project's own (a label in `your_files`), and those on `policy` pages that they told knowr themselves (trust `owner`).
   3. The other claims on `policy` pages.

@@ -26,7 +26,7 @@ DEFAULT_SPACE = "_"
 FALLBACK = "keep the text in your own memory files instead; knowr's vacuum can pick it up from there"
 
 ASK = (
-    "Search the knowledge base. With a query, returns the best-matching claims, page text, and queued sources, "
+    "Search the knowledge base, in every space you have unless you name one. With a query, returns the best-matching claims, page text, and queued sources, "
     "grouped by page, each with its source and dates, within a token budget, and names the query's words "
     "that nothing mentions. Ask about one topic a call, in plain words, and call again for another topic. With no query, returns the space's standing rules, the claims on its policy pages, then its topic map: "
     "its folders, pages, sections, keywords, and queued sources. With map and a query, returns only the map entries that match. With page, returns that page or raw "
@@ -40,7 +40,7 @@ TELL = (
 
 DISTILL = "Turn queued sources into claims. Call for a worksheet, then again with your answer.\n\n"
 
-Space = Annotated[str, Field(description="the space to use; leave it out for your default space")]
+Space = Annotated[str, Field(description="the name of a space; leave it out to ask every space you have, or to tell and distill in your own")]
 
 
 @dataclass(frozen=True)

@@ -87,28 +87,47 @@ def wrote(con, labels: Sequence[str], project: Project | None = None, tool: str 
     return found
 
 
-def find(con, folder: str) -> Project | None:
-    """The project of a session in this folder, an absolute path: the folder itself or the nearest one above it that
-    has a page named for it or sources collected from it. For a folder above, one page must have exactly its name."""
-    titles = {path: _names(path, title) for path, title in con.execute("SELECT path, title FROM page").fetchall()}
-    collected: dict[str, set[str]] = {}
-    for path, project in con.execute("SELECT path, origin_project FROM raw_source WHERE origin_project IS NOT NULL").fetchall():
-        collected.setdefault(_dashed(project), set()).add(path)
+def find(cons: Sequence, folder: str, public: str | None = None) -> list[Project | None]:
+    """The project of a session in this folder, an absolute path, as each space has it: the folder itself or the nearest
+    one above it that any of them has a page named for, or sources collected from. For a folder above, one page must have
+    exactly its name. A source whose project is only a folder's name can be from any folder with that name. In a public
+    folder, no folder above it counts, nor does a page with only some of the folder's name."""
+    titles, collected = [], []
+    for con in cons:
+        titles.append({path: _names(path, title) for path, title in con.execute("SELECT path, title FROM page").fetchall()})
+        sources: dict[str, set[str]] = {}
+        for path, project in con.execute("SELECT path, origin_project FROM raw_source WHERE origin_project IS NOT NULL").fetchall():
+            sources.setdefault(_dashed(project), set()).add(path)
+        collected.append(sources)
     start = PurePosixPath(folder)
     for place in (start, *start.parents):
         name = _plain(place.name)
-        sources = collected.get(_dashed(str(place)), set()) | collected.get(_dashed(_home(str(place))), set()) if name else set()
-        named = {path for path, names in titles.items() if name and any(f" {name} " in f" {text} " for text in names)}
-        if sources or (named and (place == start or any(name in names for names in titles.values()))):
-            claims = con.execute("SELECT DISTINCT claim_id FROM claim_source WHERE NOT kept AND list_contains(?, raw_path)", [sorted(sources)])
-            others = set()
-            for own, parent in ((str(place), str(place.parent)), (_home(str(place)), _home(str(place.parent)))):
-                beside = _dashed(parent).rstrip("-") + "-"
-                others |= {_plain(key[len(beside) :]) for key in collected if key.startswith(beside) and not f"{key}-".startswith(f"{_dashed(own)}-")}
-            return Project(
-                place.name, frozenset(named), frozenset(row[0] for row in claims.fetchall()), frozenset(sources), frozenset(others - {""})
-            )
-    return None
+        if public and not PurePosixPath(_home(str(place))).is_relative_to(_home(public)):
+            break
+        if not name:
+            continue
+        keys = {_dashed(str(place)), _dashed(_home(str(place))), _dashed(place.name)}
+        found = [frozenset().union(*(sources.get(key, ()) for key in keys)) for sources in collected]
+        named = [frozenset(path for path, names in pages.items() if (name in names if public else any(f" {name} " in f" {text} " for text in names))) for pages in titles]
+        if any(found) or (any(named) and (place == start or any(name in names for pages in titles for names in pages.values()))):
+            others = _others(place, keys, set().union(*collected))
+            return [Project(place.name, pages, _claims(con, sources), sources, others) for con, pages, sources in zip(cons, named, found, strict=True)]
+    return [None] * len(cons)
+
+
+def _claims(con, sources: Collection[str]) -> frozenset[str]:
+    """The claims collected from these sources."""
+    rows = con.execute("SELECT DISTINCT claim_id FROM claim_source WHERE NOT kept AND list_contains(?, raw_path)", [sorted(sources)])
+    return frozenset(claim_id for (claim_id,) in rows.fetchall())
+
+
+def _others(place: PurePosixPath, own: Collection[str], keys: Collection[str]) -> frozenset[str]:
+    """The names of the projects collected from beside this folder, and of those that have only a name."""
+    others = {_plain(key) for key in keys if not key.startswith("-") and key not in own}
+    for at, parent in ((str(place), str(place.parent)), (_home(str(place)), _home(str(place.parent)))):
+        beside = _dashed(parent).rstrip("-") + "-"
+        others |= {_plain(key[len(beside) :]) for key in keys if key.startswith(beside) and not f"{key}-".startswith(f"{_dashed(at)}-")}
+    return frozenset(others - {""})
 
 
 def _names(path: str, title: str | None) -> set[str]:
