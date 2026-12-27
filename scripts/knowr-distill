@@ -47,6 +47,11 @@ quote() {
     esac
 }
 
+# Records an option that was given, for the next time knowr starts this.
+record() {
+    [ -z "$2" ] || options="$options${options:+ }${1:+$1 }$(quote "$2")"
+}
+
 # Prints a command, one mount per line.
 show() {
     line=
@@ -155,14 +160,17 @@ set -- "$@" --mount type=tmpfs,dst=/var/cache/knowr,readonly "$image" knowr dist
 if [ -z "$print_only" ]; then
     # The model, from the command or as chosen before.
     model=$(docker exec "$container" knowr model use ${model:+"$model"} </dev/null) || exit 1
-    printf '%s\n' "$model" >&2
+    [ -n "${KNOWR_QUIET:-}" ] || printf '%s\n' "$model" >&2
     mkdir -p "$failed"
     chmod 700 "$failed"
     docker run --rm -i "$@" --check </dev/null ||
         printf 'knowr-distill: starting the watcher anyway; it keeps trying\n' >&2
 fi
 
-set -- docker run -d --name "$container-distill" --restart unless-stopped "$@" --watch --keep-failed /data/failed-runs
+options=
+record --space "$space"
+record --interval "$interval"
+set -- docker run -d --name "$container-distill" --restart unless-stopped --label "knowr.options=$options" "$@" --watch --keep-failed /data/failed-runs
 [ -z "$space" ] || set -- "$@" --space "$space"
 [ -z "$interval" ] || set -- "$@" --interval "$interval"
 
@@ -171,6 +179,6 @@ if [ -n "$print_only" ]; then
     show "$@"
     exit 0
 fi
-show "$@" >&2
+[ -n "${KNOWR_QUIET:-}" ] || show "$@" >&2
 docker rm -f "$container-distill" >/dev/null 2>&1 || true
 exec "$@"

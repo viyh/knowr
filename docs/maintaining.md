@@ -14,6 +14,23 @@ The last two exist only if you started [unattended distilling](distill.md#leave-
 
 ## Update
 
+With [`knowr` on your `PATH`](getting-started.md#typing-just-knowr), one command gets the newest image and starts knowr on it, with the options you started it with. It does the same for the vacuum and distilling, if they're running:
+
+```bash
+knowr update
+```
+
+- **If the new version doesn't start,** it shows the end of the log and goes back to the version you had.
+- **A change being distilled finishes first,** which can take a few minutes.
+- **It changes nothing** if knowr is up to date, or was started with an option it can't repeat, which it names. Docker Compose has its own way to update.
+- **To change to another image,** such as the latest development build, add `--image viyh/knowr:develop`.
+
+The scripts on your computer, `knowr` among them, come from the repo. To update those, run `git -C ~/knowr-repo pull`.
+
+If you started the vacuum with a script from before this command, start it again first with [`./scripts/knowr-vacuum`](vacuum.md), so knowr knows its options.
+
+### Update by hand
+
 Your data stays in `~/knowr`. Get the new image, then replace the container, with the options you started it with (on Linux, `--user` too):
 
 ```bash
@@ -24,20 +41,24 @@ docker run -d --name knowr --restart unless-stopped -v ~/knowr:/data -p 127.0.0.
 
 `-v` in `docker rm` removes the container's own volumes. **If you started knowr without `-v ~/knowr:/data`, one of them is your data,** so [move it to a folder](#move-your-data-to-a-folder) first.
 
-Then update the scripts, and start the watchers again if you use them, since they run the same image:
+Then start the watchers, if you use them:
 
 ```bash
-git -C ~/knowr-repo pull
-cd ~/knowr-repo
-./scripts/knowr-distill
-./scripts/knowr-vacuum --watch
+knowr start
 ```
 
-If you started the vacuum with a tool's name, such as `claude-code`, give it again.
+## Start and stop
+
+```bash
+knowr stop
+knowr start
+```
+
+`knowr stop` stops all three containers, and they stay stopped until `knowr start`, even if Docker restarts. `knowr start` starts knowr, the vacuum if it has folders, and distilling if a model is chosen, and says what isn't running and why. Run it again whenever the vacuum should see a file or folder that's new.
 
 ## Change a port or another option
 
-Docker sets these when it makes a container, so remove it and run it again with the new options, as in [Update](#update). For another web UI port, give the same number in all three places:
+Docker sets these when it makes a container, so remove it and run it again with the new options, as in [Update by hand](#update-by-hand). For another web UI port, give the same number in all three places:
 
 ```bash
 docker run -d --name knowr --restart unless-stopped -v ~/knowr:/data -e KNOWR_UI_PORT=9767 -p 127.0.0.1:9767:9767 viyh/knowr

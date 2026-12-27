@@ -671,6 +671,24 @@ def test_watchers_run_the_image_the_knowr_container_runs(claude, store, monkeypa
     assert parse_command(result.stdout)[-4:] == [image, "knowr", "vacuum", "claude-code"], result.stderr
 
 
+def recorded(docker) -> list[str]:
+    started = next(call for call in reversed(docker()) if call[:2] == ["run", "-d"])
+    return shlex.split(started[started.index("--label") + 1].removeprefix("knowr.options="))
+
+
+def test_vacuum_records_the_options_it_was_started_with(claude, docker, monkeypatch):
+    monkeypatch.chdir(claude.parent)
+    assert run("knowr-vacuum", "claude-code", "--path", ".claude", "--space", "me", "--watch", "--interval", "30s").returncode == 0
+    assert recorded(docker) == ["claude-code", "--path", f"{claude.parent}/.claude", "--space", "me", "--interval", "30s"]
+
+
+def test_distill_records_its_options_but_not_the_model(store, docker):
+    assert run("knowr-distill", "qwen", "--interval", "5m").returncode == 0
+    assert recorded(docker) == ["--interval", "5m"]
+    quiet = run("knowr-distill", env=os.environ | {"KNOWR_QUIET": "1"})
+    assert (quiet.returncode, quiet.stderr) == (0, "") and recorded(docker) == []
+
+
 def test_distill_watcher_replaces_a_running_one_and_passes_its_options_on(store, docker):
     result = run("knowr-distill", "claude", "--space", "work", "--interval", "2m")
     assert result.returncode == 0, result.stderr

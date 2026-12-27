@@ -62,12 +62,26 @@ docker run -d --name knowr viyh/knowr
 - **The check:** the script asks whether the chosen model can be used (`knowr distill --check`): its key can be read, and the host runner, for a backend that uses it, allows the model. It says what's wrong, and starts the watcher anyway, which distills nothing until the same check passes.
 - `knowr pause distill` makes it wait, and `knowr restart distill` restarts it ([12-interfaces.md](12-interfaces.md)). `docker stop knowr-distill` stops it; `docker logs knowr-distill` shows what it did.
 
+## Starting, stopping, and updating
+
+The host script `scripts/knowr` runs `start`, `stop`, and `update` itself, since they work on the containers: the service, and the watchers named after it (`knowr-vacuum` and `knowr-distill`). `KNOWR_CONTAINER` names the service's. Nothing starts or updates on its own, and no part of knowr in a container uses the Docker socket.
+
+- **The watchers' scripts come from the image,** in `/opt/knowr/share/scripts`, so they match the version that runs. Each watcher's container records the options its script was given, as the label `knowr.options`, with paths made absolute. `start` and `update` give the same ones again.
+- **`knowr start`** starts the service if it's stopped, and waits until it answers. Then it starts the vacuum again, with its recorded options or else with the folders in `vacuum.yaml`, since its mounts are fixed when it starts. It starts distilling if a model is chosen, unless it's running already with the service's image and socket folder. It says which of them isn't running, and why.
+- **`knowr stop`** stops the watchers, then the service. They stay stopped until `knowr start`.
+- **`knowr update [--image IMAGE] [--no-pull]`** pulls the image the service was started from, or IMAGE, and stops if the service runs it already. Then:
+  1. The new image reads the service's options from `docker inspect`, in a container with no network (`python -m knowr.container`): its user, environment, labels, ports, mounts, networks, limits, and restart policy, leaving out what the image or Docker sets. An option it can't repeat, a container that Docker Compose runs, data in the container's own volume, or an image from before `knowr update` ends the update before anything changes. So does a watcher with no recorded options that was started with some.
+  2. The watchers that run are stopped, with up to 5 minutes for the change being distilled. The service is stopped and renamed to `knowr-old`.
+  3. The new service starts with the same options, and has a minute to answer.
+  4. If it answers, the old container and its image are removed, and the watchers that ran start again. If it doesn't, or the update is interrupted, the end of its log is shown, it's removed, and the old containers start again.
+- **An update that was cut off,** as when the computer loses power, can leave `knowr-old`. If there's no service, `knowr start` puts it back. If there is one, `update` says how to remove the old one, and changes nothing.
+
 ## Local clients (no secrets)
 
 Anything that can run `docker exec` in the container administers the instance. That's the same trust as owning the data directory ([03-security.md](03-security.md)).
 
 - **MCP over stdio:** `claude mcp add knowr -- docker exec -i knowr knowr mcp`. Any MCP client that launches stdio servers works the same way.
-- **CLI:** a short host script, `knowr`, runs `docker exec -i knowr knowr "$@"`, adding `-t` when it runs in a terminal. It, `knowr-vacuum`, `knowr-distill`, and `knowr-chat` are in the repo's `scripts/` folder.
+- **CLI:** a short host script, `knowr`, runs `docker exec -i knowr knowr "$@"`, adding `-t` when it runs in a terminal. `start`, `stop`, and `update` run on the host instead ([above](#starting-stopping-and-updating)). It, `knowr-vacuum`, `knowr-distill`, and `knowr-chat` are in the repo's `scripts/` folder.
 - **Vacuum:** `knowr-vacuum claude-code` starts it in a one-off container that mounts only the memory folders, read-only ([11-vacuum.md](11-vacuum.md)).
 
 ## Network clients (opt in)

@@ -199,7 +199,7 @@ On knowr's run command, with `-e`:
 | `KNOWR_BOOTSTRAP_TOKEN_FILE` | none | A file that holds a first `write` token, made with `knowr token generate` |
 | `TZ` | none | The time zone |
 
-For the scripts, on your computer:
+For the scripts, on your computer, where `knowr start`, `knowr stop`, and `knowr update` [work on the containers](maintaining.md#update) and every other `knowr` command runs in knowr's:
 
 | Variable | Default | What it does |
 |---|---|---|

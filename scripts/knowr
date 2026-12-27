@@ -1,12 +1,241 @@
 #!/bin/sh
-# Runs the knowr CLI inside the knowr container.
+# Runs the knowr CLI inside the knowr container. start, stop, and update run
+# here instead, since they work on the containers: the service, and the vacuum
+# and distill watchers.
 # KNOWR_CONTAINER names the container (default: knowr). KNOWR_REVIEWER names
 # the reviewer that knowr review records (default: git's user.name).
 set -eu
 
 container=${KNOWR_CONTAINER:-knowr}
-reviewer=${KNOWR_REVIEWER:-$(git config --get user.name 2>/dev/null || true)}
+vacuum=$container-vacuum
+distill=$container-distill
+# The version before, while an update starts the new one.
+old=$container-old
 
+usage() {
+    cat >&2 <<'EOF'
+Usage: knowr start
+       knowr stop
+       knowr update [--image IMAGE] [--no-pull]
+
+  start               start knowr, the vacuum if it has folders, and distilling
+                      if a model is chosen; run it again after adding a file or
+                      folder that the vacuum hasn't seen
+  stop                stop all three, until knowr start
+  update              get the newest image and start knowr on it as it was
+                      started before; if it doesn't start, go back
+
+  --image IMAGE       change to this image, such as viyh/knowr:develop
+  --no-pull           use the image that's already on this computer
+
+Every other command runs in the container; knowr --help lists them.
+EOF
+    exit "${1:-2}"
+}
+
+say() {
+    printf '%s\n' "$1"
+}
+
+die() {
+    printf 'knowr: %s\n' "$1" >&2
+    exit 1
+}
+
+# Prints something about a container, or nothing if it isn't there.
+about() {
+    docker inspect --type container --format "$2" "$1" 2>/dev/null || true
+}
+
+exists() {
+    [ -n "$(about "$1" '{{.Id}}')" ]
+}
+
+running() {
+    [ "$(about "$1" '{{.State.Running}} {{.State.Restarting}}')" = 'true false' ]
+}
+
+# Waits until knowr answers. It fails if knowr stops, or after a minute.
+answers() {
+    tries=0
+    until docker exec "$container" python -c "from knowr.client import Client; Client().get('admin', 'health')" >/dev/null 2>&1; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 60 ] && running "$container" || return 1
+        sleep 1
+    done
+}
+
+# The options a watcher was started with, as its script recorded them.
+options_of() {
+    about "$1" '{{index .Config.Labels "knowr.options"}}'
+}
+
+# Starts a watcher with the options it had before. Its script comes from the
+# image, so it matches the version that runs.
+watch() {
+    name=knowr${1#"$container"}
+    script=$(docker exec "$container" cat "/opt/knowr/share/scripts/$name" 2>/dev/null) ||
+        die "this version of knowr can't start its watchers from here; run knowr update"
+    eval "set -- $(options_of "$1")"
+    [ "$name" != knowr-vacuum ] || set -- --watch "$@"
+    KNOWR_QUIET=1 sh -c "$script" "$name" "$@" >/dev/null
+}
+
+# Refuses a watcher whose options an older script didn't record.
+check_recorded() {
+    [ -z "$(options_of "$1")" ] || return 0
+    case $(about "$1" '{{join .Config.Cmd " "}}') in
+        'knowr distill --watch --keep-failed /data/failed-runs') ;;
+        *' --space '*) false ;;
+        'knowr vacuum --mounted '*' --watch') ;;
+        *) false ;;
+    esac || die "$1 was started by an older script, which didn't record how; start it again with ./scripts/knowr${1#"$container"}, then update; nothing changed"
+}
+
+stop_watchers() {
+    set --
+    for name in "$vacuum" "$distill"; do
+        ! running "$name" || set -- "$@" "$name"
+    done
+    [ $# -gt 0 ] || return 0
+    say "Stopping the watchers; a change being distilled finishes first, for up to 5 minutes"
+    docker stop -t 300 "$@" >/dev/null
+}
+
+start() {
+    if ! exists "$container"; then
+        exists "$old" || die "there's no container named $container; docs/getting-started.md shows how to make it"
+        say "The last update didn't finish, so this starts the version before it"
+        docker rename "$old" "$container"
+    fi
+    running "$container" || docker start "$container" >/dev/null
+    answers || die "knowr didn't start; docker logs $container shows why"
+    say "knowr is running"
+
+    # The vacuum starts again each time, since what it can read is fixed when it starts.
+    if [ -n "$(options_of "$vacuum")" ] ||
+        why=$(docker exec "$container" knowr vacuum --mounts 2>&1 >/dev/null); then
+        watch "$vacuum" || die "the vacuum didn't start"
+        say "The vacuum is running"
+    else
+        say "The vacuum isn't running: ${why#knowr: }"
+    fi
+
+    # Distilling goes on undisturbed if its container matches knowr's.
+    uses='{{.Image}} {{range .Mounts}}{{if eq .Destination "/run/knowr"}}{{.Source}}{{end}}{{end}}'
+    if ! why=$(docker exec "$container" knowr model use 2>&1 >/dev/null); then
+        say "Distilling isn't running: ${why#knowr: }"
+    elif running "$distill" && [ "$(about "$distill" "$uses")" = "$(about "$container" "$uses")" ]; then
+        say "Distilling is running"
+    else
+        watch "$distill" || die "distilling didn't start"
+        say "Distilling is running"
+    fi
+}
+
+stop() {
+    exists "$container" || die "there's no container named $container"
+    stop_watchers
+    docker stop -t 30 "$container" >/dev/null
+    say "knowr is stopped; knowr start starts it again"
+}
+
+# Puts the version before back, after an update that failed or was interrupted.
+back() {
+    trap - EXIT HUP INT TERM
+    if exists "$old"; then
+        if exists "$container"; then
+            printf '\nThe last lines of the new version'\''s log:\n' >&2
+            docker logs --tail 20 "$container" >&2 2>&1 || true
+            printf '\n' >&2
+            docker rm -f -v "$container" >/dev/null || true
+        fi
+        docker rename "$old" "$container" || true
+    fi
+    # shellcheck disable=SC2086
+    docker start "$container" $ran >/dev/null && answers ||
+        die "the update failed, and the version before isn't answering either; docker logs $container shows why"
+    die "the update failed, so the version before is running again"
+}
+
+update() {
+    image=
+    pull=1
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --image)
+                [ $# -ge 2 ] || usage
+                image=$2
+                shift ;;
+            --no-pull) pull= ;;
+            -h | --help) usage 0 ;;
+            *) usage ;;
+        esac
+        shift
+    done
+    exists "$container" || die "there's no container named $container; if an update didn't finish, knowr start goes back to the version before it"
+    ! exists "$old" || die "the last update didn't finish, and left the version before it as $old; if knowr works, remove that with docker rm -v $old"
+    image=${image:-$(about "$container" '{{.Config.Image}}')}
+    before=$(about "$container" '{{.Image}}')
+    if [ -n "$pull" ]; then
+        say "Getting $image"
+        docker pull -q "$image" >/dev/null || die "couldn't get $image; nothing changed"
+    fi
+    after=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null) || die "there's no image $image on this computer; nothing changed"
+    if [ "$after" = "$before" ]; then
+        say "knowr is up to date"
+        return
+    fi
+
+    # The new image reads how the container was started, since JSON is beyond sh.
+    reader='[ -e /opt/knowr/share/scripts/knowr-vacuum ] || { echo "knowr: that version is too old for knowr update; docs/maintaining.md shows how to change to it by hand" >&2; exit 1; }
+        exec python -m knowr.container'
+    options=$(docker inspect "$container" "$before" | docker run --rm -i --network none --read-only --cap-drop ALL \
+        --security-opt no-new-privileges "$image" sh -c "$reader") || die "nothing changed"
+    ran=
+    for name in "$vacuum" "$distill"; do
+        running "$name" || continue
+        check_recorded "$name"
+        ran="$ran $name"
+    done
+
+    trap back EXIT
+    trap 'exit 1' HUP INT TERM
+    stop_watchers
+    say "Starting the new version"
+    docker stop -t 30 "$container" >/dev/null
+    docker rename "$container" "$old"
+    eval "set -- $options"
+    docker run -d --name "$container" "$@" "$image" >/dev/null
+    answers || exit 1
+    trap - EXIT HUP INT TERM
+
+    docker rm -v "$old" >/dev/null
+    failed=
+    for name in $ran; do
+        watch "$name" || failed=1
+    done
+    docker image rm "$before" >/dev/null 2>&1 || true
+    [ -z "$failed" ] || die "knowr is updated, but not every watcher started; run knowr start"
+    built=$(docker image inspect --format '{{.Created}}' "$image")
+    say "knowr is updated: $(docker exec "$container" knowr --version), built ${built%%T*}"
+}
+
+case ${1:-} in
+    start | stop)
+        case ${2:-} in
+            '') "$1" ;;
+            -h | --help) usage 0 ;;
+            *) usage ;;
+        esac
+        exit ;;
+    update)
+        shift
+        update "$@"
+        exit ;;
+esac
+
+reviewer=${KNOWR_REVIEWER:-$(git config --get user.name 2>/dev/null || true)}
 if [ -t 0 ] && [ -t 1 ]; then
     exec docker exec -it --env KNOWR_REVIEWER="$reviewer" "$container" knowr "$@"
 fi

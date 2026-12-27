@@ -62,6 +62,19 @@ quote() {
     esac
 }
 
+# Prints a path that means the same from any folder.
+absolute() {
+    case $1 in
+        /*) printf '%s' "$1" ;;
+        *) printf '%s/%s' "$PWD" "$1" ;;
+    esac
+}
+
+# Records an option that was given, for the next time knowr starts this.
+record() {
+    [ -z "$2" ] || options="$options${options:+ }${1:+$1 }$(quote "$2")"
+}
+
 # Prints a command, one mount per line.
 show() {
     line=
@@ -337,13 +350,13 @@ while [ $# -gt 0 ]; do
         --path | --folders | --space | --interval | --settle | --remote | --token-file)
             [ $# -ge 2 ] || usage
             case $1 in
-                --path) root=$2 ;;
-                --folders) folders=$2 ;;
+                --path) root=$(absolute "$2") ;;
+                --folders) folders=$(absolute "$2") ;;
                 --space) space=$2 ;;
                 --interval) duration "$1" "$2"; interval=$2 ;;
                 --settle) duration "$1" "$2"; settle=$2 ;;
                 --remote) remote=$2 ;;
-                --token-file) token_file=$2 ;;
+                --token-file) token_file=$(absolute "$2") ;;
             esac
             shift ;;
         --dry-run | --watch)
@@ -403,7 +416,16 @@ fi
 
 set -- docker run
 if [ "$mode" = --watch ]; then
-    set -- "$@" -d --name "$container-vacuum" --restart unless-stopped
+    options=
+    record '' "$preset"
+    record --path "$root"
+    record --folders "$folders"
+    record --space "$space"
+    record --interval "$interval"
+    record --settle "$settle"
+    record --remote "$remote"
+    record --token-file "$token_file"
+    set -- "$@" -d --name "$container-vacuum" --restart unless-stopped --label "knowr.options=$options"
 else
     set -- "$@" --rm
 fi
@@ -468,7 +490,7 @@ if [ -n "$print_only" ]; then
     show "$@"
     exit 0
 fi
-show "$@" >&2
+[ -n "${KNOWR_QUIET:-}" ] || show "$@" >&2
 if [ "$mode" = --watch ]; then
     docker rm -f "$container-vacuum" >/dev/null 2>&1 || true
 fi
