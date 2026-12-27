@@ -40,6 +40,8 @@ function connecting(waiting, update) {
     const boxes = Object.entries(spaces ?? {}).map(([space, own]) => h("input", { type: "checkbox", value: space, checked: own }));
     const rules = h("input", { type: "checkbox" });
     const already = clients.some((client) => client.permissions.includes("rules"));
+    const choice = clients.some((client) => client.can_have.includes("rules"));
+    const copies = clients.some((client) => client.permissions.includes("copy"));
     const replaced = clients.filter((client) => client.replaces).map((client) => client.label);
     const one = replaced.length === 1;
     const again = () => called.value.trim() !== name && look(called.value.trim());
@@ -65,7 +67,8 @@ function connecting(waiting, update) {
       h("label", null, h("span", null, "Name"), called),
       device ? h("p", null, `It gets ${joined([device.space, ...Object.entries(device.spaces).map(([space, how]) => how === "read" ? `${space} (read only)` : space)].filter(Boolean))}, as it does now.`)
         : h("fieldset", null, h("legend", null, "It gets a space of its own", boxes.length > 0 && ", and can read"), boxes.map((one) => h("label", null, one, one.value, spaces[one.value] && h("span", { class: "faint" }, "your own space")))),
-      already ? h("p", null, "Its agents can set rules.") : h("label", { class: "tick" }, rules, "Let its agents set rules"),
+      copies && h("p", null, "Its knowr keeps a copy of each space that it can read here, except its own."),
+      already ? h("p", null, "Its agents can set rules.") : choice && h("label", { class: "tick" }, rules, "Let its agents set rules"),
       h("p", { class: "warn" }, "Connect it only if you started this, and the code ", h("strong", { class: "code" }, typed), " is on that device's screen now."),
       h("div", { class: "controls" }, h("button", { class: "primary" }, "Connect"), h("button", { type: "button", onclick: refuse }, "Don't connect")), problem));
     called.addEventListener("change", again);

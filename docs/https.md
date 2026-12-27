@@ -86,10 +86,16 @@ If the name isn't found, use the address, `https://192.0.2.10`, here and below. 
 knowr vacuum claude-code --watch --remote https://laptop1.local --ca-file ~/knowr.crt
 ```
 
+**If it has a knowr of its own,** [link that one](spaces.md#keep-copies-for-when-the-other-knowr-is-off) in place of the third step. It runs in a container too, so give it the certificate, and if it can't reach the name, the address:
+
+```bash
+knowr link https://192.0.2.10 --ca-file ~/knowr.crt --rules
+```
+
 ## Later
 
-- **A new certificate** is due after 825 days, the most that macOS takes. Do the second step again, run `docker restart knowr-https`, and trust the new one on each computer.
-- **If the address changes,** make a new certificate too, put the new address in `Caddyfile`, and connect the agents again.
+- **A new certificate** is due after 825 days, the most that macOS takes. Do the second step again, run `docker restart knowr-https`, and trust the new one on each computer. A linked knowr keeps the one it was given, so remove its link with `knowr link https://192.0.2.10 --remove`, and link it again.
+- **If the address changes,** make a new certificate too, put the new address in `Caddyfile`, and connect the agents, or link the knowr, again.
 - **To stop it,** run `docker rm -f knowr-https`. knowr goes on for this computer's own agents.
 - **Away from home,** your computers need a way into your home network, such as a VPN on your router.
 - **With a domain of your own,** Caddy can get a certificate that every computer trusts already, by [a record in the domain's DNS](https://caddyserver.com/docs/automatic-https#dns-challenge). Nothing has to be opened for that either.

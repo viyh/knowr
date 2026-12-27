@@ -105,9 +105,7 @@ class Links:
     def add(self, url: str, token: str, authority: str | None = None, rules: bool = False) -> Link:
         """Makes a link, once its knowr takes the token. authority is a PEM certificate to trust for it, as well as the
         usual ones."""
-        link = Link(new_id("l"), url.rstrip("/"), datetime.now().astimezone().isoformat(timespec="seconds"), rules)
-        if any(other.url == link.url for other in self.all()):
-            raise LinkError(f"there's a link to {link.url} already")
+        link = self._new(url, rules)
         try:
             edit.write(self._token(link.id), token.strip() + "\n", 0o600)
             if authority:
@@ -121,6 +119,24 @@ class Links:
         except BaseException:
             self._forget(link.id)
             raise
+        return link
+
+    def check(self, url: str, authority: str | None = None) -> None:
+        """Raises LinkError if there can't be a link to this address, whatever its token would be."""
+        link = self._new(url)
+        try:
+            if authority:
+                edit.write(self._authority(link.id), authority, 0o600)
+            self._client(link, "").get("health")
+        except (ValueError, Unreachable, ServiceError) as error:
+            raise LinkError(str(error)) from None
+        finally:
+            self._forget(link.id)
+
+    def _new(self, url: str, rules: bool = False) -> Link:
+        link = Link(new_id("l"), url.rstrip("/"), datetime.now().astimezone().isoformat(timespec="seconds"), rules)
+        if any(other.url == link.url for other in self.all()):
+            raise LinkError(f"there's a link to {link.url} already")
         return link
 
     def remove(self, which: str) -> Link:
@@ -145,9 +161,9 @@ class Links:
         for path in (self._token(link), self._authority(link)):
             path.unlink(missing_ok=True)
 
-    def _client(self, link: Link) -> RemoteClient:
+    def _client(self, link: Link, token: str | None = None) -> RemoteClient:
         authority = self._authority(link.id)
-        client = RemoteClient(link.url, token_in(self._token(link.id)), TIMEOUT, authority if authority.exists() else None)
+        client = RemoteClient(link.url, token_in(self._token(link.id)) if token is None else token, TIMEOUT, authority if authority.exists() else None)
         client.agent = client.agent.replace("knowr-cli", "knowr-link")
         return client
 

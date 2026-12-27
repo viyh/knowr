@@ -516,7 +516,7 @@ def test_link_lists_and_removes(linking):
     assert linking("https://desk.example", "--remove")[1].split()[-2:] == ["https://desk.example", "--remove"]
 
 
-@pytest.mark.parametrize("args", [["--remove"], ["--rules"], ["https://a.example", "https://b.example"], ["https://a.example", "--token-file", "missing"], ["https://a.example"], ["https://a.example", "--remove", "--rules"], ["--what"]])
+@pytest.mark.parametrize("args", [["--remove"], ["--rules"], ["https://a.example", "https://b.example"], ["https://a.example", "--token-file", "missing"], ["https://a.example", "--remove", "--rules"], ["--what"]])
 def test_link_refuses_what_it_cant_use(linking, args):
     done, words, _ = linking(*args)
     assert done.returncode != 0 and done.stderr and not words

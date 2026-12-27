@@ -79,10 +79,10 @@ A device is a laptop, a server, or anything else that a user's agents and vacuum
 
 A device can ask for its tokens, in place of someone copying them. It shows a code, and someone signed in types that code in the web UI or with `knowr device approve CODE`, on the computer that knowr runs on. It follows the device flow of [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628.txt).
 
-- **A request** (`POST /v0/connect`, on the port, with no token) names the device and up to 8 clients: agents that knowr knows, by their tool, and a vacuum. It can't name a space or a permission, and one that does is refused. It gets a code to show and a secret to keep.
+- **A request** (`POST /v0/connect`, on the port, with no token) names the device and up to 8 clients: agents that knowr knows, by their tool, a vacuum, and a knowr of its own, which gets [copies](15-copies.md#links). It can't name a space or a permission, and one that does is refused. It gets a code to show and a secret to keep.
 - **The code** has 8 letters that spell no word, works once, and lasts 10 minutes. After 5 wrong ones, that user waits, as after wrong passwords.
 - **Only someone signed in can approve,** and the device is theirs. They see the name it gives itself, which they can change, what it asks to connect, and what it would get. Nothing lists the requests that wait: `GET asking` only counts them.
-- **A new device** can read its user's own space, or only the spaces they pick. **One they have already,** by its name, keeps what it gets. Agents get `ask` and `tell`, and `rules` only if it's picked.
+- **A new device** can read its user's own space, or only the spaces they pick. **One they have already,** by its name, keeps what it gets. Agents get `ask` and `tell`, and `rules` only if it's picked. A knowr gets only `copy`.
 - **A client that's there already,** with the same tool and name on that device, keeps its ID, its spaces, and what it may do, and gets a new token.
 - **The tokens** are made when the device picks them up (`POST /v0/connect/tokens` with its secret), once. Until then, a client that's replaced keeps its old one.
 - **Limits:** 20 requests wait at once. A request is at most 4 KiB, and has 5 seconds to arrive. They're kept only in memory, so a restart ends them.

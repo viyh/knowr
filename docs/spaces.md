@@ -57,23 +57,20 @@ In a session there, or in a folder inside it, [the hooks](connecting-agents.md#h
 
 ## Keep copies for when the other knowr is off
 
-A laptop with a knowr of its own can keep read-only copies of the spaces that another knowr gives it, and answer from them while that one is off or out of reach.
+A laptop with a knowr of its own can keep read-only copies of the spaces that another knowr gives it, and answer from them while that one is off or out of reach. It has to reach the other one [over HTTPS](https.md) to get them.
 
-1. On the computer with the other knowr, add a client for the laptop, which prints a token. It gets every space the laptop does, so [choose those](#choose-what-a-device-gets) as well:
-
-   ```bash
-   knowr client add copies --type copy --device laptop2
-   knowr device set laptop2 --space kiln-app
-   ```
-
-2. On the laptop, link to that knowr, and give it the token when it asks:
+1. On the laptop, link to that knowr, which shows a code:
 
    ```bash
    knowr link https://knowr.example.com --rules
    ```
 
+2. On the computer with the other knowr, type the code within 10 minutes, under **Devices** in the web UI's user menu, and tick the spaces that the laptop can read. In a terminal, that's `knowr device approve CODE --space user --space kiln-app`.
+
 - **`--rules`** makes rules in the copies apply to the laptop's agents. Without it, they're notes like any other.
-- **A certificate from a private authority** needs `--ca-file FILE`, with that authority's certificate.
+- **A certificate that you made yourself,** or one from a private authority, needs `--ca-file FILE`, with that certificate or the authority's. knowr runs in a container, which can't see what the laptop trusts.
+- **The copies are of every space the laptop can read there,** so [change those](#choose-what-a-device-gets) to change what's copied.
+- **Where nobody can type a code,** make a token with `knowr client add copy --type copy --device laptop2` on the computer with the other knowr. Keep it in a file that only you can read, and add `--token-file FILE`.
 - **Copies follow within a minute** while the other knowr answers. What's erased there, or taken from the laptop, is deleted here too.
 - **They're only for reading.** Add and change things on the knowr that keeps the space.
 - **An old copy says so.** After a week without reaching the other knowr, answers from a copy give its age.
@@ -95,18 +92,13 @@ laptop1 keeps the knowledge. laptop2 has a knowr of its own, so it works on a tr
    knowr device set laptop1 --space kiln-app --add
    ```
 
-2. **Pick what laptop2 gets.** It gets `everywhere` without asking, since that's your own space:
-
-   ```bash
-   knowr client add copies --type copy --device laptop2
-   knowr device set laptop2 --space kiln-app
-   ```
-
-3. **On laptop2,** link to it, with the token that step 2 printed:
+2. **On laptop2,** link to it, which shows a code. With [a certificate that you made](https.md), add `--ca-file ~/knowr.crt`:
 
    ```bash
    knowr link https://knowr.example.com --rules
    ```
+
+3. **On laptop1,** open **Devices** in the web UI's user menu, type the code, and tick `kiln-app`. `everywhere` is ticked already, since it's your own space.
 
 4. **Add a rule for both** on laptop1. Once it's [distilled](distill.md), agents on laptop2 follow it within a minute:
 

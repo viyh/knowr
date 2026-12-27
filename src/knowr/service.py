@@ -221,7 +221,7 @@ class Service:
         own, names = self.devices.user_space(user.id), self.instance.spaces()
         return {
             "code": shown(asking.code), "name": name, "device": self.shown_device(device) if device else None,
-            "clients": [{"label": wanted.label, "replaces": client.name if client else None, "permissions": list(client.permissions if client else CLIENT_TYPES[wanted.type].given)} for wanted, client in clients],
+            "clients": [{"label": wanted.label, "replaces": client.name if client else None, "permissions": list(client.permissions if client else CLIENT_TYPES[wanted.type].given), "can_have": list(CLIENT_TYPES[wanted.type].most)} for wanted, client in clients],
             "spaces": None if device else {names[space]: space == own for space in self._offers(user)},
         }  # fmt: skip
 

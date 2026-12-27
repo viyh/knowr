@@ -27,7 +27,9 @@ PICK_UP = 60
 MOST = 20
 """Requests that can wait at once."""
 MOST_CLIENTS = 8
-TYPES = ("agent", "vacuum")
+OTHERS = {"vacuum": "the vacuum", "copy": "a knowr of its own"}
+"""What people call each type of client that isn't an agent."""
+TYPES = ("agent", *OTHERS)
 
 
 class ConnectingError(Exception):
@@ -57,7 +59,7 @@ class Wanted:
     @property
     def label(self) -> str:
         """What people call it, such as Claude Code, with its name if it has one."""
-        return NAMES.get(self.tool or "", f"the {self.type}") + (f" ({self.name})" if self.name else "")
+        return (NAMES.get(self.tool or "") or OTHERS[self.type]) + (f" ({self.name})" if self.name else "")
 
 
 @dataclass

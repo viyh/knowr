@@ -621,8 +621,10 @@ def _approve_device(client: Client, args: argparse.Namespace) -> int:
         own = next((space for space, own in found["spaces"].items() if own), "user")
         read = [own if space == "user" else space for space in picked if space not in ("device", "_")]
         print("It gets a space of its own" + (f", and can read {', '.join(read)}." if read else "."))
-    if args.rules or any("rules" in one["permissions"] for one in found["clients"]):
+    if any("rules" in one["can_have" if args.rules else "permissions"] for one in found["clients"]):
         print("Its agents can set rules.")
+    if any("copy" in one["permissions"] for one in found["clients"]):
+        print("Its knowr keeps a copy of each space that it can read here, except its own.")
     if not args.yes:
         print("Go on only if you started this, and the code is on that device's screen now.")
         if input("Connect it? [y/N] ").strip().lower() not in ("y", "yes"):
@@ -1417,9 +1419,13 @@ def cmd_link(args: argparse.Namespace) -> int:
         print(f"Removed the link to {client.delete('admin', 'links', found['id'])['url']}, with its token and copies.")
     elif args.url:
         if sys.stdin.isatty():
-            raise UsageError("give the token on standard input, with a certificate authority after it if it needs one")
+            raise UsageError("give the token on standard input, with a certificate authority after it if it needs one; the knowr command that knowr install puts on your computer gets one with a code")
         token, _, certificate = sys.stdin.read().partition("\n")
-        made = client.post("admin", "links", body={"url": args.url, "token": token, "rules": args.rules, **({"certificate": certificate} if certificate.strip() else {})})["link"]
+        body = {"url": args.url, "rules": args.rules, **({"certificate": certificate} if certificate.strip() else {})}
+        if not token.strip():
+            client.post("admin", "links", body={**body, "check": True})
+            return 0
+        made = client.post("admin", "links", body={**body, "token": token})["link"]
         names = ", ".join(copy["name"] for copy in made["copies"])
         print(f"Linked to {made['url']}. {f'Copied {names}.' if names else 'It gives no space to copy yet.'}")
         if made["problem"] or made["away"]:

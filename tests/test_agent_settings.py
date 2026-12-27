@@ -165,6 +165,7 @@ case $1 in
     exec)
         case $* in
             *KNOWR_PORT*) echo 8765 ;;
+            *"knowr link"*) cat >/dev/null; exit "${LINKS:-0}" ;;
             *"client add"*) [ -n "${REFUSED:-}" ] && exit 1; echo "$TOKEN" ;;
         esac ;;
     run)
@@ -350,6 +351,18 @@ def test_settings_that_change_while_it_waits_stay_as_they_are(computer):
     result = computer.connect("codex", "--url", AWAY, "--apply", IMAGE="")
     assert result.returncode == 1 and "changed in the meantime, so they stay as they are; run this again; its token is kept" in result.stderr
     assert settings.read_text() == 'model = "two"\n' and computer.files()[".config/knowr/codex"] == f"Authorization: Bearer {TOKEN}\n"
+
+
+def test_a_link_gets_its_token_with_a_code(computer):
+    result = computer.knowr("link", f"{AWAY}/", "--rules", ANSWER=connected(TOKEN))
+    assert result.returncode == 0 and "WDJB-MJHT" in result.stdout, result.stderr
+    assert json.loads(computer.sent.read_text().partition("}{")[0] + "}")["clients"] == [{"type": "copy"}]
+    made = [line.strip() for line in computer.calls.read_text().splitlines() if "knowr link" in line]
+    assert len(made) == 2 and made[1].endswith(f"knowr link {AWAY} --rules") and TOKEN not in computer.calls.read_text()
+    stopped = computer.knowr("link", AWAY, LINKS="1")
+    assert stopped.returncode != 0 and "WDJB" not in stopped.stdout and computer.sent.read_text() == "", "it asks for no code if the link can't be made"
+    refused = computer.knowr("link", AWAY, ANSWER='{"status":"refused"}')
+    assert refused.returncode != 0 and "refused there" in refused.stderr
 
 
 def test_the_vacuum_gets_a_token_with_a_code_and_keeps_it(computer):

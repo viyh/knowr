@@ -911,11 +911,16 @@ async def list_links(request: Request) -> JSONResponse:
 
 @records("link", "create")
 async def add_link(request: Request) -> JSONResponse:
-    """Links to a knowr on another device, and gets the first copies."""
+    """Links to a knowr on another device, and gets the first copies. With check, it needs no token, and only says whether a
+    link could be made."""
     service = _service(request)
-    body = _fields(await _body(request), {"url": (str,), "token": (str,), "certificate": (str,), "rules": (bool,)})
-    if not body.get("url") or not body.get("token"):
+    body = _fields(await _body(request), {"url": (str,), "token": (str,), "certificate": (str,), "rules": (bool,), "check": (bool,)})
+    if not body.get("url") or not (body.get("token") or body.get("check")):
         raise ApiError(400, "url and token are required")
+    if body.get("check"):
+        await run_in_threadpool(service.links.check, body["url"], body.get("certificate"))
+        _record(request).recorded = False
+        return JSONResponse({"link": None})
     link = await run_in_threadpool(service.links.add, body["url"], body["token"], body.get("certificate"), bool(body.get("rules")))
     _record(request).targets = [link.id]
     await run_in_threadpool(service.links.update)

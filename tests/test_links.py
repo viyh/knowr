@@ -169,6 +169,18 @@ def test_a_link_that_doesnt_work_isnt_kept(server, links):
     assert links.all() == [] and list(links.root.iterdir()) == []
 
 
+def test_a_link_is_checked_before_theres_a_token(server, links):
+    url = f"http://127.0.0.1:{server.port}"
+    links.check(url)
+    assert list(links.root.iterdir()) == []
+    for wrong in ("http://knowr.example", "http://127.0.0.1:9", "nonsense"):
+        with pytest.raises(LinkError):
+            links.check(wrong)
+    linked(server, links)
+    with pytest.raises(LinkError, match="already"):
+        links.check(f"{url}/")
+
+
 @pytest.fixture
 def second(serve, server):
     """A knowr on another device, linked to the server's, which gives it the barn space and the user's own."""
@@ -239,6 +251,7 @@ def test_links_are_listed_shown_and_removed(server, second):
     assert any(path.is_file() for path in folder.rglob("*"))
     again = second.cli("link", url, input="knowr_" + "a" * 52 + "\n")
     assert again.returncode != 0 and "already" in again.stderr
+    assert "already" in second.cli("link", url, input="\n").stderr, "it says so before anyone types a code"
     assert "no link" in second.cli("link", "https://elsewhere.example", "--remove").stderr
     removed = second.cli("link", url, "--remove")
     assert removed.returncode == 0, removed.stderr

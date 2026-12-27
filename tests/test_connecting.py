@@ -164,6 +164,18 @@ def test_an_agent_that_asks_again_keeps_its_id_and_gets_a_new_token(knowr):
     assert ids().items() >= before.items() and set(ids()) == {"codex-mcp-client-laptop4", "codex-box-laptop4"}
 
 
+def test_a_knowr_of_its_own_gets_only_copies(knowr):
+    asked = knowr.asks("laptop11", {"type": "copy"})
+    [seen] = knowr.local("POST", "/v0/admin/asking", {"code": asked["code"]}).body["clients"]
+    assert (seen["label"], seen["permissions"], seen["can_have"]) == ("a knowr of its own", ["copy"], ["copy"])
+    said = knowr.cli("device", "approve", asked["code"], "--space", "kiln-app", "--rules", "--yes").stdout
+    assert "asks to connect a knowr of its own." in said and "keeps a copy of each space that it can read here" in said and "set rules" not in said
+    [copy] = knowr.collects(asked).body["tokens"]
+    assert knowr.reads(copy["token"]) == {"laptop11", "kiln-app"}
+    assert knowr.http("GET", "/v0/s/kiln-app/copy", token=copy["token"]).status == 200
+    assert knowr.http("POST", "/v0/s/kiln-app/ask", {"query": "kiln"}, token=copy["token"]).status == 403
+
+
 def test_a_refused_device_is_told_once(knowr):
     asked = knowr.asks("laptop5", CODEX)
     assert knowr.local("POST", "/v0/admin/asking/refuse", {"code": asked["code"]}).body == {"refused": "laptop5"}

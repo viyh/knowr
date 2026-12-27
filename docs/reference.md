@@ -85,7 +85,7 @@
 | `knowr device rename DEVICE NAME` | Give a device another name |
 | `knowr device remove DEVICE` | Remove a device and its clients, so their tokens stop working |
 | `knowr link` | List the knowrs on other devices that this one gets [copies](spaces.md#keep-copies-for-when-the-other-knowr-is-off) from |
-| `knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` | Get read-only copies of the spaces that knowr on another device gives this one. `--rules` takes their rules as rules here too |
+| `knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` | Get read-only copies of the spaces that knowr on another device gives this one. It shows a code to type there, unless a file has the token. `--rules` takes their rules as rules here too |
 | `knowr link URL --remove` | Remove a link, with its token and copies |
 | `knowr hook <claude-code\|codex\|agy\|copilot>` | Print context for an agent's hook: the standing rules and topic map at session start, and the notes that match each prompt |
 | `knowr mcp` | MCP over stdio, with a client's token in `KNOWR_TOKEN` |
