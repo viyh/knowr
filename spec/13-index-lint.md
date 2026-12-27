@@ -121,7 +121,7 @@ When it isn't clear that a claim is outdated, it stays.
 
 Built by replaying main's first-parent history (an apply counts at the apply commit) and reading open change branches:
 
-- `raw_source`: path, blob, SHA-256, received at, channel, trust, origin fields, change, status.
+- `raw_source`: path, blob, SHA-256, received at, channel, trust, origin fields, change, status, whether it can set rules.
 - `every_page`: path, kind, title, owner, stale_after, keywords, number of claims, text, the commit and date of its last change, and whether it's archived. `page` is a view of the ones that aren't.
 - `section`: page, position, heading path, lines, and number of claims.
 - `keyword`: page, section, term, weight, and whether it came from frontmatter or was computed. Computed keywords are stored as the most common original word for each stem. Empty when the map is off.

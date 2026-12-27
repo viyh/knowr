@@ -1,11 +1,11 @@
 """Rewrites a distill run's operations so that what would wait for a person settles on its own, before they're applied:
-what a person wrote outranks what agents noted, a project's rules stay the project's, a conflict becomes a dispute,
-weighted support settles one, a late fact becomes history, and an older source doesn't overwrite a claim from a newer
-one. A case whose wait is on is left alone, so its change waits as before."""
+only what may set rules changes one, what a person wrote outranks what agents noted, a project's rules stay the
+project's, a conflict becomes a dispute, weighted support settles one, a late fact becomes history, and an older source
+doesn't overwrite a claim from a newer one. A case whose wait is on is left alone, so its change waits as before."""
 
 import re
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import PurePosixPath
@@ -66,6 +66,107 @@ def alone(sides: Sequence[Side]) -> bool:
 def lead(approvals_doc: Mapping, sides: Sequence[Side]) -> int:
     """How far ahead one side's support must be to settle a dispute between these."""
     return 1 if alone(sides) else int((approvals_doc.get("disputes") or {}).get("lead", 1))
+
+
+def rule_of(base: Base, claim_id: str | None) -> Claim | None:
+    """A claim, if it's where rules are: on a policy page, or in the Rules section of any other."""
+    page = base.claims.get(claim_id or "")
+    claim = next((claim for claim in base.pages[page].claims if claim.id == claim_id), None) if page else None
+    return claim if claim and page and claim_kind(page_kind(page), claim.section) == "policy" else None
+
+
+def overruled(claims: Mapping[str, ClaimInfo], claim_id: str, rule: str) -> bool:
+    """Whether a claim that can't be a rule loses to one that can."""
+    return all(name in claims for name in (claim_id, rule)) and claims[rule].can_rule and not claims[claim_id].can_rule
+
+
+def permitted(
+    operations: Sequence[dict],
+    base: Base,
+    claims: Mapping[str, ClaimInfo],
+    allowed: Collection[str],
+    files: Collection[str],
+    said: Callable[[Sequence[Mapping]], str],
+    conflicts_wait: bool = False,
+) -> Resolved:
+    """The operations, rewritten so that a rule changes, and gets its words, only from what may set one. allowed has the
+    refs of the sources that may, and files those of the ones a person writes. said gives the words of the lines that
+    sources cite. With conflicts_wait, a conflict is left for a person."""
+    permits = _Permits(base, claims, frozenset(allowed), frozenset(files), said)
+    out = Resolved([])
+    for operation in operations:
+        op, refs = operation["op"], {source["source"] for source in operation.get("sources") or ()}
+        made: tuple[list[dict], str] | None = None
+        if op == "merge_claims":
+            made = permits.merge(operation)
+        elif op in ("replace_claim", "remove_claim") and operation.get("by"):
+            made = permits.outdated(operation)
+        elif refs and not refs <= permits.allowed:
+            if op in ("replace_claim", "remove_claim") or (op == "flag_conflict" and not conflicts_wait):
+                made = permits.change(operation)
+        elif refs and op in ("add_source", "replace_claim"):
+            made = permits.own_words(operation, refs)
+        operations_made, note = made or ([operation], "")
+        out.operations += operations_made
+        out.notes += [note] if note else []
+    return out
+
+
+class _Permits:
+    """What each operation becomes when it would change a rule, or give one its words, without being allowed to: the
+    operations in its place and a note, or None when it can stay."""
+
+    def __init__(self, base: Base, claims: Mapping[str, ClaimInfo], allowed: frozenset[str], files: frozenset[str], said: Callable[[Sequence[Mapping]], str]):
+        self.base, self.claims, self.allowed, self.files, self.said = base, claims, allowed, files, said
+        self.texts = {claim.id: claim.text for page in base.pages.values() for claim in page.claims}
+        self.can_rule = {claim_id for claim_id, info in claims.items() if info.can_rule and claim_id in self.texts}
+
+    def rules(self, claim_ids: Iterable[str]) -> list[str]:
+        return [claim_id for claim_id in claim_ids if claim_id in self.can_rule and rule_of(self.base, claim_id)]
+
+    def merge(self, operation: dict) -> tuple[list[dict], str] | None:
+        """A merge of a rule, or of what a person wrote, keeps that one, and adds nothing from a claim that can't be a rule."""
+        ids = operation["claims"]
+        able = [claim_id for claim_id in ids if claim_id in self.can_rule]
+        if not able or len(able) == len(ids) or not any(rule_of(self.base, claim_id) or (claim_id in self.claims and self.claims[claim_id].yours) for claim_id in ids):
+            return None
+        if lost_words("\n".join(self.texts[claim_id] for claim_id in able), [operation["text"]]):
+            return [], f"left {', '.join(ids)} apart, since not all of them can be rules"
+        return [{**operation, "claims": [*able, *(claim_id for claim_id in ids if claim_id not in able)]}], ""
+
+    def outdated(self, operation: dict) -> tuple[list[dict], str] | None:
+        """A claim that can't be a rule doesn't outdate one."""
+        if not self.rules([operation["claim"]]) or operation["by"] in self.can_rule:
+            return None
+        return [], f"kept {operation['claim']}, a rule, which {operation['by']} can't be"
+
+    def change(self, operation: dict) -> tuple[list[dict], str] | None:
+        """What a source that can't set rules says against one goes beside it, as a claim that can't be one."""
+        rules = self.rules(operation.get("claims") or [operation.get("claim")])
+        if not rules:
+            return None
+        text = operation.get("text")
+        beside = [self.beside(operation, text, rules[0], operation.get("keeps", ()))] if text and lost_words(self.texts[rules[0]], [text]) else []
+        return beside, f"kept {', '.join(rules)}, since this source can't set rules"
+
+    def own_words(self, operation: dict, refs: set[str]) -> tuple[list[dict], str] | None:
+        """When a source that may set rules repeats or updates a claim that can't be one, and the text has more of that
+        claim's words than the source does, only the source's own words become the rule."""
+        target = operation["claim"]
+        if target not in self.texts or target in self.can_rule or not (rule_of(self.base, target) or refs <= self.files):
+            return None
+        text, own = operation.get("text") or self.texts[target], self.said(operation["sources"])
+        if not own or not set(lost_words(own, [text])) - set(lost_words(self.texts[target], [text])):
+            return None
+        same = next((claim_id for claim_id in sorted(self.can_rule) if normalize(self.texts[claim_id]) == normalize(own)), None)
+        made = {"op": "add_source", "claim": same, "sources": operation["sources"]} if same else self.beside(operation, own, target)
+        return [made], f"added this source's own words beside {target}, which says more and can't be a rule"
+
+    def beside(self, operation: dict, text: str, claim_id: str, keeps: Sequence = ()) -> dict:
+        """A new claim with this text and an operation's sources, under the same heading as another."""
+        page = self.base.claims[claim_id]
+        section = next(claim.section for claim in self.base.pages[page].claims if claim.id == claim_id)
+        return {**_adding({**operation, "text": text}, page), "section": " > ".join(section), "keeps": keeps}
 
 
 def resolve(
@@ -188,14 +289,9 @@ class _Resolver:
         refs = {source["source"] for source in operation["sources"]}
         return all(ref in self.yours and ref not in self.projects and ref in self.origins and not self.origins[ref].startswith("raw/") for ref in refs)
 
-    def rule(self, claim_id: str | None) -> Claim | None:
-        page = self.base.claims.get(claim_id or "")
-        claim = next((claim for claim in self.base.pages[page].claims if claim.id == claim_id), None) if page else None
-        return claim if claim and page and claim_kind(page_kind(page), claim.section) == "policy" else None
-
     def belongs(self, claim_id: str, project: str) -> bool | None:
         """Whether a rule is this project's own; None for a claim that's no rule. One on a policy page is everyone's."""
-        if self.rule(claim_id) is None:
+        if rule_of(self.base, claim_id) is None:
             return None
         if page_kind(self.base.claims[claim_id]) == "policy":
             return False
@@ -205,7 +301,7 @@ class _Resolver:
     def owner(self, claim_id: str | None) -> str | None:
         """The project whose own rule a claim is, if it's one."""
         info = self.claims.get(claim_id or "")
-        if self.rule(claim_id) is None or info is None or info.general or page_kind(self.base.claims[claim_id or ""]) == "policy":
+        if rule_of(self.base, claim_id) is None or info is None or info.general or page_kind(self.base.claims[claim_id or ""]) == "policy":
             return None
         return next((project for project in sorted(info.projects) if project), None)
 
@@ -326,6 +422,8 @@ class _Resolver:
         rivals = sorted(self.disputed[winner])
         sides = [self.side(winner) | self.new(operation), *(self.side(rival) for rival in rivals)]
         support = weigh(sides, self.table)
+        if any(rule_of(self.base, rival) and overruled(self.claims, winner, rival) for rival in rivals):
+            return [operation], []
         if support[0] - max(support[1:]) < lead(self.approvals, sides):
             return [operation], []
         made = [operation]

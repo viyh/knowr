@@ -23,7 +23,7 @@ from knowr.children import Adapter
 from knowr.clients import Client, ClientError
 from knowr.instance import Space, SpaceError, SpaceTaken, current_timezone, is_page_path
 from knowr.pages import KINDS
-from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, TELL, VIEW, role_allows
+from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, RULES, TELL, VIEW, role_allows
 from knowr.service import DEFAULT_PATH_SPACE, LOCKED, ApiError, Service, StartError, check_files, log
 from knowr.sign_ins import KINDS as SIGN_IN_KINDS
 from knowr.users import User, UserError
@@ -171,6 +171,7 @@ async def tell_endpoint(request: Request) -> JSONResponse:
             note=body.get("note"),
             media_type=body.get("media_type") or "text/markdown",
             confirm_personal_data=bool(body.get("confirm_personal_data")),
+            sets_rules=_sets_rules(caller, space, channel),
         )
     )
     record.sources, record.changes = [receipt["source"]], [receipt.get("change")]
@@ -558,7 +559,7 @@ async def ui_tell(request: Request) -> JSONResponse:
     record.input_chars = len(body["source"])
     space = _space(request)
     receipt = await run_in_threadpool(
-        lambda: intake.tell(space, body["source"], channel="ui", client="knowr-ui", sent_by=_sent_by(caller), note=body.get("note"), confirm_personal_data=bool(body.get("confirm_personal_data")))
+        lambda: intake.tell(space, body["source"], channel="ui", client="knowr-ui", sent_by=_sent_by(caller), note=body.get("note"), confirm_personal_data=bool(body.get("confirm_personal_data")), sets_rules=_sets_rules(caller, space, "ui"))
     )
     record.sources, record.changes = [receipt["source"]], [receipt.get("change")]
     return JSONResponse(receipt, background=BackgroundTask(service.refresh, space))
@@ -1239,6 +1240,14 @@ def _sent_by(caller: Caller) -> dict[str, str]:
 def _computer(caller: Caller) -> str | None:
     """The computer whose files a vacuum sends, by the vacuum's ID; None for knowr's own, which uses the socket."""
     return caller.client.id if caller.client and not caller.local else None
+
+
+def _sets_rules(caller: Caller, space: Space, channel: str) -> bool:
+    """Whether what this caller tells knowr can be a standing rule: a client needs to be given that, and a person needs
+    to have signed in. What comes over MCP is an agent's, whoever signed in."""
+    if caller.client:
+        return caller.may(RULES, space.id)
+    return caller.user is not None and not caller.no_token and channel != "mcp"
 
 
 def _by(request: Request, body: Mapping) -> str:

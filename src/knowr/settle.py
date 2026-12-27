@@ -9,26 +9,27 @@ from knowr import approvals, changes, distill, edits, review, waiting
 from knowr.edits import EditError
 from knowr.index import Index, local_time
 from knowr.instance import Space
-from knowr.pages import parse_page
-from knowr.resolve import Side, alone, side_of, weigh
+from knowr.pages import claim_kind, page_kind, parse_page
+from knowr.resolve import Side, alone, overruled, side_of, weigh
 from knowr.review import ReviewError
 from knowr.words import one_line
 
 log = logging.getLogger("knowr.settle")
 
 def settle_disputes(space: Space, index: Index, now: datetime | None = None, over: dict[str, str] | None = None) -> list[dict]:
-    """Settles each dispute that has lasted longer than disputes.settle_after: the side with more support wins, or on
-    a tie the claim whose newest source is newer, or else the one recorded later, and the other is removed. Each is a
-    change of its own on main. A dispute with a claim that's gone ends at once, with nothing removed, and its claim is
-    added to over, with its page."""
+    """Settles each dispute that has lasted longer than disputes.settle_after: a rule wins over a claim that can't be one,
+    or else the side with more support wins, or on a tie the claim whose newest source is newer, or else the one recorded
+    later, and the other is removed. Each is a change of its own on main. A dispute with a claim that's gone ends at
+    once, with nothing removed, and its claim is added to over, with its page."""
     setting = (space.approvals.get("disputes") or {}).get("settle_after", "1d")
     wait = approvals.wait_seconds(setting)
     now = now or datetime.now().astimezone()
     with index.reading() as snapshot:
-        rows = snapshot.con.execute("SELECT claim_id, page, disputes, recorded_from FROM current_claim").fetchall()
+        rows = snapshot.con.execute("SELECT claim_id, page, disputes, recorded_from, section FROM current_claim").fetchall()
         facts = distill.known(snapshot.con, space.approvals, space.senders)
     current = {row[0]: (row[1], local_time(row[3])) for row in rows}
     pages = {row[0]: row[1] for row in rows}
+    placed = {row[0] for row in rows if claim_kind(page_kind(row[1]), row[4]) == "policy"}
     sides = {claim_id: side_of(info) for claim_id, info in facts.items()}
     table = space.senders.priorities
     late = {row[0] for row in rows if (now - local_time(row[3])).total_seconds() >= wait or any(_outranks(sides, table, row[0], other) for other in row[2])}
@@ -50,7 +51,11 @@ def settle_disputes(space: Space, index: Index, now: datetime | None = None, ove
                 by_source = ours is not None and others is not None and ours != others
                 newer = ours > others if by_source else current[claim_id][1] >= current[other][1]  # type: ignore[operator]
                 winner, loser = (claim_id, other) if mine > theirs or (mine == theirs and newer) else (other, claim_id)
-                if mine != theirs and alone((sides[claim_id], sides[other])):
+                rule = next((one for one, rival in ((claim_id, other), (other, claim_id)) if one in placed and overruled(facts, rival, one)), None)
+                if rule:
+                    winner, loser = (claim_id, other) if rule == claim_id else (other, claim_id)
+                    removes[loser] = f"lost a dispute with {winner}, a rule, which it can't be"
+                elif mine != theirs and alone((sides[claim_id], sides[other])):
                     removes[loser] = f"lost a dispute with {winner}, which you wrote"
                 else:
                     why = "the claim with more support stays" if mine != theirs else "the claim with the newer source stays" if by_source else "the newer claim stays"

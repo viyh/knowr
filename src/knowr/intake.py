@@ -65,12 +65,13 @@ def tell(
     now: datetime | None = None,
     refers: Sequence[str] = (),
     confirm_personal_data: bool = False,
+    sets_rules: bool = False,
 ) -> dict:
     """Stores a source on a new change branch and returns a receipt; returns the earlier receipt for a duplicate.
     sent_by has the IDs of the user and the client that sent it. refers names raw sources on main that its worksheet shows beside it. Text that looks like personal data is kept,
     redacted, or refused until the sender confirms it, as the space's personal_data settings say; lint sources quote
     claims already in the space and aren't checked. A defrag's source is never a duplicate, since it looks at what's
-    there now."""
+    there now. With sets_rules, what it says can be a standing rule, so it's no duplicate of a source that can't set one."""
     if channel not in CHANNELS:
         raise ValueError(f"unknown channel {channel!r}")
     text, note, marks = (text, note, {}) if channel in OWN_CHANNELS else _personal(space, text, note, confirm_personal_data, can_ask=channel != "vacuum")
@@ -84,7 +85,7 @@ def tell(
     repo = space.repo
     with repo.write_lock():
         stored = changes.stored_sources(repo)
-        earlier = None if channel in ("defrag", "check") else _find(repo, stored, checksum)
+        earlier = None if channel in ("defrag", "check") else _find(repo, stored, checksum, sets_rules)
         if earlier is not None:
             receipt = _receipt(repo, earlier)
             log.info("tell: source sha256:%s is already in space %s (%s)", checksum[:12], space.name, receipt["status"])
@@ -93,7 +94,7 @@ def tell(
         if base is None:
             raise RuntimeError(f"space {space.name} has no main branch")
         path = source_path(text, checksum, received, origin, EXTENSIONS[media_type], {item.path for item in stored})
-        envelope = _envelope(space, checksum, media_type, received, channel, client, sent_by, note, origin, refers, marks)
+        envelope = _envelope(space, checksum, media_type, received, channel, client, sent_by, note, origin, refers, marks, sets_rules)
         change = changes.new_id(repo)
         message = f"knowr: add source\n\nKnowr-Change: {change}\nKnowr-Source: sha256:{checksum}\n"
         files = {path: data, changes.envelope_path(path): (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()}
@@ -263,7 +264,7 @@ def _check(text: str, media_type: str, note: str | None) -> bytes:
 
 
 def _envelope(
-    space: Space, checksum: str, media_type: str, received: datetime, channel: str, client, sent_by, note, origin, refers: Sequence[str] = (), marks: Mapping | None = None
+    space: Space, checksum: str, media_type: str, received: datetime, channel: str, client, sent_by, note, origin, refers: Sequence[str] = (), marks: Mapping | None = None, sets_rules: bool = False
 ) -> dict:
     """The envelope stored beside a source; an origin that doesn't fit the schema rejects the source."""
     envelope = {
@@ -283,6 +284,8 @@ def _envelope(
         envelope["refers"] = list(refers)
     if marks:
         envelope["personal_data"] = dict(marks)
+    if sets_rules:
+        envelope["sets_rules"] = True
     try:
         return check(
             envelope,
@@ -372,13 +375,14 @@ def _scan(space: Space, text: str, note: str | None) -> None:
         raise SourceRejected("secret", message, tuple(problems))
 
 
-def _find(repo, stored: list[changes.StoredSource], checksum: str) -> changes.StoredSource | None:
-    """The stored source with this SHA-256, using the hash in its name to skip the rest."""
+def _find(repo, stored: list[changes.StoredSource], checksum: str, sets_rules: bool = False) -> changes.StoredSource | None:
+    """The stored source with this SHA-256, using the hash in its name to skip the rest. With sets_rules, only one that
+    can set rules."""
     for item in stored:
         hex_part = PurePosixPath(item.path).stem.rsplit("-", 1)[-1]
         if len(hex_part) >= 8 and checksum.startswith(hex_part):
             envelope = json.loads(repo.show(item.ref, changes.envelope_path(item.path)))
-            if checksum in (envelope.get("sha256"), envelope.get("redacted_from")):
+            if checksum in (envelope.get("sha256"), envelope.get("redacted_from")) and (not sets_rules or approvals.sets_rules(envelope)):
                 return item
     return None
 

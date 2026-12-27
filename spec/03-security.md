@@ -41,7 +41,7 @@ A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12
 
 | Type | Can have | Given by default | |
 |---|---|---|---|
-| `agent` | ask, tell, distill | ask, tell | |
+| `agent` | ask, tell, distill, rules | ask, tell | `rules` lets what it tells knowr be a standing rule ([09-review.md](09-review.md#who-sets-rules)). Its user needs to be able to tell |
 | `automation` | ask, tell | ask | Always expires |
 | `vacuum` | vacuum | vacuum | Its user needs to be able to tell |
 | `distill` | distill | distill | Belongs to no user, so only an administrator can add it. Its spaces are named, like any client's, or it has every space (`every_space`), new ones too |

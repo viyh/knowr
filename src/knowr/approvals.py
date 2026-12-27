@@ -57,6 +57,8 @@ class ClaimInfo:
     """Whether a person wrote one of its sources, in a file of their own or in the web UI."""
     general: bool = False
     """Whether one of those isn't a project's own file."""
+    can_rule: bool = False
+    """Whether it can be a standing rule, by the index's can_rule view."""
 
     @property
     def written(self) -> str:
@@ -196,6 +198,12 @@ def your_files(approvals: Mapping) -> list[str]:
 def yours(approvals: Mapping, envelope: Mapping) -> bool:
     """Whether a person wrote this source: in one of their own files, or as the space's owner."""
     return envelope.get("trust") == "owner" or (envelope.get("origin") or {}).get("label") in your_files(approvals)
+
+
+def sets_rules(envelope: Mapping) -> bool:
+    """Whether what a source says can be a standing rule: it's a file the vacuum collected, a person added it, or it came
+    from a client that may set rules."""
+    return envelope.get("channel") == "vacuum" or envelope.get("trust") == "owner" or envelope.get("sets_rules") is True
 
 
 def conclude(

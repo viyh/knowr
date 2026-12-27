@@ -45,7 +45,7 @@ SELECT v.claim_id, v.strength, v.valid_from, v.recorded_from,
     list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE NOT s.kept),
     list(DISTINCT coalesce(r.origin_project, '')) FILTER (WHERE r.origin_tool = 'projects' AND NOT s.kept),
     list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE r.trust = 'owner' OR list_contains(?, r.origin_label)),
-    coalesce(bool_or((r.trust = 'owner' OR list_contains(?, r.origin_label)) AND r.origin_tool IS DISTINCT FROM 'projects'), false), v.edited
+    coalesce(bool_or((r.trust = 'owner' OR list_contains(?, r.origin_label)) AND r.origin_tool IS DISTINCT FROM 'projects'), false), v.edited, v.claim_id IN (SELECT claim_id FROM can_rule)
 FROM current_claim v
 LEFT JOIN claim_source s ON s.claim_id = v.claim_id
 LEFT JOIN raw_source r ON r.path = s.raw_path
@@ -60,9 +60,9 @@ def known(con, rules: Mapping, senders: Senders) -> dict[str, ClaimInfo]:
     return {
         claim_id: ClaimInfo(
             strength, valid_from, local_time(recorded).date().isoformat(), sourced, frozenset(files or ()), frozenset(origins or ()), frozenset(projects or ()),
-            frozenset(map(senders.who, sent_by or ())), approvals.newest([*(wrote or []), local_time(edited).isoformat()] if edited else wrote or dates or ()), bool(wrote or edited), general,
+            frozenset(map(senders.who, sent_by or ())), approvals.newest([*(wrote or []), local_time(edited).isoformat()] if edited else wrote or dates or ()), bool(wrote or edited), general, can_rule,
         )  # fmt: skip
-        for claim_id, strength, valid_from, recorded, sourced, files, origins, sent_by, dates, projects, wrote, general, edited in con.execute(CLAIMS, [labels, labels]).fetchall()
+        for claim_id, strength, valid_from, recorded, sourced, files, origins, sent_by, dates, projects, wrote, general, edited, can_rule in con.execute(CLAIMS, [labels, labels]).fetchall()
     }
 
 
@@ -184,22 +184,31 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         origins = {ref: (envelope.get("origin") or {}).get("path") or refs[ref][0] for ref, envelope in envelopes.items()}
         senders = {ref: space.senders.who(sender(envelope)) for ref, envelope in envelopes.items()}
         dates = {ref: approvals.newest([(envelope.get("origin") or {}).get("modified_at") or envelope.get("received_at")]) for ref, envelope in envelopes.items()}
+        allowed = {ref for ref, envelope in envelopes.items() if approvals.sets_rules(envelope) or envelope.get("channel") in intake.OWN_CHANNELS}
+        files = {ref for ref, envelope in envelopes.items() if (envelope.get("origin") or {}).get("label") in approvals.your_files(space.approvals)}
+        if not ours:
+            submission = {**submission, "operations": keep_sources(submission["operations"], sheet, base, repo)}
+        permitted = resolve.permitted(
+            submission["operations"], base, claims, allowed, files, lambda sources: cited_words(sheet, sources), approvals.waits(space.approvals)["conflict"]
+        )
         if ours:
-            resolved = resolve.Resolved(list(submission["operations"]))
+            resolved = permitted
             if sheet.group.kind == "check":
-                resolved.operations, resolved.notes = follow.settle(resolved.operations, claims, lambda first, other: defrag.apart(rules, first, other))
+                resolved.operations, notes = follow.settle(resolved.operations, claims, lambda first, other: defrag.apart(rules, first, other))
+                resolved.notes += notes
             applied = Applied() if sheet.group.kind == "gather" else defrag.apply(base, resolved.operations, lambda: edits.new_claim_id(taken))
         else:
-            submission = {**submission, "operations": keep_sources(submission["operations"], sheet, base, repo)}
             yours = {ref for ref, envelope in envelopes.items() if approvals.yours(space.approvals, envelope)}
             folders = {ref: envelope["origin"].get("project") for ref, envelope in envelopes.items() if (envelope.get("origin") or {}).get("tool") == approvals.PROJECTS}
-            resolved = resolve.resolve(submission["operations"], base, claims, space.approvals, space.senders.priorities, senders, origins, dates, yours, folders)
+            resolved = resolve.resolve(permitted.operations, base, claims, space.approvals, space.senders.priorities, senders, origins, dates, yours, folders)
             try:
                 applied = apply_operations(base, resolved.operations, refs, lambda: edits.new_claim_id(taken))
             except OperationError:
                 log.warning("distill: change %s: the settled operations didn't apply, so they're applied as the agent sent them", sheet.change)
-                resolved = resolve.Resolved(list(submission["operations"]))
+                resolved = permitted
                 applied = apply_operations(base, resolved.operations, refs, lambda: edits.new_claim_id(taken))
+            else:
+                resolved.notes = [*permitted.notes, *resolved.notes]
         submission = {**submission, "operations": resolved.operations}
         own = {ref for ref, envelope in envelopes.items() if approvals.own(space.approvals, envelope.get("origin"))}
         decision = _decide(space.approvals, submission, applied, base, claims, envelopes, config, own)
@@ -307,6 +316,15 @@ def second_look(operations: Sequence[dict], base: Base, sheet: Worksheet) -> lis
                     message = f"{source['source']}#L{number} also says: {', '.join(more)}. If that's something new, use add_claim for it. If the line says the same as {operation['claim']} in other words, keep this"
                     found.append(Problem(index, "sources", message, kind="unlike"))
     return found
+
+
+def cited_words(sheet: Worksheet, sources: Sequence[Mapping]) -> str:
+    """The lines that sources cite, as one line of text, without headings and list marks."""
+    found = []
+    for source in sources:
+        lines = source_lines(sheet, source["source"])
+        found += [follow.MARK.sub("", lines[number - 1]).strip() for number in sorted(content_lines(lines) & set(range(source["from"], source["to"] + 1)))]
+    return " ".join(dict.fromkeys(found)).replace("[^", "[")
 
 
 def _claims_on_open_branches(repo: Repo, skip: str) -> set[str]:

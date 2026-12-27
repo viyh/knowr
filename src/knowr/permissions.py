@@ -8,7 +8,9 @@ from dataclasses import dataclass
 ASK, VIEW, TELL, DISTILL, DECIDE, SETTINGS, ERASE = "ask", "view", "tell", "distill", "decide", "settings", "erase"
 VACUUM = "vacuum"
 """Sending files with where each came from, which only the vacuum does."""
-PERMISSIONS = (ASK, TELL, DISTILL, VACUUM)
+RULES = "rules"
+"""Setting rules: what a client with this tells knowr can be a standing rule, which every agent starts with."""
+PERMISSIONS = (ASK, TELL, DISTILL, RULES, VACUUM)
 """What a client can be given, in the order it's shown."""
 
 ROLES = {
@@ -34,13 +36,13 @@ class ClientType:
 
 
 CLIENT_TYPES = {
-    "agent": ClientType((ASK, TELL), (ASK, TELL, DISTILL), part="mcp"),
+    "agent": ClientType((ASK, TELL), (ASK, TELL, DISTILL, RULES), part="mcp"),
     "automation": ClientType((ASK,), (ASK, TELL), dated=True),
     "vacuum": ClientType((VACUUM,), (VACUUM,), part="vacuum"),
     "distill": ClientType((DISTILL,), (DISTILL,), shared=True, part="distill"),
 }
 
-FROM_USER = {VACUUM: TELL}
+FROM_USER = {VACUUM: TELL, RULES: TELL}
 """What a user needs for their client to do something that no role names."""
 
 

@@ -55,7 +55,7 @@ The [reference](docs/reference.md) has every command and setting, and [Maintaini
 ## Ask the person first
 
 - Changing their agent's settings with `knowr connect --apply`. Run it with no answer first, and show them what it would change.
-- Adding, changing, or removing a client, such as to let an agent distill.
+- Adding, changing, or removing a client, such as to let an agent distill or set rules.
 - Resetting their password with `knowr setup --reset`.
 - Undoing or rejecting changes, or changing approval rules.
 - Erasing a source. It can't be undone, so the person runs `knowr erase` themselves; you can show them what would go with `--dry-run`.

@@ -19,6 +19,7 @@
     "user_id": {"type": "string", "description": "The ID of the user whose source it is. A source knowr writes itself has none.", "pattern": "^u_[a-z0-9]{12}$"},
     "client_id": {"type": "string", "description": "The ID of the client that sent it, if one did.", "pattern": "^c_[a-z0-9]{12}$"},
     "trust": {"enum": ["owner", "agent", "imported"]},
+    "sets_rules": {"const": true, "description": "What it says can be a standing rule: a person who signed in sent it, or a client that may set rules."},
     "note": {"type": ["string", "null"], "maxLength": 2000},
     "personal_data": {
       "type": "object",

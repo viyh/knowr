@@ -780,12 +780,12 @@ def _rules(snapshot: Snapshot, budget: int, project: projects.Project | None = N
     """The rules that fit in the budget, as text, and those claims; nothing if none fit. They come in the order of RULES,
     each kind in page order: the project's own, from Rules sections; what a person wrote in the project's own files or
     for every project, on any page, or told knowr as a rule; the rest of the policy pages; and what the person wrote in
-    the instructions that the session's tool loads itself."""
+    the instructions that the session's tool loads itself. What only clients that can't set rules said isn't one."""
     rows = snapshot.con.execute(
         """
         SELECT d.page, d.section, d.claim_id, d.line_from, d.text, p.kind, s.path FROM doc d JOIN page p ON p.path = d.page
         LEFT JOIN section s ON s.page = d.page AND s.ordinal = d.section
-        WHERE d.kind = 'claim' ORDER BY d.page, d.section, d.line_from
+        WHERE d.kind = 'claim' AND d.claim_id IN (SELECT claim_id FROM can_rule) ORDER BY d.page, d.section, d.line_from
         """
     ).fetchall()
     wrote = projects.wrote(snapshot.con, snapshot.your_files, project, tool)

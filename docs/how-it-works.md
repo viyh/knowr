@@ -150,6 +150,7 @@ stateDiagram-v2
 **The rest settles itself:**
 
 - **What you write wins** over what an agent noted, and the newer of two things you wrote wins over the older.
+- **Rules** change only by what you write, and what agents you [let set rules](connecting-agents.md#what-a-client-may-do) say.
 - **What you delete** from your own files goes from knowr too.
 - **A contradiction** between agents' notes keeps both claims, marked as disputed, and after a day the newer one stays.
 - **An older fact** that arrives late is kept as history, and an older file doesn't overwrite a claim from a newer one.
@@ -234,4 +235,4 @@ An agent that knows nothing about a space can call `ask` with no query to get it
 | **Archive** | Setting a claim or page aside, so searches and agents leave it out |
 | **Defrag** | Gathering, merging, and organizing the claims that are there |
 | **Vacuum** | What collects the memory files your agents keep |
-| **Standing rules** | The claims on `policy` pages, and those from your own instruction files, which agents get at the start of each session |
+| **Standing rules** | The claims on `policy` pages, and those from your own instruction files, which agents get at the start of each session. What an agent said is one only if [you let it set rules](connecting-agents.md#what-a-client-may-do). |

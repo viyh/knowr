@@ -60,7 +60,7 @@ With `folder`, ask finds the session's project and ranks what belongs to it high
 
 A map shows what a space covers, so an agent that knows nothing about it can find its way. It needs no model, and each space can turn it off (`map` in the config, [04-store.md](04-store.md)).
 
-- **No query:** `ask` starts with the space's standing rules, grouped by page and section and tagged as passages are, under a line that says where they're from, such as "Standing rules, from this project's own page and the space's policy pages:". They come in this order, each kind in page order:
+- **No query:** `ask` starts with the space's standing rules, grouped by page and section and tagged as passages are, under a line that says where they're from, such as "Standing rules, from this project's own page and the space's policy pages:". Only claims that can be rules are among them ([09-review.md](09-review.md#who-sets-rules)). They come in this order, each kind in page order:
   1. In a session whose folder belongs to a project ([12-interfaces.md](12-interfaces.md)), the project's own rules: the claims in `Rules` sections that are on the page whose file is named for the project's folder, or that came from the project's files.
   2. What a person wrote: claims on any page that cite a file they write for every project or one of this project's own (a label in `your_files`), and those on `policy` pages that they told knowr themselves (trust `owner`).
   3. The other claims on `policy` pages.

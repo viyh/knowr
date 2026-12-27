@@ -44,9 +44,20 @@ knowr client set claude-code-desk --allow ask --allow tell --allow distill
 
 An agent sees only the tools it may use, so start a new session after a change.
 
+Every agent starts its sessions with your standing rules, so an agent can't add one unless you let it, with `rules`:
+
+```bash
+knowr client set claude-code-desk --allow ask --allow tell --allow rules
+```
+
+- **Without `rules`,** a rule that an agent tells knowr is kept as an ordinary claim. Agents can find it by asking, but no session starts with it, and it doesn't change or remove a rule you have.
+- **What counts as yours** without any of this: the files the vacuum collects, what you add in the web UI or with `knowr tell` while signed in, what you approve in Review, and what you write on a page yourself.
+- **It applies to what an agent says from then on.** To make a rule of something it said before, add it yourself in the web UI. To take back a rule it set, use `knowr undo`.
+- **An agent that may `distill`** writes the claims for everyone's text, so let only one you trust do that too.
+
 | Type | May have | Starts with |
 |---|---|---|
-| `agent` | `ask`, `tell`, `distill` | `ask`, `tell` |
+| `agent` | `ask`, `tell`, `distill`, `rules` | `ask`, `tell` |
 | `automation`, for a script | `ask`, `tell` | `ask`, and it always has an end date |
 | `vacuum` | Sending memory files | The same |
 | `distill` | `distill`, in the spaces you name or every space (`--every-space`) | The same |

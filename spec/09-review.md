@@ -104,6 +104,20 @@ Before the operations are applied, knowr rewrites the ones whose case would wait
 
 Each rewrite adds a note to the change's reasons, such as `a new claim disputes kp2r8tc` or `kept an older fact about kp2r8tc as history, until 2026-11-02`.
 
+### Who sets rules
+
+A claim can be a standing rule ([10-ask.md](10-ask.md)) when one of its sources, other than those in its `keeps`, can set rules, or when a person approved it or wrote its text on the page. These sources can:
+
+- a file the vacuum collected, and anything with trust `owner`;
+- what a person who signed in tells knowr, but not over MCP, where it's an agent that tells it;
+- what a client with the `rules` permission tells knowr ([03-security.md](03-security.md#clients)), from when it has it (`sets_rules` in the envelope, [06-sources.md](06-sources.md)).
+
+Any other claim on a `policy` page, or in a `Rules` section, is an ordinary one: searches find it, and no session starts with it. A rule changes, and gets its words, only from sources that can set rules:
+
+- Any other source's `replace_claim`, `remove_claim`, or `flag_conflict` leaves the rule as it is. Text that says something the rule doesn't is added beside it.
+- When a source that can set rules repeats or updates a claim that can't be one, and the text has words from that claim that the cited lines don't, the cited lines' own words become a new claim, and the other stays as it is.
+- A merge of the two adds no word to the rule, or else both stay as they are. A check doesn't change a rule for a claim that can't be one, and a dispute between them goes to the rule.
+
 ### Project rules
 
 A rule from a project's own files holds only in that project, and a rule from any other file a person writes holds everywhere:

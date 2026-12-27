@@ -134,7 +134,7 @@ def test_automation_always_ends(clients, clock):
     assert clients.verify(token) is None and client.expired(clock.now)
 
 
-@pytest.mark.parametrize(("type", "most"), [("agent", {"ask", "tell", "distill"}), ("automation", {"ask", "tell"}), ("vacuum", {"vacuum"}), ("distill", {"distill"})])
+@pytest.mark.parametrize(("type", "most"), [("agent", {"ask", "tell", "distill", "rules"}), ("automation", {"ask", "tell"}), ("vacuum", {"vacuum"}), ("distill", {"distill"})])
 def test_a_type_can_never_have_more_than_its_most(clients, type, most):
     assert set(CLIENT_TYPES[type].most) == most and set(CLIENT_TYPES[type].given) <= most
     user, spaces = None if type == "distill" else SAM, (ME,)
