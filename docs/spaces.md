@@ -81,6 +81,48 @@ A laptop with a knowr of its own can keep read-only copies of the spaces that an
 
 Agents on the laptop ask the copies along with the laptop's own spaces, unless they name one.
 
+## An example: two laptops
+
+laptop1 keeps the knowledge. laptop2 has a knowr of its own, so it works on a train too, and links to laptop1's, which it has to reach [over HTTPS](security.md#network-access-and-tokens).
+
+1. **On laptop1,** make a space for what goes everywhere, and one for a project that both work on:
+
+   ```bash
+   knowr space create everywhere --user
+   knowr space create kiln-app
+   knowr device set laptop1 --space kiln-app --add
+   ```
+
+2. **Pick what laptop2 gets.** It gets `everywhere` without asking, since that's your own space:
+
+   ```bash
+   knowr client add copies --type copy --device laptop2
+   knowr device set laptop2 --space kiln-app
+   ```
+
+3. **On laptop2,** link to it, with the token that step 2 printed:
+
+   ```bash
+   knowr link https://knowr.example.com --rules
+   ```
+
+4. **Add a rule for both** on laptop1. Once it's [distilled](distill.md), agents on laptop2 follow it within a minute:
+
+   ```bash
+   echo "Indent with tabs." | knowr tell - --space everywhere
+   ```
+
+| What | Kept on | Agents on laptop1 | Agents on laptop2 |
+|---|---|---|---|
+| laptop1's own space | laptop1 | Read and add | Can't see it, or tell that it's there |
+| `everywhere` | laptop1 | Read and add | Read |
+| `kiln-app` | laptop1 | Read and add | Read |
+| laptop2's own space | laptop2 | Can't see it, or tell that it's there | Read and add |
+
+- **To take a project from laptop2,** run `knowr device set laptop2 --no-space kiln-app` on laptop1. Its copy is deleted the next time laptop2 connects.
+- **What laptop2 learns stays there.** For both to have it, add it on laptop1.
+- **If laptop2 needs to add to the shared spaces,** leave out its own knowr, and [connect its agents to laptop1's](connecting-agents.md#from-another-computer). They then need laptop1 to be on.
+
 ## If you lose a device
 
 `knowr device remove laptop2` stops the tokens of all its agents and its vacuum at once. What they sent stays, in the device's space too, and you can still read it. A knowr on it can't fetch copies any more, and deletes the ones it has the next time it connects.
