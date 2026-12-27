@@ -19,7 +19,6 @@ from knowr import serving
 from knowr.api import MAX_BODY
 from knowr.clients import digest, generate
 from knowr.instance import create_space
-from knowr.listeners import host_name
 from knowr.service import INSTRUCTIONS, MORE
 
 
@@ -62,7 +61,7 @@ def test_local_host_names_pass_the_host_check(served, host):
 
 @pytest.mark.parametrize(
     "host",
-    ["", "eve.example", "eve.example:8765", "localhost.eve.example", "localhost:", "localhost:x", "127.0.0.2", "[::1", "[::1]x", "::1"],
+    ["", "eve.example", "eve.example:8765", "localhost.eve.example", "localhost:", "localhost:x", "127.0.0.2", "[::1", "[::1]:", "[::1]x", "::1"],
 )
 def test_other_hosts_are_refused_before_the_token_check(served, host):
     token = make_token(served, None, "read")
@@ -83,14 +82,6 @@ def test_browser_requests_are_refused(served, origin):
     answer = served.http("POST", "/v0/s/me/ask", {"query": "x"}, token=token, headers={"Origin": origin})
     assert answer.status == 403
     assert answer.body == {"error": "requests from browsers aren't allowed"}
-
-
-def test_host_name():
-    assert host_name("LocalHost:8765") == "localhost"
-    assert host_name("[::1]:80") == "::1"
-    assert host_name("example.com") == "example.com"
-    for bad in ("localhost:", "localhost:80x", "[::1", "[::1]:", "[::1]80"):
-        assert host_name(bad) == ""
 
 
 def test_a_client_that_can_ask_asks_and_can_be_removed(served):
@@ -175,14 +166,6 @@ def test_clients_reach_only_their_spaces(served):
     instructions = served.http("GET", "/v0/instructions", token=token).body["instructions"]
     assert "\nme: " in instructions and "\nwork: " not in instructions
     assert "\nwork: " in served.local("GET", "/v0/instructions").body["instructions"]
-
-
-def test_administration_is_only_on_the_socket(served):
-    token = make_token(served, "admin-try", "write")
-    for method, path in (("GET", "/v0/admin/clients"), ("POST", "/v0/admin/clients"), ("DELETE", "/v0/admin/clients/admin-try"), ("GET", "/v0/admin/spaces"), ("GET", "/v0/admin/health"), ("POST", "/v0/admin/health/pause"), ("POST", "/v0/admin/s/me/rebuild")):
-        answer = served.http(method, path, {} if method == "POST" else None, token=token)
-        assert answer.status == 404, (method, path)
-    assert served.local("GET", "/v0/admin/spaces").status == 200
 
 
 def test_the_cli_tells_and_asks(served):

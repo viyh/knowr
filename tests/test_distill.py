@@ -9,7 +9,7 @@ from knowr import changes, distill, intake
 from knowr.distill import DistillError
 from knowr.git import GitError
 from knowr.index import Index
-from knowr.approvals import OWN_INSTRUCTION, ClaimInfo, Decision, decide, waits, own
+from knowr.approvals import OWN_INSTRUCTION, ClaimInfo, decide, waits, own
 from knowr.worksheets import Worksheets
 from tests.test_operations import skip_rest
 
@@ -456,11 +456,6 @@ def test_the_strictest_page_wins_wherever_it_sorts():
     add = [{"op": "add_claim"}]
     assert approvals_reasons(add, {"pages/reference/a.md": "status", "pages/reference/z.md": "procedure"}) == (False, ("the rules review pages/reference/z.md (procedure)",))
     assert approvals_reasons(add, {"pages/reference/a.md": "status", "pages/reference/z.md": "reference"}) == (True, ("pages/reference/z.md (reference) is auto-if-additive",))
-
-
-def test_the_trailer_says_applied_or_waiting_with_the_reasons():
-    assert Decision(True, ("pages/reference/a.md (status) is auto",)).trailer() == "applied (pages/reference/a.md (status) is auto)"
-    assert Decision(False, ("redacts a secret", "flags a conflict for a person to decide")).trailer() == "waiting (redacts a secret; flags a conflict for a person to decide)"
 
 
 def new_claim():

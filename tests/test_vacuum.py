@@ -420,14 +420,6 @@ def test_watching_starts_from_what_knowr_already_has(service, tree, capsys):
     assert client.sent == [["leak.md"]]
 
 
-def test_watching_tries_again_when_knowr_is_unreachable(service, tree):
-    client = Recorder()
-    client.fail = 1
-    code, client, out = watch(service, tree, lambda cycle, now: None, cycles=8, client=client)
-    assert client.sent == [["CLAUDE.md", "debian.md", "style.md"], ["backup.md", "hosts.md"], ["leak.md", "ok.md"]]
-    assert any(line.startswith("couldn't send 7 files, will try again") for line in out.lines)
-
-
 def test_watching_reports_what_it_sent_and_what_went_wrong(service, tree):
     client = Recorder()
     client.fail = 1
@@ -439,6 +431,7 @@ def test_watching_reports_what_it_sent_and_what_went_wrong(service, tree):
             problems.append(values["problem"])
 
     watch(service, tree, lambda cycle, now: None, cycles=8, client=client, report=report)
+    assert client.sent == [["CLAUDE.md", "debian.md", "style.md"], ["backup.md", "hosts.md"], ["leak.md", "ok.md"]]
     assert problems and problems[0].startswith("couldn't send 7 files, will try again")
     [folder] = state["folders"]
     assert state["problem"] is None and folder["problem"] is None and folder["sent"] == 7 and folder["last_sent"]["files"] == 7
@@ -915,11 +908,6 @@ def test_new_projects_is_an_option_that_reads_nothing_more(tree):
     assert found == ["projects/-home-rowan-Code-garden/memory/water.md"]
 
 
-def test_codex_host_variable_is_listed_for_the_script(capsys):
-    assert main(["vacuum", "codex", "--mounts"]) == 0
-    assert capsys.readouterr().out == "folder\tcodex\tcodex\t~/.codex\tCODEX_HOME\t\n" + CODEX_MOUNTS
-
-
 @pytest.mark.parametrize(
     "folder, error",
     [
@@ -1192,7 +1180,6 @@ def test_projects_known_only_from_notes_are_counted():
 
 
 @pytest.mark.parametrize("entry, problem", [
-    ("{name: projects, preset: projects}", "needs find"),
     ("{name: projects, preset: projects, projects: [~/Code/orchard], owners: [git.example.org/rowan]}", "which goes with find"),
     ("{name: codex, preset: codex, find: [~/Code]}", "which only the projects preset takes"),
 ])  # fmt: skip

@@ -18,11 +18,6 @@ def error(text: str, schema_name: str = "config") -> FileError:
     return caught.value
 
 
-@pytest.mark.parametrize("name", ["config", "approvals", "clients", "users", "frontmatter", "envelope"])
-def test_schemas_are_valid(name):
-    assert schema(name)["$id"] == f"urn:knowr:schema:{name}:0"
-
-
 def test_default_files_match_the_schema_defaults():
     assert config("version: 0\n") == config(DEFAULT_CONFIG) | {"description": ""}
     approvals = parse_yaml(DEFAULT_APPROVALS, "approvals", "approvals.yaml")

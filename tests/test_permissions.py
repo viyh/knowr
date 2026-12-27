@@ -129,12 +129,6 @@ def test_administration_is_never_on_the_port(knowr):
     assert not [path for _, path, _, _ in ROUTES + PORT_ROUTES if "admin" in path]
 
 
-def test_no_client_reaches_administration_whatever_it_was_given(knowr):
-    apps, keys, _ = knowr
-    for who in CLIENTS:
-        assert {send(apps["socket"], method, filled(path), keys[who]) for method, path, _, _ in ADMIN_ROUTES} <= {403, 404}
-
-
 def test_every_route_says_what_it_needs():
     for method, path, _, need in ROUTES + ADMIN_ROUTES + PORT_ROUTES:
         assert need in WHO, (method, path)

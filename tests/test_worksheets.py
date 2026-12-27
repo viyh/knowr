@@ -87,7 +87,7 @@ def test_the_correction_example_matches_the_spec(basic):
 def test_the_oldest_queued_change_comes_first_and_waiting_ones_wait_for_review(basic):
     space, index = basic
     first = intake.tell(space, "The NAS pool is called tank.\n", channel="cli", now=NOW)["change"]
-    second = intake.tell(space, "The router is an XT8.\n", channel="cli", now=NOW.replace(hour=11))["change"]
+    second = intake.tell(space, "The ferry leaves from pier 4.\n", channel="cli", now=NOW.replace(hour=11))["change"]
     assert worksheet(index).change == first
     assert worksheet(index, second).change == second
     hold(space, first)

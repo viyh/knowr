@@ -141,12 +141,7 @@ def test_vacuum_mounts_only_the_allowlist_read_only(claude):
         found[fields.get("src", fields["type"])] = fields["dst"]
     assert found == expected | {"knowr-run": "/run/knowr", "tmpfs": "/var/cache/knowr"}
     assert mounts(args).count("type=tmpfs,dst=/data,readonly") == 1
-
-
-def test_vacuum_never_mentions_a_decoy(claude):
-    result = run("knowr-vacuum", "claude-code", "--path", str(claude), "--print")
-    for decoy in DECOYS:
-        assert decoy not in result.stdout
+    assert not [decoy for decoy in DECOYS if decoy in result.stdout]
 
 
 def test_vacuum_reports_what_it_skips(claude):
@@ -549,19 +544,13 @@ def test_vacuum_never_mounts_an_excluded_folder(claude, docker, tmp_path, monkey
     assert folders_mounted == [f"{home}/.claude/CLAUDE.md", f"{home}/.claude/projects/alpha/memory", f"{home}/notes", f"{home}/vacuum.yaml"]
 
 
-@pytest.mark.parametrize(
-    "listing, status, error",
-    [
-        ("", 1, "can't use "),
-    ],
-)
-def test_vacuum_refuses_a_vacuum_file_it_cant_use(claude, docker, tmp_path, monkeypatch, listing, status, error):
-    listing_file, listed = vacuum_setup(tmp_path, claude, listing)
+def test_vacuum_refuses_a_vacuum_file_it_cant_use(claude, docker, tmp_path, monkeypatch):
+    listing_file, listed = vacuum_setup(tmp_path, claude, "")
     monkeypatch.setenv("FAKE_MOUNTS", str(listed))
-    monkeypatch.setenv("FAKE_STATUS", str(status))
+    monkeypatch.setenv("FAKE_STATUS", "1")
     result = run("knowr-vacuum", "--folders", str(listing_file))
     assert result.returncode == 1
-    assert error in result.stderr
+    assert "can't use " in result.stderr
     assert [call[0] for call in docker()] == ["inspect", "run"]
 
 
