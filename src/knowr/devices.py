@@ -38,7 +38,7 @@ class Device:
     @property
     def label(self) -> str:
         """What to call it."""
-        return self.name or "knowr's own device"
+        return (self.name or "knowr's own device") + (" (removed)" if self.removed else "")
 
     def gets(self, client: str | None = None) -> dict[str, bool]:
         """The spaces it has, its own first, or those that a client on it has, and whether each can be added to."""
