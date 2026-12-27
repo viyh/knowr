@@ -5,6 +5,7 @@ import { draw, go, link, refresh, state, titleOf, toast } from "./app.js";
 import { copier, count, date, day, difference, fill, full, h, icon, inline, marked, near, prose, short, time } from "./dom.js";
 import { archiver, arrival, openClaim, openErase, origin, quote, strength } from "./drawer.js";
 import { info, KINDS, mainPage } from "./help.js";
+import { usage, usesOf } from "./used.js";
 
 const CHANGES = {
   added: ["+", "Added"],
@@ -403,11 +404,12 @@ function around(path) {
 export async function pageView(path, view) {
   const page = await api.page(state.space, path);
   const raw = view === "raw";
+  const [last, often] = usage(usesOf(page.used.pages, page.path), page.used);
   const other = h("a", { class: "button", href: raw ? link("page", path) : link("page", path, "raw"), title: raw ? "Show the page as it reads" : "Show the page's Markdown file" }, icon(raw ? "pages" : "code"), raw ? "Page" : "Raw");
   return h("div", { class: "column" },
     h("header", { class: "heading page" }, h("div", null,
       h("p", { class: "path" }, page.path), h("h1", null, page.title),
-      h("p", { class: "facts" }, h("span", { class: "with-info" }, kind(page.kind), info(page.kind)), page.is_archived && h("span", { class: "with-info" }, h("span", { class: "tag" }, "Archived"), info("archive")), page.changed && h("span", { title: full(page.changed) }, `Changed ${date(page.changed)}`)),
+      h("p", { class: "facts" }, h("span", { class: "with-info" }, kind(page.kind), info(page.kind)), page.is_archived && h("span", { class: "with-info" }, h("span", { class: "tag" }, "Archived"), info("archive")), page.changed && h("span", { title: full(page.changed) }, `Changed ${date(page.changed)}`), h("span", { class: "with-info", title: often || null }, last, info("used"))),
       around(page.path),
       page.kind === "policy" && !page.is_archived && h("p", { class: "faint" }, "Agents get these rules at the start of every session."),
       !page.is_archived && keywordRow(page)),

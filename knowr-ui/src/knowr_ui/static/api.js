@@ -47,6 +47,8 @@ const path = (...parts) => "/api/" + parts.map(encodeURIComponent).join("/");
 const query = (values) => "?" + new URLSearchParams(values);
 
 export const spaces = async () => (await send("GET", path("spaces"))).spaces;
+export const log = (filters) => send("GET", path("log") + query(filters));
+export const logged = (id) => send("GET", path("log", id));
 export const health = () => send("GET", path("health"));
 export const control = (action, body) => send("POST", path("health", action), body);
 export const useModel = (name) => send("POST", path("model"), { model: name });
@@ -66,6 +68,7 @@ export const vacuum = () => send("GET", path("vacuum"));
 export const saveVacuum = (body) => send("POST", path("vacuum"), body);
 export const revoke = (token) => send("DELETE", path("tokens", token));
 export const overview = (space) => send("GET", path("s", space, "browse"));
+export const used = (space) => send("GET", path("s", space, "used"));
 export const page = (space, name) => send("GET", path("s", space, "browse", "page") + query({ path: name }));
 export const source = (space, name) => send("GET", path("s", space, "browse", "source") + query({ path: name }));
 export const claim = (space, id) => send("GET", path("s", space, "browse", "claims", id));

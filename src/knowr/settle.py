@@ -16,11 +16,11 @@ from knowr.words import one_line
 
 log = logging.getLogger("knowr.settle")
 
-def settle_disputes(space: Space, index: Index, now: datetime | None = None, over: list[str] | None = None) -> list[dict]:
+def settle_disputes(space: Space, index: Index, now: datetime | None = None, over: dict[str, str] | None = None) -> list[dict]:
     """Settles each dispute that has lasted longer than disputes.settle_after: the side with more support wins, or on
     a tie the claim whose newest source is newer, or else the one recorded later, and the other is removed. Each is a
     change of its own on main. A dispute with a claim that's gone ends at once, with nothing removed, and its claim is
-    added to over."""
+    added to over, with its page."""
     setting = (space.approvals.get("disputes") or {}).get("settle_after", "1d")
     wait = approvals.wait_seconds(setting)
     now = now or datetime.now().astimezone()
@@ -66,7 +66,7 @@ def settle_disputes(space: Space, index: Index, now: datetime | None = None, ove
             ended.add(claim_id)
         ends = _end_disputes(space, pages, {claim_id: disputes for claim_id, disputes in due if claim_id not in ended | removed}, removed, now)
     if over is not None:
-        over += ends
+        over |= ends
     if settled:
         log.info("settle: space %s: settled %d dispute(s) by time", space.name, len(settled))
     return settled
@@ -105,17 +105,18 @@ def _settle(space: Space, pages: dict[str, str], claim_id: str, rivals: list[str
     files = {page: text.encode("utf-8") for page, text in texts.items() if text != before[page]}
     commit = repo.make_commit(main, files, summary + "\n\n" + "\n".join([*trailers, decision]) + "\n", now.replace(microsecond=0).isoformat())
     review.fast_forward(space, commit)
-    return {"change": change, "kept": kept, "removed": list(removes), "commit": commit}
+    return {"change": change, "kept": kept, "removed": list(removes), "pages": sorted(before), "commit": commit}
 
 
-def _end_disputes(space: Space, pages: dict[str, str], disputes: dict[str, list[str]], removed: set[str], now: datetime) -> list[str]:
-    """Ends each claim's dispute with claims that are gone, in one commit on main, and returns those claims. The caller
-    holds the write lock."""
+def _end_disputes(space: Space, pages: dict[str, str], disputes: dict[str, list[str]], removed: set[str], now: datetime) -> dict[str, str]:
+    """Ends each claim's dispute with claims that are gone, in one commit on main, and returns those claims, each with its
+    page. The caller holds the write lock."""
     repo = space.repo
     main = repo.resolve(changes.MAIN)
     assert main is not None
     texts: dict[str, str] = {}
-    lines, ended = [], []
+    lines: list[str] = []
+    ended: dict[str, str] = {}
     for claim_id, others in disputes.items():
         gone = [other for other in others if other not in pages or other in removed]
         if not gone:
@@ -128,7 +129,7 @@ def _end_disputes(space: Space, pages: dict[str, str], disputes: dict[str, list[
             log.warning("settle: space %s: can't end the dispute of claim %s: %s", space.name, claim_id, error)
             continue
         lines.append(f"{claim_id} no longer disputes {', '.join(gone)}, which {'is' if len(gone) == 1 else 'are'} gone")
-        ended.append(claim_id)
+        ended[claim_id] = page
     if lines:
         message = "knowr: end disputes\n\n" + "\n".join(lines) + f"\n\n{distill.AUTO_DECISION}\n"
         commit = repo.make_commit(main, {page: text.encode("utf-8") for page, text in texts.items()}, message, now.replace(microsecond=0).isoformat())
@@ -170,7 +171,7 @@ def decide(space: Space, index: Index, claim_id: str, keep: list[str], remove: l
 def upkeep(space: Space, index: Index, now: datetime | None = None) -> dict:
     """One round of upkeep for a space: disputes settled by time, or over since a claim in them is gone, then waiting
     changes past apply_after."""
-    over: list[str] = []
+    over: dict[str, str] = {}
     settled = settle_disputes(space, index, now, over)
     expired = waiting.expire(space, now)
     return {"settled": settled, "over": over, "expired": expired}

@@ -14,15 +14,20 @@ The last two exist only if you started [unattended distilling](distill.md#leave-
 
 ## See what was used
 
-knowr keeps an access log in `logs/access` in the data folder: one line of JSON for everything it's asked or does, with when, by which client, and the claims and pages it touched. It never has what was asked or answered. It's kept for a year (`logs.keep`), a file for each day, and any tool that reads JSON Lines can search it. With [DuckDB](https://duckdb.org/), this lists the claims that agents and people used most:
+knowr keeps an access log in `logs/access` in the data folder: one line of JSON for everything it's asked or does, with when, by which client, and the claims and pages it touched. It never has what was asked or answered. It's kept for a year (`logs.keep`), a file for each day.
+
+- **To look through it,** open **Activity** in the web UI. It starts with what agents and people did in the last 7 days. Choose a longer period, an action, a client, or only what was refused or failed, or search for a page, a claim, a session, or a token. Click a line for everything that was kept of it.
+- **To find what's out of date,** open **Pages** and sort by **Least used**. Each page and claim also says when it was last used. That goes back only as far as the log does, so give a new log a few weeks. knowr never archives anything because it isn't used.
+
+Any tool that reads JSON Lines can search it too. With [DuckDB](https://duckdb.org/), this lists the claims that agents and people used most:
 
 ```bash
-duckdb -c "SELECT claim, count(*) AS uses, max(time) AS last FROM (SELECT unnest(claims) AS claim, time FROM read_json('$HOME/knowr/logs/access/*/*/*.jsonl') WHERE type = 'read' AND trigger IN ('call', 'prompt') AND outcome = 'ok') GROUP BY claim ORDER BY uses DESC LIMIT 20"
+duckdb -c "SELECT claim, count(*) AS uses, max(time) AS last FROM (SELECT unnest(claims) AS claim, time FROM read_json('$HOME/knowr/logs/access/*/*/*.jsonl') WHERE action = 'ask' AND trigger IN ('call', 'prompt') AND outcome = 'ok') GROUP BY claim ORDER BY uses DESC LIMIT 20"
 ```
 
 Leaving out the `session` and `auto` triggers leaves out session starts and what knowr does on its own. `knowr schema access` describes every field.
 
-**To see questions and answers too,** such as to find out why a search missed something, turn on **Debug log** on the Configuration page's General tab, or set `logs.debug`. It keeps them in `logs/debug` for a week (`logs.keep_debug`), each with the `id` of its line in the access log. It holds your prompts and quotes your notes, so turn it off when you're done.
+**To see questions and answers too,** such as to find out why a search missed something, turn on **Debug log** on the Configuration page's General tab, or set `logs.debug`. It keeps them in `logs/debug` for a week (`logs.keep_debug`), each with the `id` of its line in the access log, and Activity shows and searches them. It holds your prompts and quotes your notes, so turn it off when you're done.
 
 ## Update
 

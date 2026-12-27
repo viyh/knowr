@@ -22,7 +22,8 @@ What an agent gets from knowr is marked with where it came from, such as `review
 | **Review** | Changes waiting for your approval |
 | **Recent** | Changes that applied, and undoing them |
 | **Disputes** | Claims that contradict each other |
-| **Pages** | Every page, by kind, keyword, or when it changed |
+| **Pages** | Every page, by kind, keyword, when it changed, or how little it's used |
+| **Activity** | What agents asked and got, and everything else that was done |
 | **Health** | Whether each part of knowr is working, and what it's doing right now |
 | **Configuration** | Settings, models, and the folders the vacuum collects |
 

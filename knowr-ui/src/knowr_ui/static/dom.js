@@ -34,6 +34,9 @@ const ICONS = {
   recent: "M12 7v5l3.2 2M4.6 9A8 8 0 1 1 4 12M4 5v4h4",
   dispute: "M12 4v16M5 20h14M5 8h14M5 8l-2.5 6a2.8 2.8 0 0 0 5 0zM19 8l-2.5 6a2.8 2.8 0 0 0 5 0z",
   pages: "M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12h6M9 16h6",
+  back: "M19 12H5M11 6l-6 6 6 6",
+  log: "M4.5 5.5h15v13h-15zM8 9.5h8M8 12.5h8M8 15.5h5",
+  vacuum: "M5 6v5a7 7 0 0 0 14 0V6M5 6h4v4M19 6h-4v4M12 18v2.5",
   list: "M9 7h11M9 12h11M9 17h11M4.5 7v.01M4.5 12v.01M4.5 17v.01",
   tiles: "M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z",
   search: "M10.5 17a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13zM15.5 15.5 20 20",
@@ -80,6 +83,9 @@ export function icon(name) {
 /** The name of knowr's container, for commands. */
 /** A section with its title in a bar, and what goes beside the title, such as a status and its buttons. */
 export const box = (title, { beside, ...props }, ...content) => h("section", { class: "box", ...props }, h("header", { class: "box-head" }, h("h2", null, title), beside), content);
+
+/** Names with their values, in columns. */
+export const facts = (rows, look = "") => h("dl", { class: `facts-list ${look}` }, rows.filter(Boolean).map(([name, ...value]) => h("div", null, h("dt", null, name), h("dd", null, value))));
 
 export const CONTAINER = document.querySelector('meta[name="knowr-container"]').content;
 
@@ -200,6 +206,7 @@ export function difference(before, after) {
 }
 
 const DAY = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
+const DAY_AND_YEAR = new Intl.DateTimeFormat(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 const DATE = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
 const TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const FULL = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -209,10 +216,12 @@ export const date = (iso) => DATE.format(new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso
 export const time = (iso) => TIME.format(new Date(iso));
 export const full = (iso) => FULL.format(new Date(iso));
 
+/** A day by its name, with the year if it isn't this one. */
 export function day(iso) {
   const start = (moment) => new Date(moment.getFullYear(), moment.getMonth(), moment.getDate());
-  const days = Math.round((start(new Date()) - start(new Date(iso))) / 86400000);
-  return days === 0 ? "Today" : days === 1 ? "Yesterday" : DAY.format(new Date(iso));
+  const [now, then] = [new Date(), new Date(iso)];
+  const days = Math.round((start(now) - start(then)) / 86400000);
+  return days === 0 ? "Today" : days === 1 ? "Yesterday" : (then.getFullYear() === now.getFullYear() ? DAY : DAY_AND_YEAR).format(then);
 }
 
 /** A short date, such as "Dec 19". */
@@ -226,6 +235,15 @@ export function near(moment) {
     if (Math.abs(seconds) >= size) return AGO.format(Math.trunc(seconds / size), unit);
   }
   return seconds > 0 ? "in under a minute" : "just now";
+}
+
+/** A length of time, such as "4.5 s" or "2 h 5 min". */
+export function seconds(value) {
+  if (value < 60) return `${value < 10 ? Math.round(value * 10) / 10 : Math.round(value)} s`;
+  const minutes = Math.floor(value / 60);
+  if (minutes < 60) return `${minutes} min ${Math.floor(value % 60)} s`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} h ${minutes % 60} min` : count(Math.floor(hours / 24), "day");
 }
 
 export const count = (number, one, many = one + "s") => `${number.toLocaleString()} ${number === 1 ? one : many}`;

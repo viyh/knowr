@@ -1,9 +1,10 @@
 // The Health page: what each part of knowr is doing now. It asks every few seconds and redraws only what changed.
 
+import { CHANGES, activityList } from "./activity.js";
 import * as api from "./api.js";
 import { link, press, refresh, state } from "./app.js";
 import { connecting, guide } from "./connect.js";
-import { box, count, day, fill, full, h, hostCommand, icon, time } from "./dom.js";
+import { box, count, facts, fill, full, h, hostCommand, icon, seconds } from "./dom.js";
 import { TERMS, info } from "./help.js";
 
 const EVERY = 3000;
@@ -16,10 +17,6 @@ const HEIGHT = 46;
 const MANY = 10;
 const RANKS = ["bad", "wait", "", "good"];
 const SVG = "http://www.w3.org/2000/svg";
-const SIGNS = {
-  source: ["plus", "in"], applied: ["check", "good"], waiting: ["review", "wait"], queued: ["redo", ""], rejected: ["close", ""], undone: ["undo", "bad"],
-  model: ["restart", ""], pause: ["pause", "wait"], resume: ["play", "good"], restart: ["restart", ""], again: ["redo", ""], problem: ["alert", "bad"], part: ["health", ""], token: ["key", ""], "sign-in": ["key", ""], setting: ["sliders", ""],
-};
 
 let offset = 0;
 const opened = new Set();
@@ -31,13 +28,6 @@ const period = h("span", { class: "period" });
 
 // Values
 
-const seconds = (value) => {
-  if (value < 60) return `${value < 10 ? Math.round(value * 10) / 10 : Math.round(value)} s`;
-  const minutes = Math.floor(value / 60);
-  if (minutes < 60) return `${minutes} min ${Math.floor(value % 60)} s`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 48 ? `${hours} h ${minutes % 60} min` : count(Math.floor(hours / 24), "day");
-};
 const size = (bytes) => {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let index = 0;
@@ -80,7 +70,6 @@ const pace = (health) => watchers(health).map(({ status, paused, state: { queue,
 
 /** Text with a capital first and a period last. */
 const sentence = (text) => `${text.replace(/^./, (letter) => letter.toUpperCase()).replace(/[.\s]+$/, "")}.`;
-const facts = (rows, look = "") => h("dl", { class: `facts-list ${look}` }, rows.filter(Boolean).map(([name, ...value]) => h("div", null, h("dt", null, name), h("dd", null, value))));
 const none = (...text) => h("p", { class: "none" }, text);
 /** A change by its name, or by its ID when it has none, with a link to it. */
 const changeLink = ({ space, change, name }) => h("a", { href: `#/${encodeURIComponent(space)}/change/${encodeURIComponent(change)}`, class: name ? "" : "path", title: name || null }, name?.replace(/\.$/, "") || change);
@@ -549,15 +538,6 @@ function resources(health) {
 }
 const COLUMNS = ["Load", "Memory", "Disk"];
 
-function activity(health, redraw) {
-  if (!health.events.length) return none("Nothing yet.");
-  return longList("activity", MANY, health.events, (shown) => h("ol", { class: "log" }, shown.map((event) => {
-    const [sign, look] = SIGNS[event.kind] ?? ["info", ""];
-    return h("li", null, h("span", { class: `sign ${look}` }, icon(sign)), h("div", null, event.text, event.change && event.kind !== "rejected" && [" ", changeLink(event)]),
-      h("time", { datetime: event.when, title: full(event.when), class: "faint" }, day(event.when) === "Today" ? time(event.when) : `${day(event.when)}, ${time(event.when)}`));
-  })), redraw);
-}
-
 function metrics(health) {
   const { pages, claims, queued, disputes } = state.overview;
   const { searches, storage, vacuumed } = health;
@@ -619,9 +599,13 @@ export function follow(page, update, failed) {
   next();
 }
 
+/** The last things done, other than reading. */
+const latest = async () => (await api.log([...CHANGES, ["limit", MANY]])).records;
+
 /** The page, scrolled to one of its boxes if the address names it. */
 export async function healthView(wanted) {
-  let [health, agents] = await Promise.all([read(), api.setups()]);
+  let [health, agents, did] = await Promise.all([read(), api.setups(), latest()]);
+  health = { ...health, did };
   const live = h("p", { class: "live" });
   const boxes = {
     metrics: [h("div", { class: "metrics" }), metrics, (now) => [now.storage, now.searches, now.vacuumed, now.tokens, now.parts.map((part) => [part.part, part.state.totals]), state.overview, state.open]],
@@ -633,7 +617,7 @@ export async function healthView(wanted) {
     vacuum: [h("div"), (now) => vacuum(now, update), vacuums],
     connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.tokens, now.services, now.refused]],
     resources: [h("div"), resources, (now) => now.resources],
-    activity: [h("div"), (now) => activity(now, () => draw("activity")), (now) => now.events],
+    activity: [h("div"), (now) => (now.did.length ? activityList(now.did) : none("Nothing yet.")), (now) => now.did],
   };
   const heads = {
     distilling: [h("div", { class: "status-row" }), (now) => distillStatus(now, update), (now) => [STATUS.distilling(now), pace(now), now.distilling.model, watchers(now).map((part) => [part.id, part.status, part.paused, part.restarting, part.state.name, Boolean(part.state.problem), Boolean(part.state.working)])]],
@@ -650,9 +634,9 @@ export async function healthView(wanted) {
   const drawn = {};
   const reread = async () => {
     const now = await read();
-    health = { ...now, defrag: health.defrag };
-    if (health.events[0]?.when !== drawn.latest) await refresh();
-    drawn.latest = health.events[0]?.when;
+    const same = now.changed === health.changed;
+    const [did] = same ? [health.did] : await Promise.all([latest(), refresh()]);
+    health = { ...now, defrag: health.defrag, did };
     draw();
   };
   /** Defrag's numbers take longer after a change applies, so the rest of the page doesn't wait for them. */
@@ -674,7 +658,7 @@ export async function healthView(wanted) {
     fill(live, h("span", { class: "dot" }), h("span", null, `Live. knowr ${health.version}, running for `, since(health.started)));
     live.classList.remove("stale");
   };
-  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), GUIDES[name] && guide(...GUIDES[name])] }, name === "distilling" && boxes.model[0], name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)));
+  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), name === "activity" && h("a", { href: link("activity", "by=any") }, "See all"), GUIDES[name] && guide(...GUIDES[name])] }, name === "distilling" && boxes.model[0], name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)));
   draw();
   const page = h("div", { class: "column wide health" },
     h("header", { class: "heading" }, h("div", null, h("h1", null, "Health"), live)),

@@ -1,6 +1,7 @@
 """The web UI uses only knowr's API, never its code, so it can move to its own repo."""
 
 import ast
+import json
 import re
 import tomllib
 from pathlib import Path
@@ -59,3 +60,22 @@ def test_the_configuration_page_shows_every_setting():
     names = {node.targets[0].id: node.value for node in ast.parse(source).body if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)}
     held = {f"{name.value}.{key.value}" for name, file in zip(names["FILES"].keys, names["FILES"].values) for item in (*file.args, *(word.value for word in file.keywords)) if isinstance(item, ast.Tuple) for key in item.elts}
     assert len(shown) == len(set(shown)) and set(shown) == held
+
+
+def test_the_activity_page_has_words_for_every_action():
+    script = (STATIC / "activity.js").read_text()
+    schema = json.loads((ROOT.parent / "src" / "knowr" / "schemas" / "access.schema.json").read_text())["properties"]
+    types = dict(re.findall(r'^  (\w+): \["[^"]+", \{\n(.*?)^  \}\],', script[script.index("const TYPES = {") : script.index("const ACTIONS =")], re.MULTILINE | re.DOTALL))
+    actions = [name for body in types.values() for name in re.findall(r'^    "?([\w-]+)"?: \[', body, re.MULTILINE)]
+    assert sorted(types) == sorted(schema["type"]["enum"]) and sorted(actions) == sorted(schema["action"]["enum"])
+    assert set(re.findall(r'\["(?:trigger|outcome|type)", "(\w+)"\]', script)) <= {value for name in ("trigger", "outcome", "type") for value in schema[name]["enum"]}
+    for name, table in (("trigger", "WHY"), ("interface", "HOW")):
+        [words] = re.findall(rf"^const {table} = \{{(.*)\}};$", script, re.MULTILINE)
+        assert sorted(re.findall(r"(\w+): \"", words)) == sorted(schema[name]["enum"])
+
+
+def test_every_icon_a_script_asks_for_is_drawn():
+    drawn = set(re.findall(r'^  "?([\w-]+)"?: "M', (STATIC / "dom.js").read_text(), re.MULTILINE))
+    asked = {name for script in STATIC.glob("*.js") for name in re.findall(r'\bicon\("([\w-]+)"\)', script.read_text())}
+    asked |= set(re.findall(r'^    "?[\w-]+"?: \["[^"]+", "([\w-]+)"', (STATIC / "activity.js").read_text(), re.MULTILINE))
+    assert asked and asked <= drawn

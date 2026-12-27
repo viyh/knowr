@@ -534,7 +534,7 @@ def test_choosing_a_model_changes_only_that_setting(served, models, unchosen):
     assert served.cli("model", "use").stdout == "script\n"
     [row] = [line for line in served.cli("model", "list").stdout.splitlines() if line.endswith("distilling")]
     assert row.startswith("script")
-    assert "Distilling switched from down to script" in [event["text"] for event in served.local("GET", "/v0/admin/health").body["events"]]
+    assert ["distill.model", "script"] in [item["targets"] for item in served.local("GET", "/v0/admin/log?action=model").body["records"]]
 
 
 def test_a_model_that_cant_distill_isnt_chosen(served, fake, models, unchosen):

@@ -1,9 +1,10 @@
-// The panel that slides over a view with one claim's history, sources, and disputes.
+// The panel that slides over a view with the details of one thing, or with a form.
 
 import * as api from "./api.js";
 import { draw, go, link, refresh, state, titleOf, toast } from "./app.js";
 import { count, date, fill, full, h, icon, inline } from "./dom.js";
 import { info } from "./help.js";
+import { usage, usesOf } from "./used.js";
 
 const drawer = document.getElementById("drawer");
 const CHANNELS = {
@@ -18,23 +19,54 @@ const CHANNELS = {
   check: "a check",
 };
 let opener = null;
+let marked = null;
 let unsent = { text: "", note: "" };
-let showsClaim = false;
+let stays = false;
 let pressedInside = false;
 
 export function closeDrawer() {
   drawer.hidden = true;
   drawer.replaceChildren();
   drawer.onkeydown = null;
-  document.querySelector(".claim.open")?.classList.remove("open");
+  marked?.classList.remove("open");
+  marked = null;
   opener?.focus?.({ preventScroll: true });
   opener = null;
 }
 
-// A click outside an open claim closes it, and still does what it was for. The add form stays, since it can hold text.
+/** Shows the panel. from gets the focus back when it closes, and row is marked until then. */
+function show(from, row, keep) {
+  marked?.classList.remove("open");
+  marked = row ?? null;
+  marked?.classList.add("open");
+  opener = from ?? null;
+  stays = keep;
+  drawer.onkeydown = null;
+  drawer.hidden = false;
+}
+
+/** Opens the panel with a title, then with what build makes of what load finds. A click outside closes it, unless it stays.
+ * back, if there is one, returns to what the panel showed before. */
+export async function openPanel(title, load, build, { from, row, back, stays: keep = false } = {}) {
+  show(from, row, keep);
+  const close = h("button", { class: "quiet", "aria-label": "Close", onclick: closeDrawer }, icon("close"));
+  const head = h("header", null, h("strong", { class: "with-info" }, back && h("button", { class: "quiet", "aria-label": "Back", title: "Back", onclick: back }, icon("back")), title), close);
+  fill(drawer, head, h("p", { class: "faint" }, "Loading..."));
+  close.focus({ preventScroll: true });
+  let found;
+  try {
+    found = await load();
+  } catch (error) {
+    if (head.isConnected) fill(drawer, head, h("p", { class: "problem", role: "alert" }, error.message));
+    return;
+  }
+  if (head.isConnected) fill(drawer, head, build(found));
+}
+
+// A click outside the panel closes it, and still does what it was for. A form stays, since it can hold text.
 window.addEventListener("pointerdown", (event) => { pressedInside = drawer.contains(event.target); }, true);
 window.addEventListener("click", (event) => {
-  if (drawer.hidden || !showsClaim || pressedInside || drawer.contains(event.target)) return;
+  if (drawer.hidden || stays || pressedInside || drawer.contains(event.target)) return;
   opener = null;
   closeDrawer();
 }, true);
@@ -63,11 +95,8 @@ export function origin(source) {
 
 /** The form that adds something new to the space. */
 export function openAdd() {
-  document.querySelector(".claim.open")?.classList.remove("open");
-  opener = document.activeElement;
-  showsClaim = false;
+  show(document.activeElement, null, true);
   document.getElementById("toasts").replaceChildren();
-  drawer.hidden = false;
   const text = h("textarea", { rows: "9", placeholder: "A fact, a decision, a preference, or how something is done", "aria-label": "What to add", id: "add-text", oninput: () => (unsent.text = text.value) }, unsent.text);
   const note = h("input", { type: "text", id: "add-context", placeholder: "Where it's from, or what it's about", maxlength: state.overview.limits.note, value: unsent.note, oninput: () => (unsent.note = note.value) });
   const problem = h("p", { class: "problem", hidden: true, role: "alert" });
@@ -141,23 +170,9 @@ export function archiver(target, back, name) {
 }
 
 /** Shows what erasing a source takes out, and erases it once "erase" is typed. */
-export async function openErase(path) {
-  document.querySelector(".claim.open")?.classList.remove("open");
-  opener = document.activeElement;
-  showsClaim = false;
-  drawer.hidden = false;
-  const close = h("button", { class: "quiet", "aria-label": "Close", onclick: closeDrawer }, icon("close"));
-  const head = h("header", null, h("strong", { class: "with-info" }, "Erase for good", info("erase")), close);
-  fill(drawer, head, h("p", { class: "faint" }, "Looking for everything that came from it..."));
-  close.focus({ preventScroll: true });
-  let found;
-  try {
-    found = await api.erasing(state.space, path);
-  } catch (error) {
-    if (head.isConnected) fill(drawer, head, h("p", { class: "problem", role: "alert" }, error.message));
-    return;
-  }
-  if (!head.isConnected) return;
+export const openErase = (path) => openPanel(["Erase for good", info("erase")], () => api.erasing(state.space, path), (found) => erasing(path, found), { from: document.activeElement, stays: true });
+
+function erasing(path, found) {
   const part = (title, items, note) => items.length > 0 && h("section", null, h("h3", null, title), note && h("p", { class: "faint" }, note), h("ul", { class: "notes" }, items.map((item) => h("li", null, item))));
   const source = (name) => h("a", { class: "path", href: link("source", name) }, name.split("/").at(-1));
   const problem = h("p", { class: "problem", hidden: true, role: "alert" });
@@ -187,7 +202,7 @@ export async function openErase(path) {
   drawer.onkeydown = (event) => {
     if (event.key === "Enter" && event.target === typed) submit();
   };
-  fill(drawer, head,
+  return [
     part(count(found.versions.length, "source"), found.versions.map(source), found.versions.length > 1 && "This version of the file and every older one."),
     part(count(found.claims.length, "claim"), found.claims.map((claim) => [inline(claim.text), h("span", { class: "faint" }, ` On ${titleOf(claim.page)}`)])),
     found.earlier > 0 && h("p", { class: "faint" }, `${count(found.earlier, "claim")} that no page has now ${found.earlier === 1 ? "goes" : "go"} too.`),
@@ -198,29 +213,15 @@ export async function openErase(path) {
     found.pushed && h("p", { class: "callout" }, "This space was pushed to another git repository, which keeps its copy."),
     h("div", { class: "add-form" },
       h("p", null, "This can't be undone. It doesn't reach backups, copies of this space, other spaces, or what a model's provider was sent."),
-      h("label", { for: "erase-word" }, "Type erase to go on"), typed, problem, h("div", { class: "buttons" }, button)));
+      h("label", { for: "erase-word" }, "Type erase to go on"), typed, problem, h("div", { class: "buttons" }, button))];
 }
 
-export async function openClaim(id, from) {
-  document.querySelector(".claim.open")?.classList.remove("open");
-  from?.classList.add("open");
-  opener = from ?? null;
-  showsClaim = true;
-  drawer.hidden = false;
-  const close = h("button", { class: "quiet", "aria-label": "Close", onclick: closeDrawer }, icon("close"));
-  const head = h("header", null, h("code", null, id), close);
-  fill(drawer, head, h("p", { class: "faint" }, "Loading..."));
-  close.focus({ preventScroll: true });
-  let claim;
-  try {
-    claim = await api.claim(state.space, id);
-  } catch (error) {
-    if (head.isConnected) fill(drawer, head, h("p", { class: "problem" }, error.message));
-    return;
-  }
-  if (!head.isConnected) return;
+/** Opens a claim, with its history, sources, and disputes. */
+export const openClaim = (id, from, back) => openPanel(h("code", null, id), () => api.claim(state.space, id), details, { from, row: back ? from?.closest("tr, li") : from, back });
+
+function details(claim) {
   const [now, ...earlier] = claim.versions;
-  fill(drawer, head,
+  return [
     h("p", { class: "lead" }, inline(now.text)),
     h("p", { class: "facts" },
       h("span", { class: "with-info" }, strength(now), info("strength")),
@@ -230,12 +231,13 @@ export async function openClaim(id, from) {
     now.status === "archived" && h("p", { class: "callout with-info" }, `Archived ${date(now.archived)}. Searches and agents leave it out.`, info("archive")),
     !["current", "archived"].includes(now.status) && h("p", { class: "callout" }, `This claim was ${now.status === "replaced" ? "replaced" : "removed"}.`, now.reason && ` ${now.reason}`),
     h("p", null, "On ", h("a", { href: link("page", claim.page) }, titleOf(claim.page)), claim.section.length > 0 && `, under ${claim.section.join(" > ")}`),
-    ["current", "archived"].includes(now.status) && h("p", { class: "aside" }, archiver(id, now.status === "archived", "one claim")),
+    h("p", { class: "faint" }, `${usage(usesOf(claim.used.claims, claim.id), claim.used).filter(Boolean).join(": ")}. `, info("used")),
+    ["current", "archived"].includes(now.status) && h("p", { class: "aside" }, archiver(claim.id, now.status === "archived", "one claim")),
     claim.disputes.length > 0 && h("section", null, h("h3", null, "Disputed with ", info("dispute")),
       claim.disputes.map((rival) => h("button", { class: "claim", onclick: () => openClaim(rival.id) }, h("span", { class: "words" }, inline(rival.text))))),
     claim.sources.length > 0 && h("section", null, h("h3", null, claim.sources.length === 1 ? "Source" : "Sources"), claim.sources.map((source) => quote(source, source.quote))),
     earlier.length > 0 && h("section", null, h("h3", null, "Earlier versions ", info("history")),
       h("ol", { class: "history" }, earlier.map((version) => h("li", null,
         h("p", null, inline(version.text)),
-        h("p", { class: "faint" }, date(version.recorded), version.ended && ` to ${date(version.ended)}`, version.reason && `. ${version.reason}`))))));
+        h("p", { class: "faint" }, date(version.recorded), version.ended && ` to ${date(version.ended)}`, version.reason && `. ${version.reason}`)))))];
 }

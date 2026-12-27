@@ -1,5 +1,5 @@
-"""The access and debug logs: what a record holds, who a request says it's from, what's written, kept, and added up,
-and what a real service records."""
+"""The access and debug logs: what a record holds, who a request says it's from, what's written and kept, and what a
+real service records."""
 
 import json
 import time
@@ -32,9 +32,7 @@ def settings():
 
 @pytest.fixture
 def log(tmp_path, clock, settings):
-    made = Log(tmp_path / "logs", lambda: settings, lambda space, text: "swordfish" not in text, lambda: clock.now)
-    yield made
-    made.close()
+    return Log(tmp_path / "logs", lambda: settings, lambda space, text: "swordfish" not in text, lambda: clock.now)
 
 
 def lines(folder, name: str) -> list[dict]:
@@ -87,13 +85,14 @@ def test_every_action_has_the_type_the_schema_allows():
     assert set(access.TYPES) == set(allowed["action"]["enum"]) and set(access.TYPES.values()) == set(allowed["type"]["enum"])
 
 
-def test_a_line_cut_short_is_left_out_and_the_next_starts_its_own(log, clock, tmp_path):
-    log.write(record(clock, close=True))
+def test_a_line_cut_short_stays_and_the_next_starts_its_own(log, clock, tmp_path):
+    log.write(record(clock))
     [path] = (tmp_path / "logs" / "access").glob("*/*/*")
     with open(path, "a") as file:
         file.write('{"version":1,"id":"')
-    log.write(record(clock, close=False))
-    assert log.recent()["week"]["me"]["searches"] == 2 and path.read_text().count("\n") == 3
+    log.write(record(clock))
+    first, cut, last = path.read_text().splitlines()
+    assert json.loads(first)["id"] != json.loads(last)["id"] and cut == '{"version":1,"id":"'
 
 
 def test_the_debug_log_holds_text_only_while_its_on(log, clock, settings, tmp_path):
@@ -123,16 +122,6 @@ def test_a_problem_writing_is_kept_until_it_works_again(log, clock, tmp_path):
     assert log.problem is None
 
 
-def test_a_file_that_cant_be_read_is_a_problem_and_nothing_else(log, clock):
-    log.write(record(clock, token="laptop"))
-    [path] = log.files("access").values()
-    path.chmod(0o000)
-    assert log.recent()["tokens"] == [] and log.tokens() == {} and "can't read its logs" in log.problem
-    path.chmod(0o600)
-    clock.now += timedelta(minutes=1)
-    assert [item["token"] for item in log.recent()["tokens"]] == ["laptop"] and log.problem is None
-
-
 def test_old_files_go_and_that_is_recorded(log, clock, settings, tmp_path):
     settings.update(debug=True, keep="30d")
     asked = lambda: record(clock, text=access.Text(query="sails"))
@@ -150,41 +139,6 @@ def test_old_files_go_and_that_is_recorded(log, clock, settings, tmp_path):
     assert (last["mode"], last["targets"]) == ("logs", ["access/2026-02-07", "debug/2026-02-07", "debug/2026-02-08", "debug/2026-03-02"])
     log.expire()
     assert sum(path.read_text().count('"clean"') for path in log.files("access").values()) == 1
-
-
-def test_recent_use_adds_up_by_space_and_token(log, clock):
-    assert log.recent() == {"week": {}, "searches": {"hour": 0, "average": None}, "vacuumed": {"hour": 0}, "refused": {"count": 0, "last": None}, "tokens": []}
-    write = lambda **values: log.write(record(clock, **values))
-    clock.now = NOON - timedelta(days=8)
-    write(trigger="session", token="desk")
-    clock.now = NOON - timedelta(days=2)
-    write(trigger="session", mode="start", claims=["k111111"], token="laptop", client_version="1.2")
-    write(trigger="session", mode="start")
-    clock.now = NOON
-    write(trigger="prompt", sources=["raw/2026/03/2026-03-10-x-0a1b2c3d.md"], duration_ms=100)
-    write(mode="search", close=False, duration_ms=300)
-    write(mode="search", close=True, space="boats", duration_ms=200)
-    write(mode="page", duration_ms=200)
-    write(mode="search", outcome="refused", status=400)
-    write(action="view", mode="search", interface="web")
-    write(action="vacuum", sources=[f"raw/2026/03/2026-03-10-x-0a1b2c{number}d.md" for number in range(3)])
-    write(action="sign-in", mode="token", outcome="refused", status=401, space=None)
-    write(action="tell", outcome="refused", status=403, token="laptop")
-    found = log.recent()
-    names = ("sessions", "with_rules", "prompts", "with_notes", "searches", "nothing_close")
-    assert {space: tuple(counted[name] for name in names) for space, counted in found["week"].items()} == {"me": (2, 1, 1, 1, 1, 1), "boats": (0, 0, 0, 0, 1, 0)}
-    assert (found["searches"], found["vacuumed"], found["refused"]["count"]) == ({"hour": 4, "average": 0.2}, {"hour": 3}, 2)
-    [laptop] = found["tokens"]
-    assert (laptop["client"], laptop["requests"], datetime.fromisoformat(laptop["last"])) == ("codex", 2, NOON)
-    assert set(log.tokens()) == {"laptop", "desk"}
-
-
-def test_a_week_starts_at_midnight_in_knowrs_time_zone(log, clock, pacific):
-    for hour in (6, 8):
-        clock.now = datetime(2026, 3, 4, hour, 30, tzinfo=UTC)
-        log.write(record(clock, trigger="session"))
-    clock.now = NOON
-    assert log.recent()["week"]["me"]["sessions"] == 1
 
 
 # A real service

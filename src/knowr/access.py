@@ -1,8 +1,6 @@
 """The access log: a record of each operation, as a line of JSON in a file for each UTC day. It says who asked for what,
 how it went, and which claims, pages, sources, and changes it touched, never what a question, an answer, or a source
-says. The debug log, while it's on, keeps the text behind a record under the same ID.
-
-What Home and Health show about recent use is read from the access log."""
+says. The debug log, while it's on, keeps the text behind a record under the same ID."""
 
 import json
 import logging
@@ -15,8 +13,6 @@ from dataclasses import dataclass, field, fields
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
-
-import duckdb
 
 from knowr import __version__
 from knowr.instance import seconds
@@ -42,13 +38,6 @@ SESSION = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 REASON = re.compile(r"[a-z][a-z0-9-]{0,39}")
 MAX_NAME = 64
 MAX_PERSON = 200
-RECENT_DAYS = 7
-"""The days, today included, that recent() covers."""
-COLUMNS = {
-    "time": "TIMESTAMP", "action": "VARCHAR", "mode": "VARCHAR", "trigger": "VARCHAR", "outcome": "VARCHAR", "status": "BIGINT",
-    "space": "VARCHAR", "client": "VARCHAR", "client_version": "VARCHAR", "token": "VARCHAR", "duration_ms": "BIGINT",
-    "close": "BOOLEAN", "claims": "VARCHAR[]", "pages": "VARCHAR[]", "sources": "VARCHAR[]",
-}  # fmt: skip
 
 
 @dataclass
@@ -159,7 +148,7 @@ def records(action: str, mode: str | None = None) -> Callable:
 
 
 class Log:
-    """Writes the access and debug logs, deletes the files that are too old, and adds up recent use. settings gives the
+    """Writes the access and debug logs, and deletes the files that are too old. settings gives the
     logs section of config.yaml, and safe says whether a question, in the space named, holds no secret."""
 
     def __init__(self, folder: Path, settings: Callable[[], Mapping], safe: Callable[[str | None, str], bool] = lambda space, text: True, now: Callable[[], datetime] = lambda: datetime.now(UTC)):
@@ -167,20 +156,15 @@ class Log:
         self.settings = settings
         self.safe = safe
         self.now = now
-        self._unwritten: str | None = None
-        self._unread: str | None = None
         self.debugging: str | None = None
         """When the debug log was found to be on, or None while it's off."""
-        self._written = 0
-        self._recent: tuple[tuple, dict] | None = None
-        self._con: duckdb.DuckDBPyConnection | None = None
+        self.problem: str | None = None
+        """What kept the last record from being written."""
+        self.written = 0
+        """How many records were written since knowr started."""
+        self.changed: str | None = None
+        """The ID of the last one that was more than a look at something."""
         self._lock = threading.Lock()
-        self._reading = threading.Lock()
-
-    @property
-    def problem(self) -> str | None:
-        """What kept the last record from being written, or the log from being read."""
-        return self._unwritten or self._unread
 
     # Writing
 
@@ -199,12 +183,14 @@ class Log:
                 self._append("access", line)
                 if debug:
                     self._append("debug", debug)
-                self._written += 1
-                self._unwritten = None
+                self.written += 1
+                if line["type"] != "read":
+                    self.changed = line["id"]
+                self.problem = None
         except Exception as error:
-            if self._unwritten is None:
+            if self.problem is None:
                 log.exception("writing to the logs failed")
-            self._unwritten = f"knowr can't write its logs: {error.strerror if isinstance(error, OSError) and error.strerror else error}"
+            self.problem = f"knowr can't write its logs: {error.strerror if isinstance(error, OSError) and error.strerror else error}"
 
     def debug(self) -> bool:
         """Whether the debug log is on."""
@@ -273,98 +259,3 @@ class Log:
         """The day the last of the debug log's files goes, or None if there are none."""
         days = list(self.files("debug"))
         return (days[-1] + self._keeps("keep_debug") + timedelta(days=1)).isoformat() if days else None
-
-    # Reading
-
-    def recent(self) -> dict:
-        """What the log says of the last RECENT_DAYS days: what agents got from each space, each token's use, and the
-        requests the port refused; and of the last hour, the searches and the files the vacuum sent."""
-        now = self.now()
-        key = (self._written, int(now.timestamp() // 60))
-        with self._reading:
-            if self._recent is None or self._recent[0] != key:
-                self._recent = (key, self._add_up(now))
-            return self._recent[1]
-
-    def _add_up(self, now: datetime) -> dict:
-        start = datetime.combine(now.astimezone().date() - timedelta(days=RECENT_DAYS - 1), datetime.min.time()).astimezone()
-        con = self._read(start, "recent")
-        got = "len(claims) + len(pages) + len(sources) > 0"
-        week = con.execute(
-            f"""
-            SELECT space, count(*) FILTER (trigger = 'session'), count(*) FILTER (trigger = 'session' AND {got}),
-                   count(*) FILTER (trigger = 'prompt'), count(*) FILTER (trigger = 'prompt' AND {got}),
-                   count(*) FILTER (trigger = 'call' AND close IS NOT NULL), count(*) FILTER (trigger = 'call' AND NOT close)
-            FROM recent WHERE action = 'ask' AND outcome = 'ok' AND space IS NOT NULL GROUP BY space
-            """
-        ).fetchall()
-        hour = [_plain(now - timedelta(hours=1))]
-        searches, took = _one(con, "SELECT count(*), avg(duration_ms) FROM recent WHERE action = 'ask' AND outcome = 'ok' AND time > ?", hour)
-        (vacuumed,) = _one(con, "SELECT coalesce(sum(len(sources)), 0) FROM recent WHERE action = 'vacuum' AND time > ?", hour)
-        refused, last = _one(con, "SELECT count(*), max(time) FROM recent WHERE (action = 'sign-in' AND mode = 'token') OR (token IS NOT NULL AND status = 403)", [])
-        tokens = con.execute(
-            "SELECT token, arg_max(concat_ws(' ', client, client_version), time), max(time), count(*) FROM recent WHERE token IS NOT NULL GROUP BY token ORDER BY 3 DESC, 1"
-        ).fetchall()
-        names = ("sessions", "with_rules", "prompts", "with_notes", "searches", "nothing_close")
-        return {
-            "week": {row[0]: dict(zip(names, row[1:], strict=True)) for row in week},
-            "searches": {"hour": searches, "average": None if took is None else round(took / 1000, 3)},
-            "vacuumed": {"hour": int(vacuumed)},
-            "refused": {"count": refused, "last": last and _local(last)},
-            "tokens": [{"token": token, "client": client, "last": _local(used), "requests": count} for token, client, used, count in tokens],
-        }
-
-    def tokens(self) -> dict[str, str]:
-        """When each token was last used, as far back as the log goes."""
-        with self._reading:
-            con = self._read(None, "used")
-            return {token: _local(last) for token, last in con.execute("SELECT token, max(time) FROM used WHERE token IS NOT NULL GROUP BY token").fetchall()}
-
-    def _read(self, start: datetime | None, table: str) -> duckdb.DuckDBPyConnection:
-        """Reads the records since start into a table. A line that isn't a record is left out. If a file can't be read,
-        the table is empty, and that's a problem for the Health page."""
-        if self._con is None:
-            self._con = duckdb.connect(config={"autoinstall_known_extensions": False, "autoload_known_extensions": False, "memory_limit": "256MB", "threads": 2})
-            self._con.execute("SET allowed_directories = [?]", [f"{self.folder}/access/"])
-            self._con.execute("SET enable_external_access = false")
-            self._con.execute("SET lock_configuration = true")
-        first = None if start is None else start.astimezone(UTC).date()
-        paths = [str(path) for day, path in self.files("access").items() if first is None or day >= first]
-        try:
-            self._load(table, paths, start)
-            self._unread = None
-        except duckdb.Error as error:
-            if self._unread is None:
-                log.exception("reading the access log failed")
-            self._unread = f"knowr can't read its logs: {str(error).splitlines()[0]}"
-            self._load(table, [], start)
-        return self._con
-
-    def _load(self, table: str, paths: list[str], start: datetime | None) -> None:
-        assert self._con is not None
-        columns = ", ".join(f"{name}: '{kind}'" for name, kind in COLUMNS.items())
-        source = f"read_json(?, format = 'newline_delimited', columns = {{{columns}}}, ignore_errors = true)" if paths else f"(SELECT {', '.join(f'NULL::{kind} AS {name}' for name, kind in COLUMNS.items())} LIMIT 0)"
-        since = "" if start is None else " WHERE time >= ?"
-        self._con.execute(f"CREATE OR REPLACE TEMP TABLE {table} AS SELECT * FROM {source}{since}", [*([paths] if paths else []), *([] if start is None else [_plain(start)])])
-
-    def close(self) -> None:
-        with self._reading:
-            if self._con is not None:
-                self._con.close()
-                self._con = None
-
-
-def _one(con: duckdb.DuckDBPyConnection, sql: str, values: list) -> tuple:
-    row = con.execute(sql, values).fetchone()
-    assert row is not None
-    return row
-
-
-def _plain(moment: datetime) -> datetime:
-    """A moment as the log's time column has it: UTC, without a zone."""
-    return moment.astimezone(UTC).replace(tzinfo=None)
-
-
-def _local(moment: datetime) -> str:
-    """A time from the log in knowr's time zone, as the Health page shows times."""
-    return moment.replace(tzinfo=UTC).astimezone().isoformat(timespec="seconds")

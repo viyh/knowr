@@ -120,7 +120,7 @@ def test_a_sign_in_lasts_as_long_as_the_setting(ui):
         config.write_text(before)
 
 
-@pytest.mark.parametrize("path", ["/api/spaces", "/api/health", "/api/connect", "/api/s/me/browse", "/api/s/me/changes", "/api/s/me/recent"])
+@pytest.mark.parametrize("path", ["/api/spaces", "/api/health", "/api/log", "/api/connect", "/api/s/me/browse", "/api/s/me/used", "/api/s/me/changes", "/api/s/me/recent"])
 def test_every_request_needs_a_session(ui, path):
     assert ui.request("GET", path)[0] == 401
     assert ui.request("GET", path, session="wrong")[0] == 401
@@ -145,7 +145,9 @@ def test_only_review_and_browsing_get_through(ui, session, method, path):
 def test_health_shows_the_sign_in_and_that_the_web_ui_runs(ui, session):
     status, found, _ = ui.request("GET", "/api/health", session=session)
     assert status == 200 and {"name": "The web UI", "running": True} in found["services"]
-    assert "A browser signed in to the web UI" in [event["text"] for event in found["events"]]
+    [entered] = ui.request("GET", "/api/log?action=sign-in&outcome=ok&limit=1", session=session)[1]["records"]
+    assert entered["mode"] == "code" and ui.request("GET", f"/api/log/{entered['id']}", session=session)[1] == {"record": entered, "text": None}
+    assert ui.request("GET", "/api/s/me/used", session=session)[1]["days"] == 90
     assert found["problems"] == []
     status, answer, _ = ui.request("POST", "/api/health/pause", {"part": "vacuum"}, session=session)
     assert (status, answer["error"]) == (400, "the vacuum isn't running")
@@ -326,7 +328,8 @@ def test_settings_are_shown_saved_and_guarded(own):
     assert save({"approvals.wait.removal": False}, confirm=True)[0] == 200
     assert save({"config.ask.default_budget": 1})[0] == 400 and save({"config.version": 1})[0] == 400
     assert own.request("GET", "/api/s/me/settings", session=session)[1]["settings"]["config.ask.default_budget"]["value"] == 3000
-    assert "Settings changed in me" in str(own.request("GET", "/api/health", session=session)[1]["events"])
+    [first, *_] = own.request("GET", "/api/log?action=settings&outcome=ok", session=session)[1]["records"]
+    assert (first["client"], first["interface"], first["targets"]) == ("knowr-ui", "web", ["approvals.wait.removal"])
 
 
 def test_a_pages_keywords_can_be_changed(own):

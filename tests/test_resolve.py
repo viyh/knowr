@@ -177,7 +177,8 @@ def test_a_dispute_with_a_claim_thats_gone_ends_at_once_and_isnt_shown(space):
     index = Index(space)
     try:
         assert browse.disputes(space, index) == [] and browse.overview(space, index)["disputes"] == 0
-        assert settle.settle_disputes(space, index) == []
+        over: dict[str, str] = {}
+        assert settle.settle_disputes(space, index, over=over) == [] and over == {disputed: "pages/reference/ssh.md"}
         message = space.repo.run("log", "-1", "--format=%B", "main")
         assert f"{disputed} no longer disputes kp2r8tc, which is gone" in message and "Knowr-Remove" not in message
         assert claims(space)[disputed].footnote.disputes == () and claims(space)[disputed].text == CLAIM
@@ -202,7 +203,7 @@ def test_time_settles_a_dispute_for_the_newer_claim(space):
         assert settle.settle_disputes(space, index, datetime.now().astimezone() + timedelta(hours=1)) == []
         later = datetime.now().astimezone() + timedelta(days=2)
         [done] = settle.settle_disputes(space, index, later)
-        assert (done["kept"], done["removed"]) == ([disputed], ["kp2r8tc"])
+        assert (done["kept"], done["removed"], done["pages"]) == ([disputed], ["kp2r8tc"], ["pages/reference/ssh.md"])
     finally:
         index.close()
     now = claims(space)

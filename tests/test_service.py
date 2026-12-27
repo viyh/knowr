@@ -310,10 +310,10 @@ def test_requests_are_logged_without_secrets(served):
     assert "Authorization" not in served.logged()
 
 
-def test_health_shows_reports_requests_and_activity_without_any_text(served):
+def test_health_shows_reports_and_requests_without_any_text(served):
     token = make_token(served, "health-try", "write")
     served.http("POST", "/v0/s/me/ask", {"query": "kex"}, token=token)
-    change = tell(served, "The cellar door sticks when it rains.\n")["change"]
+    tell(served, "The cellar door sticks when it rains.\n")
     state = {"name": "qwen", "model": "qwen4", "space": "me"}
     body = {"id": "0123456789abcdef", "part": "distill", "every": 5, "state": state, "usage": None, "busy": 1.5, "loaded": {"memory": 9, "gpu": 9, "disk": 8}}
     assert served.local("POST", "/v0/admin/health/reports", body).status == 200
@@ -325,7 +325,6 @@ def test_health_shows_reports_requests_and_activity_without_any_text(served):
     assert [found["resources"]["model"][key] for key in ("name", "disk")] == ["qwen", 8]
     assert "health-try" in [item["token"] for item in found["tokens"]]
     assert found["searches"]["hour"] >= 1 and found["storage"]["used"] > 0
-    assert any(event["kind"] == "source" and event["change"] == change for event in found["events"])
     assert "cellar" not in json.dumps(found) and token not in json.dumps(found)
     assert "/v0/admin/health 200" not in served.logged()
 

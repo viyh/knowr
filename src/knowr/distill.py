@@ -255,6 +255,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         "added": applied.added,
         "replaced": applied.replaced,
         "removed": sorted(applied.removed),
+        "pages": sorted({*applied.texts, *applied.gone}),
         "joined": joined,
         "dropped": [_dropped(operation, found) for operation, found in dropped],
         "missed": [problem.field for problem in unused],

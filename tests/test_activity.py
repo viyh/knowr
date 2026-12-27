@@ -1,0 +1,331 @@
+"""Reading the access log: finding records a page at a time, when claims and pages were last used, what's added up, and
+what the API and a page of the web UI get."""
+
+import json
+import time
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from uuid import UUID
+
+import pytest
+
+from knowr import access, activity as reading, files
+from knowr.access import Log, Record, Text
+from knowr.activity import Activity, Filter, LogError
+
+NOON = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def clock():
+    return SimpleNamespace(now=NOON)
+
+
+@pytest.fixture
+def settings():
+    return {"keep": "365d", "debug": False, "keep_debug": "7d"}
+
+
+@pytest.fixture
+def log(tmp_path, clock, settings):
+    return Log(tmp_path / "logs", lambda: settings, now=lambda: clock.now)
+
+
+@pytest.fixture
+def activity(log):
+    made = Activity(log)
+    yield made
+    made.close()
+
+
+def record(clock, action: str = "ask", **values) -> Record:
+    """A record made at the clock's time, with an ID from the same time."""
+    made = int(clock.now.timestamp() * 1000)
+    found = Record(action=action, time=access.stamp(clock.now), **{"space": "me", "client": "codex", "interface": "mcp", "status": 200, **values})
+    found.id = str(UUID(int=made << 80 | UUID(found.id).int & (1 << 80) - 1))
+    return found
+
+
+def written(log, clock, moments, **values) -> list[str]:
+    """Writes a record at each moment, and returns their IDs, newest first."""
+    found = []
+    for clock.now in moments:
+        made = record(clock, **values)
+        log.write(made)
+        found.append(made.id)
+    return found[::-1]
+
+
+def ids(found: dict) -> list[str]:
+    return [item["id"] for item in found["records"]]
+
+
+def test_the_columns_are_the_schemas_fields():
+    assert (list(reading.ACCESS), list(reading.DEBUG)) == tuple(files.schema(name)["required"] for name in ("access", "debug"))
+
+
+def test_records_come_back_as_they_were_written_newest_first(log, activity, clock, tmp_path):
+    wrote = written(log, clock, [NOON - timedelta(days=1), NOON], claims=["k111111"], pages=["pages/boats.md"], close=True, found=3)
+    found = activity.find(Filter())
+    lines = [json.loads(line) for path in sorted((tmp_path / "logs").glob("access/*/*/*")) for line in path.read_text().splitlines()]
+    assert found == {"records": lines[::-1], "next": None} and ids(found) == wrote
+
+
+def test_pages_of_records_leave_none_out_and_repeat_none(log, activity, clock):
+    wrote = written(log, clock, [NOON - timedelta(hours=hours) for hours in range(60, 0, -5) for _ in range(2)])
+    seen, after = [], None
+    while True:
+        found = activity.find(Filter(), after, 5)
+        seen += ids(found)
+        after = found["next"]
+        if after is None:
+            break
+    assert sorted(seen) == sorted(wrote) and len(seen) == len(set(seen)) == 24
+    times = [item["time"] for item in activity.find(Filter(), None, 24)["records"]]
+    assert times == sorted(times, reverse=True)
+    with pytest.raises(ValueError, match="earlier answer"):
+        activity.find(Filter(), "yesterday")
+
+
+def test_a_search_stops_after_so_much_and_goes_on_from_there(log, activity, clock, monkeypatch):
+    written(log, clock, [NOON - timedelta(days=days) for days in range(9, 0, -1)])
+    [wanted] = written(log, clock, [NOON - timedelta(days=9)], client="agy")
+    monkeypatch.setattr(reading, "READ_AT_ONCE", 1)
+    monkeypatch.setattr(reading, "MOST_READ", 3 * min(path.stat().st_size for path in log.files("access").values()))
+    only, after, answers = Filter(fields={"client": ["agy"]}), None, []
+    while not answers or after:
+        answers.append(activity.find(only, after))
+        after = answers[-1]["next"]
+    assert len(answers) == 3 and [ids(found) for found in answers] == [[], [], [wanted]]
+    assert answers[0]["next"] == "2026-03-07T00:00:00.000Z"
+
+
+def test_only_the_files_it_needs_are_read(log, activity, clock, monkeypatch):
+    written(log, clock, [NOON - timedelta(days=days) for days in range(20, -1, -1)])
+    read = []
+    source = reading._source
+    monkeypatch.setattr(reading, "_source", lambda columns, paths: read.extend(path.stem for path in paths) or source(columns, paths))
+    assert len(ids(activity.find(Filter(since=NOON - timedelta(days=2), until=NOON - timedelta(hours=1))))) == 2
+    assert read == ["2026-03-10", "2026-03-09", "2026-03-08"]
+    read.clear()
+    monkeypatch.setattr(reading, "READ_AT_ONCE", 1)
+    assert len(ids(activity.find(Filter(), limit=2))) == 2 and read == ["2026-03-10", "2026-03-09", "2026-03-08"]
+
+
+def test_records_are_filtered_by_time_and_field(log, activity, clock):
+    [asked] = written(log, clock, [NOON], trigger="prompt")
+    [told] = written(log, clock, [NOON + timedelta(minutes=1)], action="tell", space="boats")
+    [refused] = written(log, clock, [NOON + timedelta(minutes=2)], action="tell", outcome="refused", status=422)
+    find = lambda **fields: ids(activity.find(Filter(fields=fields)))
+    assert find(trigger=["prompt"]) == [asked] and find(type=["write"]) == [refused, told]
+    assert find(type=["write"], outcome=["ok", "failed"]) == find(space=["boats"]) == [told]
+    assert find(trigger=["call", "prompt"]) == [refused, told, asked] and find(client=["none"]) == []
+    assert ids(activity.find(Filter(since=NOON + timedelta(minutes=1), until=NOON + timedelta(minutes=2)))) == [told]
+    with pytest.raises(ValueError, match="no colour"):
+        activity.find(Filter(fields={"colour": ["red"]}))
+
+
+def test_a_search_looks_through_names_and_the_debug_log(log, activity, clock, settings):
+    [kiln] = written(log, clock, [NOON], claims=["k111111"], pages=["pages/reference/workshop-kiln.md"], token="tablet")
+    settings["debug"] = True
+    [glaze] = written(log, clock, [NOON + timedelta(minutes=1)], pages=["pages/reference/glaze.md"], text=Text(query="How is Celadon mixed?", answer="With ash."))
+    find = lambda search: ids(activity.find(Filter(search=search)))
+    assert find("k111111") == find("KILN workshop") == find("tablet kiln") == [kiln]
+    assert find("celadon") == find("ash glaze") == [glaze] and find("reference") == [glaze, kiln]
+    assert find("kiln celadon") == find("100%") == find("'; drop table uses") == []
+    assert "Celadon" not in json.dumps(activity.find(Filter(search="celadon")))
+
+
+def test_one_record_comes_with_its_text(log, activity, clock, settings):
+    [plain] = written(log, clock, [NOON])
+    settings["debug"] = True
+    [kept] = written(log, clock, [NOON.replace(hour=23, minute=59, second=59, microsecond=999000)], text=Text(query="sails"))
+    assert activity.one(plain) == {"record": activity.find(Filter())["records"][1], "text": None}
+    found = activity.one(kept)
+    assert (found["record"]["id"], found["text"]["id"], found["text"]["query"]) == (kept, kept, "sails")
+    assert activity.one("none") is activity.one(str(UUID(int=1))) is activity.one(plain[:-1] + ("0" if plain[-1] != "0" else "1")) is None
+
+
+def test_uses_count_what_was_asked_for_and_starts_apart(log, activity, clock):
+    kiln, rules = "pages/reference/kiln.md", "pages/policy/rules.md"
+    written(log, clock, [NOON - timedelta(days=100)], claims=["k111111", "k222222"], pages=[kiln])
+    written(log, clock, [NOON - timedelta(days=2), NOON - timedelta(days=1)], claims=["k111111"], pages=[kiln], trigger="prompt")
+    written(log, clock, [NOON], claims=["k333333"], pages=[rules], trigger="session")
+    for values in ({"trigger": "auto"}, {"outcome": "refused"}, {"action": "view"}, {"space": "boats"}):
+        written(log, clock, [NOON], **{"claims": ["k222222"], "pages": [kiln], **values})
+    at = lambda moment: moment.astimezone().isoformat(timespec="seconds")
+    assert activity.used("me", "page") == {kiln: {"last": at(NOON - timedelta(days=1)), "times": 2, "starts": 0}, rules: {"last": None, "times": 0, "starts": 1}}
+    assert activity.used("me", "claim", ["k222222", "k999999"]) == {"k222222": {"last": at(NOON - timedelta(days=100)), "times": 0, "starts": 0}}
+    assert activity.used("me", "claim", []) == {} and set(activity.used("boats", "claim")) == {"k222222"}
+    assert activity.clients() == ["codex"] and activity.since() == "2025-11-30"
+
+
+def test_each_day_is_added_up_once_until_it_grows(log, activity, clock, monkeypatch):
+    written(log, clock, [NOON - timedelta(days=days) for days in range(5, -1, -1)], claims=["k111111"])
+    added = []
+    add = Activity._add
+    monkeypatch.setattr(Activity, "_add", lambda self, day, path: added.append(day.day) or add(self, day, path))
+    times = lambda: activity.used("me", "claim")["k111111"]["times"]
+    assert times() == 6 and added == [5, 6, 7, 8, 9, 10]
+    assert times() == 6 and len(added) == 6
+    written(log, clock, [NOON], claims=["k111111"])
+    assert times() == 7 and added[6:] == [10]
+    next(iter(log.files("access").values())).unlink()
+    assert times() == 6 and activity.since() == "2026-03-06"
+
+
+def test_a_line_that_isnt_a_record_is_left_out(log, activity, clock):
+    [first] = written(log, clock, [NOON], claims=["k111111"])
+    [path] = log.files("access").values()
+    with open(path, "ab") as file:
+        file.write(b'{"version":1,"id":"\n\xff\xfe\n[]\n{}\n{"id":"x","time":"soon","claims":7}\n\n')
+    [last] = written(log, clock, [NOON + timedelta(seconds=1)], claims=["k111111"])
+    assert ids(activity.find(Filter())) == [last, first] and activity.used("me", "claim")["k111111"]["times"] == 2
+    assert activity.problem is None
+
+
+def test_a_file_that_cant_be_read_is_a_problem_until_it_can(log, activity, clock):
+    written(log, clock, [NOON - timedelta(days=1), NOON], token="laptop")
+    [path, _] = log.files("access").values()
+    path.chmod(0o000)
+    assert activity.recent()["tokens"] == [] and "can't read its logs" in activity.problem
+    assert list(activity.tokens()) == ["laptop"] and activity.problem
+    with pytest.raises(LogError, match="can't read its logs"):
+        activity.find(Filter())
+    path.chmod(0o600)
+    clock.now += timedelta(minutes=1)
+    assert [item["requests"] for item in activity.recent()["tokens"]] == [2] and activity.problem
+    activity.catch_up()
+    assert activity.problem is None
+
+
+def test_a_file_that_cant_be_read_is_no_problem_once_its_gone(log, activity, clock):
+    written(log, clock, [NOON - timedelta(days=1), NOON])
+    [path, _] = log.files("access").values()
+    path.chmod(0o000)
+    activity.catch_up()
+    assert activity.problem
+    path.unlink()
+    activity.catch_up()
+    assert activity.problem is None
+
+
+def test_recent_use_adds_up_by_space_and_token(log, activity, clock):
+    assert activity.recent() == {"week": {}, "searches": {"hour": 0, "average": None}, "vacuumed": {"hour": 0}, "refused": {"count": 0, "last": None}, "tokens": []}
+    write = lambda **values: log.write(record(clock, **values))
+    clock.now = NOON - timedelta(days=8)
+    write(trigger="session", token="desk")
+    clock.now = NOON - timedelta(days=2)
+    write(trigger="session", mode="start", claims=["k111111"], token="laptop", client_version="1.2")
+    write(trigger="session", mode="start")
+    clock.now = NOON
+    write(trigger="prompt", sources=["raw/2026/03/2026-03-10-x-0a1b2c3d.md"], duration_ms=100)
+    write(mode="search", close=False, duration_ms=300)
+    write(mode="search", close=True, space="boats", duration_ms=200)
+    write(mode="page", duration_ms=200)
+    write(mode="search", outcome="refused", status=400)
+    write(action="view", mode="search", interface="web")
+    write(action="vacuum", sources=[f"raw/2026/03/2026-03-10-x-0a1b2c{number}d.md" for number in range(3)])
+    write(action="sign-in", mode="token", outcome="refused", status=401, space=None)
+    write(action="tell", outcome="refused", status=403, token="laptop")
+    found = activity.recent()
+    names = ("sessions", "with_rules", "prompts", "with_notes", "searches", "nothing_close")
+    assert {space: tuple(counted[name] for name in names) for space, counted in found["week"].items()} == {"me": (2, 1, 1, 1, 1, 1), "boats": (0, 0, 0, 0, 1, 0)}
+    assert (found["searches"], found["vacuumed"], found["refused"]["count"]) == ({"hour": 4, "average": 0.2}, {"hour": 3}, 2)
+    [laptop] = found["tokens"]
+    assert (laptop["client"], laptop["requests"], datetime.fromisoformat(laptop["last"])) == ("codex", 2, NOON)
+    assert set(activity.tokens()) == {"laptop", "desk"}
+
+
+def test_a_week_starts_at_midnight_in_knowrs_time_zone(log, activity, clock, pacific):
+    for hour in (6, 8):
+        clock.now = datetime(2026, 3, 4, hour, 30, tzinfo=UTC)
+        log.write(record(clock, trigger="session"))
+    clock.now = NOON
+    assert activity.recent()["week"]["me"]["sessions"] == 1
+
+
+# A real service
+
+
+def soon(find):
+    """What find returns, once it's something: a record is written after its answer is sent."""
+    deadline = time.monotonic() + 10
+    while not (found := find()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return found
+
+
+def newest(served, query: str, after: str | None = None) -> dict:
+    """The newest record that matches, once it isn't the one named."""
+    find = lambda: served.local("GET", f"/v0/admin/log?limit=1&{query}").body["records"]
+    return soon(lambda: [item for item in find() if item["id"] != after])[0]
+
+
+def test_the_log_is_served_a_page_at_a_time(served):
+    for number in range(3):
+        served.cli("tell", "-", input=f"Mooring {number} is free.\n")
+    served.cli("ask", "mooring")
+    newest(served, "type=read")
+    first = served.local("GET", "/v0/admin/log?type=write&type=read&limit=2").body
+    assert [item["action"] for item in first["records"]] == ["ask", "tell"] and first["starts"] and {"knowr", "knowr-cli"} <= set(first["clients"])
+    more = served.local("GET", f"/v0/admin/log?type=write&type=read&limit=9&after={first['next']}").body
+    assert [item["action"] for item in more["records"]] == ["tell", "tell"] and more["next"] is None and "clients" not in more
+    assert served.local("GET", "/v0/admin/log?since=2020-01-01T00:00:00Z&until=2020-02-01T00:00:00%2B01:00").body["records"] == []
+    for query, said in (("type=none", "there's no type"), ("limit=0", "from 1 to"), ("limit=201", "from 1 to"), ("since=2026-03-04", "with its zone"), ("until=soon", "with its zone"), ("after=x", "earlier answer")):
+        answer = served.local("GET", f"/v0/admin/log?{query}")
+        assert answer.status == 400 and said in answer.body["error"], query
+    assert served.http("GET", "/v0/admin/log").status in (401, 404)
+
+
+def test_looking_at_text_is_recorded_and_looking_at_the_log_isnt(served):
+    served.cli("ask", "--page", "pages/none.md")
+    asked = newest(served, "action=ask&outcome=refused")
+    assert served.local("GET", f"/v0/admin/log/{asked['id']}").body == {"record": asked, "text": None}
+    assert served.local("GET", "/v0/admin/log/none").status == 404
+    shown = served.local("GET", "/v0/admin/s/me/settings").body
+    change = {"settings": {"instance.logs.debug": True}, "versions": {name: file["version"] for name, file in shown["files"].items()}, "confirm": True}
+    assert served.local("POST", "/v0/admin/s/me/settings", change).status == 200
+    served.cli("ask", "anchor")
+    anchor = newest(served, "action=ask&search=anchor")
+    assert served.local("GET", f"/v0/admin/log/{anchor['id']}").body["text"]["query"] == "anchor"
+    seen = newest(served, "action=view")
+    assert (seen["mode"], seen["targets"]) == ("log", [anchor["id"]])
+    assert len(served.local("GET", "/v0/admin/log?action=view").body["records"]) == 1
+
+
+def test_a_page_and_a_claim_say_when_they_were_last_used(served):
+    path, text = "pages/reference/slipway.md", "The slipway winch takes 24 volts."
+    served.cli("tell", "-", input=f"{text}\n")
+    sheet = served.local("POST", "/v0/s/me/distill", {}).body
+    while text not in json.dumps(sheet["sources"]):
+        sheet = served.local("POST", "/v0/s/me/distill", {"change": next(item["change"] for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"] if "slipway" in json.dumps(item))}).body
+    operations = [
+        {"op": "create_page", "page": path, "kind": "reference", "title": "Slipway", "sections": ["Facts"], "keywords": None},
+        {"op": "add_claim", "page": path, "section": "Facts", "text": text, "sources": [{"source": "s1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None},
+    ]
+    done = served.local("POST", "/v0/s/me/distill", {"schema": "knowr.operations/0", "worksheet": sheet["worksheet"], "summary": "Adds the slipway", "operations": operations, "skipped": []}).body
+    [claim] = done["added"]
+    record = newest(served, f"action=distill&search={claim}")
+    assert done["status"] == "applied" and (record["mode"], record["claims"], record["pages"]) == ("submit", [claim], [path])
+    page = lambda: served.local("GET", f"/v0/admin/s/me/browse/page?path={path}").body["used"]
+    start = served.local("GET", "/v0/admin/log?limit=1").body["starts"]
+    assert page() == {"since": start, "days": 90, "pages": {}}
+    before = newest(served, "action=ask")["id"]
+    served.cli("ask", "slipway winch volts")
+    asked = newest(served, "action=ask", before)
+    assert asked["claims"] == [claim] and page()["pages"][path]["times"] == 1
+    assert served.local("GET", f"/v0/admin/s/me/browse/claims/{claim}").body["used"]["claims"][claim] == page()["pages"][path]
+    assert served.local("GET", "/v0/admin/s/me/used").body == page()
+    assert datetime.fromisoformat(page()["pages"][path]["last"]) == datetime.fromisoformat(asked["time"]).replace(microsecond=0)
+
+
+def test_health_says_when_something_changed(served):
+    changed = lambda: served.local("GET", "/v0/admin/health").body["changed"]
+    before = changed()
+    asked = newest(served, "action=ask")["id"]
+    served.cli("ask", "mooring")
+    newest(served, "action=ask", asked)
+    assert changed() == before
+    served.cli("tell", "-", input="The slip is dry.\n")
+    assert soon(lambda: changed() > before)

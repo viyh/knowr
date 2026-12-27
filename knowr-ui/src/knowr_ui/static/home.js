@@ -136,12 +136,12 @@ export async function homeView(at) {
     isNew() ? [heading("Welcome to knowr", "It remembers what you and your agents learn. This space is empty, so start with these."), first, status, box("Happening now", {}, doing)]
       : [heading("Home", [description && [description, h("br")], h("span", { class: "faint" }, `${count(pages.length, "page")} and ${count(claims, "claim")}`)]),
         status, box("Needs you", {}, need), box("Happening now", {}, doing), box(["Last 7 days ", info("week")], {}, used), rest, box("Latest changes", { beside: h("a", { href: link("recent") }, "See all") }, last)]);
-  let latest = health.events[0]?.when;
+  let latest = health.changed;
   const fresh = isNew();
   follow(page, async () => {
     health = await read();
-    if (health.events[0]?.when !== latest) {
-      latest = health.events[0]?.when;
+    if (health.changed !== latest) {
+      latest = health.changed;
       [, changes] = await Promise.all([refresh(), api.recent(state.space, "7d", FEW)]);
     }
     if (fresh !== isNew() && !document.querySelector("textarea")) return dispatchEvent(new HashChangeEvent("hashchange"));

@@ -121,12 +121,22 @@ def test_tell_then_ask_and_the_map(socket_path):
     assert envelope["client"]
 
 
-def health(socket_path: Path) -> dict:
+def get(socket_path: Path, name: str) -> dict:
     connection = http.client.HTTPConnection("localhost")
     connection.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     connection.sock.connect(str(socket_path))
-    connection.request("GET", "/v0/admin/health")
+    connection.request("GET", f"/v0/admin/{name}")
     return json.loads(connection.getresponse().read())
+
+
+def health(socket_path: Path) -> dict:
+    return get(socket_path, "health")
+
+
+def ended(socket_path: Path) -> tuple[str, str]:
+    """The client of the last session that ended, and how it ended in the access log."""
+    [last] = get(socket_path, "log?type=admin&limit=1")["records"]
+    return f"{last['client']} {last['client_version']}", last["action"]
 
 
 def test_an_open_session_shows_its_client_until_it_ends(socket_path):
@@ -142,7 +152,7 @@ def test_an_open_session_shows_its_client_until_it_ends(socket_path):
     [part] = session(socket_path, calls)
     assert part["part"] == "mcp" and part["state"]["client"].startswith("mcp") and part["state"]["last"] == "ask"
     assert health(socket_path)["parts"] == []
-    assert health(socket_path)["events"][0]["text"] == f"{part['state']['client']} disconnected"
+    assert ended(socket_path) == (part["state"]["client"], "disconnect")
 
 
 LEAVER = {"name": "leaver", "version": "1"}
@@ -169,7 +179,7 @@ def test_a_disconnected_session_ends_and_can_come_back(socket_path, method, hell
     assert process.wait(timeout=20) == 0
     process.stdin.close()
     process.stdout.close()
-    assert health(socket_path)["events"][0]["text"] == "leaver 1 was disconnected"
+    assert ended(socket_path) == ("leaver 1", "disconnect")
 
     async def calls(client):
         return text(await client.call_tool("ask", {}))

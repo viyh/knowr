@@ -220,7 +220,7 @@ def withdraw(space: Space, index: Index, now: datetime | None = None) -> dict | 
         commit = repo.make_commit(main, files, summary + "\n\n" + "\n".join([*trailers, distill.AUTO_DECISION]) + "\n", when)
         review.fast_forward(space, commit)
     log.info("follow: space %s: removed %d claim(s) whose lines a person took out", space.name, len(removed))
-    return {"change": change, "removed": removed, "summary": summary}
+    return {"change": change, "removed": removed, "pages": sorted({*applied.texts, *applied.gone}), "summary": summary}
 
 
 def _narrower(standing: Standing, gone: Mapping[str, str]) -> dict[str, str]:

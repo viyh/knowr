@@ -305,7 +305,6 @@ def test_choosing_from_the_command_line_and_the_api(serve, server):
     before = len(server.asked)
     assert running.local("POST", "/v0/admin/search-model/reindex").status == 200
     assert len(server.asked) > before
-    assert "Reindexing every claim" in [event["text"] for event in running.local("GET", "/v0/admin/health").body["events"]]
     server.status = 500
     refused = running.local("POST", "/v0/admin/search-model/reindex")
     assert refused.status == 400 and "answered 500" in str(refused.body)
@@ -316,4 +315,5 @@ def test_choosing_from_the_command_line_and_the_api(serve, server):
     health = running.local("GET", "/v0/admin/health").body
     assert (health["search"]["model"], health["distilling"]["models"]) == ("mine", []) and health["problems"] == []
     assert [item["url"] for item in health["search"]["models"]] == [None, server.url]
-    assert "Search switched from built-in to mine" in [event["text"] for event in health["events"]]
+    did = running.local("GET", "/v0/admin/log?type=admin&type=upkeep").body["records"]
+    assert {("model", "ok"), ("reindex", "ok"), ("reindex", "refused")} <= {(item["action"], item["outcome"]) for item in did}

@@ -26,15 +26,13 @@ def clock():
 @pytest.fixture
 def kept(tmp_path, clock, monkeypatch):
     monkeypatch.setattr(health, "usage", lambda: None)
-    return Health(tmp_path, tmp_path / "paused.yaml", clock)
+    made = Health(tmp_path, tmp_path / "paused.yaml", clock, record=lambda action, **values: made.did.insert(0, action if values.get("outcome", "ok") == "ok" else f"{action} {values['reason']}"))
+    made.did = []
+    return made
 
 
 def report(number=1, part="distill", state=None, **extra):
     return {"id": f"{number:016x}", "part": part, "every": 5, "state": {"name": "qwen"} if state is None else state, **extra}
-
-
-def texts(kept):
-    return [event["text"] for event in kept.snapshot()["events"]]
 
 
 def test_a_part_shows_its_latest_report(kept):
@@ -42,7 +40,7 @@ def test_a_part_shows_its_latest_report(kept):
     kept.report(report(state={"name": "qwen", "queue": 2}))
     [part] = kept.snapshot()["parts"]
     assert part["state"]["queue"] == 2 and part["status"] == "running"
-    assert texts(kept) == ["Distilling with qwen started"]
+    assert kept.did == ["start"]
 
 
 def test_a_watcher_that_goes_quiet_is_a_problem_until_it_reports_again(kept, clock):
@@ -55,7 +53,7 @@ def test_a_watcher_that_goes_quiet_is_a_problem_until_it_reports_again(kept, clo
     assert kept.snapshot()["problems"] == ["Distilling with qwen stopped reporting"]
     kept.report(report())
     assert kept.snapshot()["problems"] == []
-    assert texts(kept) == ["Distilling with qwen is reporting again", "Distilling with qwen stopped reporting", "Distilling with qwen started"]
+    assert kept.did == ["start", "stop lost", "start"]
 
 
 def test_a_watcher_that_stops_or_starts_over_is_no_problem(kept, clock):
@@ -78,7 +76,7 @@ def test_a_session_that_ends_or_goes_quiet_is_gone(kept, clock):
     kept.check()
     found = kept.snapshot()
     assert found["parts"] == [] and found["problems"] == []
-    assert texts(kept) == ["client 2 disconnected", "client 1 disconnected", "client 2 connected", "client 1 connected"]
+    assert kept.did == ["disconnect lost", "disconnect", "connect", "connect"]
 
 
 def test_what_a_part_says_is_wrong_is_a_problem(kept):
@@ -114,15 +112,12 @@ def test_a_report_that_isnt_one_is_refused(kept, body):
     assert kept.snapshot()["parts"] == []
 
 
-def test_only_so_many_parts_and_events_are_kept(kept, monkeypatch):
+def test_only_so_many_parts_are_kept(kept, monkeypatch):
     monkeypatch.setattr(health, "MAX_PARTS", 2)
     for number in (1, 2):
         kept.report(report(number, "mcp", {}))
     with pytest.raises(HealthError, match="at most 2 parts"):
         kept.report(report(3, "mcp", {}))
-    for number in range(health.KEEP_EVENTS + 5):
-        kept.event("source", str(number))
-    assert len(texts(kept)) == health.KEEP_EVENTS and texts(kept)[0] == str(health.KEEP_EVENTS + 4)
 
 
 def used(kept):
@@ -275,7 +270,7 @@ def test_a_session_told_to_disconnect_hears_it_with_its_next_report(kept):
     assert kept.disconnect(f"{2:016x}") == "claude-code"
     assert kept.report(report(2, "mcp", {"client": "claude-code"})) == {"disconnect": True}
     kept.report(report(2, "mcp", {}, ending=True))
-    assert texts(kept)[0] == "claude-code was disconnected"
+    assert kept.did[0] == "disconnect"
     for name in (f"{2:016x}", f"{1:016x}"):
         with pytest.raises(HealthError, match="isn't open"):
             kept.disconnect(name)
@@ -284,7 +279,7 @@ def test_a_session_told_to_disconnect_hears_it_with_its_next_report(kept):
 def test_pausing_one_folder_of_the_vacuum(kept, tmp_path):
     state = {"folders": [{"name": "notes"}, {"name": "codex"}]}
     kept.report(report(1, "vacuum", state))
-    assert kept.control("pause", "vacuum", "notes") == "vacuuming notes" and texts(kept)[0] == "Vacuuming notes was paused"
+    assert kept.control("pause", "vacuum", "notes") == "vacuuming notes"
     assert kept.report(report(1, "vacuum", state)) == {"folders": ["notes"], "paused": False, "restart": False, "again": []}
     [part] = kept.snapshot()["parts"]
     assert part["paused"] is False and part["held"] == ["notes"]
@@ -314,7 +309,6 @@ def test_pausing_distilling_and_the_vacuum(kept):
     kept.report(report(3, "vacuum", {"files": 1}))
     assert kept.control("pause", "distill") == "distilling" and kept.control("pause", "vacuum") == "the vacuum"
     assert kept.report(report(3, "vacuum", {}))["paused"] is True and kept.report(report(1))["paused"] is True
-    assert texts(kept)[:2] == ["The vacuum was paused", "Distilling was paused"]
     kept.control("resume", "vacuum")
     assert health.load_paused(kept.paused_file) == {"distill"}
 
@@ -372,7 +366,6 @@ def test_trying_a_change_again_reaches_the_model_that_gave_up_on_it(kept):
     assert kept.report(report(1, state=stuck))["again"] == [["me", "c0000000a"]]
     assert kept.report(report(2, state={"name": "claude"}))["again"] == []
     assert [part["again"] for part in kept.snapshot()["parts"]] == [[["me", "c0000000a"]], []]
-    assert texts(kept)[0] == "qwen was told to try a change again"
     assert kept.report(report(1, state={"name": "qwen", "failures": stuck["failures"][1:]}))["again"] == []
     for space, change in (("me", "c0000000a"), ("other", "c0000000b")):
         with pytest.raises(HealthError, match="no running model gave up on that change"):

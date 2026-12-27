@@ -14,12 +14,12 @@ from starlette.responses import JSONResponse, Response
 
 from knowr import __version__, archive, browse, choice, connect, distill, erase, files, intake, keywords, lint, members, review, settings, settle, waiting
 from knowr.access import TYPES, Record, records
+from knowr.activity import MOST, PAGE, USED_DAYS, Filter
 from knowr.ask import Narrow
 from knowr.children import Adapter
 from knowr.instance import DEFAULT_SPACE, Space, SpaceError, SpaceTaken, current_timezone, is_page_path
 from knowr.pages import KINDS
 from knowr.service import LOCKED, SIGN_IN_WAIT, ApiError, Caller, Service, StartError, check_files, log
-from knowr.words import plural
 from knowr.worksheets import DEFRAG_INSTRUCTIONS, INSTRUCTIONS as INTERPRET
 
 SINCE = re.compile(r"([1-9][0-9]{0,4})([hdw])")
@@ -130,8 +130,6 @@ async def tell_endpoint(request: Request) -> JSONResponse:
         )
     )
     record.sources, record.changes = [receipt["source"]], [receipt.get("change")]
-    sender = " ".join(part for part in (caller.token.name if caller.token else None, client) if part) or {"cli": "The command line"}.get(channel, channel)
-    service.health.event("source", f"{sender} sent a source", space.name, receipt.get("change"))
     return JSONResponse(receipt, background=BackgroundTask(service.refresh, space))
 
 
@@ -163,16 +161,10 @@ async def batch_endpoint(request: Request) -> JSONResponse:
     space = _space(request, write=True)
     token = caller.token.name if caller.token else None
     result = await run_in_threadpool(service.batch, space, items, client, token)
-    outcomes = [entry["status"] for entry in result["results"] if entry]
-    stored, rejected = outcomes.count("stored"), outcomes.count("rejected")
     record.sources = [entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"]
     record.changes = result["changes"]
-    if rejected:
+    if any(entry and entry["status"] == "rejected" for entry in result["results"]):
         record.reason = "some-refused"
-    if stored:
-        service.health.event("source", f"The vacuum sent {plural(stored, 'source')}", space.name)
-    if rejected:
-        service.health.event("problem", f"knowr rejected {plural(rejected, 'source')} from the vacuum", space.name)
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 
 
@@ -198,17 +190,11 @@ async def distill_endpoint(request: Request) -> JSONResponse:
     record.mode = "submit"
     space = _space(request, write=True)
     result = await run_in_threadpool(service.submit, space, body, agent)
-    status, who = result.get("status"), agent or "An agent"
     record.changes = [result.get("change"), *result.get("joined", ())]
-    if status == "invalid":
+    if result.get("status") == "invalid":
         record.outcome, record.reason = "refused", "invalid"
     else:
-        record.claims = [*result["added"], *result["replaced"], *result["removed"]]
-    if status in ("applied", "waiting"):
-        text = f"{who} distilled a change, and it {'applied' if status == 'applied' else 'waits for you'}"
-        service.health.event(status, text, space.name, result.get("change"))
-    elif status == "invalid" and result.get("tries_left", 1) <= 0:
-        service.health.event("problem", f"{who} used every try on a change, and it stays queued", space.name, result.get("change"))
+        record.claims, record.pages = [*result["added"], *result["replaced"], *result["removed"]], result["pages"]
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 
 
@@ -348,8 +334,6 @@ async def decide_change(request: Request) -> JSONResponse:
         await run_in_threadpool(review.redo, space, change, head)
         result = {"change": change, "status": "queued"}
     record.changes, record.pages = [change, result.get("again")], result.get("pages") or ()
-    text = {"undone": "undid a change", "applied": "approved a change", "rejected": "rejected a change", "queued": "sent a change back to be distilled again"}
-    service.health.event(result["status"], f"{by} {text[result['status']]}", space.name, change)
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 
 
@@ -380,9 +364,6 @@ async def recheck_changes(request: Request) -> JSONResponse:
     record.mode = "preview" if dry_run else None
     results = await run_in_threadpool(waiting.recheck, space, dry_run)
     record.changes = [item["change"] for item in results if item["changed"]]
-    for item in results:
-        if item["status"] == "applied" and not dry_run:
-            service.health.event("applied", "A waiting change applied under the current approval rules", space.name, item["change"])
     return JSONResponse({"space": space.name, "dry_run": dry_run, "changes": results}, background=BackgroundTask(service.refresh, space))
 
 
@@ -400,7 +381,19 @@ async def browse_page(request: Request) -> JSONResponse:
     record = _record(request)
     record.pages = [shown["path"]]
     record.claims = [item["id"] for section in shown["sections"] for item in section["items"] if item["type"] == "claim"]
-    return JSONResponse(shown)
+    used = await run_in_threadpool(_uses, service, space, page=[shown["path"]])
+    return JSONResponse({**shown, "used": used})
+
+
+async def show_uses(request: Request) -> JSONResponse:
+    """When each of a space's pages was last used."""
+    service, _ = _context(request)
+    return JSONResponse(await run_in_threadpool(_uses, service, _space(request), page=None))
+
+
+def _uses(service: Service, space: Space, **wanted: list[str] | None) -> dict:
+    """When pages or claims were last used, by path or ID, with the day the log starts and the days that uses are counted over."""
+    return {"since": service.activity.since(), "days": USED_DAYS, **{f"{kind}s": service.activity.used(space.name, kind, names) for kind, names in wanted.items()}}
 
 
 @records("keywords")
@@ -431,7 +424,7 @@ async def browse_claim(request: Request) -> JSONResponse:
     shown = await run_in_threadpool(browse.claim, service.index(space), request.path_params["claim"])
     record = _record(request)
     record.claims, record.pages = [shown["id"]], [shown["page"]]
-    return JSONResponse(shown)
+    return JSONResponse({**shown, "used": await run_in_threadpool(_uses, service, space, claim=[shown["id"]])})
 
 
 @records("view", "search")
@@ -483,7 +476,6 @@ async def ui_tell(request: Request) -> JSONResponse:
         lambda: intake.tell(space, body["source"], channel="ui", client="knowr-ui", note=body.get("note"), confirm_personal_data=bool(body.get("confirm_personal_data")))
     )
     record.sources, record.changes = [receipt["source"]], [receipt.get("change")]
-    service.health.event("source", "Someone added a source in the web UI", space.name, receipt.get("change"))
     return JSONResponse(receipt, background=BackgroundTask(service.refresh, space))
 
 
@@ -497,8 +489,8 @@ async def decide_dispute(request: Request) -> JSONResponse:
     space = _space(request, write=True)
     result = await run_in_threadpool(settle.decide, space, service.index(space), request.path_params["claim"], keep, remove, body.get("by") or "owner", body.get("reason") or "")
     record = _record(request)
-    record.person, record.claims, record.changes = body.get("by") or "owner", [*result["kept"], *result["removed"]], [result["change"]]
-    service.health.event("applied", f"{record.person} settled a dispute", space.name, result["change"])
+    record.person, record.changes = body.get("by") or "owner", [result["change"]]
+    record.claims, record.pages = [*result["kept"], *result["removed"]], result["pages"]
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 
 
@@ -514,7 +506,6 @@ async def set_archived(request: Request) -> JSONResponse:
     record.action, record.person = "unarchive" if back else "archive", name
     result = await run_in_threadpool(archive.archive, space, body["target"], name, back)
     record.claims, record.pages, record.changes = result["ids"], result["pages"], [result["change"]]
-    service.health.event("applied", f"{name} {'unarchived' if back else 'archived'} {plural(result['claims'], 'claim')}", space.name, result["change"])
     return JSONResponse(result, background=BackgroundTask(service.refresh, space))
 
 
@@ -562,9 +553,7 @@ async def ui_sign_in(request: Request) -> JSONResponse:
     service, _ = _context(request)
     body = _fields(await _body(request), {"code": (str,)})
     if not service.sign_ins.redeem(body.get("code") or ""):
-        service.health.event("problem", "Someone tried a web UI sign-in link that was used or had expired")
         raise ApiError(401, "that sign-in link was used already or has expired; run knowr ui for a new one")
-    service.health.event("sign-in", "A browser signed in to the web UI")
     return JSONResponse({"signed_in": True, "lasts": service.time("web_ui", "sign_in_lasts")})
 
 
@@ -578,8 +567,8 @@ async def show_health(request: Request) -> JSONResponse:
     found["container"] = service.container
     found |= await run_in_threadpool(service.used)
     found["debugging"] = service.logs.debugging if service.logs.debug() else None
-    if service.logs.problem:
-        found["problems"].append(service.logs.problem)
+    found["changed"] = service.logs.changed
+    found["problems"] += [problem for problem in (service.logs.problem, service.activity.problem) if problem]
     found["distilling"] = await run_in_threadpool(service.distilling)
     if found["distilling"]["problem"]:
         problem = found["distilling"]["problem"]
@@ -587,6 +576,53 @@ async def show_health(request: Request) -> JSONResponse:
     found["search"] = await run_in_threadpool(service.searching)
     if found["search"]["problem"]:
         found["problems"].append(f"Searches match words only: {found['search']['problem']}")
+    return JSONResponse(found)
+
+
+async def show_log(request: Request) -> JSONResponse:
+    """The access log's newest records that match, a page at a time. The first page has the clients there are to choose
+    from, and the day the log starts."""
+    service, _ = _context(request)
+    asked = request.query_params
+    known = files.schema("access")["properties"]
+    chosen = {name: asked.getlist(name) for name in ("type", "action", "trigger", "outcome", "client", "space") if name in asked}
+    for name, values in chosen.items():
+        if wrong := [value for value in values if value not in known[name].get("enum", values)]:
+            raise ApiError(400, f"there's no {name} {wrong[0]!r}; there are {', '.join(known[name]['enum'])}")
+    limit = asked.get("limit") or str(PAGE)
+    if not (limit.isascii() and limit.isdigit() and 0 < int(limit) <= MOST):
+        raise ApiError(400, f"limit is a number of records, from 1 to {MOST}")
+    wanted = Filter(_moment(asked, "since"), _moment(asked, "until"), chosen, asked.get("search") or "")
+    try:
+        found = await run_in_threadpool(service.activity.find, wanted, asked.get("after"), int(limit))
+    except ValueError as error:
+        raise ApiError(400, str(error)) from None
+    if "after" not in asked:
+        found |= {"clients": await run_in_threadpool(service.activity.clients), "starts": service.activity.since()}
+    return JSONResponse(found)
+
+
+def _moment(asked: Mapping[str, str], name: str) -> datetime | None:
+    if not asked.get(name):
+        return None
+    try:
+        moment = datetime.fromisoformat(asked[name])
+    except ValueError:
+        moment = None
+    if moment is None or moment.tzinfo is None:
+        raise ApiError(400, f"{name} is a time with its zone, such as 2026-03-04T08:00:00Z")
+    return moment
+
+
+async def show_logged(request: Request) -> JSONResponse:
+    """One record, with its text if the debug log has it. Showing text is recorded, as showing a page is."""
+    service, _ = _context(request)
+    found = await run_in_threadpool(service.activity.one, request.path_params["record"])
+    if found is None:
+        raise ApiError(404, "the access log has no such record")
+    if found["text"]:
+        record = _record(request)
+        record.action, record.mode, record.targets = "view", "log", [found["record"]["id"]]
     return JSONResponse(found)
 
 
@@ -608,8 +644,6 @@ async def use_model(request: Request) -> JSONResponse:
     used = await run_in_threadpool(choice.use, service.instance, body["model"])
     name, before = used["name"], used["before"]
     _record(request).targets = ["distill.model", name]
-    if before != name:
-        service.health.event("model", f"Distilling switched from {before} to {name}" if before else f"Distilling uses {name}")
     note = LOCKED if name in service.health.locked() else None
     return JSONResponse({"name": name, "model": used["model"], "before": before, "note": note})
 
@@ -629,7 +663,6 @@ async def use_search_model(request: Request) -> JSONResponse:
     before = await run_in_threadpool(service.search.use, name)
     _record(request).targets = ["search.model", name]
     if before != name:
-        service.health.event("model", f"Search switched from {before} to {name}")
         service.read_again()
     return JSONResponse({"name": name, "before": before, "enabled": service.search.listing()["enabled"]})
 
@@ -694,7 +727,6 @@ async def save_settings(request: Request) -> JSONResponse:
     body = _fields(await _body(request), {"settings": (dict,), "versions": (dict,), "confirm": (bool,)})
     found = await run_in_threadpool(settings.save, service.instance, space, body.get("settings") or {}, body.get("versions") or {}, bool(body.get("confirm")))
     _record(request).targets = list(body["settings"])
-    service.health.event("setting", f"Settings changed in {space.name}")
     if any(key.startswith("instance.search.") for key in body.get("settings") or {}):
         service.read_again()
     return JSONResponse(found)
@@ -712,7 +744,6 @@ async def save_model(request: Request) -> JSONResponse:
     body = _fields(await _body(request), {"entry": (dict,), "version": (str,), "confirm": (bool,)})
     found = await run_in_threadpool(settings.save_model, service.instance, name, body.get("entry") or {}, body.get("version"), bool(body.get("confirm")))
     _record(request).targets = [name]
-    service.health.event("setting", f"The model {name} was saved")
     if found["searches"] == name:
         service.read_again()
     return JSONResponse(found)
@@ -724,7 +755,6 @@ async def remove_model(request: Request) -> JSONResponse:
     name = request.path_params["name"]
     found = await run_in_threadpool(settings.remove_model, service.instance, name, request.query_params.get("version"))
     _record(request).targets = [name]
-    service.health.event("setting", f"The model {name} was removed")
     return JSONResponse(found)
 
 
@@ -741,7 +771,6 @@ async def save_vacuum(request: Request) -> JSONResponse:
     await run_in_threadpool(service.check_collected)
     found = await run_in_threadpool(settings.save_vacuum, service.instance, wanted, body.get("version"))
     _record(request).targets = [f"vacuum.{key}" for key in wanted]
-    service.health.event("setting", "The vacuum's settings changed")
     return JSONResponse({**found, "removed": await run_in_threadpool(service.check_collected)})
 
 
@@ -786,7 +815,6 @@ async def create_token(request: Request) -> JSONResponse:
         service.space(space, caller)
     token = await run_in_threadpool(service.tokens.create, name, spaces, scope)
     _record(request).targets = [name]
-    service.health.event("token", f"The {scope} token {name} was created")
     return JSONResponse({"name": name, "token": token, "spaces": sorted(set(spaces)), "scope": scope})
 
 
@@ -821,7 +849,6 @@ async def revoke_member(request: Request) -> JSONResponse:
     member = request.path_params["member"]
     revoked = await run_in_threadpool(service.tokens.revoke_member, member)
     _record(request).targets = [member, *revoked]
-    service.health.event("token", f"The tokens of {member} were revoked")
     return JSONResponse({"member": member, "revoked": revoked})
 
 
@@ -831,7 +858,6 @@ async def revoke_token(request: Request) -> JSONResponse:
     name = request.path_params["name"]
     await run_in_threadpool(service.tokens.revoke, name)
     _record(request).targets = [name]
-    service.health.event("token", f"The token {name} was revoked")
     return JSONResponse({"name": name, "revoked": True})
 
 

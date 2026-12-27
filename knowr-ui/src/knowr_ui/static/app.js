@@ -1,5 +1,6 @@
 // The web UI: signing in, the frame around every view, and moving between views.
 
+import { activityView } from "./activity.js";
 import * as api from "./api.js";
 import { CONTAINER, copier, count, fill, h, icon } from "./dom.js";
 import { configurationView } from "./configure.js";
@@ -17,6 +18,7 @@ const VIEWS = {
   review: reviewView,
   recent: recentView,
   disputes: disputesView,
+  activity: activityView,
   health: healthView,
   configuration: configurationView,
   guide: () => guide(link),
@@ -32,6 +34,7 @@ const NAV = [
   ["recent", "Recent", "recent"],
   ["disputes", "Disputes", "dispute"],
   ["pages", "Pages", "pages"],
+  ["activity", "Activity", "log"],
   ["health", "Health", "health"],
   ["configuration", "Configuration", "sliders"],
   ["guide", "How it works", "guide"],

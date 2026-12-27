@@ -17,6 +17,7 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from knowr import access, api, browse, choice, distill, files, intake, review, settings
+from knowr.activity import LogError
 from knowr.ask import AskError
 from knowr.children import Adapter, WebUI
 from knowr.health import HealthError
@@ -76,7 +77,7 @@ async def _not_found(request: Request, error: Exception) -> JSONResponse:
 
 
 async def _server_error(request: Request, error: Exception) -> JSONResponse:
-    if isinstance(error, (IndexBuildError, files.FileError)):
+    if isinstance(error, (IndexBuildError, files.FileError, LogError)):
         return _error(500, str(error))
     return _error(500, "knowr hit an error; the service log has the details")
 
@@ -260,6 +261,8 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
             Route("/v0/admin/spaces", api.new_space, methods=["POST"]),
             Route("/v0/admin/timezone", api.timezone),
             Route("/v0/admin/health", api.show_health),
+            Route("/v0/admin/log", api.show_log),
+            Route("/v0/admin/log/{record}", api.show_logged),
             Route("/v0/admin/health/reports", api.health_report, methods=["POST"]),
             Route("/v0/admin/health/disconnect", api.disconnect_session, methods=["POST"]),
             Route("/v0/admin/health/again", api.try_again, methods=["POST"]),
@@ -291,6 +294,7 @@ def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_H
             Route("/v0/admin/s/{space}/recheck", api.recheck_changes, methods=["POST"]),
             Route("/v0/admin/s/{space}/browse", api.browse_space),
             Route("/v0/admin/s/{space}/browse/page", api.browse_page),
+            Route("/v0/admin/s/{space}/used", api.show_uses),
             Route("/v0/admin/s/{space}/keywords", api.save_keywords, methods=["POST"]),
             Route("/v0/admin/s/{space}/browse/source", api.browse_source),
             Route("/v0/admin/s/{space}/browse/claims/{claim}", api.browse_claim),

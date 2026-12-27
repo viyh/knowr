@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any
 
 from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, review, searching, settings, settle, vacuum
+from knowr.activity import Activity
 from knowr.ask import Answer, answer, summary
 from knowr.git import GitError
 from knowr.health import Health, load_paused
@@ -18,7 +19,6 @@ from knowr.index import Index
 from knowr.instance import DEFAULT_SPACE, Instance, Space, SpaceError, configured_timezone, seconds
 from knowr.secrets import ScanError, scanner
 from knowr.tokens import Token, TokenStore
-from knowr.words import plural
 from knowr.worksheets import Worksheets
 
 log = logging.getLogger("knowr.service")
@@ -118,6 +118,7 @@ class Service:
         self.stop: Any = None
         self._log_settings: tuple[tuple | None, dict] | None = None
         self.logs = access.Log(instance.logs_dir, self.log_settings, self.no_secret)
+        self.activity = Activity(self.logs)
         self.health = Health(instance.root, instance.paused_file, chosen=self.chosen, folders=lambda: settings.vacuum_version(instance), interval=lambda: self.time("distill", "interval"), record=self.logs.did)
 
     def chosen(self) -> str | None:
@@ -160,13 +161,13 @@ class Service:
 
     def used(self) -> dict:
         """What the access log says of recent use, with only the tokens there are now."""
-        found = self.logs.recent()
+        found = self.activity.recent()
         created = {token["name"]: datetime.fromisoformat(token["created"]) for token in self.tokens.list()}
         return {**found, "tokens": [item for item in found["tokens"] if item["token"] in created and datetime.fromisoformat(item["last"]) >= created[item["token"]]]}
 
     def list_tokens(self) -> list[dict]:
         """Every token, with when it was last used."""
-        last = self.logs.tokens()
+        last = self.activity.tokens()
         found = []
         for token in self.tokens.list():
             used = last.get(token["name"])
@@ -207,7 +208,6 @@ class Service:
     def reindex(self) -> None:
         """Has the search model read every space's claims again, in the background. Changes nothing if it can't answer."""
         self.search.reconnect()
-        self.health.event("model", "Reindexing every claim")
 
         def reread() -> None:
             for name in self.instance.space_names():
@@ -368,8 +368,6 @@ class Service:
         self.refresh(space)
         done = [entry for entry in review.applied_changes(space.repo) if entry["change"] in result["changes"]]
         removed = sum(changes.op_counts(entry["ops"]).get("remove_claim", 0) for entry in done)
-        text = f"Stopped collecting {plural(len(left), 'file')}" + (f", and removed {plural(removed, 'claim')} that came only from there" if removed else "")
-        self.health.event("setting", text, space.name, result["changes"][0] if result["changes"] else None)
         self.logs.did("clean", "uncollected", space=space.name, changes=result["changes"], sources=[entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"])
         return removed
 
@@ -407,7 +405,6 @@ class Service:
             raise ApiError(409, "a change is being distilled, and what the model answers can quote its source; pause distilling or wait for it to finish, then try again")
         result = erase.erase(space, source, key, name, self.index(space).rebuild, self.instance.failed_runs)
         self.worksheets.forget(space.name)
-        self.health.event("applied", f"{name} erased a source", space.name, result["change"])
         return result
 
     def finish_erasing(self, space: Space) -> None:
@@ -428,8 +425,8 @@ class Service:
             log.exception("refreshing the index for space %s failed", space.name)
 
     def warm(self) -> None:
-        """Drops older versions of sources that are still waiting, then brings every space's index up to date, so
-        the first ask doesn't wait for it."""
+        """Drops older versions of sources that are still waiting, then brings every space's index up to date and adds
+        up the access log, so the first ask and the first page don't wait for it."""
         for name in self.instance.space_names():
             try:
                 space = self.instance.space(name)
@@ -441,6 +438,7 @@ class Service:
             except Exception:
                 log.exception("dropping replaced sources in space %s failed", space.name)
             self.refresh(space)
+        self.activity.catch_up()
         self.search.wake()
 
     def instructions(self, caller: Caller, spaces: bool = True) -> str:
@@ -489,12 +487,14 @@ class Service:
         return {**state, "working": {**working, "name": name}}
 
     def upkeep(self) -> None:
-        """One round of upkeep in every space: disputes settled by time, and waiting changes past apply_after. Deletes log files that are too old."""
+        """One round of upkeep in every space: disputes settled by time, and waiting changes past apply_after. Deletes log files that
+        are too old, and adds up the days of the access log that aren't yet."""
         self.search.wake()
         try:
             self.logs.expire()
         except OSError:
             log.exception("deleting old log files failed")
+        self.activity.catch_up()
         try:
             self.check_collected()
         except Exception:
@@ -513,14 +513,11 @@ class Service:
             except Exception:
                 log.exception("following or defragging space %s failed", name)
             if done["over"]:
-                self.logs.did("settle", space=name, claims=done["over"])
+                self.logs.did("settle", space=name, claims=done["over"], pages=done["over"].values())
             for item in done["settled"]:
-                self.logs.did("settle", space=name, claims=[*item["kept"], *item["removed"]], changes=[item["change"]])
-                self.health.event("applied", "A dispute settled on its own", name, item["change"])
+                self.logs.did("settle", space=name, claims=[*item["kept"], *item["removed"]], pages=item["pages"], changes=[item["change"]])
             for item in done["expired"]:
                 self.logs.did("apply", space=name, changes=[item["change"]], **({} if item["status"] == "applied" else {"outcome": "failed", "reason": "conflict"}))
-                text = "A waiting change applied after its wait" if item["status"] == "applied" else "A waiting change couldn't apply, so it's distilled again"
-                self.health.event(item["status"], text, name, item["change"])
             if done["settled"] or done["over"] or done["expired"]:
                 self.refresh(space)
 
@@ -534,8 +531,7 @@ class Service:
             if self._followed.get(space.name) == key or any(change.status == "queued" and change.id not in aside for change in changes.open_changes(space.repo)):
                 return 0
             if done := follow.withdraw(space, index):
-                self.health.event("applied", done["summary"], space.name, done["change"])
-                self.logs.did("clean", "withdrawn", space=space.name, claims=done["removed"], changes=[done["change"]])
+                self.logs.did("clean", "withdrawn", space=space.name, claims=done["removed"], pages=done["pages"], changes=[done["change"]])
                 self.refresh(space)
             checks = space.config["check"]
             if not checks["enabled"] or self.chosen() is None or "distill" in self.health.paused:
@@ -547,7 +543,6 @@ class Service:
                 return 0
             opened = follow.open_checks(space, found[: checks["limit"]])
             self.logs.did("check", "open", space=space.name, changes=[receipt["change"] for receipt in opened])
-            self.health.event("source", f"Checking related claims: {plural(len(opened), 'change')} to distill", space.name)
             self.refresh(space)
             return len(opened)
 
@@ -597,7 +592,6 @@ class Service:
             self._stage[space.name] = following
             if receipts:
                 self._opened[space.name] = len(receipts)
-                self.health.event("source", f"Defragging: {plural(len(receipts), 'change')} to distill", space.name)
                 if wait:
                     self.logs.did("defrag", "open", space=space.name, changes=[receipt["change"] for receipt in receipts])
                 self.refresh(space)
@@ -609,7 +603,7 @@ class Service:
             self.upkeep()
 
     def close(self) -> None:
-        self.logs.close()
+        self.activity.close()
         with self._lock:
             for index in self._indexes.values():
                 index.close()

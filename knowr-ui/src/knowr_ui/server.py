@@ -41,7 +41,7 @@ TIMEOUT = 120.0
 
 SPACE = r"s/[^/]+"
 ROUTES = [
-    ("GET", re.compile(r"spaces|health|connect")),
+    ("GET", re.compile(r"spaces|health|connect|log(/[^/]+)?")),
     ("POST", re.compile(r"health/(pause|resume|restart|disconnect|again)")),
     ("POST", re.compile(r"model|search-model(/reindex)?|restart")),
     ("DELETE", re.compile(r"(tokens|models)/[^/]+")),
@@ -50,7 +50,7 @@ ROUTES = [
     ("GET", re.compile(rf"{SPACE}/settings")),
     ("POST", re.compile(rf"{SPACE}/settings")),
     ("GET", re.compile(rf"{SPACE}/browse(/(page|source|search|disputes)|/claims/[^/]+)?")),
-    ("GET", re.compile(rf"{SPACE}/(recent|defrag|erase)")),
+    ("GET", re.compile(rf"{SPACE}/(recent|used|defrag|erase)")),
     ("GET", re.compile(rf"{SPACE}/changes(/[^/]+)?")),
     ("POST", re.compile(rf"{SPACE}/changes/[^/]+/(approve|reject|redo|undo)")),
     ("POST", re.compile(rf"{SPACE}/disputes/[^/]+")),

@@ -1,8 +1,11 @@
-// The Pages view: every page as a list or tiles, sorted, and narrowed by what it's for and by keyword.
+// The Pages view: every page as a list or tiles, sorted, and narrowed by what it's for and by keyword. When each was last
+// used comes a moment later, so the list doesn't wait for it.
 
+import * as api from "./api.js";
 import { go, link, state } from "./app.js";
 import { count, date, fill, h, icon, time } from "./dom.js";
 import { grouped, info, KINDS } from "./help.js";
+import { lately, leastUsed, usage, usesOf } from "./used.js";
 import { heading } from "./views.js";
 
 const SAVED = "knowr-pages";
@@ -11,6 +14,7 @@ const SORTS = {
   changed: ["Recently changed", (a, b) => (b.changed ?? "").localeCompare(a.changed ?? "")],
   title: ["Title", (a, b) => a.title.localeCompare(b.title)],
   claims: ["Most claims", (a, b) => b.claims - a.claims],
+  used: ["Least used", (a, b, uses) => leastUsed(usesOf(uses, a.path), usesOf(uses, b.path)) || (a.changed ?? "").localeCompare(b.changed ?? "")],
 };
 
 /** Hides the last buttons of a row that don't fit on its first line, but never the first few. */
@@ -43,6 +47,7 @@ export function pagesView(narrowed = "") {
   const keywords = new Set(wanted.getAll("keyword"));
   const chosen = choices();
   const box = h("div");
+  let used = null;
 
   const choose = (values) => {
     Object.assign(chosen, values);
@@ -119,23 +124,24 @@ export function pagesView(narrowed = "") {
     page.keywords.length > 0 && h("span", { class: "words" }, page.keywords.slice(0, 6).map((word, index) => [index > 0 && ", ", h("button", { class: "word", tabindex: "-1", title: `Show pages with the keyword ${word}`, onclick: () => { if (!keywords.has(word)) narrow(keywords, word); } }, word)]), page.keywords.length > 6 && ` +${page.keywords.length - 6}`));
   const tiles = (items) => h("div", { class: "cards" }, items.map(tile));
   const row = (page) => h("tr", { onclick: (event) => { if (!event.target.closest("a")) go("page", page.path); } },
-    h("td", null, h("a", { href: link("page", page.path) }, page.title)), h("td", null, KINDS[page.kind]), h("td", { class: "amount" }, page.claims.toLocaleString()), h("td", { class: "when" }, changed(page)));
+    h("td", null, h("a", { href: link("page", page.path) }, page.title)), h("td", { class: "for" }, KINDS[page.kind]), h("td", { class: "amount" }, page.claims.toLocaleString()), h("td", { class: "when" }, changed(page)),
+    h("td", { class: "used", title: used && usage(usesOf(used.pages, page.path), used).filter(Boolean).join(": ") }, used && lately(usesOf(used.pages, page.path))));
 
   const column = (sort, name, look) => {
     const here = chosen.sort === sort;
-    const down = (sort !== "title") !== chosen.reverse;
+    const down = !["title", "used"].includes(sort) !== chosen.reverse;
     return h("th", { scope: "col", class: look, "aria-sort": here ? (down ? "descending" : "ascending") : null },
       h("button", { class: "link", "data-act": `sort by ${sort}`, onclick: () => choose({ sort, reverse: here && !chosen.reverse }) }, name, here && h("span", { "aria-hidden": "true" }, down ? "\u2193" : "\u2191")));
   };
   const table = (items) => h("div", { class: "box page-list" }, h("table", null,
-    h("thead", null, h("tr", null, column("title", "Title"), h("th", { scope: "col" }, "For"), column("claims", "Claims", "amount"), column("changed", "Changed", "when"))),
+    h("thead", null, h("tr", null, column("title", "Title"), h("th", { scope: "col", class: "for" }, "For"), column("claims", "Claims", "amount"), column("changed", "Changed", "when"), column("used", "Last used", "used"))),
     h("tbody", null, items.map(row))));
 
   const redraw = () => {
     const act = box.contains(document.activeElement) ? document.activeElement.dataset.act : null;
     const found = pages.filter((page) => isFor(page) && hasKeywords(page));
     const order = (items) => {
-      const sorted = [...items].sort((a, b) => SORTS[chosen.sort][1](a, b) || a.title.localeCompare(b.title));
+      const sorted = [...items].sort((a, b) => SORTS[chosen.sort][1](a, b, used?.pages ?? {}) || a.title.localeCompare(b.title));
       return chosen.reverse ? sorted.reverse() : sorted;
     };
     const groups = chosen.sort === "title" ? grouped(found).map((group) => ({ ...group, pages: order(group.pages) })) : [{ pages: order(found) }];
@@ -146,6 +152,7 @@ export function pagesView(narrowed = "") {
     if (act) box.querySelector(`[data-act="${CSS.escape(act)}"]`)?.focus();
   };
   redraw();
+  api.used(state.space).then((found) => { used = found; redraw(); }, () => {});
 
   return h("div", { class: "column wide" }, heading(["Pages ", info("page")], description), box);
 }

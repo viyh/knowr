@@ -1,11 +1,11 @@
 """What the web UI's Health page shows: what each part of knowr reports about itself, the CPU and memory of each
-container, and recent activity. All of it is held in memory and starts over with the service.
+container. All of it is held in memory and starts over with the service.
 
 It also passes on what a person asks of a watcher: to pause, resume, or restart, or to try a change again. The answer
 to each report says so, and paused.yaml keeps what's paused.
 
 A watcher or an MCP session sends a report every few seconds through the local socket (Reporter); the service keeps
-the latest of each and notices when one stops (Health). Reports and activity never carry a source's or a claim's text.
+the latest of each and notices when one stops (Health). Reports never carry a source's or a claim's text.
 """
 
 import contextlib
@@ -42,7 +42,6 @@ KEEP_GONE = 3600.0
 KEEP_SAMPLES = 360
 MODEL_QUIET = 45.0
 """Seconds without the model's memory before Ollama counts as not answering."""
-KEEP_EVENTS = 200
 MAX_PARTS = 200
 MAX_STATE = 64 * 1024
 LOW_DISK = 1024**3
@@ -178,7 +177,7 @@ class Part:
 
 
 class Health:
-    """What the parts of knowr reported, and what happened lately. The clock is monotonic; times shown are wall time.
+    """What the parts of knowr reported. The clock is monotonic; times shown are wall time.
     chosen gives the name of the model that should distill, if one is chosen, and folders the version of vacuum.yaml
     in the data folder, if the vacuum can use it. record adds a part that starts or stops to the access log."""
 
@@ -196,17 +195,8 @@ class Health:
         self.model: Model | None = None
         self.children: dict[str, Callable[[], bool]] = {}
         self._parts: dict[str, Part] = {}
-        self._events: deque = deque(maxlen=KEEP_EVENTS)
         self._size: tuple[float, int] | None = None
         self._lock = threading.Lock()
-
-    def event(self, kind: str, text: str, space: str | None = None, change: str | None = None) -> None:
-        """Adds a line of activity: its kind, what happened, and the change it links to."""
-        with self._lock:
-            self._add(kind, text, space, change)
-
-    def _add(self, kind: str, text: str, space: str | None = None, change: str | None = None) -> None:
-        self._events.appendleft({"when": stamp(), "kind": kind, "text": text, "space": space, "change": change})
 
     def control(self, action: str, kind: str, folder: str | None = None) -> str:
         """Pauses, resumes, or restarts the vacuum or distilling, or pauses or resumes one vacuum folder, and returns its
@@ -233,7 +223,6 @@ class Health:
                 if changed != self.paused:
                     save_paused(self.paused_file, changed)
                     self.paused = changed
-            self._add(action, _sentence(f"{name} was {ACTIONS[action]}"))
             return name
 
     def try_again(self, space: str, change: str) -> list[str]:
@@ -245,7 +234,6 @@ class Health:
             for part in parts:
                 part.again.add((space, change))
             names = sorted(str(part.state.get("name")) for part in parts)
-            self._add("again", f"{' and '.join(names)} was told to try a change again" if len(names) == 1 else f"{' and '.join(names)} were told to try a change again", space, change)
             return names
 
     def set_aside(self, space: str) -> frozenset[str]:
@@ -311,11 +299,9 @@ class Health:
                 for other in [other for other in self._parts.values() if other.status != "running" and other.kind == part.kind]:
                     del self._parts[other.id]
                 part.sender = sender or {}
-                self._add("part", f"{part.name} connected" if kind == "mcp" else _sentence(f"{part.name} started"))
                 self._began(part)
             elif part.status != "running":
                 part.status = "running"
-                self._add("part", _sentence(f"{part.name} is reporting again"))
                 self._began(part)
             part.state, part.seen, part.seen_at, part.every = state, now, stamp(), float(every)
             if used is not None:
@@ -349,10 +335,8 @@ class Health:
             self._log(part, "disconnect" if part.kind == "mcp" else "stop", **({"outcome": "failed", "reason": "lost"} if status == "lost" else {}))
         if part.kind == "mcp":
             del self._parts[part.id]
-            self._add("part", f"{part.name} was disconnected" if part.leaving else f"{part.name} disconnected")
         elif part.status == "running":
             part.status = status
-            self._add("part" if status == "stopped" else "problem", _sentence(f"{part.name} {'stopped' if status == 'stopped' else 'stopped reporting'}"))
 
     def check(self) -> None:
         """Marks parts that stopped reporting, drops those gone for an hour, and samples what this container uses."""
@@ -394,7 +378,6 @@ class Health:
                 "services": [{"name": name, "running": running()} for name, running in self.children.items()],
                 "resources": {"parts": self._used(), "model": self._model(now)},
                 "storage": {"used": self._size[1], "free": free, "low": free < LOW_DISK},
-                "events": list(self._events),
             }
 
     def _model(self, now: float) -> dict | None:
