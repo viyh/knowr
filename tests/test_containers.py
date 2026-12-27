@@ -226,9 +226,22 @@ def test_start_leaves_distilling_alone_if_it_matches(docker):
     docker.state["answers"]["model use"] = ["llama", 0]
     assert docker.knowr("start").returncode == 0
     assert docker.watched() == ["knowr-vacuum --watch claude-code --path /srv/my files"]
+    docker.state["untagged"].append("two")
     docker.add("knowr", image="two")
     assert docker.knowr("start").returncode == 0
     assert docker.watched()[-1] == "knowr-distill "
+
+
+def test_start_keeps_the_watchers_it_has_without_the_image_knowr_runs(docker):
+    docker.watchers()
+    docker.state["containers"]["knowr-vacuum"]["running"] = False
+    docker.state["images"]["viyh/knowr"], docker.state["untagged"] = "two", []
+    result = docker.knowr("start")
+    assert result.returncode == 0, result.stderr
+    assert docker.running() == {"knowr": "one", "knowr-vacuum": "one", "knowr-distill": "one"} and docker.watched() == []
+    assert "The vacuum is running, as it was set up before\n" in result.stdout and "Run knowr update" in result.stdout
+    del docker.state["containers"]["knowr-distill"]
+    assert "Distilling isn't running\n" in docker.knowr("start").stdout
 
 
 def test_start_goes_back_after_an_update_that_was_cut_off(docker):

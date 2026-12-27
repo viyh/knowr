@@ -231,6 +231,12 @@ start() {
     answers || die "knowr didn't start; docker logs $container shows why"
     say "knowr is running"
 
+    # A new watcher needs the image that knowr runs. Without it, the ones that are there start as they are.
+    if ! docker image inspect --format '{{.Id}}' "$(about "$container" '{{.Image}}')" >/dev/null 2>&1; then
+        as_they_are
+        return
+    fi
+
     # The vacuum starts again each time, since what it can read is fixed when it starts.
     if [ -n "$(options_of "$vacuum")" ] ||
         why=$(docker exec "$container" knowr vacuum --mounts 2>&1 >/dev/null); then
@@ -250,6 +256,22 @@ start() {
         watch "$distill" || die "distilling didn't start"
         say "Distilling is running"
     fi
+}
+
+# Starts the watchers that are there, with the folders, models, and keys they had.
+as_they_are() {
+    for name in "$vacuum" "$distill"; do
+        part="The vacuum"
+        [ "$name" = "$vacuum" ] || part="Distilling"
+        if ! exists "$name"; then
+            say "$part isn't running"
+        elif docker start "$name" >/dev/null; then
+            say "$part is running, as it was set up before"
+        else
+            die "$name didn't start"
+        fi
+    done
+    say "The image that knowr runs was removed, so new folders, models, and keys wait for an update. Run knowr update, or knowr update --no-pull if you built the new image yourself."
 }
 
 stop() {
