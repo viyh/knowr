@@ -132,11 +132,13 @@ On the team's host, add a client for each agent, and send its token to the perso
 knowr client add --tool claude-code --computer laptop --user alice --space crew
 ```
 
-On their own computer, this prints the setup for `claude-code`, `codex`, `agy`, or `copilot`. It asks for the token, and keeps it in `~/.config/knowr`. Their own knowr stays connected as `knowr`, and the team's is added next to it as `knowr-team`:
+On their own computer, this connects `claude-code`, `codex`, `agy`, or `copilot`. It shows what changes, asks for the token, and keeps it in `~/.config/knowr`. Their own knowr stays connected as `knowr`, and the team's is added next to it as `knowr-team`:
 
 ```bash
-knowr connect claude-code --url https://knowr.example.com
+knowr connect claude-code --url https://knowr.example.com --name knowr-team --apply
 ```
+
+Someone with no knowr of their own leaves out `--name`, and the agent gets the team's [hooks](connecting-agents.md#hooks) too ([From another computer](connecting-agents.md#from-another-computer)).
 
 Each server's instructions tell the agent what its spaces are for, and an agent that leaves out the space uses its client's own.
 

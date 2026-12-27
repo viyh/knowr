@@ -20,7 +20,7 @@ To do it by hand, or for another agent, leave out `--apply`. It prints what to r
 | Ollama | [`knowr-chat`](#chat-with-a-local-model) | Yes | Built in |
 | Any other MCP client | [With a token](#other-clients) | Yes | No |
 
-Agents connect to `http://127.0.0.1:8765`, which only this computer can reach.
+Agents connect to `http://127.0.0.1:8765`, which only this computer can reach. For a laptop that uses the knowr on another computer, see [below](#from-another-computer).
 
 ## Each agent's ID and token
 
@@ -64,6 +64,34 @@ knowr client set claude-code-desk --allow ask --allow tell --allow rules
 | `distill` | `distill`, in the spaces you name or every space (`--every-space`) | The same |
 
 No client can review, undo, or erase anything, change a setting, or manage users and clients, whatever it's given. Those take a person who has signed in. A client also can't do more than its user may, in the spaces it was added for.
+
+## From another computer
+
+A second computer can use the same knowr, with no knowr of its own. It needs Docker, and that knowr has to be reachable over HTTPS with TLS 1.3, through [a proxy](security.md#network-access-and-tokens).
+
+**1. Install the `knowr` command,** without starting knowr:
+
+```bash
+docker run --rm viyh/knowr knowr install --command-only | sh
+```
+
+**2. Connect the agent.** This shows what changes, and asks for a token:
+
+```bash
+knowr connect claude-code --url https://knowr.example.com --apply
+```
+
+It prints the command that makes the token. Run that one on knowr's computer, signed in, and paste what it prints. The agent gets knowr's tools and [hooks](#hooks), as it does next to knowr.
+
+**3. Collect its memory files,** with a token of the vacuum's own, from `knowr client add knowr-vacuum --type vacuum --computer NAME`, with the same `--computer` as the agent's. Keep it in a file that only you can read. [The vacuum](vacuum.md) has the rest:
+
+```bash
+knowr vacuum claude-code --watch --remote https://knowr.example.com --token-file ~/.config/knowr/vacuum
+```
+
+- **If the certificate is from a private authority,** add that authority to the computer's own trusted certificates, which `curl` and the agents use. The vacuum runs in a container that can't see those, so give it the authority's certificate with `--ca-file FILE`.
+- **If the address changes,** run `knowr connect` again with the new one.
+- **To use two knowrs from one agent,** such as your own and [a team's](teams.md), name the second: `--name knowr-team`. It gives its tools, and only the main one's hooks run.
 
 ## Hooks
 

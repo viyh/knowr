@@ -138,7 +138,7 @@ def test_tools_go_in_and_are_left_alone_once_theyre_there(agent):
 
 @pytest.mark.parametrize("agent", list(HOOKS))
 def test_tools_from_before_tokens_or_with_an_old_token_are_taken_out_first(agent):
-    remove = command_line(*PROGRAMS[agent])
+    remove = command_line(*PROGRAMS[agent], "knowr")
     before = there(agent, STDIO)
     assert old(agent, "knowr", HERE, False, before, "")[0] == remove and old(agent, "kb", HERE, False, before, "")[0] is None
     new, say = tools(agent, "knowr", HERE, True, before, "a file")
@@ -168,7 +168,8 @@ case $1 in
             *"client add"*) [ -n "${REFUSED:-}" ] && exit 1; echo "$TOKEN" ;;
         esac ;;
     run)
-        while [ "$1" != python ]; do shift; done
+        while [ "$1" != python ] && [ "$1" != knowr ]; do shift; done
+        [ "$1" = python ] || exec "$PYTHON" -c 'import sys; from knowr.cli import main; sys.exit(main())' $(shift; echo "$@")
         shift
         exec "$PYTHON" "$@" ;;
 esac
@@ -180,6 +181,10 @@ exit "${FAILS:-0}"
 '''
 CURL = '''#!/bin/sh
 [ -z "${EDIT:-}" ] || (sleep 0.5; echo >>"$EDIT") &
+case $* in
+    */v0/health*) exit "${HEALTH:-0}" ;;
+    *'-H @- '*) read -r header && [ "$header" = "Authorization: Bearer $GOOD" ] && exit ;;
+esac
 [ -n "${WORKS:-}" ]
 '''
 
@@ -241,6 +246,68 @@ def there_whole(agent: str) -> str:
     return tools(agent, "knowr", HERE, True, "", "")[0].replace(PLACE, TOKEN)
 
 
+AWAY = "https://knowr.example.com"
+
+
+@pytest.mark.parametrize("agent", list(HOOKS))
+def test_apply_connects_an_agent_to_a_knowr_on_another_computer(computer, agent):
+    result = computer.connect(agent, "--url", f"{AWAY}/", "--apply", answer=f"y\n{TOKEN}\n", IMAGE="", GOOD=TOKEN)
+    assert result.returncode == 0, result.stderr
+    assert "knowr client add --number " in result.stdout and TOKEN not in result.stdout + result.stderr + computer.calls.read_text()
+    files = computer.files()
+    assert files.pop(f".config/knowr/{agent}") == f"Authorization: Bearer {TOKEN}\n"
+    assert json.loads(files.pop(HOOKS[agent][0].removeprefix("~/"))) == json.loads(hooks_config(agent, AWAY))
+    if agent != "claude-code":
+        assert files.pop(TOOLS[agent].removeprefix("~/")) == tools(agent, "knowr", AWAY, True, "", "")[0].replace(PLACE, TOKEN)
+    assert files == {} and "docker exec" not in computer.calls.read_text()
+    if agent != "claude-code":
+        again = computer.connect(agent, "--url", AWAY, "--apply", answer="", IMAGE="", WORKS="1")
+        assert again.returncode == 0 and "There's nothing to change" in again.stdout
+
+
+def test_apply_puts_a_second_knowr_next_to_the_main_one(computer):
+    assert computer.connect("codex", "--apply").returncode == 0
+    before, second = computer.files(), TOKEN.replace("a", "b")
+    refused = computer.connect("codex", "--url", AWAY, "--apply", answer=f"y\n{second}\n", GOOD=second)
+    assert refused.returncode == 1 and "add --name knowr-team" in refused.stderr and computer.files() == before
+    result = computer.connect("codex", "--url", AWAY, "--name", "knowr-team", "--apply", answer=f"y\n{second}\n", GOOD=second)
+    assert result.returncode == 0, result.stderr
+    after = computer.files()
+    assert after.pop(".config/knowr/knowr-team-codex") == f"Authorization: Bearer {second}\n"
+    servers = tomllib.loads(after.pop(".codex/config.toml"))["mcp_servers"]
+    assert servers == {"knowr": server_entry("codex", HERE, token=TOKEN), "knowr-team": server_entry("codex", AWAY, "knowr-team", second)}
+    assert after == {name: text for name, text in before.items() if name != ".codex/config.toml"}, "the hooks still ask the main one"
+
+
+@pytest.mark.parametrize(
+    ("args", "env", "error"),
+    [
+        ([], {}, "doesn't take that token, so nothing changed"),
+        ([], {"HEALTH": "60"}, "the certificate of https://knowr.example.com isn't trusted here"),
+        ([], {"HEALTH": "7"}, "can't reach a knowr at https://knowr.example.com (curl error 7)"),
+        (["--name", "a b"], {}, "--name takes up to 32 letters"),
+        (["--url", "http://knowr.example.com"], {}, "use https for a knowr beyond loopback"),
+        (["--url", "https://knowr.example.com/$(touch x)"], {}, "isn't a plain http or https URL"),
+    ],
+)
+def test_apply_changes_nothing_if_it_cant_use_the_other_knowr(computer, args, env, error):
+    result = computer.connect("codex", "--url", AWAY, *args, "--apply", answer=f"y\n{TOKEN}\n", IMAGE="", GOOD="another", **env)
+    assert result.returncode == 1 and error in result.stderr and "Traceback" not in result.stderr and computer.files() == {}
+
+
+@pytest.mark.parametrize("agent", list(HOOKS))
+def test_a_new_address_replaces_the_one_before(agent):
+    held = there(agent, server_entry(agent, HERE, token=TOKEN))
+    assert old(agent, "knowr", AWAY, True, held, "")[0] == command_line(*PROGRAMS[agent], "knowr")
+    new, say = hooks(agent, "knowr", AWAY, True, hooks_config(agent, HERE), "a file")
+    assert json.loads(new) == json.loads(hooks_config(agent, AWAY)) and "becomes their command" in say
+
+
+def test_the_steps_need_no_knowr_on_this_computer(computer):
+    result = computer.connect("codex", "--url", AWAY, IMAGE="")
+    assert result.returncode == 0 and f"{AWAY}/v0/s/_/hook/codex" in result.stdout and computer.files() == {}, result.stderr
+
+
 @pytest.mark.parametrize("answer", ["", "\n", "n\n", "yellow\n"])
 def test_apply_changes_nothing_without_a_yes(computer, answer):
     result = computer.connect("claude-code", "--apply", answer=answer)
@@ -281,7 +348,7 @@ def test_apply_moves_an_agent_from_the_container_to_its_own_token(computer, agen
     hooked.write_text(hooks_config(agent, HERE).replace(json.dumps(ours_command(agent)), json.dumps(old_hook(agent, "knowr"))))
     result = computer.connect(agent, "--apply", REMOVES=str(settings))
     assert result.returncode == 0, result.stderr
-    assert computer.ran() == [command_line(*PROGRAMS[agent])]
+    assert computer.ran() == [command_line(*PROGRAMS[agent], "knowr")]
     assert settings.read_text() == there_whole(agent) and json.loads(hooked.read_text()) == ours(agent)
 
 

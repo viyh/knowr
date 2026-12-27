@@ -5,7 +5,6 @@ import json
 import os
 import re
 import shlex
-from urllib.parse import urlsplit
 
 NAMES = {"claude-code": "Claude Code", "claude-desktop": "Claude Desktop", "codex": "Codex", "agy": "agy", "copilot": "Copilot"}
 CLIENTS = tuple(NAMES)
@@ -13,8 +12,11 @@ CALLED = {"claude-code": "claude-code", "claude-desktop": "claude-ai", "codex": 
 """What each agent calls itself, which its client in knowr is named after."""
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
 PORT = 8765
-TEAM = "knowr-team"
-"""The name another knowr has in an agent's settings, next to one on this computer."""
+NAME = "knowr"
+"""The name an agent's main knowr has in its settings. Only that one has hooks; any other gives its tools."""
+SERVER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
+ADDRESS = re.compile(r"(?P<scheme>https?)://(?P<host>[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*/?")
+"""A knowr's address. It goes in the command that hooks run, so nothing a shell reads specially can be in it."""
 TOKEN = "TOKEN"
 """What stands for the token in what knowr shows."""
 FOLDER = ".config/knowr"
@@ -66,12 +68,12 @@ def _added(agent: str, container: str) -> str:
     return f'{_named(container)}knowr client add --number --tool {agent} --computer "$(hostname)"'
 
 
-def token_file(agent: str, server: str = "knowr") -> str:
+def token_file(agent: str, server: str = NAME) -> str:
     """The file in the home folder that holds the agent's token, as the header that carries it."""
-    return f"{FOLDER}/{agent if server == 'knowr' else f'{server}-{agent}'}"
+    return f"{FOLDER}/{agent if server == NAME else f'{server}-{agent}'}"
 
 
-def server_entry(agent: str, url: str, server: str = "knowr", token: str = TOKEN) -> dict:
+def server_entry(agent: str, url: str, server: str = NAME, token: str = TOKEN) -> dict:
     """knowr's MCP server as the agent's settings have it. Claude Code reads the token from its file, and the others
     keep a copy."""
     endpoint, headers = f"{url}/mcp", {"Authorization": f"Bearer {token}"}
@@ -90,7 +92,7 @@ def toml_table(server: str, entry: dict) -> str:
     return f"[mcp_servers.{server}]\nurl = {json.dumps(entry['url'])}\nhttp_headers = {{ {headers} }}\n"
 
 
-def add_command(entry: dict, server: str = "knowr") -> str:
+def add_command(entry: dict, server: str = NAME) -> str:
     """The command that adds knowr's MCP server to Claude Code."""
     return command_line("claude", "mcp", "add-json", "--scope", "user", server, json.dumps(entry))
 
@@ -134,15 +136,15 @@ def layout(value: object, indent: str = "") -> str:
     return f"{{\n{fields}\n{indent}}}"
 
 
-def steps(agent: str, url: str, container: str, server: str = "knowr") -> list[dict]:
-    """How to connect an agent by hand, each step with what to do and the text to copy. Another knowr gives its tools
-    only, since one is enough to add notes to each prompt."""
+def steps(agent: str, url: str, container: str | None, server: str = NAME) -> list[dict]:
+    """How to connect an agent by hand, each step with what to do and the text to copy. container is None for a knowr
+    on another computer. Only an agent's main knowr gets hooks, since one is enough to add notes to each prompt."""
     file = token_file(agent, server)
-    if server == "knowr":
+    if container is not None:
         made = f"$({_added(agent, container)})"
         first = {"say": f"Give {NAMES[agent]} an ID and a token of its own. This keeps the token in a file that only you can read.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Authorization: Bearer %s\\n' \"{made}\" >~/{file})"}
     else:
-        first = {"say": f"Ask whoever runs that knowr for a token for {NAMES[agent]}. Then run this, and paste it.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Token: ' && stty -echo && read -r token; stty echo; printf 'Authorization: Bearer %s\\n' \"$token\" >~/{file})"}
+        first = {"say": f"Get a token for {NAMES[agent]}: on that knowr's computer, run knowr client add --number --tool {agent} --computer NAME, with this computer's name, or ask whoever runs it. Then run this here, and paste the token.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Token: ' && stty -echo && read -r token; stty echo; printf 'Authorization: Bearer %s\\n' \"$token\" >~/{file})"}
     entry = server_entry(agent, url, server)
     copy = f"Put the token from ~/{file} where it says {TOKEN}."
     if agent == "claude-code":
@@ -152,7 +154,7 @@ def steps(agent: str, url: str, container: str, server: str = "knowr") -> list[d
     else:
         tools = {"say": f"Add knowr's tools: put this in {TOOLS[agent]}. {copy}", "copy": layout({"mcpServers": {server: entry}})}
     found = [first, tools]
-    if server == "knowr":
+    if server == NAME:
         path, then = HOOKS[agent]
         found.append({"say": f"Optional: to start each session with your standing rules and add matching notes to each prompt, put this in {path}. If the file has hooks already, add these to them.{then}", "copy": hooks_config(agent, url)})
     if agent == "claude-code":
@@ -189,33 +191,46 @@ def _apply_step(agent: str, container: str) -> dict:
     return {"say": f"Run this in a terminal. It shows what it adds to {NAMES[agent]}'s settings, asks, and then adds it.", "copy": _apply(agent, container)}
 
 
-def snippet(agent: str, *, url: str | None = None, container: str | None = None, port: int | None = None) -> str:
-    """The steps for one agent, to follow in a terminal. url names another knowr."""
+def snippet(agent: str, *, url: str | None = None, name: str | None = None, container: str | None = None, port: int | None = None) -> str:
+    """The steps for one agent, to follow in a terminal. url is a knowr's on another computer, and name is what the
+    agent's settings call it."""
     if agent not in CLIENTS:
         raise ConnectError(f"there's no client named {agent!r}; there are {', '.join(CLIENTS)}")
     port = own_port() if port is None else port
     if not 0 < port < 65536:
         raise ConnectError("the port must be from 1 to 65535")
     container = container or own_container()
+    if name is not None and url is None:
+        raise ConnectError("--name goes with --url")
     if agent == "claude-desktop":
         if url is not None:
             raise ConnectError("Claude Desktop only starts programs on this computer, so it can't reach another knowr from its settings")
         found, start = desktop_steps(container), ""
     elif url is not None:
-        found, start = steps(agent, checked(url), container, TEAM), ""
+        url, name = checked(url), named(name or NAME)
+        found, by_itself = steps(agent, url, None, name), command_line("knowr", "connect", agent, "--url", url, *(["--name", name] if name != NAME else []), "--apply")
     else:
-        found, start = steps(agent, f"http://127.0.0.1:{port}", container), f"# To have knowr do all of this, once you've seen the changes: {_apply(agent, container)}\n\n"
+        found, by_itself = steps(agent, f"http://127.0.0.1:{port}", container), _apply(agent, container)
+    if agent != "claude-desktop":
+        start = f"# To have knowr do all of this, once you've seen the changes: {by_itself}\n\n"
     return start + "\n".join(f"# {number}. {step['say']}\n{step['copy']}\n" for number, step in enumerate(found, start=1))
 
 
 def checked(url: str) -> str:
     """The address of a knowr, without a slash at its end."""
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.query or parts.fragment or parts.username:
+    match = ADDRESS.fullmatch(url)
+    if not match:
         raise ConnectError(f"{url!r} isn't a plain http or https URL")
-    if parts.scheme == "http" and parts.hostname not in LOOPBACK:
+    if match["scheme"] == "http" and match["host"].strip("[]") not in LOOPBACK:
         raise ConnectError("use https for a knowr beyond loopback")
     return url.rstrip("/")
+
+
+def named(name: str) -> str:
+    """What an agent's settings call a knowr, if it can be used there."""
+    if not SERVER.fullmatch(name):
+        raise ConnectError("--name takes up to 32 letters, digits, and _-")
+    return name
 
 
 def _named(container: str) -> str:

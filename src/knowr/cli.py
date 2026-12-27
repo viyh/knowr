@@ -38,6 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--port", help="the web UI's port (default: 8767)")
     install.add_argument("--agent-port", help="the port agents connect to (default: 8765)")
     install.add_argument("--image", help="the image to run (default: viyh/knowr)")
+    install.add_argument("--command-only", action="store_true", help="install only the knowr command, to use a knowr on another computer")
     commands.add_parser("mcp", help="MCP over stdio, for local clients")
     share = commands.add_parser("share", help="send chosen claims or text to another space, here or on another knowr (unstable)")
     share.add_argument("claims", nargs="*", metavar="CLAIM", help="claim IDs whose current text to send")
@@ -53,7 +54,8 @@ def build_parser() -> argparse.ArgumentParser:
     connect.add_argument("--apply", action="store_true", help="show what changes in the agent's settings, ask, and then change them (claude-code, codex, agy, or copilot)")
     connect.add_argument("--container", help="the knowr container's name (default: KNOWR_CONTAINER, or knowr)")
     connect.add_argument("--agent-port", type=int, help="the port agents connect to (default: KNOWR_AGENT_PORT, or 8765)")
-    connect.add_argument("--url", help="print how to connect to a knowr somewhere else, over HTTPS, next to the one on this computer (unstable)")
+    connect.add_argument("--url", help="the address of a knowr on another computer, such as https://knowr.example.com")
+    connect.add_argument("--name", help="with --url, what the agent's settings call that knowr (default: knowr); one with another name gives its tools only, so it can go next to the agent's main knowr")
 
     ask = commands.add_parser("ask", help="search a space, fetch a page, or show the standing rules and topic map")
     ask.add_argument("query", nargs="*", help="what to look for; leave it out for the standing rules and topic map")
@@ -298,7 +300,7 @@ def _service_timezone(client: Client) -> None:
 def cmd_install(args: argparse.Namespace) -> int:
     """Prints the host's knowr script with its install command filled in."""
     script = (HOST_SCRIPTS / "knowr").read_text(encoding="utf-8")
-    given = [part for name in ("data", "port", "agent-port", "image") if (value := getattr(args, name.replace("-", "_"))) for part in (f"--{name}", value)]
+    given = [part for name in ("data", "port", "agent-port", "image") if (value := getattr(args, name.replace("-", "_"))) for part in (f"--{name}", value)] + ["--command-only"] * args.command_only
     print(f"#!/bin/sh\n# Installs knowr. The last lines run what this sets.\nset -- {shlex.join(['install', *given])}\n\n{script.partition(chr(10))[2]}", end="")
     return 0
 
@@ -309,7 +311,7 @@ def cmd_connect(args: argparse.Namespace) -> int:
     if args.apply:
         raise UsageError("--apply changes files on your computer, which the container can't see; run it with the knowr command that knowr install puts there")
     try:
-        print(snippet(args.client, url=args.url, container=args.container, port=args.agent_port), end="")
+        print(snippet(args.client, url=args.url, name=args.name, container=args.container, port=args.agent_port), end="")
     except ConnectError as error:
         raise UsageError(str(error)) from None
     return 0

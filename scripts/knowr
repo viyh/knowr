@@ -4,7 +4,8 @@
 # and the vacuum and distill watchers. So do login and logout, which keep your
 # sign-in for the other commands, and connect --apply, which changes an agent's
 # settings.
-# KNOWR_CONTAINER names the container (default: knowr).
+# KNOWR_CONTAINER names the container (default: knowr). KNOWR_IMAGE names the
+# image where there's no container (default: viyh/knowr).
 set -eu
 
 container=${KNOWR_CONTAINER:-knowr}
@@ -24,13 +25,14 @@ usage() {
     cat >&2 <<'EOF'
 Usage: knowr install [--data DIR] [--port PORT] [--agent-port PORT]
                      [--image IMAGE]
+       knowr install --command-only [--image IMAGE]
        knowr start
        knowr stop
        knowr update [--image IMAGE] [--no-pull] [--agent-port PORT]
        knowr login
        knowr logout
        knowr vacuum ...
-       knowr connect AGENT --apply
+       knowr connect AGENT [--url URL [--name NAME]] --apply
 
   install             put the knowr command in ~/.local/bin, and start knowr
   start               start knowr, the vacuum if it has folders, and distilling
@@ -48,11 +50,18 @@ Usage: knowr install [--data DIR] [--port PORT] [--agent-port PORT]
                       agy, or copilot changes in its settings, ask, and then
                       change it; without it, print the steps
 
+  --command-only      don't start knowr, for a computer that uses one elsewhere
+  --url URL           connect to the knowr at this address, on another computer
+  --name NAME         what the agent's settings call that knowr (default: knowr);
+                      with another name, it gives its tools and no hooks
   --data DIR          the folder for knowr's data (default: ~/knowr)
   --port PORT         the web UI's port (default: 8767)
   --agent-port PORT   the port agents connect to (default: 8765)
   --image IMAGE       use this image, such as viyh/knowr:develop
   --no-pull           use the image that's already on this computer
+
+KNOWR_IMAGE names the image to use where there's no knowr container
+(default: viyh/knowr).
 
 Every other command runs in the container; knowr --help lists them.
 EOF
@@ -98,8 +107,15 @@ options_of() {
 
 # Prints one of the image's scripts, so that it matches the version that runs.
 script() {
-    docker exec "$container" cat "/opt/knowr/share/scripts/$1" 2>/dev/null
+    if exists "$container"; then
+        docker exec "$container" cat "/opt/knowr/share/scripts/$1" 2>/dev/null
+    else
+        docker run --rm --network none "$image" cat "/opt/knowr/share/scripts/$1"
+    fi
 }
+
+# The image to use where there's no container.
+image=${KNOWR_IMAGE:-viyh/knowr}
 
 # Whether the file where install puts this script is this script, and not a link.
 ours() {
@@ -176,8 +192,22 @@ agent_port() {
     fi
 }
 
+# Says how to have the shell find this command, if it doesn't.
+say_path() {
+    case :$PATH: in
+        *":${command%/*}:"*) return ;;
+    esac
+    case ${SHELL:-} in
+        */zsh) profile="~/.zshrc" ;;
+        *) profile="~/.bashrc" ;;
+    esac
+    say ""
+    say "To type knowr in new terminals, add its folder to your PATH:"
+    say "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> $profile"
+}
+
 install() {
-    image=viyh/knowr
+    only=
     data=$HOME/knowr
     port=8767
     agents=8765
@@ -192,6 +222,7 @@ install() {
                     --agent-port) agents=$2 ;;
                 esac
                 shift ;;
+            --command-only) only=1 ;;
             -h | --help) usage 0 ;;
             *) usage ;;
         esac
@@ -209,6 +240,13 @@ install() {
     [ "$(id -u)" != 0 ] || die "knowr never runs as root; run this as a user who can use Docker without sudo"
 
     put_command "$image"
+    if [ -n "$only" ]; then
+        say "The knowr command is in $(short "$command")"
+        say_path
+        say ""
+        say "To connect an agent to a knowr on another computer, run knowr connect claude-code --url https://knowr.example.com --apply, with its address, or codex, agy, or copilot."
+        return
+    fi
     if exists "$container" || exists "$old"; then
         say "knowr is here already, so its container and data stay as they are; knowr update gets the newest version"
         return
@@ -235,17 +273,7 @@ install() {
     else
         say "To sign in, open http://127.0.0.1:$port"
     fi
-    case :$PATH: in
-        *":${command%/*}:"*) ;;
-        *)
-            case ${SHELL:-} in
-                */zsh) profile="~/.zshrc" ;;
-                *) profile="~/.bashrc" ;;
-            esac
-            say ""
-            say "To type knowr in new terminals, add its folder to your PATH:"
-            say "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> $profile" ;;
-    esac
+    say_path
     say ""
     say "To connect an agent, run knowr connect claude-code --apply, or codex, agy, or copilot. It asks before it changes anything."
 }
@@ -432,7 +460,10 @@ refresh() {
 }
 
 vacuum() {
-    script=$(script knowr-vacuum) || die "$container isn't running, or is too old for this; try knowr start, then knowr update"
+    script=$(script knowr-vacuum) || {
+        exists "$container" || die "can't get the vacuum from the image $image"
+        die "$container isn't running, or is too old for this; try knowr start, then knowr update"
+    }
     KNOWR_QUIET=1 exec sh -c "$script" knowr-vacuum "$@"
 }
 
@@ -454,7 +485,7 @@ short() {
 # it anywhere.
 look() {
     docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-        "$image" python -m knowr.agent_settings "$1" "$agent" "$container" "$url" "$state" "$(short "$2")" <"$(there "$2")"
+        "$image" python -m knowr.agent_settings "$1" "$agent" "$container" "$url" "$state" "$(short "$2")" "$server" <"$(there "$2")"
 }
 
 # Replaces what a file holds in one step. A link to it stays, and so do its
@@ -477,20 +508,29 @@ keep() {
     (umask 077 && mkdir -p "${1%/*}" && cat >"$1.new" && mv -f "$1.new" "$1")
 }
 
+# Asks for something without showing it, and puts it in typed.
+secret() {
+    if [ -t 0 ]; then
+        trap 'stty echo' EXIT
+        trap 'exit 1' HUP INT TERM
+        stty -echo
+    fi
+    printf '%s' "$1"
+    IFS= read -r typed || true
+    if [ -t 0 ]; then
+        stty echo
+        trap - EXIT HUP INT TERM
+    fi
+    say ""
+}
+
 login() {
     [ -t 0 ] || die "signing in needs a terminal"
     running "$container" || die "$container isn't running; try knowr start"
     printf 'Username: '
     IFS= read -r name
-    trap 'stty echo' EXIT
-    trap 'exit 1' HUP INT TERM
-    stty -echo
-    printf 'Password: '
-    IFS= read -r password
-    stty echo
-    trap - EXIT HUP INT TERM
-    say ""
-    key=$(printf '%s\n%s\n' "$name" "$password" | docker exec -i "$container" knowr login --print) || exit 1
+    secret 'Password: '
+    key=$(printf '%s\n%s\n' "$name" "$typed" | docker exec -i "$container" knowr login --print) || exit 1
     say "$key" | keep "$signed_in" || die "couldn't write $signed_in"
     KNOWR_SIGN_IN=$key
 }
@@ -501,13 +541,41 @@ logout() {
     say "Signed out"
 }
 
+# Checks that the knowr at url answers, and has the image check what was given
+# and give this computer's name as clients have it.
+remote() {
+    checked=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+        "$image" python -c 'import sys
+from knowr.connect import ConnectError, checked, named, short_name
+try:
+    print(checked(sys.argv[1]), named(sys.argv[2]), short_name(sys.argv[3]))
+except ConnectError as error:
+    sys.exit(f"knowr: {error}")' "$url" "$server" "$(hostname)") || exit 1
+    url=${checked%% *}
+    away=${checked##* }
+    away="--tool $agent${away:+ --computer $away}"
+    failed=0
+    curl -fsS -m 10 -o /dev/null "$url/v0/health" 2>/dev/null || failed=$?
+    case $failed in
+        0) ;;
+        60) die "the certificate of $url isn't trusted here. If it's from a private authority, add that authority to this system's trusted certificates, which curl and the agents use" ;;
+        *) die "can't reach a knowr at $url (curl error $failed)" ;;
+    esac
+}
+
 connect() {
     agent=
+    url=
+    server=
     while [ $# -gt 0 ]; do
         case $1 in
             --apply) ;;
+            --url | --name)
+                [ $# -ge 2 ] && [ -n "$2" ] || usage
+                if [ "$1" = --url ]; then url=$2; else server=$2; fi
+                shift ;;
             -h | --help) usage 0 ;;
-            -*) die "--apply takes only an agent's name, so leave out $1" ;;
+            -*) die "--apply goes with an agent's name, --url, and --name, so leave out $1" ;;
             *)
                 [ -z "$agent" ] || usage
                 agent=$1 ;;
@@ -539,25 +607,39 @@ connect() {
         *) die "--apply works with claude-code, codex, agy, and copilot; for another agent, leave it out to see the steps" ;;
     esac
     command -v "$program" >/dev/null || die "there's no $program command here; install it first, or check your PATH"
-    image=$(about "$container" '{{.Image}}')
-    [ -n "$image" ] || die "there's no container named $container; knowr install makes it"
-    # A newer image under the same name can have taken its place.
-    docker image inspect "$image" >/dev/null 2>&1 || image=$(about "$container" '{{.Config.Image}}')
+    [ -n "$url" ] || [ -z "$server" ] || die "--name goes with --url"
+    server=${server:-knowr}
+    if exists "$container"; then
+        [ -z "$url" ] || [ "$server" != knowr ] || die "this computer has a knowr of its own; to connect $agent to both, add --name knowr-team, or another name"
+        image=$(about "$container" '{{.Image}}')
+        # A newer image under the same name can have taken its place.
+        docker image inspect "$image" >/dev/null 2>&1 || image=$(about "$container" '{{.Config.Image}}')
+    elif [ -z "$url" ]; then
+        die "there's no container named $container; knowr install makes it, and --url connects to a knowr on another computer"
+    fi
 
     command -v curl >/dev/null || die "knowr's hooks need curl; install it first"
-    port=$(agent_port)
-    [ -n "$port" ] || die "the port agents connect to isn't open; knowr update --agent-port 8765 opens it"
-    url=http://127.0.0.1:$port
+    if [ -n "$url" ]; then
+        remote
+    else
+        port=$(agent_port)
+        [ -n "$port" ] || die "the port agents connect to isn't open; knowr update --agent-port 8765 opens it"
+        url=http://127.0.0.1:$port
+        away=
+    fi
     kept=$private/$agent
+    [ "$server" = knowr ] || kept=$private/$server-$agent
 
     # A token that still works stays.
     state=new
     ! curl -fsS -m 10 -o /dev/null -H @"$kept" "$url/v0/instructions" 2>/dev/null || state=kept
+    [ "$server" = knowr ] || hooks=/dev/null
     before=$(cat "$(there "$tools")" "$(there "$hooks")" | cksum) || die "nothing changed"
     remove=$(look old "$tools") || die "nothing changed"
     # The x keeps the line ends that the shell would drop.
     add=$(look tools "$tools" && echo x) || die "nothing changed"
-    new=$(look hooks "$hooks" && echo x) || die "nothing changed"
+    new=x
+    [ "$server" != knowr ] || new=$(look hooks "$hooks" && echo x) || die "nothing changed"
     add=${add%x}
     new=${new%x}
     if [ -z "$remove$add$new" ] && [ $state = kept ]; then
@@ -565,20 +647,34 @@ connect() {
         return
     fi
     [ $state = kept ] || say "$agent gets a token of its own, which goes in $(short "$kept")."
+    if [ $state = new ] && [ -n "$away" ]; then
+        say "It comes from the knowr at $url: on that computer, run this, or ask whoever runs it."
+        say ""
+        say "  knowr client add --number $away"
+        say ""
+    fi
     printf 'Make these changes? [y/N] '
     read -r answer || say ""
     case $answer in
         [yY] | [yY][eE][sS]) ;;
         *) die "nothing changed" ;;
     esac
+    if [ $state = new ] && [ -n "$away" ]; then
+        secret 'Token: '
+        token=$(printf '%s' "$typed" | tr -d '[:space:]')
+        printf 'Authorization: Bearer %s\n' "$token" | curl -fsS -m 10 -o /dev/null -H @- "$url/v0/instructions" 2>/dev/null ||
+            die "the knowr at $url doesn't take that token, so nothing changed"
+    fi
     [ "$(cat "$(there "$tools")" "$(there "$hooks")" | cksum)" = "$before" ] || die "$program's settings changed in the meantime, so nothing changed; run this again"
 
     if [ $state = new ]; then
-        docker exec --env KNOWR_SIGN_IN "$container" knowr client list >/dev/null 2>&1 || {
-            say "Sign in to add it:"
-            login
-        }
-        token=$(docker exec --env KNOWR_SIGN_IN "$container" knowr client add --number --tool "$agent" --computer "$(hostname)") || die "nothing changed"
+        if [ -z "$away" ]; then
+            docker exec --env KNOWR_SIGN_IN "$container" knowr client list >/dev/null 2>&1 || {
+                say "Sign in to add it:"
+                login
+            }
+            token=$(docker exec --env KNOWR_SIGN_IN "$container" knowr client add --number --tool "$agent" --computer "$(hostname)") || die "nothing changed"
+        fi
         printf 'Authorization: Bearer %s\n' "$token" | keep "$kept" || die "couldn't write $(short "$kept"), so nothing changed"
     fi
     again="run this again; its token is kept in $(short "$kept")"
@@ -622,7 +718,8 @@ case ${1:-} in
                 shift
                 connect "$@"
                 exit ;;
-        esac ;;
+        esac
+        exists "$container" || exec docker run --rm --network none "$image" knowr "$@" ;;
 esac
 
 if [ -t 0 ] && [ -t 1 ]; then

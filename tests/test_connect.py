@@ -158,10 +158,15 @@ def test_the_command_prints_the_steps_and_refuses_a_bad_port(capsys):
     assert "the port must be from 1 to 65535" in capsys.readouterr().err
 
 
-def test_another_knowr_goes_next_to_the_one_on_this_computer():
+def test_a_knowr_on_another_computer_is_the_main_one_unless_its_named():
     text = snippet("codex", url="https://knowr.example.com/")
+    assert "[mcp_servers.knowr]" in text and "https://knowr.example.com/v0/s/_/hook/codex" in text and "~/.config/knowr/codex" in text
+    assert "knowr connect codex --url https://knowr.example.com --apply" in text and "docker" not in text
+    text = snippet("codex", url="https://knowr.example.com/", name="knowr-team")
     assert "[mcp_servers.knowr-team]" in text and '"https://knowr.example.com/mcp"' in text and "~/.config/knowr/knowr-team-codex" in text
-    assert "hook" not in text and "--apply" not in text and "client add" not in text
+    assert "hook" not in text and "--name knowr-team --apply" in text
+    with pytest.raises(ConnectError, match="--name goes with --url"):
+        snippet("codex", name="knowr-team")
 
 
 @pytest.mark.parametrize(

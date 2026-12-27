@@ -14,6 +14,7 @@
 | Command | Does |
 |---|---|
 | `docker run --rm viyh/knowr knowr install [--data DIR] [--port PORT] [--agent-port PORT] [--image IMAGE]` | Print a script that [installs knowr](getting-started.md#1-install-knowr); pipe it to `sh` to run it |
+| `docker run --rm viyh/knowr knowr install --command-only [--image IMAGE]` | The same, for only the `knowr` command, on a computer that uses a knowr elsewhere |
 | `knowr start` | Start knowr, the vacuum, and distilling; run it again after adding a folder or a model's key |
 | `knowr stop` | Stop all three until `knowr start` |
 | `knowr update [--image IMAGE] [--no-pull] [--agent-port PORT]` | [Update knowr](maintaining.md#update), change to another image, or open the port agents connect to |
@@ -70,7 +71,8 @@
 | Command | Does |
 |---|---|
 | `knowr connect AGENT --apply` | Show what [connecting](connecting-agents.md) Claude Code, Codex, agy, or Copilot CLI changes in its settings, ask, and then change it |
-| `knowr connect AGENT` | Print the steps that connect Claude Code, Claude Desktop, Codex, agy, or Copilot CLI |
+| `knowr connect AGENT --url URL --apply` | The same, for a knowr [on another computer](connecting-agents.md#from-another-computer) |
+| `knowr connect AGENT [--url URL]` | Print the steps that connect Claude Code, Claude Desktop, Codex, agy, or Copilot CLI |
 | `knowr client list` | List the [clients](connecting-agents.md#each-agents-id-and-token): each one's ID, name, type, permissions, spaces, and last use |
 | `knowr client add [NAME] [--tool AGENT] [--computer NAME] [--type TYPE] [--allow PERMISSION] [--space S] [--every-space] [--expires TIME] [--user NAME]` | Add a client, and print its token once. Without a name, it's named after its tool, and either way after its computer |
 | `knowr client set NAME [--allow PERMISSION] [--space S] [--every-space]` | Change [what a client may do](connecting-agents.md#what-a-client-may-do), or its spaces |
@@ -101,7 +103,7 @@ These are unstable, and may change without notice.
 | `knowr user add NAME [--role SPACE=ROLE] [--priority N] [--admin]` | Add a user, and ask for their first password |
 | `knowr user set NAME [--role SPACE=ROLE] [--priority N] [--admin] [--password]` | Change a user |
 | `knowr user remove NAME` | Remove a user and their clients; what they added stays |
-| `knowr connect AGENT --url URL` | Print the steps that connect an agent to a team's knowr |
+| `knowr connect AGENT --url URL --name NAME --apply` | Connect an agent to a team's knowr, next to its main one |
 | `knowr share (CLAIM... \| --text TEXT) --to SPACE [--from SPACE] [--url URL]` | Send chosen claims or text to another space, here or on another knowr, after a personal-data check |
 | `knowr undo --user NAME [--since 7d] --reason TEXT` | Undo what one user's agents applied lately, newest first |
 
@@ -243,5 +245,5 @@ For the `knowr` command and [the scripts](../scripts/), on your computer:
 | Variable | Default | What it does |
 |---|---|---|
 | `KNOWR_CONTAINER` | `knowr` | The container to use |
-| `KNOWR_IMAGE` | the image knowr runs | The image the vacuum and distilling run |
+| `KNOWR_IMAGE` | the image knowr runs, or `viyh/knowr` without one | The image the vacuum and distilling run, and `knowr connect` where there's no knowr |
 | `OLLAMA_HOST` | `127.0.0.1:11434` | Where `knowr-chat` finds Ollama |

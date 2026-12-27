@@ -76,6 +76,8 @@ docker run -d --name knowr viyh/knowr
 4. If the service doesn't answer within a minute, it shows the end of the log, removes the container, and leaves the data folder.
 5. It prints a link to choose the owner's username and password, or the web UI's address if the data has an owner already, then how to connect an agent, and, if `~/.local/bin` isn't on the `PATH`, the line that adds it. It changes no shell profile and no agent's settings.
 
+With `--command-only`, it does the first step and ends, for a computer that uses a knowr elsewhere.
+
 Everything the script runs is in functions, with the call at its end, so a script that's cut short does nothing.
 
 ## Starting, stopping, and updating
@@ -104,7 +106,9 @@ The host script `scripts/knowr` runs `start`, `stop`, `update`, and `vacuum` its
 5. **Hooks:** each runs `curl` with the header from the token's file, for at most 8 seconds, and adds nothing if knowr doesn't answer. It adds them to the file's text, after the hooks that are there, and changes nothing else in it, its spacing included. The file is replaced in one step, and keeps its permissions and any link to it. If it changed after it was read, it's left alone.
 
 - **The files:** `~/.claude.json` and `~/.claude/settings.json`, `~/.codex/config.toml` and `hooks.json`, `~/.gemini/config/mcp_config.json` and `hooks.json`, and `~/.copilot/mcp-config.json` and `hooks/knowr.json`. `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `COPILOT_HOME` move their agent's, as they do for the agent.
-- **What knowr set up before is replaced:** a server named `knowr` that starts the adapter with `docker exec`, or has an older token, and a hook that runs `knowr hook` in the container. Anything else named `knowr` stays as it is, and it says so.
+- **What knowr set up before is replaced:** a server named `knowr` that starts the adapter with `docker exec`, or has an older token or another address, and a hook that runs `knowr hook` in the container or has another address. Anything else named `knowr` stays as it is, and it says so.
+- **With `--url URL`,** the knowr is on another computer, and this one needs only an image (`KNOWR_IMAGE`, or `viyh/knowr`). It takes HTTPS, or HTTP to loopback, and an address with nothing in it that a shell reads specially. It stops if that knowr doesn't answer or its certificate isn't trusted. It prints the command that adds the client there, asks for the token without showing it, and changes nothing unless that knowr takes it.
+- **With `--name NAME` too,** the settings call that knowr NAME, its token is in `~/.config/knowr/<name>-<agent>`, and it gives its tools only, since one knowr's hooks are enough. If this computer has a knowr of its own, `--url` needs another name than `knowr`.
 - **It stops before any change** if the agent's command isn't there, or a file isn't valid or isn't laid out as the agent has it.
 
 ## Clients
