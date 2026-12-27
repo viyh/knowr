@@ -677,7 +677,7 @@ async def add_client(request: Request) -> JSONResponse:
     """Adds a client for the user, or for someone else if they administer knowr, with no more than that user may do,
     and returns its token, once. With number, a name that's taken gets a number after it."""
     service, caller = _context(request)
-    body = _fields(await _body(request), {"name": (str,), "type": (str,), "spaces": (list,), "permissions": (list,), "expires": (str,), "number": (bool,), "user": (str,)})
+    body = _fields(await _body(request), {"name": (str,), "type": (str,), "spaces": (list,), "every_space": (bool,), "permissions": (list,), "expires": (str,), "number": (bool,), "user": (str,)})
     kind, user = body.get("type") or "agent", _user(caller)
     if body.get("user") and body["user"] not in (user.id, user.name):
         if not caller.may(ADMIN):
@@ -688,27 +688,28 @@ async def add_client(request: Request) -> JSONResponse:
     shared = CLIENT_TYPES[kind].shared
     if shared and not caller.may(ADMIN):
         raise ApiError(403, f"only an administrator can add a client of type {kind}")
-    spaces = [] if shared else body.get("spaces") or [DEFAULT_SPACE]
+    every_space = bool(body.get("every_space"))
+    spaces = body.get("spaces") or ([] if every_space else [DEFAULT_SPACE])
     permissions = CLIENT_TYPES[kind].given if body.get("permissions") is None else body["permissions"]
-    _within(service, user, spaces, permissions)
+    _within(service, None if shared else user, spaces, permissions)
     owner = None if shared else user.id
     name = body.get("name") or kind
     if body.get("number"):
         name = await run_in_threadpool(service.clients.free_name, name, owner)
-    client, token = await run_in_threadpool(lambda: service.clients.add(name, kind, owner, spaces, permissions, expires=body.get("expires")))
+    client, token = await run_in_threadpool(lambda: service.clients.add(name, kind, owner, spaces, permissions, every_space=every_space, expires=body.get("expires")))
     _record(request).targets = [client.id, client.name]
     return JSONResponse({"client": client.shown(), "token": token})
 
 
-def _within(service: Service, user: User, spaces: Iterable[str], permissions: Iterable[str]) -> None:
-    """Raises unless the user may do all of this in each of the spaces."""
+def _within(service: Service, user: User | None, spaces: Iterable[str], permissions: Iterable[str]) -> None:
+    """Raises unless the user may do all of this in each of the spaces, or for a client with no user, they all exist."""
     if not all(isinstance(value, str) for value in (*spaces, *permissions)):
         raise ApiError(400, "spaces and permissions are lists of names")
     for space in spaces:
-        if space not in user.spaces:
+        if user and space not in user.spaces:
             raise SpaceError(f"{user.name} has no space named {space!r}")
         service.instance.space(space)
-        if missing := [need for need in permissions if not role_allows(user.spaces[space], need)]:
+        if user and (missing := [need for need in permissions if not role_allows(user.spaces[space], need)]):
             raise ApiError(403, f"{user.name} can't do this in space {space}, so their client can't: {', '.join(missing)}")
 
 
@@ -716,15 +717,13 @@ def _within(service: Service, user: User, spaces: Iterable[str], permissions: It
 async def change_client(request: Request) -> JSONResponse:
     """Changes what a client may do, or its spaces, to no more than its user may do. It applies from its next request."""
     service, client = await _own_client(request)
-    body = _fields(await _body(request), {"permissions": (list,), "spaces": (list,)})
-    if not body:
+    body = _fields(await _body(request), {"permissions": (list,), "spaces": (list,), "every_space": (bool,)})
+    permissions, spaces, every_space = body.get("permissions"), body.get("spaces"), bool(body.get("every_space"))
+    if permissions is None and spaces is None and not every_space:
         raise ApiError(400, "say which permissions or spaces it gets")
-    if client.user is None:
-        raise ApiError(400, f"a client of type {client.type} always has the same permissions, in every space")
-    user = await run_in_threadpool(service.users.needed, client.user)
-    spaces = body.get("spaces") or [space for space in client.spaces if space in user.spaces]
-    _within(service, user, spaces, body.get("permissions") or client.permissions)
-    changed = await run_in_threadpool(service.clients.change, client.id, body.get("permissions"), body.get("spaces"))
+    user = await run_in_threadpool(service.users.needed, client.user) if client.user else None
+    _within(service, user, spaces or [space for space in client.spaces if user is None or space in user.spaces], permissions or client.permissions)
+    changed = await run_in_threadpool(service.clients.change, client.id, permissions, spaces, every_space)
     return JSONResponse({"client": changed.shown()})
 
 
@@ -825,7 +824,7 @@ async def show_health(request: Request) -> JSONResponse:
     whole = caller.may(ADMIN)
     found = await run_in_threadpool(service.health.snapshot)
     if not whole:
-        found["parts"] = _own_parts(found["parts"], _user(caller), await run_in_threadpool(service.list_clients, _user(caller).id))
+        found["parts"] = _own_parts(found["parts"], _user(caller), await run_in_threadpool(service.clients.all))
     for part in found["parts"]:
         if part["part"] == "distill":
             queue = await run_in_threadpool(service.queued, part["state"], None if whole else _user(caller).spaces)
@@ -851,13 +850,14 @@ async def show_health(request: Request) -> JSONResponse:
     return JSONResponse(found)
 
 
-def _own_parts(parts: list[dict], user: User, clients: list[dict]) -> list[dict]:
-    """The user's own watchers and sessions, and the one that distills for everyone, with what it did in their spaces."""
-    ids = {client["id"] for client in clients}
+def _own_parts(parts: list[dict], user: User, clients: list[Client]) -> list[dict]:
+    """The user's own watchers and sessions, and what distills their spaces, with what it did in them."""
+    ids = {client.id for client in clients if client.user == user.id}
+    elsewhere = {client.id for client in clients if client.shared and not any(map(client.covers, user.spaces))}
     sees = lambda item: isinstance(item, dict) and user.may(VIEW, str(item.get("space")))
     own = [part for part in parts if part["client"] in ids]
     for part in parts:
-        if part["part"] == "distill":
+        if part["part"] == "distill" and part["client"] not in elsewhere:
             state = {name: [item for item in value if sees(item)] if name in ("failures", "runs") else value for name, value in part["state"].items() if name != "problem" and (name != "working" or sees(value))}
             own.append({**part, "state": {**state, "given_up": len(state.get("failures") or [])}, "again": [key for key in part["again"] if user.may(VIEW, key[0])]})
     return own

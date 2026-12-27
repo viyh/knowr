@@ -28,8 +28,8 @@ class ClientError(Exception):
 
 @dataclass(frozen=True)
 class Client:
-    """A program with a token: its user, and what it was given in which spaces. sender is what its sources were
-    recorded under before clients had IDs."""
+    """A program with a token: its user, and what it was given in which spaces, or in every space there is or will be.
+    sender is what its sources were recorded under before clients had IDs."""
 
     id: str
     name: str
@@ -38,6 +38,7 @@ class Client:
     sha256: str
     user: str | None = None
     spaces: tuple[str, ...] = ()
+    every_space: bool = False
     permissions: tuple[str, ...] = ()
     expires: str | None = None
     last_used: str | None = None
@@ -45,12 +46,16 @@ class Client:
 
     @property
     def shared(self) -> bool:
-        """Whether it works for the whole knowr, not for a user."""
+        """Whether it belongs to no user."""
         return CLIENT_TYPES[self.type].shared
 
+    def covers(self, space: str) -> bool:
+        """Whether this is one of the client's spaces. Only a shared client can have every one."""
+        return space in self.spaces or (self.every_space and self.shared)
+
     def given(self, permission: str, space: str | None = None) -> bool:
-        """Whether the client was given this, and its type can have it. A shared client works in every space."""
-        return permission in self.permissions and permission in CLIENT_TYPES[self.type].most and (space is None or self.shared or space in self.spaces)
+        """Whether the client was given this, in this space if one is named, and its type can have it."""
+        return permission in self.permissions and permission in CLIENT_TYPES[self.type].most and (space is None or self.covers(space))
 
     def expired(self, now: datetime) -> bool:
         """Whether the client's token has stopped working: its end date passed, or it went unused for too long."""
@@ -58,7 +63,7 @@ class Client:
 
     def shown(self) -> dict:
         """What others can see of a client; never its token's hash."""
-        return {"id": self.id, "name": self.name, "type": self.type, "user": self.user, "spaces": list(self.spaces), "permissions": list(self.permissions), "created": self.created, "expires": self.expires, "last_used": self.last_used}
+        return {"id": self.id, "name": self.name, "type": self.type, "user": self.user, "spaces": list(self.spaces), "every_space": self.every_space, "permissions": list(self.permissions), "created": self.created, "expires": self.expires, "last_used": self.last_used}
 
 
 def generate(prefix: str = "knowr_") -> str:
@@ -120,6 +125,7 @@ class Clients:
         spaces: Iterable[str] = (),
         permissions: Iterable[str] | None = None,
         *,
+        every_space: bool = False,
         expires: str | None = None,
         token: str | None = None,
         sender: str | None = None,
@@ -129,7 +135,7 @@ class Clients:
         if not TOKEN.fullmatch(token):
             raise ClientError("that isn't a knowr token; make one with knowr client generate")
         client = Client(
-            new_id("c"), name, type, _stamp(self._now()), digest(token), user, tuple(sorted(set(spaces))),
+            new_id("c"), name, type, _stamp(self._now()), digest(token), user, tuple(sorted(set(spaces))), every_space,
             _in_order(CLIENT_TYPES[type].given if permissions is None and type in CLIENT_TYPES else permissions or ()), expires, sender=sender,
         )  # fmt: skip
         self._check(client)
@@ -141,7 +147,7 @@ class Clients:
 
     def bring(self, name: str, user: str, sha256: str, spaces: Iterable[str], permissions: Iterable[str], sender: str) -> None:
         """Adds an agent from its token's hash, and what its sources were recorded under."""
-        client = Client(new_id("c"), self.free_name(name, user), "agent", _stamp(self._now()), sha256, user, tuple(spaces), _in_order(permissions), sender=sender)
+        client = Client(new_id("c"), self.free_name(name, user), "agent", _stamp(self._now()), sha256, user, tuple(spaces), permissions=_in_order(permissions), sender=sender)
         self._check(client)
         with self._file.changing() as entries:
             entries.append(_entry(client))
@@ -165,8 +171,8 @@ class Clients:
             entry.update(sha256=digest(token), last_used=_stamp(self._now()))
         return token
 
-    def change(self, client: str, permissions: Iterable[str] | None = None, spaces: Iterable[str] | None = None) -> Client:
-        """Gives a client these permissions or spaces in place of the ones it has. Its token stays."""
+    def change(self, client: str, permissions: Iterable[str] | None = None, spaces: Iterable[str] | None = None, every_space: bool = False) -> Client:
+        """Gives a client these permissions, or these spaces or every space, in place of the ones it has. Its token stays."""
         with self._file.changing() as entries:
             at = next((at for at, entry in enumerate(entries) if entry["id"] == client), None)
             if at is None:
@@ -174,8 +180,8 @@ class Clients:
             changed = _client(entries[at])
             if permissions is not None:
                 changed = replace(changed, permissions=_in_order(permissions))
-            if spaces is not None:
-                changed = replace(changed, spaces=tuple(sorted(set(spaces))))
+            if spaces is not None or every_space:
+                changed = replace(changed, spaces=tuple(sorted(set(spaces or ()))), every_space=every_space)
             self._check(changed)
             entries[at] = _entry(changed)
         return changed
@@ -196,8 +202,12 @@ class Clients:
         if not client.permissions:
             raise ClientError("a client needs at least one permission")
         if kind.shared != (client.user is None):
-            raise ClientError(f"a client of type {client.type} {'works for everyone, so it has no user' if kind.shared else 'needs a user'}")
-        if not kind.shared and not client.spaces:
+            raise ClientError(f"a client of type {client.type} {'belongs to no user' if kind.shared else 'needs a user'}")
+        if client.every_space and not kind.shared:
+            raise ClientError(f"a client of type {client.type} can't have every space; name the ones it can use")
+        if client.every_space and client.spaces:
+            raise ClientError("give a client some spaces or every space, not both")
+        if not client.every_space and not client.spaces:
             raise ClientError("a client needs at least one space")
         for space in client.spaces:
             if not SPACE_NAME.fullmatch(space):
@@ -226,7 +236,7 @@ def _in_order(permissions: Iterable[str]) -> tuple[str, ...]:
 
 
 def _entry(client: Client) -> dict:
-    return {name: list(value) if isinstance(value, tuple) else value for name, value in vars(client).items() if value not in (None, ())}
+    return {name: list(value) if isinstance(value, tuple) else value for name, value in vars(client).items() if value not in (None, (), False)}
 
 
 def _stamp(moment: datetime) -> str:

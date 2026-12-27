@@ -83,6 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("name", help="lowercase letters, digits, dots, and dashes")
     create.add_argument("--type", choices=CLIENT_TYPES, default="agent", help="what it is, which limits what it can be allowed (default: agent)")
     create.add_argument("--space", action="append", dest="spaces", help=f"a space it can use; repeat for more (default: {DEFAULT_SPACE})")
+    create.add_argument("--every-space", action="store_true", help="with --type distill, let it use every space, new ones too")
     create.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do; repeat for more (default for an agent: ask and tell)")
     create.add_argument("--expires", metavar="TIME", help="when it stops working, such as 2026-03-04T08:00:00Z; automation needs one")
     create.add_argument("--computer", metavar="NAME", help="add the computer it's on to its name")
@@ -93,6 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
     changed.add_argument("client", help="its name or ID")
     changed.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do, in place of what it could; repeat for more")
     changed.add_argument("--space", action="append", dest="spaces", help="a space it can use, in place of the ones it has; repeat for more")
+    changed.add_argument("--every-space", action="store_true", help="let a client of type distill use every space, new ones too")
     regenerate = actions.add_parser("regenerate", help="give a client a new token in place of its old one, and print it, once")
     regenerate.add_argument("client", help="its name or ID")
     gone = actions.add_parser("remove", help="remove a client, so its token stops working at its next request")
@@ -495,21 +497,23 @@ def cmd_client(args: argparse.Namespace) -> int:
         return 0
     client = Client()
     if args.action == "add":
-        if args.kept and (token := _still_works(sys.stdin.read(200).strip(), args.spaces or [])):
+        if args.kept and args.every_space:
+            raise UsageError("--kept checks the spaces that --space names, so it can't go with --every-space")
+        if args.kept and (token := _still_works(sys.stdin.read(200).strip(), args.spaces or [DEFAULT_SPACE])):
             print(token)
             return 0
         from knowr.connect import on_computer
 
-        body = {"name": on_computer(args.name, args.computer or ""), "type": args.type, "spaces": args.spaces, "permissions": args.allow, "expires": args.expires, "number": args.number, "user": args.user}
+        body = {"name": on_computer(args.name, args.computer or ""), "type": args.type, "spaces": args.spaces, "every_space": args.every_space, "permissions": args.allow, "expires": args.expires, "number": args.number, "user": args.user}
         added = client.post("admin", "clients", body={name: value for name, value in body.items() if value})
         print(added["token"])
         print(f"knowr: added {added['client']['name']} ({added['client']['id']}){"; keep its token now, since knowr can't show it again" if sys.stdout.isatty() else ''}", file=sys.stderr)
     elif args.action == "set":
-        body = {name: value for name, value in (("permissions", args.allow), ("spaces", args.spaces)) if value}
+        body = {name: value for name, value in (("permissions", args.allow), ("spaces", args.spaces), ("every_space", args.every_space)) if value}
         if not body:
-            raise UsageError("say what to change: --allow or --space")
+            raise UsageError("say what to change: --allow, --space, or --every-space")
         changed = client.post("admin", "clients", args.client, body=body)["client"]
-        print(f"{changed['name']} can {', '.join(changed['permissions'])} in {', '.join(changed['spaces'])}.")
+        print(f"{changed['name']} can {', '.join(changed['permissions'])} in {'every space' if changed['every_space'] else ', '.join(changed['spaces'])}.")
     elif args.action == "regenerate":
         regenerated = client.post("admin", "clients", args.client, "token")
         print(regenerated["token"])
@@ -522,7 +526,7 @@ def cmd_client(args: argparse.Namespace) -> int:
             print("No clients.")
             return 0
         rows = [("ID", "NAME", "TYPE", "USER", "PERMISSIONS", "SPACES", "LAST USED")]
-        _table(rows + [(c["id"], c["name"], c["type"], c["user"] or "-", ",".join(c["permissions"]), ",".join(c["spaces"]) or "all", f"{c['last_used'] or 'never'}{' (expired)' if c['expired'] else ''}") for c in found])
+        _table(rows + [(c["id"], c["name"], c["type"], c["user"] or "-", ",".join(c["permissions"]), "every space" if c["every_space"] else ",".join(c["spaces"]), f"{c['last_used'] or 'never'}{' (expired)' if c['expired'] else ''}") for c in found])
     return 0
 
 

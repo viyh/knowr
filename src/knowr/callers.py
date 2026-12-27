@@ -25,9 +25,11 @@ class Caller:
 
     def reaches(self, space: str) -> bool:
         """Whether the space exists as far as the caller can tell."""
-        if self.no_token or (self.client and self.client.shared):
+        if self.no_token:
             return True
-        return (self.client is None or space in self.client.spaces) and self.user is not None and space in self.user.spaces
+        if self.client and not self.client.covers(space):
+            return False
+        return bool(self.client and self.client.shared) or (self.user is not None and space in self.user.spaces)
 
     def may(self, need: str, space: str | None = None) -> bool:
         """Whether the caller has what a route needs, in a space if it's about one. What isn't, such as the folders to
@@ -46,7 +48,9 @@ class Caller:
 
     @property
     def spaces(self) -> tuple[str, ...]:
-        """The spaces it can reach, for one that isn't shared by them all."""
+        """The spaces it can reach, for one that doesn't have every space."""
+        if self.client and self.client.shared:
+            return self.client.spaces
         roles = tuple(self.user.spaces) if self.user else ()
         return tuple(space for space in self.client.spaces if space in roles) if self.client else roles
 

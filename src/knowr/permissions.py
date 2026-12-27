@@ -23,8 +23,8 @@ ROLES = {
 @dataclass(frozen=True)
 class ClientType:
     """What a new client of a type gets unless it's told otherwise, and the most it can have, which nothing gives it
-    more than. A shared one works for the whole knowr, not for a user, a dated one always has an end date, and part is
-    what it reports on for the Health page."""
+    more than. A shared one belongs to no user, so only an administrator adds it, and it can have every space. A dated
+    one always has an end date, and part is what it reports on for the Health page."""
 
     given: tuple[str, ...]
     most: tuple[str, ...]

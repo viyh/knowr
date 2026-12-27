@@ -72,8 +72,8 @@
 | `knowr connect AGENT --apply` | Show what [connecting](connecting-agents.md) Claude Code, Codex, agy, or Copilot CLI changes in its settings, ask, and then change it |
 | `knowr connect AGENT` | Print the steps that connect Claude Code, Claude Desktop, Codex, agy, or Copilot CLI |
 | `knowr client list` | List the [clients](connecting-agents.md#each-agents-id-and-token): each one's ID, name, type, permissions, spaces, and last use |
-| `knowr client add NAME [--type TYPE] [--allow PERMISSION] [--space S] [--expires TIME] [--user NAME]` | Add a client, and print its token once |
-| `knowr client set NAME [--allow PERMISSION] [--space S]` | Change [what a client may do](connecting-agents.md#what-a-client-may-do), or its spaces |
+| `knowr client add NAME [--type TYPE] [--allow PERMISSION] [--space S] [--every-space] [--expires TIME] [--user NAME]` | Add a client, and print its token once |
+| `knowr client set NAME [--allow PERMISSION] [--space S] [--every-space]` | Change [what a client may do](connecting-agents.md#what-a-client-may-do), or its spaces |
 | `knowr client regenerate NAME` | Give a client a new token in place of its old one |
 | `knowr client remove NAME` | Remove a client, so its token stops working |
 | `knowr hook <claude-code\|codex\|agy\|copilot>` | Print context for an agent's hook: the standing rules and topic map at session start, and the notes that match each prompt |

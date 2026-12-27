@@ -465,7 +465,7 @@ function connections(health, redraw, update) {
       h("p", null, "Token for ", h("strong", null, made.client.name), ". Copy it now. You won't be able to see it again."), copyable(made.token),
       h("button", { onclick: () => { made = null; redraw(); } }, "Done")),
     clients.length === 0 ? none("No clients yet.") : longList("connections", MANY, clients, (shown) => table(["Client", ...(several ? ["User"] : []), "Permissions", "Spaces", "Last used", "Calls, last 7 days"], shown.map((client) => [[
-      named(client.name, `${client.id}${client.recent?.version ? `, version ${client.recent.version}` : ""}`), ...(several ? [client.user ?? "Everyone"] : []), client.permissions.join(", "), client.spaces.join(", ") || "All",
+      named(client.name, `${client.id}${client.recent?.version ? `, version ${client.recent.version}` : ""}`), ...(several ? [client.user ?? "Everyone"] : []), client.permissions.join(", "), client.every_space ? "Every space" : client.spaces.join(", "),
       client.expired ? h("span", { class: "problem" }, "Expired") : client.last_used ? since(client.last_used, " ago") : "Never", (client.recent?.requests ?? 0).toLocaleString()], actions(client)])), redraw),
     open.length > 0 && [h("h3", null, "Sessions"), longList("sessions", MANY, open, (shown) => table(["Client", "Connected for", "Calls"], shown.map((part) => [[
       named(part.client ?? part.state.client ?? "An MCP client", part.version), since(part.started), part.state.calls.toLocaleString()], leave(part)])), redraw)],

@@ -176,5 +176,10 @@ def test_client_set_changes_what_a_client_can_do(served):
     served.cli("client", "add", "changes")
     changed = served.cli("client", "set", "changes", "--allow", "ask", "--allow", "distill")
     assert (changed.returncode, changed.stdout) == (0, "changes can ask, distill in me.\n")
-    assert "--allow or --space" in served.cli("client", "set", "changes").stderr
+    assert "--allow, --space, or --every-space" in served.cli("client", "set", "changes").stderr
+    served.cli("client", "add", "distills", "--type", "distill", "--every-space")
+    assert next(line for line in served.cli("client", "list").stdout.splitlines() if " distills " in line).split()[4:7] == ["distill", "every", "space"]
+    assert served.cli("client", "set", "distills", "--space", "me").stdout == "distills can distill in me.\n"
+    assert served.cli("client", "set", "distills", "--every-space").stdout == "distills can distill in every space.\n"
+    assert "--every-space" in served.cli("client", "add", "distills", "--type", "distill", "--every-space", "--kept").stderr
     assert "can't have" in served.cli("client", "set", served.local("POST", "/v0/admin/clients", {"name": "fixed", "type": "vacuum"}).body["client"]["id"], "--allow", "ask").stderr

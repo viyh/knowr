@@ -136,7 +136,7 @@ def test_automation_always_ends(clients, clock):
 @pytest.mark.parametrize(("type", "most"), [("agent", {"ask", "tell", "distill"}), ("automation", {"ask", "tell"}), ("vacuum", {"vacuum"}), ("distill", {"distill"})])
 def test_a_type_can_never_have_more_than_its_most(clients, type, most):
     assert set(CLIENT_TYPES[type].most) == most and set(CLIENT_TYPES[type].given) <= most
-    user, spaces = (None, ()) if type == "distill" else (SAM, ("me",))
+    user, spaces = None if type == "distill" else SAM, ("me",)
     for permission in sorted({"ask", "view", "tell", "distill", "vacuum", "decide", "settings", "erase", "admin"} - most):
         with pytest.raises(ClientError, match=f"a client of type {type} can't have {permission}"):
             add(clients, user=user, spaces=spaces, type=type, permissions=[permission], expires="2026-04-01T00:00:00Z")
@@ -149,6 +149,8 @@ def test_what_the_file_gives_beyond_a_type_counts_for_nothing(clients, tmp_path)
     path.write_text(path.read_text().replace("type: agent", "type: automation"))
     changed = clients.verify(token)
     assert changed.given("tell", "me") and not changed.given("distill", "me")
+    path.write_text(path.read_text().replace("type: automation", "every_space: true\n  type: automation"))
+    assert clients.verify(token).given("tell", "me") and not clients.verify(token).given("tell", "work")
     path.write_text(path.read_text().replace("type: automation", "type: vacuum"))
     changed = clients.verify(token)
     assert not any(changed.given(permission, "me") for permission in ("ask", "tell", "vacuum"))
@@ -164,7 +166,10 @@ def test_what_the_file_gives_beyond_a_type_counts_for_nothing(clients, tmp_path)
         ({"spaces": ()}, "at least one space"),
         ({"spaces": ("Me",)}, "isn't a space name"),
         ({"user": None}, "needs a user"),
-        ({"type": "distill", "spaces": ()}, "works for everyone, so it has no user"),
+        ({"type": "distill"}, "belongs to no user"),
+        ({"type": "distill", "user": None, "spaces": ()}, "at least one space"),
+        ({"type": "distill", "user": None, "every_space": True}, "some spaces or every space, not both"),
+        ({"spaces": (), "every_space": True}, "can't have every space"),
         ({"expires": "2026-03-05"}, "isn't a time with its zone"),
         ({"expires": "soon"}, "isn't a time with its zone"),
         ({"expires": "2026-03-04T15:00:00Z"}, "the end date has passed"),

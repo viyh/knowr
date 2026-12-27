@@ -49,7 +49,7 @@ An agent sees only the tools it may use, so start a new session after a change.
 | `agent` | `ask`, `tell`, `distill` | `ask`, `tell` |
 | `automation`, for a script | `ask`, `tell` | `ask`, and it always has an end date |
 | `vacuum` | Sending memory files | The same |
-| `distill` | `distill`, in every space | The same |
+| `distill` | `distill`, in the spaces you name or every space (`--every-space`) | The same |
 
 No client can review, undo, or erase anything, change a setting, or manage users and clients, whatever it's given. Those take a person who has signed in. A client also can't do more than its user may, in the spaces it was added for.
 

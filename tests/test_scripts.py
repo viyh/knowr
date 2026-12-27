@@ -709,6 +709,8 @@ def test_vacuum_records_the_options_it_was_started_with(claude, docker, monkeypa
 def test_distill_records_its_options_but_not_the_model(store, docker):
     assert run("knowr-distill", "qwen", "--interval", "5m").returncode == 0
     assert recorded(docker) == ["--interval", "5m"]
+    client = next(call for call in docker() if "client" in call)
+    assert client[client.index("--space") + 1] == "me"
     quiet = run("knowr-distill", env=os.environ | {"KNOWR_QUIET": "1"})
     assert (quiet.returncode, quiet.stderr) == (0, "") and recorded(docker) == []
 
@@ -718,7 +720,7 @@ def test_distill_watcher_replaces_a_running_one_and_passes_its_options_on(store,
     assert result.returncode == 0, result.stderr
     *_, chosen, client, check, removal, started = docker()
     assert chosen == ["exec", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "model", "use", "claude"] and check[-1] == "--check"
-    assert client[:11] == ["exec", "-i", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "client", "add", "knowr-distill", "--type", "distill"]
+    assert client[:11] == ["exec", "-i", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "client", "add", "knowr-distill", "--type", "distill"] and client[11:13] == ["--space", "work"]
     assert removal == ["rm", "-f", "knowr-distill"]
     assert started[-8:] == ["distill", "--watch", "--keep-failed", "/data/failed-runs", "--space", "work", "--interval", "2m"] and started[:2] == ["run", "-d"]
     assert (store / "failed-runs").stat().st_mode & 0o777 == 0o700

@@ -52,7 +52,7 @@ docker run -d --name knowr viyh/knowr
 
 ## Unattended distilling (opt in)
 
-`scripts/knowr-distill [NAME]` starts `knowr distill --watch` in its own container, `knowr-distill`, which restarts with Docker and replaces one already running ([07-tell-distill.md](07-tell-distill.md#unattended-distilling)).
+`scripts/knowr-distill [NAME]` starts `knowr distill --watch` in its own container, `knowr-distill`, which restarts with Docker and replaces one already running ([07-tell-distill.md](07-tell-distill.md#unattended-distilling)). Its token works only in the space it distills: `me`, or the one `--space` names.
 
 `knowr start` runs the script from the image ([below](#starting-stopping-and-updating)).
 
