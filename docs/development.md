@@ -26,6 +26,8 @@ docker build -t knowr .
 
 `--offline` runs with no network, the way the secret-scanning tests are meant to run.
 
+A push to `main` or `develop` runs the whole suite on GitHub too, on both platforms. The image is published only if every test passes.
+
 The eval scores a backend from `tmp/models.yaml` on the cases in `eval/cases` (and `eval/private` with `--private`), and writes results to `eval/results/`:
 
 ```bash

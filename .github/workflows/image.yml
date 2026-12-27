@@ -1,8 +1,8 @@
-# Builds the image on a native runner for each platform, tests it, and
-# publishes both platforms as one image: main as viyh/knowr:latest, develop
-# as viyh/knowr:develop. Runs on each push to either branch, or by hand from
-# the Actions tab. Needs the repository secret DOCKERHUB_TOKEN, a Docker Hub
-# access token that can read and write.
+# Runs the test suite and builds the image on a native runner for each
+# platform. If everything passes, publishes both platforms as one image: main
+# as viyh/knowr:latest, develop as viyh/knowr:develop. Runs on each push to
+# either branch, or by hand from the Actions tab. Needs the repository secret
+# DOCKERHUB_TOKEN, a Docker Hub access token that can read and write.
 name: image
 
 on:
@@ -21,6 +21,24 @@ env:
   TAG: ${{ github.ref_name == 'main' && 'latest' || 'develop' }}
 
 jobs:
+  test:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install packages
+        run: scripts/dev uv sync --frozen --all-packages
+
+      - name: Run the test suite
+        run: scripts/dev --offline uv run --frozen --all-packages pytest
+
   build:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
     strategy:
@@ -90,8 +108,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The only job that changes a tag, so a failed test or build leaves the last
+  # image in place.
   merge:
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
