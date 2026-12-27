@@ -1158,10 +1158,15 @@ def _check_model(client: Client) -> int:
 
 def _distill_with_model(args: argparse.Namespace, client: Client) -> int:
     from knowr.answers import distill
+    from knowr.choice import hosted
     from knowr.models import ModelError
 
     client.agent = sender("knowr-cli", "knowr-distill")
     entry = _entry(args.model)
+    if hosted(entry):
+        space, picked = _known_space(client, args.space), client.get("model")
+        if picked["model"] != args.model or space["id"] not in (picked["spaces"] or ()):
+            raise UsageError(f"{args.model} is a hosted model, and {space['name']} isn't one of the spaces picked for it, so nothing was sent. To pick the ones it's sent: knowr model use {args.model} --space {space['name']}, with --space once for each")
     found = client.get("s", args.space, "queue")
     queued = [item["change"] for item in found["changes"]]
     if args.change:

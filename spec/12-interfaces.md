@@ -66,7 +66,7 @@ The CLI runs inside the container. On the host, `scripts/knowr`, which `knowr in
 - `knowr ask [QUERY] [--space S] [--page P] [--map] [--budget N] [--as-of DATE] [--archived]`
 - `knowr tell [FILE|-] [--space S] [--note TEXT] [--confirm-personal-data]`: prints a receipt.
 - `knowr distill [--space S] [--change ID]`: prints a worksheet. `knowr distill --worksheet ID --ops FILE` submits operations.
-- `knowr distill --model NAME [--space S] [--change ID | --all]`: distills with a backend from `models.yaml`: the oldest queued change, one named, or every queued one.
+- `knowr distill --model NAME [--space S] [--change ID | --all]`: distills with a backend from `models.yaml`: the oldest queued change, one named, or every queued one. A hosted one has to be the model that's chosen, with the space picked for it.
 - `knowr distill --watch [--space S] [--interval T] [--keep-failed DIR] [--every-space]`: distills each change as it arrives, with the model chosen with `knowr model use` ([07-tell-distill.md](07-tell-distill.md#unattended-distilling)). With `--every-space`, the watcher covers every space, one change at a time. `--keep-failed` saves each failed run's replies and problems in a folder. `knowr distill --mounts` prints the files `scripts/knowr-distill` mounts, and `--check` says what's wrong if the chosen model can't be used.
 - `knowr model list`: each model in `models.yaml`, which one distills, and whether its key is there, never the key ([04-store.md](04-store.md#model-backends)).
 - `knowr model use [NAME] [--space S]... [--search]`: chooses the model that distills unattended, or with `--search`, the one that searches, or prints it. `--space` names what a hosted one is sent. Not offered over MCP or the network API.

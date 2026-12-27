@@ -631,6 +631,17 @@ def test_a_hosted_model_is_sent_only_the_spaces_picked_for_it(served, hosted):
     assert served.cli("model", "use", "far").returncode == 1, "a switch away forgets them"
 
 
+def test_a_hosted_model_is_sent_no_other_space_by_hand(served, hosted):
+    tell(served, STORAGE + "Model case 36.\n")
+    for used in ((), ("crew",)):
+        if used:
+            assert served.cli("model", "use", "far", "--space", *used).returncode == 0
+        refused = distill(served, "far", "--all")
+        assert refused.returncode == 1 and "me isn't one of the spaces picked for it, so nothing was sent. To pick the ones it's sent: knowr model use far --space me" in refused.stderr
+    assert served.cli("model", "use", "far", "--space", "crew").returncode == 0
+    assert "Nothing is queued in space crew" in distill(served, "far", "--space", "crew").stdout
+
+
 def test_a_new_space_isnt_sent_to_a_hosted_model_and_says_so(served, hosted):
     assert "hosted" not in served.cli("space", "create", "before").stdout
     assert served.cli("model", "use", "far", "--space", "crew").returncode == 0

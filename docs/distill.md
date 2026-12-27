@@ -68,6 +68,7 @@ knowr model use sonnet --space me --space kiln-app
 ```
 
 - **To change them,** choose **Change** under the model, or run the command again with every space it should get.
+- **By hand, too:** `knowr distill --model sonnet` refuses a space that isn't picked.
 - **A new space isn't sent to it.** When you make one, knowr says so, and how to add it. What a space that isn't picked is told waits in its queue, and can still be searched.
 - **Switching to another model** forgets them, so you pick again.
 
