@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from knowr.client import Client, sender
 from knowr.projects import MAX_FOLDER
 
-TOOLS = ("claude-code", "codex", "agy")
+TOOLS = ("claude-code", "codex", "agy", "copilot")
 MAX_SOURCE = 1_000_000
 """Bytes of hook source read; a longer source gets no context."""
 MAX_QUERY = 1000
@@ -66,6 +66,8 @@ def answer(tool: str, text: str, client: Client, space: str, budget: int, min_te
     context = wrap(note, found["text"].split("\n\n", 1)[-1])
     if tool == "agy":
         return json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": context}}]})
+    if tool == "copilot":
+        return json.dumps({"additionalContext": context})
     return json.dumps({"hookSpecificOutput": {"hookEventName": event.name, "additionalContext": context}})
 
 
@@ -76,7 +78,8 @@ def nothing(tool: str) -> str | None:
 
 def read(tool: str, text: str) -> Event | None:
     """The event a tool's hook got, or None for one that gets no context. agy runs its prompt hook before every model
-    call, so only a turn's first call counts; its number is left out when it's 0."""
+    call, so only a turn's first call counts; its number is left out when it's 0. A session that Copilot resumes has its
+    context already."""
     try:
         event = json.loads(text)
     except ValueError:
@@ -91,6 +94,8 @@ def read(tool: str, text: str) -> Event | None:
     session = event.get("conversationId" if agy else "session_id")
     if not isinstance(session, str) or not SESSION.fullmatch(session):
         session = None
+    if tool == "copilot" and event.get("source") == "resume":
+        return None
     if name == "SessionStart":
         return Event(name, None, folder, session)
     if name != ("PreInvocation" if agy else "UserPromptSubmit") or (agy and event.get("invocationNum")):

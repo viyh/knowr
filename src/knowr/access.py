@@ -32,7 +32,7 @@ TYPES = {
     **dict.fromkeys(("start", "stop", "connect", "disconnect", "sign-in", "pause", "resume", "restart", "retry", "settings", "model", "space", "token", "member"), "admin"),
 }
 """Every action, with its type."""
-AGENTS = ("claude-code", "codex", "agy")
+AGENTS = ("claude-code", "codex", "agy", "copilot")
 """How the names of the agents knowr knows start; each is recorded by this name."""
 INTERFACES = {"knowr-mcp": "mcp", "knowr-hook": "hook", "knowr-cli": "cli", "knowr-ui": "web", "knowr-vacuum": "internal", "knowr-distill": "internal"}
 """What the last program in a User-Agent says about how a request came; any other is api."""

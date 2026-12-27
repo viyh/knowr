@@ -90,12 +90,25 @@ The host script `scripts/knowr` runs `start`, `stop`, `update`, and `vacuum` its
   4. If it answers, the old container and its image are removed, and the watchers that ran start again. `~/.local/bin/knowr` is replaced with the new version's, unless it's a link, which is only compared with it, or another program. If it doesn't, or the update is interrupted, the end of its log is shown, it's removed, and the old containers start again.
 - **An update that was cut off,** as when the computer loses power, can leave `knowr-old`. If there's no service, `knowr start` puts it back. If there is one, `update` says how to remove the old one, and changes nothing.
 
+## Changing an agent's settings
+
+`knowr connect <claude-code|codex|agy|copilot> --apply` runs on the host, since a container can't see an agent's settings. It adds knowr's tools and hooks, after showing them and asking.
+
+1. The host script gives each settings file to the service's image on standard input, in a container with no network and no mounts (`python -m knowr.agent_settings`). That says what would change, and gives back the change. It never shows anything else in the file.
+2. It asks once. Anything but `y` or `yes`, such as no answer, changes nothing.
+3. **Tools:** it runs the agent's own `mcp add` command, so the agent writes its own list of servers. If that fails, the hooks aren't added.
+4. **Hooks:** it adds them to the file's text, after the hooks that are there, and changes nothing else in it, its spacing included. The file is replaced in one step, and keeps its permissions and any link to it. If it changed after it was read, it's left alone.
+
+- **The files:** `~/.claude.json` and `~/.claude/settings.json`, `~/.codex/config.toml` and `hooks.json`, `~/.gemini/config/mcp_config.json` and `hooks.json`, and `~/.copilot/mcp-config.json` and `hooks/knowr.json`. `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `COPILOT_HOME` move their agent's, as they do for the agent.
+- **What's there already stays:** a server named `knowr`, or an event with a hook that runs `knowr hook`, isn't changed, even if it's set up another way. It says so.
+- **It stops before any change** if the agent's command isn't there, or a file isn't valid or isn't laid out as the agent has it.
+
 ## Local clients (no secrets)
 
 Anything that can run `docker exec` in the container administers the instance. That's the same trust as owning the data directory ([03-security.md](03-security.md)).
 
 - **MCP over stdio:** `claude mcp add knowr -- docker exec -i knowr knowr mcp`. Any MCP client that launches stdio servers works the same way.
-- **CLI:** a short host script, `knowr`, runs `docker exec -i knowr knowr "$@"`, adding `-t` when it runs in a terminal. `install`, `start`, `stop`, `update`, and `vacuum` run on the host instead ([above](#installing)). It, `knowr-vacuum`, and `knowr-distill` are in the image and in the repo's `scripts/` folder, which also has `knowr-runner` and `knowr-chat`.
+- **CLI:** a short host script, `knowr`, runs `docker exec -i knowr knowr "$@"`, adding `-t` when it runs in a terminal. `install`, `start`, `stop`, `update`, `vacuum`, and `connect --apply` run on the host instead ([above](#installing), and [below](#changing-an-agents-settings)). It, `knowr-vacuum`, and `knowr-distill` are in the image and in the repo's `scripts/` folder, which also has `knowr-runner` and `knowr-chat`.
 - **Vacuum:** `knowr vacuum claude-code` starts it in a one-off container that mounts only the memory folders, read-only ([11-vacuum.md](11-vacuum.md)).
 
 ## Network clients (opt in)

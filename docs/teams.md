@@ -1,6 +1,6 @@
 # Teams
 
-A team shares one knowr, on a host the team controls, and each member keeps their own knowr for personal context. A member's Claude Code or Codex uses both: their own as `knowr`, and the team's as `knowr-team`. Claude Desktop and agy can't connect to a team's.
+A team shares one knowr, on a host the team controls, and each member keeps their own knowr for personal context. A member's Claude Code or Codex uses both: their own as `knowr`, and the team's as `knowr-team`. Claude Desktop, agy, and Copilot CLI can't connect to a team's.
 
 Teams are unstable: members, priorities, team spaces, sharing, the dispute settings other than `settle_after`, and the personal-data settings other than `mode` may change without notice.
 

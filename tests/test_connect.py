@@ -30,6 +30,7 @@ def test_over_stdio_each_client_runs_docker_exec():
     assert commands(snippet("claude-code")) == [["claude", "mcp", "add", "--scope", "user", "knowr", "--", *stdio]]
     assert commands(snippet("codex")) == [["codex", "mcp", "add", "knowr", "--", *stdio]]
     assert commands(snippet("agy")) == [["agy", "mcp", "add", "knowr", "--", *stdio]]
+    assert commands(snippet("copilot")) == [["copilot", "mcp", "add", "knowr", "--", *stdio]]
     desktop = snippet("claude-desktop")
     config = json.loads("\n".join(line for line in desktop.splitlines() if not line.startswith("#")))
     assert config == {"mcpServers": {"knowr": {"command": "docker", "args": stdio[1:]}}}
@@ -39,10 +40,11 @@ def test_over_stdio_each_client_runs_docker_exec():
 def test_the_web_ui_offers_the_same_commands_as_the_cli():
     agents = {agent["client"]: agent for agent in setups("knowr")}
     assert set(agents) == {*CLIENTS, "ollama"}
-    for client in ("claude-code", "codex", "agy"):
-        assert commands(agents[client]["steps"][0]["copy"]) == commands(snippet(client))
+    for client in HOOKS:
+        assert agents[client]["steps"][0]["copy"] == f"knowr connect {client} --apply" and agents[client]["steps"][0]["copy"] in snippet(client)
+        assert commands(agents[client]["steps"][1]["copy"]) == commands(snippet(client))
     assert agents["claude-desktop"]["steps"][0]["copy"] in snippet("claude-desktop")
-    assert [step["copy"] for step in agents["claude-code"]["steps"][1:]] == [FALLBACK, hooks_config("claude-code", "knowr")]
+    assert [step["copy"] for step in agents["claude-code"]["steps"][2:]] == [FALLBACK, hooks_config("claude-code", "knowr")]
     for client, (path, _) in HOOKS.items():
         assert path in agents[client]["steps"][-1]["say"] and agents[client]["steps"][-1]["copy"] == hooks_config(client, "knowr")
         assert agents[client]["steps"][-1]["copy"] in snippet(client)
@@ -56,7 +58,7 @@ def test_the_web_ui_offers_the_same_commands_as_the_cli():
 def test_the_hooks_match_the_files_in_scripts_and_use_the_containers_name(client):
     file = Path(__file__).parents[1] / "scripts" / f"{client}-hooks.json"
     assert hooks_config(client, "knowr") + "\n" == file.read_text()
-    assert set(json.loads(hooks_config(client, "kb"))) == {"knowr" if client == "agy" else "hooks"}
+    assert set(json.loads(hooks_config(client, "kb"))) == {"claude-code": {"hooks"}, "codex": {"hooks"}, "agy": {"knowr"}, "copilot": {"version", "hooks"}}[client]
     assert hooks_config(client, "kb").count(f"docker exec -i kb knowr hook {client} ") == 2
 
 
@@ -64,6 +66,7 @@ def test_commands_use_the_name_in_KNOWR_CONTAINER(monkeypatch):
     monkeypatch.setenv("KNOWR_CONTAINER", "kb")
     assert commands(snippet("agy"))[0][-3:] == ["kb", "knowr", "mcp"]
     assert commands(snippet("agy", container="other"))[0][-3:] == ["other", "knowr", "mcp"]
+    assert setups("kb")[0]["steps"][0]["copy"] == "KNOWR_CONTAINER=kb knowr connect claude-code --apply"
     assert setups("kb")[-1]["steps"][0]["copy"].startswith("KNOWR_CONTAINER=kb ./scripts/knowr-chat ")
     monkeypatch.setenv("KNOWR_CONTAINER", "kb; rm")
     with pytest.raises(ConnectError, match="KNOWR_CONTAINER must be"):
@@ -99,17 +102,17 @@ def test_claude_code_gets_a_line_for_its_own_instructions_on_what_to_do_while_kn
     text = snippet("claude-code", http=http)
     assert "# So the agent keeps what it learns while knowr is down, add this line to ~/.claude/CLAUDE.md:" in text
     assert f"# {FALLBACK}" in text and "memory file" in FALLBACK
-    assert all(FALLBACK not in snippet(client) for client in ("claude-desktop", "codex", "agy"))
+    assert all(FALLBACK not in snippet(client) for client in ("claude-desktop", "codex", "agy", "copilot"))
 
 
-@pytest.mark.parametrize("client", ["claude-desktop", "agy"])
+@pytest.mark.parametrize("client", ["claude-desktop", "agy", "copilot"])
 def test_clients_without_http_say_so(client):
     with pytest.raises(ConnectError, match="connects over stdio; leave out --http"):
         snippet(client, http=True)
 
 
 def test_the_command_prints_a_snippet_and_refuses_a_bad_port(capsys):
-    assert set(CLIENTS) == {"claude-code", "claude-desktop", "codex", "agy"}
+    assert set(CLIENTS) == {"claude-code", "claude-desktop", "codex", "agy", "copilot"}
     assert main(["connect", "agy"]) == 0
     assert capsys.readouterr().out == snippet("agy")
     assert main(["connect", "codex", "--http", "--port", "0"]) == 1
@@ -142,6 +145,7 @@ def test_a_member_connects_to_a_team_knowr_next_to_their_own(tmp_path):
         ("claude-code", "http://knowr.crew.example", "alice", "use https for a knowr beyond loopback"),
         ("claude-code", "https://knowr.crew.example", "alice.smith", "without dots"),
         ("claude-code", "ftp://knowr.crew.example", "alice", "isn't a plain http or https URL"),
+        ("copilot", "https://knowr.crew.example", "alice", "Copilot connects over stdio, so it can't reach another knowr"),
         ("agy", "https://knowr.crew.example", "alice", "agy connects over stdio, so it can't reach another knowr"),
     ],
 )

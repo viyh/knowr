@@ -25,17 +25,12 @@ knowr ui
 ## 3. Connect your agent
 
 ```bash
-# Claude Code
-claude mcp add --scope user knowr -- docker exec -i knowr knowr mcp
-
-# Codex
-codex mcp add knowr -- docker exec -i knowr knowr mcp
-
-# agy
-agy mcp add knowr -- docker exec -i knowr knowr mcp
+knowr connect claude-code --apply
 ```
 
-[Connecting agents](connecting-agents.md) covers Claude Desktop, Ollama, and hooks, which give an agent your rules and matching notes without it having to ask.
+For another agent, use `codex`, `agy`, or `copilot`. It shows what it would add to the agent's settings, and asks first: knowr's tools, and hooks, which give the agent your rules and matching notes without it having to ask. Codex also needs you to run `/hooks` and trust them.
+
+[Connecting agents](connecting-agents.md) covers Claude Desktop, Ollama, and doing it by hand.
 
 ## 4. Tell it something
 

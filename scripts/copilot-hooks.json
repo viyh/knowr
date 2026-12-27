@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "hooks": {
+    "SessionStart": [{
+      "type": "command",
+      "bash": "docker exec -i knowr knowr hook copilot 2>/dev/null || true",
+      "timeoutSec": 10
+    }],
+    "UserPromptSubmit": [{
+      "type": "command",
+      "bash": "docker exec -i knowr knowr hook copilot 2>/dev/null || true",
+      "timeoutSec": 10
+    }]
+  }
+}

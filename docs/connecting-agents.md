@@ -1,16 +1,21 @@
 # Connecting agents
 
-knowr gives every agent the same three tools, over [MCP](https://modelcontextprotocol.io/): `ask`, `tell`, and `distill`. `knowr connect` prints what to run or paste for an agent, and changes nothing itself. **Connect an agent**, on the web UI's Health page, shows the same.
+knowr gives every agent the same three tools, over [MCP](https://modelcontextprotocol.io/): `ask`, `tell`, and `distill`. To connect one:
 
 ```bash
-knowr connect claude-code
+knowr connect claude-code --apply
 ```
+
+This shows what it would change in the agent's settings, asks, and then changes it: it adds knowr's tools, with the agent's own command, and knowr's [hooks](#hooks). It works with `claude-code`, `codex`, `agy`, and `copilot`, which is GitHub Copilot CLI. Everything else in the settings stays as it is, and so does anything of knowr's that's there already.
+
+To do it by hand, or for another agent, leave out `--apply`. It prints what to run or paste, and changes nothing. **Connect an agent**, on the web UI's Health page, shows the same.
 
 | Agent | Connects | Tools | Hooks |
 |---|---|---|---|
-| Claude Code | `knowr connect claude-code` | Yes | Yes |
-| Codex | `knowr connect codex` | Yes | Yes |
-| agy | `knowr connect agy` | Yes | Yes |
+| Claude Code | `knowr connect claude-code --apply` | Yes | Yes |
+| Codex | `knowr connect codex --apply` | Yes | Yes |
+| agy | `knowr connect agy --apply` | Yes | Yes |
+| Copilot CLI | `knowr connect copilot --apply` | Yes | Yes |
 | Claude Desktop | `knowr connect claude-desktop` | Yes | No |
 | Ollama | [`knowr-chat`](#chat-with-a-local-model) | Yes | Built in |
 | Any other MCP client | `docker exec -i knowr knowr mcp`, over stdio | Yes | No |
@@ -19,15 +24,16 @@ Agents on this computer connect through `docker exec` and need no token. One tha
 
 ## Hooks
 
-An agent calls `ask` when it decides to. Hooks make that automatic in Claude Code, Codex, and agy: each session starts with your standing rules (the project's own, what your instruction files say, and the other claims on your `policy` pages, with the ones the agent loads itself last) and a map of what knowr covers, and each prompt gets the notes that match it.
+An agent calls `ask` when it decides to. Hooks make that automatic in Claude Code, Codex, agy, and Copilot CLI: each session starts with your standing rules (the project's own, what your instruction files say, and the other claims on your `policy` pages, with the ones the agent loads itself last) and a map of what knowr covers, and each prompt gets the notes that match it.
 
-`knowr connect` prints what to add for your agent:
+`knowr connect AGENT --apply` adds them, and without `--apply` prints what to add:
 
 | Agent | Where the hooks go | Also in |
 |---|---|---|
 | Claude Code | `~/.claude/settings.json` | [claude-code-hooks.json](../scripts/claude-code-hooks.json) |
 | Codex | `~/.codex/hooks.json`; then run `/hooks` in Codex and trust them | [codex-hooks.json](../scripts/codex-hooks.json) |
 | agy | `~/.gemini/config/hooks.json` | [agy-hooks.json](../scripts/agy-hooks.json) |
+| Copilot CLI | `~/.copilot/hooks/knowr.json` | [copilot-hooks.json](../scripts/copilot-hooks.json) |
 
 Codex skips a new or changed hook, without a message, until you trust it.
 

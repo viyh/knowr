@@ -156,7 +156,7 @@ def test_health_shows_the_sign_in_and_that_the_web_ui_runs(ui, session):
 def test_it_shows_how_to_connect_each_agent(ui, session):
     status, found, _ = ui.request("GET", "/api/connect", session=session)
     assert status == 200
-    assert [agent["name"] for agent in found["agents"]] == ["Claude Code", "Codex", "agy", "Claude Desktop", "Ollama"]
+    assert [agent["name"] for agent in found["agents"]] == ["Claude Code", "Codex", "agy", "Copilot", "Claude Desktop", "Ollama"]
 
 
 def test_the_model_that_distills_can_be_chosen_but_not_changed(ui, session):
@@ -278,7 +278,7 @@ def own(tmp_path):
 
 def test_the_page_names_the_container(own):
     assert '<meta name="knowr-container" content="kb">' in own.request("GET", "/")[1]
-    assert own.sign_in() and "docker exec -i kb knowr mcp" in own.request("GET", "/api/connect", session=own.sign_in()[1])[1]["agents"][0]["steps"][0]["copy"]
+    assert own.sign_in() and "docker exec -i kb knowr mcp" in own.request("GET", "/api/connect", session=own.sign_in()[1])[1]["agents"][0]["steps"][1]["copy"]
 
 
 def test_a_restart_keeps_browsers_signed_in_and_signing_out_everywhere_ends_them(own):

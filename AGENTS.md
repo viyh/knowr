@@ -9,7 +9,7 @@ docker run --rm viyh/knowr knowr install | sh
 ~/.local/bin/knowr connect claude-code
 ```
 
-The first command puts `knowr` in `~/.local/bin`, starts knowr with its data in `~/knowr`, and prints a sign-in link for the person to open. Leave out `| sh` to read what it would run. The second prints how to connect an agent (`claude-code`, `claude-desktop`, `codex`, or `agy`) and changes nothing itself.
+The first command puts `knowr` in `~/.local/bin`, starts knowr with its data in `~/knowr`, and prints a sign-in link for the person to open. Leave out `| sh` to read what it would run. The second prints how to connect an agent (`claude-code`, `claude-desktop`, `codex`, `agy`, or `copilot`) and changes nothing itself. For all but `claude-desktop`, `--apply` makes the changes: it shows them, and reads a yes from standard input.
 
 ## Use it
 
@@ -49,6 +49,7 @@ The [reference](docs/reference.md) has every command and setting, and [Maintaini
 
 ## Ask the person first
 
+- Changing their agent's settings with `knowr connect --apply`. Run it with no answer first, and show them what it would change.
 - Undoing or rejecting changes, or changing approval rules.
 - Erasing a source. It can't be undone, so the person runs `knowr erase` themselves; you can show them what would go with `--dry-run`.
 - Removing the container without knowing where its data is. It's safe only if `/data` is a folder or volume that stays.

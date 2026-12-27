@@ -44,6 +44,9 @@ codex mcp add knowr -- docker exec -i knowr knowr mcp
 
 # agy
 agy mcp add knowr -- docker exec -i knowr knowr mcp
+
+# Copilot CLI
+copilot mcp add knowr -- docker exec -i knowr knowr mcp
 ```
 
 **3. Give it something to remember.** In any project, tell your agent:
@@ -74,7 +77,7 @@ From then on, every agent you connect can find it.
 
 **Set up**
 
-- [Connecting agents](docs/connecting-agents.md): Claude Code, Codex, agy, Claude Desktop, and Ollama, with hooks
+- [Connecting agents](docs/connecting-agents.md): Claude Code, Codex, agy, Copilot CLI, Claude Desktop, and Ollama, with hooks
 - [Distill](docs/distill.md): a local or hosted model that turns notes into claims
 - [The vacuum](docs/vacuum.md): bringing in the memories your agents already have
 - [Defrag](docs/defrag.md): how knowr keeps itself tidy

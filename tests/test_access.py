@@ -54,6 +54,7 @@ def record(clock, action: str = "ask", **values) -> Record:
     ("claude-code/2.1.0 knowr-mcp/1.0", "claude-code", "2.1.0", "mcp", "call"),
     ("codex-mcp-client/0.50 knowr-mcp/1.0", "codex", "0.50", "mcp", "call"),
     ("agy knowr-hook/1.0", "agy", None, "hook", "call"),
+    ("copilot-cli/1.5.0 knowr-mcp/1.0", "copilot", "1.5.0", "mcp", "call"),
     ("knowr-cli/1.0", "knowr-cli", "1.0", "cli", "call"),
     ("knowr-chat knowr-cli/1.0", "knowr-chat", "1.0", "cli", "call"),
     ("knowr-vacuum/1.0", "knowr-vacuum", "1.0", "internal", "auto"),

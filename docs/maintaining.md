@@ -115,6 +115,7 @@ knowr index --rebuild
    claude mcp remove --scope user knowr
    codex mcp remove knowr
    agy mcp remove knowr
+   copilot mcp remove knowr
    ```
 
    For Claude Desktop, take `knowr` out of its config file.
@@ -129,4 +130,4 @@ knowr index --rebuild
 
 Your spaces stay in `~/knowr`, as Markdown in git, until you delete it.
 
-knowr never changes your memory files, agent configs, or anything else outside its data folder.
+knowr never changes your memory files. Outside its data folder, it changes only its own command, `~/.local/bin/knowr`, and an agent's settings when you say yes to `knowr connect --apply`.

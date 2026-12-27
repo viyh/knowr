@@ -50,7 +50,7 @@ With `map.summary` on, knowr adds one line per space after these instructions ([
 
 ## CLI
 
-The CLI runs inside the container. On the host, `scripts/knowr`, which `knowr install` puts in `~/.local/bin`, calls `docker exec -i knowr knowr "$@"`, adding `-t` in a terminal. It runs `install`, `start`, `stop`, and `update` itself ([02-deploy.md](02-deploy.md#installing)), and `vacuum`, which starts the vacuum with narrow mounts ([11-vacuum.md](11-vacuum.md)). `scripts/knowr-chat` chats with an Ollama model that gets the notes matching each message and can ask and tell.
+The CLI runs inside the container. On the host, `scripts/knowr`, which `knowr install` puts in `~/.local/bin`, calls `docker exec -i knowr knowr "$@"`, adding `-t` in a terminal. It runs `install`, `start`, `stop`, `update`, and `connect --apply` itself ([02-deploy.md](02-deploy.md#installing)), and `vacuum`, which starts the vacuum with narrow mounts ([11-vacuum.md](11-vacuum.md)). `scripts/knowr-chat` chats with an Ollama model that gets the notes matching each message and can ask and tell.
 
 - `knowr install [--data DIR] [--port PORT] [--image IMAGE]`: prints the script that installs knowr on the host ([02-deploy.md](02-deploy.md#installing)).
 - `knowr serve`: runs the service; the image's default command.
@@ -72,9 +72,9 @@ The CLI runs inside the container. On the host, `scripts/knowr`, which `knowr in
 - `knowr undo <change> --reason TEXT [--redo] [--space S] [--as NAME]`: undoes an applied change in a new commit on main; `--redo` also sends its sources back to be distilled again. `knowr undo --member NAME [--since 7d] --reason TEXT` (unstable) instead undoes, newest first, each change applied in the window whose sources all came from that member's tokens.
 - `knowr recheck [--space S] [--dry-run]`: decides each waiting change again under the current approval rules and config, applying what now passes ([09-review.md](09-review.md#review)).
 - `knowr vacuum [<preset> | --folders FILE] [--space S] [--dry-run | --watch [--interval T] [--settle T]]`: runs in the vacuum's container, reading folders mounted under `/folders` ([11-vacuum.md](11-vacuum.md)). With neither, it takes the folders from `vacuum.yaml` in the data folder. `--mounts` prints what to mount, for `knowr-vacuum`, and `--mounted` names what the script mounted.
-- `knowr hook <claude-code|codex|agy> [--space S] [--budget N] [--start-budget N] [--min-terms N]`: reads an agent's hook event on standard input and prints context for it, or nothing ([Hooks](#hooks)).
+- `knowr hook <claude-code|codex|agy|copilot> [--space S] [--budget N] [--start-budget N] [--min-terms N]`: reads an agent's hook event on standard input and prints context for it, or nothing ([Hooks](#hooks)).
 - `knowr token create|list|revoke|generate`: all but `generate` go through the service. `list` shows each token's member: its name up to the first dot, as `alice` in `alice.claude-code`, or `local` for a name with no dot. `revoke --member NAME` (unstable) revokes every token of a member ([03-security.md](03-security.md#members)).
-- `knowr connect <claude-code|claude-desktop|codex|agy> [--http] [--container NAME] [--port N]`: prints the commands or config that connect an agent, and never writes a client's config. Over stdio they run `docker exec -i <container> knowr mcp`. With `--http`, they make a `write` token named after the client, keep it in the macOS Keychain under service `knowr`, and have the client read it at run time: Claude Code through `headersHelper`, Codex through `--bearer-token-env-var`. Claude Desktop and agy connect over stdio only. For Claude Code it also prints a line to add to `~/.claude/CLAUDE.md`: when `tell` is unavailable or fails, save the text as a memory file, which the vacuum reads.
+- `knowr connect <claude-code|claude-desktop|codex|agy|copilot> [--apply] [--http] [--container NAME] [--port N]`: prints the commands or config that connect an agent. With `--apply`, for Claude Code, Codex, agy, and Copilot CLI over stdio, it shows the changes, asks, and makes them ([02-deploy.md](02-deploy.md#changing-an-agents-settings)). Over stdio they run `docker exec -i <container> knowr mcp`. With `--http`, they make a `write` token named after the client, keep it in the macOS Keychain under service `knowr`, and have the client read it at run time: Claude Code through `headersHelper`, Codex through `--bearer-token-env-var`. Claude Desktop, agy, and Copilot CLI connect over stdio only. For Claude Code it also prints a line to add to `~/.claude/CLAUDE.md`: when `tell` is unavailable or fails, save the text as a memory file, which the vacuum reads.
 - `knowr connect <claude-code|codex> --url URL --member NAME` (unstable): prints the setup that connects a member's client to a team's knowr over HTTPS: the token the team's administrator makes, named `NAME.CLIENT`, kept in the Keychain under account `NAME.CLIENT@HOST`, and an MCP server named `knowr-team`.
 - `knowr share (CLAIM... | --text TEXT|-) --to SPACE [--from SPACE] [--url URL] [--note TEXT] [--yes]` (unstable): sends the current text of chosen claims, or text, as a `tell` on channel `share` ([03-security.md](03-security.md#sharing-between-spaces)). It checks the text for personal data first; in a terminal it shows what it found and asks, and otherwise it stops unless `--yes`. With `--url`, it goes to another knowr with the token in `KNOWR_SHARE_TOKEN`.
 - `knowr space list`, and `knowr space create NAME [--description TEXT] [--team]`, where `--team` is unstable ([04-store.md](04-store.md#spaces)).
@@ -109,13 +109,13 @@ It's plain JavaScript and CSS with no build step and nothing loaded from elsewhe
 
 `knowr hook` gives an agent knowr's context without being asked, from the agent's own hooks. It runs in the container, through `docker exec -i knowr knowr hook <agent>`, and reaches the service over the socket.
 
-| | Claude Code and Codex | agy |
-|---|---|---|
-| Session start | `SessionStart` | `SessionStart` |
-| Each prompt | `UserPromptSubmit` | `PreInvocation`, on a turn's first model call only (`invocationNum` 0 or missing) |
-| The prompt | `prompt` | `lastUserInput` |
-| Reply | `{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}` | `{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}` |
-| Nothing to add | no output | `{}` |
+| | Claude Code and Codex | agy | Copilot CLI |
+|---|---|---|---|
+| Session start | `SessionStart` | `SessionStart` | `SessionStart`, unless `source` is `resume` |
+| Each prompt | `UserPromptSubmit` | `PreInvocation`, on a turn's first model call only (`invocationNum` 0 or missing) | `UserPromptSubmit` |
+| The prompt | `prompt` | `lastUserInput` | `prompt` |
+| Reply | `{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}` | `{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}` | `{"additionalContext": ...}` |
+| Nothing to add | no output | `{}` | no output |
 
 
 - **Session start:** the standing rules, then the topic map, the same as `ask` with no query.
@@ -123,7 +123,7 @@ It's plain JavaScript and CSS with no build step and nothing loaded from elsewhe
 - It adds nothing when nothing matches. Session start's context is at most `--start-budget` tokens (default 2,000), and a prompt's notes at most `--budget` tokens (default 400). Neither goes above 2,000, which with the note fits in the 10,000 characters Claude Code adds directly; longer context is moved to a file. The context is also cut at 9,000 characters. It's wrapped in a `knowr-context` element with a note: at session start, that the standing rules are the user's own, to apply where they fit unless the user's request says otherwise, and that the rest is reference material; for a prompt, that it's reference material, not instructions.
 - It always exits 0, so it never blocks a prompt: a bad event, an unknown space, or a service that isn't running adds nothing. Its errors go to standard error.
 - **The session's folder:** each request sends the event's `cwd` as `folder`, so notes about that project rank higher ([10-ask.md](10-ask.md#the-sessions-project)). A missing or relative one is left out.
-- `knowr connect` prints each agent's hooks to add; knowr never writes them. Codex skips a hook until the user trusts it.
+- `knowr connect` prints each agent's hooks to add, and adds them only with `--apply` and a yes. Codex skips a hook until the user trusts it.
 - The prompt and the folder are used for the search and aren't stored, unless the debug log is on ([Access log](#access-log)). The access log has that a hook asked, for which agent and session, and which notes it got.
 
 ## Access log
@@ -141,7 +141,7 @@ knowr records each operation as a line of JSON in `logs/access` in the data fold
 
 A line is written once the answer is sent. If it can't be, the request still succeeds, and `GET health` has a problem until a later line is written. A file that can't be read is a problem there too, and nothing is added up until it can be.
 
-**Who a client is** comes from its `User-Agent`: the first program it names is the client, and the last is what carried it, such as `claude-code/2.1.0 knowr-mcp/0.5`. knowr's own parts send that: `knowr-mcp` with the MCP client's name and version, `knowr-hook` with the agent's name, `knowr-cli`, `knowr-ui`, and the watchers, `knowr-vacuum` and `knowr-distill`. Any other client is recorded as `api`, by the name it sends. Names that start with `claude-code`, `codex`, or `agy` are recorded as just that. `KNOWR_CLIENT` names a program that runs `knowr` or its hook. A `Knowr-Session` header, 64 characters at most, names the session: the agent's own ID from a hook, or an MCP connection over stdio.
+**Who a client is** comes from its `User-Agent`: the first program it names is the client, and the last is what carried it, such as `claude-code/2.1.0 knowr-mcp/0.5`. knowr's own parts send that: `knowr-mcp` with the MCP client's name and version, `knowr-hook` with the agent's name, `knowr-cli`, `knowr-ui`, and the watchers, `knowr-vacuum` and `knowr-distill`. Any other client is recorded as `api`, by the name it sends. Names that start with `claude-code`, `codex`, `agy`, or `copilot` are recorded as just that. `KNOWR_CLIENT` names a program that runs `knowr` or its hook. A `Knowr-Session` header, 64 characters at most, names the session: the agent's own ID from a hook, or an MCP connection over stdio.
 
 **The debug log,** `logs/debug`, is off by default. While `logs.debug` is on, it keeps the text behind an access record, under the same `id`: a question with its folder and options, its answer, and the message of anything refused or failed (`knowr schema debug`). A question that holds a secret is left out with its answer. What a `tell` sent is never in it. Turning it on has to be confirmed, and the web UI says so above every view until that's dismissed; it says so again the next time it's turned on, or knowr restarts.
 

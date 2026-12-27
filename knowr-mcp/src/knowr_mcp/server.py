@@ -51,8 +51,12 @@ class Setup:
     operations: dict
 
 
-TOOLS = ("claude-code", "codex", "agy")
+TOOLS = ("claude-code", "codex", "agy", "copilot")
 """The agents that ask is told about, so standing rules they load themselves come last: how their clients' names start."""
+
+
+HELLO = ("initialize", "server/discover")
+"""The first message of a connection, in older versions of MCP and in newer ones."""
 
 
 def build(client: Client, setup: Setup, session: str | None = None) -> MCPServer:
@@ -163,8 +167,9 @@ class Presence:
 
     async def note(self, ctx: Any, call_next: Any) -> Any:
         """Middleware that sees each message: it takes the client's name as the client connects, and counts its calls."""
-        if ctx.method == "initialize":
-            info = (ctx.params or {}).get("clientInfo") or {}
+        if ctx.method in HELLO:
+            params = ctx.params or {}
+            info = params.get("clientInfo") or (params.get("_meta") or {}).get("io.modelcontextprotocol/clientInfo") or {}
             self.agent = sender(info.get("name"), info.get("version"))
             self.state = {**self.state, "client": " ".join(str(info[key]) for key in ("name", "version") if info.get(key))[:200] or None}
         elif ctx.method == "tools/call":
@@ -175,7 +180,7 @@ class Presence:
             return await call_next(ctx)
         finally:
             self.calls -= 1
-            if ctx.method in ("initialize", "tools/call"):
+            if ctx.method in (*HELLO, "tools/call"):
                 self.changed.set()
 
     def __enter__(self) -> "Presence":

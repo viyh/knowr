@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs the knowr CLI inside the knowr container. install, start, stop, update,
 # and vacuum run here instead, since they work on the containers: the service,
-# and the vacuum and distill watchers.
+# and the vacuum and distill watchers. So does connect --apply, which changes
+# an agent's settings.
 # KNOWR_CONTAINER names the container (default: knowr). KNOWR_REVIEWER names
 # the reviewer that knowr review records (default: git's user.name).
 set -eu
@@ -21,6 +22,7 @@ Usage: knowr install [--data DIR] [--port PORT] [--image IMAGE]
        knowr stop
        knowr update [--image IMAGE] [--no-pull]
        knowr vacuum ...
+       knowr connect AGENT --apply
 
   install             put the knowr command in ~/.local/bin, and start knowr
   start               start knowr, the vacuum if it has folders, and distilling
@@ -31,6 +33,9 @@ Usage: knowr install [--data DIR] [--port PORT] [--image IMAGE]
                       started before; if it doesn't start, go back
   vacuum              collect your agents' memory files; knowr vacuum --help
                       lists its options
+  connect             with --apply, show what connecting claude-code, codex,
+                      agy, or copilot changes in its settings, ask, and then
+                      change it; without it, print the steps
 
   --data DIR          the folder for knowr's data (default: ~/knowr)
   --port PORT         the web UI's port (default: 8767)
@@ -213,7 +218,7 @@ install() {
             say "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> $profile" ;;
     esac
     say ""
-    say "To connect an agent, run knowr connect claude-code, or codex, agy, or claude-desktop."
+    say "To connect an agent, run knowr connect claude-code --apply, or codex, agy, or copilot. It asks before it changes anything."
 }
 
 start() {
@@ -357,6 +362,113 @@ vacuum() {
     KNOWR_QUIET=1 exec sh -c "$script" knowr-vacuum "$@"
 }
 
+# The file, or nothing to read if it isn't there.
+there() {
+    if [ -e "$1" ]; then printf '%s\n' "$1"; else echo /dev/null; fi
+}
+
+# A path as people write it.
+short() {
+    case $1 in
+        "$HOME"/*) printf '~%s\n' "${1#"$HOME"}" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+# Has the image read a settings file, since JSON is beyond sh. It says what
+# would change, and prints the change. It can't see the file itself, or send
+# it anywhere.
+look() {
+    docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+        "$image" python -m knowr.agent_settings "$1" "$agent" "$container" "$(short "$2")" <"$(there "$2")"
+}
+
+# Replaces what a file holds in one step. A link to it stays, and so do its
+# permissions.
+replace() {
+    file=$1
+    [ ! -L "$file" ] || file=$(realpath "$file") || return 1
+    mkdir -p "${file%/*}" || return 1
+    fresh=$file.knowr-new
+    rm -f "$fresh"
+    if { [ ! -e "$file" ] || cp -p "$file" "$fresh"; } && printf '%s' "$2" >"$fresh" && mv -f "$fresh" "$file"; then
+        return
+    fi
+    rm -f "$fresh"
+    return 1
+}
+
+connect() {
+    agent=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --apply) ;;
+            -h | --help) usage 0 ;;
+            -*) die "--apply takes only an agent's name, so leave out $1" ;;
+            *)
+                [ -z "$agent" ] || usage
+                agent=$1 ;;
+        esac
+        shift
+    done
+    case $agent in
+        claude-code)
+            program=claude
+            tools=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
+            hooks=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json
+            then="Start a new session to use it." ;;
+        codex)
+            program=codex
+            tools=${CODEX_HOME:-$HOME/.codex}/config.toml
+            hooks=${CODEX_HOME:-$HOME/.codex}/hooks.json
+            then="Start Codex, run /hooks, and trust knowr's hooks. Codex skips them until you do." ;;
+        agy)
+            program=agy
+            tools=$HOME/.gemini/config/mcp_config.json
+            hooks=$HOME/.gemini/config/hooks.json
+            then="Start a new session to use it." ;;
+        copilot)
+            program=copilot
+            tools=${COPILOT_HOME:-$HOME/.copilot}/mcp-config.json
+            hooks=${COPILOT_HOME:-$HOME/.copilot}/hooks/knowr.json
+            then="Start a new session to use it." ;;
+        '') usage ;;
+        *) die "--apply works with claude-code, codex, agy, and copilot; for another agent, leave it out to see the steps" ;;
+    esac
+    command -v "$program" >/dev/null || die "there's no $program command here; install it first, or check your PATH"
+    image=$(about "$container" '{{.Image}}')
+    [ -n "$image" ] || die "there's no container named $container; knowr install makes it"
+    # A newer image under the same name can have taken its place.
+    docker image inspect "$image" >/dev/null 2>&1 || image=$(about "$container" '{{.Config.Image}}')
+
+    before=$(cksum <"$(there "$hooks")") || die "nothing changed"
+    add=$(look tools "$tools") || die "nothing changed"
+    # The x keeps the line ends that the shell would drop.
+    new=$(look hooks "$hooks" && echo x) || die "nothing changed"
+    new=${new%x}
+    if [ -z "$add$new" ]; then
+        say "There's nothing to change"
+        return
+    fi
+    printf 'Make these changes? [y/N] '
+    read -r answer || say ""
+    case $answer in
+        [yY] | [yY][eE][sS]) ;;
+        *) die "nothing changed" ;;
+    esac
+
+    if [ -n "$add" ]; then
+        sh -c "$add" >/dev/null </dev/null || die "$program couldn't add knowr's tools, so nothing changed"
+        say "knowr's tools are added"
+    fi
+    if [ -n "$new" ]; then
+        [ "$(cksum <"$(there "$hooks")")" = "$before" ] || die "$(short "$hooks") changed in the meantime, so knowr's hooks aren't in it; run this again"
+        replace "$hooks" "$new" || die "couldn't write $(short "$hooks"), so knowr's hooks aren't in it"
+        say "knowr's hooks are added to $(short "$hooks")"
+    fi
+    say "$then"
+}
+
 case ${1:-} in
     start | stop)
         case ${2:-} in
@@ -370,6 +482,13 @@ case ${1:-} in
         shift
         "$action" "$@" </dev/null
         exit ;;
+    connect)
+        case " $* " in
+            *' --apply '*)
+                shift
+                connect "$@"
+                exit ;;
+        esac ;;
 esac
 
 reviewer=${KNOWR_REVIEWER:-$(git config --get user.name 2>/dev/null || true)}

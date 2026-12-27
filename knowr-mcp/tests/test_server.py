@@ -145,10 +145,16 @@ def test_an_open_session_shows_its_client_until_it_ends(socket_path):
     assert health(socket_path)["events"][0]["text"] == f"{part['state']['client']} disconnected"
 
 
-def test_a_disconnected_session_ends_and_can_come_back(socket_path):
+LEAVER = {"name": "leaver", "version": "1"}
+
+
+@pytest.mark.parametrize("method, hello", [
+    ("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": LEAVER}),
+    ("server/discover", {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": LEAVER, "io.modelcontextprotocol/clientCapabilities": {}}}),
+])  # fmt: skip
+def test_a_disconnected_session_ends_and_can_come_back(socket_path, method, hello):
     process = subprocess.Popen([str(BIN / "knowr-mcp")], env={**os.environ, "KNOWR_SOCKET": str(socket_path)}, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    hello = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "leaver", "version": "1"}}
-    process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": hello}).encode() + b"\n")
+    process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": hello}).encode() + b"\n")
     process.stdin.flush()
     assert json.loads(process.stdout.readline())["id"] == 1
     deadline = time.monotonic() + 10
@@ -355,7 +361,7 @@ def test_mcp_over_http_acts_with_the_callers_token(service):
     assert envelope["client"]
 
 
-@pytest.mark.parametrize("name, tool", [("claude-code", "claude-code"), ("codex-mcp-client", "codex"), ("leaver", None)])
+@pytest.mark.parametrize("name, tool", [("claude-code", "claude-code"), ("codex-mcp-client", "codex"), ("copilot-cli", "copilot"), ("leaver", None)])
 def test_ask_says_which_agent_asks(socket_path, name, tool):
     bodies = []
 

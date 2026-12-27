@@ -168,6 +168,15 @@ def test_codex_gets_the_same_context_as_claude_code(notes):
         assert json.loads(codex.stdout) == hook(notes, event)
 
 
+def test_copilot_gets_the_same_context_in_its_own_form(notes):
+    start = {"hook_event_name": "SessionStart", "source": "new", "cwd": "/work"}
+    for event in (prompt("When does the NAS scrub its pool?"), start):
+        copilot = notes.cli("hook", "copilot", input=json.dumps(event | {"timestamp": "2026-03-10T08:00:00Z"}))
+        assert json.loads(copilot.stdout) == {"additionalContext": hook(notes, event)["hookSpecificOutput"]["additionalContext"]}
+    for event in (start | {"source": "resume"}, prompt("Nothing here matches at all")):
+        assert notes.cli("hook", "copilot", input=json.dumps(event)).stdout == ""
+
+
 def test_agy_gets_notes_on_a_turns_first_model_call_only(notes):
     asked = {"hookEventName": "PreInvocation", "lastUserInput": "When does the NAS scrub its pool?"}
     first = agy(notes, **asked)

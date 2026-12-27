@@ -46,8 +46,9 @@ def build_parser() -> argparse.ArgumentParser:
     share.add_argument("--note", help="a note to send with it")
     share.add_argument("--yes", action="store_true", help="send it even if it looks like it holds personal data")
 
-    connect = commands.add_parser("connect", help="print the commands or config that connect an agent to knowr")
-    connect.add_argument("client", choices=["claude-code", "claude-desktop", "codex", "agy"], help="the agent to connect")
+    connect = commands.add_parser("connect", help="connect an agent to knowr: print the commands or config, or make the changes")
+    connect.add_argument("client", choices=["claude-code", "claude-desktop", "codex", "agy", "copilot"], help="the agent to connect")
+    connect.add_argument("--apply", action="store_true", help="show what changes in the agent's settings, ask, and then change them (claude-code, codex, agy, or copilot)")
     connect.add_argument("--http", action="store_true", help="connect over HTTP with a token from the macOS Keychain, not docker exec")
     connect.add_argument("--container", help="the knowr container's name (default: KNOWR_CONTAINER, or knowr)")
     connect.add_argument("--port", type=int, default=8765, help="the port knowr is published on, for --http (default: 8765)")
@@ -276,6 +277,8 @@ def cmd_install(args: argparse.Namespace) -> int:
 def cmd_connect(args: argparse.Namespace) -> int:
     from knowr.connect import ConnectError, snippet, team_snippet
 
+    if args.apply:
+        raise UsageError("--apply changes files on your computer, which the container can't see; run it with the knowr command that knowr install puts there")
     if (args.url is None) != (args.member is None):
         raise UsageError("--url and --member go together")
     try:

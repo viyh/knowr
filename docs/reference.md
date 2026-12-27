@@ -59,9 +59,10 @@
 
 | Command | Does |
 |---|---|
-| `knowr connect CLIENT [--http]` | Print the commands or config that connect Claude Code, Claude Desktop, Codex, or agy |
+| `knowr connect CLIENT --apply` | Show what connecting Claude Code, Codex, agy, or Copilot CLI changes in its settings, ask, and then change it |
+| `knowr connect CLIENT [--http]` | Print the commands or config that connect Claude Code, Claude Desktop, Codex, agy, or Copilot CLI |
 | `knowr ui` | Print a link that signs a browser in to the [web UI](using-knowr.md#the-web-ui) |
-| `knowr hook <claude-code\|codex\|agy>` | Print context for an agent's hook: the standing rules and topic map at session start, and the notes that match each prompt |
+| `knowr hook <claude-code\|codex\|agy\|copilot>` | Print context for an agent's hook: the standing rules and topic map at session start, and the notes that match each prompt |
 | `knowr mcp` | MCP over stdio, for local clients |
 | `knowr token create\|list\|revoke\|generate` | Manage network tokens; `revoke --member NAME` revokes every token of a member (unstable) |
 

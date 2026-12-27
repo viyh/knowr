@@ -8,7 +8,7 @@
 - `budget`: in tokens (characters divided by 4), from 1 to 100,000; defaults to `default_budget`. It covers everything below the answer's first line.
 - `as_of`: a date, to see what knowr knew then. This works from the index's history: the claims that were current at the end of that day in the service's time zone, grouped by page and section, each tagged with what has become of it since (`replaced by kxxxxxx on DATE`, `removed on DATE`, `archived on DATE`, or `reworded on DATE`). The full-text index holds only the present, so claims are ranked by how many of the query's words they contain; with no query, every claim then is listed, by page. `as_of` doesn't combine with `page` or `map`, and queued sources aren't shown.
 - `archived`: with a query or `page`, also show what's archived, tagged `archived` ([09-review.md](09-review.md#archiving)). Without it, an archived page is refused, and a page is returned without its archived claims.
-- `tool`: the session's agent, `claude-code`, `codex`, or `agy`, so the standing rules it loads itself come last (below). Hooks send it, and so does the MCP server when its client is one of them.
+- `tool`: the session's agent, `claude-code`, `codex`, `agy`, or `copilot`, so the standing rules it loads itself come last (below). Hooks send it, and so does the MCP server when its client is one of them.
 - `folder`: the folder an agent's session is in, as an absolute path, so what belongs to its project ranks higher (below). Hooks send it. It works with a query or alone, not with `page`, `map`, or `as_of`.
 
 **How it answers:**
