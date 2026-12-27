@@ -64,7 +64,7 @@ knowr client set claude-code-desk --allow ask --allow tell --allow rules
 | `distill` | `distill`, in the spaces you name or every space (`--every-space`) | The same |
 | `copy`, for knowr on another device | Fetching copies of the spaces that its device can ask | The same |
 
-No client can review, undo, or erase anything, change a setting, or manage users and clients, whatever it's given. Those take a person who has signed in. A client also can't do more than its user may, in the [spaces its device gets](spaces.md).
+No client can review, undo, or erase anything, change a setting, or manage users and other clients, whatever it's given. Those take a person who has signed in. A client also can't do more than its user may, in the [spaces its device gets](spaces.md).
 
 ## Devices
 

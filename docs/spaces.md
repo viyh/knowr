@@ -79,7 +79,7 @@ A laptop with a knowr of its own can keep copies of the spaces that it can `ask`
 - **An old copy says so.** After a week without reaching the other knowr, answers from a copy give its age.
 - **No model distills them,** but the laptop's [search model](search.md) reads them, so with a hosted one, their claims are sent to it.
 - **A `device` space** is never copied.
-- **`knowr link`** lists the links, and the Health page says when each last answered. `knowr link https://knowr.example.com --remove` deletes one, with its copies.
+- **`knowr link`** lists the links, and the Health page says when each last answered. `knowr link https://knowr.example.com --remove` deletes one, with its copies, and ends its token on the other knowr. If that one is off, it says what to remove there.
 
 Agents on the laptop ask the copies along with the laptop's own spaces, unless they name one.
 

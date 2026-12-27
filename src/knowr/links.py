@@ -21,6 +21,8 @@ EVERY = 60.0
 """Seconds between asking a linked knowr for changes."""
 TIMEOUT = 30
 """Seconds to wait for a linked knowr."""
+ENDING = 10
+"""Seconds to wait for a linked knowr to remove the client of a link that's gone."""
 QUIET = timedelta(days=7)
 """How long a linked knowr can go without an answer before that's a problem."""
 REFUSED = 401
@@ -139,17 +141,33 @@ class Links:
             raise LinkError(f"there's a link to {link.url} already")
         return link
 
-    def remove(self, which: str) -> Link:
-        """Removes a link, by its ID or address, with its token and copies."""
+    def remove(self, which: str) -> tuple[Link, bool]:
+        """Removes a link, by its ID or address, with its token and copies. Then has its knowr remove the client that the
+        token is for, and says whether that's gone."""
         found = next((link for link in self.all() if which.rstrip("/") in (link.id, link.url)), None)
         if found is None:
             raise LinkError(f"there's no link {which!r}")
         with self._updating:
+            client = self._ending(found)
             with self._file.changing() as entries:
                 entries[:] = [entry for entry in entries if entry["id"] != found.id]
             self._take_away(found.id)
             self._forget(found.id)
-        return found
+        try:
+            return found, client is not None and bool(client.delete("client"))
+        except ServiceError as error:
+            return found, _said(error, REFUSED)
+        except Unreachable:
+            return found, False
+
+    def _ending(self, link: Link) -> RemoteClient | None:
+        """What ends a link's token once its files are gone, unless they can't be read."""
+        try:
+            client = self._client(link)
+        except (OSError, ValueError):
+            return None
+        client.timeout = ENDING
+        return client
 
     def _token(self, link: str) -> Path:
         return self.root / f"link-{link}.key"

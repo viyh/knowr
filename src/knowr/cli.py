@@ -1436,7 +1436,10 @@ def cmd_link(args: argparse.Namespace) -> int:
         found = next((link for link in client.get("admin", "links")["links"] if args.url.rstrip("/") in (link["id"], link["url"])), None)
         if found is None:
             raise UsageError(f"there's no link to {args.url}")
-        print(f"Removed the link to {client.delete('admin', 'links', found['id'])['url']}, with its token and copies.")
+        removed = client.delete("admin", "links", found["id"])
+        print(f"Removed the link to {removed['url']}, with its token and copies.")
+        if not removed["ended"]:
+            print("That knowr didn't answer, or couldn't end the token, so it may still work there. On its computer, find the client of type copy for this device with knowr client list, and end it with knowr client remove NAME.")
     elif args.url:
         if sys.stdin.isatty():
             raise UsageError("give the token on standard input, with a certificate authority after it if it needs one; the knowr command that knowr install puts on your computer gets one with a code")

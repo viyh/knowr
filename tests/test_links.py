@@ -253,10 +253,26 @@ def test_links_are_listed_shown_and_removed(server, second):
     assert again.returncode != 0 and "already" in again.stderr
     assert "already" in second.cli("link", url, input="\n").stderr, "it says so before anyone types a code"
     assert "no link" in second.cli("link", "https://elsewhere.example", "--remove").stderr
+    assert " copies " in server.cli("client", "list").stdout
     removed = second.cli("link", url, "--remove")
-    assert removed.returncode == 0, removed.stderr
+    assert removed.returncode == 0 and "may still work" not in removed.stdout, removed.stderr
+    assert " copies " not in server.cli("client", "list").stdout and "laptop" in server.cli("device", "list").stdout, "only the client goes"
     assert not [path for path in folder.rglob("*") if path.is_file()] and not list((second.root / "data").glob("link-*"))
     assert "No links" in second.cli("link").stdout and asked(second, "barn").status == 404
+
+
+def test_a_link_goes_even_if_its_token_cant_be_ended(server, second):
+    server.stop()
+    removed = second.cli("link", f"http://127.0.0.1:{server.port}", "--remove")
+    assert removed.returncode == 0 and "may still work there" in removed.stdout and "knowr client remove" in removed.stdout
+    assert not list((second.root / "data").glob("link-*")) and asked(second, "barn").status == 404
+
+
+def test_a_copy_client_ends_only_itself(server):
+    token, agent = server.client("copies", "copy", type="copy", device="laptop"), server.client("codex-shed")
+    assert server.http("DELETE", "/v0/client", token=agent).status == 403 and server.local("DELETE", "/v0/client").status == 403
+    assert server.http("DELETE", "/v0/client", token=token).body == {"removed": True}
+    assert server.http("GET", "/v0/spaces", token=token).status == 401 and server.http("GET", "/v0/spaces", token=agent).status == 200
 
 
 def test_a_knowr_thats_long_away_is_a_problem(server, links, monkeypatch):

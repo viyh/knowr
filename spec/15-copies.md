@@ -20,7 +20,7 @@ A knowr can have copies of spaces that a knowr on another device keeps. It answe
 
 ## Fetching
 
-- **The permission** is `copy`, and only a client of type `copy` can have it. It can fetch copies of its spaces and list them, and nothing else ([03-security.md](03-security.md#clients)). Its user needs to be able to ask.
+- **The permission** is `copy`, and only a client of type `copy` can have it. It can fetch copies of its spaces, list them, and remove itself, and nothing else ([03-security.md](03-security.md#clients)). Its user needs to be able to ask.
 - **Unchanged copies aren't sent.** The answer's `ETag` is a hash of the copy, and a request whose `If-None-Match` names it gets 304. A change that a copy has no part of, such as a new source, doesn't change it.
 - **Over the network,** it's HTTPS with TLS 1.3. A link can trust a certificate authority of its own, as well as the usual ones.
 
@@ -28,7 +28,7 @@ A knowr can have copies of spaces that a knowr on another device keeps. It answe
 
 A link is what a knowr gets copies over. Each is in `links.yaml` in the data folder: an ID (`l_` and 12 letters and digits), the other knowr's address, when it was made, and whether rules in its copies are rules here too (`rules`, off by default). Its token is in `link-<ID>.key` beside it, and its certificate authority, if it has one, in `link-<ID>.crt`, both with mode 0600. A link is kept only once its knowr has taken the token.
 
-`knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` makes one, and gets the first copies. The token is of a client of type `copy`, which gets the spaces that its device can ask there. The command asks the other knowr for it with a code ([03-security.md](03-security.md#connecting-a-device)), under this computer's name, once knowr has found that the link can be made: that there's none to that address yet, and that the address answers, with a certificate it trusts. `--token-file FILE` has a token instead, such as one from `knowr client add copy --type copy --device NAME`. `knowr link` lists the links with their copies, and `knowr link URL --remove` removes one. Only an administrator can do these.
+`knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` makes one, and gets the first copies. The token is of a client of type `copy`, which gets the spaces that its device can ask there. The command asks the other knowr for it with a code ([03-security.md](03-security.md#connecting-a-device)), under this computer's name, once knowr has found that the link can be made: that there's none to that address yet, and that the address answers, with a certificate it trusts. `--token-file FILE` has a token instead, such as one from `knowr client add copy --type copy --device NAME`. `knowr link` lists the links with their copies, and `knowr link URL --remove` removes one. That also asks the other knowr to remove the client that the token is of (`DELETE /v0/client`), for up to 10 seconds. If it doesn't, the link still goes, and the command says how to remove the client there. Only an administrator can do these.
 
 Every minute, knowr asks each linked knowr which spaces it gives, then for the copy of each that isn't a device's own. The other knowr never calls back.
 
@@ -66,7 +66,7 @@ The Health page and `knowr link` show each link with its copies and when its kno
 |---|---|
 | The other knowr refuses the token | All of the link's are deleted, with their indexes and vectors |
 | It no longer gives a space, or answers 403 or 404 for one | That one is deleted |
-| The link is removed | All of its are deleted, with its token |
+| The link is removed | All of its are deleted, with its token, which stops working there if the other knowr answers |
 | A source is erased, or a claim changes or goes | The next copy doesn't have it |
 | It can't be reached, its certificate isn't trusted, or something in front of it answers | They stay |
 

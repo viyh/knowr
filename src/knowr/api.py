@@ -856,6 +856,18 @@ async def remove_client(request: Request) -> JSONResponse:
     return JSONResponse({"client": shown, "removed": True})
 
 
+@records("client", "remove")
+async def end_client(request: Request) -> JSONResponse:
+    """Removes the client that asks, for a link that's removed on its device. It can name no other, and only one of type
+    copy can do it."""
+    service, caller = _context(request)
+    if caller.client is None or caller.client.type != "copy":
+        raise ApiError(403, "only a client of type copy can remove itself")
+    _record(request).targets = [caller.client.id, caller.client.name]
+    await run_in_threadpool(service.remove_clients, [caller.client.id])
+    return JSONResponse({"removed": True})
+
+
 async def _own_client(request: Request) -> tuple[Service, Client]:
     """The client a request names, if it's the user's or they administer knowr."""
     service, caller = _context(request)
@@ -942,10 +954,10 @@ async def add_link(request: Request) -> JSONResponse:
 
 @records("link", "remove")
 async def remove_link(request: Request) -> JSONResponse:
-    """Removes a link, with its token and copies."""
-    link = await run_in_threadpool(_service(request).links.remove, request.path_params["link"])
+    """Removes a link, with its token and copies, and says whether its token was ended too."""
+    link, ended = await run_in_threadpool(_service(request).links.remove, request.path_params["link"])
     _record(request).targets = [link.id]
-    return JSONResponse({"url": link.url})
+    return JSONResponse({"url": link.url, "ended": ended})
 
 
 @records("device", "request")
