@@ -19,6 +19,8 @@ SHED = "pages/reference/shed.md"
 TABS = "Indent with tabs."
 SPACES = "Indent with two spaces."
 FRENCH = "Write commit subjects in French."
+MAY = {"rule_tools": ("codex",)}
+"""The agent whose memory NOTES is may set rules."""
 
 
 @pytest.fixture
@@ -32,13 +34,14 @@ def here(service):
     return service.instance.space("me")
 
 
-def sent(service, path: str, text: str, day: str = "2026-12-01", computer: str | None = None, **more) -> dict:
-    """A file the vacuum sends: its result. computer has the vacuum's ID, for one on another computer."""
+def sent(service, path: str, text: str, day: str = "2026-12-01", computer: str | None = None, rule_tools: tuple[str, ...] = (), **more) -> dict:
+    """A file the vacuum sends: its result. computer has the vacuum's ID, for one on another computer, and rule_tools the
+    tools whose own files can set rules."""
     label = "user-instructions" if path == MINE else "project-instructions" if path.startswith("~/Code/") else "auto-memory"
     tool = "claude-code" if path == MINE else "projects" if path.startswith("~/Code/") else "codex"
     project = "/".join(path.split("/")[:3]) if tool == "projects" else None
     origin = {"tool": tool, "label": label, "path": path, "project": project, "modified_at": f"{day}T10:00:00-08:00", **more}
-    [result] = service.batch(here(service), [intake.Item(text, "text/markdown", None, origin)], "test", None, computer)["results"]
+    [result] = service.batch(here(service), [intake.Item(text, "text/markdown", None, origin)], "test", None, computer, rule_tools)["results"]
     service.refresh(here(service))
     return result
 
@@ -72,9 +75,9 @@ def conflict(claim_id: str, text: str, line: int) -> dict:
     return {"op": "flag_conflict", "claims": [claim_id], "text": text, "sources": cite(line), "note": "They differ."}
 
 
-def told(service, path: str, *texts: str, where: str = STYLE, day: str = "2026-12-01") -> list[str]:
+def told(service, path: str, *texts: str, where: str = STYLE, day: str = "2026-12-01", **more) -> list[str]:
     """Claims from a file with a line for each, on a page of their own."""
-    change = sent(service, path, "\n".join(texts) + "\n", day)["receipt"]["change"]
+    change = sent(service, path, "\n".join(texts) + "\n", day, **more)["receipt"]["change"]
     start = [] if (here(service).root / where).exists() else [page(where)]
     result = distilled(service, change, *start, *(claim(where, text, number) for number, text in enumerate(texts, start=1)))
     assert result["status"] == "applied", result
@@ -96,14 +99,14 @@ def followed(service) -> dict | None:
 
 
 def test_what_a_person_wrote_replaces_an_agents_note_at_once_and_never_the_other_way(service):
-    [note] = told(service, NOTES, TABS, day="2026-12-10")
+    [note] = told(service, NOTES, TABS, day="2026-12-10", **MAY)
     change = sent(service, MINE, SPACES + "\n", "2026-12-01")["receipt"]["change"]
     result = distilled(service, change, conflict(note, SPACES, 1))
     assert result["replaced"] == {note: result["added"][0]} and "you wrote the new one" in result["approvals"]
-    change = sent(service, NOTES, TABS + "\nRowan really does indent with tabs.\n", "2026-12-20")["receipt"]["change"]
+    change = sent(service, NOTES, TABS + "\nRowan really does indent with tabs.\n", "2026-12-20", **MAY)["receipt"]["change"]
     [mine] = said(service)
     for operation in (conflict(mine, TABS, 1), replaced(mine, TABS, 1), {"op": "remove_claim", "claim": mine, "sources": cite(1), "reason": "Gone."}):
-        change = sent(service, NOTES, TABS + f"\nAgain, {operation['op']}.\n", "2026-12-21")["receipt"]["change"]
+        change = sent(service, NOTES, TABS + f"\nAgain, {operation['op']}.\n", "2026-12-21", **MAY)["receipt"]["change"]
         assert "which you wrote" in distilled(service, change, operation)["approvals"]
     assert said(service) == {mine: SPACES}
 
@@ -116,7 +119,7 @@ def test_a_claim_a_person_corrects_on_its_page_is_theirs(service):
     service.refresh(here(service))
     with service.index(here(service)).reading() as snapshot:
         assert distill.known(snapshot.con, here(service).approvals, here(service).senders)[note].yours
-    change = sent(service, NOTES, TABS + "\nRowan really does indent with tabs.\n", "2026-12-20")["receipt"]["change"]
+    change = sent(service, NOTES, TABS + "\nRowan really does indent with tabs.\n", "2026-12-20", **MAY)["receipt"]["change"]
     assert "which you wrote" in distilled(service, change, replaced(note, TABS, 1))["approvals"]
     assert said(service) == {note: SPACES} and followed(service) is None
 
@@ -143,7 +146,7 @@ def test_the_newer_of_two_things_a_person_wrote_wins(service):
 def test_an_agent_can_add_words_to_what_a_person_wrote_but_take_none_out(service):
     [mine] = told(service, MINE, SPACES)
     more = "Indent with two spaces, in Python and in YAML."
-    change = sent(service, NOTES, more + "\n")["receipt"]["change"]
+    change = sent(service, NOTES, more + "\n", **MAY)["receipt"]["change"]
     [added] = distilled(service, change, replaced(mine, more, 1))["added"]
     assert said(service) == {added: more}
     with service.index(here(service)).reading() as snapshot:
@@ -221,7 +224,7 @@ def test_what_a_projects_own_files_say_reaches_its_sessions_whatever_page_its_on
 
 
 def test_a_persons_rules_come_before_the_notes_but_last_in_the_tool_that_loads_them(service):
-    told(service, NOTES, "Rowan answers letters on Mondays.", where="pages/policy/answers.md")
+    told(service, NOTES, "Rowan answers letters on Mondays.", where="pages/policy/answers.md", **MAY)
     told(service, MINE, TABS)
     head = "Standing rules, from {}:"
     assert rules_in(service, "press", "codex") == (head.format("the person's own instructions and the space's policy pages"), [TABS, "Rowan answers letters on Mondays."])
@@ -508,7 +511,7 @@ def test_a_line_that_shares_only_a_number_with_a_claim_can_back_it(service):
 
 
 def test_a_replacement_can_change_part_of_an_address(service):
-    [note] = told(service, NOTES, API, where="pages/reference/press.md")
+    [note] = told(service, NOTES, API, where="pages/reference/press.md", **MAY)
     change = sent(service, MINE, "The press API listens on port 4250.\n", "2026-12-10")["receipt"]["change"]
     [problem] = distilled(service, change, replaced(note, API.replace("localhost:4100", "example.org:4250"), 1))["problems"]
     assert "example.org:4250" in problem["message"]

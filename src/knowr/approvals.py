@@ -201,9 +201,9 @@ def yours(approvals: Mapping, envelope: Mapping) -> bool:
 
 
 def sets_rules(envelope: Mapping) -> bool:
-    """Whether what a source says can be a standing rule: it's a file the vacuum collected, a person added it, or it came
-    from a client that may set rules."""
-    return envelope.get("channel") == "vacuum" or envelope.get("trust") == "owner" or envelope.get("sets_rules") is True
+    """Whether what a source says can be a standing rule: a person wrote or added it, or it's from an agent that may set
+    rules. A file from the vacuum with no mark can too."""
+    return envelope.get("trust") == "owner" or envelope.get("sets_rules", envelope.get("channel") == "vacuum")
 
 
 def conclude(

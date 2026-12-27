@@ -35,13 +35,13 @@ A user is a person, in `/data/users.yaml`: an ID (`u_` and 12 random letters and
 
 ### Clients
 
-A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12 random letters and digits) that never changes, a name, a type, the user it belongs to, its spaces and permissions, its token's SHA-256, when it was added and last used, and when it expires, if it does.
+A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12 random letters and digits) that never changes, a name, a type, the agent it is (`tool`, as the vacuum names it) and its computer's short name (`computer`), when they're known, the user it belongs to, its spaces and permissions, its token's SHA-256, when it was added and last used, and when it expires, if it does.
 
 - **What a request may do** is what its client was given, and what the client's user may do in that space, and what the client's type can ever have. All three are checked on each request, so a change to any of them applies at once.
 
 | Type | Can have | Given by default | |
 |---|---|---|---|
-| `agent` | ask, tell, distill, rules | ask, tell | `rules` lets what it tells knowr be a standing rule ([09-review.md](09-review.md#who-sets-rules)). Its user needs to be able to tell |
+| `agent` | ask, tell, distill, rules | ask, tell | `rules` lets what it tells knowr, and what its memory files say, be a standing rule ([09-review.md](09-review.md#who-sets-rules)). Its user needs to be able to tell |
 | `automation` | ask, tell | ask | Always expires |
 | `vacuum` | vacuum | vacuum | Its user needs to be able to tell |
 | `distill` | distill | distill | Belongs to no user, so only an administrator can add it. Its spaces are named, like any client's, or it has every space (`every_space`), new ones too |

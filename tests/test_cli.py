@@ -183,3 +183,15 @@ def test_client_set_changes_what_a_client_can_do(served):
     assert served.cli("client", "set", "distills", "--every-space").stdout == "distills can distill in every space.\n"
     assert "--every-space" in served.cli("client", "add", "distills", "--type", "distill", "--every-space", "--kept").stderr
     assert "can't have" in served.cli("client", "set", served.local("POST", "/v0/admin/clients", {"name": "fixed", "type": "vacuum"}).body["client"]["id"], "--allow", "ask").stderr
+
+
+def test_an_agents_client_is_named_after_it_and_its_computer(served):
+    for name in ("claude-code-desk", "claude-code-desk-2"):
+        assert f"added {name} (c_" in served.cli("client", "add", "--tool", "claude-code", "--computer", "Desk.example", "--number").stderr
+    assert "added antigravity-client (c_" in served.cli("client", "add", "--tool", "agy").stderr
+    assert "added mine-desk (c_" in served.cli("client", "add", "mine", "--tool", "my-agent", "--computer", "desk").stderr
+    kept = {client["name"]: (client["tool"], client["computer"]) for client in served.local("GET", "/v0/admin/clients").body["clients"]}
+    assert kept["claude-code-desk"] == kept["claude-code-desk-2"] == ("claude-code", "desk")
+    assert (kept["antigravity-client"], kept["mine-desk"]) == (("agy", None), ("my-agent", "desk"))
+    assert "say which agent it is with --tool" in served.cli("client", "add").stderr
+    assert "isn't a name knowr can use" in served.cli("client", "add", "odd", "--tool", "Not A Name").stderr

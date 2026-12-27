@@ -204,7 +204,7 @@ async def batch_endpoint(request: Request) -> JSONResponse:
     record = _record(request)
     record.input_chars = sum(len(item.text) for item in items)
     space = _space(request)
-    result = await run_in_threadpool(service.batch, space, items, client, _sent_by(caller), _computer(caller))
+    result = await run_in_threadpool(service.batch, space, items, client, _sent_by(caller), _computer(caller), service.clients.rule_tools(caller.client, caller.user, space.id))
     record.sources = [entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"]
     record.changes = result["changes"]
     if any(entry and entry["status"] == "rejected" for entry in result["results"]):
@@ -714,7 +714,7 @@ async def add_client(request: Request) -> JSONResponse:
     """Adds a client for the user, or for someone else if they administer knowr, with no more than that user may do,
     and returns its token, once. With number, a name that's taken gets a number after it."""
     service, caller = _context(request)
-    body = _fields(await _body(request), {"name": (str,), "type": (str,), "spaces": (list,), "every_space": (bool,), "permissions": (list,), "expires": (str,), "number": (bool,), "user": (str,)})
+    body = _fields(await _body(request), {"name": (str,), "type": (str,), "spaces": (list,), "every_space": (bool,), "permissions": (list,), "expires": (str,), "number": (bool,), "user": (str,), "tool": (str,), "computer": (str,)})
     kind, user = body.get("type") or "agent", _user(caller)
     if body.get("user") and body["user"] not in (user.id, user.name):
         if not caller.may(ADMIN):
@@ -733,7 +733,7 @@ async def add_client(request: Request) -> JSONResponse:
     name = body.get("name") or kind
     if body.get("number"):
         name = await run_in_threadpool(service.clients.free_name, name, owner)
-    client, token = await run_in_threadpool(lambda: service.clients.add(name, kind, owner, spaces, permissions, every_space=every_space, expires=body.get("expires")))
+    client, token = await run_in_threadpool(lambda: service.clients.add(name, kind, owner, spaces, permissions, every_space=every_space, expires=body.get("expires"), tool=body.get("tool"), computer=body.get("computer")))
     _record(request).targets = [client.id, client.name]
     return JSONResponse({"client": client.shown(service.instance.spaces()), "token": token})
 

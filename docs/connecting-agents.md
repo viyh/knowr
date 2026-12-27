@@ -51,8 +51,9 @@ knowr client set claude-code-desk --allow ask --allow tell --allow rules
 ```
 
 - **Without `rules`,** a rule that an agent tells knowr is kept as an ordinary claim. Agents can find it by asking, but no session starts with it, and it doesn't change or remove a rule you have.
-- **What counts as yours** without any of this: the files the vacuum collects, what you add in the web UI or with `knowr tell` while signed in, what you approve in Review, and what you write on a page yourself.
-- **It applies to what an agent says from then on.** To make a rule of something it said before, add it yourself in the web UI. To take back a rule it set, use `knowr undo`.
+- **It covers the agent's memory files too,** when [the vacuum](vacuum.md) on the same computer collects them. knowr knows whose they are by the client's tool and computer, which `knowr connect` and `knowr-vacuum` record. Without both, a memory file sets no rules.
+- **What counts as yours** without any of this: your instruction files and rules, and those of your projects, what you add in the web UI or with `knowr tell` while signed in, what you approve in Review, and what you write on a page yourself.
+- **It applies to what an agent says, and what changes in its memory files, from then on.** To make a rule of something from before, add it yourself in the web UI. To take back a rule it set, use `knowr undo`.
 - **An agent that may `distill`** writes the claims for everyone's text, so let only one you trust do that too.
 
 | Type | May have | Starts with |
@@ -129,6 +130,8 @@ knowr client add nightly-report --type automation --expires 2027-06-30T00:00:00Z
 
 - **Over HTTP:** connect to `http://127.0.0.1:8765/mcp`, and send the token as `Authorization: Bearer TOKEN`. A script can use [the API](../spec/12-interfaces.md#http) on the same port.
 - **Over stdio:** run `docker exec -i --env KNOWR_TOKEN knowr knowr mcp`, with the token in `KNOWR_TOKEN`. Claude Desktop connects this way.
+
+If the vacuum collects the client's memory files, add `--tool` with the name the vacuum has for it, and `--computer` with the name of the computer it's on. [`rules`](#what-a-client-may-do) needs both to cover those files.
 
 Keep the token in a file that only you can read or in a secret store, never on a command line, where other programs can see it.
 

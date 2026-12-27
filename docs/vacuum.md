@@ -142,6 +142,7 @@ Each of these is a change in Recent, so you can undo it. Your files are your ins
 
 - **Narrow mounts.** `knowr-vacuum` mounts only the files and folders on the allowlist, each read-only. Everything else in `~/.claude` doesn't exist inside the container. The container also has no network.
 - **Nothing changes in your folders.** Sources are copies; removing knowr leaves your memories as they were.
+- **An agent's memory files set no rules,** unless [you let that agent](connecting-agents.md#what-a-client-may-do). Your own instruction files always do.
 - **Only changes are sent.** Re-running sends new and changed files, compared by SHA-256. With `--watch`, it checks every minute and sends a file once it has been unchanged for five minutes, so a memory edited several times in one session arrives once.
 - **Deleted files stop showing.** A memory deleted from its folder is recorded as deleted, so `ask` and the hooks stop showing it. The record applies on its own, without distilling. Its earlier versions stay in git, readable by path.
 - **It can wait.** `knowr pause vacuum` stops it sending until `resume`, when it sends what changed in the meantime. Add `--folder NAME` to pause or resume one folder and leave the rest running. The web UI's Health page shows what it's doing, has the same buttons, and lists each folder when there's more than one.

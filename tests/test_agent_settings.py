@@ -165,7 +165,6 @@ case $1 in
     exec)
         case $* in
             *KNOWR_PORT*) echo 8765 ;;
-            *client_name*) shift 3; exec "$PYTHON" "$@" ;;
             *"client add"*) [ -n "${REFUSED:-}" ] && exit 1; echo "$TOKEN" ;;
         esac ;;
     run)
@@ -232,7 +231,7 @@ def test_apply_connects_an_agent(computer, agent):
         settings = TOOLS[agent].removeprefix("~/")
         assert files.pop(settings) == there_whole(agent) and (computer.home / settings).stat().st_mode & 0o077 == 0
     assert files == {}
-    assert "client add --number " in computer.calls.read_text()
+    assert f"client add --number --tool {agent} --computer " in computer.calls.read_text()
     runs = [line for line in computer.calls.read_text().splitlines() if line.startswith("docker run")]
     assert len(runs) == 3 and all("--network none --read-only" in line and str(computer.home) not in line for line in runs)
 

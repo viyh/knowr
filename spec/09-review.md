@@ -108,9 +108,10 @@ Each rewrite adds a note to the change's reasons, such as `a new claim disputes 
 
 A claim can be a standing rule ([10-ask.md](10-ask.md)) when one of its sources, other than those in its `keeps`, can set rules, or when a person approved it or wrote its text on the page. These sources can:
 
-- a file the vacuum collected, and anything with trust `owner`;
+- a file a person writes (`your_files`), and anything with trust `owner`;
 - what a person who signed in tells knowr, but not over MCP, where it's an agent that tells it;
-- what a client with the `rules` permission tells knowr ([03-security.md](03-security.md#clients)), from when it has it (`sets_rules` in the envelope, [06-sources.md](06-sources.md)).
+- what a client with the `rules` permission tells knowr ([03-security.md](03-security.md#clients)), from when it has it (`sets_rules` in the envelope, [06-sources.md](06-sources.md));
+- any other file the vacuum collects, such as an agent's memory, when that agent may set rules as the file arrives. That's a client of the vacuum's user with the `rules` permission in the space, whose `tool` is the file's and whose `computer` is the vacuum's. When either is unknown, the file can't. knowr goes by whose file it is, not by which program wrote it.
 
 Any other claim on a `policy` page, or in a `Rules` section, is an ordinary one: searches find it, and no session starts with it. A rule changes, and gets its words, only from sources that can set rules:
 

@@ -81,13 +81,14 @@ def build_parser() -> argparse.ArgumentParser:
     actions = client.add_subparsers(dest="action", metavar="ACTION", required=True)
     actions.add_parser("list", help="list clients, never their tokens")
     create = actions.add_parser("add", help="add a client and print its token, once")
-    create.add_argument("name", help="lowercase letters, digits, dots, and dashes")
+    create.add_argument("name", nargs="?", help="lowercase letters, digits, dots, and dashes (default: what the agent that --tool names calls itself)")
     create.add_argument("--type", choices=CLIENT_TYPES, default="agent", help="what it is, which limits what it can be allowed (default: agent)")
     create.add_argument("--space", action="append", dest="spaces", help="a space it can use; repeat for more (default: your default space)")
     create.add_argument("--every-space", action="store_true", help="with --type distill, let it use every space, new ones too")
     create.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do; repeat for more (default for an agent: ask and tell)")
     create.add_argument("--expires", metavar="TIME", help="when it stops working, such as 2026-03-04T08:00:00Z; automation needs one")
-    create.add_argument("--computer", metavar="NAME", help="add the computer it's on to its name")
+    create.add_argument("--tool", help="which agent it is, such as claude-code, so that rules covers its memory files too")
+    create.add_argument("--computer", metavar="NAME", help="the computer it's on, which is added to its name")
     create.add_argument("--number", action="store_true", help="if the name is taken, add a number to it")
     create.add_argument("--kept", action="store_true", help="if the token on standard input still works in these spaces, print it again and add nothing")
     create.add_argument("--user", help="whose client it is, if you administer knowr (default: yours)")
@@ -511,9 +512,12 @@ def cmd_client(args: argparse.Namespace) -> int:
         if args.kept and (token := _still_works(sys.stdin.read(200).strip(), _space_ids(client, args.spaces or [DEFAULT_SPACE]))):
             print(token)
             return 0
-        from knowr.connect import on_computer
+        from knowr.connect import CALLED, short_name
 
-        body = {"name": on_computer(args.name, args.computer or ""), "type": args.type, "spaces": args.spaces, "every_space": args.every_space, "permissions": args.allow, "expires": args.expires, "number": args.number, "user": args.user}
+        if not (args.name or args.tool):
+            raise UsageError("give the client a name, or say which agent it is with --tool")
+        computer = short_name(args.computer or "")
+        body = {"name": "-".join(filter(None, (args.name or CALLED.get(args.tool, args.tool), computer))), "tool": args.tool, "computer": computer, "type": args.type, "spaces": args.spaces, "every_space": args.every_space, "permissions": args.allow, "expires": args.expires, "number": args.number, "user": args.user}
         added = client.post("admin", "clients", body={name: value for name, value in body.items() if value})
         print(added["token"])
         print(f"knowr: added {added['client']['name']} ({added['client']['id']}){"; keep its token now, since knowr can't show it again" if sys.stdout.isatty() else ''}", file=sys.stderr)

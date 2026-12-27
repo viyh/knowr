@@ -27,7 +27,7 @@ Envelope (`<name>.json`):
 - **`client`:** the MCP client's reported name and version, or the HTTP `User-Agent`.
 - **`user_id`** and **`client_id`:** whose source it is, and the client that sent it ([03-security.md](03-security.md#authentication)). A source from a user who signed in has no `client_id`, and one knowr writes itself has neither. An envelope may have `token` instead, the name of the token it came with, or null for one that came over the socket; its user is the part before the first dot, or else the owner.
 - **`trust`:** comes from the channel's setting in the space's config, never from the request. The values are `owner`, `agent`, and `imported`. Every channel maps to `agent` or `imported` except `ui`, which is `owner` unless the config says otherwise.
-- **`sets_rules`** (optional): `true` when what it says can be a standing rule ([09-review.md](09-review.md#who-sets-rules)), worked out when it arrives, never from the request.
+- **`sets_rules`** (optional): whether what it says can be a standing rule ([09-review.md](09-review.md#who-sets-rules)), worked out when it arrives, never from the request. Each file from the vacuum has it, and one without it can. Any other source has it only when it's `true`.
 - **`origin`:** set by the vacuum ([11-vacuum.md](11-vacuum.md)); null for `tell`.
 - **`refers`** (optional): raw sources on main that the worksheet shows beside this one, for claims to cite. Only `lint` sources set it.
 - **`personal_data`** (optional): the kinds redacted or confirmed at intake.

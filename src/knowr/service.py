@@ -4,7 +4,7 @@ import contextlib
 import logging
 import os
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -309,10 +309,11 @@ class Service:
             for row in rows
         }
 
-    def batch(self, space: Space, items: list[intake.Item], client: str | None, sent_by: Mapping[str, str], computer: str | None = None) -> dict:
+    def batch(self, space: Space, items: list[intake.Item], client: str | None, sent_by: Mapping[str, str], computer: str | None = None, rule_tools: Collection[str] = ()) -> dict:
         """Stores a batch from the vacuum, pointing each changed file's origin at its latest version on main (none
         when that records its deletion), drops older versions that are still waiting, then applies records of
-        deleted files. computer has the vacuum's ID, for one on another computer than knowr's."""
+        deleted files. computer has the vacuum's ID, for one on another computer than knowr's. rule_tools has
+        the tools whose own files, such as an agent's memory, can set rules."""
         latest: dict[tuple[str, str], str] = {}
         newest: dict[tuple[str, str], str] = {}
         for tool in sorted({item.origin["tool"] for item in items if item.origin}):
@@ -328,7 +329,7 @@ class Service:
             for item in items
         ]
         budget = space.config["tell"]["worksheet_budget"]
-        result = intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, sent_by=sent_by, gone=self.gone(space), newest=newest)
+        result = intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, sent_by=sent_by, gone=self.gone(space), newest=newest, rule_tools=rule_tools)
         self.close_replaced(space, frozenset(entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"))
         return result
 

@@ -125,12 +125,14 @@ def tell_batch(
     now: datetime | None = None,
     gone: Collection[str] = (),
     newest: Mapping[tuple[str, str], str] | None = None,
+    rule_tools: Collection[str] = (),
 ) -> dict:
     """Stores several sources as changes of at most `budget` tokens each, checking each source on its own. Records
     of deleted files go in changes of their own. gone names stored sources whose files are gone; one with the same
     text as a new source doesn't make it a duplicate. newest names each collected file's newest source, by tool and
     path: a file with one is a duplicate only of that one, so text that comes back is stored again. A file that a person
-    writes is never a duplicate of another file.
+    writes is never a duplicate of another file. rule_tools has the tools whose own files can set rules; those that a
+    person writes always can.
     Checks run in order: size, duplicates, then secrets, so a source stored before isn't scanned again.
     A rejected source is reported and the others are stored. Returns one result per item, in order.
     """
@@ -142,7 +144,7 @@ def tell_batch(
     items = list(items)
     results: list[dict | None] = [None] * len(items)
     repeats: dict[int, int] = {}
-    first: dict[str, int] = {}
+    first: dict[tuple[str, bool], int] = {}
     fresh: list[tuple[int, bytes, str, dict]] = []
     repo = space.repo
     everything = changes.stored_sources(repo)
@@ -164,16 +166,17 @@ def tell_batch(
             data = _check(item.text, item.media_type, item.note)
             checksum = hashlib.sha256(data).hexdigest()
             among = rivals(item.origin)
+            able = bool(item.origin) and (item.origin.get("label") in labels or item.origin.get("tool") in rule_tools)
             if among is None:
-                if checksum in first:
-                    repeats[position] = first[checksum]
+                if (checksum, able) in first:
+                    repeats[position] = first[checksum, able]
                     continue
-                first[checksum] = position
+                first[checksum, able] = position
             with contextlib.suppress(GitError, StopIteration):  # a change that closed meanwhile; it's checked again under the lock
-                if (earlier := _find(repo, stored if among is None else among, checksum)) is not None:
+                if (earlier := _find(repo, stored, checksum, able) if among is None else _find(repo, among, checksum)) is not None:
                     results[position] = {"status": "duplicate", "receipt": _receipt(repo, earlier)}
                     continue
-            envelope = _envelope(space, checksum, item.media_type, received, channel, client, sent_by, item.note, item.origin, marks=marks)
+            envelope = _envelope(space, checksum, item.media_type, received, channel, client, sent_by, item.note, item.origin, marks=marks, sets_rules=able)
             _scan(space, item.text, item.note)
         except SourceRejected as error:
             results[position] = _rejection(error)
@@ -187,7 +190,7 @@ def tell_batch(
         stored = [item for item in stored if item.path not in places]
         writing = []
         for position, data, checksum, envelope in fresh:
-            earlier = _find(repo, stored, checksum)
+            earlier = _find(repo, stored, checksum, approvals.sets_rules(envelope))
             if earlier is not None:
                 results[position] = {"status": "duplicate", "receipt": _receipt(repo, earlier)}
                 continue
@@ -284,8 +287,8 @@ def _envelope(
         envelope["refers"] = list(refers)
     if marks:
         envelope["personal_data"] = dict(marks)
-    if sets_rules:
-        envelope["sets_rules"] = True
+    if sets_rules or channel == "vacuum":
+        envelope["sets_rules"] = sets_rules
     try:
         return check(
             envelope,

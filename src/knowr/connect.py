@@ -56,15 +56,14 @@ def own_port() -> int:
     return int(text)
 
 
-def client_name(agent: str, computer: str) -> str:
-    """The name of an agent's client: what the agent calls itself, then the computer it's on."""
-    return on_computer(CALLED[agent], computer)
+def short_name(computer: str) -> str:
+    """A computer's name as clients have it, without its domain; nothing if no letter or digit is left."""
+    return re.sub(r"[^a-z0-9]+", "-", computer.partition(".")[0].lower()).strip("-")[:30].rstrip("-")
 
 
-def on_computer(name: str, computer: str) -> str:
-    """A client's name with the short name of the computer it's on, if there's one."""
-    computer = re.sub(r"[^a-z0-9]+", "-", computer.partition(".")[0].lower()).strip("-")[:30].rstrip("-")
-    return f"{name}-{computer}" if computer else name
+def _added(agent: str, container: str) -> str:
+    """The command that adds an agent's client, and prints its token."""
+    return f'{_named(container)}knowr client add --number --tool {agent} --computer "$(hostname)"'
 
 
 def token_file(agent: str, server: str = "knowr") -> str:
@@ -140,7 +139,7 @@ def steps(agent: str, url: str, container: str, server: str = "knowr") -> list[d
     only, since one is enough to add notes to each prompt."""
     file = token_file(agent, server)
     if server == "knowr":
-        made = f"$({_named(container)}knowr client add --number {CALLED[agent]})"
+        made = f"$({_added(agent, container)})"
         first = {"say": f"Give {NAMES[agent]} an ID and a token of its own. This keeps the token in a file that only you can read.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Authorization: Bearer %s\\n' \"{made}\" >~/{file})"}
     else:
         first = {"say": f"Ask whoever runs that knowr for a token for {NAMES[agent]}. Then run this, and paste it.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Token: ' && stty -echo && read -r token; stty echo; printf 'Authorization: Bearer %s\\n' \"$token\" >~/{file})"}
@@ -165,7 +164,7 @@ def desktop_steps(container: str) -> list[dict]:
     """How to connect Claude Desktop, which only starts programs, so the adapter in knowr's container gets the token."""
     entry = {"command": "docker", "args": ["exec", "-i", "--env", "KNOWR_TOKEN", container, "knowr", "mcp"], "env": {"KNOWR_TOKEN": TOKEN}}
     return [
-        {"say": "Give Claude Desktop an ID and a token of its own. knowr shows the token once.", "copy": f"{_named(container)}knowr client add --number {CALLED['claude-desktop']}"},
+        {"say": "Give Claude Desktop an ID and a token of its own. knowr shows the token once.", "copy": _added("claude-desktop", container)},
         {"say": f"Add this to {DESKTOP_CONFIG}, with the token where it says {TOKEN}, then quit and reopen it. If it can't find docker, use its full path, from `command -v docker`.", "copy": layout({"mcpServers": {"knowr": entry}})},
     ]
 

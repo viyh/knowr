@@ -235,4 +235,4 @@ An agent that knows nothing about a space can call `ask` with no query to get it
 | **Archive** | Setting a claim or page aside, so searches and agents leave it out |
 | **Defrag** | Gathering, merging, and organizing the claims that are there |
 | **Vacuum** | What collects the memory files your agents keep |
-| **Standing rules** | The claims on `policy` pages, and those from your own instruction files, which agents get at the start of each session. What an agent said is one only if [you let it set rules](connecting-agents.md#what-a-client-may-do). |
+| **Standing rules** | The claims on `policy` pages, and those from your own instruction files, which agents get at the start of each session. What an agent said, or keeps in its memory files, is one only if [you let it set rules](connecting-agents.md#what-a-client-may-do). |

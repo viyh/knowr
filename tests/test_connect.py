@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from knowr.cli import main
-from knowr.connect import CLIENTS, FALLBACK, HOOKS, ConnectError, client_name, hooks_config, setups, snippet, steps
+from knowr.connect import CLIENTS, FALLBACK, HOOKS, ConnectError, hooks_config, setups, short_name, snippet, steps
 
 TOKEN = "knowr_" + "a" * 52
 HERE = "http://127.0.0.1:8765"
@@ -47,7 +47,7 @@ def test_the_first_step_keeps_the_token_in_a_file_only_its_owner_can_read(shell,
     kept = shell.home / ".config" / "knowr" / client
     assert kept.read_text() == f"Authorization: Bearer {TOKEN}\n"
     assert kept.stat().st_mode & 0o777 == 0o600 and kept.parent.stat().st_mode & 0o777 == 0o700
-    assert (shell.home / "asked").read_text().startswith("client add --number ")
+    assert (shell.home / "asked").read_text().startswith(f"client add --number --tool {client} --computer ")
 
 
 def test_claude_code_reads_the_token_from_its_file_at_each_connection(shell):
@@ -93,7 +93,7 @@ def walk(value):
 
 def test_claude_desktop_starts_the_adapter_with_a_token():
     first, second = steps_of("claude-desktop")
-    assert first == "knowr client add --number claude-ai"
+    assert first == 'knowr client add --number --tool claude-desktop --computer "$(hostname)"'
     assert json.loads(second) == {"mcpServers": {"knowr": {"command": "docker", "args": ["exec", "-i", "--env", "KNOWR_TOKEN", "knowr", "knowr", "mcp"], "env": {"KNOWR_TOKEN": "TOKEN"}}}}
 
 
@@ -142,10 +142,10 @@ def test_agents_connect_to_the_port_in_KNOWR_AGENT_PORT(monkeypatch):
 
 @pytest.mark.parametrize(
     ("computer", "name"),
-    [("Harbor.local", "codex-mcp-client-harbor"), ("Robin's Desk", "codex-mcp-client-robin-s-desk"), ("", "codex-mcp-client"), ("...", "codex-mcp-client"), ("x" * 90, "codex-mcp-client-" + "x" * 30)],
+    [("Harbor.local", "harbor"), ("Robin's Desk", "robin-s-desk"), ("", ""), ("...", ""), ("x" * 90, "x" * 30)],
 )
-def test_a_client_is_named_after_its_agent_and_its_computer(computer, name):
-    assert client_name("codex", computer) == name
+def test_a_computer_goes_by_a_short_name(computer, name):
+    assert short_name(computer) == name
 
 
 def test_the_command_prints_the_steps_and_refuses_a_bad_port(capsys):
