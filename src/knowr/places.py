@@ -2,6 +2,7 @@
 of its own, which is made with it."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from knowr.callers import Caller
@@ -23,7 +24,7 @@ KINDS = ("device", "shared", "user")
 @dataclass(frozen=True)
 class Place:
     """A space that a caller reads, or a copy of one. add says whether the caller can add to it, rules whether its rules
-    are rules here, and kept_on which device keeps it, for a copy."""
+    are rules here. For a copy, kept_on says which device keeps it, and checked when that one last said it's current."""
 
     index: Index
     id: str
@@ -32,11 +33,13 @@ class Place:
     add: bool
     rules: bool = True
     kept_on: str | None = None
+    checked: datetime | None = None
 
 
 def reads(service: "Service", caller: Caller) -> list[Place]:
     """What a client on a device reads when it names no space: every space it may ask there, the device's own first, then
-    shared ones by name, then the user's own, with the copies of other knowrs' in their places. Anyone else reads their default, so there's none here."""
+    shared ones by name, then the user's own, with the copies of other knowrs' in their places. Anyone else reads their
+    default, so there's none here."""
     if caller.client is None or caller.device is None:
         return []
     found = [place(service, caller, service.instance.space(space)) for space in service.instance.spaces() if caller.may(ASK, space)]
@@ -52,7 +55,7 @@ def place(service: "Service", caller: Caller, space: Space) -> Place:
 def copied(copy: "Copy") -> Place:
     """A copy of another knowr's space, which nothing here can add to."""
     space = copy.index.space
-    return Place(copy.index, space.id, space.name, space.kind, False, copy.link.rules, space.kept_on)
+    return Place(copy.index, space.id, space.name, space.kind, False, copy.link.rules, space.kept_on, copy.index.checked)
 
 
 def make_own(instance: Instance, users: Users, devices: Devices) -> None:

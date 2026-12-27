@@ -211,6 +211,7 @@ def test_a_copy_is_only_read(server, second):
         refused = second.http("POST", f"/v0/s/barn/{path}", {"source": "The kiln is blue."}, token=agent)
         assert refused.status == 403 and "is kept on" in refused.body["error"], path
     assert second.local("GET", "/v0/admin/s/barn/review").status in (403, 404)
+    assert list(second.local("GET", "/v0/admin/health").body["distilling"]["spaces"]) == ["me"], "no model is sent a copy to distill"
 
 
 def test_an_agent_with_spaces_of_its_own_gets_no_copy(server, second):

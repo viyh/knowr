@@ -58,7 +58,7 @@ An agent on a device gets several spaces: the device's own, those shared with it
 - **`as_of`** ranks the claims of every space together.
 - **The session's project** is the nearest folder that any of the spaces knows. A source whose project is only a folder's name, with no path, can be from any folder with that name.
 - **With no query,** the standing rules of every space come first. They keep the order below, and within each kind they go by space: the device's own, then shared ones by name, then the user's. When they're from more than one kind of space, the line above them says which hold: "Where two disagree, laptop1's hold over kiln-app's, and those over alice's". Then comes each space's table of contents, sharing the budget that's left. What a small one doesn't need goes to the others.
-- **A copy** of a space that another device keeps has no past claims, archived claims, or sources. `as_of`, `archived`, and a source's path say so, and name the device that keeps it. Its rules are only notes unless they're allowed to be rules here.
+- **A copy** of a space that another device keeps has no past claims, archived claims, or sources. `as_of`, `archived`, and a source's path say so, and name the device that keeps it. Its rules are only notes unless they're allowed to be rules here. Once it's a week since the copy was last known to be current, an answer from it ends with its age: "kiln-app is a copy from 9 days ago; laptop1 keeps the space." That line is within the budget.
 - **Settings:** the default budget is the first space's. `include_queued` and `map` are each space's own.
 
 ## The session's project

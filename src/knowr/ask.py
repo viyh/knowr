@@ -7,7 +7,7 @@ from collections.abc import Callable, Collection, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from itertools import zip_longest
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
@@ -51,6 +51,8 @@ RANK_OFFSET = 60
 """Added to each rank before taking its reciprocal."""
 PROJECT_PAGES = 10
 """The most pages of the session's project a table of contents lists when it has no room for every page."""
+OLD = timedelta(days=7)
+"""How long ago a copy was last known to be current for an answer from it to say so."""
 CONTRACTION = re.compile(r"\b\w+n['’]t\b|['’](?:ll|ve)\b", re.I)
 """Everyday words whose pieces, such as the don of don't, would count as words of a query."""
 SOURCES = "queued sources"
@@ -105,6 +107,7 @@ class Read:
     kind: str
     rules: bool
     kept_on: str | None
+    checked: datetime | None = None
     project: projects.Project | None = None
 
 
@@ -118,7 +121,7 @@ def _reading(places: "Index | Sequence[Place]") -> Iterator[list[Read]]:
         return
     with ExitStack() as stack:
         found = {place.id: stack.enter_context(place.index.reading()) for place in sorted(places, key=lambda place: place.id)}
-        yield [Read(found[place.id], place.id, place.name, place.kind, place.rules, place.kept_on) for place in places]
+        yield [Read(found[place.id], place.id, place.name, place.kind, place.rules, place.kept_on, place.checked) for place in places]
 
 
 def _labels(reads: list[Read]) -> dict[str, str]:
@@ -206,26 +209,29 @@ def answer(
             reads = [replace(read, project=project) for read, project in zip(reads, own, strict=True)]
         budget = budget or reads[0].snapshot.config["ask"]["default_budget"]
         spaces = [read.id for read in reads]
+        old = {} if day else _old(reads)
+        room = max(1, budget - tokens("\n\n".join(["", *old.values()]))) if old else budget
         if day is not None:
             header = f'ask "{query}" --as-of {day}' if query else f"ask --as-of {day}"
-            body, found, then = _as_of(reads, query, day, budget)
+            body, found, then = _as_of(reads, query, day, room)
             named = [row[0] for _, row in then], [row[1] for _, row in then], []
             spaces = [space for space, _ in then] or spaces
         elif page is not None:
             header = f"ask --page {page}"
             read = _having(reads, page)
-            body, claims = _whole_page(read, _labels(reads)[read.id], page, budget, archived)
+            body, claims = _whole_page(read, _labels(reads)[read.id], page, room, archived)
             named = (claims, [page], []) if is_page_path(page) else ([], [], [page])
             spaces = [read.id]
         elif not query:
             header = "ask"
-            body, found, shown = _start(reads, budget, tool, device, bool(public))
+            body, found, shown = _start(reads, room, tool, device, bool(public))
         elif map:
-            header, body = f'ask --map "{query}"', _map(reads, query, budget)
+            header, body = f'ask --map "{query}"', _map(reads, query, room)
         else:
-            body, found, shown = _search(reads, query, budget, min_terms, narrow, model, vector, bool(public))
+            body, found, shown = _search(reads, query, room, min_terms, narrow, model, vector, bool(public))
             header = f'ask "{query}"'
             spaces = [item.space for item in shown] or spaces
+        body = "\n\n".join([body, *(old[space] for space in dict.fromkeys(spaces) if space in old)])
     if named is None:
         named = [item.claim_id for item in shown if item.claim_id], [item.page for item in shown if item.page], [item.raw_path for item in shown if item.raw_path]
     claims, pages, sources = (tuple(dict.fromkeys(names)) for names in named)
@@ -291,6 +297,16 @@ def _as_of(reads: list[Read], query: str, day: date, budget: int) -> tuple[str, 
 def _copies(reads: list[Read], lacks: str) -> list[str]:
     """A line for each copy among them, naming what it lacks."""
     return [f"{read.name} is a copy without {lacks}; {read.kept_on} keeps the space." for read in reads if read.kept_on]
+
+
+def _old(reads: list[Read]) -> dict[str, str]:
+    """By space, a line for each copy that hasn't been known to be current for a while, with its age."""
+    now = datetime.now(UTC)
+    return {
+        read.id: f"{read.name} is a copy from {plural((now - read.checked).days, 'day')} ago; {read.kept_on} keeps the space."
+        for read in reads
+        if read.kept_on and read.checked and now - read.checked >= OLD
+    }
 
 
 def _then_tag(row: tuple) -> str:

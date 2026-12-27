@@ -49,7 +49,8 @@ Copies are for the device that knowr runs on. Its user can ask them, and so can 
 
 - **With no space named,** a client's questions and hooks are answered from its copies too, each in its place among the spaces it gets ([10-ask.md](10-ask.md)).
 - **By name or ID,** as with any space. A space kept here with the same name comes first, and the ID always works. `user` is the copy of the user's own space, unless there's one here.
-- **Only questions work:** `ask`, `hook`, and `claims`. Anything else on a copy is refused with 403, with the device that keeps it. A copy has only what's current, so an answer about an earlier day or what's archived says that it lacks those, and who keeps the space.
+- **Only questions work:** `ask`, `hook`, and `claims`. Anything else on a copy is refused with 403, with the device that keeps it. A copy has only what's current, so an answer about an earlier day or what's archived says that it lacks those, and who keeps the space. After a week without hearing that it's current, an answer from it gives its age.
+- **No model distills a copy,** local or hosted. A search model reads its claims, as it does those of the spaces kept here.
 - **`GET /v0/spaces`** lists them as `copies`, apart from `spaces`: each one's ID, name, kind, device, whether its rules apply here, and when it was last checked. The MCP server instructions have a summary line for each.
 
 ## How a link is doing

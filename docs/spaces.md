@@ -74,6 +74,8 @@ A laptop with a knowr of its own can keep read-only copies of the spaces that an
 - **A certificate from a private authority** needs `--ca-file FILE`, with that authority's certificate.
 - **Copies follow within a minute** while the other knowr answers. What's erased there, or taken from the laptop, is deleted here too.
 - **They're only for reading.** Add and change things on the knowr that keeps the space.
+- **An old copy says so.** After a week without reaching the other knowr, answers from a copy give its age.
+- **No model distills them,** but the laptop's [search model](search.md) reads them, so with a hosted one, their claims are sent to it.
 - **A device's own space** is never copied.
 - **`knowr link`** lists the links, and the Health page says when each last answered. `knowr link https://knowr.example.com --remove` deletes one, with its copies.
 

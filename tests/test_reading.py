@@ -1,6 +1,7 @@
 """One answer from several spaces: what's found is merged, each page says which space it's in, and rules keep their order."""
 
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -196,6 +197,19 @@ def test_a_copy_says_what_it_lacks(three):
     assert "The glaze order is late." in answer(three, page=source).text
     with pytest.raises(AskError, match="kiln-app is a copy, which has no sources; laptop2 keeps the space"):
         answer(places, page=source)
+
+
+def test_an_old_copy_gives_its_age(three):
+    now = datetime.now(UTC)
+    line = "kiln-app is a copy from 9 days ago; laptop2 keeps the space."
+    old = [three[0], replace(three[1], kept_on="laptop2", checked=now - timedelta(days=9, hours=1)), three[2]]
+    assert all(answer(old, *asked).text.endswith(line) for asked in (("cone",), (), ("no such word",)))
+    assert answer(old, page="pages/policy/studio.md").text.endswith(line) and answer(old, "glazes", map=True).text.endswith(line)
+    assert line not in answer(old, "tabs").text, "nothing it says is from the copy"
+    small = answer(old, budget=60).text.partition("\n\n")[2]
+    assert small.endswith(line) and tokens(small) <= 60
+    fresh = [three[0], replace(old[1], checked=now - timedelta(days=6)), three[2]]
+    assert "is a copy" not in answer(fresh, "cone").text
 
 
 def test_spaces_are_locked_in_one_order_whatever_order_theyre_in(three, monkeypatch):
