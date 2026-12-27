@@ -658,7 +658,7 @@ export async function healthView(wanted) {
     fill(live, h("span", { class: "dot" }), h("span", null, `Live. knowr ${health.version}, running for `, since(health.started)));
     live.classList.remove("stale");
   };
-  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), name === "activity" && h("a", { href: link("activity", "by=any") }, "See all"), GUIDES[name] && guide(...GUIDES[name])] }, name === "distilling" && boxes.model[0], name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)));
+  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), name === "activity" && h("a", { href: link("activity", "trigger=any") }, "See all"), GUIDES[name] && guide(...GUIDES[name])] }, name === "distilling" && boxes.model[0], name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)));
   draw();
   const page = h("div", { class: "column wide health" },
     h("header", { class: "heading" }, h("div", null, h("h1", null, "Health"), live)),

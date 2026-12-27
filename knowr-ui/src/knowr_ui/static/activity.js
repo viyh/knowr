@@ -3,7 +3,7 @@
 import * as api from "./api.js";
 import { link, state, titleOf } from "./app.js";
 import { copier, count, date, day, facts, fill, full, h, icon, seconds, time } from "./dom.js";
-import { openClaim, openPanel } from "./drawer.js";
+import { openClaim } from "./drawer.js";
 import { info } from "./help.js";
 import { heading } from "./views.js";
 
@@ -11,79 +11,79 @@ const PAGE = 50;
 const FEW = 2;
 const MANY = 20;
 const TYPING = 300;
+const LONG = 12;
+const SHORT = 8;
+const SAVED = "knowr-activity";
 
-/** Every action, by type: its name, its sign and look, and what it did, in words that can depend on why it failed, what set
- * it off, or its form. */
+/** Every action, by type: its sign and look, and a description, which can depend on its reason, trigger, or mode. */
 const TYPES = {
-  read: ["Reading", {
-    ask: ["Questions", "search", "", "Asked", { prompt: "Got notes for a prompt", session: "Got the rules for a session", search: "Searched", page: "Read a page", map: "Read the list of pages", start: "Read the rules and what knowr covers", history: "Asked about the past" }],
-    view: ["Things opened", "pages", "", "Opened", { page: "Opened a page", claim: "Opened a claim", source: "Opened a source", change: "Opened a change", disputes: "Opened the disputes", search: "Searched", log: "Opened a question and its answer" }],
-  }],
-  write: ["Adding", {
-    tell: ["Sources told", "plus", "in", "Added a source"],
-    vacuum: ["Files vacuumed", "vacuum", "in", "Sent changed files"],
-    distill: ["Distilling", "sliders", "", "Distilled a change", { worksheet: "Took a change to distill" }],
-  }],
-  review: ["Deciding and changing", {
-    approve: ["Approved", "check", "good", "Approved a change"],
-    reject: ["Rejected", "close", "", "Rejected a change"],
-    redo: ["Sent back", "redo", "", "Sent a change back to be distilled again"],
-    undo: ["Undone", "undo", "wait", "Undid a change"],
-    recheck: ["Rechecked", "review", "", "Checked waiting changes against the approval rules", { preview: "Looked at which waiting changes would apply" }],
-    apply: ["Applied after waiting", "check", "good", "Applied a change after its wait"],
-    settle: ["Disputes settled", "dispute", "good", "Settled a dispute"],
-    archive: ["Archived", "archive", "", "Archived"],
-    unarchive: ["Unarchived", "undo", "", "Unarchived"],
-    erase: ["Erased", "erase", "bad", "Erased a source", { preview: "Looked at what erasing a source takes out" }],
-    keywords: ["Keywords", "pencil", "", "Changed a page's keywords"],
-  }],
-  upkeep: ["Upkeep", {
-    check: ["Related claims", "review", "", "Opened checks of related claims"],
-    defrag: ["Defrag", "tiles", "", "Looked for what to defrag", { open: "Opened changes to defrag" }],
-    clean: ["Cleaning up", "erase", "", "Cleaned up", { replaced: "Dropped older versions of sources", deleted: "Took in that files were deleted", withdrawn: "Removed claims whose files were deleted", uncollected: "Stopped collecting files", logs: "Deleted old logs" }],
-    lint: ["Lint", "check", "", "Checked the space for problems"],
-    rebuild: ["Index rebuilds", "restart", "", "Rebuilt the index"],
-    reindex: ["Reindexing", "restart", "", "Had the search model read every claim again"],
-  }],
-  admin: ["Running knowr", {
-    start: ["Started", "play", "good", "Started"],
-    stop: ["Stopped", "off", "", "Stopped", { lost: "Stopped reporting" }],
-    connect: ["Connected", "link", "good", "Connected"],
-    disconnect: ["Disconnected", "link", "", "Disconnected", { lost: "Disconnected" }],
-    "sign-in": ["Sign-ins", "key", "", "Signed in to the web UI", { link: "Made a sign-in link", token: "Used a token that isn't valid" }],
-    pause: ["Paused", "pause", "wait", "Paused"],
-    resume: ["Resumed", "play", "good", "Resumed"],
-    restart: ["Restarted", "restart", "", "Restarted"],
-    retry: ["Tried again", "redo", "", "Had a change tried again"],
-    settings: ["Settings", "sliders", "", "Changed settings"],
-    model: ["Models", "sliders", "", "Changed a model", { use: "Chose a model", save: "Saved a model", remove: "Removed a model" }],
-    space: ["Spaces", "plus", "", "Created a space"],
-    token: ["Tokens", "key", "", "Changed a token", { create: "Created a token", revoke: "Revoked a token" }],
-    member: ["Members", "key", "", "Changed a member", { save: "Saved a member's rights", remove: "Removed a member's rights", revoke: "Revoked a member's tokens" }],
-  }],
+  read: {
+    ask: ["search", "", "Asked", { prompt: "Got notes for a prompt", session: "Got the rules for a session", search: "Searched", page: "Read a page", map: "Read the list of pages", start: "Read the rules and what knowr covers", history: "Asked about the past" }],
+    view: ["pages", "", "Opened", { page: "Opened a page", claim: "Opened a claim", source: "Opened a source", change: "Opened a change", disputes: "Opened the disputes", search: "Searched", log: "Opened a question and its answer" }],
+  },
+  write: {
+    tell: ["plus", "in", "Added a source"],
+    vacuum: ["vacuum", "in", "Sent changed files"],
+    distill: ["sliders", "", "Distilled a change", { worksheet: "Took a change to distill" }],
+  },
+  review: {
+    approve: ["check", "good", "Approved a change"],
+    reject: ["close", "", "Rejected a change"],
+    redo: ["redo", "", "Sent a change back to be distilled again"],
+    undo: ["undo", "wait", "Undid a change"],
+    recheck: ["review", "", "Checked waiting changes against the approval rules", { preview: "Looked at which waiting changes would apply" }],
+    apply: ["check", "good", "Applied a change after its wait"],
+    settle: ["dispute", "good", "Settled a dispute"],
+    archive: ["archive", "", "Archived"],
+    unarchive: ["undo", "", "Unarchived"],
+    erase: ["erase", "bad", "Erased a source", { preview: "Looked at what erasing a source takes out" }],
+    keywords: ["pencil", "", "Changed a page's keywords"],
+  },
+  upkeep: {
+    check: ["review", "", "Opened checks of related claims"],
+    defrag: ["tiles", "", "Looked for what to defrag", { open: "Opened changes to defrag" }],
+    clean: ["erase", "", "Cleaned up", { replaced: "Dropped older versions of sources", deleted: "Took in that files were deleted", withdrawn: "Removed claims whose files were deleted", uncollected: "Stopped collecting files", logs: "Deleted old logs" }],
+    lint: ["check", "", "Checked the space for problems"],
+    rebuild: ["restart", "", "Rebuilt the index"],
+    reindex: ["restart", "", "Had the search model read every claim again"],
+  },
+  admin: {
+    start: ["play", "good", "Started"],
+    stop: ["off", "", "Stopped", { lost: "Stopped reporting" }],
+    connect: ["link", "good", "Connected"],
+    disconnect: ["link", "", "Disconnected", { lost: "Disconnected" }],
+    "sign-in": ["key", "", "Signed in to the web UI", { link: "Made a sign-in link", token: "Used a token that isn't valid" }],
+    pause: ["pause", "wait", "Paused"],
+    resume: ["play", "good", "Resumed"],
+    restart: ["restart", "", "Restarted"],
+    retry: ["redo", "", "Had a change tried again"],
+    settings: ["sliders", "", "Changed settings"],
+    model: ["sliders", "", "Changed a model", { use: "Chose a model", save: "Saved a model", remove: "Removed a model" }],
+    space: ["plus", "", "Created a space"],
+    token: ["key", "", "Changed a token", { create: "Created a token", revoke: "Revoked a token" }],
+    member: ["key", "", "Changed a member", { save: "Saved a member's rights", remove: "Removed a member's rights", revoke: "Revoked a member's tokens" }],
+  },
 };
-const ACTIONS = Object.assign({}, ...Object.values(TYPES).map(([, actions]) => actions));
+const ACTIONS = Object.assign({}, ...Object.values(TYPES));
 /** The filter for everything but reading. */
 export const CHANGES = Object.keys(TYPES).filter((type) => type !== "read").map((type) => ["type", type]);
 
 /** What each filter offers, and what it asks for. The first is chosen until another is. */
 const PERIODS = { "7d": ["Last 7 days", 7], "1d": ["Today", 1], "30d": ["Last 30 days", 30], "90d": ["Last 90 days", 90], "365d": ["Last year", 365], all: ["All time", null] };
-const CAUSES = { used: ["Agents and people", ["call", "prompt"]], call: ["Asked directly", ["call"]], prompt: ["Prompts", ["prompt"]], session: ["Sessions", ["session"]], auto: ["knowr itself", ["auto"]], any: ["Everything", []] };
-const RESULTS = { any: ["Any result", []], ok: ["Worked", ["ok"]], problems: ["Refused or failed", ["refused", "failed"]] };
-const HOW = { mcp: "MCP tool", hook: "Hook", cli: "Command line", web: "Web UI", api: "API", internal: "knowr itself" };
-const WHY = { call: "An agent or a person", prompt: "A prompt", session: "A session", auto: "knowr itself" };
+const TRIGGERS = { used: ["call or prompt", ["call", "prompt"]], call: ["call", ["call"]], prompt: ["prompt", ["prompt"]], session: ["session", ["session"]], auto: ["auto", ["auto"]], any: ["Any trigger", []] };
+const OUTCOMES = { any: ["Any outcome", []], ok: ["ok", ["ok"]], problems: ["refused or failed", ["refused", "failed"]] };
 
 // One record
 
-/** What a record's operation did: its sign, its look, and its words. */
+/** What a record's action looks like: its sign, its look, and its description. */
 function describe({ action, mode, trigger, reason }) {
-  const [, sign, look, text, forms = {}] = ACTIONS[action] ?? [action, "info", "", action];
+  const [sign, look, text, forms = {}] = ACTIONS[action] ?? ["info", ""];
   return [sign, look, forms[reason] ?? forms[trigger] ?? forms[mode] ?? text];
 }
 
 /** How it ended, if it didn't work. */
-const ending = ({ action, outcome, reason }) => outcome !== "ok" && !ACTIONS[action]?.[4]?.[reason]
-  && h("span", { class: `chip ${outcome === "failed" ? "remove" : "change"}` }, reason ? `${outcome}: ${reason.replaceAll("-", " ")}` : outcome);
+const ending = ({ action, outcome, reason }) => outcome !== "ok" && !ACTIONS[action]?.[3]?.[reason]
+  && h("span", { class: `chip ${outcome === "failed" ? "remove" : "change"}` }, reason ? `${outcome}: ${reason}` : outcome);
 
 const linkIn = (space, view, name, ...text) => h("a", { href: `#/${[space, view, name].map(encodeURIComponent).join("/")}` }, text);
 const pageLink = (space, path) => linkIn(space, "page", path, space === state.space ? titleOf(path) : path);
@@ -91,13 +91,9 @@ const listed = (nodes) => nodes.map((node, index) => [index > 0 && (index < node
 
 /** What it gave or changed, in one line. */
 function touched({ space, action, mode, outcome, claims, pages, sources, changes, targets }) {
-  if (pages.length) {
-    const more = pages.length - FEW;
-    const names = [...pages.slice(0, FEW).map((path) => pageLink(space, path)), ...(more > 0 ? [count(more, "more page")] : [])];
-    return [claims.length > 0 && `${count(claims.length, "claim")} on `, listed(names)];
-  }
+  if (pages.length) return [claims.length > 0 && `${count(claims.length, "claim")} on `, few(pages, (path) => pageLink(space, path), "page")];
   if (claims.length) return count(claims.length, "claim");
-  if (targets.length && mode !== "log") return listed([...targets.slice(0, FEW), ...(targets.length > FEW ? [`${targets.length - FEW} more`] : [])]);
+  if (targets.length && mode !== "log") return few(targets, (name) => name);
   if (sources.length > 1 || (sources.length && !changes.length)) return count(sources.length, "source");
   if (changes.length === 1) return linkIn(space, "change", changes[0], h("code", null, changes[0]));
   if (changes.length) return count(changes.length, "change");
@@ -108,64 +104,185 @@ const signed = (record) => {
   const [sign, look] = describe(record);
   return h("span", { class: `sign ${record.outcome === "failed" ? "bad" : look}` }, icon(sign));
 };
-const opener = (record) => h("button", { class: "link", onclick: (event) => openRecord(record.id, event.currentTarget) }, describe(record)[2]);
+const actionOf = (record) => [h("strong", null, record.action), " ", h("span", { class: "does" }, describe(record)[2])];
 const elsewhere = ({ space }) => space && space !== state.space && h("span", { class: "tag" }, space);
 
-/** Records as a short list, for a box on another page. */
-export const activityList = (records) => h("ol", { class: "log" }, records.map((record) => h("li", null, signed(record),
-  h("div", null, opener(record), " ", h("span", { class: "touched" }, touched(record)), " ", ending(record), elsewhere(record), " ", h("span", { class: "faint" }, record.client_id ?? record.client)),
-  h("time", { datetime: record.time, title: full(record.time), class: "faint" }, day(record.time) === "Today" ? time(record.time) : `${day(record.time)}, ${time(record.time)}`))));
-
+/** Up to a few of some items, and how many more there are. */
+const few = (items, show, thing) => items.length > 0 && listed([...items.slice(0, FEW).map(show), ...(items.length > FEW ? [thing ? count(items.length - FEW, `more ${thing}`) : `${items.length - FEW} more`] : [])]);
+const cut = (id) => (id.length > LONG ? `${id.slice(0, SHORT)}\u2026` : id);
 const took = (ms) => (ms < 1000 ? `${ms} ms` : seconds(ms / 1000));
+const characters = (size) => count(size, "character");
+const inTokens = (size) => [characters(size), h("div", { class: "faint" }, `about ${count(Math.ceil(size / 4), "token")}`)];
+const code = (text) => text && h("code", null, text);
+const copied = (text) => text && h("span", { class: "with-info" }, code(text), copier(text));
 
-const row = (record) => {
-  const open = opener(record);
-  return h("tr", { onclick: (event) => { if (!event.target.closest("a, button")) open.click(); } },
-    h("td", { class: "at" }, h("time", { datetime: record.time, title: full(record.time) }, time(record.time))),
-    h("td", { class: "what" }, h("div", null, signed(record), h("div", null, open, " ", ending(record), elsewhere(record)))),
-    h("td", { class: "touched" }, touched(record) || null),
-    h("td", { class: "client" }, record.client_id ?? record.client),
-    h("td", { class: "amount" }, record.duration_ms ? took(record.duration_ms) : "-"));
+/** The client's given name, or else what its program calls itself. */
+const nameOf = ({ client, client_name: name }) => name ?? client;
+
+/** The client's name, and its ID in short; hovering shows the whole ID. An ID that starts with the program is cut to the rest. */
+function clientOf(record) {
+  const { client, client_id: id } = record;
+  if (!id) return nameOf(record);
+  return [nameOf(record), " ", h("span", { class: "faint", title: id }, `(${cut(id.startsWith(`${client}@`) ? id.slice(client.length + 1) : id)})`)];
+}
+
+/** A field's name in the log as a label, without its unit: "client_id" is "Client ID", and "duration_ms" is "Duration". */
+function labelOf(name) {
+  const words = name.replace(/_(ms|chars)$/, "").replaceAll("_", " ").replace(/\bid$/, "ID");
+  return words[0].toUpperCase() + words.slice(1);
+}
+
+/** What's kept of an operation besides what it touched, as the details group it, by each field's name in the log: what its
+ * column shows, and what the details show, if that's more. */
+const GROUPS = {
+  Action: {
+    time: [({ time: at }) => full(at)],
+    action: [({ action }) => action],
+    type: [({ type }) => type],
+    mode: [({ mode }) => mode],
+    trigger: [({ trigger }) => trigger],
+    space: [({ space }) => space],
+  },
+  Outcome: {
+    outcome: [({ outcome }) => outcome, ({ outcome }) => h("span", { class: `chip ${LOOKS[outcome]}` }, outcome)],
+    reason: [({ reason }) => reason],
+    status: [({ status }) => status],
+    duration_ms: [({ duration_ms: ms }) => took(ms)],
+    input_chars: [({ input_chars: size }) => size && characters(size), ({ input_chars: size }) => size && inTokens(size)],
+    output_chars: [({ output_chars: size }) => size && characters(size), ({ output_chars: size }) => size && inTokens(size)],
+    found: [({ found }) => found?.toLocaleString()],
+    close: [({ close }) => close?.toString()],
+  },
+  Client: {
+    client: [clientOf, ({ client }) => client],
+    client_name: [({ client_name: name }) => name],
+    client_version: [({ client_version: version }) => version],
+    interface: [(record) => record.interface],
+    user: [({ user, person }) => user ?? person],
+    token: [({ token }) => token],
+  },
+  IDs: {
+    id: [({ id }) => code(id), ({ id }) => copied(id)],
+    session: [({ session }) => session && h("code", { title: session }, cut(session)), ({ session }) => copied(session)],
+    client_id: [({ client_id: id }) => code(id), ({ client_id: id }) => copied(id)],
+  },
+};
+const LOOKS = { ok: "add", refused: "change", failed: "remove" };
+
+/** What an operation touched, by each field's name in the log: how to show one. */
+const PARTS = {
+  claims: (claim, { space }) => (space === state.space ? h("button", { class: "link", onclick: (event) => openClaim(claim, event.currentTarget) }, code(claim)) : code(claim)),
+  pages: (path, { space }) => pageLink(space, path),
+  sources: (source) => h("code", { title: "The checksum at the end of the source's file name" }, source),
+  changes: (change, { space }) => linkIn(space, "change", change, code(change)),
+  targets: (name, { mode }) => (mode === "log" ? h("a", { href: link("activity", new URLSearchParams({ period: "all", trigger: "any", search: name })) }, code(name)) : name),
 };
 
-/** Everything kept of one operation. */
-function openRecord(id, from) {
-  return openPanel("Activity", () => api.logged(id), ({ record, text }) => {
-    const { space, claims, pages, changes, sources, targets } = record;
-    const here = space === state.space;
-    const size = (characters) => characters > 0 && `${count(characters, "character")}, about ${count(Math.ceil(characters / 4), "token")}`;
-    const part = (name, items, show) => items.length > 0 && h("section", null, h("h3", null, `${name} `, h("span", { class: "number" }, items.length)), longer(items, show));
-    const back = () => openRecord(id, from);
-    return [
-      h("p", { class: "lead with-info" }, describe(record)[2], ending(record)),
-      facts([
-        ["When", full(record.time)],
-        ["Client", [record.client_id ?? record.client, record.client_version].filter(Boolean).join(" ")],
-        ["Through", HOW[record.interface]],
-        ["Set off by", WHY[record.trigger]],
-        record.person && ["Who", record.person],
-        record.token && ["Token", record.token],
-        space && ["Space", space],
-        ["Took", took(record.duration_ms)],
-        record.found !== null && ["Matches", record.found.toLocaleString(), record.close === false && ", none close"],
-        size(record.input_chars) && ["Sent", size(record.input_chars)],
-        size(record.output_chars) && ["Got back", size(record.output_chars)],
-        record.status !== null && ["HTTP status", record.status],
-      ]),
-      text && [text.query && h("section", null, h("h3", null, "Question"), h("p", { class: "kept-text" }, text.query)),
-        text.error && h("section", null, h("h3", null, "Error"), h("p", { class: "kept-text" }, text.error)),
-        text.answer && h("section", null, h("h3", null, "Answer"), h("pre", { class: "kept-text" }, text.answer)),
-        text.redacted && h("p", { class: "callout" }, "The text had something that looks like a secret, so it wasn't kept.")],
-      !text && record.action === "ask" && h("section", null, h("p", { class: "faint" }, "What was asked and answered wasn't kept. The debug log keeps it while it's on, in ", h("a", { href: link("configuration", "general") }, "Configuration"), ".")),
-      part("Pages", pages, (path) => pageLink(space, path)),
-      part("Claims", claims, (claim) => (here ? h("button", { class: "link", onclick: () => openClaim(claim, from, back) }, h("code", null, claim)) : h("code", null, claim))),
-      part("Changes", changes, (change) => linkIn(space, "change", change, h("code", null, change))),
-      part("Sources", sources, (source) => h("code", { title: "The checksum at the end of the source's file name" }, source)),
-      part(record.mode === "log" ? "Records" : "Names", targets, (name) => (record.mode === "log" ? h("button", { class: "link", onclick: () => openRecord(name, from) }, h("code", null, name)) : name)),
-      record.session && h("section", null, h("h3", null, "Session"), h("p", { class: "with-info" }, h("code", null, record.session), copier(record.session))),
-      h("section", null, h("h3", null, "Record"), h("p", { class: "with-info" }, h("code", null, record.id), copier(record.id))),
-    ];
-  }, { from, row: from?.closest("tr, li") });
+/** The columns that can be shown or hidden: each one's label, and what it shows. The time and the action always show. */
+const { time: _time, action: _action, ...optional } = Object.assign({}, ...Object.values(GROUPS));
+const COLUMNS = {
+  touched: ["What it touched", touched],
+  ...Object.fromEntries(Object.entries(optional).map(([name, [show]]) => [name, [labelOf(name), show]])),
+  ...Object.fromEntries(Object.entries(PARTS).map(([name, show]) => [name, [labelOf(name), (record) => few(record[name], (item) => show(item, record))]])),
+};
+const DEFAULTS = ["touched", "client", "user"];
+
+/** Which columns this browser shows. Only what differs from the defaults is kept. */
+const columns = {
+  saved: () => JSON.parse(localStorage.getItem(SAVED) ?? "{}").columns ?? {},
+  shown() {
+    const saved = this.saved();
+    return Object.keys(COLUMNS).filter((name) => saved[name] ?? DEFAULTS.includes(name));
+  },
+  show(name, on) {
+    const { [name]: _, ...others } = this.saved();
+    localStorage.setItem(SAVED, JSON.stringify({ columns: on === DEFAULTS.includes(name) ? others : { ...others, [name]: on } }));
+  },
+  reset: () => localStorage.removeItem(SAVED),
+};
+
+/** The details that are open, by record, so a list that's drawn again keeps them. */
+const opened = new Map();
+
+/** The + that opens a record's details, and closes them. place puts them in the list, or takes them out. */
+function expander(record, place) {
+  const button = h("button", { class: "quiet expander", "aria-label": `Details: ${record.action}, ${full(record.time)}`, onclick: () => {
+    if (!opened.delete(record.id)) opened.set(record.id, detailsOf(record));
+    update();
+  } });
+  const update = () => {
+    const details = opened.get(record.id);
+    fill(button, details ? icon("minus") : icon("plus"));
+    button.setAttribute("aria-expanded", String(Boolean(details)));
+    place(details);
+  };
+  update();
+  return button;
+}
+const toggles = (button) => (event) => { if (!event.target.closest("a, button")) button.click(); };
+
+/** Records as a short list, for a box on another page. */
+export const activityList = (records) => h("ol", { class: "log" }, records.map((record) => {
+  const place = h("div", { class: "details" });
+  const button = expander(record, (details) => { fill(place, details); place.hidden = !details; });
+  return h("li", null, h("div", { class: "entry-line", onclick: toggles(button) }, button, signed(record),
+    h("div", null, actionOf(record), " ", h("span", { class: "touched" }, touched(record)), " ", ending(record), elsewhere(record), " ", h("span", { class: "faint" }, clientOf(record))),
+    h("time", { datetime: record.time, title: full(record.time), class: "faint" }, day(record.time) === "Today" ? time(record.time) : `${day(record.time)}, ${time(record.time)}`)), place);
+}));
+
+/** A record's row, and the one under it for its details. */
+function rows(record, names) {
+  const place = h("td", { colspan: names.length + 3 });
+  const under = h("tr", { class: "details" }, place);
+  const button = expander(record, (details) => { fill(place, details); under.hidden = !details; });
+  return [h("tr", { onclick: toggles(button) },
+    h("td", { class: "opens" }, button),
+    h("td", { class: "at" }, h("time", { datetime: record.time, title: full(record.time) }, time(record.time))),
+    h("td", { class: "action" }, h("div", null, signed(record), h("div", null, actionOf(record), " ", ending(record), elsewhere(record)))),
+    names.map((name) => h("td", { class: name }, COLUMNS[name][1](record)))), under];
+}
+
+/** Everything kept of one operation, in groups or as the log's JSON. */
+function detailsOf(record) {
+  const json = JSON.stringify(record, null, 2);
+  const body = h("div");
+  const views = { Details: grouped(record), JSON: h("pre", { class: "json" }, colored(json)) };
+  const buttons = Object.keys(views).map((name) => h("button", { onclick: () => show(name) }, name));
+  const show = (name) => {
+    for (const button of buttons) button.setAttribute("aria-pressed", String(button.textContent === name));
+    fill(body, views[name]);
+  };
+  show("Details");
+  return h("div", { class: "record" },
+    h("div", { class: "record-head" }, h("div", { class: "segments", role: "group", "aria-label": "Show as" }, buttons), copier(json, "Copy JSON")), body);
+}
+
+/** A record's fields in groups. Only a question's text, or an error's, has to be asked for. */
+function grouped(record) {
+  const given = ([, value]) => value !== null && value !== undefined && value !== false && value !== "";
+  const group = (name, fields) => fields.length > 0 && h("section", null, h("h3", null, name), facts(fields));
+  const said = h("div", { class: "said-text" });
+  if (record.action === "ask" || record.outcome !== "ok") showText(record, said);
+  return [
+    h("div", { class: "groups" },
+      Object.entries(GROUPS).map(([name, fields]) => group(name, Object.entries(fields).map(([field, [show, whole = show]]) => [labelOf(field), whole(record)]).filter(given))),
+      group("What it touched", Object.entries(PARTS).filter(([name]) => record[name].length > 0).map(([name, show]) => [[labelOf(name), h("span", { class: "number" }, record[name].length)], longer(record[name], (item) => show(item, record))]))),
+    said];
+}
+
+/** JSON with each field's name marked. */
+const colored = (json) => json.split(/^( *"\w+"):/m).map((part, index) => (index % 2 ? [h("span", { class: "field" }, part), ":"] : part));
+
+/** Fills in what was asked and answered, or what went wrong, if the debug log has it. */
+async function showText(record, place) {
+  try {
+    const { text } = await api.logged(record.id);
+    const part = (name, words, tag = "p") => words && h("section", null, h("h3", null, name), h(tag, { class: "kept-text" }, words));
+    fill(place, text ? [part("Question", text.query), part("Error", text.error), part("Answer", text.answer, "pre"), text.redacted && h("p", { class: "callout" }, "The text had something that looks like a secret, so it wasn't kept.")]
+      : record.action === "ask" && h("p", { class: "faint" }, "What was asked and answered wasn't kept. The debug log keeps it while it's on, in ", h("a", { href: link("configuration", "general") }, "Configuration"), "."));
+  } catch (error) {
+    fill(place, h("p", { class: "problem", role: "alert" }, error.message));
+  }
 }
 
 /** The first of some items in a row, and a button for the rest. */
@@ -185,8 +302,8 @@ function choices(narrowed) {
   const asked = new URLSearchParams(narrowed);
   const among = (name, offered) => (asked.get(name) in offered ? asked.get(name) : Object.keys(offered)[0]);
   return {
-    period: among("period", PERIODS), by: among("by", CAUSES), result: among("result", RESULTS), client: asked.get("client") ?? "", search: asked.get("search") ?? "",
-    did: ["changes", ...Object.keys(TYPES), ...Object.keys(ACTIONS)].includes(asked.get("did")) ? asked.get("did") : "",
+    period: among("period", PERIODS), trigger: among("trigger", TRIGGERS), outcome: among("outcome", OUTCOMES), client: asked.get("client") ?? "", search: asked.get("search") ?? "",
+    action: ["changes", ...Object.keys(TYPES), ...Object.keys(ACTIONS)].includes(asked.get("action")) ? asked.get("action") : "",
   };
 }
 
@@ -198,23 +315,25 @@ function start(period) {
 }
 
 /** What to ask the server for. */
-function asks({ period, by, did, client, result, search }) {
+function asks({ period, trigger, action, client, outcome, search }) {
   const since = start(period);
   return [
-    ...(since ? [["since", since.toISOString()]] : []), ...CAUSES[by][1].map((trigger) => ["trigger", trigger]), ...RESULTS[result][1].map((outcome) => ["outcome", outcome]),
-    ...(did === "changes" ? CHANGES : did ? [[did in TYPES ? "type" : "action", did]] : []),
+    ...(since ? [["since", since.toISOString()]] : []), ...TRIGGERS[trigger][1].map((one) => ["trigger", one]), ...OUTCOMES[outcome][1].map((one) => ["outcome", one]),
+    ...(action === "changes" ? CHANGES : action ? [[action in TYPES ? "type" : "action", action]] : []),
     ...(client ? [["client", client]] : []), ...(search ? [["search", search]] : []),
   ];
 }
 
 export function activityView(narrowed) {
+  opened.clear();
   const chosen = choices(narrowed);
-  const usual = choices();
+  const defaults = choices();
   let turn = 0;
   let next = null;
-  let shown = 0;
+  let shown = [];
   let starts = null;
   let wanted = [];
+  let names = [];
   const table = h("table");
   const list = h("div", { class: "box page-list activity-list", hidden: true }, table);
   const foot = h("div", { class: "list-foot", role: "status" });
@@ -234,16 +353,16 @@ export function activityView(narrowed) {
         if (mine !== turn) return;
         if (fresh) {
           fresh = false;
-          shown = 0;
+          shown = [];
           starts = found.starts;
-          table.replaceChildren(h("thead", null, h("tr", null, [["Time", "at"], ["What it did"], ["What it touched"], ["Client", "client"], ["Took", "amount"]].map(([name, look]) => h("th", { scope: "col", class: look }, name)))));
+          clearTable();
           list.removeAttribute("aria-busy");
           offer(found.clients);
         }
         add(found.records);
         left -= found.records.length;
         next = found.next;
-        list.hidden = shown === 0;
+        list.hidden = shown.length === 0;
         fill(foot, left > 0 && next ? [h("span", null, `Looking further back than ${date(next.slice(0, 24))}...`), h("button", { class: "link", onclick: stop }, "Stop")] : ended());
       } while (next && left > 0 && list.isConnected);
     } catch (error) {
@@ -261,25 +380,49 @@ export function activityView(narrowed) {
     if (next) return h("button", { onclick: () => more() }, "Show more");
     const since = start(chosen.period);
     const short = starts && (!since || new Date(`${starts}T00:00:00Z`) > since) && ` The log starts ${date(starts)}.`;
-    return h("span", null, shown ? "That's all of it." : starts ? "Nothing matches." : "Nothing is logged yet.", short);
+    return h("span", null, shown.length ? "That's all of it." : starts ? "Nothing matches." : "Nothing is logged yet.", short);
+  };
+  const clearTable = () => {
+    names = columns.shown();
+    table.replaceChildren(h("thead", null, h("tr", null, h("td", { class: "opens" }), [["Time", "at"], ["Action", "action"], ...names.map((name) => [COLUMNS[name][0], name])].map(([words, look]) => h("th", { scope: "col", class: look }, words)))));
   };
   const add = (records) => {
+    shown.push(...records);
+    addRows(records);
+  };
+  const addRows = (records) => {
     for (const record of records) {
       const name = day(record.time);
       let group = table.lastElementChild;
       if (group.dataset.day !== name) {
-        group = h("tbody", { "data-day": name }, h("tr", { class: "day-row" }, h("th", { scope: "rowgroup", colspan: "5" }, name)));
+        group = h("tbody", { "data-day": name }, h("tr", { class: "day-row" }, h("th", { scope: "rowgroup", colspan: names.length + 3 }, name)));
         table.append(group);
       }
-      group.append(row(record));
+      group.append(...rows(record, names));
     }
-    shown += records.length;
   };
+
+  /** The button that chooses the columns. What's listed is drawn again, without asking the server. */
+  const redraw = () => {
+    if (!shown.length) return;
+    clearTable();
+    addRows(shown);
+  };
+  const boxes = Object.entries(COLUMNS).map(([name, [words]]) => [name, words, h("input", { type: "checkbox", onchange: (event) => { columns.show(name, event.target.checked); redraw(); } })]);
+  const check = () => { for (const [name, , box] of boxes) box.checked = columns.shown().includes(name); };
+  const menu = h("div", { class: "column-menu", id: "columns", popover: "auto", role: "group", "aria-label": "Columns", ontoggle: (event) => {
+    if (event.newState !== "open") return;
+    const at = chooser.getBoundingClientRect();
+    menu.style.top = `${at.bottom + 6}px`;
+    menu.style.left = `${Math.max(12, Math.min(at.left, innerWidth - menu.offsetWidth - 12))}px`;
+  } }, h("div", null, boxes.map(([, words, box]) => h("label", null, box, words))), h("button", { class: "link", onclick: () => { columns.reset(); check(); redraw(); } }, "Reset to defaults"));
+  check();
+  const chooser = h("button", { popovertarget: "columns" }, icon("sliders"), "Columns");
 
   /** Keeps what's chosen in the address, so Back undoes it, and typing takes one step. */
   const choose = (values, step = "pushState") => {
     Object.assign(chosen, values);
-    const text = new URLSearchParams(Object.entries(chosen).filter(([name, value]) => value !== usual[name])).toString();
+    const text = new URLSearchParams(Object.entries(chosen).filter(([name, value]) => value !== defaults[name])).toString();
     history[step](null, "", text ? link("activity", text) : link("activity"));
     draw();
     more(true);
@@ -289,11 +432,11 @@ export function activityView(narrowed) {
   const offered = (name, label, choices) => pick(name, label, Object.entries(choices).map(option(name)));
   const selects = {
     period: offered("period", "Time", PERIODS),
-    by: offered("by", "Set off by", CAUSES),
-    did: pick("did", "Action", [["", "Any action"], ["changes", "Anything but reading"]].map(option("did")),
-      Object.entries(TYPES).map(([type, [name, actions]]) => h("optgroup", { label: name }, option("did")([type, `${name}: all`]), Object.entries(actions).map(option("did"))))),
+    trigger: offered("trigger", "Trigger", TRIGGERS),
+    action: pick("action", "Action", [["", "Any action"], ["changes", "All except read"]].map(option("action")),
+      Object.entries(TYPES).map(([type, actions]) => h("optgroup", { label: type }, option("action")([type, `Any ${type}`]), Object.keys(actions).map((name) => option("action")([name, name]))))),
     client: pick("client", "Client"),
-    result: offered("result", "Result", RESULTS),
+    outcome: offered("outcome", "Outcome", OUTCOMES),
   };
   const offer = (clients) => {
     if (selects.client === document.activeElement && selects.client.options.length) return;
@@ -307,19 +450,19 @@ export function activityView(narrowed) {
     if (search !== chosen.search) choose({ search }, chosen.search && search ? "replaceState" : "pushState");
   };
   const field = h("input", { type: "search", class: "picker", placeholder: "Search the log", "aria-label": "Search the log", autocomplete: "off", spellcheck: "false", value: chosen.search, onchange: type, oninput: () => { clearTimeout(timer); timer = setTimeout(type, TYPING); } });
-  const clear = h("button", { class: "link", onclick: () => { field.value = ""; choose(usual); } }, "Clear");
+  const clear = h("button", { class: "link", onclick: () => { field.value = ""; choose(defaults); } }, "Clear");
   /** Shows which filters are on. */
   const draw = () => {
     for (const [name, select] of Object.entries(selects)) {
       select.value = chosen[name];
-      select.classList.toggle("on", chosen[name] !== usual[name]);
+      select.classList.toggle("on", chosen[name] !== defaults[name]);
     }
-    clear.hidden = Object.keys(usual).every((name) => chosen[name] === usual[name]);
+    clear.hidden = Object.keys(defaults).every((name) => chosen[name] === defaults[name]);
   };
   draw();
   more(true);
   return h("div", { class: "column wide activity" },
-    heading(["Activity ", info("activity")], "What agents, people, and knowr itself did.", h("button", { onclick: () => more(true) }, icon("restart"), "Refresh")),
+    heading(["Activity ", info("activity")], "What agents, people, and knowr itself did.", h("div", { class: "controls" }, chooser, menu, h("button", { onclick: () => more(true) }, icon("restart"), "Refresh"))),
     h("div", { class: "filter-chips search-filters", role: "group", "aria-label": "Filters" }, h("span", { class: "with-info" }, field, info("searching_log")), Object.values(selects), clear),
     list, foot);
 }

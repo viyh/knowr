@@ -65,17 +65,23 @@ def test_the_configuration_page_shows_every_setting():
 def test_the_activity_page_has_words_for_every_action():
     script = (STATIC / "activity.js").read_text()
     schema = json.loads((ROOT.parent / "src" / "knowr" / "schemas" / "access.schema.json").read_text())["properties"]
-    types = dict(re.findall(r'^  (\w+): \["[^"]+", \{\n(.*?)^  \}\],', script[script.index("const TYPES = {") : script.index("const ACTIONS =")], re.MULTILINE | re.DOTALL))
+    types = dict(re.findall(r'^  (\w+): \{\n(.*?)^  \},', script[script.index("const TYPES = {") : script.index("const ACTIONS =")], re.MULTILINE | re.DOTALL))
     actions = [name for body in types.values() for name in re.findall(r'^    "?([\w-]+)"?: \[', body, re.MULTILINE)]
     assert sorted(types) == sorted(schema["type"]["enum"]) and sorted(actions) == sorted(schema["action"]["enum"])
     assert set(re.findall(r'\["(?:trigger|outcome|type)", "(\w+)"\]', script)) <= {value for name in ("trigger", "outcome", "type") for value in schema[name]["enum"]}
-    for name, table in (("trigger", "WHY"), ("interface", "HOW")):
-        [words] = re.findall(rf"^const {table} = \{{(.*)\}};$", script, re.MULTILINE)
-        assert sorted(re.findall(r"(\w+): \"", words)) == sorted(schema[name]["enum"])
+
+
+def test_the_activity_page_shows_every_field_by_its_name_in_the_log():
+    script = (STATIC / "activity.js").read_text()
+    schema = json.loads((ROOT.parent / "src" / "knowr" / "schemas" / "access.schema.json").read_text())["properties"]
+    tables = [re.search(rf"^const {table} = \{{\n(.*?)^\}};", script, re.MULTILINE | re.DOTALL)[1] for table in ("GROUPS", "PARTS")]
+    shown = {name for table in tables for name in re.findall(r"^ {2,4}([a-z]\w*): ", table, re.MULTILINE)}
+    assert schema.keys() - shown == {"version", "person"}
 
 
 def test_every_icon_a_script_asks_for_is_drawn():
     drawn = set(re.findall(r'^  "?([\w-]+)"?: "M', (STATIC / "dom.js").read_text(), re.MULTILINE))
     asked = {name for script in STATIC.glob("*.js") for name in re.findall(r'\bicon\("([\w-]+)"\)', script.read_text())}
-    asked |= set(re.findall(r'^    "?[\w-]+"?: \["[^"]+", "([\w-]+)"', (STATIC / "activity.js").read_text(), re.MULTILINE))
+    actions = (STATIC / "activity.js").read_text().partition("const TYPES = {")[2].partition("const ACTIONS =")[0]
+    asked |= set(re.findall(r'^    "?[\w-]+"?: \["([\w-]+)"', actions, re.MULTILINE))
     assert asked and asked <= drawn

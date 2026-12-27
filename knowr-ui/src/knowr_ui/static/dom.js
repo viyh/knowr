@@ -44,6 +44,7 @@ const ICONS = {
   info: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 11.2v4.8M12 8v.01",
   guide: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM9.6 9.7a2.4 2.4 0 1 1 3.5 2.1c-.8.4-1.1.9-1.1 1.6M12 16.3v.01",
   plus: "M12 5v14M5 12h14",
+  minus: "M5 12h14",
   pencil: "M4.5 19.5l1-4.2L16.2 4.6a1.8 1.8 0 0 1 2.6 0l.6.6a1.8 1.8 0 0 1 0 2.6L8.7 18.5zM14 6.8l3.2 3.2",
   check: "M5 12.5 10 17.5 19.5 7",
   erase: "M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.3 10.5v5.5M13.7 10.5v5.5",
@@ -92,19 +93,19 @@ export const CONTAINER = document.querySelector('meta[name="knowr-container"]').
 /** A command for the knowr command on the host. */
 export const hostCommand = (command) => `${CONTAINER === "knowr" ? "" : `KNOWR_CONTAINER=${CONTAINER} `}knowr ${command}`;
 
-/** A button that copies text. */
-export const copier = (text) => {
+/** A button that copies text: an icon, or an icon with words. */
+export const copier = (text, words) => {
   const show = (name, label) => {
-    fill(button, icon(name));
+    fill(button, icon(name), words && label);
     button.title = label;
     button.setAttribute("aria-label", label);
   };
-  const button = h("button", { class: "tinted small only-icon copy", onclick: async () => {
+  const button = h("button", { class: words ? "tinted small" : "tinted small only-icon copy", onclick: async () => {
     await navigator.clipboard.writeText(text);
     show("check", "Copied");
-    setTimeout(() => show("copy", "Copy"), 1500);
+    setTimeout(() => show("copy", words ?? "Copy"), 1500);
   } });
-  show("copy", "Copy");
+  show("copy", words ?? "Copy");
   return button;
 };
 
