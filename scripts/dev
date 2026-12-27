@@ -32,5 +32,5 @@ exec docker run --rm -i $tty $offline \
     --env UV_PROJECT_ENVIRONMENT=/venv \
     --env UV_PYTHON_DOWNLOADS=never \
     --env UV_LINK_MODE=copy \
-    --env PYTHONDONTWRITEBYTECODE=1 \
+    --env PYTHONPYCACHEPREFIX=/tmp/pycache \
     "$image" "$@"

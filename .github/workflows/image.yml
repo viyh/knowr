@@ -1,8 +1,9 @@
-# Runs the test suite and builds the image on a native runner for each
-# platform. If everything passes, publishes both platforms as one image: main
-# as viyh/knowr:latest, develop as viyh/knowr:develop. Runs on each push to
-# either branch, or by hand from the Actions tab. Needs the repository secret
-# DOCKERHUB_TOKEN, a Docker Hub access token that can read and write.
+# Runs the test suite, in parts, and builds the image on a native runner for
+# each platform. If everything passes, publishes both platforms as one image:
+# main as viyh/knowr:latest, develop as viyh/knowr:develop. Runs on each push
+# to either branch, or by hand from the Actions tab. A new run cancels the
+# branch's older one. Needs the repository secret DOCKERHUB_TOKEN, a Docker Hub
+# access token that can read and write.
 name: image
 
 on:
@@ -13,7 +14,9 @@ on:
 permissions:
   contents: read
 
-concurrency: image-${{ github.ref_name }}
+concurrency:
+  group: image-${{ github.ref_name }}
+  cancel-in-progress: true
 
 env:
   IMAGE: viyh/knowr
@@ -26,6 +29,7 @@ jobs:
     strategy:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        part: [0, 1, 2]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -36,8 +40,13 @@ jobs:
       - name: Install packages
         run: scripts/dev uv sync --frozen --all-packages
 
-      - name: Run the test suite
-        run: scripts/dev --offline uv run --frozen --all-packages pytest
+      # Deals the test files out to the parts, largest first.
+      - name: Run this part of the test suite
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          files=$(ls -S tests/test_*.py knowr-*/tests/test_*.py | awk -v part="$PART" 'NR % 3 == part')
+          scripts/dev --offline uv run --frozen --all-packages pytest $files
 
   build:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
