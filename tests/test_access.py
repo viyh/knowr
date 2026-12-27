@@ -116,6 +116,15 @@ def test_the_debug_log_holds_text_only_while_its_on(log, clock, settings, tmp_pa
 def test_a_problem_writing_is_kept_until_it_works_again(log, clock, tmp_path):
     (tmp_path / "logs").write_text("in the way")
     log.write(record(clock))
+def test_a_problem_with_the_debug_log_leaves_the_access_log_its_line(log, clock, settings, tmp_path, monkeypatch):
+    settings["debug"] = True
+    monkeypatch.setattr(log, "safe", lambda space, text: 1 / 0)
+    log.write(record(clock, text=access.Text(query="sails")))
+    assert len(lines(tmp_path / "logs", "access")) == 1 == log.written and "division by zero" in log.problem
+    log.write(record(clock, "approve"))
+    assert log.problem is None and len(lines(tmp_path / "logs", "access")) == 2
+
+
     assert "can't write its logs" in log.problem
     (tmp_path / "logs").unlink()
     log.write(record(clock))

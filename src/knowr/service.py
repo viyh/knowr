@@ -165,8 +165,9 @@ class Service:
         return self._log_settings[1]
 
     def no_secret(self, space: str | None, text: str) -> bool:
-        """Whether a text can go in the debug log: a scan with the space's rules finds no secret in it."""
-        rules = self.instance.space(space).secret_rules if space else {"rules": [], "allow": []}
+        """Whether a text can go in the debug log: a scan finds no secret in it, with the space's rules if it's one of
+        this knowr's."""
+        rules = self.instance.space(space).secret_rules if space in self.instance.spaces() else {"rules": [], "allow": []}
         try:
             return not scanner(self.instance.cache, rules["rules"], rules["allow"]).scan(text)
         except ScanError:

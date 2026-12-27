@@ -1,5 +1,6 @@
 """Links between two knowrs: copies that arrive, stay when the other is away, and go when they're taken back."""
 
+import json
 from datetime import timedelta
 
 import pytest
@@ -8,6 +9,7 @@ import yaml
 from knowr.ask import ask
 from knowr.client import RemoteClient
 from knowr.links import LinkError, Links
+from tests.test_activity import soon
 
 KILN = "The kiln in the shed fires at cone 6."
 
@@ -215,6 +217,16 @@ def test_a_knowr_answers_from_its_copies(server, second):
     past = asked(second, "barn", agent, as_of="2026-12-01").body["text"]
     assert "is a copy without past claims" in past and "cone 6" not in past
     assert "cone 6" in asked(second, "_", agent).body["text"], "naming no space asks the copies too"
+
+
+def test_a_question_to_a_copy_is_in_both_logs(server, second):
+    folder = second.root / "data"
+    (folder / "config.yaml").write_text((folder / "config.yaml").read_text() + "logs:\n  debug: true\n")
+    assert "cone 6" in asked(second, "barn", second.client("codex-laptop"), query="which cone is it").body["text"]
+    kept = lambda name: [json.loads(line) for path in (folder / "logs" / name).glob("*/*/*.jsonl") for line in path.read_text().splitlines()]
+    [text] = soon(lambda: [item for item in kept("debug") if item["query"] == "which cone is it"])
+    [line] = [item for item in kept("access") if item["id"] == text["id"]]
+    assert line["spaces"] == [server.space_id("barn")] and "cone 6" in text["answer"] and not text["redacted"]
 
 
 def test_a_copy_is_only_read(server, second):

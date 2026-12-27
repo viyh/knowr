@@ -192,23 +192,33 @@ class Log:
         self.write(Record(action=action, mode=mode, **{"time": stamp(self.now()), "trigger": "auto", "client": "knowr", "client_version": __version__, "interface": "internal", "duration_ms": took, **values}))
 
     def write(self, record: Record) -> None:
-        """Adds a record to the access log, and its text to the debug log if that's on. It never raises: a problem is
-        kept for the Health page."""
+        """Adds a record to the access log, and then its text to the debug log if that's on. It never raises: a problem
+        with either is kept for the Health page, and one with the debug log takes nothing from the access log."""
+        problems = [self._tried(add, record) for add in (self._add, self._add_text)]
+        self.problem = next(filter(None, problems), None)
+
+    def _tried(self, add: Callable[[Record], None], record: Record) -> str | None:
+        """Adds to a log, and returns what went wrong, if anything did."""
         try:
-            line = record.line()
-            debug = self.debug() and self._text(record)
-            with self._lock:
-                self._append("access", line)
-                if debug:
-                    self._append("debug", debug)
-                self.written += 1
-                if line["type"] != "read":
-                    self.changed = line["id"]
-                self.problem = None
+            add(record)
         except Exception as error:
             if self.problem is None:
                 log.exception("writing to the logs failed")
-            self.problem = f"knowr can't write its logs: {error.strerror if isinstance(error, OSError) and error.strerror else error}"
+            return f"knowr can't write its logs: {error.strerror if isinstance(error, OSError) and error.strerror else error}"
+        return None
+
+    def _add(self, record: Record) -> None:
+        line = record.line()
+        with self._lock:
+            self._append("access", line)
+            self.written += 1
+            if line["type"] != "read":
+                self.changed = line["id"]
+
+    def _add_text(self, record: Record) -> None:
+        if self.debug() and (found := self._text(record)):
+            with self._lock:
+                self._append("debug", found)
 
     def debug(self) -> bool:
         """Whether the debug log is on."""
