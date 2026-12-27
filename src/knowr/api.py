@@ -820,15 +820,15 @@ async def change_client(request: Request) -> JSONResponse:
     permissions, spaces, every_space = body.get("permissions"), body.get("spaces"), bool(body.get("every_space"))
     if permissions is None and spaces is None and not every_space:
         raise ApiError(400, "say which permissions or spaces it gets")
+    if every_space and spaces:
+        raise ApiError(400, "give a client some spaces or every space, not both")
+    if spaces == [] and not every_space:
+        raise ApiError(400, "a client needs at least one space")
     user = await run_in_threadpool(service.users.needed, client.user) if client.user else None
     if CLIENT_TYPES[client.type].on_device:
         named = [which for which in spaces or () if which not in (DEFAULT_PATH_SPACE, "device")]
         await run_in_threadpool(_within, service, user, False, named, permissions or client.permissions)
-        if permissions is not None:
-            await run_in_threadpool(service.clients.change, client.id, permissions)
-        if spaces or every_space:
-            await run_in_threadpool(service.limit_client, client, user, None if every_space else spaces)
-        changed = await run_in_threadpool(service.clients.get, client.id)
+        changed = await run_in_threadpool(service.change_client, client, user, permissions, spaces, every_space)
     else:
         found = await run_in_threadpool(_within, service, user, client.shared, spaces or _still_there(service, client, user), permissions or client.permissions)
         changed = await run_in_threadpool(service.clients.change, client.id, permissions, None if spaces is None else found if spaces else [], every_space)

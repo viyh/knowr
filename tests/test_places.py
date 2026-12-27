@@ -248,6 +248,23 @@ def test_the_vacuums_list_names_only_spaces_it_can_send_to(two):
     assert (moved.status, moved.body["space"], moved.body["sends_to"]) == (200, "kiln-app", ["everywhere", "kiln-app", "me"])
 
 
+def test_a_client_changes_as_asked_or_not_at_all(two):
+    [client] = [one for one in two.local("GET", "/v0/admin/clients").body["clients"] if one["name"] == "codex-laptop2"]
+    change = lambda **body: two.local("POST", f"/v0/admin/clients/{client['id']}", body)
+    for body, why in (
+        ({"spaces": []}, "needs at least one space"), ({"spaces": ["user"], "every_space": True}, "not both"), ({"permissions": []}, "at least one permission"),
+        ({"permissions": ["ask"], "spaces": ["kiln-app"]}, "doesn't get the space kiln-app"), ({"permissions": ["ask"], "spaces": ["nowhere"]}, "no space named 'nowhere'"),
+        ({"permissions": ["copy"], "spaces": ["user"]}, "can't have copy"),
+    ):  # fmt: skip
+        refused = change(**body)
+        assert refused.status in (400, 404, 409) and why in refused.body["error"], (body, refused)
+        assert two.local("GET", "/v0/admin/clients").body["clients"] and next(one for one in two.local("GET", "/v0/admin/clients").body["clients"] if one["id"] == client["id"])["permissions"] == client["permissions"]
+        assert spaces(two, two.away) == ["everywhere", "laptop2"]
+    changed = change(permissions=["ask"], spaces=["user"]).body["client"]
+    assert (changed["permissions"], changed["spaces"], changed["every_space"]) == (["ask"], ["everywhere"], False)
+    assert change(every_space=True).body["client"]["every_space"] and spaces(two, two.away) == ["everywhere", "laptop2"]
+
+
 def test_a_device_adds_only_where_it_can(two):
     assert two.http("POST", "/v0/s/user/ask", {"query": "kiln"}, token=two.away).status == 200 and told(two, "user", two.here) == "everywhere"
     refused = tell(two, "user", two.away)

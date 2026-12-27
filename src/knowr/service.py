@@ -290,15 +290,18 @@ class Service:
         tokens = [{"type": wanted.type, "tool": wanted.tool, "name": wanted.name, "token": token} for wanted, token in made]
         return {"status": "connected", "device": device.label, "tokens": tokens}, device
 
-    def limit_client(self, client: Client, user: User, spaces: Iterable[str] | None) -> Client:
-        """Gives a client that's on a device these of the device's spaces, or every one it gets."""
-        device = self.devices.of(client.id)
+    def change_client(self, client: Client, user: User, permissions: Sequence[str] | None, spaces: Sequence[str] | None, every_space: bool = False) -> Client:
+        """Gives a client that's on a device these permissions, and these of the device's spaces or every one it gets, and
+        leaves what isn't named. If any of it can't be, nothing changes."""
+        device, named = self.devices.of(client.id), self._named(user, spaces or ())
         if device is None:
             raise ApiError(409, f"{client.name} isn't on a device yet; restart knowr")
-        named = None if spaces is None else self._named(user, spaces)
-        self._gotten(device, [space for space in named or () if space])
-        self.devices.put(client.id, device.id, None if named is None else [space or device.space for space in named])
-        places.write_down(self.clients, self.devices)
+        self._gotten(device, [space for space in named if space])
+        if permissions is not None:
+            self.clients.change(client.id, permissions)
+        if named or every_space:
+            self.devices.put(client.id, device.id, None if every_space else [space or device.space for space in named])
+            places.write_down(self.clients, self.devices)
         return self.clients.get(client.id)
 
     def change_device(self, device: Device, spaces: Mapping[str, Sequence[str]], public_folders: Sequence[str] | None = None) -> Device:
