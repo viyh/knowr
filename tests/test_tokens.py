@@ -77,6 +77,7 @@ def test_revoke(store):
     [
         ("Laptop", ["me"], "read", "isn't a token name"),
         ("-x", ["me"], "read", "isn't a token name"),
+        ("local", ["me"], "read", "stands for this computer"),
         ("laptop", ["me"], "admin", "scope must be read or write"),
         ("laptop", [], "read", "at least one space"),
         ("laptop", ["Me"], "read", "isn't a space name"),

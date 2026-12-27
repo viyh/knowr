@@ -7,6 +7,8 @@ import re
 import shlex
 from urllib.parse import urlsplit
 
+from knowr.tokens import NAME
+
 NAMES = {"claude-code": "Claude Code", "claude-desktop": "Claude Desktop", "codex": "Codex", "agy": "agy", "copilot": "Copilot"}
 CLIENTS = tuple(NAMES)
 KEYCHAIN_SERVICE = "knowr"
@@ -191,22 +193,26 @@ def _hooks_lines(client: str, container: str) -> str:
     return _lines(_hooks_say(client), hooks_config(client, container))
 
 
-def team_snippet(client: str, url: str, member: str) -> str:
+def team_snippet(client: str, url: str, member: str, computer: str) -> str:
     """The lines that connect one member's client to a team's knowr: a token the team's administrator makes, named
-    member.client, kept in the Keychain, and an MCP server named knowr-team."""
+    member.client-computer, kept in the Keychain, and an MCP server named knowr-team."""
     if client not in CLIENTS:
         raise ConnectError(f"there's no client named {client!r}; there are {', '.join(CLIENTS)}")
     if client in ("claude-desktop", "agy", "copilot"):
         raise ConnectError(f"{NAMES[client]} connects over stdio, so it can't reach another knowr")
     if not MEMBER.fullmatch(member):
         raise ConnectError("the member name must be lowercase letters, digits, and dashes, without dots")
+    if not MEMBER.fullmatch(computer):
+        raise ConnectError("the computer's name must be lowercase letters, digits, and dashes, without dots")
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname or parts.query or parts.fragment or parts.username:
         raise ConnectError(f"{url!r} isn't a plain http or https URL")
     if parts.scheme == "http" and parts.hostname not in LOOPBACK:
         raise ConnectError("use https for a knowr beyond loopback")
     endpoint = url.rstrip("/") + "/mcp"
-    name = f"{member}.{client}"
+    name = f"{member}.{client}-{computer}"
+    if not NAME.fullmatch(name):
+        raise ConnectError(f"{name!r} is too long for a token's name, so give the computer a shorter one")
     account = f"{name}@{parts.hostname}"
     steps = [
         "# 1. The team's administrator makes your token, naming the team's space, and sends it to you safely:",

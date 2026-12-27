@@ -13,7 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from knowr import __version__, archive, browse, choice, connect, distill, erase, files, intake, keywords, lint, members, review, settings, settle, waiting
-from knowr.access import TYPES, Record, records
+from knowr.access import TYPES, Record, client_id, records
 from knowr.activity import MOST, PAGE, USED_DAYS, Filter
 from knowr.ask import Narrow
 from knowr.children import Adapter
@@ -678,7 +678,7 @@ async def health_report(request: Request) -> JSONResponse:
     service, _ = _context(request)
     body = _fields(await _body(request), {"id": (str,), "part": (str,), "every": (int, float), "state": (dict,), "usage": (dict,), "loaded": (dict,), "busy": (int, float), "ending": (bool,)})
     record = _record(request)
-    sender = {name: getattr(record, name) for name in ("client", "client_version", "interface", "session")}
+    sender = {name: getattr(record, name) for name in ("client", "client_version", "interface", "session")} | {"client_id": client_id(record.client, members.LOCAL)}
     return JSONResponse(service.health.report(body, sender))
 
 

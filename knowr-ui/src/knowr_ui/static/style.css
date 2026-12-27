@@ -500,10 +500,10 @@ button.info .icon, summary button.info .icon { width: 15px; height: 15px; color:
 .activity-list .day-row th { padding: 20px 0 6px; font-size: 13.5px; font-weight: 640; color: var(--ink); }
 .activity-list tbody:first-of-type .day-row th { padding-top: 12px; }
 .activity-list .at { width: 84px; text-align: left; white-space: nowrap; color: var(--faint); font-variant-numeric: tabular-nums; }
-.activity-list .what { width: 300px; }
+.activity-list .what { width: 240px; }
 .activity-list .what div { display: flex; align-items: center; gap: 4px 10px; }
 .activity-list .what div div { flex-wrap: wrap; }
-.activity-list .client { width: 130px; color: var(--soft); overflow-wrap: anywhere; }
+.activity-list .client { width: 170px; color: var(--soft); overflow-wrap: anywhere; }
 .activity-list .amount { width: 70px; white-space: nowrap; color: var(--faint); font-variant-numeric: tabular-nums; }
 .activity-list[aria-busy] { opacity: 0.55; transition: opacity 0.1s 0.15s; }
 :is(.activity-list td, .log li) .link { margin: 0; color: var(--ink); font-size: 14px; font-weight: 550; text-align: left; }

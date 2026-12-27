@@ -167,6 +167,8 @@ class TokenStore:
 def _check(name: str, spaces: Iterable[str], scope: str) -> list[str]:
     if not NAME.fullmatch(name):
         raise TokenError(f"{name!r} isn't a token name: lowercase letters, digits, dots, and dashes, at most 64")
+    if name == members.LOCAL:
+        raise TokenError(f"{members.LOCAL!r} stands for this computer, so a token can't have that name")
     if scope not in SCOPES:
         raise TokenError(f"the scope must be {' or '.join(SCOPES)}")
     spaces = sorted(set(spaces))

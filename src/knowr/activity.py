@@ -40,7 +40,7 @@ AFTER = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)(?:_([0-9a-f-]
 """Where a page of records starts: after a record, by its time and ID, or before a time."""
 ACCESS = {
     "version": "BIGINT", "id": "VARCHAR", "time": "TIMESTAMP", "type": "VARCHAR", "action": "VARCHAR", "mode": "VARCHAR", "trigger": "VARCHAR",
-    "outcome": "VARCHAR", "status": "BIGINT", "reason": "VARCHAR", "space": "VARCHAR", "client": "VARCHAR", "client_version": "VARCHAR",
+    "outcome": "VARCHAR", "status": "BIGINT", "reason": "VARCHAR", "space": "VARCHAR", "client": "VARCHAR", "client_version": "VARCHAR", "client_id": "VARCHAR",
     "interface": "VARCHAR", "session": "VARCHAR", "token": "VARCHAR", "person": "VARCHAR", "duration_ms": "BIGINT", "input_chars": "BIGINT",
     "output_chars": "BIGINT", "found": "BIGINT", "close": "BOOLEAN", "claims": "VARCHAR[]", "pages": "VARCHAR[]", "sources": "VARCHAR[]",
     "changes": "VARCHAR[]", "targets": "VARCHAR[]",
@@ -50,7 +50,7 @@ DEBUG = {
     "as_of": "VARCHAR", "answer": "VARCHAR", "error": "VARCHAR", "redacted": "BOOLEAN",
 }  # fmt: skip
 """The columns of each log's records, in order."""
-SEARCHED = "lower(concat_ws(' ', a.id, client, session, token, person, array_to_string(claims, ' '), array_to_string(pages, ' '), array_to_string(sources, ' '), array_to_string(changes, ' '), array_to_string(targets, ' '), query, folder, answer, error))"
+SEARCHED = "lower(concat_ws(' ', a.id, client, client_id, session, token, person, array_to_string(claims, ' '), array_to_string(pages, ' '), array_to_string(sources, ' '), array_to_string(changes, ' '), array_to_string(targets, ' '), query, folder, answer, error))"
 """What a search looks through: the names in an access record, and the text in its debug record."""
 
 
@@ -61,7 +61,7 @@ class LogError(Exception):
 @dataclass(frozen=True)
 class Filter:
     """Which records to find: from since up to until, with one of the values given for each field, and with every word of
-    search somewhere in what they name, or in their text in the debug log."""
+    search somewhere in what they name, or in their text in the debug log. A client is given by its name or its ID."""
 
     since: datetime | None = None
     until: datetime | None = None
@@ -122,8 +122,9 @@ class Activity:
         for name, allowed in wanted.fields.items():
             if name not in ACCESS:
                 raise ValueError(f"records have no {name}")
-            clauses.append(f"list_contains(?, a.{name})")
-            values.append(list(allowed))
+            columns = ("client", "client_id") if name == "client" else (name,)
+            clauses.append(f"({' OR '.join(f'list_contains(?, a.{column})' for column in columns)})")
+            values += [list(allowed)] * len(columns)
         clauses += [f"contains({SEARCHED}, ?)"] * len(words)
         records, paths = _source(ACCESS, access)
         joined = ""
@@ -169,7 +170,7 @@ class Activity:
         return {name: _local(last) for name, last in self._uses("SELECT name, max(last) FROM uses WHERE kind = 'token' GROUP BY name")}
 
     def clients(self) -> list[str]:
-        """Every client that knowr has answered."""
+        """The ID of every client that knowr has answered, or its name where a record has no ID."""
         return [name for (name,) in self._uses("SELECT DISTINCT name FROM uses WHERE kind = 'client' ORDER BY name")]
 
     def since(self) -> str | None:
@@ -213,7 +214,7 @@ class Activity:
                 SELECT space, 'claim' AS kind, unnest(claims) AS name, time, trigger = 'session' AS start FROM today WHERE {asked}
                 UNION ALL SELECT space, 'page', unnest(pages), time, trigger = 'session' FROM today WHERE {asked}
                 UNION ALL SELECT NULL, 'token', token, time, false FROM today WHERE token IS NOT NULL
-                UNION ALL SELECT NULL, 'client', client, time, false FROM today WHERE outcome = 'ok'
+                UNION ALL SELECT NULL, 'client', coalesce(client_id, client), time, false FROM today WHERE outcome = 'ok'
             ) GROUP BY ALL
             """,
             [*paths, day],
@@ -256,7 +257,7 @@ class Activity:
         [(vacuumed,)] = self._run("SELECT coalesce(sum(len(sources)), 0) FROM recent WHERE action = 'vacuum' AND time > ?", hour)
         [(refused, last)] = self._run("SELECT count(*), max(time) FROM recent WHERE (action = 'sign-in' AND mode = 'token') OR (token IS NOT NULL AND status = 403)")
         tokens = self._run(
-            "SELECT token, arg_max(concat_ws(' ', client, client_version), time), max(time), count(*) FROM recent WHERE token IS NOT NULL GROUP BY token ORDER BY 3 DESC, 1"
+            "SELECT token, arg_max(coalesce(client_id, client), time), arg_max(client_version, time), max(time), count(*) FROM recent WHERE token IS NOT NULL GROUP BY token ORDER BY 4 DESC, 1"
         )
         names = ("sessions", "with_rules", "prompts", "with_notes", "searches", "nothing_close")
         return {
@@ -264,7 +265,7 @@ class Activity:
             "searches": {"hour": searches, "average": None if took is None else round(took / 1000, 3)},
             "vacuumed": {"hour": int(vacuumed)},
             "refused": {"count": refused, "last": last and _local(last)},
-            "tokens": [{"token": token, "client": client, "last": _local(used), "requests": count} for token, client, used, count in tokens],
+            "tokens": [{"token": token, "client": client, "version": version, "last": _local(used), "requests": count} for token, client, version, used, count in tokens],
         }
 
     # Reading

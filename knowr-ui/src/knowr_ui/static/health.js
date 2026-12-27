@@ -439,13 +439,13 @@ function connections(health, redraw, update) {
   const revoke = ({ token }) => revoking !== token ? h("button", { class: "mark-remove", "data-act": `revoke ${token}`, onclick: () => ask(token) }, icon("close"), "Revoke")
     : [h("span", null, "Revoke it for good?"), h("button", { class: "danger", "data-act": `revoke ${token}`, "aria-label": `Revoke ${token} for good`, onclick: (event) => act(event, () => api.revoke(token), `Revoked ${token}`) }, "Revoke"), h("button", { onclick: () => ask(null) }, "Cancel")];
   const rows = [
-    ...sessions(health).map((part) => [part.state.client ?? "An MCP client", "Open session", part.started, since(part.started), part.state.calls, leave(part)]),
-    ...health.tokens.map((token) => [token.client ?? "An HTTP client", `Token ${token.token}`, token.last, since(token.last, " ago"), token.requests, revoke(token)]),
+    ...sessions(health).map((part) => [[part.client ?? part.state.client ?? "An MCP client", part.version], "Open session", part.started, since(part.started), part.state.calls, leave(part)]),
+    ...health.tokens.map((token) => [[token.client ?? "An HTTP client", token.version], `Token ${token.token}`, token.last, since(token.last, " ago"), token.requests, revoke(token)]),
   ].sort((a, b) => b[2].localeCompare(a[2]));
   return [
     rows.length === 0 ? none("No agent is connected right now.") : longList("connections", MANY, rows, (shown) => h("table", null,
       h("thead", null, h("tr", null, ["Client", "Connects with", "Open for, or last used", "Calls, last 7 days"].map((title) => h("th", { scope: "col" }, title)), h("th", { scope: "col", "aria-label": "Actions" }))),
-      h("tbody", null, shown.map(([client, how, , when, calls, action]) => h("tr", null, h("td", null, h("strong", null, client)), h("td", null, how), h("td", null, when), h("td", null, calls.toLocaleString()), h("td", null, h("div", { class: "controls" }, action)))))), redraw),
+      h("tbody", null, shown.map(([[client, version], how, , when, calls, action]) => h("tr", null, h("td", null, h("strong", null, client), version && [" ", h("span", { class: "faint" }, version)]), h("td", null, how), h("td", null, when), h("td", null, calls.toLocaleString()), h("td", null, h("div", { class: "controls" }, action)))))), redraw),
     facts([
       ...health.services.map((service) => [service.name, service.running ? "Running" : h("span", { class: "problem" }, "Stopped")]),
       health.refused.count > 0 && [["Refused requests", info("refused")], [health.refused.count.toLocaleString(), ", last ", since(health.refused.last, " ago")]],

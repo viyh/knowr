@@ -16,6 +16,7 @@ from typing import Any
 
 from knowr import __version__
 from knowr.instance import seconds
+from knowr.members import LOCAL
 
 log = logging.getLogger("knowr.access")
 
@@ -28,8 +29,6 @@ TYPES = {
     **dict.fromkeys(("start", "stop", "connect", "disconnect", "sign-in", "pause", "resume", "restart", "retry", "settings", "model", "space", "token", "member"), "admin"),
 }
 """Every action, with its type."""
-AGENTS = ("claude-code", "codex", "agy", "copilot")
-"""How the names of the agents knowr knows start; each is recorded by this name."""
 INTERFACES = {"knowr-mcp": "mcp", "knowr-hook": "hook", "knowr-cli": "cli", "knowr-ui": "web", "knowr-vacuum": "internal", "knowr-distill": "internal"}
 """What the last program in a User-Agent says about how a request came; any other is api."""
 REASONS = {400: "invalid", 401: "unauthorized", 403: "forbidden", 404: "not-found", 405: "invalid", 409: "conflict", 413: "too-large", 415: "invalid", 422: "invalid"}
@@ -68,6 +67,7 @@ class Record:
     space: str | None = None
     client: str = "unknown"
     client_version: str | None = None
+    client_id: str | None = None
     interface: str = "api"
     session: str | None = None
     token: str | None = None
@@ -129,12 +129,17 @@ def caller(user_agent: str | None, session: str | None) -> dict:
     if name.startswith("knowr-"):
         version = version or programs[-1][2]
     return {
-        "client": next((agent for agent in AGENTS if name.startswith(agent)), name),
+        "client": name,
         "client_version": version or None,
         "interface": interface,
         "session": session if session and SESSION.fullmatch(session) else None,
         "trigger": "auto" if interface == "internal" else "call",
     }
+
+
+def client_id(client: str, source: str) -> str:
+    """The ID that sets a client apart from every other: its name, and the token it connects with, or LOCAL."""
+    return f"{client}@{source}"
 
 
 def records(action: str, mode: str | None = None) -> Callable:
@@ -171,7 +176,7 @@ class Log:
     def did(self, action: str, mode: str | None = None, *, began: float | None = None, **values: Any) -> None:
         """Records what knowr did on its own; began is the monotonic time it started."""
         took = 0 if began is None else round((time.monotonic() - began) * 1000)
-        self.write(Record(action=action, mode=mode, **{"time": stamp(self.now()), "trigger": "auto", "client": "knowr", "client_version": __version__, "interface": "internal", "duration_ms": took, **values}))
+        self.write(Record(action=action, mode=mode, **{"time": stamp(self.now()), "trigger": "auto", "client": "knowr", "client_version": __version__, "client_id": client_id("knowr", LOCAL), "interface": "internal", "duration_ms": took, **values}))
 
     def write(self, record: Record) -> None:
         """Adds a record to the access log, and its text to the debug log if that's on. It never raises: a problem is

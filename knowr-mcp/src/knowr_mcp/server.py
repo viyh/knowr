@@ -51,8 +51,8 @@ class Setup:
     operations: dict
 
 
-TOOLS = ("claude-code", "codex", "agy", "copilot")
-"""The agents that ask is told about, so standing rules they load themselves come last: how their clients' names start."""
+TOOLS = {"claude-code": "claude-code", "codex": "codex", "antigravity": "agy", "copilot": "copilot"}
+"""The agents that ask is told about, so standing rules they load themselves come last, by how their clients' names start."""
 
 
 HELLO = ("initialize", "server/discover")
@@ -78,7 +78,7 @@ def build(client: Client, setup: Setup, session: str | None = None) -> MCPServer
         space: Space = DEFAULT_SPACE,
     ) -> str:
         body = {"query": query, "page": page, "map": map or None, "budget": budget, "as_of": as_of, "archived": archived or None}
-        body["tool"] = next((tool for tool in TOOLS if (client_name(ctx) or "").lower().startswith(tool)), None)
+        body["tool"] = next((tool for name, tool in TOOLS.items() if (client_name(ctx) or "").lower().startswith(name)), None)
         result = await _call(client, ("s", space, "ask"), {key: value for key, value in body.items() if value is not None}, ctx, session)
         return result["text"]
 

@@ -16,7 +16,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from knowr import access, api, browse, choice, distill, files, intake, review, settings
+from knowr import access, api, browse, choice, distill, files, intake, members, review, settings
 from knowr.activity import LogError
 from knowr.ask import AskError
 from knowr.children import Adapter, WebUI
@@ -199,6 +199,8 @@ class AccessLog:
         finally:
             caller = scope["state"].get("caller")
             record.token = caller.token.name if isinstance(caller, Caller) and caller.token else None
+            if caller is not None:
+                record.client_id = access.client_id(record.client, record.token or members.LOCAL)
             if status >= 400 or not scope["path"].startswith("/v0/admin/health"):
                 log.info("%s %s %s %d %s", self.listener, scope["method"], repr(scope["path"])[1:-1], status, record.token or "-")
             if self._names(record, scope, status):

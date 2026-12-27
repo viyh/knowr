@@ -52,8 +52,9 @@ def build_parser() -> argparse.ArgumentParser:
     connect.add_argument("--http", action="store_true", help="connect over HTTP with a token from the macOS Keychain, not docker exec")
     connect.add_argument("--container", help="the knowr container's name (default: KNOWR_CONTAINER, or knowr)")
     connect.add_argument("--port", type=int, default=8765, help="the port knowr is published on, for --http (default: 8765)")
-    connect.add_argument("--url", help="connect to a team's knowr at this URL instead, over HTTPS; needs --member (unstable)")
-    connect.add_argument("--member", help="with --url, your name on the team; your token is named MEMBER.CLIENT")
+    connect.add_argument("--url", help="connect to a team's knowr at this URL instead, over HTTPS; needs --member and --computer (unstable)")
+    connect.add_argument("--member", help="with --url, your name on the team; your token is named MEMBER.CLIENT-COMPUTER")
+    connect.add_argument("--computer", help="with --url, a name for the computer the client is on, such as laptop, so each one has its own token")
 
     ask = commands.add_parser("ask", help="search a space, fetch a page, or show the standing rules and topic map")
     ask.add_argument("query", nargs="*", help="what to look for; leave it out for the standing rules and topic map")
@@ -279,11 +280,11 @@ def cmd_connect(args: argparse.Namespace) -> int:
 
     if args.apply:
         raise UsageError("--apply changes files on your computer, which the container can't see; run it with the knowr command that knowr install puts there")
-    if (args.url is None) != (args.member is None):
-        raise UsageError("--url and --member go together")
+    if len({value is None for value in (args.url, args.member, args.computer)}) > 1:
+        raise UsageError("--url, --member, and --computer go together")
     try:
         if args.url is not None:
-            print(team_snippet(args.client, args.url, args.member), end="")
+            print(team_snippet(args.client, args.url, args.member, args.computer), end="")
         else:
             print(snippet(args.client, http=args.http, container=args.container, port=args.port), end="")
     except ConnectError as error:

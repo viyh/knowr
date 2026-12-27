@@ -50,9 +50,9 @@ def record(clock, action: str = "ask", **values) -> Record:
 
 @pytest.mark.parametrize("agent,client,version,interface,trigger", [
     ("claude-code/2.1.0 knowr-mcp/1.0", "claude-code", "2.1.0", "mcp", "call"),
-    ("codex-mcp-client/0.50 knowr-mcp/1.0", "codex", "0.50", "mcp", "call"),
-    ("agy knowr-hook/1.0", "agy", None, "hook", "call"),
-    ("copilot-cli/1.5.0 knowr-mcp/1.0", "copilot", "1.5.0", "mcp", "call"),
+    ("codex-mcp-client/0.50 knowr-mcp/1.0", "codex-mcp-client", "0.50", "mcp", "call"),
+    ("antigravity-client knowr-hook/1.0", "antigravity-client", None, "hook", "call"),
+    ("copilot-cli/1.5.0 knowr-mcp/1.0", "copilot-cli", "1.5.0", "mcp", "call"),
     ("knowr-cli/1.0", "knowr-cli", "1.0", "cli", "call"),
     ("knowr-chat knowr-cli/1.0", "knowr-chat", "1.0", "cli", "call"),
     ("knowr-vacuum/1.0", "knowr-vacuum", "1.0", "internal", "auto"),
@@ -175,7 +175,7 @@ def test_an_operation_is_recorded_with_who_asked_and_what_it_touched(served):
     [searched] = new(served, lambda: served.cli("ask", "dinghy"))
     assert pick(searched, "mode", "trigger", "found", "close", "sources") == ("search", "call", 1, True, told["sources"])
     [began] = new(served, lambda: served.cli("hook", "codex", input=json.dumps({"session_id": "s-2", "hook_event_name": "SessionStart"})))
-    assert pick(began, "mode", "trigger", "client", "session") == ("start", "session", "codex", "s-2")
+    assert pick(began, "mode", "trigger", "client", "session") == ("start", "session", "codex-mcp-client", "s-2")
     assert "dinghy" not in json.dumps([told, prompted, searched, began])
 
 
@@ -186,6 +186,20 @@ def test_what_is_refused_says_why(served, fake):
     assert pick(asked, "mode", "outcome", "status", "reason", "client") == ("page", "refused", 400, "invalid", "curl")
     [lost] = new(served, lambda: served.local("POST", "/v0/s/nowhere/ask", {}))
     assert pick(lost, "space", "status", "reason") == (None, 404, "not-found")
+
+
+def test_the_same_agent_has_an_id_for_each_computer(served):
+    tokens = {name: served.cli("token", "create", name, "--scope", "read").stdout.strip() for name in ("sam.codex-barn", "sam.codex-boat")}
+    headers = {"User-Agent": "codex-mcp-client/0.5 knowr-mcp/1.0"}
+    ask = lambda token: served.http("POST", "/v0/s/me/ask", {}, token=token, headers=headers)
+    found = [new(served, lambda token=token: ask(token))[0]["client_id"] for token in tokens.values()]
+    assert found == ["codex-mcp-client@sam.codex-barn", "codex-mcp-client@sam.codex-boat"]
+    [here] = new(served, lambda: served.local("POST", "/v0/s/me/ask", {}, headers=headers))
+    [hooked] = new(served, lambda: served.cli("hook", "codex", input=json.dumps({"hook_event_name": "SessionStart"})))
+    assert here["client_id"] == hooked["client_id"] == "codex-mcp-client@local"
+    [stranger] = new(served, lambda: ask("knowr_wrong"))
+    assert (stranger["client"], stranger["client_id"]) == ("codex-mcp-client", None)
+    assert logged(served)[0]["client_id"] == "knowr@local"
 
 
 def test_every_use_of_a_token_is_recorded(served):
@@ -241,10 +255,12 @@ def test_an_agents_connection_is_recorded_as_it_opens_and_ends(served):
     headers = {"User-Agent": "codex-mcp-client/0.5 knowr-mcp/1.0", "Knowr-Session": report["id"]}
     send = lambda **extra: served.local("POST", "/v0/admin/health/reports", report | extra, headers=headers)
     [opened] = new(served, send)
-    assert pick(opened, "action", "client", "client_version", "interface", "trigger", "session") == ("connect", "codex", "0.5", "mcp", "session", report["id"])
+    assert pick(opened, "action", "client", "client_version", "interface", "trigger", "session") == ("connect", "codex-mcp-client", "0.5", "mcp", "session", report["id"])
     send()
+    [part] = [part for part in served.local("GET", "/v0/admin/health").body["parts"] if part["id"] == report["id"]]
+    assert (part["client"], part["version"]) == ("codex-mcp-client@local", "0.5")
     [ended] = new(served, lambda: send(ending=True))
-    assert pick(ended, "action", "session", "outcome") == ("disconnect", report["id"], "ok")
+    assert pick(ended, "action", "session", "outcome", "client_id") == ("disconnect", report["id"], "ok", "codex-mcp-client@local")
 
 
 def test_the_debug_log_is_turned_on_by_a_confirmed_setting(served, fake):

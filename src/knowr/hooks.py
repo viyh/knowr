@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from knowr.client import Client, sender
 from knowr.projects import MAX_FOLDER
 
-TOOLS = ("claude-code", "codex", "agy", "copilot")
+TOOLS = {"claude-code": "claude-code", "codex": "codex-mcp-client", "agy": "antigravity-client", "copilot": "copilot-cli"}
+"""The agents with hooks, each with the name it gives itself as an MCP client, since a hook's event has no name."""
 MAX_SOURCE = 1_000_000
 """Bytes of hook source read; a longer source gets no context."""
 MAX_QUERY = 1000
@@ -59,7 +60,7 @@ def answer(tool: str, text: str, client: Client, space: str, budget: int, min_te
         note = PROMPT_NOTE
     if event.folder:
         body["folder"] = event.folder
-    client.agent, client.session = sender("knowr-hook", tool), event.session
+    client.agent, client.session = sender("knowr-hook", TOOLS[tool]), event.session
     found = client.post("s", space, "ask", body=body)
     if not found.get("found"):
         return None

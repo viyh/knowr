@@ -366,7 +366,7 @@ class Health:
         free = shutil.disk_usage(self.data).free
         with self._lock:
             parts = [
-                {"id": part.id, "part": part.kind, "status": part.status, "started": part.started, "seen": part.seen_at, "state": part.state, "paused": part.kind in self.paused, "held": _folders(self.paused) if part.kind == "vacuum" else [], "restarting": part.restarting, "overdue": _overdue(part, now), "leaving": part.leaving, "again": [list(key) for key in sorted(part.again)]}
+                {"id": part.id, "part": part.kind, "status": part.status, "started": part.started, "seen": part.seen_at, "state": part.state, "paused": part.kind in self.paused, "held": _folders(self.paused) if part.kind == "vacuum" else [], "restarting": part.restarting, "overdue": _overdue(part, now), "leaving": part.leaving, "client": part.sender.get("client_id"), "version": part.sender.get("client_version"), "again": [list(key) for key in sorted(part.again)]}
                 for part in self._parts.values()
             ]
             return {

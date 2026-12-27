@@ -64,7 +64,7 @@ Encryption at rest is the storage layer's job: FileVault, LUKS, or an encrypted 
 
 Unstable: members, priorities, sharing, and team spaces may change without notice ([09-review.md](09-review.md#approval-rules)).
 
-- A member is a person; each of their clients gets its own token, named `member.client`, such as `alice.claude-code`. The part of a token's name before the first dot names its member. A token with no dot, such as the `claude-code` that `knowr connect --http` makes, belongs to the instance's owner, member `local`, like a source sent with no token.
+- A member is a person; each of their clients gets its own token, named `member.client-computer`, such as `alice.claude-code-laptop`. The part of a token's name before the first dot names its member. A token with no dot, such as the `claude-code` that `knowr connect --http` makes, belongs to the instance's owner, member `local`, like a source sent with no token.
 - The envelope records the token's name, so each source says which member's agent sent it.
 - `knowr token revoke --member <name>` revokes every token of a member. What their agents added stays, attributed to them.
 - **Priority:** `/data/members.yaml` gives a member a `priority` from -1000 to 1000 (default 0); in a dispute, each member behind a side adds their priority plus 1 to its support ([09-review.md](09-review.md#resolving-on-its-own)). `knowr member list`, `knowr member set NAME --priority N`, and `knowr member remove NAME` manage it.
@@ -93,4 +93,4 @@ A deterministic check finds likely personal data: email addresses, phone numbers
 - Review in the CLI or the web UI is friction, not a boundary: anything with local access is an administrator, and can print a sign-in link too. There's no review by separate identities.
 - Nothing waits for a person by default, except rules from a project's own files that would reach other projects and merged claims that leave out words, so a source from a `write` token can add, replace, or remove claims in its spaces without review, including the claims on `policy` pages, which start every session. Each source records its token, and `knowr recent` and `knowr undo` are the controls ([09-review.md](09-review.md)).
 - Logs record token names, request types, and decisions, never token values or source text. The debug log, off by default, also has questions and answers, and an answer quotes claims and sources ([12-interfaces.md](12-interfaces.md#access-log)).
-- The access log says which claims and pages each client used, and when. Whoever can read the data folder can read it. The names and sessions in it are what clients say; only the token is checked.
+- The access log says which claims and pages each client used, and when. Whoever can read the data folder can read it. The names and sessions in it are what clients say; only the token is checked, so in a client's ID, only what follows the `@` is.

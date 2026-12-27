@@ -113,7 +113,7 @@ const elsewhere = ({ space }) => space && space !== state.space && h("span", { c
 
 /** Records as a short list, for a box on another page. */
 export const activityList = (records) => h("ol", { class: "log" }, records.map((record) => h("li", null, signed(record),
-  h("div", null, opener(record), " ", h("span", { class: "touched" }, touched(record)), " ", ending(record), elsewhere(record), " ", h("span", { class: "faint" }, record.client)),
+  h("div", null, opener(record), " ", h("span", { class: "touched" }, touched(record)), " ", ending(record), elsewhere(record), " ", h("span", { class: "faint" }, record.client_id ?? record.client)),
   h("time", { datetime: record.time, title: full(record.time), class: "faint" }, day(record.time) === "Today" ? time(record.time) : `${day(record.time)}, ${time(record.time)}`))));
 
 const took = (ms) => (ms < 1000 ? `${ms} ms` : seconds(ms / 1000));
@@ -124,7 +124,7 @@ const row = (record) => {
     h("td", { class: "at" }, h("time", { datetime: record.time, title: full(record.time) }, time(record.time))),
     h("td", { class: "what" }, h("div", null, signed(record), h("div", null, open, " ", ending(record), elsewhere(record)))),
     h("td", { class: "touched" }, touched(record) || null),
-    h("td", { class: "client" }, record.client),
+    h("td", { class: "client" }, record.client_id ?? record.client),
     h("td", { class: "amount" }, record.duration_ms ? took(record.duration_ms) : "-"));
 };
 
@@ -140,7 +140,7 @@ function openRecord(id, from) {
       h("p", { class: "lead with-info" }, describe(record)[2], ending(record)),
       facts([
         ["When", full(record.time)],
-        ["Client", [record.client, record.client_version].filter(Boolean).join(" ")],
+        ["Client", [record.client_id ?? record.client, record.client_version].filter(Boolean).join(" ")],
         ["Through", HOW[record.interface]],
         ["Set off by", WHY[record.trigger]],
         record.person && ["Who", record.person],

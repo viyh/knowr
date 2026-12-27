@@ -371,7 +371,7 @@ def test_mcp_over_http_acts_with_the_callers_token(service):
     assert envelope["client"]
 
 
-@pytest.mark.parametrize("name, tool", [("claude-code", "claude-code"), ("codex-mcp-client", "codex"), ("copilot-cli", "copilot"), ("leaver", None)])
+@pytest.mark.parametrize("name, tool", [("claude-code", "claude-code"), ("codex-mcp-client", "codex"), ("antigravity-client", "agy"), ("copilot-cli", "copilot"), ("leaver", None)])
 def test_ask_says_which_agent_asks(socket_path, name, tool):
     bodies = []
 

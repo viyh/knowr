@@ -41,7 +41,7 @@ def activity(log):
 def record(clock, action: str = "ask", **values) -> Record:
     """A record made at the clock's time, with an ID from the same time."""
     made = int(clock.now.timestamp() * 1000)
-    found = Record(action=action, time=access.stamp(clock.now), **{"space": "me", "client": "codex", "interface": "mcp", "status": 200, **values})
+    found = Record(action=action, time=access.stamp(clock.now), **{"space": "me", "client": "codex", "client_id": f"codex@{values.get('token') or 'local'}", "interface": "mcp", "status": 200, **values})
     found.id = str(UUID(int=made << 80 | UUID(found.id).int & (1 << 80) - 1))
     return found
 
@@ -89,7 +89,7 @@ def test_pages_of_records_leave_none_out_and_repeat_none(log, activity, clock):
 
 def test_a_search_stops_after_so_much_and_goes_on_from_there(log, activity, clock, monkeypatch):
     written(log, clock, [NOON - timedelta(days=days) for days in range(9, 0, -1)])
-    [wanted] = written(log, clock, [NOON - timedelta(days=9)], client="agy")
+    [wanted] = written(log, clock, [NOON - timedelta(days=9)], client="agy", client_id="agy@local")
     monkeypatch.setattr(reading, "READ_AT_ONCE", 1)
     monkeypatch.setattr(reading, "MOST_READ", 3 * min(path.stat().st_size for path in log.files("access").values()))
     only, after, answers = Filter(fields={"client": ["agy"]}), None, []
@@ -125,6 +125,26 @@ def test_records_are_filtered_by_time_and_field(log, activity, clock):
         activity.find(Filter(fields={"colour": ["red"]}))
 
 
+def test_a_client_is_found_by_its_name_or_its_id(log, activity, clock):
+    [first] = written(log, clock, [NOON], token="sam.codex-barn")
+    [second] = written(log, clock, [NOON + timedelta(minutes=1)], token="sam.codex-boat")
+    find = lambda *clients: ids(activity.find(Filter(fields={"client": clients})))
+    assert find("codex@sam.codex-barn") == [first] and find("codex@sam.codex-boat") == [second]
+    assert find("codex") == find("codex@sam.codex-barn", "codex@sam.codex-boat") == [second, first]
+    assert ids(activity.find(Filter(search="codex@sam.codex-boat"))) == [second]
+    assert activity.clients() == ["codex@sam.codex-barn", "codex@sam.codex-boat"]
+
+
+def test_a_record_with_no_id_goes_by_its_clients_name(log, activity, clock):
+    [old] = written(log, clock, [NOON])
+    [path] = log.files("access").values()
+    line = json.loads(path.read_text())
+    del line["client_id"]
+    path.write_text(json.dumps(line) + "\n")
+    [found] = activity.find(Filter(fields={"client": ["codex"]}))["records"]
+    assert (found["id"], found["client_id"]) == (old, None) and activity.clients() == ["codex"]
+
+
 def test_a_search_looks_through_names_and_the_debug_log(log, activity, clock, settings):
     [kiln] = written(log, clock, [NOON], claims=["k111111"], pages=["pages/reference/workshop-kiln.md"], token="tablet")
     settings["debug"] = True
@@ -157,7 +177,7 @@ def test_uses_count_what_was_asked_for_and_starts_apart(log, activity, clock):
     assert activity.used("me", "page") == {kiln: {"last": at(NOON - timedelta(days=1)), "times": 2, "starts": 0}, rules: {"last": None, "times": 0, "starts": 1}}
     assert activity.used("me", "claim", ["k222222", "k999999"]) == {"k222222": {"last": at(NOON - timedelta(days=100)), "times": 0, "starts": 0}}
     assert activity.used("me", "claim", []) == {} and set(activity.used("boats", "claim")) == {"k222222"}
-    assert activity.clients() == ["codex"] and activity.since() == "2025-11-30"
+    assert activity.clients() == ["codex@local"] and activity.since() == "2025-11-30"
 
 
 def test_each_day_is_added_up_once_until_it_grows(log, activity, clock, monkeypatch):
@@ -233,7 +253,7 @@ def test_recent_use_adds_up_by_space_and_token(log, activity, clock):
     assert {space: tuple(counted[name] for name in names) for space, counted in found["week"].items()} == {"me": (2, 1, 1, 1, 1, 1), "boats": (0, 0, 0, 0, 1, 0)}
     assert (found["searches"], found["vacuumed"], found["refused"]["count"]) == ({"hour": 4, "average": 0.2}, {"hour": 3}, 2)
     [laptop] = found["tokens"]
-    assert (laptop["client"], laptop["requests"], datetime.fromisoformat(laptop["last"])) == ("codex", 2, NOON)
+    assert (laptop["client"], laptop["version"], laptop["requests"], datetime.fromisoformat(laptop["last"])) == ("codex@laptop", "1.2", 2, NOON)
     assert set(activity.tokens()) == {"laptop", "desk"}
 
 
@@ -268,7 +288,7 @@ def test_the_log_is_served_a_page_at_a_time(served):
     served.cli("ask", "mooring")
     newest(served, "type=read")
     first = served.local("GET", "/v0/admin/log?type=write&type=read&limit=2").body
-    assert [item["action"] for item in first["records"]] == ["ask", "tell"] and first["starts"] and {"knowr", "knowr-cli"} <= set(first["clients"])
+    assert [item["action"] for item in first["records"]] == ["ask", "tell"] and first["starts"] and {"knowr@local", "knowr-cli@local"} <= set(first["clients"])
     more = served.local("GET", f"/v0/admin/log?type=write&type=read&limit=9&after={first['next']}").body
     assert [item["action"] for item in more["records"]] == ["tell", "tell"] and more["next"] is None and "clients" not in more
     assert served.local("GET", "/v0/admin/log?since=2020-01-01T00:00:00Z&until=2020-02-01T00:00:00%2B01:00").body["records"] == []

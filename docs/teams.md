@@ -65,10 +65,10 @@ The team's knowr distills what members send with its own model backend ([distill
 
 ## Members
 
-A member is a person, and each of their clients gets its own token, named `member.client`. A token with no dot counts as the instance owner's, so give shared tokens, such as a CI job's, a dot too (`ci.build`):
+A member is a person, and each of their clients gets its own token, named `member.client-computer`, so knowr can tell the same agent on two computers apart. A token with no dot counts as the instance owner's, so give shared tokens, such as a CI job's, a dot too (`ci.build`):
 
 ```bash
-docker compose exec knowr knowr token create alice.claude-code --space crew --scope write
+docker compose exec knowr knowr token create alice.claude-code-laptop --space crew --scope write
 docker compose exec knowr knowr token list
 ```
 
@@ -105,7 +105,7 @@ The losing claim is removed, and git keeps it. A lower-priority member's change 
 On the member's machine, `knowr connect` prints the setup for `claude-code` or `codex`, on macOS. The member's own knowr stays connected as `knowr`, and the team's is added next to it as `knowr-team`:
 
 ```bash
-knowr connect claude-code --url https://knowr.example.com --member alice
+knowr connect claude-code --url https://knowr.example.com --member alice --computer laptop
 ```
 
 The token goes in the macOS Keychain, and Claude Code reads it at each connection. Codex reads it from an environment variable. Each server's instructions tell the agent what its spaces are for, and an agent that leaves out the space uses the token's own.

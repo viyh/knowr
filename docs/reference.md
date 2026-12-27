@@ -79,7 +79,7 @@
 
 | Command | Does |
 |---|---|
-| `knowr connect CLIENT --url URL --member NAME` | Print the setup that connects a member's client to a team's knowr (unstable) |
+| `knowr connect CLIENT --url URL --member NAME --computer NAME` | Print the setup that connects a member's client to a team's knowr (unstable) |
 | `knowr share (CLAIM... \| --text TEXT) --to SPACE [--from SPACE] [--url URL]` | Send chosen claims or text to another space, here or on another knowr, after a personal-data check (unstable) |
 | `knowr undo --member NAME [--since 7d] --reason TEXT` | Undo what one member's agents applied lately, newest first (unstable) |
 | `knowr member list\|set NAME --priority N\|remove NAME` | Members' priorities in disputes (unstable) |
