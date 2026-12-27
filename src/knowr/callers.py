@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 from knowr.clients import Client, Clients, generate
 from knowr.devices import Device, Devices
-from knowr.permissions import CLIENT_TYPES, NEEDS
+from knowr.permissions import CLIENT_TYPES, needed
 from knowr.sign_ins import SignIns
 from knowr.users import Users, User
 
@@ -49,7 +49,7 @@ class Caller:
 
     def device_may(self, need: str, space: str) -> bool:
         """Whether the device it's on, if it's on one, has what this needs in a space."""
-        return self.device is None or NEEDS.get(need, need) in self.device.gets().get(space, ())
+        return self.device is None or set(needed(need)).issubset(self.device.gets().get(space, ()))
 
     @property
     def spaces(self) -> tuple[str, ...]:

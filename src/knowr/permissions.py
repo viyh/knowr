@@ -17,7 +17,7 @@ PERMISSIONS = (ASK, TELL, DISTILL, RULES, VACUUM, COPY)
 """What a client can be given, in the order it's shown."""
 IN_SPACE = (ASK, TELL)
 """What a device can be given in a space. In its own, it always has both."""
-NEEDS = {VIEW: ASK, COPY: ASK, DISTILL: TELL, RULES: TELL, VACUUM: TELL}
+NEEDS = {VIEW: (ASK,), COPY: (ASK,), DISTILL: (ASK, TELL), RULES: (TELL,), VACUUM: (TELL,)}
 """What each of the others needs of a client's device and its user in a space."""
 
 ROLES = {
@@ -53,11 +53,16 @@ CLIENT_TYPES = {
 }
 
 
+def needed(permission: str) -> tuple[str, ...]:
+    """All that a permission needs of a client's device and its user in a space."""
+    return NEEDS.get(permission, (permission,))
+
+
 def role_allows(role: str | None, permission: str) -> bool:
     """Whether a user with this role in a space may do this there, or have a client do it."""
-    return role is not None and NEEDS.get(permission, permission) in ROLES[role]
+    return role is not None and ROLES[role].issuperset(needed(permission))
 
 
 def in_space(permissions: Iterable[str]) -> tuple[str, ...]:
     """What a device is given in a space for a client that may do this: to ask, and to tell if anything needs it."""
-    return IN_SPACE if TELL in {NEEDS.get(one, one) for one in permissions} else (ASK,)
+    return IN_SPACE if any(TELL in needed(one) for one in permissions) else (ASK,)

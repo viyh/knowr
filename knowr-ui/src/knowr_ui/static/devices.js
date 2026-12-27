@@ -90,7 +90,7 @@ const applying = (device) => new Map([...(device.space ? [[device.space, IN_SPAC
   ...Object.entries(device.spaces).map(([space, permissions]) => [space, permissions.filter((permission) => device.can_have[space]?.includes(permission))])]);
 const having = (device, permission) => [...applying(device)].filter(([, permissions]) => permissions.includes(permission)).map(([space]) => space);
 /** The spaces of a client's that it can do something in, by what that needs of its device. */
-const working = (client, device, permission, needs) => having(device, needs[permission] ?? permission).filter((space) => client.every_space || client.spaces.includes(space));
+const working = (client, device, permission, needs) => (needs[permission] ?? [permission]).map((needed) => having(device, needed)).reduce((all, some) => all.filter((space) => some.includes(space))).filter((space) => client.every_space || client.spaces.includes(space));
 
 const matching = (text) => !view.words || text.toLowerCase().includes(view.words);
 /** Names in the order given, with those that the filter finds first. */
@@ -153,8 +153,8 @@ export async function devicesView() {
     const boxes = ON_CLIENT.map((permission) => {
       if (!most.includes(permission)) return h("td", { class: "permission" });
       const on = client.permissions.includes(permission), next = most.filter((one) => one === permission ? !on : client.permissions.includes(one));
-      const works = working(client, device, permission, data.needs), needed = data.needs[permission] ?? permission;
-      return permitted(permission, client.name, { on, note: `In ${works.join(", ")}`, idle: !works.length && `${device.name} can't ${needed} in ${has.length === 1 ? has[0] : `any space that ${client.name} has`}`, change: () => set({ permissions: next }, `${client.name} has ${next.join(", ")}`) });
+      const works = working(client, device, permission, data.needs), needed = data.needs[permission] ?? [permission];
+      return permitted(permission, client.name, { on, note: `In ${works.join(", ")}`, idle: !works.length && `${device.name} can't ${needed.length > 1 ? "both " : ""}${needed.join(" and ")} in ${has.length === 1 ? has[0] : `any space that ${client.name} has`}`, change: () => set({ permissions: next }, `${client.name} has ${next.join(", ")}`) });
     });
     const picking = view.picking === client.id;
     const pick = h("button", { class: "link", "aria-expanded": String(picking), "aria-label": `Spaces of ${client.name}`, title: has.join(", "), onclick: () => { view.picking = picking ? null : client.id; draw(); } }, client.every_space ? "every space" : has.length === 1 ? has[0] : count(has.length, "space"));

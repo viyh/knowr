@@ -171,6 +171,19 @@ def test_each_device_reaches_only_its_spaces(two):
         assert f"\n{space}: " not in two.http("GET", "/v0/instructions?spaces=all", token=token).body["instructions"]
 
 
+def test_an_agent_distills_only_where_its_device_can_ask_and_tell(two):
+    told(two, "user", two.here)
+    assert two.cli("client", "set", "codex-laptop2", "--allow", "ask", "--allow", "tell", "--allow", "distill").returncode == 0
+    reads = lambda: [two.http("GET", "/v0/s/user/queue", token=two.away), two.http("POST", "/v0/s/user/distill", {}, token=two.away)]
+    for allowed, lacking in ((("tell",), "ask"), (("ask",), "tell")):
+        two.cli("device", "set", "laptop2", "--space", "user", *(word for one in allowed for word in ("--allow", one)))
+        for answer in reads():
+            assert (answer.status, answer.body) == (403, {"error": f"laptop2 can't {lacking} in everywhere; to let it, run knowr device set laptop2 --space everywhere --allow ask --allow tell"})
+    two.cli("device", "set", "laptop2", "--space", "user", "--allow", "ask", "--allow", "tell")
+    queue, sheet = reads()
+    assert (queue.status, sheet.status) == (200, 200) and "Cone 6" in sheet.body["sources"][0]["text"]
+
+
 def test_a_device_adds_only_where_it_can(two):
     assert two.http("POST", "/v0/s/user/ask", {"query": "kiln"}, token=two.away).status == 200 and told(two, "user", two.here) == "everywhere"
     refused = tell(two, "user", two.away)

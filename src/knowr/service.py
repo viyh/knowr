@@ -23,7 +23,7 @@ from knowr.index import Index
 from knowr.instance import RESERVED, Instance, Space, SpaceError, configured_timezone, seconds
 from knowr.links import Copy, Links
 from knowr.passwords import Checker
-from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, IN_SPACE, NEEDS, TELL, VIEW, in_space
+from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, IN_SPACE, TELL, VIEW, in_space, needed
 from knowr.places import Place
 from knowr.secrets import ScanError, scanner
 from knowr.sign_ins import SignIns
@@ -440,9 +440,7 @@ class Service:
         if caller.may(need, space.id):
             return space
         if caller.device and not caller.device_may(need, space.id) and caller.client.given(need, space.id):
-            has, needs = caller.device.gets().get(space.id, ()), NEEDS.get(need, need)
-            allow = " ".join(f"--allow {permission}" for permission in IN_SPACE if permission in (*has, needs))
-            raise ApiError(403, f"{caller.device.label} can't {needs} in {space.name}; to let it, run knowr device set {caller.device.name or caller.device.id} --space {space.name} {allow}")
+            raise ApiError(403, _lacking(caller.device, space, need))
         raise ApiError(403, f"{'this client' if caller.client else 'you'} can't do this in space {space.name}: it needs {need}")
 
     def asked(self, which: str, caller: Caller) -> list[Place]:
@@ -1006,6 +1004,13 @@ def _with_spaces(state: dict, spaces: Mapping[str, str]) -> dict:
         return {**item, "space": spaces.get(item["space"], item["space"])} if isinstance(item, dict) and isinstance(item.get("space"), str) else item
 
     return {name: [put(item) for item in value] if name in ("failures", "runs") and isinstance(value, list) else put(value) for name, value in put(state).items()}
+
+
+def _lacking(device: Device, space: Space, permission: str) -> str:
+    """What a device can't do in a space that it has, which a permission needs, and the command that lets it."""
+    has, needs = device.gets().get(space.id, ()), needed(permission)
+    allow = " ".join(f"--allow {one}" for one in IN_SPACE if one in (*has, *needs))
+    return f"{device.label} can't {' or '.join(one for one in needs if one not in has)} in {space.name}; to let it, run knowr device set {device.name or device.id} --space {space.name} {allow}"
 
 
 def _taken(device: Device | None) -> str | None:
