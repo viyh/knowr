@@ -553,6 +553,11 @@ def test_vacuum_pushes_to_a_remote_service_with_a_token_file(claude, tmp_path):
     assert args[args.index("-e") : args.index("-e") + 4] == ["-e", "KNOWR_URL=https://knowr.example", "-e", "KNOWR_TOKEN_FILE=/run/secrets/knowr-token"]
     assert f"type=bind,src={token.resolve()},dst=/run/secrets/knowr-token,readonly" in args
     assert "not read by the script" not in " ".join(args)
+    assert not any("KNOWR_CA_FILE" in arg for arg in args)
+    authority = tmp_path / "authority.pem"
+    authority.write_text("a certificate\n")
+    args = parse_command(run("knowr-vacuum", "claude-code", "--remote", "https://knowr.example", "--token-file", str(token), "--ca-file", str(authority), "--print").stdout)
+    assert "KNOWR_CA_FILE=/etc/knowr/ca.pem" in args and f"type=bind,src={authority.resolve()},dst=/etc/knowr/ca.pem,readonly" in args
 
 
 @pytest.mark.parametrize(
@@ -565,6 +570,7 @@ def test_vacuum_pushes_to_a_remote_service_with_a_token_file(claude, tmp_path):
         (["claude-code", "--watch", "--interval", "0s"], "--interval must be more than 0"),
         (["claude-code", "--remote", "https://knowr.example"], "--remote needs --token-file"),
         (["claude-code", "--token-file", "token"], "--token-file goes with --remote"),
+        (["claude-code", "--ca-file", "authority.pem"], "--ca-file goes with --remote"),
         (["claude-code", "--remote", "http://knowr.example", "--token-file", "token"], "--remote needs an https:// URL"),
         (["--folders", "missing.yaml"], "missing.yaml isn't a file"),
     ],

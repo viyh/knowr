@@ -86,6 +86,8 @@ class Client:
             data = response.read()
         except PermissionError:
             raise Unreachable(f"no permission to use {self.where}; run as the knowr user") from None
+        except ssl.SSLCertVerificationError as error:
+            raise Unreachable(f"the certificate of {self.where} isn't trusted: {error.verify_message}") from None
         except ssl.SSLError as error:
             raise Unreachable(f"can't make a TLS connection to {self.where}: {error.reason}") from None
         except (OSError, http.client.HTTPException):
@@ -113,7 +115,8 @@ class Client:
 
 
 class RemoteClient(Client):
-    """Sends JSON requests over HTTP with a token: HTTPS with TLS 1.3, or plain HTTP only to loopback."""
+    """Sends JSON requests over HTTP with a token: HTTPS with TLS 1.3, or plain HTTP only to loopback. The authorities
+    in KNOWR_CA_FILE are trusted as well as the system's."""
 
     def __init__(self, url: str, token: str, timeout: float = TIMEOUT):
         parts = urlsplit(url)
@@ -123,7 +126,6 @@ class RemoteClient(Client):
             raise ValueError("use https for a knowr service beyond loopback")
         if parts.query or parts.fragment or parts.username or parts.password:
             raise ValueError("the URL can't have a query, fragment, or user name")
-        self.scheme = parts.scheme
         self.host = parts.hostname
         self.port = parts.port
         self.base = parts.path.rstrip("/")
@@ -132,16 +134,26 @@ class RemoteClient(Client):
         self.where = url
         self.agent = sender("knowr-cli")
         self.session = None
+        self.trust = _trust() if parts.scheme == "https" else None
 
     def _connection(self) -> http.client.HTTPConnection:
-        if self.scheme == "http":
+        if self.trust is None:
             return http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
-        context = ssl.create_default_context()
-        context.minimum_version = ssl.TLSVersion.TLSv1_3
-        return http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout, context=context)
+        return http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout, context=self.trust)
 
     def _prefix(self) -> str:
         return self.base
+
+
+def _trust() -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    if more := os.environ.get("KNOWR_CA_FILE"):
+        try:
+            context.load_verify_locations(cafile=more)
+        except OSError:
+            raise ValueError("KNOWR_CA_FILE isn't a file of PEM certificates") from None
+    return context
 
 
 def sign_in_file() -> Path:

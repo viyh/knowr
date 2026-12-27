@@ -26,6 +26,8 @@ knowr's data folder, which the web UI's Configuration page edits.
   --settle TIME       with --watch, how long a file stays unchanged before it's sent
   --remote URL        push to a knowr service over HTTPS, not the local container
   --token-file FILE   with --remote, a file that holds a vacuum client's token
+  --ca-file FILE      with --remote, the certificate of a private authority to
+                      trust too, in PEM
   --print             print the docker command without running it
 
 KNOWR_CONTAINER names the knowr container (default: knowr), and
@@ -350,6 +352,7 @@ interval=
 settle=
 remote=
 token_file=
+ca_file=
 print_only=
 while [ $# -gt 0 ]; do
     case $1 in
@@ -359,7 +362,7 @@ while [ $# -gt 0 ]; do
                 *[!a-z0-9-]*) usage ;;
             esac
             preset=$1 ;;
-        --path | --folders | --space | --interval | --settle | --remote | --token-file)
+        --path | --folders | --space | --interval | --settle | --remote | --token-file | --ca-file)
             [ $# -ge 2 ] || usage
             case $1 in
                 --path) root=$(absolute "$2") ;;
@@ -369,6 +372,7 @@ while [ $# -gt 0 ]; do
                 --settle) duration "$1" "$2"; settle=$2 ;;
                 --remote) remote=$2 ;;
                 --token-file) token_file=$(absolute "$2") ;;
+                --ca-file) ca_file=$(absolute "$2") ;;
             esac
             shift ;;
         --dry-run | --watch)
@@ -386,6 +390,7 @@ done
 [ -z "$remote" ] || [ -n "$preset$folders" ] || die "--remote needs a preset or --folders"
 [ -z "$remote" ] || [ -n "$token_file" ] || die "--remote needs --token-file"
 [ -z "$token_file" ] || [ -n "$remote" ] || die "--token-file goes with --remote"
+[ -z "$ca_file" ] || [ -n "$remote" ] || die "--ca-file goes with --remote"
 case $remote in
     '' | https://*) ;;
     *) die "--remote needs an https:// URL" ;;
@@ -443,6 +448,7 @@ if [ "$mode" = --watch ]; then
     record --settle "$settle"
     record --remote "$remote"
     record --token-file "$token_file"
+    record --ca-file "$ca_file"
     set -- "$@" -d --name "$container-vacuum" --restart unless-stopped --label "knowr.options=$options"
 else
     set -- "$@" --rm
@@ -465,6 +471,13 @@ if [ -n "$remote" ]; then
     token_file=$folder/$(basename -- "$token_file")
     [ -f "$token_file" ] || die "$token_file isn't a file"
     set -- "$@" -e "KNOWR_URL=$remote"
+    if [ -n "$ca_file" ]; then
+        folder=$(real_folder "$(dirname -- "$ca_file")") || die "$ca_file isn't a file"
+        ca_file=$folder/$(basename -- "$ca_file")
+        [ -f "$ca_file" ] || die "$ca_file isn't a file"
+        mountable "$ca_file" || exit 1
+        set -- "$@" -e KNOWR_CA_FILE=/etc/knowr/ca.pem --mount "type=bind,src=$ca_file,dst=/etc/knowr/ca.pem,readonly"
+    fi
 else
     # Only the folder that holds knowr's socket, read-only.
     socket_mount=$(docker inspect --format \

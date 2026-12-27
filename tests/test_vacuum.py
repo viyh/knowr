@@ -1344,6 +1344,13 @@ def test_remote_addresses_and_token_files(tmp_path, monkeypatch):
     connection = RemoteClient("https://knowr.example:8443/knowr", "knowr_x")._connection()
     assert connection._context.minimum_version == ssl.TLSVersion.TLSv1_3
     assert connection._context.verify_mode == ssl.CERT_REQUIRED and connection._context.check_hostname
+    authority = tmp_path / "authority.pem"
+    authority.write_text("not a certificate\n")
+    for path in (authority, tmp_path / "missing"):
+        monkeypatch.setenv("KNOWR_CA_FILE", str(path))
+        with pytest.raises(ValueError, match="KNOWR_CA_FILE isn't a file of PEM certificates"):
+            RemoteClient("https://knowr.example", "knowr_x")
+    monkeypatch.delenv("KNOWR_CA_FILE")
     monkeypatch.setenv("KNOWR_URL", "https://knowr.example")
     monkeypatch.delenv("KNOWR_TOKEN_FILE", raising=False)
     with pytest.raises(ValueError, match="needs KNOWR_TOKEN_FILE"):
