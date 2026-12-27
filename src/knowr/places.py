@@ -10,7 +10,7 @@ from knowr.clients import Clients
 from knowr.devices import Device, Devices
 from knowr.index import Index
 from knowr.instance import Instance, Space, free_name
-from knowr.permissions import ASK, TELL
+from knowr.permissions import ASK
 from knowr.users import User, Users
 
 if TYPE_CHECKING:
@@ -23,39 +23,38 @@ KINDS = ("device", "shared", "user")
 
 @dataclass(frozen=True)
 class Place:
-    """A space that a caller reads, or a copy of one. add says whether the caller can add to it, rules whether its rules
-    are rules here. For a copy, kept_on says which device keeps it, and checked when that one last said it's current."""
+    """A space that a caller asks, or a copy of one. rules says whether its rules are rules here. For a copy, kept_on says
+    which device keeps it, and checked when that one last said it's current."""
 
     index: Index
     id: str
     name: str
     kind: str
-    add: bool
     rules: bool = True
     kept_on: str | None = None
     checked: datetime | None = None
 
 
 def reads(service: "Service", caller: Caller) -> list[Place]:
-    """What a client on a device reads when it names no space: every space it may ask there, the device's own first, then
-    shared ones by name, then the user's own, with the copies of other knowrs' in their places. Anyone else reads their
+    """What a client on a device asks when it names no space: every space it may ask there, the device's own first, then
+    shared ones by name, then the user's own, with the copies of other knowrs' in their places. Anyone else asks their
     default, so there's none here."""
     if caller.client is None or caller.device is None:
         return []
-    found = [place(service, caller, service.instance.space(space)) for space in service.instance.spaces() if caller.may(ASK, space)]
+    found = [place(service, service.instance.space(space)) for space in service.instance.spaces() if caller.may(ASK, space)]
     found += map(copied, service.copies(caller))
     return sorted(found, key=lambda one: (KINDS.index(one.kind), one.name))
 
 
-def place(service: "Service", caller: Caller, space: Space) -> Place:
-    """A space as this caller reads it."""
-    return Place(service.index(space), space.id, space.name, service.devices.kind(space.id), caller.may(TELL, space.id))
+def place(service: "Service", space: Space) -> Place:
+    """A space as it's asked."""
+    return Place(service.index(space), space.id, space.name, service.devices.kind(space.id))
 
 
 def copied(copy: "Copy") -> Place:
-    """A copy of another knowr's space, which nothing here can add to."""
+    """A copy of another knowr's space, which nothing here can tell."""
     space = copy.index.space
-    return Place(copy.index, space.id, space.name, space.kind, False, copy.link.rules, space.kept_on, copy.index.checked)
+    return Place(copy.index, space.id, space.name, space.kind, copy.link.rules, space.kept_on, copy.index.checked)
 
 
 def make_own(instance: Instance, users: Users, devices: Devices) -> None:

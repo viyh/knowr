@@ -116,7 +116,7 @@ def test_a_client_that_can_ask_asks_and_can_be_removed(served):
 
     listed = served.cli("client", "list")
     row = next(re.split(r"\s{2,}", line) for line in listed.stdout.splitlines() if " laptop " in line)
-    assert row[0].startswith("c_") and row[1:7] == ["laptop", "agent", "owner", "knowr's own device", "ask", "me"] and row[7] != "never"
+    assert row[0].startswith("c_") and row[1:7] == ["laptop", "agent", "owner", "knowr's own device", "ask", "every space"] and row[7] != "never"
 
     assert served.cli("client", "remove", "laptop").stdout == "Removed laptop. Its token doesn't work any more.\n"
     assert served.http("POST", "/v0/s/me/ask", {"query": "anything"}, token=token).status == 401
@@ -331,7 +331,7 @@ def test_the_socket_is_private(served):
 
 
 def test_space_list_and_rebuild(served):
-    assert re.search(r"^me +s_[a-z0-9]{12} +knowr's own device +yes +Personal knowledge", served.cli("space", "list").stdout, re.M)
+    assert re.search(r"^me +s_[a-z0-9]{12} +device +knowr's own device +yes +Personal knowledge", served.cli("space", "list").stdout, re.M)
     assert served.cli("index", "--rebuild", "--space", "me").stdout == "Rebuilt the index for space me.\n"
     before = served.cli("ask", "kex").stdout
     (served.root / "cache" / "index" / f"{served.space_id('me')}.duckdb").unlink()
@@ -494,7 +494,7 @@ def test_the_bootstrap_token_is_registered_and_rotated(serve, tmp_path):
     secret_file.write_text(first + "\n")
     service = serve(KNOWR_BOOTSTRAP_TOKEN_FILE=str(secret_file)).start()
     assert service.http("POST", "/v0/s/me/ask", {"query": "x"}, token=first).status == 200
-    assert re.split(r"\s{2,}", service.cli("client", "list").stdout.splitlines()[1])[1:7] == ["bootstrap", "agent", "owner", "knowr's own device", "ask,tell", "me"]
+    assert re.split(r"\s{2,}", service.cli("client", "list").stdout.splitlines()[1])[1:7] == ["bootstrap", "agent", "owner", "knowr's own device", "ask,tell", "every space"]
     assert service.stop() == 0
 
     second = generate()
@@ -652,7 +652,7 @@ def test_the_same_path_on_two_devices_is_two_files(served):
     path = "~/.claude/projects/api/memory/ferns.md"
     assert served.cli("space", "create", "ferns").returncode == 0
     desk, laptop = (served.client(f"vacuum-{name}", "", type="vacuum", device=name) for name in ("desk", "laptop"))
-    assert all(served.cli("device", "set", name, "--space", "ferns", "--add").returncode == 0 for name in ("desk", "laptop"))
+    assert all(served.cli("device", "set", name, "--space", "ferns", "--allow", "ask", "--allow", "tell").returncode == 0 for name in ("desk", "laptop"))
     ways = {None: served.local, desk: functools.partial(served.http, token=desk), laptop: functools.partial(served.http, token=laptop)}
     devices = {device["name"]: device["id"] for device in served.local("GET", "/v0/admin/devices").body["devices"]}
     own = {None: ("me", None), desk: ("desk", devices["desk"]), laptop: ("laptop", devices["laptop"])}

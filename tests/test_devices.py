@@ -123,20 +123,19 @@ def test_public_folders_are_kept_by_their_place_under_home(kept):
     users, clients, devices, starts = kept
     starts()
     [own] = devices.all()
-    marked = devices.publish(own.id, ["/Users/alice/src/kiln-app/", "~/src/kiln-app", "/srv/site/docs", "/srv/site"])
+    folders = ["/Users/alice/src/kiln-app/", "~/src/kiln-app", "/srv/site/docs", "/srv/site"]
+    marked = devices.publish(own.id, folders)
     assert marked.public_folders == devices.get(own.id).public_folders == ("~/src/kiln-app", "/srv/site/docs", "/srv/site")
     for folder, public in (("/Users/alice/src/kiln-app", "~/src/kiln-app"), ("/home/alice/src/kiln-app/docs", "~/src/kiln-app"), ("/srv/site/docs/pages", "/srv/site"), ("/Users/alice/src/kiln-app-notes", None), ("/Users/alice/src", None), ("/srv", None)):
         assert marked.public(folder) == public, folder
     for folder in ("/Users/alice/SRC/Kiln-App/docs", "/users/Alice/src/kiln-app"):
         assert marked.public(folder) == "~/src/kiln-app", "capitals don't tell folders apart everywhere"
-    assert devices.publish(own.id, ["~/src/Kiln-App", "~/src/caf\u00e9"]).public("/home/alice/src/cafe\u0301") == "~/src/caf\u00e9"
-    assert devices.publish(own.id, [], ["~/SRC/caf\u00e9"]).public_folders == marked.public_folders
+    assert devices.publish(own.id, [*folders, "~/src/Kiln-App", "~/src/caf\u00e9"]).public_folders == (*marked.public_folders, "~/src/caf\u00e9")
+    assert devices.get(own.id).public("/home/alice/src/cafe\u0301") == "~/src/caf\u00e9"
     for folder in ("src/kiln-app", "", "/", "~", "/Users/alice", "~/src/../notes", "~bob/src", "~/src\nkiln"):
         with pytest.raises(DeviceError, match="isn't a folder knowr can use"):
             devices.publish(own.id, [folder])
-    with pytest.raises(DeviceError, match="has no public folder ~/src/other"):
-        devices.publish(own.id, [], ["~/src/other"])
-    assert devices.publish(own.id, [], ["~/src/kiln-app", "/srv/site/docs"]).public_folders == ("/srv/site",)
+    assert devices.publish(own.id, ["/srv/site"]).public_folders == ("/srv/site",) and devices.publish(own.id, []).public_folders == ()
 
 
 def test_devices_over_the_api(served):
@@ -177,10 +176,11 @@ def test_a_vacuum_with_no_device_named_can_only_send_from_knowrs_own(served):
 def test_a_public_folder_is_marked_and_unmarked_from_the_command_line(served):
     served.client("codex-shed", tool="codex", device="shed-2")
     marked = served.cli("device", "set", "shed-2", "--public-folder", "/Users/alice/src/kiln-app", "--public-folder", "~/site")
-    assert marked.stdout == "shed-2 gets shed-2. Its public folders: ~/src/kiln-app, ~/site.\n", marked.stderr
+    assert marked.stdout == "shed-2 can ask, tell in shed-2. Its public folders: ~/src/kiln-app, ~/site.\n", marked.stderr
     assert "~/src/kiln-app, ~/site" in served.cli("device", "list").stdout
-    assert served.cli("device", "set", "shed-2", "--no-public-folder", "~/site").stdout == "shed-2 gets shed-2. Its public folders: ~/src/kiln-app.\n"
-    for args, said in ((["--public-folder", "kiln-app"], "give its whole path"), (["--no-public-folder", "~/site"], "shed-2 has no public folder ~/site"), ([], "say what to change"), (["--add", "--public-folder", "~/site"], "--add goes with --space")):
+    assert served.cli("device", "set", "shed-2", "--no-public-folder", "/home/alice/Site/").stdout == "shed-2 can ask, tell in shed-2. Its public folders: ~/src/kiln-app.\n"
+    for args, said in ((["--public-folder", "kiln-app"], "give its whole path"), (["--no-public-folder", "~/site"], "shed-2 has no public folder ~/site"), ([], "say what to change"), (["--allow", "ask", "--public-folder", "~/site"], "--allow goes with --space")):
         refused = served.cli("device", "set", "shed-2", *args)
         assert refused.returncode == 1 and said in refused.stderr, args
-    assert served.local("POST", "/v0/admin/devices/shed-2", {"public": [7]}).status == 400
+    for body in ({"public_folders": [7]}, {"spaces": {"me": "ask"}}, {"spaces": {"me": ["ask", "rules"]}}, {"spaces": ["me"]}, {}):
+        assert served.local("POST", "/v0/admin/devices/shed-2", body).status == 400, body

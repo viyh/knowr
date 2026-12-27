@@ -1,10 +1,10 @@
-# Reach knowr from your other computers
+# Reach knowr from your other devices
 
-knowr listens only on its own computer. To use it from a laptop, or any other computer at home, put a small web server in front of it that speaks HTTPS. This page uses [Caddy](https://caddyserver.com/) in Docker, and a certificate that you make yourself. Nothing is opened to the internet.
+knowr listens only on its own computer. To use it from a laptop, or any other device at home, put a small web server in front of it that speaks HTTPS. This page uses [Caddy](https://caddyserver.com/) in Docker, and a certificate that you make yourself. Nothing is opened to the internet.
 
-Through it, other computers reach only what agents and the vacuum use, each with [a token of its own](security.md#network-access-and-tokens). The web UI stays on knowr's computer.
+Through it, other devices reach only what agents and the vacuum use, each with [a token of its own](security.md#network-access-and-tokens). The web UI stays on knowr's device.
 
-## On knowr's computer
+## On knowr's device
 
 The examples use `laptop1.local` and `192.0.2.10`. Put your own in their place, here and in the files.
 
@@ -59,7 +59,7 @@ If this computer has a firewall, let your home network in on port 443. Don't for
 
 Port 443 is then open on every network that this computer joins, not only at home. On a laptop that you take along, run `docker stop knowr-https` before you leave, and `docker start knowr-https` when you're back.
 
-## On each other computer
+## On each other device
 
 **1. Copy `knowr.crt` to it,** and trust it. This needs an administrator.
 
@@ -83,7 +83,7 @@ curl https://laptop1.local/v0/health
 
 If the name isn't found, use the address, `https://192.0.2.10`, here and below. Linux finds `.local` names only with Avahi.
 
-**3. [Connect its agents](connecting-agents.md#from-another-computer)** with that address. For the vacuum, which runs in a container and can't see what this computer trusts, add `--ca-file` and the certificate's path:
+**3. [Connect its agents](connecting-agents.md#from-another-device)** with that address. For the vacuum, which runs in a container and can't see what this computer trusts, add `--ca-file` and the certificate's path:
 
 ```bash
 knowr vacuum claude-code --watch --remote https://laptop1.local --ca-file ~/knowr.crt
@@ -97,7 +97,7 @@ knowr link https://192.0.2.10 --ca-file ~/knowr.crt --rules
 
 ## Later
 
-- **A new certificate** is due after 825 days, the most that macOS takes. Do the second step again, run `docker restart knowr-https`, and trust the new one on each computer. A linked knowr keeps the one it was given, so remove its link with `knowr link https://192.0.2.10 --remove`, and link it again.
+- **A new certificate** is due after 825 days, the most that macOS takes. Do the second step again, run `docker restart knowr-https`, and trust the new one on each device. A linked knowr keeps the one it was given, so remove its link with `knowr link https://192.0.2.10 --remove`, and link it again.
 - **If the address changes,** make a new certificate too, put the new address in `Caddyfile`, and connect the agents, or link the knowr, again.
 - **To stop it,** run `docker rm -f knowr-https`. knowr goes on for this computer's own agents.
 - **Away from home,** your computers need a way into your home network, such as a VPN on your router.

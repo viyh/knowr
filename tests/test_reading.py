@@ -34,7 +34,7 @@ def made(tmp_path):
             if pages:
                 commit(space, pages)
             indexes.append(Index(space))
-            places.append(Place(indexes[-1], space.id, space.name, kind, True))
+            places.append(Place(indexes[-1], space.id, space.name, kind))
         return places
 
     yield make

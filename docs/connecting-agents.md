@@ -20,7 +20,7 @@ To do it by hand, or for another agent, leave out `--apply`. It prints what to r
 | Ollama | [`knowr-chat`](#chat-with-a-local-model) | Yes | Built in |
 | Any other MCP client | [With a token](#other-clients) | Yes | No |
 
-Agents connect to `http://127.0.0.1:8765`, which only this computer can reach. For a laptop that uses the knowr on another computer, see [below](#from-another-computer).
+Agents connect to `http://127.0.0.1:8765`, which only this computer can reach. For a laptop that uses the knowr on another device, see [below](#from-another-device).
 
 ## Each agent's ID and token
 
@@ -51,7 +51,7 @@ knowr client set claude-code-desk --allow ask --allow tell --allow rules
 ```
 
 - **Without `rules`,** a rule that an agent tells knowr is kept as an ordinary claim. Agents can find it by asking, but no session starts with it, and it doesn't change or remove a rule you have.
-- **It covers the agent's memory files too,** when [the vacuum](vacuum.md) on the same computer collects them. knowr knows whose they are by the client's tool and computer, which `knowr connect` and `knowr-vacuum` record. Without both, a memory file sets no rules.
+- **It covers the agent's memory files too,** when [the vacuum](vacuum.md) on the same device collects them. knowr knows whose they are by the client's tool and device, which `knowr connect` and `knowr-vacuum` record. Without both, a memory file sets no rules.
 - **What counts as yours** without any of this: your instruction files and rules, and those of your projects, what you add in the web UI or with `knowr tell` while signed in, what you approve in Review, and what you write on a page yourself.
 - **It applies to what an agent says, and what changes in its memory files, from then on.** To make a rule of something from before, add it yourself in the web UI. To take back a rule it set, use `knowr undo`.
 - **An agent that may `distill`** writes the claims for everyone's text, so let only one you trust do that too.
@@ -62,19 +62,19 @@ knowr client set claude-code-desk --allow ask --allow tell --allow rules
 | `automation`, for a script | `ask`, `tell` | `ask`, and it always has an end date |
 | `vacuum` | Sending memory files | The same |
 | `distill` | `distill`, in the spaces you name or every space (`--every-space`) | The same |
-| `copy`, for knowr on another device | Fetching read-only copies of the spaces you name | The same |
+| `copy`, for knowr on another device | Fetching copies of the spaces that its device can ask | The same |
 
 No client can review, undo, or erase anything, change a setting, or manage users and clients, whatever it's given. Those take a person who has signed in. A client also can't do more than its user may, in the [spaces its device gets](spaces.md).
 
 ## Devices
 
-Each agent, and each vacuum, is on one of your **devices**: the computer that knowr runs on, or another one that uses the same knowr. knowr adds a device when you add its first client with `--device NAME`. `knowr device list` shows them.
+Each agent, and each vacuum, is on one of your **devices**: the one that knowr runs on, or another that uses the same knowr. knowr adds a device when you add its first client with `--device NAME`. `knowr device list` shows them.
 
 Each device has a space of its own, where what its agents tell knowr stays. [Spaces and devices](spaces.md) has how to share more between devices, and what to do when you lose one.
 
-## From another computer
+## From another device
 
-A second computer can use the same knowr, with no knowr of its own. It needs Docker, and that knowr has to be reachable over HTTPS with TLS 1.3. [Reach knowr from your other computers](https.md) sets that up on a home network.
+A second device can use the same knowr, with no knowr of its own. It needs Docker, and that knowr has to be reachable over HTTPS with TLS 1.3. [Reach knowr from your other devices](https.md) sets that up on a home network.
 
 **1. Install the `knowr` command,** without starting knowr:
 
@@ -88,7 +88,7 @@ docker run --rm viyh/knowr knowr install --command-only | sh
 knowr connect claude-code codex --url https://knowr.example.com --apply
 ```
 
-**3. Type the code on knowr's computer,** within 10 minutes. Open **Devices** in the web UI's user menu, or run `knowr device approve CODE`. It says what's asking and [what it would get](spaces.md#choose-what-a-device-gets), and nothing is connected until you agree. Go on only if you started it yourself. Your agents then get knowr's tools and [hooks](#hooks), each with a token of its own, as they do next to knowr.
+**3. Type the code on knowr's device,** within 10 minutes. Open **Devices** in the web UI's user menu, or run `knowr device approve CODE`. It says what asks to connect and [what it could do](spaces.md#choose-what-a-device-can-do), and nothing is connected until you approve it. Do that only if you started it yourself. Your agents then get knowr's tools and [hooks](#hooks), each with a token of its own, as they do next to knowr.
 
 **4. Collect its memory files.** The first time, this shows a code too. [The vacuum](vacuum.md) has the rest:
 
@@ -97,7 +97,7 @@ knowr vacuum claude-code --watch --remote https://knowr.example.com
 ```
 
 - **If you made the certificate yourself,** or a private authority did, add it to the computer's own trusted certificates, which `curl` and the agents use. The vacuum runs in a container that can't see those, so give it the certificate with `--ca-file FILE`.
-- **Where nobody can type a code,** make the token on knowr's computer with `knowr client add --tool codex --device NAME`, or for the vacuum, `knowr client add knowr-vacuum --type vacuum --device NAME`. Keep it in a file that only you can read, and add `--token-file FILE`.
+- **Where nobody can type a code,** make the token on knowr's device with `knowr client add --tool codex --device NAME`, or for the vacuum, `knowr client add knowr-vacuum --type vacuum --device NAME`. Keep it in a file that only you can read, and add `--token-file FILE`.
 - **If the address changes,** run `knowr connect` again with the new one.
 - **To use two knowrs from one agent,** such as your own and [a team's](teams.md), name the second: `--name knowr-team`. It gives its tools, and only the main one's hooks run.
 
@@ -105,7 +105,7 @@ knowr vacuum claude-code --watch --remote https://knowr.example.com
 
 An agent in a container, such as a dev container, gets a folder that stands for its home folder, with its settings, its hooks, and a token. The container needs `curl` for the hooks, and nothing else of knowr's.
 
-**1. Let containers reach knowr.** On knowr's own computer, that takes a Docker network they share. You do this once:
+**1. Let containers reach knowr.** On knowr's own device, that takes a Docker network they share. You do this once:
 
 ```bash
 docker network create agents
@@ -118,7 +118,7 @@ knowr update --network agents
 knowr connect codex --files ./agent-home
 ```
 
-If knowr is on another computer, skip the first step and add `--url https://knowr.example.com`. It then shows a code, as [above](#from-another-computer).
+If knowr is on another device, skip the first step and add `--url https://knowr.example.com`. It then shows a code, as [above](#from-another-device).
 
 **3. Start the container** on that network, with the folder copied into its home folder:
 

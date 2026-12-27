@@ -20,6 +20,6 @@ Each file stands on its own and links to the others, so read only the one you ne
 | [12-interfaces.md](12-interfaces.md) | Local socket, HTTP, MCP tools, CLI, web UI, hooks, and runtime |
 | [13-index-lint.md](13-index-lint.md) | Maintenance checks, defrag, and the DuckDB index |
 | [14-eval.md](14-eval.md) | Eval set format and grading |
-| [15-copies.md](15-copies.md) | Read-only copies of spaces that another knowr keeps |
+| [15-copies.md](15-copies.md) | Copies of spaces that another knowr keeps |
 
 Machine-readable contracts are in [`../src/knowr/schemas/`](../src/knowr/schemas/), and the eval set is in [`../eval/`](../eval/).

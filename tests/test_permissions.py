@@ -9,6 +9,7 @@ from starlette.responses import JSONResponse
 from knowr import listeners, passwords
 from knowr.instance import Instance, create_space
 from knowr.listeners import ADMIN_ROUTES, PORT_ROUTES, ROUTES, SIGN_IN_ROUTES, build_app
+from knowr.permissions import ASK, IN_SPACE
 from tests.conftest import serving
 
 SIGNED_IN = {"owner", "reviewer", "reader", "elsewhere"}
@@ -76,7 +77,7 @@ def knowr(tmp_path_factory):
         client, keys[name] = clients.add(name.replace(" ", "-").replace("'", ""), type, user and user.id, spaces, permissions, every_space=not spaces, expires="2999-01-01T00:00:00Z")
         if type in ("agent", "vacuum", "copy"):
             device = service.devices.made(user, {"agent on a reading device": "laptop2", "vacuum on a reading device": "laptop2", "copies on a reading device": "laptop2", "agent on another device": "laptop3"}.get(name))
-            service.devices.give(device.id, {TEAM: True} if name == "agent on another device" else {CREW: "device" not in name, TEAM: True})
+            service.devices.give(device.id, {TEAM: IN_SPACE} if name == "agent on another device" else {CREW: (ASK,) if "device" in name else IN_SPACE, TEAM: IN_SPACE})
             service.devices.put(client.id, device.id, spaces)
     clients.remove(client.id)
     keys["signed out"] = sign_ins.create(owner.id, "browser", 600)
@@ -146,7 +147,7 @@ def test_every_route_says_what_it_needs():
         assert ("{space}" in path) == (need not in ("nothing", "anyone", "user", "admin")) or path in ("/v0/vacuum", "/v0/model"), (method, path)
     assert [path for _, path, _, need in ROUTES + SIGN_IN_ROUTES + ADMIN_ROUTES + PORT_ROUTES if need == "nothing"] == ["/v0/health", "/v0/sign-in", "/v0/setup", "/v0/connect", "/v0/connect/tokens"]
     changes = {(method, path.removeprefix("/v0/admin/")) for method, path, _, need in ADMIN_ROUTES if need == "user" and method != "GET"}
-    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "default-space"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}"), ("POST", "spaces"), ("POST", "devices/{device}"), ("DELETE", "devices/{device}"), ("POST", "asking"), ("POST", "asking/approve"), ("POST", "asking/refuse")}
+    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "default-space"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}"), ("POST", "spaces"), ("POST", "devices/{device}"), ("DELETE", "devices/{device}"), ("POST", "requests"), ("POST", "requests/approve"), ("POST", "requests/refuse")}
 
 
 def test_a_page_somewhere_else_is_refused_even_with_a_token(knowr):

@@ -1,4 +1,4 @@
-"""Read-only copies of spaces that another knowr keeps: what one holds, and the index that answers from it.
+"""Copies of spaces that another knowr keeps: what one holds, and the index that answers from it.
 
 A copy has a space's current claims and what's needed to find and show them. A source's text and path, notes, queued
 sources, archived claims, and what claims said before are never in one."""

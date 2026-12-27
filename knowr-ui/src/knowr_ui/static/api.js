@@ -72,18 +72,18 @@ export const removeModel = (name, version) => send("DELETE", path("models", name
 export const vacuum = () => send("GET", path("vacuum"));
 export const saveVacuum = (body) => send("POST", path("vacuum"), body);
 export const addClient = (body) => send("POST", path("clients"), body);
-export const changeClient = (id, permissions) => send("POST", path("clients", id), { permissions });
+export const changeClient = (id, body) => send("POST", path("clients", id), body);
 export const regenerateToken = (id) => send("POST", path("clients", id, "token"), {});
 export const removeClient = (id) => send("DELETE", path("clients", id));
 export const clients = async () => (await send("GET", path("clients"))).clients;
-export const devices = async () => (await send("GET", path("devices"))).devices;
+export const devices = () => send("GET", path("devices"));
 export const changeDevice = (id, body) => send("POST", path("devices", id), body);
 export const removeDevice = (id) => send("DELETE", path("devices", id));
-/** How many devices ask to connect. */
-export const asking = async () => (await send("GET", path("asking"))).waiting;
-export const lookAt = (body) => send("POST", path("asking"), body);
-export const approve = (body) => send("POST", path("asking", "approve"), body);
-export const refuse = (code) => send("POST", path("asking", "refuse"), { code });
+/** How many requests to connect are waiting. */
+export const requests = async () => (await send("GET", path("requests"))).waiting;
+export const lookAt = (body) => send("POST", path("requests"), body);
+export const approve = (body) => send("POST", path("requests", "approve"), body);
+export const refuse = (code) => send("POST", path("requests", "refuse"), { code });
 export const overview = (space) => send("GET", path("s", space, "browse"));
 export const used = (space) => send("GET", path("s", space, "used"));
 export const page = (space, name) => send("GET", path("s", space, "browse", "page") + query({ path: name }));

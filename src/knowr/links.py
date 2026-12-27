@@ -227,7 +227,7 @@ class Links:
         own, problems = self._keeps(), []
         wanted = [space for space in spaces if space not in own]
         if len(wanted) < len(spaces):
-            problems.append("it gives a space that this knowr keeps itself; was the data folder copied to a second computer?")
+            problems.append("it gives a space that this knowr keeps itself; was the data folder copied to a second device?")
         for space in [space for held, space in list(self._copies) if held == link.id and space not in wanted]:
             self._drop(link.id, space)
         for space in wanted:

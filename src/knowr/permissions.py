@@ -1,8 +1,9 @@
-"""What a request can need, and the most that each type of client and each role in a space can have.
+"""What a request can need, and the most that each type of client, each device in a space, and each role there can have.
 
-A request is allowed when its client was given what it needs, the client's type can have it, and the client's user may
-do it in that space. A user who signed in needs only the last."""
+A request is allowed when its client was given what it needs, the client's type can have it, and both the client's device
+and its user may do it in that space. A user who signed in needs only the last."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 ASK, VIEW, TELL, DISTILL, DECIDE, SETTINGS, ERASE = "ask", "view", "tell", "distill", "decide", "settings", "erase"
@@ -14,8 +15,10 @@ COPY = "copy"
 """Fetching a copy of a space, which only another knowr does."""
 PERMISSIONS = (ASK, TELL, DISTILL, RULES, VACUUM, COPY)
 """What a client can be given, in the order it's shown."""
-READS = frozenset({ASK, VIEW, COPY})
-"""What only reads. On a device, anything else needs one that can add to the space."""
+IN_SPACE = (ASK, TELL)
+"""What a device can be given in a space. In its own, it always has both."""
+NEEDS = {VIEW: ASK, COPY: ASK, DISTILL: TELL, RULES: TELL, VACUUM: TELL}
+"""What each of the others needs of a client's device and its user in a space."""
 
 ROLES = {
     "reader": frozenset({ASK, VIEW}),
@@ -49,10 +52,12 @@ CLIENT_TYPES = {
     "copy": ClientType((COPY,), (COPY,), on_device=True),
 }
 
-FROM_USER = {VACUUM: TELL, RULES: TELL, COPY: ASK}
-"""What a user needs for their client to do something that no role names."""
-
 
 def role_allows(role: str | None, permission: str) -> bool:
     """Whether a user with this role in a space may do this there, or have a client do it."""
-    return role is not None and FROM_USER.get(permission, permission) in ROLES[role]
+    return role is not None and NEEDS.get(permission, permission) in ROLES[role]
+
+
+def in_space(permissions: Iterable[str]) -> tuple[str, ...]:
+    """What a device is given in a space for a client that may do this: to ask, and to tell if anything needs it."""
+    return IN_SPACE if TELL in {NEEDS.get(one, one) for one in permissions} else (ASK,)

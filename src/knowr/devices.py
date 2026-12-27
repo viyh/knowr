@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from knowr.instance import SPACE_NAME, new_id
+from knowr.permissions import ASK, IN_SPACE
 from knowr.projects import HOME, MAX_FOLDER, alike, within
 from knowr.users import Kept, User
 
@@ -19,8 +20,8 @@ class DeviceError(Exception):
 
 @dataclass(frozen=True)
 class Device:
-    """A user's device: its own space, the others it gets and whether what's on it can add to each, and the clients on
-    it, each with the spaces it has of those, or None for every one, all by their IDs. public_folders are those whose
+    """A user's device: its own space, the others it gets and its permissions in each, and the clients on it, each with
+    the spaces it has of those, or None for every one, all by their IDs. public_folders are those whose
     files other people can read. here says that knowr runs on it. That one has no name until something on it connects. A
     removed one keeps its name and its space."""
 
@@ -30,7 +31,7 @@ class Device:
     name: str | None = None
     here: bool = False
     space: str | None = None
-    spaces: Mapping[str, bool] = field(default_factory=dict)
+    spaces: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     clients: Mapping[str, tuple[str, ...] | None] = field(default_factory=dict)
     public_folders: tuple[str, ...] = ()
     removed: str | None = None
@@ -40,11 +41,11 @@ class Device:
         """What to call it."""
         return (self.name or "knowr's own device") + (" (removed)" if self.removed else "")
 
-    def gets(self, client: str | None = None) -> dict[str, bool]:
-        """The spaces it has, its own first, or those that a client on it has, and whether each can be added to."""
-        found = {**({self.space: True} if self.space else {}), **self.spaces}
+    def gets(self, client: str | None = None) -> dict[str, tuple[str, ...]]:
+        """The spaces it has, its own first, or those that a client on it has, with its permissions in each."""
+        found = {**({self.space: IN_SPACE} if self.space else {}), **self.spaces}
         listed = None if client is None else self.clients.get(client, ())
-        return found if listed is None else {space: add for space, add in found.items() if space in listed}
+        return found if listed is None else {space: permissions for space, permissions in found.items() if space in listed}
 
     def public(self, folder: str) -> str | None:
         """The public folder that a folder is or is in, however it's typed, the outermost if several hold it, or None."""
@@ -119,13 +120,13 @@ class Devices:
         return device
 
     def made(self, user: User, name: str | None = None) -> Device:
-        """The user's device with this name, made if there's none, which gets their own space to read. With no name, it's
-        the one that knowr runs on, or for someone who doesn't have that one, a device named after them."""
+        """The user's device with this name, made if there's none, which can ask their own space. With no name, it's the
+        one that knowr runs on, or for someone who doesn't have that one, a device named after them."""
         if (found := self.find(user, name)) is None:
             name = name or _called(user)
             check_name(name)
             own = self.user_space(user.id)
-            found = Device(new_id("d"), user.id, self._stamp(), name, spaces={own: False} if own else {})
+            found = Device(new_id("d"), user.id, self._stamp(), name, spaces={own: (ASK,)} if own else {})
             with self._file.changing() as entries:
                 entries.append(_entry(found))
         return found
@@ -141,13 +142,13 @@ class Devices:
             for at, held in enumerate(map(_device, entries)):
                 entries[at] = _entry(replace(held, clients={one: spaces for one, spaces in held.clients.items() if one not in clients}))
 
-    def settle(self, device: str, space: str, spaces: Mapping[str, bool] | None = None, clients: Mapping[str, tuple[str, ...] | None] | None = None) -> Device:
+    def settle(self, device: str, space: str, spaces: Mapping[str, tuple[str, ...]] | None = None, clients: Mapping[str, tuple[str, ...] | None] | None = None) -> Device:
         """Gives a device its own space, and the others it gets and what each client has of them, unless they stay."""
         more = {name: value for name, value in (("spaces", spaces), ("clients", clients)) if value is not None}
         return self._change(device, lambda held: replace(held, space=space, **more))
 
-    def give(self, device: str, spaces: Mapping[str, bool]) -> Device:
-        """Gives a device spaces, each with whether what's on it can add to it."""
+    def give(self, device: str, spaces: Mapping[str, tuple[str, ...]]) -> Device:
+        """Gives a device spaces, with its permissions in each."""
         return self._change(device, lambda held: replace(held, spaces={**held.spaces, **spaces}))
 
     def take(self, device: str, spaces: Collection[str]) -> Device:
@@ -157,29 +158,20 @@ class Devices:
             if only := [client for client, listed in held.clients.items() if listed and set(listed) <= set(spaces)]:
                 raise DeviceError(f"{', '.join(only)} would have no space left; give it another with knowr client set, or remove it, first")
             clients = {client: listed and tuple(space for space in listed if space not in spaces) for client, listed in held.clients.items()}
-            return replace(held, spaces={space: add for space, add in held.spaces.items() if space not in spaces}, clients=clients)
+            return replace(held, spaces={space: permissions for space, permissions in held.spaces.items() if space not in spaces}, clients=clients)
 
         return self._change(device, without)
 
-    def publish(self, device: str, folders: Iterable[str], undo: Iterable[str] = ()) -> Device:
-        """Marks folders on a device as public, or with undo, as not public any more."""
-        marked, unmarked = ([_folder(folder) for folder in listed] for listed in (folders, undo))
-
-        def changed(held: Device) -> Device:
-            kept = {alike(folder): folder for folder in held.public_folders}
-            for folder in marked:
-                kept.setdefault(alike(folder), folder)
-            if missing := [folder for folder in unmarked if alike(folder) not in kept]:
-                raise DeviceError(f"{held.label} has no public folder {missing[0]}")
-            for folder in unmarked:
-                kept.pop(alike(folder), None)
-            return replace(held, public_folders=tuple(kept.values()))
-
-        return self._change(device, changed)
+    def publish(self, device: str, folders: Iterable[str]) -> Device:
+        """Has these folders on a device be its public ones, in place of those it had."""
+        kept: dict[str, str] = {}
+        for folder in map(_folder, folders):
+            kept.setdefault(alike(folder), folder)
+        return self._change(device, lambda held: replace(held, public_folders=tuple(kept.values())))
 
     def give_user(self, user: str, space: str) -> None:
-        """Makes a space a user's own, which their devices get to read, unless they have it already. The one that knowr
-        runs on can add to it too."""
+        """Makes a space a user's own, which their devices can ask, unless they have it already. The one that knowr runs
+        on can tell it too."""
         with self._file.changing("users") as entries:
             if any(entry["id"] == user for entry in entries):
                 raise DeviceError("they have a space of their own already")
@@ -187,7 +179,7 @@ class Devices:
         with self._file.changing() as entries:
             for at, held in enumerate(map(_device, entries)):
                 if held.user == user and not held.removed and space not in held.spaces:
-                    entries[at] = _entry(replace(held, spaces={**held.spaces, space: held.here}))
+                    entries[at] = _entry(replace(held, spaces={**held.spaces, space: IN_SPACE if held.here else (ASK,)}))
 
     def rename(self, device: str, name: str) -> Device:
         check_name(name)
@@ -236,14 +228,14 @@ class Devices:
 def _device(entry: dict) -> Device:
     """A device from its entry. A client that has neither a list nor every space has none."""
     clients = {client["id"]: None if client.get("every_space") else tuple(client.get("spaces") or ()) for client in entry.get("clients") or ()}
-    spaces = {space["id"]: space.get("add", False) for space in entry.get("spaces") or ()}
+    spaces = {space["id"]: tuple(space["permissions"]) for space in entry.get("spaces") or ()}
     return Device(**{**entry, "spaces": spaces, "clients": clients, "public_folders": tuple(entry.get("public_folders") or ())})
 
 
 def _entry(device: Device) -> dict:
     kept = {name: value for name, value in vars(device).items() if value not in (None, False, {}, ())}
     if device.spaces:
-        kept["spaces"] = [{"id": space, **({"add": True} if add else {})} for space, add in device.spaces.items()]
+        kept["spaces"] = [{"id": space, "permissions": list(permissions)} for space, permissions in device.spaces.items()]
     if device.clients:
         kept["clients"] = [{"id": client, **({"every_space": True} if spaces is None else {"spaces": list(spaces)})} for client, spaces in device.clients.items()]
     if device.public_folders:

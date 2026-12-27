@@ -59,7 +59,7 @@ docker pull viyh/knowr
 - **A hosted model:** switch to a local one, since the older version sends a hosted model every space.
 - **`spaces` in `vacuum.yaml`:** delete it from each folder that has it. Everything from that folder then goes to one space.
 
-That version doesn't know that a device can [only read a space](spaces.md#choose-what-a-device-gets) either, so its agents could add to it. Take such a space from each agent that has `tell` with `knowr client set`, before you go back.
+That version doesn't know [what a device can do](spaces.md#choose-what-a-device-can-do) in a space either, so an agent with `tell` could do it in every space it has. Where its device can't, take the space from the agent with `knowr client set`, before you go back.
 
 ## Start and stop
 

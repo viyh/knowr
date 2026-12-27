@@ -59,13 +59,13 @@ Usage: knowr install [--data DIR] [--port PORT] [--agent-port PORT]
                       agy, or copilot, or several of them, changes in their
                       settings, ask, and then change it; without it, print the
                       steps for one
-  link                get read-only copies of the spaces that knowr on another
-                      device gives this one, with a code that this shows, for
+  link                get copies of the spaces that this device can ask on
+                      another device's knowr, with a code that this shows, for
                       someone signed in there to type, or with no URL, list the
                       links
 
   --command-only      don't start knowr, for a computer that uses one elsewhere
-  --url URL           connect to the knowr at this address, on another computer;
+  --url URL           connect to the knowr at this address, on another device;
                       this shows a code, for someone signed in there to type
   --files FOLDER      put an agent's settings in this folder, for a container
   --ca-file FILE      trust the certificate authority in this file for a link
@@ -267,7 +267,7 @@ install() {
         say "The knowr command is in $(short "$command")"
         say_path
         say ""
-        say "To connect an agent to a knowr on another computer, run knowr connect claude-code --url https://knowr.example.com --apply, with its address, or codex, agy, or copilot."
+        say "To connect an agent to a knowr on another device, run knowr connect claude-code --url https://knowr.example.com --apply, with its address, or codex, agy, or copilot."
         return
     fi
     if exists "$container" || exists "$old"; then
@@ -725,7 +725,7 @@ ask() {
         why=$(reason "$asked")
         die "the knowr at $url didn't take the request${why:+: $why}; nothing changed"
     fi
-    say "On the computer that runs that knowr, open Devices in the web UI's user menu, and type this code within $((lasts / 60)) minutes:"
+    say "On the device that runs that knowr, open Devices in the web UI's user menu, and type this code within $((lasts / 60)) minutes:"
     say ""
     say "    $code"
     say ""
@@ -949,7 +949,7 @@ connect() {
         [ -z "$url" ] || [ -n "$folder" ] || [ "$server" != knowr ] || die "this computer has a knowr of its own; to connect to both, add --name knowr-team, or another name"
         its_image
     elif [ -z "$url" ]; then
-        die "there's no container named $container; knowr install makes it, and --url connects to a knowr on another computer"
+        die "there's no container named $container; knowr install makes it, and --url connects to a knowr on another device"
     fi
 
     command -v curl >/dev/null || die "knowr's hooks need curl; install it first"

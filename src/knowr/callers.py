@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 from knowr.clients import Client, Clients, generate
 from knowr.devices import Device, Devices
-from knowr.permissions import CLIENT_TYPES, READS
+from knowr.permissions import CLIENT_TYPES, NEEDS
 from knowr.sign_ins import SignIns
 from knowr.users import Users, User
 
@@ -41,15 +41,15 @@ class Caller:
             return self.client is None and self.user is not None and self.user.admin
         if self.client and not (self.client.given(need, space) and (space is not None or self.client.type == need)):
             return False
-        if space and need not in READS and not self.adds(space):
+        if space and not self.device_may(need, space):
             return False
         if self.client and self.client.shared:
             return True
         return self.user is not None and (self.user.admin if space is None else self.user.may(need, space))
 
-    def adds(self, space: str) -> bool:
-        """Whether the device it's on, if it's on one, can add to a space."""
-        return self.device is None or self.device.gets().get(space, False)
+    def device_may(self, need: str, space: str) -> bool:
+        """Whether the device it's on, if it's on one, has what this needs in a space."""
+        return self.device is None or NEEDS.get(need, need) in self.device.gets().get(space, ())
 
     @property
     def spaces(self) -> tuple[str, ...]:

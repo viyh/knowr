@@ -13,7 +13,8 @@ from typing import Any
 from knowr import __version__, hooks
 from knowr.client import Client, ServiceError, Unreachable, from_env, sender, sign_in_file
 from knowr.files import preset_names
-from knowr.permissions import CLIENT_TYPES, PERMISSIONS
+from knowr.permissions import ASK, CLIENT_TYPES, IN_SPACE, PERMISSIONS
+from knowr.projects import alike
 from knowr.screen import Look, op_counts, folded, render, source_lines, local_minute
 from knowr.words import plural
 
@@ -38,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--port", help="the web UI's port (default: 8767)")
     install.add_argument("--agent-port", help="the port agents connect to (default: 8765)")
     install.add_argument("--image", help="the image to run (default: viyh/knowr)")
-    install.add_argument("--command-only", action="store_true", help="install only the knowr command, to use a knowr on another computer")
+    install.add_argument("--command-only", action="store_true", help="install only the knowr command, to use a knowr on another device")
     commands.add_parser("mcp", help="MCP over stdio, for local clients")
     share = commands.add_parser("share", help="send chosen claims or text to another space, here or on another knowr (unstable)")
     share.add_argument("claims", nargs="*", metavar="CLAIM", help="claim IDs whose current text to send")
@@ -55,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     connect.add_argument("--files", metavar="FOLDER", help="put the agent's settings in this folder, laid out as its home folder, for an agent in a container")
     connect.add_argument("--container", help="the knowr container's name (default: KNOWR_CONTAINER, or knowr)")
     connect.add_argument("--agent-port", type=int, help="the port agents connect to (default: KNOWR_AGENT_PORT, or 8765)")
-    connect.add_argument("--url", help="the address of a knowr on another computer, such as https://knowr.example.com")
+    connect.add_argument("--url", help="the address of a knowr on another device, such as https://knowr.example.com")
     connect.add_argument("--name", help="with --url, what the agent's settings call that knowr (default: knowr); one with another name gives its tools only, so it can go next to the agent's main knowr")
 
     ask = commands.add_parser("ask", help="search a space, fetch a page, or show the standing rules and topic map")
@@ -106,19 +107,17 @@ def build_parser() -> argparse.ArgumentParser:
     gone.add_argument("client", help="its name or ID")
     actions.add_parser("generate", help="print a new random token without adding a client")
 
-    device = commands.add_parser("device", help="manage your devices, and the spaces each one gets")
+    device = commands.add_parser("device", help="manage your devices, and what each one can do in which spaces")
     device_actions = device.add_subparsers(dest="action", metavar="ACTION", required=True)
-    device_actions.add_parser("list", help="list devices, with the spaces each one gets and the clients on it")
-    approved = device_actions.add_parser("approve", help="connect a device that asks to, by the code on its screen")
+    device_actions.add_parser("list", help="list devices, with the spaces that each can ask and tell, and the clients on it")
+    approved = device_actions.add_parser("approve", help="approve a device's request to connect, by the code on its screen")
     approved.add_argument("code", help="such as WDJB-MJHT")
     approved.add_argument("--name", help="call it this, in place of the name it gives itself")
-    approved.add_argument("--space", action="append", default=[], dest="spaces", help="a space that a new device can read, besides its own (default: user, for your own); repeat for more, or device for none")
-    approved.add_argument("--rules", action="store_true", help="let its agents set rules")
     approved.add_argument("--yes", action="store_true", help="don't ask first")
-    placed = device_actions.add_parser("set", help="give a device a space, take one from it, or mark a public folder on it, from the next request of what's on it")
+    placed = device_actions.add_parser("set", help="change what a device can do in a space, or its public folders, from the next request of the clients on it")
     placed.add_argument("device", help="its name or ID")
     placed.add_argument("--space", action="append", default=[], dest="spaces", help="a space it gets, or user for your own; repeat for more")
-    placed.add_argument("--add", action="store_true", help="let what's on it add to these spaces, instead of only reading them")
+    placed.add_argument("--allow", action="append", choices=IN_SPACE, help="what it can do in these spaces, in place of what it could; repeat for both (default: ask)")
     placed.add_argument("--no-space", action="append", default=[], metavar="SPACE", dest="taken", help="a space it doesn't get any more; repeat for more")
     placed.add_argument("--public-folder", action="append", default=[], metavar="FOLDER", dest="public", help="a folder whose files other people can read, such as a public repository, so the hooks bring only its own notes there; repeat for more")
     placed.add_argument("--no-public-folder", action="append", default=[], metavar="FOLDER", dest="private", help="a folder that isn't public any more; repeat for more")
@@ -128,7 +127,7 @@ def build_parser() -> argparse.ArgumentParser:
     gone = device_actions.add_parser("remove", help="remove a device and its clients, so their tokens stop working at their next request")
     gone.add_argument("device", help="its name or ID")
 
-    link = commands.add_parser("link", help="get read-only copies of the spaces that knowr on another device gives this one, or list where they come from")
+    link = commands.add_parser("link", help="get copies of the spaces that this device can ask on another device's knowr, or list where they come from")
     link.add_argument("url", nargs="?", metavar="URL", help="that knowr's address; leave it out to list the links and their copies")
     link.add_argument("--ca-file", metavar="FILE", help="trust the certificate authority in this file for it, as well as the usual ones")
     link.add_argument("--token-file", metavar="FILE", help="read the token from this file, instead of asking for it")
@@ -155,7 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
     space_create = space_actions.add_parser("create", help="create a space")
     space_create.add_argument("name", help="lowercase letters, digits, and dashes, at most 32")
     space_create.add_argument("--description", help="what belongs in the space; agents see it")
-    space_create.add_argument("--user", action="store_true", help="make it your own, which all of your devices get to read (default: a shared one, for the devices you pick with knowr device set)")
+    space_create.add_argument("--user", action="store_true", help="make it your user space, which all of your devices can ask (default: a shared one, for the devices you pick with knowr device set)")
     space_create.add_argument("--team", action="store_true", help="a team's space: text that looks like personal data is redacted (unstable)")
     space_rename = space_actions.add_parser("rename", help="give a space another name; its ID, and who can use it, stay")
     space_rename.add_argument("space", help="its name or ID")
@@ -255,7 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
         control.add_argument("part", choices=("vacuum", "distill"), help="the vacuum, or distill for the model that distills")
         if action != "restart":
             control.add_argument("--folder", metavar="NAME", help="with vacuum, only this folder of it (default: all of them)")
-        control.add_argument("--client", metavar="NAME", help="with vacuum, only the one with this client, such as another computer's (default: every one)")
+        control.add_argument("--client", metavar="NAME", help="with vacuum, only the one with this client, such as another device's (default: every one)")
 
     lint = commands.add_parser("lint", help="check a space for stale claims, missing sources, duplicates, broken links, and old changes")
     lint.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
@@ -558,7 +557,7 @@ def cmd_client(args: argparse.Namespace) -> int:
         if not body:
             raise UsageError("say what to change: --allow, --space, or --every-space")
         changed = client.post("admin", "clients", args.client, body=body)["client"]
-        print(f"{changed['name']} can {', '.join(changed['permissions'])} in {'every space' if changed['every_space'] else ', '.join(changed['spaces'])}.")
+        print(f"{changed['name']} can {', '.join(changed['permissions'])} in {_every(changed) if changed['every_space'] else ', '.join(changed['spaces'])}.")
     elif args.action == "regenerate":
         regenerated = client.post("admin", "clients", args.client, "token")
         print(regenerated["token"])
@@ -586,64 +585,84 @@ def cmd_device(args: argparse.Namespace) -> int:
     elif args.action == "approve":
         return _approve_device(client, args)
     elif args.action == "set":
-        if args.add and not args.spaces:
-            raise UsageError("--add goes with --space")
-        body = {"spaces": dict.fromkeys(args.spaces, "add" if args.add else "read"), "take": args.taken, "public": args.public, "private": args.private}
-        if not any(body.values()):
+        if args.allow and not args.spaces:
+            raise UsageError("--allow goes with --space")
+        body: dict[str, Any] = {"spaces": dict.fromkeys(args.spaces, args.allow or [ASK]) | dict.fromkeys(args.taken, [])} if args.spaces or args.taken else {}
+        if args.public or args.private:
+            body["public_folders"] = _public_folders(client, args)
+        if not body:
             raise UsageError("say what to change: --space, --no-space, --public-folder, or --no-public-folder")
-        changed = client.post("admin", "devices", args.device, body={name: value for name, value in body.items() if value})["device"]
-        print(f"{changed['name']} gets {_gets(changed)}." + (f" Its public folders: {', '.join(changed['public_folders'])}." if changed["public_folders"] else ""))
+        changed = client.post("admin", "devices", args.device, body=body)["device"]
+        print(f"{changed['name']} can {_can(changed)}." + (f" Its public folders: {', '.join(changed['public_folders'])}." if changed["public_folders"] else ""))
     elif args.action == "remove":
         removed = client.delete("admin", "devices", args.device)
         gone = f" and its clients: {', '.join(removed['clients'])}. Their tokens don't work any more" if removed["clients"] else ""
         print(f"Removed {removed['device']['name']}{gone}. What was sent from it stays.")
     else:
         found = client.get("admin", "devices")["devices"]
-        _table([("ID", "NAME", "USER", "SPACES", "CLIENTS", "PUBLIC FOLDERS"), *((device["id"], device["name"], device["user"], _gets(device), ", ".join(device["clients"]) or "-", ", ".join(device["public_folders"]) or "-") for device in found)])
+        _table([("ID", "NAME", "USER", *map(str.upper, IN_SPACE), "CLIENTS", "PUBLIC FOLDERS"), *((device["id"], device["name"], device["user"], *(_with(permission, device) for permission in IN_SPACE), ", ".join(device["clients"]) or "-", ", ".join(device["public_folders"]) or "-") for device in found)])
     return 0
+
+
+def _every(client: dict) -> str:
+    """Which spaces a client with every space has."""
+    return f"every space that {client['device']} has" if client["device"] else "every space"
 
 
 def _approve_device(client: Client, args: argparse.Namespace) -> int:
     if not args.yes and not sys.stdin.isatty():
         raise UsageError("approving a device needs a terminal, or --yes")
     named = {"name": args.name} if args.name else {}
-    found = client.post("admin", "asking", body={"code": args.code, **named})
+    found = client.post("admin", "requests", body={"code": args.code, **named})
     if found["taken"]:
         raise UsageError(f"{found['taken']}; add --name and one")
-    device, wanted = found["device"], [one["label"] for one in found["clients"]]
-    listed = " and ".join(filter(None, (", ".join(wanted[:-1]), wanted[-1])))
-    print(f"{found['name']}, {'a device you have already' if device else 'a new device'}, asks to connect {listed}.")
-    if replaced := [one["replaces"] for one in found["clients"] if one["replaces"]]:
-        print(f"{', '.join(replaced)} {'keeps its' if len(replaced) == 1 else 'keep their'} spaces and permissions, with a new token. The old one stops working.")
-    picked = args.spaces
-    if device:
-        print(f"It gets {_gets(device)}.")
-    else:
-        picked = picked or (["user"] if any(found["spaces"].values()) else ["device"])
-        own = next((space for space, own in found["spaces"].items() if own), "user")
-        read = [own if space == "user" else space for space in picked if space not in ("device", "_")]
-        print("It gets a space of its own" + (f", and can read {', '.join(read)}." if read else "."))
-    if any("rules" in one["can_have" if args.rules else "permissions"] for one in found["clients"]):
-        print("Its agents can set rules.")
-    if any("copy" in one["permissions"] for one in found["clients"]):
-        print("Its knowr keeps a copy of each space that it can read here, except its own.")
+    wanted = [one["label"] for one in found["clients"]]
+    itself = f" that calls itself {found['calls_itself']}" if found["name"] != found["calls_itself"] else ""
+    print(f"{found['name']}, {'a device you have already' if found['device'] else 'a new device'}{itself}, asks to connect {' and '.join(filter(None, (', '.join(wanted[:-1]), wanted[-1])))}.")
+    print(f"It can {_can(found)}.")
+    for one in found["clients"]:
+        print(f"{one['label']}: {', '.join(one['permissions'])}" + (f". It's {one['replaces']}, which gets a new token. The old one stops working." if one["replaces"] else ""))
     if not args.yes:
-        print("Go on only if you started this, and the code is on that device's screen now.")
-        if input("Connect it? [y/N] ").strip().lower() not in ("y", "yes"):
-            client.post("admin", "asking", "refuse", body={"code": args.code})
-            print("It isn't connected.")
+        print("Approve it only if you started this, and the code is on that device's screen now.")
+        if input("Approve it? [y/N] ").strip().lower() not in ("y", "yes"):
+            client.post("admin", "requests", "refuse", body={"code": args.code})
+            print("Refused.")
             return 1
-    body = {"code": args.code, **named, "rules": args.rules, **({"spaces": picked} if picked else {})}
-    joined = client.post("admin", "asking", "approve", body=body)
-    print(f"{joined['name']} can connect now. It finishes by itself in a few seconds.")
-    if joined["note"]:
-        print(f"{joined['note']}.")
+    approved = client.post("admin", "requests", "approve", body={"code": args.code, "device": found["device"], **named})
+    print(f"Approved. {approved['name']} connects by itself in a few seconds.")
+    if approved["note"]:
+        print(f"{approved['note']}.")
     return 0
 
 
-def _gets(device: dict) -> str:
-    """The spaces a device gets, its own first."""
-    return ", ".join([device["space"] or "-", *(f"{space} (read only)" if how == "read" else space for space, how in device["spaces"].items())])
+def _can(device: dict) -> str:
+    """What a device can do in which spaces, its own first, as far as its user's roles let it."""
+    by: dict[tuple[str, ...], list[str]] = {IN_SPACE: [device["space"]] if device["space"] else []}
+    for space, permissions in _applying(device).items():
+        by.setdefault(tuple(permissions), []).append(space)
+    return "; ".join(f"{', '.join(permissions)} in {', '.join(spaces)}" for permissions, spaces in by.items() if spaces)
+
+
+def _applying(device: dict) -> dict[str, list[str]]:
+    """A device's permissions in each space but its own, without those that its user's role there doesn't have."""
+    allowed = device.get("can_have", device["spaces"])
+    applying = {space: [permission for permission in permissions if permission in allowed[space]] for space, permissions in device["spaces"].items() if space in allowed}
+    return {space: permissions for space, permissions in applying.items() if permissions}
+
+
+def _with(permission: str, device: dict) -> str:
+    """The spaces where a device can do something, its own first."""
+    return ", ".join([*filter(None, [device["space"]]), *(space for space, permissions in _applying(device).items() if permission in permissions)]) or "-"
+
+
+def _public_folders(client: Client, args: argparse.Namespace) -> list[str]:
+    """The public folders a device has after a command, from those it has now."""
+    held = next((device["public_folders"] for device in client.get("admin", "devices")["devices"] if args.device in (device["id"], device["name"])), [])
+    kept = {alike(folder): folder for folder in held}
+    for folder in args.private:
+        if kept.pop(alike(folder.rstrip("/")), None) is None:
+            raise UsageError(f"{args.device} has no public folder {folder}")
+    return [*kept.values(), *args.public]
 
 
 def _space_ids(client: Client, spaces: list[str]) -> list[str]:
@@ -725,7 +744,7 @@ def cmd_space(args: argparse.Namespace) -> int:
         print(f"Created {'team ' if created['team'] else ''}space {created['name']}: {created['description']}")
         if created["note"]:
             print(f"{created['note']}.")
-        print("All of your devices read it, and only knowr's own can add to it. To let another: knowr device set DEVICE --space user --add" if args.user else f"No device gets it yet. To give it to one: knowr device set DEVICE --space {created['name']}")
+        print(f"All of your devices can ask it, and only knowr's own can tell it. To let another: knowr device set DEVICE --space {created['name']} --allow ask --allow tell" if args.user else f"No device gets it yet. To give it to one: knowr device set DEVICE --space {created['name']}")
     elif args.action == "rename":
         renamed = Client().post("admin", "s", args.space, "rename", body={"name": args.name})
         print(f"Renamed space {renamed['before']} to {renamed['name']}. Its ID is still {renamed['id']}.")
@@ -738,9 +757,8 @@ def cmd_space(args: argparse.Namespace) -> int:
         print(_known_space(Client(), args.space)["id"])
     else:
         found = Client().get("admin", "spaces")
-        kinds = {"user": "a user's own", "shared": "shared"}
-        rows = [("NAME", "ID", "FOR", "DEFAULT", "DESCRIPTION")]
-        _table(rows + [(space["name"], space["id"], space["device"] or kinds[space["kind"]], "yes" if space["name"] == found["default_space"] else "-", space["description"]) for space in found["spaces"]])
+        rows = [("NAME", "ID", "KIND", "DEVICE", "DEFAULT", "DESCRIPTION")]
+        _table(rows + [(space["name"], space["id"], space["kind"], space["device"] or "-", "yes" if space["name"] == found["default_space"] else "-", space["description"]) for space in found["spaces"]])
     return 0
 
 

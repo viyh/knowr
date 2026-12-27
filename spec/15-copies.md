@@ -1,17 +1,17 @@
 # Copies
 
-A knowr can have read-only copies of spaces that a knowr on another device keeps. It answers from them when the other one is away. One knowr keeps each space: it takes in its sources, distills them, and changes its claims. A copy only follows.
+A knowr can have copies of spaces that a knowr on another device keeps. It answers from them when the other one is away. One knowr keeps each space: it takes in its sources, distills them, and changes its claims. A copy only follows.
 
 ## What's in a copy
 
 `GET /v0/s/{space}/copy` returns one, as [`copy.schema.json`](../src/knowr/schemas/copy.schema.json) describes. It's made from the space's index ([13-index-lint.md](13-index-lint.md#index-duckdb-rebuildable)) for each request.
 
-- **The space:** its ID, name, kind (a user's own, or shared), and description, the device that keeps it, its `ask.default_budget` and `map` settings, and the labels of the files a person writes.
+- **The space:** its ID, name, kind (`user` or `shared`), and description, the device that keeps it, its `ask.default_budget` and `map` settings, and the labels of the files a person writes.
 - **Each current claim:** its ID, text, page, section, strength, the date it was recorded, its valid time, the current claims it disputes, and whether a person wrote it on the page.
 - **Each page with a current claim:** its path, title, keywords, and the date it changed.
 - **Each source a claim comes from:** its author's name, tool, device, label, trust, dates, whether it can set rules, and the name of its project's folder. The claims name it by its place in a list.
 
-**A device's own space** is never copied, whatever a client is given. The answer is 403.
+**A `device` space** is never copied, whatever a client is given. The answer is 403.
 
 **What's never in one:** a source's text, path, or name, line numbers, notes, queued sources, archived claims, what a claim said before or why it changed, and text on a page that isn't a claim.
 
@@ -28,7 +28,7 @@ A knowr can have read-only copies of spaces that a knowr on another device keeps
 
 A link is what a knowr gets copies over. Each is in `links.yaml` in the data folder: an ID (`l_` and 12 letters and digits), the other knowr's address, when it was made, and whether rules in its copies are rules here too (`rules`, off by default). Its token is in `link-<ID>.key` beside it, and its certificate authority, if it has one, in `link-<ID>.crt`, both with mode 0600. A link is kept only once its knowr has taken the token.
 
-`knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` makes one, and gets the first copies. The token is of a client of type `copy`, which gets the spaces that its device gets there. The command asks the other knowr for it with a code ([03-security.md](03-security.md#connecting-a-device)), under this computer's name, once knowr has found that the link can be made: that there's none to that address yet, and that the address answers, with a certificate it trusts. `--token-file FILE` has a token instead, such as one from `knowr client add copy --type copy --device NAME`. `knowr link` lists the links with their copies, and `knowr link URL --remove` removes one. Only an administrator can do these.
+`knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` makes one, and gets the first copies. The token is of a client of type `copy`, which gets the spaces that its device can ask there. The command asks the other knowr for it with a code ([03-security.md](03-security.md#connecting-a-device)), under this computer's name, once knowr has found that the link can be made: that there's none to that address yet, and that the address answers, with a certificate it trusts. `--token-file FILE` has a token instead, such as one from `knowr client add copy --type copy --device NAME`. `knowr link` lists the links with their copies, and `knowr link URL --remove` removes one. Only an administrator can do these.
 
 Every minute, knowr asks each linked knowr which spaces it gives, then for the copy of each that isn't a device's own. The other knowr never calls back.
 

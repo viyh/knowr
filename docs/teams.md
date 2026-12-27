@@ -132,7 +132,7 @@ On the team's host, add a client for each agent, and send its token to the perso
 knowr client add --tool claude-code --device laptop --user alice --space crew
 ```
 
-A new device gets the space named. For one that's there already, give it the space first, with `knowr device set laptop --space crew --add`.
+A new device can `ask` and `tell` in the space named. Give one that's there already the space first, with `knowr device set laptop --space crew --allow ask --allow tell`.
 
 On their own computer, this connects `claude-code`, `codex`, `agy`, or `copilot`. They put the token in a file that only they can read. This shows what changes, asks, and keeps the token in `~/.config/knowr`, so the file can go. Their own knowr stays connected as `knowr`, and the team's is added next to it as `knowr-team`:
 
@@ -140,7 +140,7 @@ On their own computer, this connects `claude-code`, `codex`, `agy`, or `copilot`
 knowr connect claude-code --url https://knowr.example.com --name knowr-team --token-file team-token --apply
 ```
 
-Someone with no knowr of their own leaves out `--name`, and the agent gets the team's [hooks](connecting-agents.md#hooks) too ([From another computer](connecting-agents.md#from-another-computer)).
+Someone with no knowr of their own leaves out `--name`, and the agent gets the team's [hooks](connecting-agents.md#hooks) too ([From another device](connecting-agents.md#from-another-device)).
 
 Each server's instructions tell the agent what its spaces are for, and an agent that leaves out the space uses the only one its client has.
 

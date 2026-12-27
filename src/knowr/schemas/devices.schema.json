@@ -28,10 +28,10 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["id"],
+              "required": ["id", "permissions"],
               "properties": {
                 "id": {"$ref": "#/$defs/space"},
-                "add": {"type": "boolean", "description": "Whether what's on it can add to the space (default: false)."}
+                "permissions": {"type": "array", "description": "What it can do in the space: ask it, tell it, or both.", "minItems": 1, "uniqueItems": true, "items": {"enum": ["ask", "tell"]}}
               }
             }
           },

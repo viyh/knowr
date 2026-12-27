@@ -188,7 +188,7 @@ def second(serve, server):
     write(server, "everywhere", "tea", "k444444", "Tea is at four.")
     write(server, "me", "secret", "k555555", "The desk drawer sticks.")
     token = server.client("copies", "copy", type="copy", device="laptop")
-    server.gives("barn", device="laptop", how="read")
+    server.gives("barn", device="laptop", permissions=("ask",))
     served = serve().start()
     made = served.cli("link", f"http://127.0.0.1:{server.port}", "--rules", input=token + "\n")
     assert made.returncode == 0, made.stderr

@@ -27,9 +27,8 @@ PICK_UP = 60
 MOST = 20
 """Requests that can wait at once."""
 MOST_CLIENTS = 8
-OTHERS = {"vacuum": "the vacuum", "copy": "a knowr of its own"}
-"""What people call each type of client that isn't an agent."""
-TYPES = ("agent", *OTHERS)
+TYPES = ("agent", "vacuum", "copy")
+"""What can be connected."""
 
 
 class ConnectingError(Exception):
@@ -58,25 +57,23 @@ class Wanted:
 
     @property
     def label(self) -> str:
-        """What people call it, such as Claude Code, with its name if it has one."""
-        return (NAMES.get(self.tool or "") or OTHERS[self.type]) + (f" ({self.name})" if self.name else "")
+        """What to call it: the agent, such as Claude Code, or its type, with its name if it has one."""
+        return (NAMES.get(self.tool or "") or self.type) + (f" ({self.name})" if self.name else "")
 
 
 @dataclass(frozen=True)
 class Approval:
-    """What someone agreed to: whose device it is, its name, its ID if it was there already, the IDs of the spaces that a
-    new one gets to read, and whether its agents can set rules."""
+    """What someone approved: whose device it is, its name, and its ID if it was there already."""
 
     user: str
     name: str
     device: str | None = None
-    spaces: tuple[str, ...] = ()
-    rules: bool = False
 
 
 @dataclass
-class Asking:
-    """A device that asks: the name it gives itself, and what to connect. approval is there once someone agreed."""
+class Request:
+    """A device's request to connect: the name it gives itself, and what to connect. approval is there once someone
+    approved it."""
 
     device: str
     wanted: tuple[Wanted, ...]
@@ -91,16 +88,16 @@ class Asking:
         return self.refused or self.approval is not None
 
 
-class Connecting:
+class Requests:
     """The requests that wait, are approved and not picked up yet, or were refused."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic):
         self._clock = clock
         self._lock = threading.Lock()
-        self._asking: list[Asking] = []
+        self._requests: list[Request] = []
         self._tries = Tries("codes", clock)
 
-    def ask(self, device: str, wanted: list[Mapping]) -> tuple[Asking, str]:
+    def ask(self, device: str, wanted: list[Mapping]) -> tuple[Request, str]:
         """Keeps a request, and returns it with its secret."""
         if not SPACE_NAME.fullmatch(device):
             raise ConnectingError(f"{device!r} isn't a name for a device: lowercase letters, digits, and dashes, at most 32")
@@ -114,12 +111,12 @@ class Connecting:
         with self._lock:
             self._sweep()
             if len(self._waiting()) >= MOST:
-                raise Full("too many devices are asking to connect; try again in a few minutes")
-            taken = {asking.code for asking in self._asking}
+                raise Full("too many requests to connect are waiting; try again in a few minutes")
+            taken = {request.code for request in self._requests}
             code = next(tried for tried in iter(_code, "") if tried not in taken)
-            asking = Asking(device, found, code, digest(secret), self._clock() + LASTS)
-            self._asking.append(asking)
-        return asking, secret
+            request = Request(device, found, code, digest(secret), self._clock() + LASTS)
+            self._requests.append(request)
+        return request, secret
 
     def count(self) -> int:
         """How many wait for someone to type their code."""
@@ -128,40 +125,40 @@ class Connecting:
             return len(self._waiting())
 
     @contextmanager
-    def typed(self, code: str, user: str) -> Iterator[Asking]:
+    def typed(self, code: str, user: str) -> Iterator[Request]:
         """The request with this code, which nothing else decides or picks up in the meantime. After a few wrong codes, a
         user has to wait."""
         wanted = re.sub(r"[\s-]", "", code).upper()
         with self._lock:
             self._sweep()
             self._tries.check(user)
-            found = next((asking for asking in self._waiting() if hmac.compare_digest(asking.code.encode(), wanted.encode())), None)
+            found = next((request for request in self._waiting() if hmac.compare_digest(request.code.encode(), wanted.encode())), None)
             if found is None:
                 self._tries.wrong(user)
-                raise Gone("no device is asking with that code. Check it on the device's screen; it works once, for 10 minutes")
+                raise Gone("no request has that code. Check it on the device's screen; it works once, for 10 minutes")
             self._tries.right(user)
             yield found
             if found.decided:
                 found.ends = max(found.ends, self._clock() + PICK_UP)
 
-    def collect(self, secret: str) -> Asking:
+    def collect(self, secret: str) -> Request:
         """The request with this secret. One that's decided is gone after this."""
         with self._lock:
             self._sweep()
             wanted = digest(secret)
-            found = next((asking for asking in self._asking if hmac.compare_digest(asking.sha256, wanted)), None)
+            found = next((request for request in self._requests if hmac.compare_digest(request.sha256, wanted)), None)
             if found is None:
                 raise Gone("this request to connect has ended")
             if found.decided:
-                self._asking.remove(found)
+                self._requests.remove(found)
             return found
 
-    def _waiting(self) -> list[Asking]:
-        return [asking for asking in self._asking if not asking.decided]
+    def _waiting(self) -> list[Request]:
+        return [request for request in self._requests if not request.decided]
 
     def _sweep(self) -> None:
         now = self._clock()
-        self._asking = [asking for asking in self._asking if asking.ends > now]
+        self._requests = [request for request in self._requests if request.ends > now]
 
 
 def _code() -> str:

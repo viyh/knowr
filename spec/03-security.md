@@ -45,7 +45,7 @@ A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12
 | `automation` | ask, tell | ask | Always expires |
 | `vacuum` | vacuum | vacuum | Its user needs to be able to tell |
 | `distill` | distill | distill | Belongs to no user, so only an administrator can add it. Its spaces are named, like any client's, or it has every space (`every_space`), new ones too |
-| `copy` | copy | copy | For a knowr on another device, which fetches read-only copies of the client's spaces ([15-copies.md](15-copies.md)). Its user needs to be able to ask |
+| `copy` | copy | copy | For a knowr on another device, which fetches copies of the client's spaces ([15-copies.md](15-copies.md)). Its user needs to be able to ask |
 
 - **No client administers.** The routes under `/v0/admin/` answer only a user who signed in, and only over the socket.
 - **Tokens** are `knowr_` followed by 52 base32 characters (32 random bytes from the operating system). The prefix lets secret scanners, knowr's own included, catch a leaked one. knowr shows a token once, never logs it, and compares hashes in constant time. A random 256-bit value needs no slow password hash.
@@ -60,20 +60,21 @@ A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12
 
 ### Devices
 
-A device is a laptop, a server, or anything else that a user's agents and vacuums run on, in `/data/devices.yaml` (mode 0600): an ID (`d_` and 12 random letters and digits) that never changes, a name, the user it belongs to, when it was added, its own space, the other spaces it gets, the clients on it, and its public folders. The same file names the space that's each user's own.
+A device is a laptop, a server, or anything else that a user's agents and vacuums run on, in `/data/devices.yaml` (mode 0600): an ID (`d_` and 12 random letters and digits) that never changes, a name, the user it belongs to, when it was added, its own space, the other spaces it gets and its permissions in each, the clients on it, and its public folders. The same file names the space that's each user's own.
 
-- **The spaces it gets:** its own, which its clients can always add to, and others to read, or with `add`, to add to as well (`knowr device set DEVICE --space S [--add]`, `--no-space S`). Its user picks from the spaces they have a role in. Another device's own space can't be one of them.
+- **What it can do:** `permissions` in each space it gets: `ask`, `tell`, or both (`knowr device set DEVICE --space S [--allow PERMISSION]...`, `ask` without one, and `--no-space S`). In its own space, it always has both. Its user picks from the spaces they have a role in. Another device's own space can't be one of them.
+- **What a client on it can do** in a space is what both have there. `view` and `copy` need the device's `ask`, and `distill`, `rules`, and `vacuum` need its `tell`. A user's role is needed for the same ones.
 - **A client on it** has every space it gets, or those it lists of them (`knowr client set`). It can't be left with none.
 - **Its public folders** (`public_folders`) are those whose files other people can read (`knowr device set DEVICE --public-folder FOLDER`, `--no-public-folder FOLDER`), such as a public repository's. Each is a whole path, with `~` for a home folder. Paths are compared without regard to capitals or to how an accent is written, since not every system tells those apart. In a session in one, or in a folder inside it, the hooks bring only what belongs there ([10-ask.md](10-ask.md#the-sessions-project)).
-- **A new device** gets its user's own space to read, and the spaces named with its first client, to add to if that client can do more than read. A device that's there already has to have a space before a client on it can.
+- **A new device** gets `ask` in its user's space, and what its first client can do in the spaces named with it. A device that's there already has to have a space before a client on it can.
 
 - **Which one a client is on:** each `agent` and `vacuum` is on one of its user's devices, named when the client is added (`--device`), which adds the device if it's new. With no name, it's the one that knowr runs on (`here`), which belongs to the owner, or for anyone else, one with their username. An `automation` or a `distill` isn't on any.
 - **Names** are unique among a user's devices, and are written as a space's name is. `knowr device rename` changes one, and nothing else.
-- **knowr's own device** gets its name from `KNOWR_DEVICE` when it has none yet. When its user makes a space of their own, it can add to it from the start. It can't be removed.
+- **knowr's own device** gets its name from `KNOWR_DEVICE` when it has none yet. When its user makes a `user` space, it has `ask` and `tell` there from the start. It can't be removed.
 - **On a source:** the envelope's `device_id` is the device of the client that sent it ([06-sources.md](06-sources.md)). A collected file belongs to the device it's on ([11-vacuum.md](11-vacuum.md)).
 - **Removing:** `knowr device remove` removes the device's clients too. Its entry stays, with `removed` and its own space, so what it sent still has a name, shown as `NAME (removed)`, and another device can take the name. Removing a user removes their devices.
 - **From before devices:** at the start, a client that's on no device goes on its user's device with the name of the computer it was added for (`computer` in `clients.yaml`, which isn't used otherwise), or with none, on the one above. The first time, if knowr's own has no name and all of the owner's clients were on one computer, that's the one.
-- **From before devices had spaces:** the owner's default space becomes the own space of the device that knowr runs on. If a client on another of the owner's devices has it too, it becomes the owner's own space instead, and if anyone else has a role in it, it's shared. Every other space is shared, for the devices whose clients had it, to add to if one of them could. A client that had fewer than its device keeps its list. So no device gets a space that nothing on it had.
+- **From before devices had spaces:** the owner's default space becomes the own space of the device that knowr runs on. If a client on another of the owner's devices has it too, it becomes the owner's own space instead, and if anyone else has a role in it, it's shared. Every other space is shared, for the devices whose clients had it, with what those could do there. A client that had fewer than its device keeps its list. So no device gets a space that nothing on it had.
 
 ### Connecting a device
 
@@ -81,9 +82,9 @@ A device can ask for its tokens, in place of someone copying them. It shows a co
 
 - **A request** (`POST /v0/connect`, on the port, with no token) names the device and up to 8 clients: agents that knowr knows, by their tool, a vacuum, and a knowr of its own, which gets [copies](15-copies.md#links). It can't name a space or a permission, and one that does is refused. It gets a code to show and a secret to keep.
 - **The code** has 8 letters that spell no word, works once, and lasts 10 minutes. After 5 wrong ones, that user waits, as after wrong passwords.
-- **Only someone signed in can approve,** and the device is theirs. They see the name it gives itself, which they can change, what it asks to connect, and what it would get. The name of the device that knowr runs on is refused, since nothing else can be that one. Nothing lists the requests that wait: `GET asking` only counts them.
-- **A new device** can read its user's own space, or only the spaces they pick. **One they have already,** by its name, keeps what it gets. Agents get `ask` and `tell`, and `rules` only if it's picked. A knowr gets only `copy`.
-- **A client that's there already,** with the same tool and name on that device, keeps its ID, its spaces, and what it may do, and gets a new token. Only `rules` can be added, and only if it's picked.
+- **Only someone signed in can approve,** and the device is theirs. They see the name it gives itself, which they can change, what it asks to connect, and what it could do. An approval says which device they saw, so if another has the name by then, it's refused. The name of the device that knowr runs on is refused, since nothing else can be that one. Nothing lists the requests that wait: `GET requests` only counts them.
+- **A new device** gets its own space, and `ask` in its user's. **One they have already,** by its name, keeps what it has. A new client has what its type gets when it's added. More is given afterwards.
+- **A client that's there already,** with the same tool and name on that device, keeps its ID, its spaces, and its permissions, and gets a new token.
 - **Nothing is made until the device picks up its tokens** (`POST /v0/connect/tokens` with its secret), once: the device, its space, its clients, and their tokens. One that never does leaves nothing, and until then, a client that's replaced keeps its old token.
 - **Limits:** 20 requests wait at once. A request is at most 4 KiB, and has 5 seconds to arrive. They're kept only in memory, so a restart ends them.
 - **The access log** has each request, approval, refusal, and pickup, with the device's name, and never a code, a secret, or a token.
@@ -146,7 +147,7 @@ A deterministic check finds likely personal data: email addresses, phone numbers
 
 ## Limits
 
-- An agent with two spaces can copy between them, and knowr can't prevent it. The boundary is which spaces each device gets, and whether it can add to them.
+- An agent with two spaces can copy between them, and knowr can't prevent it. The boundary is which spaces each device gets, and whether it can `tell` there.
 - Whoever administers an instance can set a user's password and add a client for them, so they can read every space on it. What an administrator shouldn't see belongs on another instance.
 - On the owner's own computer, a program that runs as the owner can use Docker and read `~/.config/knowr`, so review there guards against mistakes, not against such a program. No agent can review through knowr with its own token.
 - Nothing waits for a person by default, except rules from a project's own files that would reach other projects and merged claims that leave out words, so a source from a client that may tell can add, replace, or remove claims in its spaces without review, including the claims on `policy` pages, which start every session. Each source records its user and client, and `knowr recent` and `knowr undo` are the controls ([09-review.md](09-review.md)).

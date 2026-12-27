@@ -8,7 +8,7 @@ from knowr.clients import Clients
 from knowr.connect import short_name
 from knowr.devices import Devices
 from knowr.instance import FIRST_SPACE, RESERVED, Instance, free_name
-from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, READS, TELL
+from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, TELL, in_space
 from knowr.places import own_space, write_down
 from knowr.users import OWNER, Users
 
@@ -69,8 +69,8 @@ def place(instance: Instance, users: Users, clients: Clients, devices: Devices, 
 
 
 def _share(instance: Instance, users: Users, clients: Clients, devices: Devices) -> None:
-    """Gives each device that has no space of its own one, and the others that the clients on it had, to add to if one
-    of them could. The owner's default space becomes the own space of the device that knowr runs on. If others have it
+    """Gives each device that has no space of its own one, and the others that the clients on it had, with what they could
+    do there. The owner's default space becomes the own space of the device that knowr runs on. If others have it
     too, it's shared, and if only their own other devices do, it's the owner's own. That device is the last, so this
     starts over if it's stopped."""
     names, held, owner = instance.spaces(), {client.id: client for client in clients.all()}, users.owner()
@@ -88,11 +88,11 @@ def _share(instance: Instance, users: Users, clients: Clients, devices: Devices)
         if default and own is None:
             settings.vacuum_by_id(instance, instance.space(default), unnamed=True)
     for device in waiting:
-        gets: dict[str, bool] = {}
+        gets: dict[str, tuple[str, ...]] = {}
         for client, spaces in had[device.id].items():
             for space in spaces:
                 if space == own or devices.of_space(space) is None:
-                    gets[space] = gets.get(space, False) or not READS.issuperset(held[client].permissions)
+                    gets[space] = max(gets.get(space, ()), in_space(held[client].permissions), key=len)
         space = own if device.here and own else own_space(instance, users.needed(device.user), device).id
         lists = {client: None if set(gets) <= set(spaces) else tuple(spaces) for client, spaces in had[device.id].items()}
-        devices.settle(device.id, space, {given: add for given, add in gets.items() if given != space}, lists)
+        devices.settle(device.id, space, {given: permissions for given, permissions in gets.items() if given != space}, lists)

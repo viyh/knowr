@@ -304,7 +304,7 @@ def test_apply_puts_a_second_knowr_next_to_the_main_one(computer):
         ([], {"ANSWER": '{"status":"refused"}'}, "it was refused there, so nothing changed"),
         ([], {"ANSWER": '{"error":"this request to connect has ended"}'}, "this request to connect has ended, so nothing changed"),
         ([], {"ANSWER": ""}, "nobody typed the code in time, so nothing changed"),
-        ([], {"ASKED": '{"error":"too many devices are asking to connect; try again in a few minutes"}'}, "didn't take the request: too many devices are asking to connect; try again in a few minutes; nothing changed"),
+        ([], {"ASKED": '{"error":"too many requests to connect are waiting; try again in a few minutes"}'}, "didn't take the request: too many requests to connect are waiting; try again in a few minutes; nothing changed"),
         ([], {"ASKED": "<html>"}, "didn't take the request; nothing changed"),
         ([], {"HEALTH": "60"}, "the certificate of https://knowr.example.com isn't trusted here"),
         ([], {"HEALTH": "7"}, "can't reach a knowr at https://knowr.example.com (curl error 7)"),

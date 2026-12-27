@@ -4,17 +4,17 @@ A **space** is where knowledge is kept, and it decides who gets it. Everything k
 
 | Kind of space | Who gets it | Made |
 |---|---|---|
-| **A device's own** | That device | With the device |
-| **Your own** | All of your devices, to read; the one knowr runs on adds to it too | When you make it |
-| **A shared space** | The devices picked for it | When an administrator makes it |
+| **`device`** | The one device it belongs to, which can ask it and tell it | With the device |
+| **`user`** | All of your devices, which can ask it; the one knowr runs on can tell it too | When you make it |
+| **`shared`** | The devices picked for it | When an administrator makes it |
 
-knowr starts with one space, `me`, which is the own space of the device it runs on. With one device, that's all you need.
+knowr starts with one space, `me`, which is the `device` space of the device it runs on. With one device, that's all you need.
 
 With a second laptop, for example:
 
-- **What only one laptop should get** goes in its own space. New knowledge goes there unless an agent is told otherwise.
-- **Rules for every laptop** go in your own space.
-- **A project you work on from both** gets a shared space, and so does a group of people ([Teams](teams.md)).
+- **What only one laptop should get** goes in its `device` space. New knowledge goes there unless an agent is told otherwise.
+- **Rules for every laptop** go in your `user` space.
+- **A project you work on from both** gets a `shared` space, and so does a group of people ([Teams](teams.md)).
 
 An agent can't tell that a space it doesn't get exists. Whoever administers a knowr can read everything on it, so keep what they shouldn't see on another knowr.
 
@@ -25,23 +25,24 @@ knowr space create everywhere --user
 knowr space create kiln-app
 ```
 
-`--user` makes your own, which all of your devices get to read, new ones too. The one knowr runs on can also add to it, and another can once you [let it](#choose-what-a-device-gets). Without it, the space is shared, and no device gets it until you pick one.
+`--user` makes your `user` space, which all of your devices can ask, new ones too. The one knowr runs on can also tell it, and another can once you [let it](#choose-what-a-device-can-do). Without `--user`, the space is `shared`, and no device gets it until you pick one.
 
-## Choose what a device gets
+## Choose what a device can do
 
-Open **Devices** in the user menu at the top right of the web UI, and press **Change** on one. It does everything here, and an administrator sees everyone's devices there. In a terminal:
+A device has permissions in each space it gets: `ask`, to find what's there, and `tell`, to add to it. Open **Devices** in the user menu at the top right of the web UI to see and change them for all of your devices, or as an administrator, for everyone's. In a terminal:
 
 ```bash
-knowr device set laptop2 --space kiln-app --add
-knowr device set laptop2 --space user --add
+knowr device set laptop2 --space kiln-app
+knowr device set laptop2 --space user --allow ask --allow tell
 knowr device set laptop2 --no-space kiln-app
 knowr device list
 ```
 
-- **`--add` lets the agents on it add to the space.** Without it, they can only read.
-- **It applies at once,** to every agent on the device. One that should have fewer gets a list of its own: `knowr client set codex-mcp-client-laptop2 --space kiln-app`.
-- **A device's own space** always stays with it, and can't be given to another.
-- **A new device** gets the spaces you pick when you [approve it](connecting-agents.md#from-another-computer): your own, unless you say otherwise, and only to read.
+- **`--allow` says what it can do** in the spaces named, in place of what it could before. Without it, that's `ask`.
+- **It applies at once,** to every client on the device. What one can do is what both have: a client that can `tell` does it only where its device can. `rules`, `distill`, and the vacuum need a device that can `tell`.
+- **A client can have fewer spaces** than its device: `knowr client set codex-mcp-client-laptop2 --space kiln-app`.
+- **A device's own space** stays with it. It can always ask it and tell it, and no other device can.
+- **A new device** gets its own space, and can `ask` your `user` space.
 
 `knowr device rename laptop2 travel-laptop` gives a device another name, and its agents stay connected.
 
@@ -59,7 +60,7 @@ Give the folder's real path, as `pwd -P` prints it there. A session that opens i
 
 ## Keep copies for when the other knowr is off
 
-A laptop with a knowr of its own can keep read-only copies of the spaces that another knowr gives it, and answer from them while that one is off or out of reach. It has to reach the other one [over HTTPS](https.md) to get them.
+A laptop with a knowr of its own can keep copies of the spaces that it can `ask` on another knowr, and answer from them while that one is off or out of reach. It has to reach the other one [over HTTPS](https.md) to get them.
 
 1. On the laptop, link to that knowr, which shows a code:
 
@@ -67,17 +68,17 @@ A laptop with a knowr of its own can keep read-only copies of the spaces that an
    knowr link https://knowr.example.com --rules
    ```
 
-2. On the computer with the other knowr, type the code within 10 minutes, under **Devices** in the web UI's user menu, and tick the spaces that the laptop can read. In a terminal, that's `knowr device approve CODE --space user --space kiln-app`.
+2. On the device with the other knowr, type the code within 10 minutes, under **Devices** in the web UI's user menu, or with `knowr device approve CODE`. The laptop gets your `user` space. Give it others there, or with `knowr device set laptop2 --space kiln-app`.
 
 - **`--rules`** makes rules in the copies apply to the laptop's agents. Without it, they're notes like any other.
 - **A certificate that you made yourself,** or one from a private authority, needs `--ca-file FILE`, with that certificate or the authority's. knowr runs in a container, which can't see what the laptop trusts.
-- **The copies are of every space the laptop can read there,** so [change those](#choose-what-a-device-gets) to change what's copied.
-- **Where nobody can type a code,** make a token with `knowr client add copy --type copy --device laptop2` on the computer with the other knowr. Keep it in a file that only you can read, and add `--token-file FILE`.
+- **The copies are of every space the laptop can `ask` there,** so [change those](#choose-what-a-device-can-do) to change what's copied.
+- **Where nobody can type a code,** make a token with `knowr client add copy --type copy --device laptop2` on the device with the other knowr. Keep it in a file that only you can read, and add `--token-file FILE`.
 - **Copies follow within a minute** while the other knowr answers. What's erased there, or taken from the laptop, is deleted here too.
-- **They're only for reading.** Add and change things on the knowr that keeps the space.
+- **A copy can only be asked.** Tell and change things on the knowr that keeps the space.
 - **An old copy says so.** After a week without reaching the other knowr, answers from a copy give its age.
 - **No model distills them,** but the laptop's [search model](search.md) reads them, so with a hosted one, their claims are sent to it.
-- **A device's own space** is never copied.
+- **A `device` space** is never copied.
 - **`knowr link`** lists the links, and the Health page says when each last answered. `knowr link https://knowr.example.com --remove` deletes one, with its copies.
 
 Agents on the laptop ask the copies along with the laptop's own spaces, unless they name one.
@@ -91,7 +92,7 @@ laptop1 keeps the knowledge. laptop2 has a knowr of its own, so it works on a tr
    ```bash
    knowr space create everywhere --user
    knowr space create kiln-app
-   knowr device set laptop1 --space kiln-app --add
+   knowr device set laptop1 --space kiln-app --allow ask --allow tell
    ```
 
 2. **On laptop2,** link to it, which shows a code. With [a certificate that you made](https.md), add `--ca-file ~/knowr.crt`:
@@ -100,7 +101,12 @@ laptop1 keeps the knowledge. laptop2 has a knowr of its own, so it works on a tr
    knowr link https://knowr.example.com --rules
    ```
 
-3. **On laptop1,** open **Devices** in the web UI's user menu, type the code, and tick `kiln-app`. `everywhere` is ticked already, since it's your own space.
+3. **On laptop1,** approve it, and give it the project. It can ask `everywhere` already, since that's your `user` space:
+
+   ```bash
+   knowr device approve CODE
+   knowr device set laptop2 --space kiln-app
+   ```
 
 4. **Add a rule for both** on laptop1. Once it's [distilled](distill.md), agents on laptop2 follow it within a minute:
 
@@ -110,23 +116,23 @@ laptop1 keeps the knowledge. laptop2 has a knowr of its own, so it works on a tr
 
 | What | Kept on | Agents on laptop1 | Agents on laptop2 |
 |---|---|---|---|
-| laptop1's own space | laptop1 | Read and add | Can't see it, or tell that it's there |
-| `everywhere` | laptop1 | Read and add | Read |
-| `kiln-app` | laptop1 | Read and add | Read |
-| laptop2's own space | laptop2 | Can't see it, or tell that it's there | Read and add |
+| laptop1's `device` space | laptop1 | `ask`, `tell` | Nothing, and can't find out that it's there |
+| `everywhere` | laptop1 | `ask`, `tell` | `ask` |
+| `kiln-app` | laptop1 | `ask`, `tell` | `ask` |
+| laptop2's `device` space | laptop2 | Nothing, and can't find out that it's there | `ask`, `tell` |
 
 - **To take a project from laptop2,** run `knowr device set laptop2 --no-space kiln-app` on laptop1. Its copy is deleted the next time laptop2 connects.
-- **What laptop2 learns stays there.** For both to have it, add it on laptop1.
-- **If laptop2 needs to add to the shared spaces,** leave out its own knowr, and [connect its agents to laptop1's](connecting-agents.md#from-another-computer). They then need laptop1 to be on.
+- **What laptop2 learns stays there.** For both to have it, tell it on laptop1.
+- **If laptop2 needs to `tell` in those spaces,** leave out its own knowr, and [connect its agents to laptop1's](connecting-agents.md#from-another-device). They then need laptop1 to be on.
 
 ## If you lose a device
 
-**Remove** on the Devices page, or `knowr device remove laptop2`, stops the tokens of all its agents and its vacuum at once. What they sent stays, in the device's space too, and you can still read it. A knowr on it can't fetch copies any more, and deletes the ones it has the next time it connects.
+**Remove** on the Devices page, or `knowr device remove laptop2`, stops the tokens of all its agents and its vacuum at once. What they sent stays, in the device's space too, and you can still ask it. A knowr on it can't fetch copies any more, and deletes the ones it has the next time it connects.
 
-## Where agents ask and add
+## Where agents ask and tell
 
-- **An agent asks every space its device gets,** all at once, and each page it's given says which space it's in. Where rules disagree, the device's own come first, then a shared space's, then yours. It can also ask only one, by its name.
-- **An agent adds to its device's own space,** unless it names another that the device can add to. `device` and `user` name the device's own space and yours.
+- **An agent asks every space its device can,** all at once, and each page it's given says which space it's in. Where rules disagree, the `device` space's come first, then a `shared` one's, then the `user` space's. It can also ask only one, by its name.
+- **An agent tells its device's own space,** unless it names another where the device can `tell`. `device` and `user` name the device's own space and yours.
 - **You,** in the web UI and with `knowr`, use your [default space](maintaining.md#rename-a-space-or-choose-your-default), unless you choose another.
 - **[The vacuum](vacuum.md)** collects into its device's own space, unless its `space` names another, or [its list gives a file one](vacuum.md#choose-where-files-go).
 - **[The model that distills](distill.md)** works in every space, or if it's a hosted one, in those you [picked for it](distill.md#pick-what-a-hosted-model-is-sent).

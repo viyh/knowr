@@ -717,7 +717,7 @@ async function vacuumTab(changed) {
         h("div", null, h("div", { class: "named" }, h("strong", null, item.name), item.preset && h("span", { class: "pill" }, PRESETS[item.preset] ?? item.preset)),
           h("p", null, h("code", null, [...(item.find ?? []).map((folder) => `${folder}/*`), ...(item.projects ?? [])].join(", ") || item.path || found.presets.find((one) => one.name === item.preset)?.path), item.include && `, ${item.include.join(", ")}`, item.exclude && `, except ${item.exclude.join(", ")}`,
             item.enable && `, with ${item.enable.map((option) => (OPTIONS[option] ?? option).toLowerCase()).join(", ")}`),
-          item.spaces && Object.entries(item.spaces).map(([space, globs]) => h("p", null, h("code", null, globs.join(", ")), ` to ${space === "user" ? "your own space" : space === "device" ? "this device's space" : space}`))),
+          item.spaces && Object.entries(item.spaces).map(([space, globs]) => h("p", null, h("code", null, globs.join(", ")), ` to ${space === "user" ? "your user space" : space === "device" ? "this device's space" : space}`))),
         h("div", { class: "controls" },
           asking("Remove", "danger", `Stop collecting ${item.name}?`, "Remove", (_, confirm) => save({ folders: found.folders.toSpliced(index, 1) }, `Removed ${item.name}`, confirm)),
           h("button", { "aria-label": `Edit ${item.name}`, onclick: () => { editing = index; draw(); } }, "Edit")))),

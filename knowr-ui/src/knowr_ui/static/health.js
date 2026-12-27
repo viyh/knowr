@@ -473,7 +473,7 @@ function connections(health, redraw, update) {
     const pick = (one) => h("input", { type: "checkbox", value: one, checked: doing.given.has(one), onchange: (event) => doing.given[event.target.checked ? "add" : "delete"](one) });
     const { most } = health.client_types[client.type];
     return [most.length > 1 && most.map((one) => h("label", null, pick(one), h("span", null, one))),
-      most.length > 1 && h("button", { class: "primary", onclick: (event) => act(event, () => api.changeClient(client.id, [...doing.given]), `Changed ${client.name}`) }, "Save"),
+      most.length > 1 && h("button", { class: "primary", onclick: (event) => act(event, () => api.changeClient(client.id, { permissions: [...doing.given] }), `Changed ${client.name}`) }, "Save"),
       h("button", { onclick: () => ask(null) }, "Cancel"),
       button("Regenerate token", "", "key", `regenerate ${client.id}`, () => ask(`regenerate ${client.id}`)), button("Remove", "mark-remove", "close", `remove ${client.id}`, () => ask(`remove ${client.id}`))];
   };

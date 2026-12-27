@@ -168,7 +168,7 @@ def test_a_kept_token_is_printed_again_only_while_it_works(served):
     again = add(first.stdout)
     assert (again.stdout, again.stderr) == (first.stdout, "")
     only = add("", "--space", "device")
-    assert served.cli("device", "set", "desk", "--space", "garden", "--add").returncode == 0
+    assert served.cli("device", "set", "desk", "--space", "garden", "--allow", "ask", "--allow", "tell").returncode == 0
     assert add(first.stdout, "--space", "garden").stdout == first.stdout, "it has every space that its device gets"
     for held, more in (("knowr_made-up", []), (only.stdout, ["--space", "garden"])):
         other = add(held, *more)
@@ -191,7 +191,7 @@ def test_a_kept_token_for_every_space_gets_every_space(serve):
 def test_client_set_changes_what_a_client_can_do(served):
     served.cli("client", "add", "changes")
     changed = served.cli("client", "set", "changes", "--allow", "ask", "--allow", "distill")
-    assert (changed.returncode, changed.stdout) == (0, "changes can ask, distill in me.\n")
+    assert (changed.returncode, changed.stdout) == (0, "changes can ask, distill in every space that knowr's own device has.\n")
     assert "--allow, --space, or --every-space" in served.cli("client", "set", "changes").stderr
     served.cli("client", "add", "distills", "--type", "distill", "--every-space")
     assert next(line for line in served.cli("client", "list").stdout.splitlines() if " distills " in line).split()[4:8] == ["-", "distill", "every", "space"]

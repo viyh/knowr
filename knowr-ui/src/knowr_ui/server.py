@@ -33,11 +33,11 @@ TIMEOUT = 120.0
 
 SPACE = r"s/[^/]+"
 ROUTES = [
-    ("GET", re.compile(r"me|clients|devices|asking|spaces|health|connect|log(/[^/]+)?")),
+    ("GET", re.compile(r"me|clients|devices|requests|spaces|health|connect|log(/[^/]+)?")),
     ("POST", re.compile(r"health/(pause|resume|restart|disconnect|again)")),
     ("POST", re.compile(r"model|search-model(/reindex)?|restart")),
     ("POST", re.compile(r"sign-out(-all)?|password|default-space|clients(/[^/]+(/token)?)?")),
-    ("POST", re.compile(r"devices/[^/]+|asking(/(approve|refuse))?")),
+    ("POST", re.compile(r"devices/[^/]+|requests(/(approve|refuse))?")),
     ("DELETE", re.compile(r"(clients|devices|models)/[^/]+")),
     ("GET", re.compile(r"models|vacuum")),
     ("POST", re.compile(r"models/[^/]+|vacuum")),

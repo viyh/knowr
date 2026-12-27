@@ -1,6 +1,7 @@
 """The spaces that each device gets: moving over to them, picking them, and what a request can reach."""
 
 import json
+import re
 
 import pytest
 
@@ -12,6 +13,8 @@ from knowr.instance import RESERVED, Instance, SpaceError, free_name
 from knowr.moving import place, start
 from knowr.users import Users
 from tests.test_activity import soon
+
+BOTH = ("ask", "tell")
 
 
 class Kept:
@@ -38,10 +41,10 @@ class Kept:
         return client.id
 
     def move(self, name: str | None = "laptop1") -> dict[str, dict]:
-        """What each device gets once knowr starts, by their names, its own space first, with whether it can add there."""
+        """What each device gets once knowr starts, by their names, its own space first, with its permissions there."""
         place(self.instance, self.users, self.clients, self.devices, name)
         names = self.instance.spaces()
-        return {device.label: {names[space]: add for space, add in device.gets().items()} for device in self.devices.all()}
+        return {device.label: {names[space]: permissions for space, permissions in device.gets().items()} for device in self.devices.all()}
 
     def listed(self, client: str) -> list[str] | None:
         names = self.instance.spaces()
@@ -59,7 +62,7 @@ def test_one_computer_keeps_its_space_as_its_own(kept):
     codex, reader = kept.client("codex", "me", "garden"), kept.client("reader", "garden", permissions=["ask"])
     nightly = kept.client("nightly", "me", type="automation", permissions=["ask"])
     before = kept.instance.spaces()
-    assert kept.move() == {"laptop1": {"me": True, "garden": True}}
+    assert kept.move() == {"laptop1": {"me": BOTH, "garden": BOTH}}
     assert kept.instance.spaces() == before and kept.devices.of(nightly) is None
     assert kept.listed(codex) is None and kept.listed(reader) == ["garden"]
     assert kept.users.owner().spaces == dict.fromkeys(before, "manager")
@@ -71,7 +74,7 @@ def test_a_space_that_the_owners_other_devices_have_too_becomes_their_own(kept):
     here, away, glaze = kept.client("codex", "me"), kept.client("codex-laptop2", "me", computer="laptop2"), kept.space("glazes")
     kept.client("codex-laptop3", "glazes", computer="laptop3", permissions=["ask"])
     found = kept.move()
-    assert found == {"laptop1": {"laptop1": True, "me": True}, "laptop2": {"laptop2": True, "me": True}, "laptop3": {"laptop3": True, "glazes": False}}
+    assert found == {"laptop1": {"laptop1": BOTH, "me": BOTH}, "laptop2": {"laptop2": BOTH, "me": BOTH}, "laptop3": {"laptop3": BOTH, "glazes": ("ask",)}}
     me = kept.instance.find("me")[0]
     assert (kept.devices.kind(me), kept.devices.kind(glaze), kept.devices.user_space(kept.owner.id)) == ("user", "shared", me)
     assert kept.listed(here) is None and kept.listed(away) is None
@@ -82,7 +85,7 @@ def test_a_space_that_someone_else_has_a_role_in_is_shared(kept):
     alex = kept.users.add("alex", spaces={kept.instance.find("me")[0]: "reader"})
     codex = kept.client("codex", "me")
     theirs = kept.client("codex", "me", user=alex, permissions=["ask"])
-    assert kept.move() == {"laptop1": {"laptop1": True, "me": True}, "alex": {"alex": True, "me": False}}
+    assert kept.move() == {"laptop1": {"laptop1": BOTH, "me": BOTH}, "alex": {"alex": BOTH, "me": ("ask",)}}
     me = kept.instance.find("me")[0]
     assert kept.devices.kind(me) == "shared" and kept.listed(codex) is None and kept.listed(theirs) is None
     [owner, alex] = kept.users.all()
@@ -93,7 +96,7 @@ def test_the_vacuum_goes_on_with_the_space_it_had(kept):
     (kept.instance.root / "vacuum.yaml").write_text("version: 0\nfolders:\n  - {name: notes, path: ~/notes}\n")
     kept.client("vacuum", "me", type="vacuum", permissions=["vacuum"])
     kept.client("codex", "me", computer="laptop2")
-    assert kept.move()["laptop1"] == {"laptop1": True, "me": True}
+    assert kept.move()["laptop1"] == {"laptop1": BOTH, "me": BOTH}
     assert files.parse_yaml((kept.instance.root / "vacuum.yaml").read_text(), "vacuum", "vacuum.yaml")["space"] == kept.instance.find("me")[0]
 
 
@@ -101,7 +104,7 @@ def test_a_new_devices_space_is_named_after_it(kept):
     kept.move()
     kept.space("laptop2")
     kept.client("codex", "me", "laptop2", computer="laptop2")
-    assert kept.move()["laptop2"] == {f"{kept.owner.name}-laptop2": True, "laptop2": True}, "what's only laptop1's by then stays there"
+    assert kept.move()["laptop2"] == {f"{kept.owner.name}-laptop2": BOTH, "laptop2": BOTH}, "what's only laptop1's by then stays there"
     assert free_name(["a", "b-a", "b-a-2"], "a", "b-a") == "b-a-3" and free_name([], "device") == "device-2"
 
 
@@ -171,18 +174,46 @@ def test_each_device_reaches_only_its_spaces(two):
 def test_a_device_adds_only_where_it_can(two):
     assert two.http("POST", "/v0/s/user/ask", {"query": "kiln"}, token=two.away).status == 200 and told(two, "user", two.here) == "everywhere"
     refused = tell(two, "user", two.away)
-    assert refused.status == 403 and refused.body["error"].endswith("knowr device set laptop2 --space everywhere --add")
-    changed = two.cli("device", "set", "laptop2", "--space", "user", "--space", "kiln-app", "--add")
-    assert changed.stdout == "laptop2 gets laptop2, everywhere, kiln-app.\n"
+    assert (refused.status, refused.body["error"]) == (403, "laptop2 can't tell in everywhere; to let it, run knowr device set laptop2 --space everywhere --allow ask --allow tell")
+    changed = two.cli("device", "set", "laptop2", "--space", "user", "--space", "kiln-app", "--allow", "tell", "--allow", "ask")
+    assert changed.stdout == "laptop2 can ask, tell in laptop2, everywhere, kiln-app.\n"
     assert [told(two, space, two.away) for space in ("user", "kiln-app")] == ["everywhere", "kiln-app"]
-    assert two.cli("device", "set", "laptop2", "--space", "kiln-app", "--no-space", "user").stdout == "laptop2 gets laptop2, kiln-app (read only).\n"
+    assert two.cli("device", "set", "laptop2", "--space", "kiln-app", "--no-space", "user").stdout == "laptop2 can ask, tell in laptop2; ask in kiln-app.\n"
     assert tell(two, "kiln-app", two.away).status == 403 and tell(two, "user", two.away).status == 404
+    assert two.cli("device", "set", "laptop2", "--space", "kiln-app", "--allow", "tell").stdout == "laptop2 can ask, tell in laptop2; tell in kiln-app.\n"
+    asks = two.http("POST", "/v0/s/kiln-app/ask", {"query": "kiln"}, token=two.away)
+    assert (asks.status, told(two, "kiln-app", two.away)) == (403, "kiln-app") and "laptop2 can't ask in kiln-app; to let it" in asks.body["error"]
+    assert two.http("POST", "/v0/s/_/ask", {"query": "kiln"}, token=two.away).status == 200, "it asks where it can"
     assert two.local("POST", "/v0/s/kiln-app/tell", {"source": "A person can.\n"}).status == 200
+
+
+def test_a_device_is_shown_with_what_its_users_role_allows(two):
+    def role(**spaces) -> None:
+        assert two.local("POST", "/v0/admin/users/sam", {"spaces": spaces}).status == 200
+
+    shown = lambda: next(device for device in two.local("GET", "/v0/admin/devices").body["devices"] if device["name"] == "tablet")
+    listed = lambda: next(re.split(r"\s{2,}", line)[3:5] for line in two.cli("device", "list").stdout.splitlines() if "  tablet  " in line)
+    assert two.local("POST", "/v0/admin/users", {"name": "sam", "password": "a long password for sam", "spaces": {"kiln-app": "contributor"}}).status == 200
+    assert two.local("POST", "/v0/admin/clients", {"name": "codex-tablet", "tool": "codex", "device": "tablet", "user": "sam", "spaces": ["kiln-app"]}).status == 200
+    assert (shown()["spaces"], shown()["can_have"], listed()) == ({"kiln-app": ["ask", "tell"]}, {"kiln-app": ["ask", "tell"]}, ["tablet, kiln-app", "tablet, kiln-app"])
+    role(**{"kiln-app": "reader"})
+    assert (shown()["spaces"], shown()["can_have"], listed()) == ({"kiln-app": ["ask", "tell"]}, {"kiln-app": ["ask"]}, ["tablet, kiln-app", "tablet"])
+    role()
+    assert (shown()["spaces"], shown()["can_have"], listed()) == ({}, {}, ["tablet", "tablet"])
+
+
+def test_a_client_with_every_space_of_its_device_says_so(two):
+    every = lambda: {client["name"]: client["every_space"] for client in two.local("GET", "/v0/admin/clients").body["clients"]}
+    own = lambda: two.http("GET", "/v0/spaces", token=two.away).body["client"]["every_space"]
+    assert every() == {"codex": True, "codex-laptop2": True} and own()
+    assert two.cli("client", "set", "codex-laptop2", "--space", "user").stdout == "codex-laptop2 can ask, tell, distill in everywhere.\n"
+    assert every() == {"codex": True, "codex-laptop2": False} and not own()
+    assert two.cli("client", "set", "codex-laptop2", "--every-space").stdout == "codex-laptop2 can ask, tell, distill in every space that laptop2 has.\n"
 
 
 def test_what_a_device_cant_be_given(two):
     for given, said in (
-        (["--space", "me"], "me is only for knowr's own device"), (["--space", "laptop2", "--add"], "is the own space of laptop2"), (["--no-space", "laptop2"], "is the own space of laptop2"),
+        (["--space", "me"], "me is only for knowr's own device"), (["--space", "laptop2", "--allow", "ask"], "is the own space of laptop2"), (["--no-space", "laptop2"], "is the own space of laptop2"),
         (["--no-space", "kiln-app"], "laptop2 doesn't get the space kiln-app"), (["--space", "nowhere"], "has no space named 'nowhere'"), ([], "say what to change: --space, --no-space"),
     ):  # fmt: skip
         refused = two.cli("device", "set", "laptop2", *given)
@@ -263,17 +294,17 @@ def test_a_client_can_have_fewer_spaces_than_its_device(two):
     assert spaces(two, token) == ["kiln-app"] and told(two, "_", token) == "kiln-app"
     only = two.cli("device", "set", "laptop2", "--no-space", "kiln-app")
     assert "would have no space left" in only.stderr
-    assert two.cli("client", "set", "narrow-laptop2", "--every-space").stdout == "narrow-laptop2 can ask, tell in everywhere, kiln-app, laptop2.\n"
+    assert two.cli("client", "set", "narrow-laptop2", "--every-space").stdout == "narrow-laptop2 can ask, tell in every space that laptop2 has.\n"
     assert two.cli("client", "set", "narrow-laptop2", "--space", "device", "--space", "user").stdout == "narrow-laptop2 can ask, tell in everywhere, laptop2.\n"
     assert two.cli("device", "set", "laptop2", "--no-space", "kiln-app").returncode == 0 and spaces(two, token) == ["everywhere", "laptop2"]
 
 
 def test_the_owners_two_spaces(two):
     listed = two.cli("space", "list").stdout
-    assert [line.split("  ")[0] for line in listed.splitlines()[1:]] == ["everywhere", "kiln-app", "laptop2", "me"] and "a user's own" in listed
+    assert [line.split("  ")[0] for line in listed.splitlines()[1:]] == ["everywhere", "kiln-app", "laptop2", "me"] and re.search("everywhere +s_[a-z0-9]+ +user +- ", listed)
     assert two.cli("space", "id", "user").stdout.strip() == two.space_id("everywhere") and two.cli("space", "id", "device").stdout.strip() == two.space_id("me")
     devices = two.cli("device", "list").stdout
-    assert "me, everywhere  " in devices and "laptop2, everywhere (read only)" in devices
+    assert re.search("  me, everywhere +me, everywhere  ", devices) and re.search("  laptop2, everywhere +laptop2  ", devices)
 
 
 def test_someone_else_picks_for_their_own_devices(two):
@@ -284,9 +315,9 @@ def test_someone_else_picks_for_their_own_devices(two):
     signed_in = {"Authorization": f"Bearer {key}"}
     token = two.local("POST", "/v0/admin/clients", {"name": "codex"}, headers=signed_in).body["token"]
     assert spaces(two, token) == ["alex"]
-    assert two.local("POST", "/v0/admin/devices/alex", {"spaces": {"kiln-app": "add"}}, headers=signed_in).status == 200
-    assert two.local("POST", "/v0/admin/devices/alex", {"spaces": {"everywhere": "read"}}, headers=signed_in).status == 404
-    assert two.local("POST", "/v0/admin/devices/laptop2", {"spaces": {"kiln-app": "read"}}, headers=signed_in).status == 404
+    assert two.local("POST", "/v0/admin/devices/alex", {"spaces": {"kiln-app": ["ask", "tell"]}}, headers=signed_in).status == 200
+    assert two.local("POST", "/v0/admin/devices/alex", {"spaces": {"everywhere": ["ask"]}}, headers=signed_in).status == 404
+    assert two.local("POST", "/v0/admin/devices/laptop2", {"spaces": {"kiln-app": ["ask"]}}, headers=signed_in).status == 404
     assert spaces(two, token) == ["alex", "kiln-app"] and tell(two, "kiln-app", token).status == 200
     assert two.local("POST", "/v0/admin/spaces", {"name": "for-all"}, headers=signed_in).status == 403
     assert two.local("POST", "/v0/admin/spaces", {"name": "alexs", "user": True}, headers=signed_in).status == 200

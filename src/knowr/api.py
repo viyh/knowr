@@ -24,10 +24,10 @@ from knowr.clients import Client, ClientError
 from knowr.devices import Device, DeviceError
 from knowr.instance import Space, SpaceError, SpaceTaken, current_timezone, is_page_path
 from knowr.pages import KINDS
-from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, RULES, TELL, VIEW, role_allows
+from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, IN_SPACE, NEEDS, RULES, TELL, VIEW, role_allows
 from knowr.places import Place, own_name
 from knowr.projects import MAX_FOLDER
-from knowr.service import DEFAULT_PATH_SPACE, LOCKED, ApiError, Service, StartError, check_files, log
+from knowr.service import DEFAULT_PATH_SPACE, LOCKED, ApiError, Service, StartError, check_files, has_every, log
 from knowr.sign_ins import KINDS as SIGN_IN_KINDS
 from knowr.users import User, UserError
 from knowr.worksheets import DEFRAG_INSTRUCTIONS, INSTRUCTIONS as INTERPRET
@@ -297,7 +297,7 @@ async def list_spaces(request: Request) -> JSONResponse:
         default = None
     names = {space["id"]: space["name"] for space in spaces}
     own = {word: names.get(space or "") for word, space in (await run_in_threadpool(service.own_spaces, caller)).items()}
-    client = caller.client and {"id": caller.client.id, "every_space": caller.client.every_space}
+    client = caller.client and {"id": caller.client.id, "every_space": has_every(caller.client, caller.device)}
     copied = [copy.shown() for copy in await run_in_threadpool(service.copies, caller)]
     return JSONResponse({"spaces": spaces, "default_space": names.get(default or ""), "own": own, "client": client, "copies": copied})
 
@@ -868,25 +868,29 @@ async def _own_client(request: Request) -> tuple[Service, Client]:
 
 
 async def list_devices(request: Request) -> JSONResponse:
-    """The user's devices, or everyone's for an administrator."""
+    """The user's devices, or everyone's for an administrator, with the most that each type of client can have, and what
+    each permission needs of a device, if it isn't the permission itself."""
     service, caller = _context(request)
-    return JSONResponse({"devices": await run_in_threadpool(service.list_devices, None if caller.may(ADMIN) else _user(caller).id)})
+    devices = await run_in_threadpool(service.list_devices, None if caller.may(ADMIN) else _user(caller).id)
+    return JSONResponse({"devices": devices, "client_types": {name: asdict(kind) for name, kind in CLIENT_TYPES.items()}, "needs": NEEDS})
 
 
 @records("device", "save")
 async def change_device(request: Request) -> JSONResponse:
-    """Gives a device another name, or spaces, each to read or to add to, or takes spaces from it, or marks folders on it
-    as public, or not. It applies from the next request of each client on it."""
+    """Gives a device another name, or permissions in spaces, or takes spaces from it, or replaces its public folders. It
+    applies from the next request of each client on it."""
     service, device = await _own_device(request)
-    body = _fields(await _body(request), {"name": (str,), "spaces": (dict,), "take": (list,), "public": (list,), "private": (list,)})
-    give, (take, public, private) = body.get("spaces") or {}, (body.get(name) or [] for name in ("take", "public", "private"))
-    if not (body.get("name") or give or take or public or private):
-        raise ApiError(400, "say which name, spaces, or public folders it gets")
-    if not all(how in ("add", "read") for how in give.values()) or not all(isinstance(which, str) for which in (*take, *public, *private)):
-        raise ApiError(400, "spaces has add or read for each space, take is a list of spaces, and public and private are lists of folders")
+    body = _fields(await _body(request), {"name": (str,), "spaces": (dict,), "public_folders": (list,)})
+    spaces, folders = body.get("spaces") or {}, body.get("public_folders")
+    if not (body.get("name") or spaces) and folders is None:
+        raise ApiError(400, "say which name, spaces, or public_folders it gets")
+    if not all(isinstance(permissions, list) and all(permission in IN_SPACE for permission in permissions) for permissions in spaces.values()):
+        raise ApiError(400, f"spaces has a list of permissions for each space, of {' and '.join(IN_SPACE)}, or an empty one to take it away")
+    if not all(isinstance(folder, str) for folder in folders or ()):
+        raise ApiError(400, "public_folders is a list of folders")
     changed = device
-    if give or take or public or private:
-        changed = await run_in_threadpool(service.change_device, device, {which: how == "add" for which, how in give.items()}, take, public, private)
+    if spaces or folders is not None:
+        changed = await run_in_threadpool(service.change_device, device, spaces, folders)
     if body.get("name"):
         changed = await run_in_threadpool(service.devices.rename, device.id, body["name"])
         _record(request).mode = "rename"
@@ -950,14 +954,14 @@ async def ask_to_connect(request: Request) -> JSONResponse:
     type, and the secret that picks up the tokens. It names only the device and what to connect."""
     service, body = _service(request), _fields(await _small(request), {"device": (str,), "clients": (list,)})
     wanted = [_fields(one, {"type": (str,), "tool": (str,), "name": (str,)}, "each of clients: ") for one in body.get("clients") or ()]
-    asking, secret = await run_in_threadpool(service.connecting.ask, body.get("device") or "", wanted)
-    _record(request).targets = [asking.device]
-    return JSONResponse({"code": connecting.shown(asking.code), "secret": secret, "seconds": connecting.LASTS, "every": connecting.EVERY})
+    asked, secret = await run_in_threadpool(service.requests.ask, body.get("device") or "", wanted)
+    _record(request).targets = [asked.device]
+    return JSONResponse({"code": connecting.shown(asked.code), "secret": secret, "seconds": connecting.LASTS, "every": connecting.EVERY})
 
 
 @records("device", "connect")
 async def pick_up_tokens(request: Request) -> JSONResponse:
-    """Tells the device with this secret whether it still waits or was refused, or gives it its tokens, once."""
+    """Tells the device with this secret whether its request still waits or was refused, or gives it its tokens, once."""
     service, body = _service(request), _fields(await _small(request), {"secret": (str,)})
     found, device = await run_in_threadpool(service.picked_up, body.get("secret") or "")
     _record(request).recorded = found["status"] != "waiting"
@@ -965,31 +969,30 @@ async def pick_up_tokens(request: Request) -> JSONResponse:
     return JSONResponse(found)
 
 
-async def count_asking(request: Request) -> JSONResponse:
-    """How many devices are asking to connect. Which ones is only for someone with the code."""
+async def count_requests(request: Request) -> JSONResponse:
+    """How many requests to connect are waiting. What they are is only for someone with the code."""
     service, _ = _context(request)
-    return JSONResponse({"waiting": await run_in_threadpool(service.connecting.count)})
+    return JSONResponse({"waiting": await run_in_threadpool(service.requests.count)})
 
 
-async def look_at_asking(request: Request) -> JSONResponse:
-    """What the device with this code asks for, and what it would get."""
+async def look_at_request(request: Request) -> JSONResponse:
+    """What the request with this code asks for, and what its device would get."""
     service, caller, body = await _typed(request, {"name": (str,)})
-    with_code = lambda asking: service.joining(asking, _user(caller), body.get("name"))
-    return JSONResponse(await run_in_threadpool(_decide, service, caller, body, with_code))
+    look = lambda asked: service.asked_for(asked, _user(caller), body.get("name"))
+    return JSONResponse(await run_in_threadpool(_decide, service, caller, body, look))
 
 
 @records("device", "approve")
-async def approve_asking(request: Request) -> JSONResponse:
-    """Lets the device with this code connect, as the user's, once it picks up its tokens. A new one gets these spaces to
-    read, or the user's own."""
-    service, caller, body = await _typed(request, {"name": (str,), "spaces": (list,), "rules": (bool,)})
-    spaces = body.get("spaces")
-    if not all(isinstance(which, str) for which in spaces or ()):
-        raise ApiError(400, "spaces is a list of names")
+async def approve_request(request: Request) -> JSONResponse:
+    """Approves the request with this code. The device is the user's, and connected once it picks up its tokens. device is
+    the ID of the one they saw, or null for a new one."""
+    service, caller, body = await _typed(request, {"name": (str,), "device": (str,)})
+    if "device" not in body:
+        raise ApiError(400, "device is required: its ID, as POST requests gives it, or null for a new one")
 
-    def approve(asking: connecting.Asking) -> tuple[str, Device | None, str | None]:
-        device = service.approve(asking, _user(caller), body.get("name"), spaces, bool(body.get("rules")))
-        name = body.get("name") or asking.device
+    def approve(asked: connecting.Request) -> tuple[str, Device | None, str | None]:
+        device = service.approve(asked, _user(caller), body.get("name"), body["device"])
+        name = body.get("name") or asked.device
         return name, device, None if device else service.left_out(own_name(service.instance, _user(caller), name), caller)
 
     name, device, note = await run_in_threadpool(_decide, service, caller, body, approve)
@@ -998,13 +1001,13 @@ async def approve_asking(request: Request) -> JSONResponse:
 
 
 @records("device", "refuse")
-async def refuse_asking(request: Request) -> JSONResponse:
-    """Refuses the device with this code, which it's told."""
+async def refuse_request(request: Request) -> JSONResponse:
+    """Refuses the request with this code, which its device is told."""
     service, caller, body = await _typed(request, {})
 
-    def refuse(asking: connecting.Asking) -> str:
-        asking.refused = True
-        return asking.device
+    def refuse(asked: connecting.Request) -> str:
+        asked.refused = True
+        return asked.device
 
     device = await run_in_threadpool(_decide, service, caller, body, refuse)
     _record(request).targets = [device]
@@ -1012,7 +1015,7 @@ async def refuse_asking(request: Request) -> JSONResponse:
 
 
 async def _typed(request: Request, more: dict[str, tuple[type, ...]]) -> tuple[Service, Caller, dict]:
-    """The service, who sent a request about a device that asks to connect, and its body, which has the code."""
+    """The service, who sent this about a request to connect, and its body, which has the code."""
     service, caller = _context(request)
     body = _fields(await _body(request), {"code": (str,), **more})
     if not body.get("code"):
@@ -1020,10 +1023,10 @@ async def _typed(request: Request, more: dict[str, tuple[type, ...]]) -> tuple[S
     return service, caller, body
 
 
-def _decide(service: Service, caller: Caller, body: dict, what: Callable[[connecting.Asking], Any]) -> Any:
+def _decide(service: Service, caller: Caller, body: dict, what: Callable[[connecting.Request], Any]) -> Any:
     """What this does with the request that has the code in the body."""
-    with service.connecting.typed(body["code"], _user(caller).id) as asking:
-        return what(asking)
+    with service.requests.typed(body["code"], _user(caller).id) as asked:
+        return what(asked)
 
 
 async def list_users(request: Request) -> JSONResponse:

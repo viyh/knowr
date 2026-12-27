@@ -53,7 +53,7 @@
 | `knowr lint` | Check for stale claims, claims whose source has moved on, missing or ungrounded sources, duplicates, broken links, and old changes |
 | `knowr lint --worksheet` | Open changes for the findings that need judgment, for a distill run to resolve |
 | `knowr pause vacuum\|distill [--folder NAME] [--client NAME]` | Make the vacuum, one folder of it, or distilling wait until it's resumed, even after a restart |
-| `knowr resume vacuum\|distill [--folder NAME] [--client NAME]` | Let what's paused go on. `--client` is for the vacuum on [one computer](vacuum.md#how-it-works) of several |
+| `knowr resume vacuum\|distill [--folder NAME] [--client NAME]` | Let what's paused go on. `--client` is for the vacuum on [one device](vacuum.md#how-it-works) of several |
 | `knowr restart vacuum\|distill` | Restart a watcher, which also has a model try failed changes again |
 
 ### Sign in
@@ -71,7 +71,7 @@
 | Command | Does |
 |---|---|
 | `knowr connect AGENT... --apply` | Show what [connecting](connecting-agents.md) Claude Code, Codex, agy, or Copilot CLI, or several of them, changes in their settings, ask, and then change it |
-| `knowr connect AGENT... --url URL [--token-file FILE] --apply` | The same, for a knowr [on another computer](connecting-agents.md#from-another-computer). It shows a code to type there, unless a file has the token |
+| `knowr connect AGENT... --url URL [--token-file FILE] --apply` | The same, for a knowr [on another device](connecting-agents.md#from-another-device). It shows a code to type there, unless a file has the token |
 | `knowr connect AGENT... [--url URL] --files FOLDER` | Put the settings in a folder, for an agent [in a container](connecting-agents.md#in-a-container) |
 | `knowr connect AGENT [--url URL]` | Print the steps that connect Claude Code, Claude Desktop, Codex, agy, or Copilot CLI |
 | `knowr client list` | List the [clients](connecting-agents.md#each-agents-id-and-token): each one's ID, name, type, device, permissions, spaces, and last use |
@@ -79,13 +79,13 @@
 | `knowr client set NAME [--allow PERMISSION] [--space S] [--every-space]` | Change [what a client may do](connecting-agents.md#what-a-client-may-do), or its spaces |
 | `knowr client regenerate NAME` | Give a client a new token in place of its old one |
 | `knowr client remove NAME` | Remove a client, so its token stops working |
-| `knowr device list` | List your [devices](spaces.md), with the spaces each one gets, the clients on it, and its public folders |
-| `knowr device set DEVICE [--space S] [--add] [--no-space S] [--public-folder FOLDER] [--no-public-folder FOLDER]` | Give a device [spaces](spaces.md#choose-what-a-device-gets) to read, or with `--add`, to add to as well, or take one away; or mark a [folder that other people can read](spaces.md#folders-that-other-people-can-read) |
-| `knowr device approve CODE [--name NAME] [--space S] [--rules]` | Connect a device that asks to, by the code on its screen. A new one can read your own space, or the ones you name |
+| `knowr device list` | List your [devices](spaces.md), with the spaces each one can ask and tell, the clients on it, and its public folders |
+| `knowr device set DEVICE [--space S] [--allow PERMISSION] [--no-space S] [--public-folder FOLDER] [--no-public-folder FOLDER]` | Choose [what a device can do](spaces.md#choose-what-a-device-can-do) in a space, `ask` unless `--allow` says otherwise, or take a space from it; or mark a [folder that other people can read](spaces.md#folders-that-other-people-can-read) |
+| `knowr device approve CODE [--name NAME]` | Approve a device's [request to connect](connecting-agents.md#from-another-device), by the code on its screen, or refuse it |
 | `knowr device rename DEVICE NAME` | Give a device another name |
 | `knowr device remove DEVICE` | Remove a device and its clients, so their tokens stop working |
 | `knowr link` | List the knowrs on other devices that this one gets [copies](spaces.md#keep-copies-for-when-the-other-knowr-is-off) from |
-| `knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` | Get read-only copies of the spaces that knowr on another device gives this one. It shows a code to type there, unless a file has the token. `--rules` takes their rules as rules here too |
+| `knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` | Get copies of the spaces that this device can ask on another device's knowr. It shows a code to type there, unless a file has the token. `--rules` takes their rules as rules here too |
 | `knowr link URL --remove` | Remove a link, with its token and copies |
 | `knowr hook <claude-code\|codex\|agy\|copilot>` | Print context for an agent's hook: the standing rules and topic map at session start, and the notes that match each prompt |
 | `knowr mcp` | MCP over stdio, with a client's token in `KNOWR_TOKEN` |
@@ -95,7 +95,7 @@
 | Command | Does |
 |---|---|
 | `knowr space list` | List [spaces](spaces.md), their IDs, whose each is, and their descriptions |
-| `knowr space create NAME [--description TEXT] [--user] [--team]` | Make a shared space, or with `--user`, your own; a team space redacts what looks like personal data (`--team` is unstable) |
+| `knowr space create NAME [--description TEXT] [--user] [--team]` | Make a `shared` space, or with `--user`, your `user` space; a team space redacts what looks like personal data (`--team` is unstable) |
 | `knowr space rename SPACE NAME` | [Rename a space](maintaining.md#rename-a-space-or-choose-your-default) |
 | `knowr space default [SPACE]` | Show your default space, or choose another |
 | `knowr space id [SPACE]` | Print a space's ID, which stays when it's renamed |

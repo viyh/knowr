@@ -738,7 +738,7 @@ def find_spaces(client: Client, space: str, folders: Collection[Folder]) -> tupl
         except ServiceError as error:
             if error.status != 403:
                 raise
-            spaces.problems[name] = f"this device can't add to {names[one]}; to let it, run knowr device set DEVICE --space {names[one]} --add"
+            spaces.problems[name] = f"this device can't tell in {names[one]}; to let it, run knowr device set DEVICE --space {names[one]} --allow ask --allow tell"
     return spaces, known
 
 

@@ -25,7 +25,7 @@ def test_space_create_makes_a_team_space_a_running_service_can_use(served):
     root = served.root / "data" / "spaces" / "crew"
     approvals = yaml.safe_load((root / ".knowr" / "approvals.yaml").read_text())
     assert approvals["personal_data"] == {"mode": "redact", "kinds": {}, "allow": []}
-    assert re.search(r"^crew +s_[a-z0-9]{12} +shared +- +Team knowledge", served.cli("space", "list").stdout, re.M)
+    assert re.search(r"^crew +s_[a-z0-9]{12} +shared +- +- +Team knowledge", served.cli("space", "list").stdout, re.M)
 
     kitchen = served.cli("space", "create", "kitchen", "--description", "Recipes and  what's in the pantry.")
     assert kitchen.stdout.splitlines()[0] == "Created space kitchen: Recipes and what's in the pantry."

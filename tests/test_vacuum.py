@@ -1491,7 +1491,7 @@ def test_files_for_a_space_the_device_can_only_read_wait_until_it_can_add(spaces
 
     def steps(cycle, now):
         if cycle == 2:
-            Client().post("admin", "devices", "laptop2", body={"spaces": {"alice": "add"}})
+            Client().post("admin", "devices", "laptop2", body={"spaces": {"alice": ["ask", "tell"]}})
 
     def watched(cycles):
         told = []
@@ -1500,7 +1500,7 @@ def test_files_for_a_space_the_device_can_only_read_wait_until_it_can_add(spaces
         return code, told[-1]["folders"][0]["problem"]
 
     code, problem = watched(9)
-    assert code == vacuum.STALE_EXIT and problem == "this device can't add to alice; to let it, run knowr device set DEVICE --space alice --add"
+    assert code == vacuum.STALE_EXIT and problem == "this device can't tell in alice; to let it, run knowr device set DEVICE --space alice --allow ask --allow tell"
     known = laptop().get("s", "laptop2", "origins", "claude-code")["origins"]
     assert known and not {row["path"] for row in known} & OWN_FILES
     assert watched(1) == (0, None)

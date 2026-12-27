@@ -37,7 +37,7 @@
 | Term | Meaning |
 |---|---|
 | Instance | One knowr container and its data directory. |
-| Space | One git repo of pages and raw sources, with its own config and approval rules. Spaces are the unit of access control. Each is a device's own, a user's own, or shared ([04-store.md](04-store.md#whose-a-space-is)). An instance serves one or more spaces and starts with one, `me`. |
+| Space | One git repo of pages and raw sources, with its own config and approval rules. Spaces are the unit of access control. Each is of the kind `device`, `user`, or `shared` ([04-store.md](04-store.md#whose-a-space-is)). An instance serves one or more spaces and starts with one, `me`. |
 | Device | A laptop, server, or anything else that a user's agents and vacuums run on. It decides which spaces they get ([03-security.md](03-security.md#devices)). |
 | Page | Any Markdown file in a space outside `raw/` and `.knowr/`. |
 | Kind | What a page is for: `policy`, `procedure`, `status`, or `reference`. It's the folder the page is in under `pages/`. |

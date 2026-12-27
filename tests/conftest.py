@@ -275,10 +275,10 @@ class Served:
         assert added.status == 200, added.body
         return added.body["token"]
 
-    def gives(self, *spaces: str, device: str | None = None, how: str = "add") -> None:
-        """Gives a device, or the one that the service runs on, these spaces, but its own."""
+    def gives(self, *spaces: str, device: str | None = None, permissions: tuple[str, ...] = ("ask", "tell")) -> None:
+        """Gives a device, or the one that the service runs on, these permissions in these spaces, but its own."""
         [found] = [one for one in self.local("GET", "/v0/admin/devices").body["devices"] if (one["name"] == device if device else one["here"])]
-        if given := dict.fromkeys(set(spaces) - {found["space"]}, how):
+        if given := dict.fromkeys(set(spaces) - {found["space"]}, list(permissions)):
             answer = self.local("POST", f"/v0/admin/devices/{found['id']}", {"spaces": given})
             assert answer.status == 200, answer.body
 

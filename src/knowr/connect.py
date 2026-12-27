@@ -148,13 +148,13 @@ def layout(value: object, indent: str = "") -> str:
 
 def steps(agent: str, url: str, container: str | None, server: str = NAME) -> list[dict]:
     """How to connect an agent by hand, each step with what to do and the text to copy. container is None for a knowr
-    on another computer. Only an agent's main knowr gets hooks, since one is enough to add notes to each prompt."""
+    on another device. Only an agent's main knowr gets hooks, since one is enough to add notes to each prompt."""
     file = token_file(agent, server)
     if container is not None:
         made = f"$({_added(agent, container)})"
         first = {"say": f"Give {NAMES[agent]} an ID and a token of its own. This keeps the token in a file that only you can read.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Authorization: Bearer %s\\n' \"{made}\" >~/{file})"}
     else:
-        first = {"say": f"Get a token for {NAMES[agent]}: on that knowr's computer, run knowr client add --number --tool {agent} --device NAME, with a name for this computer, or ask whoever runs it. Then run this here, and paste the token.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Token: ' && stty -echo && read -r token; stty echo; printf 'Authorization: Bearer %s\\n' \"$token\" >~/{file})"}
+        first = {"say": f"Get a token for {NAMES[agent]}: on that knowr's device, run knowr client add --number --tool {agent} --device NAME, with a name for this computer, or ask whoever runs it. Then run this here, and paste the token.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Token: ' && stty -echo && read -r token; stty echo; printf 'Authorization: Bearer %s\\n' \"$token\" >~/{file})"}
     entry = server_entry(agent, url, server)
     copy = f"Put the token from ~/{file} where it says {TOKEN}."
     if agent == "claude-code":
@@ -202,7 +202,7 @@ def _apply_step(agent: str, container: str) -> dict:
 
 
 def snippet(agent: str, *, url: str | None = None, name: str | None = None, container: str | None = None, port: int | None = None) -> str:
-    """The steps for one agent, to follow in a terminal. url is a knowr's on another computer, and name is what the
+    """The steps for one agent, to follow in a terminal. url is a knowr's on another device, and name is what the
     agent's settings call it."""
     if agent not in CLIENTS:
         raise ConnectError(f"there's no client named {agent!r}; there are {', '.join(CLIENTS)}")
