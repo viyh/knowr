@@ -43,7 +43,7 @@ class ClaimInfo:
     sourced: str | None = None
     """The date of its newest source, if knowr knows one."""
     files: frozenset[str] = frozenset()
-    """The files its sources are versions of, as the vacuum names them. One on another device has its vacuum's ID and a colon first."""
+    """The files its sources are versions of, as the vacuum names them. One on another device has its device's ID and a colon first."""
     origins: frozenset[str] = frozenset()
     """Where each of its sources came from: the file it's a version of, or else the source."""
     projects: frozenset[str] = frozenset()

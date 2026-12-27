@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import jsonschema
 import pytest
 
-from knowr import __version__, access, files
+from knowr import __version__, access, files, listeners
 from knowr.access import Log, Record
 
 NOON = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -83,6 +83,9 @@ def test_a_record_names_what_it_touched_once_and_never_a_sources_text(log, clock
 def test_every_action_has_the_type_the_schema_allows():
     allowed = files.schema("access")["properties"]
     assert set(access.TYPES) == set(allowed["action"]["enum"]) and set(access.TYPES.values()) == set(allowed["type"]["enum"])
+    operations = {operation for _, _, endpoint, _ in listeners.ROUTES + listeners.SIGN_IN_ROUTES + listeners.ADMIN_ROUTES if (operation := getattr(endpoint, "operation", None))}
+    assert len(operations) > 40 and {action for action, _ in operations} <= set(access.TYPES)
+    assert {mode for _, mode in operations} <= set(allowed["mode"]["enum"])
 
 
 def test_a_line_cut_short_stays_and_the_next_starts_its_own(log, clock, tmp_path):
@@ -113,9 +116,6 @@ def test_the_debug_log_holds_text_only_while_its_on(log, clock, settings, tmp_pa
     assert log.debugging == access.stamp(NOON)
 
 
-def test_a_problem_writing_is_kept_until_it_works_again(log, clock, tmp_path):
-    (tmp_path / "logs").write_text("in the way")
-    log.write(record(clock))
 def test_a_problem_with_the_debug_log_leaves_the_access_log_its_line(log, clock, settings, tmp_path, monkeypatch):
     settings["debug"] = True
     monkeypatch.setattr(log, "safe", lambda space, text: 1 / 0)
@@ -125,6 +125,9 @@ def test_a_problem_with_the_debug_log_leaves_the_access_log_its_line(log, clock,
     assert log.problem is None and len(lines(tmp_path / "logs", "access")) == 2
 
 
+def test_a_problem_writing_is_kept_until_it_works_again(log, clock, tmp_path):
+    (tmp_path / "logs").write_text("in the way")
+    log.write(record(clock))
     assert "can't write its logs" in log.problem
     (tmp_path / "logs").unlink()
     log.write(record(clock))
