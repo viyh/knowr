@@ -40,13 +40,14 @@ jobs:
       - name: Install packages
         run: scripts/dev uv sync --frozen --all-packages
 
-      # Deals the test files out to the parts, largest first.
+      # Deals the test files out to the parts, largest first, and runs four tests
+      # at a time.
       - name: Run this part of the test suite
         env:
           PART: ${{ matrix.part }}
         run: |
           files=$(ls -S tests/test_*.py knowr-*/tests/test_*.py | awk -v part="$PART" 'NR % 3 == part')
-          scripts/dev --offline uv run --frozen --all-packages pytest $files
+          scripts/dev --offline uv run --frozen --all-packages pytest --numprocesses 4 --dist worksteal $files
 
   build:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
