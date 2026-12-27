@@ -22,9 +22,10 @@ Spaces are the only access boundary; there are no per-page or per-claim permissi
 
 ### Users
 
-A user is a person, in `/data/users.yaml`: an ID (`u_` and 12 random letters and digits) that never changes, a username, an Argon2id hash of their password, their role in each space, their priority in disputes, and whether they're an administrator.
+A user is a person, in `/data/users.yaml`: an ID (`u_` and 12 random letters and digits) that never changes, a username, an Argon2id hash of their password, their role in each space, their default space, their priority in disputes, and whether they're an administrator.
 
 - **Roles:** `reader` (ask and view), `contributor` (and tell and distill), `reviewer` (and decide: approve, reject, undo, settle, archive, defrag), and `manager` (and change the space's settings, rebuild its index, and erase sources). A space where a user has no role answers them as if it didn't exist.
+- **By ID:** `users.yaml` and `clients.yaml` name a space by its ID ([04-store.md](04-store.md#spaces)), and so does every check. Renaming a space changes no one's access, and a new space with its old name gives no one any.
 - **An administrator** manages users, models, spaces, the watchers, and knowr's own settings, and reads the access log. That gives them no role in a space.
 - **Passwords** have 15 to 1,024 characters, and are hashed with Argon2id (64 MiB, 3 passes, 4 lanes). They're checked one at a time. After 5 wrong ones in a row for a username, each next try has to wait, twice as long each time, up to a minute. A username no one has takes as long to refuse.
 - **The first setup:** `knowr setup`, run in the container, prints a link with a random one-time code, good for an hour, after the `#`, which browsers don't send to servers. The page trades it for a username and password of the owner's choice. Only the code's SHA-256 is kept, in `setup.json`. `--reset` does the same when the owner has a password already. `KNOWR_SETUP_CODE_FILE` names a file with a code to use instead, such as a mounted secret, which works until someone uses it, and is ignored once the owner can sign in.
@@ -52,8 +53,8 @@ A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12
 - **Unused:** a client that isn't used for 90 days stops working until it gets a new token.
 - **knowr's own parts:** the vacuum and the distill watcher each have a client of their own. The MCP adapter that knowr starts gets a token made at each start and kept only in memory. It can read what every caller can, such as the instructions, and passes on each agent's own token for the rest.
 - **By hand:** knowr reads both files again whenever they change, so an edit takes effect at once.
-- **Bootstrap without exec:** `knowr client generate`, run in any copy of the image, prints a new random token without adding a client. Mount it as a file, and set `KNOWR_BOOTSTRAP_TOKEN_FILE`. On start, knowr gives it to an agent named `bootstrap` that belongs to the owner, in the default space, in place of the token it had, so changing the secret and restarting rotates it. A file that's missing or doesn't hold a token stops the start.
-- **`tokens.yaml` and `members.yaml`:** a data folder that has these and no `users.yaml` is brought over at the start. Each token becomes an agent with the same token: ask for `read`, and ask, tell, and distill for `write`. A member, or the part of a token's name before its first dot, becomes a user with no password. The rest belong to the owner. The old files stay, and aren't read again. A remote vacuum needs a new client of type `vacuum`.
+- **Bootstrap without exec:** `knowr client generate`, run in any copy of the image, prints a new random token without adding a client. Mount it as a file, and set `KNOWR_BOOTSTRAP_TOKEN_FILE`. On start, knowr gives it to an agent named `bootstrap` that belongs to the owner, in the owner's default space, in place of the token it had, so changing the secret and restarting rotates it. A file that's missing or doesn't hold a token stops the start.
+- **`tokens.yaml` and `members.yaml`:** a data folder that has these and no `users.yaml` is brought over at the start. Each token becomes an agent with the same token: ask for `read`, and ask, tell, and distill for `write`. A member, or the part of a token's name before its first dot, becomes a user with no password. The rest belong to the owner. A token whose spaces are all gone is left out. The old files stay, and aren't read again. A remote vacuum needs a new client of type `vacuum`.
 
 ## Where tokens are kept
 

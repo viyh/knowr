@@ -239,11 +239,17 @@ def test_the_first_model_makes_the_file(instance):
 
 
 def collect(instance, **wanted):
-    return settings.save_vacuum(instance, wanted, settings.show_vacuum(instance)["version"])
+    find = finds(instance)
+    return settings.save_vacuum(instance, wanted, settings.show_vacuum(instance, find)["version"], find)
+
+
+def finds(instance):
+    """The space that vacuum.yaml names, or me if it names none, as the service finds it."""
+    return lambda which: instance.space(which or "me") if (which or "me") in {*instance.spaces(), *instance.space_names()} else None
 
 
 def test_the_vacuums_folders_and_times(instance):
-    assert settings.show_vacuum(instance)["folders"] == [] and settings.vacuum_text(instance) == {"text": None, "version": settings.vacuum_version(instance)}
+    assert settings.show_vacuum(instance, finds(instance))["folders"] == [] and settings.vacuum_text(instance) == {"text": None, "version": settings.vacuum_version(instance)}
     collect(instance, folders=[{"name": "notes", "path": "~/notes", "include": ["*.md"]}])
     path = instance.root / "vacuum.yaml"
     path.write_text(path.read_text().replace("  - name", "  # Mine.\n  - name"))
@@ -252,6 +258,19 @@ def test_the_vacuums_folders_and_times(instance):
     assert settings.vacuum_version(instance) == found["version"]
     collect(instance, folders=[])
     assert not path.exists()
+
+
+def test_the_vacuums_space_is_kept_by_its_id_and_shown_by_its_name(instance):
+    path, me, folders = instance.root / "vacuum.yaml", instance.space("me"), [{"name": "codex", "preset": "codex"}]
+    assert collect(instance, folders=folders)["space"] == "me" and "space" not in path.read_text()
+    assert collect(instance, space="me")["space"] == "me" and f"space: {me.id}\n" in path.read_text()
+    for before, unnamed, after in (("me", False, me.id), ("work", False, "work"), (None, False, None), (None, True, me.id), ("work", True, "work")):
+        for name in ("vacuum.yaml", "collected.yaml"):
+            (instance.root / name).write_text("# Mine.\nversion: 0\n" + (f"space: {before}\n" if before else "") + "folders: [{name: codex, preset: codex}]\n")
+        settings.vacuum_by_id(instance, me, unnamed)
+        for name in ("vacuum.yaml", "collected.yaml"):
+            text = (instance.root / name).read_text()
+            assert vacuum.parse_folders(text).space == after and text.startswith("# Mine.\n")
 
 
 @pytest.mark.parametrize("wanted,message", [

@@ -172,8 +172,8 @@ Once a day, a [defrag](defrag.md) gathers what's about one subject, merges claim
 A space is a git repo you can read, edit, and back up like any other:
 
 ```
-~/knowr/spaces/me/     the default space
-  .knowr/              config.yaml, approvals.yaml, and optional secret rules
+~/knowr/spaces/me/     the first space
+  .knowr/              its ID, config.yaml, approvals.yaml, and optional secret rules
   raw/2026/12/         every source, unchanged, with a JSON envelope
   pages/               Markdown pages, in a folder for each kind:
     reference/         one page per subject: a project, a device, a person,
@@ -225,7 +225,7 @@ An agent that knows nothing about a space can call `ask` with no query to get it
 | **Source** | Text knowr was given: something you or an agent told it, or a file the vacuum collected. Kept as it arrived. |
 | **Claim** | One statement knowr holds as true, with its sources and earlier versions |
 | **Page** | Everything about one subject, made of claims |
-| **Space** | A separate set of pages and sources, in its own git repo. The first is `me`. |
+| **Space** | A separate set of pages and sources, in its own git repo, with an ID that never changes and a name that can. The first is `me`. |
 | **Distill** | A model or an agent turning sources into claims |
 | **Worksheet** | What it's given: the source, with related pages and claims |
 | **Operation** | One change to a page in its answer, such as adding or replacing a claim |

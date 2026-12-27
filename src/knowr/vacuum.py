@@ -551,7 +551,9 @@ def preset_folder(preset: str, root: Path | None, display: str | None) -> Folder
 
 @dataclass(frozen=True)
 class VacuumFile:
-    space: str
+    """What a vacuum file lists, for the space it names by its name or ID, if it names one."""
+
+    space: str | None
     folders: list[Folder]
     interval: float | None
     settle: float | None
@@ -618,7 +620,7 @@ def _folders(data: dict, root: Path) -> VacuumFile:
     watch = data.get("watch") or {}
     interval = duration(watch["interval"]) if "interval" in watch else None
     settle = duration(watch["settle"]) if "settle" in watch else None
-    return VacuumFile(data.get("space") or "me", folders, interval, settle)
+    return VacuumFile(data.get("space"), folders, interval, settle)
 
 
 def mounts(folders: Iterable[Folder], env: bool = False) -> str:

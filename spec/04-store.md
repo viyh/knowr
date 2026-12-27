@@ -7,6 +7,7 @@ Each space is a git repo at `/data/spaces/<name>/`:
 ```
 <space>/
   .knowr/
+    space.yaml           its ID
     config.yaml
     approvals.yaml
     secrets.yaml         optional: extra secret rules and allowed values
@@ -18,8 +19,12 @@ Each space is a git repo at `/data/spaces/<name>/`:
   docs/                  existing docs anywhere in the repo are pages too
 ```
 
-- Space names are lowercase `a-z0-9-`, at most 32 characters. The first start creates `me`; `knowr space create <name> [--description TEXT] [--team]` adds others, and a running service uses a new space at once. A team space's approval rules redact personal data (`personal_data.mode: redact`), and its description says it holds what the team shares ([09-review.md](09-review.md)).
-- API paths and clients name the space, so adding spaces later changes nothing for existing clients ([12-interfaces.md](12-interfaces.md)).
+- **ID:** `s_` and 12 random letters and digits, in `.knowr/space.yaml` (`id`, and `created`, when it got it). It never changes. Roles, clients, `vacuum.yaml`, the access log, and the index's file name go by it.
+- **Name:** its folder's name, lowercase `a-z0-9-`, at most 32 characters. knowr shows it, and takes it or the ID wherever a space is named. `knowr space rename SPACE NAME`, or the Configuration page, renames the folder once what's writing to the space is done. That needs a `manager`. The old name stops working at once, and another space can take it.
+- **A repo in `spaces/` with no ID,** such as one made by hand, gets one in a commit of its own, at the start or in upkeep, with `logged_as`: the name it had then. Access records from before spaces had IDs count for the space that was logged as their name. It gives no one a role.
+- **A copy** has the ID of the space it was made from. knowr goes on with the one it used before, or else the one whose `main` changed last, and leaves the other alone. Health says so. Without its `space.yaml`, the copy becomes a space of its own.
+- **Default:** each user has a default space, which they and their clients use when they name none. `knowr space default SPACE` or the Configuration page sets it. Someone without one, or a client that can't use it, gets the only space they can use, or has to name one.
+- The first start creates `me`; `knowr space create <name> [--description TEXT] [--team]` adds others, and a running service uses a new space at once. A team space's approval rules redact personal data (`personal_data.mode: redact`), and its description says it holds what the team shares ([09-review.md](09-review.md)).
 
 `.knowr/config.yaml`:
 

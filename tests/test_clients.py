@@ -10,6 +10,7 @@ from knowr.permissions import CLIENT_TYPES, PERMISSIONS
 
 START = datetime(2026, 3, 4, 15, 0, tzinfo=timezone.utc)
 SAM = "u_aaaaaaaaaaaa"
+ME, WORK = "s_mmmmmmmmmmmm", "s_wwwwwwwwwwww"
 ALEX = "u_bbbbbbbbbbbb"
 
 
@@ -31,7 +32,7 @@ def clients(tmp_path, clock):
     return Clients(tmp_path / "clients.yaml", now=clock)
 
 
-def add(clients, name="codex", user=SAM, spaces=("me",), type="agent", permissions=None, **more):
+def add(clients, name="codex", user=SAM, spaces=(ME,), type="agent", permissions=None, **more):
     return clients.add(name, type, user, spaces, permissions, **more)
 
 
@@ -50,8 +51,8 @@ def test_only_a_hash_of_the_token_is_kept(clients, tmp_path):
     assert token not in text and digest(token) in text and text.startswith("# Programs that connect")
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     [kept] = files.load_yaml(path, "clients")["clients"]
-    assert kept == {"id": client.id, "name": "codex", "type": "agent", "created": "2026-03-04T15:00:00+00:00", "sha256": digest(token), "user": SAM, "spaces": ["me"], "permissions": ["ask", "tell"]}
-    assert digest(token) not in str(client.shown())
+    assert kept == {"id": client.id, "name": "codex", "type": "agent", "created": "2026-03-04T15:00:00+00:00", "sha256": digest(token), "user": SAM, "spaces": [ME], "permissions": ["ask", "tell"]}
+    assert digest(token) not in str(client.shown({}))
 
 
 def test_each_client_has_an_id_for_good_whatever_its_name(clients):
@@ -136,7 +137,7 @@ def test_automation_always_ends(clients, clock):
 @pytest.mark.parametrize(("type", "most"), [("agent", {"ask", "tell", "distill"}), ("automation", {"ask", "tell"}), ("vacuum", {"vacuum"}), ("distill", {"distill"})])
 def test_a_type_can_never_have_more_than_its_most(clients, type, most):
     assert set(CLIENT_TYPES[type].most) == most and set(CLIENT_TYPES[type].given) <= most
-    user, spaces = None if type == "distill" else SAM, ("me",)
+    user, spaces = None if type == "distill" else SAM, (ME,)
     for permission in sorted({"ask", "view", "tell", "distill", "vacuum", "decide", "settings", "erase", "admin"} - most):
         with pytest.raises(ClientError, match=f"a client of type {type} can't have {permission}"):
             add(clients, user=user, spaces=spaces, type=type, permissions=[permission], expires="2026-04-01T00:00:00Z")
@@ -148,12 +149,12 @@ def test_what_the_file_gives_beyond_a_type_counts_for_nothing(clients, tmp_path)
     path = tmp_path / "clients.yaml"
     path.write_text(path.read_text().replace("type: agent", "type: automation"))
     changed = clients.verify(token)
-    assert changed.given("tell", "me") and not changed.given("distill", "me")
+    assert changed.given("tell", ME) and not changed.given("distill", ME)
     path.write_text(path.read_text().replace("type: automation", "every_space: true\n  type: automation"))
-    assert clients.verify(token).given("tell", "me") and not clients.verify(token).given("tell", "work")
+    assert clients.verify(token).given("tell", ME) and not clients.verify(token).given("tell", WORK)
     path.write_text(path.read_text().replace("type: automation", "type: vacuum"))
     changed = clients.verify(token)
-    assert not any(changed.given(permission, "me") for permission in ("ask", "tell", "vacuum"))
+    assert not any(changed.given(permission, ME) for permission in ("ask", "tell", "vacuum"))
 
 
 @pytest.mark.parametrize(
@@ -164,7 +165,7 @@ def test_what_the_file_gives_beyond_a_type_counts_for_nothing(clients, tmp_path)
         ({"type": "person"}, "a client's type is one of"),
         ({"permissions": []}, "at least one permission"),
         ({"spaces": ()}, "at least one space"),
-        ({"spaces": ("Me",)}, "isn't a space name"),
+        ({"spaces": ("me",)}, "'me' isn't a space's ID"),
         ({"user": None}, "needs a user"),
         ({"type": "distill"}, "belongs to no user"),
         ({"type": "distill", "user": None, "spaces": ()}, "at least one space"),

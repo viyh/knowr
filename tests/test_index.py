@@ -257,7 +257,7 @@ def test_the_index_is_private_and_cant_reach_files(space):
         with pytest.raises(duckdb.Error):
             snapshot.con.execute("SET enable_external_access = true")
     assert stat.S_IMODE(index.path.parent.stat().st_mode) == 0o700
-    assert index.path == space.cache / "index" / "me.duckdb"
+    assert index.path == space.cache / "index" / f"{space.id}.duckdb"
 
 
 def test_main_jumping_to_another_line_is_replayed_from_the_start(space):

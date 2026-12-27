@@ -23,7 +23,7 @@ import yaml
 
 from knowr.clients import Clients
 from knowr.git import Repo
-from knowr.instance import Instance, Space, is_page_path
+from knowr.instance import Instance, Space, identity, is_page_path
 from knowr.moving import start
 from knowr.pages import CLAIM, DEFINITION
 from knowr.secrets import Rules
@@ -194,6 +194,9 @@ class Served:
         }
         self.process: subprocess.Popen | None = None
         shutil.copytree(Path(compiled_rules().name) / "kingfisher", root / "cache" / "kingfisher", dirs_exist_ok=True)
+
+    def space_id(self, name: str) -> str:
+        return identity(self.root / "data" / "spaces" / name)["id"]
 
     def start(self) -> "Served":
         with open(self.log, "ab") as log:

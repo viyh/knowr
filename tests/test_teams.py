@@ -1,6 +1,7 @@
 """Teams: spaces made at run time, members' tokens, the default space, and sharing."""
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,7 @@ def test_space_create_makes_a_team_space_a_running_service_can_use(served):
     root = served.root / "data" / "spaces" / "crew"
     approvals = yaml.safe_load((root / ".knowr" / "approvals.yaml").read_text())
     assert approvals["personal_data"] == {"mode": "redact", "kinds": {}, "allow": []}
-    assert "crew: Team knowledge" in served.cli("space", "list").stdout
+    assert re.search(r"^crew +s_[a-z0-9]{12} +- +Team knowledge", served.cli("space", "list").stdout, re.M)
 
     kitchen = served.cli("space", "create", "kitchen", "--description", "Recipes and  what's in the pantry.")
     assert kitchen.stdout == "Created space kitchen: Recipes and what's in the pantry.\n"
@@ -106,7 +107,7 @@ def test_share_sends_claims_and_checks_text_for_personal_data(serve, fixture_spa
 
     missing = served.cli("share", "--from", "basic", "--to", "crew", "kf9a3c7", "kzzzzzz")
     assert (missing.returncode, missing.stderr) == (1, "knowr: space basic has no current claim kzzzzzz\n")
-    neither = served.cli("share", "--to", "crew")
+    neither = served.cli("share", "--from", "basic", "--to", "crew")
     assert neither.returncode == 1 and "give claim IDs or --text" in neither.stderr
 
     personal = served.cli("share", "--to", "crew", "--text", "Alice runs forge; mail alice@example.com.")

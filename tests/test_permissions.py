@@ -45,24 +45,25 @@ def knowr(tmp_path_factory):
     instance.init()
     create_space(instance.spaces_dir / "team")
     service = serving(instance)
+    ME, TEAM = (instance.space(name).id for name in ("me", "team"))
     users, clients, sign_ins = service.users, service.clients, service.sign_ins
     hashed = passwords.hashed("a long password for tests")
-    owner = users.change(users.owner().id, name="owner", password=hashed, spaces={"me": "manager", "team": "manager"})
-    reviewer = users.add("alex", password=hashed, spaces={"me": "reviewer"})
-    reader = users.add("robin", password=hashed, spaces={"me": "reader"})
-    elsewhere = users.add("kim", password=hashed, spaces={"team": "manager"})
+    owner = users.change(users.owner().id, name="owner", password=hashed, spaces={ME: "manager", TEAM: "manager"}, default_space=ME)
+    reviewer = users.add("alex", password=hashed, spaces={ME: "reviewer"})
+    reader = users.add("robin", password=hashed, spaces={ME: "reader"})
+    elsewhere = users.add("kim", password=hashed, spaces={TEAM: "manager"})
     keys = {name: sign_ins.create(user.id, "browser", 600) for name, user in (("owner", owner), ("reviewer", reviewer), ("reader", reader), ("elsewhere", elsewhere))}
     for name, type, user, spaces, permissions in (
-        ("agent", "agent", owner, ["me"], None),
-        ("distilling agent", "agent", owner, ["me"], ["ask", "tell", "distill"]),
-        ("automation", "automation", owner, ["me"], None),
-        ("vacuum", "vacuum", owner, ["me"], None),
+        ("agent", "agent", owner, [ME], None),
+        ("distilling agent", "agent", owner, [ME], ["ask", "tell", "distill"]),
+        ("automation", "automation", owner, [ME], None),
+        ("vacuum", "vacuum", owner, [ME], None),
         ("distill", "distill", None, [], None),
-        ("distill here", "distill", None, ["me"], None),
-        ("distill elsewhere", "distill", None, ["team"], None),
-        ("agent elsewhere", "agent", owner, ["team"], ["ask", "tell", "distill"]),
-        ("reader's agent", "agent", reader, ["me", "team"], ["ask", "tell", "distill"]),
-        ("removed", "agent", owner, ["me"], ["ask", "tell", "distill"]),
+        ("distill here", "distill", None, [ME], None),
+        ("distill elsewhere", "distill", None, [TEAM], None),
+        ("agent elsewhere", "agent", owner, [TEAM], ["ask", "tell", "distill"]),
+        ("reader's agent", "agent", reader, [ME, TEAM], ["ask", "tell", "distill"]),
+        ("removed", "agent", owner, [ME], ["ask", "tell", "distill"]),
     ):
         client, keys[name] = clients.add(name.replace(" ", "-").replace("'", ""), type, user and user.id, spaces, permissions, every_space=not spaces, expires="2999-01-01T00:00:00Z")
     clients.remove(client.id)
@@ -75,7 +76,7 @@ def knowr(tmp_path_factory):
         for name in ("ROUTES", "ADMIN_ROUTES", "PORT_ROUTES"):
             patch.setattr(listeners, name, stubbed(getattr(listeners, name)))
         apps = {"socket": build_app(service, local=True), "port": build_app(service, local=False)}
-    yield apps, keys
+    yield apps, keys, ME
     service.close()
 
 
@@ -96,9 +97,9 @@ def send(app, method: str, path: str, key: str | None = None, **headers: str) ->
     return statuses[0]
 
 
-def filled(path: str) -> str:
-    """A route's path in space me."""
-    for name, value in {"space": "me", "tool": "codex", "name": "receipt", "client": "c_aaaaaaaaaaaa", "user": "u_aaaaaaaaaaaa", "record": "x", "action": "pause", "change": "c0000000a", "claim": "k000000"}.items():
+def filled(path: str, space: str = "me") -> str:
+    """A route's path in space me, or by its ID."""
+    for name, value in {"space": space, "tool": "codex", "name": "receipt", "client": "c_aaaaaaaaaaaa", "user": "u_aaaaaaaaaaaa", "record": "x", "action": "pause", "change": "c0000000a", "claim": "k000000"}.items():
         path = path.replace(f"{{{name}}}", value)
     assert "{" not in path
     return path
@@ -107,12 +108,13 @@ def filled(path: str) -> str:
 @pytest.mark.parametrize("listener", ["port", "socket"])
 @pytest.mark.parametrize("who", sorted(SIGNED_IN | CLIENTS | STRANGERS | {OWN_PART}))
 def test_each_caller_reaches_only_what_it_may(knowr, listener, who):
-    apps, keys = knowr
+    apps, keys, me = knowr
     if (who, listener) == ("nobody", "socket"):
         pytest.skip("the socket's own rule for a request with no token")
     routes = {"port": ROUTES + PORT_ROUTES, "socket": ROUTES + ADMIN_ROUTES}[listener]
     for method, path, _, need in routes:
         status = send(apps[listener], method, filled(path), keys.get(who))
+        assert "{space}" not in path or send(apps[listener], method, filled(path, me), keys.get(who)) == status, (method, path)
         known = who != OWN_PART or listener == "socket" or need == "nothing"
         wanted = known and who in (WHO if "{space}" in path else WHO | KNOWR_WIDE)[need] and not (who in CLIENTS and path.startswith("/v0/admin/"))
         assert (status == 200) == wanted, (method, path, need, status)
@@ -121,14 +123,14 @@ def test_each_caller_reaches_only_what_it_may(knowr, listener, who):
 
 
 def test_administration_is_never_on_the_port(knowr):
-    apps, keys = knowr
+    apps, keys, _ = knowr
     for method, path, _, _ in ADMIN_ROUTES:
         assert path.startswith("/v0/admin/") and send(apps["port"], method, filled(path), keys["owner"]) == 404, path
     assert not [path for _, path, _, _ in ROUTES + PORT_ROUTES if "admin" in path]
 
 
 def test_no_client_reaches_administration_whatever_it_was_given(knowr):
-    apps, keys = knowr
+    apps, keys, _ = knowr
     for who in CLIENTS:
         assert {send(apps["socket"], method, filled(path), keys[who]) for method, path, _, _ in ADMIN_ROUTES} <= {403, 404}
 
@@ -139,11 +141,11 @@ def test_every_route_says_what_it_needs():
         assert ("{space}" in path) == (need not in ("nothing", "anyone", "user", "admin")) or path in ("/v0/vacuum", "/v0/model"), (method, path)
     assert [path for _, path, _, need in ROUTES + ADMIN_ROUTES + PORT_ROUTES if need == "nothing"] == ["/v0/health", "/v0/sign-in", "/v0/setup"]
     changes = {(method, path.removeprefix("/v0/admin/")) for method, path, _, need in ADMIN_ROUTES if need == "user" and method != "GET"}
-    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}")}
+    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "default-space"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}")}
 
 
 def test_a_page_somewhere_else_is_refused_even_with_a_token(knowr):
-    apps, keys = knowr
+    apps, keys, _ = knowr
     assert send(apps["port"], "POST", "/v0/s/me/ask", keys["agent"], origin="https://eve.example") == 403
     assert send(apps["port"], "POST", "/v0/s/me/ask", keys["agent"], host="eve.example") == 403
 

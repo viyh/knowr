@@ -707,7 +707,7 @@ def test_the_health_page_says_what_is_being_distilled_and_the_stage(instance, mo
     assert doing() == (False, None, 0, 0)
     [receipt] = service.defrag(space)
     assert doing() == (True, "gather", 0, 1)
-    assert service.named({"working": {"space": "me", "change": receipt["change"]}})["working"]["name"] == "Gather 2 pages by subject"
+    assert service.named({"working": {"space": space.id, "change": receipt["change"]}})["working"]["name"] == "Gather 2 pages by subject"
     assert service.named({"working": {"space": "gone", "change": "c0000000"}})["working"]["name"] is None
     assert service.named({"working": None}) == {"working": None}
     sheet = service.worksheet(space, receipt["change"])
@@ -715,7 +715,7 @@ def test_the_health_page_says_what_is_being_distilled_and_the_stage(instance, mo
     assert service.submit(space, {"schema": "knowr.operations/0", "worksheet": sheet["worksheet"], "summary": "Filed", "operations": operations}, None)["status"] == "applied"
     service.defrag(space, wait=True)
     assert doing() == (True, "similar", 0, 1)
-    service._opened["me"] = 3
+    service._opened[space.id] = 3
     assert doing() == (True, "similar", 2, 1)
     service.close()
 

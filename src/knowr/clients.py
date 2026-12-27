@@ -6,14 +6,14 @@ import hashlib
 import hmac
 import re
 import secrets
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from knowr.instance import SPACE_NAME
+from knowr.instance import SPACE_ID, new_id
 from knowr.permissions import CLIENT_TYPES, PERMISSIONS
-from knowr.users import Kept, new_id
+from knowr.users import Kept
 
 TOKEN = re.compile(r"knowr_[a-z2-7]{52}")
 NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
@@ -28,8 +28,8 @@ class ClientError(Exception):
 
 @dataclass(frozen=True)
 class Client:
-    """A program with a token: its user, and what it was given in which spaces, or in every space there is or will be.
-    sender is what its sources were recorded under before clients had IDs."""
+    """A program with a token: its user, and what it was given in which spaces, by their IDs, or in every space there is
+    or will be. sender is what its sources were recorded under before clients had IDs."""
 
     id: str
     name: str
@@ -61,9 +61,9 @@ class Client:
         """Whether the client's token has stopped working: its end date passed, or it went unused for too long."""
         return bool(self.expires and datetime.fromisoformat(self.expires) <= now) or datetime.fromisoformat(self.last_used or self.created) + UNUSED <= now
 
-    def shown(self) -> dict:
-        """What others can see of a client; never its token's hash."""
-        return {"id": self.id, "name": self.name, "type": self.type, "user": self.user, "spaces": list(self.spaces), "every_space": self.every_space, "permissions": list(self.permissions), "created": self.created, "expires": self.expires, "last_used": self.last_used}
+    def shown(self, names: Mapping[str, str]) -> dict:
+        """What others can see of a client; never its token's hash. names has each space's name by its ID."""
+        return {"id": self.id, "name": self.name, "type": self.type, "user": self.user, "spaces": sorted(names.get(space, space) for space in self.spaces), "every_space": self.every_space, "permissions": list(self.permissions), "created": self.created, "expires": self.expires, "last_used": self.last_used}
 
 
 def generate(prefix: str = "knowr_") -> str:
@@ -210,8 +210,8 @@ class Clients:
         if not client.every_space and not client.spaces:
             raise ClientError("a client needs at least one space")
         for space in client.spaces:
-            if not SPACE_NAME.fullmatch(space):
-                raise ClientError(f"{space!r} isn't a space name")
+            if not SPACE_ID.fullmatch(space):
+                raise ClientError(f"{space!r} isn't a space's ID")
         if kind.dated and not client.expires:
             raise ClientError(f"a client of type {client.type} needs an end date")
         if client.expires:

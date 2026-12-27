@@ -61,7 +61,7 @@ const TYPES = {
     retry: ["redo", "", "Had a change tried again"],
     settings: ["sliders", "", "Changed settings"],
     model: ["sliders", "", "Changed a model", { use: "Chose a model", save: "Saved a model", remove: "Removed a model" }],
-    space: ["plus", "", "Created a space"],
+    space: ["sliders", "", "Created a space", { rename: "Renamed a space", default: "Changed the default space" }],
     client: ["key", "", "Changed a client", { create: "Added a client", regenerate: "Regenerated a token", remove: "Removed a client" }],
     user: ["key", "", "Changed a user", { create: "Added a user", remove: "Removed a user" }],
     token: ["key", "", "Changed a token", { create: "Created a token", revoke: "Revoked a token" }],
@@ -89,18 +89,21 @@ function describe({ action, mode, trigger, reason }) {
 const ending = ({ action, outcome, reason }) => outcome !== "ok" && !ACTIONS[action]?.[3]?.[reason]
   && h("span", { class: `chip ${outcome === "failed" ? "remove" : "change"}` }, reason ? `${outcome}: ${reason}` : outcome);
 
-const linkIn = (space, view, name, ...text) => h("a", { href: `#/${[space, view, name].map(encodeURIComponent).join("/")}` }, text);
-const pageLink = (space, path) => linkIn(space, "page", path, space === state.space ? titleOf(path) : path);
+/** The name that an operation's space has now, if the user can still use it. */
+const spaceOf = ({ space_id: id }) => state.spaces.find((space) => space.id === id)?.name;
+const linkIn = (record, view, name, ...text) => (spaceOf(record) ? h("a", { href: `#/${[spaceOf(record), view, name].map(encodeURIComponent).join("/")}` }, text) : text);
+const pageLink = (record, path) => linkIn(record, "page", path, spaceOf(record) === state.space ? titleOf(path) : path);
 const listed = (nodes) => nodes.map((node, index) => [index > 0 && (index < nodes.length - 1 ? ", " : nodes.length > 2 ? ", and " : " and "), node]);
 
 /** What it gave or changed, in one line. */
-function touched({ space, action, mode, outcome, claims, pages, sources, changes, targets }) {
-  if (pages.length) return [claims.length > 0 && `${count(claims.length, "claim")} on `, few(pages, (path) => pageLink(space, path), "page")];
+function touched(record) {
+  const { action, mode, outcome, claims, pages, sources, changes, targets } = record;
+  if (pages.length) return [claims.length > 0 && `${count(claims.length, "claim")} on `, few(pages, (path) => pageLink(record, path), "page")];
   if (claims.length) return count(claims.length, "claim");
   if (["client", "user"].includes(action) && targets.length > 1) return withId(targets[1], targets[0]);
   if (targets.length && mode !== "log") return few(targets, (name) => name);
   if (sources.length > 1 || (sources.length && !changes.length)) return count(sources.length, "source");
-  if (changes.length === 1) return linkIn(space, "change", changes[0], h("code", null, changes[0]));
+  if (changes.length === 1) return linkIn(record, "change", changes[0], h("code", null, changes[0]));
   if (changes.length) return count(changes.length, "change");
   return action === "ask" && outcome === "ok" && "Nothing found";
 }
@@ -110,7 +113,7 @@ const signed = (record) => {
   return h("span", { class: `sign ${record.outcome === "failed" ? "bad" : look}` }, icon(sign));
 };
 const actionOf = (record) => [h("strong", null, record.action), " ", h("span", { class: "does" }, describe(record)[2])];
-const elsewhere = ({ space }) => space && space !== state.space && h("span", { class: "tag" }, space);
+const elsewhere = (record) => record.space && spaceOf(record) !== state.space && h("span", { class: "tag" }, spaceOf(record) ?? record.space);
 
 /** Up to a few of some items, and how many more there are. */
 const few = (items, show, thing) => items.length > 0 && listed([...items.slice(0, FEW).map(show), ...(items.length > FEW ? [thing ? count(items.length - FEW, `more ${thing}`) : `${items.length - FEW} more`] : [])]);
@@ -147,7 +150,7 @@ const GROUPS = {
     type: [({ type }) => type],
     mode: [({ mode }) => mode],
     trigger: [({ trigger }) => trigger],
-    space: [({ space }) => space],
+    space: [(record) => spaceOf(record) ?? record.space, ({ space }) => space],
   },
   Outcome: {
     outcome: [({ outcome }) => outcome, ({ outcome }) => h("span", { class: `chip ${LOOKS[outcome]}` }, outcome)],
@@ -172,16 +175,17 @@ const GROUPS = {
     session: [({ session }) => session && h("code", { title: session }, cut(session)), ({ session }) => copied(session)],
     client_id: [({ client_id: id }) => code(id), ({ client_id: id }) => copied(id)],
     user_id: [({ user_id: id }) => code(id), ({ user_id: id }) => copied(id)],
+    space_id: [({ space_id: id }) => code(id), ({ space_id: id }) => copied(id)],
   },
 };
 const LOOKS = { ok: "add", refused: "change", failed: "remove" };
 
 /** What an operation touched, by each field's name in the log: how to show one. */
 const PARTS = {
-  claims: (claim, { space }) => (space === state.space ? h("button", { class: "link", onclick: (event) => openClaim(claim, event.currentTarget) }, code(claim)) : code(claim)),
-  pages: (path, { space }) => pageLink(space, path),
+  claims: (claim, record) => (spaceOf(record) === state.space ? h("button", { class: "link", onclick: (event) => openClaim(claim, event.currentTarget) }, code(claim)) : code(claim)),
+  pages: (path, record) => pageLink(record, path),
   sources: (source) => h("code", { title: "The checksum at the end of the source's file name" }, source),
-  changes: (change, { space }) => linkIn(space, "change", change, code(change)),
+  changes: (change, record) => linkIn(record, "change", change, code(change)),
   targets: (name, { mode }) => (mode === "log" ? h("a", { href: link("activity", new URLSearchParams({ period: "all", trigger: "any", search: name })) }, code(name)) : name),
 };
 

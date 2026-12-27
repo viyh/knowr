@@ -271,7 +271,7 @@ def summary(index: Index) -> str | None:
         for (path,) in snapshot.con.execute("SELECT path FROM page").fetchall():
             folders[_folder(path)] = folders.get(_folder(path), 0) + 1
         description = _clip(" ".join(snapshot.config["description"].split()))
-        line = f"{snapshot.space}: {description}" if description else f"{snapshot.space}:"
+        line = f"{snapshot.space.name}: {description}" if description else f"{snapshot.space.name}:"
         listed = []
         for folder, count in sorted(folders.items(), key=lambda item: (-item[1], item[0])):
             candidate = listed + [f"{folder} ({plural(count, 'page')})"]
@@ -911,7 +911,7 @@ def _page_contents(snapshot: Snapshot, budget: int, project: projects.Project | 
     claims = sum(detail["claims"] for detail in details.values())
     (queued,) = con.execute(f"SELECT count(*) FROM raw_source WHERE status IN ('queued', 'waiting') AND path NOT IN ({HIDDEN})").fetchone()
     description = snapshot.config["description"].strip()
-    head = [f"{snapshot.space}: {description}" if description else f"{snapshot.space}:"]
+    head = [f"{snapshot.space.name}: {description}" if description else f"{snapshot.space.name}:"]
     counts = f"{plural(len(paths), 'page')}, {plural(claims, 'claim')}"
     head.append(counts + (f", {plural(queued, 'queued source')}" if queued else ""))
     intro = "\n".join(head)
@@ -1030,7 +1030,7 @@ def _whole_page(snapshot: Snapshot, path: str, budget: int, archived: bool) -> t
             "SELECT blob, channel, origin_tool, origin_label, status, received_at FROM raw_source WHERE path = ?", [path]
         ).fetchone()
         if found is None:
-            raise AskError(f"space {snapshot.space} has no page or source {path}")
+            raise AskError(f"space {snapshot.space.name} has no page or source {path}")
         head = f"{path} ({_source_label(*found[1:])})"
         text = snapshot.repo.read_blobs([found[0]])[found[0]].decode("utf-8", "replace")
     lines = text.rstrip("\n").split("\n")

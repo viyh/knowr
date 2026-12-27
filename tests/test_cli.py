@@ -42,9 +42,9 @@ def test_mcp_without_the_adapter(monkeypatch, capsys):
 
 
 def test_cli_constants_match_the_core():
-    from knowr import api, instance
+    from knowr import api, service
 
-    assert cli.DEFAULT_SPACE == instance.DEFAULT_SPACE
+    assert cli.DEFAULT_SPACE == service.DEFAULT_PATH_SPACE
     assert cli.SCHEMAS == api.SCHEMAS
 
 

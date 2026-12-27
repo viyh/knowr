@@ -16,7 +16,7 @@ from typing import Any
 
 from knowr import __version__
 from knowr.callers import Caller
-from knowr.instance import seconds
+from knowr.instance import Space, seconds
 
 log = logging.getLogger("knowr.access")
 
@@ -65,6 +65,7 @@ class Record:
     status: int | None = None
     reason: str | None = None
     space: str | None = None
+    space_id: str | None = None
     client: str = "unknown"
     client_version: str | None = None
     client_id: str | None = None
@@ -183,9 +184,11 @@ class Log:
 
     # Writing
 
-    def did(self, action: str, mode: str | None = None, *, began: float | None = None, **values: Any) -> None:
-        """Records what knowr did on its own; began is the monotonic time it started."""
+    def did(self, action: str, mode: str | None = None, *, space: Space | None = None, began: float | None = None, **values: Any) -> None:
+        """Records what knowr did on its own, in a space if it was in one; began is the monotonic time it started."""
         took = 0 if began is None else round((time.monotonic() - began) * 1000)
+        if space:
+            values |= {"space": space.name, "space_id": space.id}
         self.write(Record(action=action, mode=mode, **{"time": stamp(self.now()), "trigger": "auto", "client": "knowr", "client_version": __version__, "interface": "internal", "duration_ms": took, **values}))
 
     def write(self, record: Record) -> None:
@@ -221,7 +224,7 @@ class Log:
         if text.query is None and text.answer is None and text.error is None:
             return None
         found = {item.name: getattr(text, item.name) for item in fields(text)}
-        redacted = text.query is not None and not self.safe(record.space, text.query)
+        redacted = text.query is not None and not self.safe(record.space_id, text.query)
         if redacted:
             found["query"] = found["answer"] = None
         return {"version": VERSIONS["debug"], "id": record.id, "time": record.time, **found, "redacted": redacted}

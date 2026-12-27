@@ -272,7 +272,7 @@ class Snapshot:
     """The index as of one refresh, for reading under the index's lock."""
 
     con: duckdb.DuckDBPyConnection
-    space: str
+    space: Space
     config: dict
     repo: Repo
     vectors: str = ""
@@ -290,7 +290,7 @@ class Index:
             raise IndexBuildError("the space has no cache folder for its index")
         self.space = space
         self.repo: Repo = space.repo
-        self.path = space.cache / "index" / f"{space.name}.duckdb"
+        self.path = space.cache / "index" / f"{space.id}.duckdb"
         self._lock = threading.Lock()
         self._con: duckdb.DuckDBPyConnection | None = None
         self._config: dict = {}
@@ -309,7 +309,7 @@ class Index:
         with self._lock:
             self._refresh()
             assert self._con is not None
-            yield Snapshot(self._con, self.space.name, self._config, self.repo, _indexed(self._con), self._your_files)
+            yield Snapshot(self._con, self.space, self._config, self.repo, _indexed(self._con), self._your_files)
 
     def refresh(self) -> None:
         with self._lock:
@@ -333,6 +333,11 @@ class Index:
             model = self.model()
             self._count(self._con, model)
             self._read_on(model)
+
+    def move(self, space: Space) -> None:
+        """Goes on with a space that was renamed."""
+        with self._lock:
+            self.space, self.repo = space, space.repo
 
     def close(self) -> None:
         with self._lock:

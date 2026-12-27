@@ -7,7 +7,7 @@ import threading
 import time
 import traceback
 from collections import Counter, deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime
 from pathlib import Path
 from typing import IO
@@ -37,7 +37,7 @@ REPLACED = "{}: changed or closed while it was distilled, so this run stopped"
 
 def watch(
     client,
-    space: str,
+    space: str | None,
     name: str,
     entry: dict,
     out: IO[str],
@@ -49,7 +49,8 @@ def watch(
     cycles: int | None = None,
     stop: threading.Event | None = None,
     keep: Path | None = None,
-    spaces: Callable[[], list[str]] | None = None,
+    space_name: str | None = None,
+    spaces: Callable[[], Mapping[str, str]] | None = None,
     report: Callable[..., None] | None = None,
     paused: Callable[[], bool] = lambda: False,
     restart: Callable[[], bool] = lambda: False,
@@ -59,8 +60,8 @@ def watch(
     pace: Callable[[], float | None] = lambda: None,
 ) -> int:
     """Distills each queued change in turn with a backend, every interval, until stop is set. When pace() gives a
-    number of seconds, that's the interval from then on. With spaces, each round covers every space it lists, and a
-    change is named with its space.
+    number of seconds, that's the interval from then on. space is a space's ID, or without one, spaces gives the name of
+    each space by its ID, and each round covers them all. Then a change is named with its space.
 
     A change whose tries run out isn't tried again until it changes, or until again() names its space and ID, which
     puts it first. That's kept in memory, so after a restart it gets one more go. A backend that fails ends the
@@ -135,7 +136,7 @@ def watch(
         return found
 
     tell(name=name, model=entry.get("model") or entry["command"][0], interval=interval, limit=limit, space=None if spaces is not None else space, used=0, given_up=0, failures=[], totals=totals, runs=[], locked=list(locked))
-    where = "every space" if spaces is not None else f"space {space}"
+    where = "every space" if spaces is not None else f"space {space_name or space}"
     _say(out, f"distilling queued changes in {where} with {name} every {interval:g}s" + (f", at most {limit} requests a day" if limit else ""))
     cycle = 0
     while (cycles is None or cycle < cycles) and not stop.is_set():
@@ -151,7 +152,7 @@ def watch(
         heads: dict[tuple[str, str], str] = {}
         defrags: set[tuple[str, str]] = set()
         try:
-            names = spaces() if spaces is not None else [space]
+            names = spaces() if spaces is not None else {space: space_name or space}
             for current in names:
                 listing = client.get("s", current, "queue")["changes"]
                 heads |= {(current, item["change"]): item["head"] for item in listing if item["status"] == "queued"}
@@ -195,7 +196,7 @@ def watch(
                 break
             key = queue.popleft()
             current, change = key
-            label = f"{current}/{change}" if spaces is not None else change
+            label = f"{names[current]}/{change}" if spaces is not None else change
             wanted.discard(key)
             try:
                 if guide is None:
@@ -247,7 +248,7 @@ def watch(
             if keep is not None:
                 try:
                     if outcome.status == "queued":
-                        save_failed(keep, current, name, outcome, datetime.fromtimestamp(clock()).astimezone())
+                        save_failed(keep, names[current], name, outcome, datetime.fromtimestamp(clock()).astimezone())
                     else:
                         forget_failed(keep, change)
                 except OSError as error:

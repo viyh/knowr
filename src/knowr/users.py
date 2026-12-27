@@ -1,7 +1,6 @@
 """Users: who can sign in, and what each may do, kept in /data/users.yaml."""
 
 import re
-import secrets
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -11,11 +10,10 @@ from pathlib import Path
 import yaml
 
 from knowr import edit, files
-from knowr.instance import SPACE_NAME
+from knowr.instance import SPACE_ID, new_id
 from knowr.permissions import ROLES, role_allows
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"
 HEADER = "# Users who can sign in to knowr. Manage them with knowr user.\n"
 MOST = 1000
 OWNER = "local"
@@ -28,8 +26,9 @@ class UserError(Exception):
 
 @dataclass(frozen=True)
 class User:
-    """Someone who can sign in: whether they administer knowr, their role in each space, and the weight they add in a
-    dispute. member is what their sources were recorded under before users had IDs."""
+    """Someone who can sign in: whether they administer knowr, their role in each space, by its ID, the space they use
+    when they name none, and the weight they add in a dispute. member is what their sources were recorded under before
+    users had IDs."""
 
     id: str
     name: str
@@ -37,20 +36,20 @@ class User:
     password: str | None = None
     admin: bool = False
     spaces: dict[str, str] = field(default_factory=dict)
+    default_space: str | None = None
     priority: int = 0
     member: str | None = None
 
     def may(self, permission: str, space: str) -> bool:
         return role_allows(self.spaces.get(space), permission)
 
-    def shown(self) -> dict:
-        """What others can see of a user; never the password's hash."""
-        return {"id": self.id, "name": self.name, "admin": self.admin, "spaces": self.spaces, "priority": self.priority, "created": self.created, "can_sign_in": self.password is not None}
-
-
-def new_id(kind: str) -> str:
-    """A random, permanent ID: u_ for a user, c_ for a client."""
-    return f"{kind}_{''.join(secrets.choice(LETTERS) for _ in range(12))}"
+    def shown(self, names: Mapping[str, str]) -> dict:
+        """What others can see of a user; never the password's hash. names has each space's name by its ID."""
+        spaces = {names.get(space, space): role for space, role in self.spaces.items()}
+        return {
+            "id": self.id, "name": self.name, "admin": self.admin, "spaces": spaces, "default_space": self.default_space and names.get(self.default_space, self.default_space),
+            "priority": self.priority, "created": self.created, "can_sign_in": self.password is not None,
+        }  # fmt: skip
 
 
 class Users:
@@ -82,9 +81,9 @@ class Users:
             raise UserError(f"there's no one named {who!r}")
         return user
 
-    def add(self, name: str, *, password: str | None = None, admin: bool = False, spaces: dict[str, str] | None = None, priority: int = 0, member: str | None = None) -> User:
+    def add(self, name: str, *, password: str | None = None, admin: bool = False, spaces: dict[str, str] | None = None, default_space: str | None = None, priority: int = 0, member: str | None = None) -> User:
         """Adds a user. password is its hash."""
-        user = User(new_id("u"), name, self._now().replace(microsecond=0).isoformat(), password, admin, dict(spaces or {}), priority, member)
+        user = User(new_id("u"), name, self._now().replace(microsecond=0).isoformat(), password, admin, dict(spaces or {}), default_space, priority, member)
         with self._file.changing() as entries:
             _check(user, entries)
             entries.append(_entry(user))
@@ -145,8 +144,8 @@ def _check(user: User, others: list[dict]) -> None:
     if not -MOST <= user.priority <= MOST:
         raise UserError(f"the priority must be from -{MOST} to {MOST}")
     for space, role in user.spaces.items():
-        if not SPACE_NAME.fullmatch(space):
-            raise UserError(f"{space!r} isn't a space name")
+        if not SPACE_ID.fullmatch(space):
+            raise UserError(f"{space!r} isn't a space's ID")
         if role not in ROLES:
             raise UserError(f"a role is one of {', '.join(ROLES)}")
 

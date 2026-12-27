@@ -1,6 +1,7 @@
 """The data folder: first start, spaces, and how pages are found."""
 
 import os
+import shutil
 import stat
 import time
 
@@ -8,7 +9,8 @@ import pytest
 
 from knowr import instance as instance_module
 from knowr.files import FileError
-from knowr.instance import Instance, SpaceError, adopt_timezone, current_timezone, duplicate_claims, use_timezone
+from knowr.git import Repo
+from knowr.instance import SPACE_FILE, SPACE_ID, Instance, SpaceError, SpaceTaken, create_space, identity, adopt_timezone, current_timezone, duplicate_claims, use_timezone
 from knowr.pages import parse_page
 
 
@@ -34,7 +36,7 @@ def test_the_space_starts_with_one_commit_by_knowr(instance):
     log = repo.run("log", "--format=%an <%ae>|%cn <%ce>|%s").strip()
     assert log == "knowr <knowr@localhost>|knowr <knowr@localhost>|knowr: create space me"
     assert repo.run("branch", "--show-current").strip() == "main"
-    assert repo.run("ls-files").split() == [".knowr/approvals.yaml", ".knowr/config.yaml"]
+    assert repo.run("ls-files").split() == [".knowr/approvals.yaml", ".knowr/config.yaml", ".knowr/space.yaml"]
     assert repo.run("status", "--porcelain") == ""
 
 
@@ -90,6 +92,94 @@ def test_missing_and_linked_spaces_are_refused(instance):
     with pytest.raises(SpaceError, match="there's no space named 'linked'"):
         instance.space("linked")
     assert instance.space_names() == ["me"]
+
+
+def without_id(instance, name):
+    """A space as it was before spaces had IDs."""
+    root = instance.spaces_dir / name
+    create_space(root)
+    Repo(root).run("rm", "--quiet", "--", SPACE_FILE)
+    Repo(root).run("commit", "--quiet", "--amend", "--message", f"knowr: create space {name}")
+    return root
+
+
+def test_a_space_is_found_by_its_name_or_its_id_which_outlives_a_rename(instance):
+    me = instance.space("me")
+    assert SPACE_ID.fullmatch(me.id) and instance.spaces() == {me.id: "me"} and instance.space(me.id).root == me.root
+    work = instance.create_space("work")
+    assert instance.spaces() == {me.id: "me", work.id: "work"} and work.id != me.id
+    with work.repo.write_lock():
+        renamed = instance.rename_space(work, "boats")
+    assert (renamed.id, renamed.name, renamed.root) == (work.id, "boats", instance.spaces_dir / "boats") and instance.space(work.id).name == "boats"
+    with pytest.raises(SpaceError, match="there's no space named 'work'"):
+        instance.space("work")
+    assert renamed.repo.run("status", "--porcelain") == "" and instance.init() == [] and instance.identify() == []
+    for taken, error in (("me", SpaceTaken), ("Boats", SpaceError)):
+        with pytest.raises(error):
+            instance.rename_space(renamed, taken)
+    assert instance.create_space("work").id not in (me.id, work.id)
+    with pytest.raises(SpaceError, match="there's no space named 's_aaaaaaaaaaaa'"):
+        instance.space("s_aaaaaaaaaaaa")
+
+
+def test_a_renamed_first_space_doesnt_come_back(instance):
+    instance.rename_space(instance.space("me"), "notes")
+    assert instance.init() == [] and instance.space_names() == ["notes"]
+
+
+def test_a_space_from_before_ids_gets_one_in_a_commit_of_its_own(instance):
+    root = without_id(instance, "work")
+    (root / "pages").mkdir()
+    (root / "pages" / "draft.md").write_text("# Draft\n")
+    assert instance.space_names() == ["me"] and "spaces/work has no ID yet" in instance.space_problems()[0]
+    assert instance.identify() == ["work"] and instance.identify() == []
+    space = instance.space("work")
+    assert identity(root)["logged_as"] == "work" and "logged_as" not in identity(instance.space("me").root)
+    assert space.repo.run("log", "--format=%s").splitlines() == ["knowr: give space work an ID", "knowr: create space work"]
+    assert space.repo.run("show", "--format=", "--name-only", "HEAD").split() == [SPACE_FILE]
+    assert space.repo.run("status", "--porcelain").split() == ["??", "pages/"] and instance.space_problems() == []
+    assert instance.logged_as() == {"work": space.id}
+    instance.rename_space(space, "pottery")
+    later = without_id(instance, "work")
+    assert instance.identify() == ["work"]
+    (later / SPACE_FILE).write_text((later / SPACE_FILE).read_text().replace("created: '20", "created: '21"))
+    assert identity(later)["logged_as"] == "work" and instance.logged_as() == {"work": space.id}
+
+
+def test_an_id_that_cant_be_committed_yet_is_used_and_committed_later(instance):
+    repo = Repo(without_id(instance, "work"))
+    repo.run("checkout", "--quiet", "-b", "aside")
+    assert instance.identify() == ["work"]
+    given = instance.space("work").id
+    repo.run("checkout", "--quiet", "main")
+    assert instance.identify() == [] and instance.space("work").id == given and repo.run("log", "-1", "--format=%s").strip() == "knowr: give space work an ID"
+
+
+def test_a_folder_that_isnt_a_space_is_left_alone(instance):
+    (instance.spaces_dir / "stuff").mkdir()
+    assert instance.identify() == [] and instance.space_names() == ["me"]
+    assert [problem.split(",")[0] for problem in instance.space_problems()] == ["spaces/stuff has no ID yet"]
+    bad = instance.create_space("work").root / SPACE_FILE
+    bad.write_text("version: 0\nid: work\n")
+    assert instance.space_names() == ["me"] and instance.identify() == [] and bad.read_text() == "version: 0\nid: work\n"
+    assert any(problem.startswith("spaces/work/.knowr/space.yaml") for problem in instance.space_problems())
+
+
+def test_a_copy_of_a_space_isnt_used_until_it_has_an_id_of_its_own(instance):
+    me = instance.space("me")
+    shutil.copytree(me.root, instance.spaces_dir / "copy")
+    assert instance.space(me.id).name == "me" and instance.space_names() == ["me"]
+    [problem] = instance.space_problems()
+    assert problem.startswith("spaces/copy has the same ID as the space me, so knowr doesn't use it")
+    with pytest.raises(SpaceError, match="there's no space named 'copy'"):
+        instance.space("copy")
+    (me.root / "later.md").write_text("# Later\n")
+    me.repo.run("add", "--all")
+    me.repo.run("commit", "--quiet", "--message", "later", env={"GIT_COMMITTER_DATE": "2099-01-01T00:00:00Z"})
+    assert Instance(instance.root).space_names() == ["me"]
+    (instance.spaces_dir / "copy" / SPACE_FILE).unlink()
+    assert instance.identify() == ["copy"] and instance.space("copy").id != me.id and instance.space_problems() == []
+    assert instance.space("copy").repo.run("status", "--porcelain") == ""
 
 
 def test_pages_are_markdown_files_outside_raw_and_knowr(instance, tmp_path):

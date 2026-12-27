@@ -7,6 +7,7 @@ import copy
 import hashlib
 import re
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -14,7 +15,7 @@ from typing import Any
 
 from knowr import changes, choice, edit, files, models, searching, secrets, vacuum
 from knowr.git import GitError
-from knowr.instance import Instance, Space, check_timezone, seconds
+from knowr.instance import Instance, Space, SpaceError, check_timezone, seconds
 from knowr.review import ReviewError, fast_forward
 
 VACUUM = "vacuum.yaml"
@@ -430,17 +431,22 @@ def _read_away(instance: Instance) -> list[str]:
 # The vacuum
 
 
-def show_vacuum(instance: Instance) -> dict:
-    """vacuum.yaml as it's written, and the presets a folder can use."""
+type FindSpace = Callable[[str | None], Space | None]
+"""Gives the space that vacuum.yaml names, or the one it uses when it names none."""
+
+
+def show_vacuum(instance: Instance, find: FindSpace) -> dict:
+    """vacuum.yaml as it's written, with its space's name, and the presets a folder can use."""
     text = _read(instance.root / VACUUM)
-    data = files.parse_yaml(text, "vacuum", VACUUM) if (instance.root / VACUUM).is_file() else {"space": "me", "folders": []}
+    data = files.parse_yaml(text, "vacuum", VACUUM) if (instance.root / VACUUM).is_file() else {"folders": []}
+    space = find(data.get("space"))
     presets = {name: vacuum.load_preset(name) for name in vacuum.preset_names()}
     return {
         "version": _version(text),
-        "space": data["space"],
+        "space": space.name if space else data.get("space"),
         "folders": data["folders"],
         "watch": data.get("watch", {}),
-        "uncollected": instance.space(data["space"]).config["tell"]["uncollected"] if data["space"] in instance.space_names() else "keep",
+        "uncollected": space.config["tell"]["uncollected"] if space else "keep",
         "defaults": {"interval": f"{vacuum.DEFAULT_INTERVAL:g}s", "settle": f"{vacuum.DEFAULT_SETTLE:g}s"},
         "presets": [
             {
@@ -452,15 +458,20 @@ def show_vacuum(instance: Instance) -> dict:
     }
 
 
-def save_vacuum(instance: Instance, wanted: dict, version: str | None) -> dict:
-    """Changes vacuum.yaml's space, folders, or times. With no folders left, the file goes."""
+def save_vacuum(instance: Instance, wanted: dict, version: str | None, find: FindSpace) -> dict:
+    """Changes vacuum.yaml's space, which it names by its ID, its folders, or its times. With no folders left, the file goes."""
     path = instance.root / VACUUM
+    if wanted.get("space"):
+        try:
+            wanted = {**wanted, "space": instance.space(wanted["space"]).id}
+        except SpaceError as error:
+            raise SettingsError(400, str(error)) from None
     with edit.LOCK:
         text = _read(path)
         _current(text, version, VACUUM)
         if wanted.get("folders") == []:
             path.unlink(missing_ok=True)
-            return show_vacuum(instance)
+            return show_vacuum(instance, find)
         steps = [((key,), value) for key, value in wanted.items() if value]
         changed = _rewrite(text, steps, VACUUM)
         _parse(changed, "vacuum", VACUUM)
@@ -470,11 +481,24 @@ def save_vacuum(instance: Instance, wanted: dict, version: str | None) -> dict:
                 raise vacuum.VacuumError("the interval must be more than 0")
         except vacuum.VacuumError as error:
             raise SettingsError(400, str(error)) from None
-        if loaded.space not in instance.space_names():
-            raise SettingsError(400, f"there's no space named {loaded.space!r}")
+        if find(loaded.space) is None:
+            raise SettingsError(400, f"there's no space named {loaded.space!r}" if loaded.space else "choose the space it sends to")
         if changed != text:
             edit.write(path, changed)
-    return show_vacuum(instance)
+    return show_vacuum(instance, find)
+
+
+def vacuum_by_id(instance: Instance, space: Space, unnamed: bool = False) -> None:
+    """Has vacuum.yaml name this space by its ID, if it names it by its name, or with unnamed, if it names none."""
+    with edit.LOCK:
+        for name in (VACUUM, COLLECTED):
+            try:
+                text = (instance.root / name).read_text(encoding="utf-8")
+                named = files.parse_yaml(text, "vacuum", name).get("space")
+            except (OSError, ValueError, files.FileError):
+                continue
+            if named == space.name or (named is None and unnamed):
+                edit.write(instance.root / name, _rewrite(text, [(("space",), space.id)], name))
 
 
 def vacuum_change(instance: Instance) -> tuple[vacuum.VacuumFile, vacuum.VacuumFile, str] | None:
@@ -487,7 +511,7 @@ def vacuum_change(instance: Instance) -> tuple[vacuum.VacuumFile, vacuum.VacuumF
     before = known.read_text(encoding="utf-8")
     if before == text:
         return None
-    nothing = vacuum.VacuumFile("me", [], None, None)
+    nothing = vacuum.VacuumFile(None, [], None, None)
     try:
         now = vacuum.parse_folders(text, name=VACUUM) if text else nothing
     except (vacuum.VacuumError, files.FileError):

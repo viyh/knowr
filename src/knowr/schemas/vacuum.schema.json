@@ -8,7 +8,7 @@
   "required": ["version", "folders"],
   "properties": {
     "version": {"type": "integer", "const": 0},
-    "space": {"type": "string", "title": "a space name: lowercase letters, digits, and dashes", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$", "default": "me"},
+    "space": {"type": "string", "title": "a space's name or ID", "description": "Where what's collected goes. Without it, that's your default space.", "pattern": "^(s_[a-z0-9]{12}|[a-z0-9][a-z0-9-]{0,31})$"},
     "folders": {
       "type": "array",
       "minItems": 1,

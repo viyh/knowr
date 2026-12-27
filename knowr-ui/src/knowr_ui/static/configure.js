@@ -2,7 +2,7 @@
 // Save sends them together. Models and the vacuum's folders are saved one at a time.
 
 import * as api from "./api.js";
-import { link, refresh, state, toast } from "./app.js";
+import { link, readSpaces, refresh, renamed, state, toast } from "./app.js";
 import { copyable, guide } from "./connect.js";
 import { box, count, fill, h, hostCommand, icon } from "./dom.js";
 import { chooser, follow, GUIDES, distillStatus, read, searchChooser, searchProblem, searchStatus, since } from "./health.js";
@@ -417,6 +417,47 @@ function account() {
       asking("Sign out everywhere", "danger", "Sign out in every browser and terminal?", "Sign out", async () => { await api.signOutAll(); location.reload(); })));
 }
 
+/** The open space's name, and whether it's the user's default. */
+function thisSpace() {
+  const { id } = state.spaces.find((space) => space.name === state.space);
+  const place = h("div");
+  const close = () => fill(place);
+  const open = () => {
+    const name = h("input", { id: "space-name", value: state.space, required: true, maxlength: "32", autocomplete: "off", spellcheck: "false" });
+    const problem = h("p", { class: "problem", role: "alert" });
+    const submit = async (event) => {
+      event.preventDefault();
+      if (name.value.trim() === state.space) return close();
+      try {
+        const now = await api.renameSpace(state.space, name.value.trim());
+        drafted = now.name;
+        await renamed(now.name);
+        toast(`Renamed ${now.before} to ${now.name}`);
+      } catch (error) {
+        fill(problem, `${sentence(error.message)}.`);
+      }
+    };
+    fill(place, h("form", { class: "sign-in", onsubmit: submit }, h("label", null, h("span", null, "New name"), name), h("div", { class: "controls" }, h("button", { class: "primary" }, "Rename"), h("button", { type: "button", onclick: close }, "Cancel")), problem));
+    name.select();
+  };
+  const isDefault = h("div");
+  const draw = () => fill(isDefault, state.defaultSpace === state.space ? h("span", { class: "faint" }, "This is your default space") : h("button", { onclick: async () => {
+    try {
+      await api.chooseDefaultSpace(state.space);
+      await readSpaces();
+      draw();
+      toast("Default space changed");
+    } catch (error) {
+      toast(error.message, { bad: true });
+    }
+  } }, "Set as default"));
+  draw();
+  return [
+    h("div", { class: "setting" }, h("div", null, h("strong", null, "Name"), h("p", null, h("strong", null, state.space), ". Renaming keeps its ID, ", h("code", null, id), ", and who can use it. Links with the old name stop working.")), h("button", { onclick: open }, "Rename")), place,
+    state.spaces.length > 1 && h("div", { class: "setting" }, h("div", null, h("strong", null, "Default space"), h("p", null, "Where you and your agents ask and add when no space is named.")), isDefault),
+  ];
+}
+
 // Models
 
 const LOCAL_ADDRESS = "http://host.docker.internal:11434/v1";
@@ -718,7 +759,8 @@ async function vacuumTab(changed) {
     fill(times, found.folders.length > 0 && box("Timing", {},
       TIMING.map((item) => row(timing(), item, changed)),
       state.spaces.length > 1 && h("div", { class: "setting" }, h("div", null, h("label", { for: "vacuum-space" }, "Space"), h("p", null, "Where it sends what it collects.")),
-        h("select", { id: "vacuum-space", onchange: (event) => save({ space: event.target.value }, "Saved").catch((error) => toast(error.message, { bad: true })) }, state.spaces.map((space) => h("option", { value: space.name, selected: space.name === found.space }, space.name))))));
+        h("select", { id: "vacuum-space", onchange: (event) => save({ space: event.target.value }, "Saved").catch((error) => toast(error.message, { bad: true })) },
+          !state.spaces.some((space) => space.name === found.space) && h("option", { value: "", selected: true, disabled: true }, "Choose a space"), state.spaces.map((space) => h("option", { value: space.name, selected: space.name === found.space }, space.name))))));
     if (!found.folders.length) for (const [key] of TIMING) drafts.delete(key);
     changed();
   };
@@ -760,7 +802,7 @@ export async function configurationView(tab = "general") {
   const page = h("div", { class: "column wide configuration" },
     heading("Configuration", state.spaces.length > 1 ? `Settings for the ${state.space} space, and for knowr itself.` : null),
     h("div", { class: "tabs-row" }, h("nav", { class: "tabs", "aria-label": "Settings" }, Object.entries(TABS).map(([name, title]) => h("a", { href: link("configuration", name), class: name === tab ? "here" : null, "aria-current": name === tab ? "page" : null }, title))), reset),
-    own && SETTINGS[tab].map(([title, list], index) => box(title, { beside: index === 0 && guides[tab] && guide(...guides[tab]) }, list.map((item) => row(settings, typeof item[2] === "function" ? item.with(2, item[2](health)) : item, changed)))),
+    own && SETTINGS[tab].map(([title, list], index) => box(title, { beside: index === 0 && guides[tab] && guide(...guides[tab]) }, title === "This space" && thisSpace(), list.map((item) => row(settings, typeof item[2] === "function" ? item.with(2, item[2](health)) : item, changed)))),
     tab === "general" && [server(health), account(), zones()], content, bar);
   follow(page, update ?? (() => {}));
   return page;

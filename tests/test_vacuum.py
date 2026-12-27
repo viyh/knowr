@@ -771,7 +771,7 @@ def test_the_cli_reads_a_vacuum_file(service, tree, tmp_path, monkeypatch, capsy
     path.write_text("version: 0\nfolders:\n  - name: claude-code\n    preset: claude-code\n    path: /home/pat/.claude\n")
     monkeypatch.setattr(sys, "stdin", io.StringIO(path.read_text()))
     assert main(["vacuum", "--folders", "-", "--mounts"]) == 0
-    assert capsys.readouterr().out == "space\tme\nfolder\tclaude-code\tclaude-code\t/home/pat/.claude\t-\t\n" + CLAUDE_MOUNTS.replace("\tclaude\t", "\tclaude-code\t")
+    assert capsys.readouterr().out == "space\t_\nfolder\tclaude-code\tclaude-code\t/home/pat/.claude\t-\t\n" + CLAUDE_MOUNTS.replace("\tclaude\t", "\tclaude-code\t")
     assert main(["vacuum", "claude-code", "--mounts"]) == 0
     assert capsys.readouterr().out == "folder\tclaude-code\tclaude-code\t~/.claude\t-\t\n" + CLAUDE_MOUNTS.replace("\tclaude\t", "\tclaude-code\t")
     assert main(["vacuum", "--folders", str(path), "--root", str(tree.mounts), "--dry-run"]) == 0

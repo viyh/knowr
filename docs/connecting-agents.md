@@ -103,7 +103,7 @@ cd ~/knowr-repo
 
 With no question, it starts a chat: `/clear` starts over, and `/bye` exits. What it asks and tells knowr is shown as it happens, and what it tells knowr carries the note `knowr-chat with MODEL`.
 
-- `--space` picks the space (default: `me`).
+- `--space` picks the space (default: your [default space](maintaining.md#rename-a-space-or-choose-your-default)).
 - `KNOWR_CONTAINER` names knowr's container (default: `knowr`).
 - `OLLAMA_HOST` is where Ollama answers, as Ollama reads it (default: `127.0.0.1:11434`).
 

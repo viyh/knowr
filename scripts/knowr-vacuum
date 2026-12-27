@@ -18,7 +18,8 @@ knowr's data folder, which the web UI's Configuration page edits.
                       need a list, so they work only from a vacuum file)
   --path DIR          the tool's folder (default: the preset's, such as ~/.claude)
   --folders FILE      a vacuum file kept somewhere else, such as with --remote
-  --space NAME        the space to push to (default: the vacuum file's, or me)
+  --space NAME        the space to push to, by its name or ID
+                      (default: the vacuum file's, or your default space)
   --dry-run           list what would be sent, and send nothing
   --watch             keep running in a detached container that restarts with Docker
   --interval TIME     with --watch, how often to check, such as 60s or 5m
@@ -224,6 +225,14 @@ $entries
 EOF
 }
 
+# Prints a space's ID, which stays when the space is renamed.
+space_id() {
+    case $1 in
+        s_*) printf '%s\n' "$1" ;;
+        *) docker exec --env KNOWR_SIGN_IN "$container" knowr space id "$1" </dev/null ;;
+    esac
+}
+
 # Asks the image what to mount, for a preset or (with --folders -) a folders
 # file on standard input.
 query_mounts() {
@@ -417,6 +426,12 @@ else
     command_args="--folders$nl/etc/knowr/vacuum.yaml"
 fi
 
+if [ -z "$remote$print_only" ]; then
+    KNOWR_SIGN_IN=$(cat "$home/.config/knowr/sign-in" 2>/dev/null || true)
+    export KNOWR_SIGN_IN
+    [ -z "$space" ] || space=$(space_id "$space") || exit 1
+fi
+
 set -- docker run
 if [ "$mode" = --watch ]; then
     options=
@@ -437,10 +452,8 @@ tz=
 # Its own token, made the first time, which needs you to be signed in.
 kept=$home/.config/knowr/$container-vacuum
 if [ -z "$remote$print_only" ]; then
-    KNOWR_SIGN_IN=$(cat "$home/.config/knowr/sign-in" 2>/dev/null || true)
-    export KNOWR_SIGN_IN
     token=$({ cat "$kept" 2>/dev/null || true; } | docker exec -i --env KNOWR_SIGN_IN "$container" knowr client add knowr-vacuum \
-        --type vacuum --space "${space:-${listed_space:-me}}" --computer "$(hostname)" --number --kept) || exit 1
+        --type vacuum --space "${space:-${listed_space:-_}}" --computer "$(hostname)" --number --kept) || exit 1
     (umask 077 && mkdir -p "${kept%/*}" && printf '%s\n' "$token" >"$kept.new" && mv -f "$kept.new" "$kept") || die "can't write $kept"
 fi
 token_file=${token_file:-$kept}

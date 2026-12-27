@@ -147,12 +147,12 @@ def test_a_question_gets_the_map_the_notes_that_match_and_what_the_model_asks(kn
     assert user == {"role": "user", "content": "Add the requests package.\n\n" + NOTES}
     assert second["messages"][-1] == {"role": "tool", "tool_name": "knowr_ask", "content": "## pages/reference/python.md\n- Always install Python packages with uv. [1]"}
     _, *hooks, ask = knowr.calls()
-    assert [entry["args"] for entry in hooks] == [["exec", "-i", "-e", "KNOWR_CLIENT=knowr-chat", "-e", "KNOWR_TOKEN", "knowr", "knowr", "hook", "claude-code", "--space", "me"]] * 2
+    assert [entry["args"] for entry in hooks] == [["exec", "-i", "-e", "KNOWR_CLIENT=knowr-chat", "-e", "KNOWR_TOKEN", "knowr", "knowr", "hook", "claude-code", "--space", "_"]] * 2
     assert [json.loads(entry["stdin"]) for entry in hooks] == [
         {"hook_event_name": "SessionStart"},
         {"hook_event_name": "UserPromptSubmit", "prompt": "Add the requests package."},
     ]
-    assert ask["args"] == ["exec", "-i", "-e", "KNOWR_CLIENT=knowr-chat", "-e", "KNOWR_TOKEN", "knowr", "knowr", "ask", "--space", "me", "--", "python package manager"]
+    assert ask["args"] == ["exec", "-i", "-e", "KNOWR_CLIENT=knowr-chat", "-e", "KNOWR_TOKEN", "knowr", "knowr", "ask", "--space", "_", "--", "python package manager"]
 
 
 def test_the_chat_keeps_a_token_of_its_own(knowr, ollama):

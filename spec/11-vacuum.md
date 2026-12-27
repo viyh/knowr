@@ -64,6 +64,7 @@ folders:
     kind: reference
 ```
 
+- `space` is a space's name or ID, or the owner's default space without it ([04-store.md](04-store.md#spaces)). knowr writes the ID in `vacuum.yaml`, and puts it in place of a name when that space is renamed. In a `--folders` file, a name has to be changed by hand.
 - `path` is on the host, absolute or starting with `~/`. The script mounts each folder read-only at `/folders/<name>`: only what its preset's `mount` list allows, or the whole `path` for a folder without a preset. It also mounts a file given with `--folders`, read-only; the vacuum asks the service for the one in the data folder. A preset folder without `path` uses the preset's.
 - The script can't parse YAML, so it asks the image what to mount (`knowr vacuum --folders - --mounts`, in a container with no network, or `knowr vacuum --mounts` in the knowr container for the file in the data folder). That also checks the file before anything is mounted. `knowr schema vacuum` prints its schema.
 - `preset` decides what to read and fills in origin details for a known tool. A preset folder takes `exclude` to leave files out, but not `include`. Without a preset, `include` is required.

@@ -1,7 +1,7 @@
 # ask
 
 **Request:**
-- `space`: defaults to the caller's only space, or `me` ([12-interfaces.md](12-interfaces.md#http)).
+- `space`: its name or ID; without one, the caller's default space ([12-interfaces.md](12-interfaces.md#http)).
 - `query`: text to search for. Words are matched separately and ranked, and claims are also matched by meaning (below). Each call should ask about one topic, in plain words ("how container images are tagged"). Leave it empty for a map of the whole space.
 - `page`: a page path to fetch whole, instead of a query. Its first lines name the rest of its subject: its subpages, or for a subpage, its main page ([04-store.md](04-store.md#pages)). A raw source's path works too, and returns the source with its origin.
 - `map`: return matching pages and sections instead of passages (below).

@@ -36,7 +36,7 @@ def listing(service, projects: list[str], **more) -> dict:
     """Saves the vacuum's list with these projects, as the web UI does, and returns how many claims went."""
     service.check_collected()
     folders = [{"name": "projects", "preset": "projects", "projects": projects, **more}] if projects else []
-    settings.save_vacuum(service.instance, {"folders": folders}, settings.show_vacuum(service.instance)["version"])
+    settings.save_vacuum(service.instance, {"folders": folders}, settings.show_vacuum(service.instance, service.vacuum_space)["version"], service.vacuum_space)
     return service.check_collected()
 
 

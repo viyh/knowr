@@ -36,7 +36,7 @@ ROUTES = [
     ("GET", re.compile(r"me|clients|spaces|health|connect|log(/[^/]+)?")),
     ("POST", re.compile(r"health/(pause|resume|restart|disconnect|again)")),
     ("POST", re.compile(r"model|search-model(/reindex)?|restart")),
-    ("POST", re.compile(r"sign-out(-all)?|password|clients(/[^/]+(/token)?)?")),
+    ("POST", re.compile(r"sign-out(-all)?|password|default-space|clients(/[^/]+(/token)?)?")),
     ("DELETE", re.compile(r"(clients|models)/[^/]+")),
     ("GET", re.compile(r"models|vacuum")),
     ("POST", re.compile(r"models/[^/]+|vacuum")),
@@ -47,7 +47,7 @@ ROUTES = [
     ("GET", re.compile(rf"{SPACE}/changes(/[^/]+)?")),
     ("POST", re.compile(rf"{SPACE}/changes/[^/]+/(approve|reject|redo|undo)")),
     ("POST", re.compile(rf"{SPACE}/disputes/[^/]+")),
-    ("POST", re.compile(rf"{SPACE}/(tell|keywords|defrag|archive|erase)")),
+    ("POST", re.compile(rf"{SPACE}/(tell|keywords|defrag|archive|erase|rename)")),
 ]
 """The administration requests a signed-in browser can make, by method and path under /v0/admin."""
 

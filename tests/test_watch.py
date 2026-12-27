@@ -360,7 +360,7 @@ def test_a_folder_it_cant_write_is_logged_and_the_watcher_goes_on(distills, tmp_
 
 
 def test_with_spaces_each_round_covers_every_space(monkeypatch):
-    queued = {"me": {"pa1": "h1"}, "crew": {"pa1": "h2", "pb2": "h3"}}
+    queued = {"s_m": {"pa1": "h1"}, "s_c": {"pa1": "h2", "pb2": "h3"}}
     calls = []
 
     class SpacesClient:
@@ -376,8 +376,8 @@ def test_with_spaces_each_round_covers_every_space(monkeypatch):
 
     monkeypatch.setattr(watcher, "distill", distill)
     out = io.StringIO()
-    code = watcher.watch(SpacesClient(), "me", "m", ENTRY, out, sleep=lambda seconds: None, cycles=2, spaces=lambda: ["crew", "me"])
-    assert code == 0 and sorted(calls) == ["crew/pa1", "crew/pb2", "me/pa1"]
+    code = watcher.watch(SpacesClient(), None, "m", ENTRY, out, sleep=lambda seconds: None, cycles=2, spaces=lambda: {"s_c": "crew", "s_m": "me"})
+    assert code == 0 and sorted(calls) == ["s_c/pa1", "s_c/pb2", "s_m/pa1"]
     lines = out.getvalue().splitlines()
     assert lines[0].endswith("distilling queued changes in every space with m every 60s")
     assert any(line.endswith("crew/pb2: applied by m in 1 try, 1 operation, 0.5s: applied (auto)") for line in lines)

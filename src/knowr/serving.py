@@ -19,7 +19,7 @@ from knowr.children import Adapter, WebUI
 from knowr.client import SOCKET
 from knowr.clients import TOKEN, ClientError, Clients
 from knowr.files import FileError
-from knowr.instance import DEFAULT_SPACE, Instance, use_timezone
+from knowr.instance import Instance, use_timezone
 from knowr.listeners import LOCAL_HOSTS, build_app
 from knowr.service import Service, StartError, check_files, log
 from knowr.users import Users, UserError
@@ -70,10 +70,11 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
         created = instance.init()
     except PermissionError as error:
         raise StartError(f"user {os.geteuid()} can't write to {error.filename}; start knowr as the folder's owner, with --user \"$(id -u):$(id -g)\"") from None
-    for name in instance.space_names():
+    for name in instance.space_folders():
         folder = instance.spaces_dir / name
         if (owner := folder.stat().st_uid) != os.geteuid():
             raise StartError(f"{folder} belongs to user {owner}, not {os.geteuid()}, so git won't use it; start knowr as user {owner}, or change the data folder's owner")
+    created += [f"an ID for space {name}" for name in instance.identify()]
     users, clients = Users(instance.users_file), Clients(instance.clients_file)
     check_files(instance, users, clients)
     try:
@@ -148,7 +149,10 @@ def bootstrap(users: Users, clients: Clients) -> None:
         raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE doesn't hold a knowr token; make one with knowr client generate")
     held = next((client for client in clients.all() if (client.name, client.user) == (BOOTSTRAP, owner.id)), None)
     if held is None:
-        clients.add(BOOTSTRAP, "agent", owner.id, [DEFAULT_SPACE], token=value)
+        space = owner.default_space or next(iter(owner.spaces), None)
+        if space is None:
+            raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE needs a space that the owner can use")
+        clients.add(BOOTSTRAP, "agent", owner.id, [space], token=value)
     elif not clients.has(held.id, value):
         clients.regenerate(held.id, value)
 

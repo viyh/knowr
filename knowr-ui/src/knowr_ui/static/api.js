@@ -48,7 +48,9 @@ export async function signOutAll() {
 
 const query = (values) => "?" + new URLSearchParams(values);
 
-export const spaces = async () => (await send("GET", path("spaces"))).spaces;
+export const spaces = () => send("GET", path("spaces"));
+export const renameSpace = (space, name) => send("POST", path("s", space, "rename"), { name });
+export const chooseDefaultSpace = (space) => send("POST", path("default-space"), { space });
 export const log = (filters) => send("GET", path("log") + query(filters));
 export const logged = (id) => send("GET", path("log", id));
 export const health = () => send("GET", path("health"));

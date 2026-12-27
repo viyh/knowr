@@ -78,7 +78,7 @@ def test_the_correction_example_matches_the_spec(basic):
     }
     assert document["truncated"] is False
     assert {claim["page"] for claim in document["claims"]} <= {page["path"] for page in document["pages"]}
-    assert (sheet.change, sheet.space, sheet.sources) == (receipt["change"], "basic", {"s1": (receipt["source"], 2)})
+    assert (sheet.change, sheet.space, sheet.sources) == (receipt["change"], space.id, {"s1": (receipt["source"], 2)})
     assert sheet.base == space.repo.resolve("refs/heads/main")
     assert sheet.head == space.repo.resolve(QUEUED_PREFIX + receipt["change"])
     assert json.loads(json.dumps(document)) == document

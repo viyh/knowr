@@ -330,10 +330,10 @@ def test_the_socket_is_private(served):
 
 
 def test_space_list_and_rebuild(served):
-    assert "me: Personal knowledge" in served.cli("space", "list").stdout
+    assert re.search(r"^me +s_[a-z0-9]{12} +yes +Personal knowledge", served.cli("space", "list").stdout, re.M)
     assert served.cli("index", "--rebuild", "--space", "me").stdout == "Rebuilt the index for space me.\n"
     before = served.cli("ask", "kex").stdout
-    (served.root / "cache" / "index" / "me.duckdb").unlink()
+    (served.root / "cache" / "index" / f"{served.space_id('me')}.duckdb").unlink()
     assert served.cli("index", "--rebuild").returncode == 0
     assert served.cli("ask", "kex").stdout == before
 
@@ -394,7 +394,7 @@ def test_a_change_a_model_gave_up_on_can_be_tried_again(served):
     assert served.local("POST", "/v0/reports", body).status == 200
     asked = served.local("POST", "/v0/admin/health/again", {"space": "me", "change": "c0000000a"})
     assert (asked.status, asked.body) == (200, {"names": ["qwen"]})
-    assert served.local("POST", "/v0/reports", body).body["again"] == [["me", "c0000000a"]]
+    assert served.local("POST", "/v0/reports", body).body["again"] == [[served.space_id("me"), "c0000000a"]]
     assert served.local("POST", "/v0/admin/health/again", {"space": "me", "change": "c0000000b"}).status == 400
     served.local("POST", "/v0/reports", body | {"ending": True})
 

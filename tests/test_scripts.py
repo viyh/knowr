@@ -37,6 +37,7 @@ def docker(tmp_path, monkeypatch):
         f'exec "{sys.executable}" -c "import sys; from knowr.cli import main; sys.exit(main())" "$@"; }}; done; '
         'exit "${FAKE_STATUS:-0}"; }; done\n'
         'for arg do [ "$arg" != --kept ] || { [ "${FAKE_CLIENT_STATUS:-0}" = 0 ] || exit 1; kept=$(cat); echo "${kept:-knowr_made-up}"; exit; }; done\n'
+        '[ "$1$6$7" != execspaceid ] || echo "s_of$8"\n'
         '[ "$1" != exec ] || exit "${FAKE_EXEC_STATUS:-0}"\n'
         'for arg do [ "$arg" != --check ] || exit "${FAKE_CHECK_STATUS:-0}"; done\n'
     )
@@ -494,7 +495,7 @@ def test_vacuum_passes_its_options_on(claude, docker):
     result = run("knowr-vacuum", "claude-code", "--space", "work", "--watch", "--interval", "30s", "--settle", "2m")
     assert result.returncode == 0, result.stderr
     started = docker()[-1]
-    assert started[started.index("knowr") :] == ["knowr", "knowr", "vacuum", "claude-code", "--space", "work", "--watch", "--interval", "30s", "--settle", "2m"]
+    assert started[started.index("knowr") :] == ["knowr", "knowr", "vacuum", "claude-code", "--space", "s_ofwork", "--watch", "--interval", "30s", "--settle", "2m"]
 
 
 CLAUDE_LISTING = "mount\tclaude\t.\t.\tfile\tCLAUDE.md\nmount\tclaude\t.\t.\tfolder\trules\nmount\tclaude\t.\t.\tfolder\tprojects/*/memory\n"
@@ -700,7 +701,10 @@ def recorded(docker) -> list[str]:
 def test_vacuum_records_the_options_it_was_started_with(claude, docker, monkeypatch):
     monkeypatch.chdir(claude.parent)
     assert run("knowr-vacuum", "claude-code", "--path", ".claude", "--space", "me", "--watch", "--interval", "30s").returncode == 0
-    assert recorded(docker) == ["claude-code", "--path", f"{claude.parent}/.claude", "--space", "me", "--interval", "30s"]
+    assert recorded(docker) == ["claude-code", "--path", f"{claude.parent}/.claude", "--space", "s_ofme", "--interval", "30s"]
+    assert run("knowr-vacuum", *recorded(docker), "--watch").returncode == 0
+    assert recorded(docker)[4] == "s_ofme" and sum("space" in call for call in docker()) == 1
+    assert "--space work" in run("knowr-vacuum", "claude-code", "--space", "work", "--print").stdout
     quiet = run("knowr-vacuum", "claude-code", "--watch", env=os.environ | {"KNOWR_QUIET": "1"})
     assert (quiet.returncode, quiet.stdout) == (0, "The vacuum is running\n") and "docker run" not in quiet.stderr
     assert recorded(docker) == ["claude-code"]
@@ -710,7 +714,7 @@ def test_distill_records_its_options_but_not_the_model(store, docker):
     assert run("knowr-distill", "qwen", "--interval", "5m").returncode == 0
     assert recorded(docker) == ["--interval", "5m"]
     client = next(call for call in docker() if "client" in call)
-    assert client[client.index("--space") + 1] == "me"
+    assert client[client.index("--space") + 1] == "_"
     quiet = run("knowr-distill", env=os.environ | {"KNOWR_QUIET": "1"})
     assert (quiet.returncode, quiet.stderr) == (0, "") and recorded(docker) == []
 
@@ -718,11 +722,12 @@ def test_distill_records_its_options_but_not_the_model(store, docker):
 def test_distill_watcher_replaces_a_running_one_and_passes_its_options_on(store, docker):
     result = run("knowr-distill", "claude", "--space", "work", "--interval", "2m")
     assert result.returncode == 0, result.stderr
-    *_, chosen, client, check, removal, started = docker()
+    *_, chosen, space, client, check, removal, started = docker()
+    assert space == ["exec", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "space", "id", "work"]
     assert chosen == ["exec", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "model", "use", "claude"] and check[-1] == "--check"
-    assert client[:11] == ["exec", "-i", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "client", "add", "knowr-distill", "--type", "distill"] and client[11:13] == ["--space", "work"]
+    assert client[:11] == ["exec", "-i", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "client", "add", "knowr-distill", "--type", "distill"] and client[11:13] == ["--space", "s_ofwork"]
     assert removal == ["rm", "-f", "knowr-distill"]
-    assert started[-8:] == ["distill", "--watch", "--keep-failed", "/data/failed-runs", "--space", "work", "--interval", "2m"] and started[:2] == ["run", "-d"]
+    assert started[-8:] == ["distill", "--watch", "--keep-failed", "/data/failed-runs", "--space", "s_ofwork", "--interval", "2m"] and started[:2] == ["run", "-d"]
     assert (store / "failed-runs").stat().st_mode & 0o777 == 0o700
     assert "docker run -d --name knowr-distill" in result.stderr
 

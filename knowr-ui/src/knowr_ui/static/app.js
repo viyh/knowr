@@ -40,7 +40,7 @@ const NAV = [
   ["guide", "How it works", "guide"],
 ];
 
-export const state = { space: null, spaces: [], overview: null, open: [], problems: 0, paused: false, view: null, args: [], keys: {} };
+export const state = { space: null, spaces: [], defaultSpace: null, overview: null, open: [], problems: 0, paused: false, view: null, args: [], keys: {} };
 let frame = null;
 let shown = 0;
 let asked = 0;
@@ -95,13 +95,13 @@ export async function refresh() {
   return changed;
 }
 
-function failed(error) {
+function failed(error, title = "knowr isn't available") {
   if (error.status === 401) {
     api.forget();
     welcome();
     return;
   }
-  if (!frame) fill(root, h("div", { class: "welcome" }, h("h1", null, "knowr isn't available"), h("p", null, error.message), h("button", { class: "primary", onclick: start }, "Try again")));
+  if (!frame) fill(root, h("div", { class: "welcome" }, h("h1", null, title), h("p", null, error.message), h("button", { class: "primary", onclick: start }, "Try again")));
   else fill(frame.main, h("div", { class: "empty" }, h("h2", null, "That didn't load"), h("p", null, error.message)));
 }
 
@@ -278,10 +278,10 @@ const here = (view, path) => (state.view === view && (path === undefined || stat
 
 /** Draws the view the address names. */
 export async function draw() {
-  const [space, view, ...args] = location.hash.replace(/^#\//, "").split("/").map(decodeURIComponent);
-  if (!state.spaces.some((item) => item.name === space) || !(view in VIEWS)) {
-    const target = state.spaces.some((item) => item.name === space) ? space : (state.space ?? state.spaces[0].name);
-    history.replaceState(null, "", `#/${encodeURIComponent(target)}/home`);
+  const [named, view, ...args] = location.hash.replace(/^#\//, "").split("/").map(decodeURIComponent);
+  const space = state.spaces.find((item) => [item.name, item.id].includes(named))?.name;
+  if (!space || !(view in VIEWS)) {
+    history.replaceState(null, "", `#/${encodeURIComponent(space ?? state.space ?? state.defaultSpace ?? state.spaces[0].name)}/home`);
     return draw();
   }
   const turn = ++shown;
@@ -308,6 +308,19 @@ export async function draw() {
   }
 }
 
+/** Reads which spaces there are, and which is the user's default. */
+export async function readSpaces() {
+  ({ spaces: state.spaces, default_space: state.defaultSpace } = await api.spaces());
+}
+
+/** Goes on in the space that's open by its new name. */
+export async function renamed(name) {
+  await readSpaces();
+  state.space = name;
+  history.replaceState(null, "", link(state.view, ...state.args));
+  await draw();
+}
+
 async function start() {
   const code = location.hash.match(/^#setup=(.+)$/)?.[1];
   if (code) {
@@ -316,10 +329,11 @@ async function start() {
   }
   if (!api.signedIn()) return welcome();
   try {
-    state.spaces = await api.spaces();
+    await readSpaces();
   } catch (error) {
     return failed(error);
   }
+  if (!state.spaces.length) return failed({ message: "An administrator can give you a role in one." }, "You have no spaces yet");
   drawFrame();
   await draw();
 }

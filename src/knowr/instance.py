@@ -1,21 +1,30 @@
 """An instance's data folder: its spaces, its token file, and first start."""
 
 import json
+import logging
 import os
 import re
+import secrets
 import shutil
 import time
 import zoneinfo
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from functools import cached_property
 from pathlib import Path
 
-from knowr import files
-from knowr.git import Repo
+from knowr import edit, files
+from knowr.git import GitError, Repo
 from knowr.pages import Finding, Page, parse_page
 
+log = logging.getLogger("knowr.instance")
 SPACE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
-DEFAULT_SPACE = "me"
+SPACE_ID = re.compile(r"s_[a-z0-9]{12}")
+SPACE_FILE = ".knowr/space.yaml"
+"""Where a space keeps its ID, in its folder."""
+FIRST_SPACE = "me"
+"""The space that knowr makes when there are none."""
+LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"
 TEAM_DESCRIPTION = "Team knowledge: facts, decisions, procedures, and status the team shares."
 SKIPPED_DIRS = {".git", ".knowr", "raw"}
 # A time zone name such as America/Los_Angeles, or a POSIX rule such as PST8PDT,M3.2.0,M11.1.0.
@@ -228,12 +237,19 @@ class SpaceTaken(SpaceError):
     """A new space's name that another space has."""
 
 
+def new_id(kind: str) -> str:
+    """A random, permanent ID: s_ for a space, u_ for a user, c_ for a client."""
+    return f"{kind}_{''.join(secrets.choice(LETTERS) for _ in range(12))}"
+
+
 @dataclass(frozen=True)
 class Instance:
     """The data folder (/data in the container), and the cache that can be rebuilt from it."""
 
     root: Path
     cache: Path = Path("/var/cache/knowr")
+    _used: dict[str, str] = field(default_factory=dict, init=False, repr=False, compare=False)
+    """The name each ID was last found under, which tells a space from a copy of it."""
 
     @classmethod
     def from_env(cls) -> "Instance":
@@ -295,16 +311,17 @@ class Instance:
     def init(self) -> list[str]:
         """Creates whatever is missing, never overwrites, and returns what it created."""
         created = []
-        if not (self.spaces_dir / DEFAULT_SPACE).exists():
-            create_space(self.spaces_dir / DEFAULT_SPACE)
-            created.append(f"space {DEFAULT_SPACE}")
+        if not self.space_folders():
+            create_space(self.spaces_dir / FIRST_SPACE)
+            created.append(f"space {FIRST_SPACE}")
         if not self.config_file.exists():
             self.root.mkdir(parents=True, exist_ok=True)
             self.config_file.write_text(DEFAULT_SETTINGS, encoding="utf-8")
             created.append("config.yaml")
         return created
 
-    def space_names(self) -> list[str]:
+    def space_folders(self) -> list[str]:
+        """The names of the folders that are spaces, or will be once they have an ID."""
         if not self.spaces_dir.is_dir():
             return []
         return sorted(
@@ -313,11 +330,87 @@ class Instance:
             if SPACE_NAME.fullmatch(entry.name) and entry.is_dir() and not entry.is_symlink()
         )
 
-    def space(self, name: str) -> "Space":
-        root = self.spaces_dir / _space_name(name)
-        if not root.is_dir() or root.is_symlink():
-            raise SpaceError(f"there's no space named {name!r}")
-        return Space(name, root, self.cache)
+    def spaces(self) -> dict[str, str]:
+        """Each space's name by its ID, in the order of their names."""
+        return self._look()[0]
+
+    def space_names(self) -> list[str]:
+        return list(self.spaces().values())
+
+    def space_problems(self) -> list[str]:
+        """Why knowr can't use some of the folders in spaces/."""
+        return self._look()[1]
+
+    def _look(self) -> tuple[dict[str, str], list[str]]:
+        found: dict[str, list[str]] = {}
+        problems = []
+        for name in self.space_folders():
+            try:
+                about = identity(self.spaces_dir / name)
+            except files.FileError as error:
+                problems.append(f"spaces/{error}")
+                continue
+            if about is None:
+                problems.append(f"spaces/{name} has no ID yet, so knowr doesn't use it; it gets one within a few minutes if it's a git repository with a .knowr/config.yaml")
+            else:
+                found.setdefault(about["id"], []).append(name)
+        names = {}
+        for space, folders in found.items():
+            names[space] = folders[0] if len(folders) == 1 else self._original(space, folders)
+            problems += [
+                f"spaces/{name} has the same ID as the space {names[space]}, so knowr doesn't use it; move it somewhere else, or delete its {SPACE_FILE} to make it a space of its own"
+                for name in folders if name != names[space]
+            ]  # fmt: skip
+        self._used.update(names)
+        return dict(sorted(names.items(), key=lambda item: item[1])), problems
+
+    def _original(self, space: str, folders: list[str]) -> str:
+        """Which of the folders with the same ID is the space: the one that was before, or else the one that changed last."""
+        if self._used.get(space) in folders:
+            return self._used[space]
+        return max(reversed(folders), key=lambda name: _last_change(Repo(self.spaces_dir / name)))
+
+    def identify(self) -> list[str]:
+        """Gives each space that has no ID one, in a commit of its own, and returns their names. What can't be committed
+        now, such as while the working tree is on another branch, is the next time."""
+        given = []
+        for name in self.space_folders():
+            root = self.spaces_dir / name
+            if not (root / ".git").is_dir() or not (root / ".knowr" / "config.yaml").is_file():
+                continue
+            repo = Repo(root)
+            try:
+                with repo.write_lock():
+                    if not (root / SPACE_FILE).exists():
+                        edit.write(root / SPACE_FILE, _space_file(name))
+                        given.append(name)
+                    if repo.run("symbolic-ref", "--quiet", "HEAD").strip() == "refs/heads/main" and repo.run("status", "--porcelain", "--", SPACE_FILE):
+                        repo.run("add", "--", SPACE_FILE)
+                        repo.run("commit", "--quiet", "--message", f"knowr: give space {name} an ID", "--only", "--", SPACE_FILE)
+            except (GitError, OSError) as error:
+                log.warning("can't give space %s an ID and commit it: %s", name, error)
+        return given
+
+    def logged_as(self) -> dict[str, str]:
+        """The ID of the space that each name in access records from before spaces had IDs is for: the first that got
+        one under that name."""
+        given = [identity(self.spaces_dir / name) or {} for name in self.space_names()]
+        named = [about for about in given if "logged_as" in about]
+        return {about["logged_as"]: about["id"] for about in sorted(named, key=lambda about: datetime.fromisoformat(about["created"]), reverse=True)}
+
+    def find(self, which: str) -> tuple[str, str]:
+        """A space's ID and name, from either."""
+        for space, name in self.spaces().items():
+            if which in (space, name):
+                return space, name
+        if not SPACE_ID.fullmatch(which):
+            _space_name(which)
+        raise SpaceError(f"there's no space named {which!r}")
+
+    def space(self, which: str) -> "Space":
+        """The space with this ID or name."""
+        _, name = self.find(which)
+        return Space(name, self.spaces_dir / name, self.cache)
 
     def create_space(self, name: str, description: str | None = None, team: bool = False) -> "Space":
         """Makes a new space; a team space redacts text that looks like personal data."""
@@ -327,14 +420,31 @@ class Instance:
         create_space(root, description, team)
         return Space(name, root, self.cache)
 
+    def rename_space(self, space: "Space", name: str) -> "Space":
+        """Renames a space's folder, and returns the space as it is then. The caller holds its write lock."""
+        root = self.spaces_dir / _space_name(name)
+        if os.path.lexists(root):
+            raise SpaceTaken(f"there's already a space named {name!r}")
+        id = space.id
+        space.root.rename(root)
+        self._used[id] = name
+        return Space(name, root, self.cache)
+
 
 @dataclass
 class Space:
-    """One space: a git repo of pages and raw sources, with its own config and the approval rules."""
+    """One space: a git repo of pages and raw sources, with its own config and the approval rules. Its ID never changes."""
 
     name: str
     root: Path
     cache: Path | None = None
+
+    @cached_property
+    def id(self) -> str:
+        about = identity(self.root)
+        if about is None:
+            raise SpaceError(f"space {self.name} has no ID")
+        return about["id"]
 
     @cached_property
     def repo(self) -> Repo:
@@ -470,6 +580,36 @@ def _space_name(name: str) -> str:
     return name
 
 
+_identities: dict[Path, tuple[tuple[int, int, int], dict]] = {}
+
+
+def identity(root: Path) -> dict | None:
+    """What a space's .knowr/space.yaml says, or None if it has none. It's read again when it changes."""
+    path = root / SPACE_FILE
+    try:
+        status = path.stat()
+        seen = (status.st_ino, status.st_mtime_ns, status.st_size)
+        if path not in _identities or _identities[path][0] != seen:
+            _identities[path] = (seen, files.load_yaml(path, "space", f"{root.name}/{SPACE_FILE}"))
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return _identities[path][1]
+
+
+def _space_file(logged_as: str | None = None) -> str:
+    """A new ID, as .knowr/space.yaml keeps it. logged_as is for a space that was there before it had one."""
+    text = f"# This space's ID, which stays when it's renamed.\nversion: 0\nid: {new_id('s')}\ncreated: '{datetime.now().astimezone().replace(microsecond=0).isoformat()}'\n"
+    return text + (f"logged_as: {json.dumps(logged_as)}\n" if logged_as else "")
+
+
+def _last_change(repo: Repo) -> int:
+    """When main last changed, or 0 if git can't say."""
+    try:
+        return int(repo.run("log", "-1", "--format=%ct", "refs/heads/main"))
+    except (GitError, ValueError):
+        return 0
+
+
 def default_config(description: str | None = None, team: bool = False) -> str:
     """A new space's config.yaml, with its description."""
     text = description if description is not None else TEAM_DESCRIPTION if team else PERSONAL_DESCRIPTION
@@ -491,6 +631,7 @@ def create_space(root: Path, description: str | None = None, team: bool = False)
     (staging / ".knowr").mkdir()
     (staging / ".knowr" / "config.yaml").write_text(default_config(description, team))
     (staging / ".knowr" / "approvals.yaml").write_text(default_approvals(team))
+    (staging / SPACE_FILE).write_text(_space_file())
     with repo.write_lock():
         repo.commit_all(f"knowr: create space {root.name}")
     staging.rename(root)

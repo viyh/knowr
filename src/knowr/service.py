@@ -17,7 +17,7 @@ from knowr.clients import Clients
 from knowr.git import GitError
 from knowr.health import Health, load_paused
 from knowr.index import Index
-from knowr.instance import DEFAULT_SPACE, Instance, Space, SpaceError, configured_timezone, seconds
+from knowr.instance import Instance, Space, SpaceError, configured_timezone, seconds
 from knowr.passwords import Checker
 from knowr.permissions import ASK, DISTILL, TELL, VIEW
 from knowr.secrets import ScanError, scanner
@@ -95,7 +95,7 @@ class Service:
         self.stop: Any = None
         self._log_settings: tuple[tuple | None, dict] | None = None
         self.logs = access.Log(instance.logs_dir, self.log_settings, self.no_secret)
-        self.activity = Activity(self.logs)
+        self.activity = Activity(self.logs, instance.logged_as)
         self.health = Health(instance.root, instance.paused_file, chosen=self.chosen, folders=lambda: settings.vacuum_version(instance), interval=lambda: self.time("distill", "interval"), record=self.logs.did)
 
     def chosen(self) -> str | None:
@@ -145,9 +145,9 @@ class Service:
     def list_clients(self, user: str | None = None) -> list[dict]:
         """Every client, or a user's, with its user's name, when it was last used, and whether its token still works."""
         names = {user.id: user.name for user in self.users.all()}
-        last, now = self.activity.used_clients(), datetime.now().astimezone()
+        last, now, spaces = self.activity.used_clients(), datetime.now().astimezone(), self.instance.spaces()
         return [
-            client.shown() | {"user": names.get(client.user or "", client.user), "last_used": last.get(client.id, client.last_used), "expired": client.expired(now)}
+            client.shown(spaces) | {"user": names.get(client.user or "", client.user), "last_used": last.get(client.id, client.last_used), "expired": client.expired(now)}
             for client in self.clients.all() if user is None or client.user == user
         ]  # fmt: skip
 
@@ -193,16 +193,15 @@ class Service:
 
         threading.Thread(target=reread, name="reindex", daemon=True).start()
 
-    def space(self, name: str, caller: Caller, need: str) -> Space:
-        """The named space, if the caller has what's needed in it; one it can't reach looks like one that doesn't exist.
-        _ names the caller's default space."""
-        if name == DEFAULT_PATH_SPACE:
-            name = self.default_space(caller)
-        if not caller.reaches(name):
-            raise SpaceError(f"there's no space named {name!r}")
-        if not caller.may(need, name):
-            raise ApiError(403, f"{'this client' if caller.client else 'you'} can't do this in space {name}: it needs {need}")
-        return self.instance.space(name)
+    def space(self, which: str, caller: Caller, need: str) -> Space:
+        """The space with this name or ID, if the caller has what's needed in it; one it can't reach looks like one that
+        doesn't exist. _ is the caller's default space."""
+        space = self.instance.space(self.default_space(caller) if which == DEFAULT_PATH_SPACE else which)
+        if not caller.reaches(space.id):
+            raise SpaceError(f"there's no space named {which!r}")
+        if not caller.may(need, space.id):
+            raise ApiError(403, f"{'this client' if caller.client else 'you'} can't do this in space {space.name}: it needs {need}")
+        return space
 
     def claims(self, space: Space, ids: list[str]) -> list[dict]:
         """The current text of each claim named that the space has, in the order asked."""
@@ -215,26 +214,52 @@ class Service:
         return [found[claim] for claim in ids if claim in found]
 
     def default_space(self, caller: Caller) -> str:
-        """The space a request that names none uses: me if the caller can reach it, or else its only one."""
-        if caller.reaches(DEFAULT_SPACE):
-            return DEFAULT_SPACE
-        if len(caller.spaces) == 1:
-            return caller.spaces[0]
-        raise ApiError(400, f"name a space: {', '.join(caller.spaces) or 'there are none you can use'}")
+        """The ID of the space a request that names none uses: the one its user chose if the caller can reach it, or else
+        the only one it can."""
+        spaces = {space: name for space, name in self.instance.spaces().items() if caller.reaches(space)}
+        chosen = caller.user.default_space if caller.user else None
+        if chosen in spaces:
+            return chosen
+        if len(spaces) == 1:
+            return next(iter(spaces))
+        raise ApiError(400, f"name a space: {', '.join(spaces.values()) or 'there are none you can use'}")
 
     def create_space(self, name: str, description: str | None, team: bool, caller: Caller) -> Space:
         """Makes a space, which whoever made it manages."""
         with self._lock:
             space = self.instance.create_space(name, description, team)
         if caller.user:
-            self.users.change(caller.user.id, spaces={**caller.user.spaces, name: "manager"})
+            self.users.change(caller.user.id, spaces={**caller.user.spaces, space.id: "manager"})
+        return space
+
+    def rename_space(self, space: Space, name: str) -> Space:
+        """Gives a space another name, once what's writing to it is done. What names it by its ID goes on as before."""
+        with space.repo.write_lock():
+            with self._lock:
+                settings.vacuum_by_id(self.instance, space)
+                renamed = self.instance.rename_space(space, name)
+                index = self._indexes.get(space.id)
+            if index:
+                index.move(renamed)
+        return renamed
+
+    def choose_default_space(self, which: str, caller: Caller) -> Space:
+        """Has a user, and what they connect, use this space when they name none. The vacuum's list goes on naming the
+        one it used."""
+        space = self.instance.space(which)
+        if caller.user is None or not caller.reaches(space.id):
+            raise SpaceError(f"there's no space named {which!r}")
+        owner = self.users.owner()
+        if owner and owner.id == caller.user.id and (before := self.vacuum_space(None)):
+            settings.vacuum_by_id(self.instance, before, unnamed=True)
+        self.users.change(caller.user.id, default_space=space.id)
         return space
 
     def index(self, space: Space) -> Index:
         with self._lock:
-            index = self._indexes.get(space.name)
+            index = self._indexes.get(space.id)
             if index is None:
-                index = self._indexes[space.name] = Index(space, self.search.model)
+                index = self._indexes[space.id] = Index(space, self.search.model)
             return index
 
     def ask(
@@ -322,8 +347,8 @@ class Service:
                 return 0
             before, now, text = change
             removed = 0
-            if before.folders and before.space in self.instance.space_names():
-                space = self.instance.space(before.space)
+            space = self.vacuum_space(before.space) if before.folders else None
+            if space:
                 left = [
                     {**row, "tool": tool}
                     for tool in sorted({folder.tool for folder in before.folders})
@@ -334,6 +359,12 @@ class Service:
                     removed = self._uncollect(space, left)
             settings.vacuum_known(self.instance, text)
             return removed
+
+    def vacuum_space(self, which: str | None) -> Space | None:
+        """The space that a vacuum.yaml names, or the owner's default if it names none. None if there's no such space."""
+        with contextlib.suppress(SpaceError, ApiError):
+            return self.instance.space(which or self.default_space(self.callers.owner()))
+        return None
 
     def _uncollect(self, space: Space, left: list[dict]) -> int:
         """Records files as no longer collected, and returns how many claims went with them."""
@@ -346,7 +377,7 @@ class Service:
         self.refresh(space)
         done = [entry for entry in review.applied_changes(space.repo) if entry["change"] in result["changes"]]
         removed = sum(changes.op_counts(entry["ops"]).get("remove_claim", 0) for entry in done)
-        self.logs.did("clean", "uncollected", space=space.name, changes=result["changes"], sources=[entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"])
+        self.logs.did("clean", "uncollected", space=space, changes=result["changes"], sources=[entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"])
         return removed
 
     def close_replaced(self, space: Space, newest: frozenset[str] = frozenset()) -> None:
@@ -357,7 +388,7 @@ class Service:
             for line in done.values():
                 log.info("%s: space %s: %s", mode, space.name, line)
             if done:
-                self.logs.did("clean", mode, space=space.name, changes=done, **how)
+                self.logs.did("clean", mode, space=space, changes=done, **how)
 
     def worksheet(self, space: Space, change: str | None) -> dict:
         sheet = distill.worksheet(self.index(space), self.worksheets, change)
@@ -370,7 +401,7 @@ class Service:
         if not isinstance(worksheet_id, str):
             raise ApiError(400, "worksheet is required, as the worksheet's ID")
         result = distill.submit(space, self.index(space), self.worksheets, worksheet_id, submission, agent)
-        if self._stage.get(space.name) is not None and result["status"] != "invalid":
+        if self._stage.get(space.id) is not None and result["status"] != "invalid":
             try:
                 self.defrag(space, wait=True)
             except Exception:
@@ -379,10 +410,10 @@ class Service:
 
     def erase(self, space: Space, source: str, key: str, name: str) -> dict:
         """Erases a source for good, as erase.preview() showed it."""
-        if self.health.distilling(space.name):
+        if self.health.distilling(space.id):
             raise ApiError(409, "a change is being distilled, and what the model answers can quote its source; pause distilling or wait for it to finish, then try again")
         result = erase.erase(space, source, key, name, self.index(space).rebuild, self.instance.failed_runs)
-        self.worksheets.forget(space.name)
+        self.worksheets.forget(space.id)
         return result
 
     def finish_erasing(self, space: Space) -> None:
@@ -392,7 +423,7 @@ class Service:
         try:
             erase.finish(space, self.index(space).rebuild, self.instance.failed_runs)
             log.info("erase: space %s: finished one that was interrupted", space.name)
-            self.logs.did("erase", space=space.name)
+            self.logs.did("erase", space=space)
         except Exception:
             log.exception("finishing an erase in space %s failed", space.name)
 
@@ -423,8 +454,8 @@ class Service:
         """The MCP server instructions for what the caller may do, then one summary line for each space it can read,
         unless `spaces` is off."""
         lines = []
-        for name in self.instance.space_names() if spaces else ():
-            if not (caller.may(ASK, name) or caller.may(VIEW, name)):
+        for space, name in self.instance.spaces().items() if spaces else ():
+            if not (caller.may(ASK, space) or caller.may(VIEW, space)):
                 continue
             try:
                 line = summary(self.index(self.instance.space(name)))
@@ -439,32 +470,40 @@ class Service:
     def spaces(self, caller: Caller) -> list[dict]:
         """The spaces the caller can reach."""
         result = []
-        for name in filter(caller.reaches, self.instance.space_names()):
-            config = self.instance.space(name).config
-            result.append({"name": name, "description": " ".join(config["description"].split())})
+        for space, name in self.instance.spaces().items():
+            if caller.reaches(space):
+                config = self.instance.space(space).config
+                result.append({"id": space, "name": name, "description": " ".join(config["description"].split())})
         return result
 
     def queued(self, state: dict, spaces: Iterable[str] | None = None) -> int:
         """How many changes a distill watcher has left, by what it reported: the queued ones in its space, or in
-        every space, without the one it's on and those it gave up on. spaces counts only the ones in those."""
+        every space, without the one it's on and those it gave up on. spaces, by ID, counts only the ones in those."""
         aside = {(item.get("space"), item.get("change")) for item in [state.get("working"), *(state.get("failures") or [])] if isinstance(item, dict)}
         count = 0
-        for name in self.instance.space_names():
-            if state.get("space") in (None, name) and (spaces is None or name in spaces):
+        for space in self.instance.spaces():
+            if state.get("space") in (None, space) and (spaces is None or space in spaces):
                 with contextlib.suppress(SpaceError, GitError):
-                    found = changes.open_changes(self.instance.space(name).repo)
-                    count += sum(change.status == "queued" and (name, change.id) not in aside for change in found)
+                    found = changes.open_changes(self.instance.space(space).repo)
+                    count += sum(change.status == "queued" and (space, change.id) not in aside for change in found)
         return count
 
+    def by_id(self, state: dict, caller: Caller) -> dict:
+        """A watcher's report, with the ID of each space it names."""
+        ids = {name: space for space, name in self.instance.spaces().items()}
+        with contextlib.suppress(ApiError):
+            ids[DEFAULT_PATH_SPACE] = self.default_space(caller)
+        return _with_spaces(state, ids)
+
     def named(self, state: dict) -> dict:
-        """A distill watcher's report, with the name of the change it's on."""
+        """A watcher's report, with the name of each space, and of the change it's on."""
         working = state.get("working")
-        if not isinstance(working, dict):
-            return state
-        name = None
-        with contextlib.suppress(SpaceError, GitError):
-            name = review.name(self.instance.space(str(working.get("space"))).repo, str(working.get("change")))
-        return {**state, "working": {**working, "name": name}}
+        if isinstance(working, dict):
+            name = None
+            with contextlib.suppress(SpaceError, GitError):
+                name = review.name(self.instance.space(str(working.get("space"))).repo, str(working.get("change")))
+            state = {**state, "working": {**working, "name": name}}
+        return _with_spaces(state, self.instance.spaces())
 
     def upkeep(self) -> None:
         """One round of upkeep in every space: disputes settled by time, and waiting changes past apply_after. Deletes log files that
@@ -474,6 +513,7 @@ class Service:
             self.logs.expire()
         except OSError:
             log.exception("deleting old log files failed")
+        self.instance.identify()
         self.activity.catch_up()
         try:
             self.check_collected()
@@ -493,11 +533,11 @@ class Service:
             except Exception:
                 log.exception("following or defragging space %s failed", name)
             if done["over"]:
-                self.logs.did("settle", space=name, claims=done["over"], pages=done["over"].values())
+                self.logs.did("settle", space=space, claims=done["over"], pages=done["over"].values())
             for item in done["settled"]:
-                self.logs.did("settle", space=name, claims=[*item["kept"], *item["removed"]], pages=item["pages"], changes=[item["change"]])
+                self.logs.did("settle", space=space, claims=[*item["kept"], *item["removed"]], pages=item["pages"], changes=[item["change"]])
             for item in done["expired"]:
-                self.logs.did("apply", space=name, changes=[item["change"]], **({} if item["status"] == "applied" else {"outcome": "failed", "reason": "conflict"}))
+                self.logs.did("apply", space=space, changes=[item["change"]], **({} if item["status"] == "applied" else {"outcome": "failed", "reason": "conflict"}))
             if done["settled"] or done["over"] or done["expired"]:
                 self.refresh(space)
 
@@ -507,11 +547,11 @@ class Service:
         with self._following:
             index = self.index(space)
             key, open_changes = self._stands(space)
-            aside = self.health.set_aside(space.name)
-            if self._followed.get(space.name) == key or any(change.status == "queued" and change.id not in aside for change in changes.open_changes(space.repo)):
+            aside = self.health.set_aside(space.id)
+            if self._followed.get(space.id) == key or any(change.status == "queued" and change.id not in aside for change in changes.open_changes(space.repo)):
                 return 0
             if done := follow.withdraw(space, index):
-                self.logs.did("clean", "withdrawn", space=space.name, claims=done["removed"], pages=done["pages"], changes=[done["change"]])
+                self.logs.did("clean", "withdrawn", space=space, claims=done["removed"], pages=done["pages"], changes=[done["change"]])
                 self.refresh(space)
             checks = space.config["check"]
             if not checks["enabled"] or self.chosen() is None or "distill" in self.health.paused:
@@ -519,10 +559,10 @@ class Service:
             found = follow.to_check(space, index)
             if not found:
                 if index.progress is None or index.progress[0] == index.progress[1]:
-                    self._followed[space.name] = self._stands(space)[0]
+                    self._followed[space.id] = self._stands(space)[0]
                 return 0
             opened = follow.open_checks(space, found[: checks["limit"]])
-            self.logs.did("check", "open", space=space.name, changes=[receipt["change"] for receipt in opened])
+            self.logs.did("check", "open", space=space, changes=[receipt["change"] for receipt in opened])
             self.refresh(space)
             return len(opened)
 
@@ -538,18 +578,18 @@ class Service:
     def fragmentation(self, space: Space) -> defrag.State:
         """The space's fragmentation and what a run would look at, worked out again when its index or settings change."""
         index = self.index(space)
-        aside = self.health.set_aside(space.name)
+        aside = self.health.set_aside(space.id)
         key = (self._stands(space)[0], aside)
-        kept = self._fragmentation.get(space.name)
+        kept = self._fragmentation.get(space.id)
         if kept is None or kept[0] != key:
-            kept = self._fragmentation[space.name] = (key, defrag.look(space, index, aside))
+            kept = self._fragmentation[space.id] = (key, defrag.look(space, index, aside))
         return kept[1]
 
     def defragging(self, space: Space) -> dict:
         """The space's state, whether a run is under way, between stages included, and how many of the stage's changes are done."""
         state = self.fragmentation(space)
-        opened = self._opened.get(space.name, 0)
-        return {**state.as_dict(), "running": state.open > 0 or self._stage.get(space.name) is not None, "done": max(0, opened - state.open) if state.open else 0}
+        opened = self._opened.get(space.id, 0)
+        return {**state.as_dict(), "running": state.open > 0 or self._stage.get(space.id) is not None, "done": max(0, opened - state.open) if state.open else 0}
 
     def defrag(self, space: Space, wait: bool = False) -> list[dict]:
         """Opens changes for the next stage of a run that has any, and returns their receipts; with wait, a new run only
@@ -557,23 +597,23 @@ class Service:
         with self._defragging:
             now = datetime.now().astimezone()
             if joined := distill.join_pages(space, self.index(space), self.worksheets):
-                self.logs.did("distill", "submit", space=space.name, changes=joined)
+                self.logs.did("distill", "submit", space=space, changes=joined)
                 self.refresh(space)
-            stage = self._stage.get(space.name)
+            stage = self._stage.get(space.id)
             if wait:
                 if self.chosen() is None or "distill" in self.health.paused:
                     return []
                 state = self.fragmentation(space)
                 unread = state.fragmentation is None and state.claims > 1 and self.index(space).model() is not None
-                if unread or state.open or (stage is None and not defrag.due(state, self._defragged.get(space.name), now)):
+                if unread or state.open or (stage is None and not defrag.due(state, self._defragged.get(space.id), now)):
                     return []
-            receipts, following = defrag.run(space, self.index(space), stage or 0, aside=self.health.set_aside(space.name))
-            self._defragged[space.name] = now
-            self._stage[space.name] = following
+            receipts, following = defrag.run(space, self.index(space), stage or 0, aside=self.health.set_aside(space.id))
+            self._defragged[space.id] = now
+            self._stage[space.id] = following
             if receipts:
-                self._opened[space.name] = len(receipts)
+                self._opened[space.id] = len(receipts)
                 if wait:
-                    self.logs.did("defrag", "open", space=space.name, changes=[receipt["change"] for receipt in receipts])
+                    self.logs.did("defrag", "open", space=space, changes=[receipt["change"] for receipt in receipts])
                 self.refresh(space)
             return receipts
 
@@ -588,6 +628,15 @@ class Service:
             for index in self._indexes.values():
                 index.close()
             self._indexes.clear()
+
+
+def _with_spaces(state: dict, spaces: Mapping[str, str]) -> dict:
+    """A watcher's report, with each space it names put as spaces says."""
+
+    def put(item: Any) -> Any:
+        return {**item, "space": spaces.get(item["space"], item["space"])} if isinstance(item, dict) and isinstance(item.get("space"), str) else item
+
+    return {name: [put(item) for item in value] if name in ("failures", "runs") and isinstance(value, list) else put(value) for name, value in put(state).items()}
 
 
 def check_files(instance: Instance, users: Users, clients: Clients) -> None:

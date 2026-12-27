@@ -66,7 +66,7 @@ class WorksheetError(Exception):
 
 @dataclass
 class Worksheet:
-    """A worksheet handed out, with what's needed to check the answer against it."""
+    """A worksheet handed out, with what's needed to check the answer against it. space is the space's ID."""
 
     id: str
     space: str
@@ -157,7 +157,7 @@ def build(
     else:
         row = con.execute("SELECT id, head, status FROM change WHERE id = ?", [change]).fetchone()
         if row is None:
-            raise WorksheetError(f"space {snapshot.space} has no open change {change}")
+            raise WorksheetError(f"space {snapshot.space.name} has no open change {change}")
         if row[2] != "queued":
             raise WorksheetError(f"change {change} is {row[2]}: it waits for review, not for a distill run")
         if con.execute(f"SELECT count(*) FROM ({DELETIONS_ONLY}) WHERE change = ?", [change]).fetchone()[0]:
@@ -245,7 +245,7 @@ def build(
     document = {
         "schema": "knowr.worksheet/0",
         "worksheet": worksheet_id,
-        "space": f"{snapshot.space}: {snapshot.config['description']}",
+        "space": f"{snapshot.space.name}: {snapshot.config['description']}",
         "instructions": INSTRUCTIONS,
         "today": today,
         "sources": sources,
@@ -258,7 +258,7 @@ def build(
     if parts:
         document["parts"] = parts
     lint = frozenset(f"s{number}" for number, row in enumerate(rows, start=1) if row[3] == "lint")
-    return Worksheet(worksheet_id, snapshot.space, change_id, base, head, refs, document, left_out=left_out, referred=frozenset(referred), lint=lint, names=names)
+    return Worksheet(worksheet_id, snapshot.space.id, change_id, base, head, refs, document, left_out=left_out, referred=frozenset(referred), lint=lint, names=names)
 
 
 def _defrag(snapshot: Snapshot, worksheet_id: str, change_id: str, base: str, head: str, path: str, blob: str, today: str, facts: Mapping[str, ClaimInfo]) -> Worksheet:
@@ -272,7 +272,7 @@ def _defrag(snapshot: Snapshot, worksheet_id: str, change_id: str, base: str, he
     document = {
         "schema": "knowr.worksheet/0",
         "worksheet": worksheet_id,
-        "space": f"{snapshot.space}: {snapshot.config['description']}",
+        "space": f"{snapshot.space.name}: {snapshot.config['description']}",
         "instructions": DEFRAG_INSTRUCTIONS,
         "today": today,
         "answer_with": list(DEFRAG_OPS[group.kind]),
@@ -302,7 +302,7 @@ def _defrag(snapshot: Snapshot, worksheet_id: str, change_id: str, base: str, he
         "claims": claims,
         "truncated": False,
     }
-    return Worksheet(worksheet_id, snapshot.space, change_id, base, head, {"s1": (path, 1)}, document, lint=frozenset({"s1"}), group=group)
+    return Worksheet(worksheet_id, snapshot.space.id, change_id, base, head, {"s1": (path, 1)}, document, lint=frozenset({"s1"}), group=group)
 
 
 def _outline(snapshot: Snapshot, pages: list[str], details: dict[str, dict]) -> list[dict]:

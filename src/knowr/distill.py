@@ -117,7 +117,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
     """Checks a submission and, if it passes, commits it; returns the problems or what was committed. The answer for a
     join is always the one knowr works out, without the claims that can't move."""
     sheet = worksheets.get(worksheet_id)
-    if sheet is None or sheet.space != space.name:
+    if sheet is None or sheet.space != space.id:
         raise DistillError(404, f"there's no worksheet {worksheet_id} in space {space.name}; ask for a new one")
     repo = space.repo
     with repo.write_lock():

@@ -14,6 +14,7 @@ from knowr.access import Log, Record, Text
 from knowr.activity import Activity, Filter, LogError
 
 NOON = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+IDS = {"me": "s_mmmmmmmmmmmm", "boats": "s_bbbbbbbbbbbb"}
 
 
 @pytest.fixture
@@ -41,7 +42,7 @@ def activity(log):
 def record(clock, action: str = "ask", **values) -> Record:
     """A record made at the clock's time, with an ID from the same time."""
     made = int(clock.now.timestamp() * 1000)
-    found = Record(action=action, time=access.stamp(clock.now), **{"space": "me", "client": "codex", "client_id": f"codex@{values.get('token') or 'local'}", "interface": "mcp", "status": 200, **values})
+    found = Record(action=action, time=access.stamp(clock.now), **{"space": "me", "space_id": IDS.get(values.get("space", "me")), "client": "codex", "client_id": f"codex@{values.get('token') or 'local'}", "interface": "mcp", "status": 200, **values})
     found.id = str(UUID(int=made << 80 | UUID(found.id).int & (1 << 80) - 1))
     return found
 
@@ -118,7 +119,7 @@ def test_records_are_filtered_by_time_and_field(log, activity, clock):
     [refused] = written(log, clock, [NOON + timedelta(minutes=2)], action="tell", outcome="refused", status=422)
     find = lambda **fields: ids(activity.find(Filter(fields=fields)))
     assert find(trigger=["prompt"]) == [asked] and find(type=["write"]) == [refused, told]
-    assert find(type=["write"], outcome=["ok", "failed"]) == find(space=["boats"]) == [told]
+    assert find(type=["write"], outcome=["ok", "failed"]) == find(space=["boats"]) == find(space=[IDS["boats"]]) == [told]
     assert find(trigger=["call", "prompt"]) == [refused, told, asked] and find(client=["none"]) == []
     assert ids(activity.find(Filter(since=NOON + timedelta(minutes=1), until=NOON + timedelta(minutes=2)))) == [told]
     with pytest.raises(ValueError, match="no colour"):
@@ -174,9 +175,9 @@ def test_uses_count_what_was_asked_for_and_starts_apart(log, activity, clock):
     for values in ({"trigger": "auto"}, {"outcome": "refused"}, {"action": "view"}, {"space": "boats"}):
         written(log, clock, [NOON], **{"claims": ["k222222"], "pages": [kiln], **values})
     at = lambda moment: moment.astimezone().isoformat(timespec="seconds")
-    assert activity.used("me", "page") == {kiln: {"last": at(NOON - timedelta(days=1)), "times": 2, "starts": 0}, rules: {"last": None, "times": 0, "starts": 1}}
-    assert activity.used("me", "claim", ["k222222", "k999999"]) == {"k222222": {"last": at(NOON - timedelta(days=100)), "times": 0, "starts": 0}}
-    assert activity.used("me", "claim", []) == {} and set(activity.used("boats", "claim")) == {"k222222"}
+    assert activity.used(IDS["me"], "page") == {kiln: {"last": at(NOON - timedelta(days=1)), "times": 2, "starts": 0}, rules: {"last": None, "times": 0, "starts": 1}}
+    assert activity.used(IDS["me"], "claim", ["k222222", "k999999"]) == {"k222222": {"last": at(NOON - timedelta(days=100)), "times": 0, "starts": 0}}
+    assert activity.used(IDS["me"], "claim", []) == {} and set(activity.used(IDS["boats"], "claim")) == {"k222222"}
     assert activity.clients() == [{"id": "codex@local", "name": "codex"}] and activity.since() == "2025-11-30"
 
 
@@ -185,7 +186,7 @@ def test_each_day_is_added_up_once_until_it_grows(log, activity, clock, monkeypa
     added = []
     add = Activity._add
     monkeypatch.setattr(Activity, "_add", lambda self, day, path: added.append(day.day) or add(self, day, path))
-    times = lambda: activity.used("me", "claim")["k111111"]["times"]
+    times = lambda: activity.used(IDS["me"], "claim")["k111111"]["times"]
     assert times() == 6 and added == [5, 6, 7, 8, 9, 10]
     assert times() == 6 and len(added) == 6
     written(log, clock, [NOON], claims=["k111111"])
@@ -200,7 +201,7 @@ def test_a_line_that_isnt_a_record_is_left_out(log, activity, clock):
     with open(path, "ab") as file:
         file.write(b'{"version":1,"id":"\n\xff\xfe\n[]\n{}\n{"id":"x","time":"soon","claims":7}\n\n')
     [last] = written(log, clock, [NOON + timedelta(seconds=1)], claims=["k111111"])
-    assert ids(activity.find(Filter())) == [last, first] and activity.used("me", "claim")["k111111"]["times"] == 2
+    assert ids(activity.find(Filter())) == [last, first] and activity.used(IDS["me"], "claim")["k111111"]["times"] == 2
     assert activity.problem is None
 
 
@@ -239,6 +240,25 @@ def test_a_file_that_cant_be_read_is_no_problem_once_its_gone(log, activity, clo
     assert activity.problem is None
 
 
+def test_records_from_before_spaces_had_ids_count_for_the_space_they_name(log, clock, tmp_path):
+    before = written(log, clock, [NOON - timedelta(days=2), NOON - timedelta(days=1)], space_id=None, claims=["k111111"])
+    after = written(log, clock, [NOON], space="notes", space_id=IDS["me"], claims=["k111111"])
+    other = written(log, clock, [NOON], space_id="s_nnnnnnnnnnnn", claims=["k111111"])
+    unknown = written(log, clock, [NOON], space="gone", space_id=None, claims=["k111111"])
+    kept = [path.read_text() for path in sorted((tmp_path / "logs").glob("access/*/*/*"))]
+    activity = Activity(log, lambda: {"me": IDS["me"]})
+    at = lambda moment: moment.astimezone().isoformat(timespec="seconds")
+    assert activity.used(IDS["me"], "claim")["k111111"] == {"last": at(NOON), "times": 3, "starts": 0}
+    assert activity.used("s_nnnnnnnnnnnn", "claim")["k111111"]["times"] == 1
+    assert {space: week["searches"] for space, week in activity.recent()["week"].items()} == {IDS["me"]: 0, "s_nnnnnnnnnnnn": 0}
+    find = lambda **wanted: set(ids(activity.find(Filter(fields=wanted))))
+    assert find(space=[IDS["me"]]) == {*before, *after} and find(space=["me"]) == {*before, *other} and find(space=["gone"]) == set(unknown)
+    assert {item["space"] for item in activity.find(Filter(fields={"space": [IDS["me"]]}))["records"]} == {"me", "notes"}
+    assert activity.one(before[0])["record"]["space_id"] == IDS["me"] and activity.one(unknown[0])["record"]["space_id"] is None
+    assert [path.read_text() for path in sorted((tmp_path / "logs").glob("access/*/*/*"))] == kept
+    activity.close()
+
+
 def test_recent_use_adds_up_by_space_and_client(log, activity, clock):
     assert activity.recent() == {"week": {}, "searches": {"hour": 0, "average": None}, "vacuumed": {"hour": 0}, "refused": {"count": 0, "last": None}, "clients": []}
     write = lambda **values: log.write(record(clock, **values))
@@ -259,7 +279,7 @@ def test_recent_use_adds_up_by_space_and_client(log, activity, clock):
     write(action="tell", outcome="refused", status=403, client_id="c_laptop")
     found = activity.recent()
     names = ("sessions", "with_rules", "prompts", "with_notes", "searches", "nothing_close")
-    assert {space: tuple(counted[name] for name in names) for space, counted in found["week"].items()} == {"me": (2, 1, 1, 1, 1, 1), "boats": (0, 0, 0, 0, 1, 0)}
+    assert {space: tuple(counted[name] for name in names) for space, counted in found["week"].items()} == {IDS["me"]: (2, 1, 1, 1, 1, 1), IDS["boats"]: (0, 0, 0, 0, 1, 0)}
     assert (found["searches"], found["vacuumed"], found["refused"]["count"]) == ({"hour": 4, "average": 0.2}, {"hour": 3}, 2)
     [laptop] = found["clients"]
     assert (laptop["id"], laptop["client"], laptop["version"], laptop["requests"], datetime.fromisoformat(laptop["last"])) == ("c_laptop", "codex", "1.2", 2, NOON)
@@ -271,7 +291,7 @@ def test_a_week_starts_at_midnight_in_knowrs_time_zone(log, activity, clock, pac
         clock.now = datetime(2026, 3, 4, hour, 30, tzinfo=UTC)
         log.write(record(clock, trigger="session"))
     clock.now = NOON
-    assert activity.recent()["week"]["me"]["sessions"] == 1
+    assert activity.recent()["week"][IDS["me"]]["sessions"] == 1
 
 
 # A real service

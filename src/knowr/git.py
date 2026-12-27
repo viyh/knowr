@@ -37,6 +37,10 @@ class GitError(Exception):
     """A git command that failed."""
 
 
+class Moved(GitError):
+    """The repository isn't at its path any more."""
+
+
 class Import:
     """Commits on their way into git through one git fast-import process."""
 
@@ -247,11 +251,14 @@ class Repo:
 
     @contextmanager
     def write_lock(self) -> Iterator[None]:
-        """Holds the space's write lock, so git writes happen one at a time."""
+        """Holds the space's write lock, so git writes happen one at a time. Raises Moved if the space was renamed while
+        this waited for it."""
         lock_path = self.root / ".git" / "knowr.lock"
         with open(lock_path, "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             try:
+                if not lock_path.exists() or not os.path.samestat(os.fstat(lock.fileno()), lock_path.stat()):
+                    raise Moved(f"{self.root.name} was renamed")
                 yield
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)

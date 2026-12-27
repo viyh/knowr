@@ -7,7 +7,7 @@
 
 ## Commands
 
-[Installing knowr](getting-started.md#1-install-knowr) puts `knowr` on your computer. Sign in with `knowr login` before the commands that need to know who you are. Commands that work on a space take `--space S`; the default is `me`. `knowr COMMAND --help` lists every option.
+[Installing knowr](getting-started.md#1-install-knowr) puts `knowr` on your computer. Sign in with `knowr login` before the commands that need to know who you are. Commands that work on a space take `--space S`, a name or an ID; without it, they use [your default space](maintaining.md#rename-a-space-or-choose-your-default). `knowr COMMAND --help` lists every option.
 
 ### Install and run
 
@@ -83,8 +83,11 @@
 
 | Command | Does |
 |---|---|
-| `knowr space list` | List spaces and their descriptions |
+| `knowr space list` | List spaces, their IDs, and their descriptions |
 | `knowr space create NAME [--description TEXT] [--team]` | Make a space; a team space redacts what looks like personal data (`--team` is unstable) |
+| `knowr space rename SPACE NAME` | [Rename a space](maintaining.md#rename-a-space-or-choose-your-default) |
+| `knowr space default [SPACE]` | Show your default space, or choose another |
+| `knowr space id [SPACE]` | Print a space's ID, which stays when it's renamed |
 | `knowr index --rebuild` | Rebuild the index from git |
 | `knowr schema NAME` | Print a JSON Schema (`envelope`, `operations`, `defrag-operations`, `receipt`, `vacuum`, `preset`, `worksheet`, `access`, or `debug`), or a guide for the agent that distills: `instructions`, or `defrag` |
 

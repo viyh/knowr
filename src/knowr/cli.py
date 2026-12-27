@@ -17,7 +17,8 @@ from knowr.permissions import CLIENT_TYPES, PERMISSIONS
 from knowr.screen import Look, op_counts, folded, render, source_lines, local_minute
 from knowr.words import plural
 
-DEFAULT_SPACE = "me"
+DEFAULT_SPACE = "_"
+"""The space of whoever runs a command that names none, as knowr space default shows it."""
 HOST_SCRIPTS = Path("/opt/knowr/share/scripts")
 """Where the image keeps the scripts that run on the host."""
 SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet", "defrag-operations", "instructions", "defrag", "access", "debug")
@@ -42,7 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
     share.add_argument("claims", nargs="*", metavar="CLAIM", help="claim IDs whose current text to send")
     share.add_argument("--text", help="text to send instead of claims; - reads standard input")
     share.add_argument("--to", required=True, metavar="SPACE", help="the space to send to")
-    share.add_argument("--from", dest="source", default=DEFAULT_SPACE, metavar="SPACE", help=f"the space the claims are in (default: {DEFAULT_SPACE})")
+    share.add_argument("--from", dest="source", default=DEFAULT_SPACE, metavar="SPACE", help="the space the claims are in (default: your default space)")
     share.add_argument("--url", help="another knowr's URL, such as https://knowr.example.com; the token comes from KNOWR_SHARE_TOKEN")
     share.add_argument("--note", help="a note to send with it")
     share.add_argument("--yes", action="store_true", help="send it even if it looks like it holds personal data")
@@ -56,7 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     ask = commands.add_parser("ask", help="search a space, fetch a page, or show the standing rules and topic map")
     ask.add_argument("query", nargs="*", help="what to look for; leave it out for the standing rules and topic map")
-    ask.add_argument("--space", default=DEFAULT_SPACE, help=f"the space to ask (default: {DEFAULT_SPACE})")
+    ask.add_argument("--space", default=DEFAULT_SPACE, help="the space to ask (default: your default space)")
     ask.add_argument("--page", help="a page or raw source to fetch whole, such as pages/reference/ssh.md")
     ask.add_argument("--map", action="store_true", help="show only the topic map's entries that match")
     ask.add_argument("--budget", type=int, help="the most tokens to return")
@@ -65,7 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     tell = commands.add_parser("tell", help="push text into a space and print a receipt")
     tell.add_argument("file", nargs="?", help="a file to read, or - for standard input")
-    tell.add_argument("--space", default=DEFAULT_SPACE, help=f"the space to tell (default: {DEFAULT_SPACE})")
+    tell.add_argument("--space", default=DEFAULT_SPACE, help="the space to tell (default: your default space)")
     tell.add_argument("--note", help="a short note to keep with the source")
     tell.add_argument("--confirm-personal-data", action="store_true", help="keep personal data the space would otherwise ask about")
 
@@ -82,7 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
     create = actions.add_parser("add", help="add a client and print its token, once")
     create.add_argument("name", help="lowercase letters, digits, dots, and dashes")
     create.add_argument("--type", choices=CLIENT_TYPES, default="agent", help="what it is, which limits what it can be allowed (default: agent)")
-    create.add_argument("--space", action="append", dest="spaces", help=f"a space it can use; repeat for more (default: {DEFAULT_SPACE})")
+    create.add_argument("--space", action="append", dest="spaces", help="a space it can use; repeat for more (default: your default space)")
     create.add_argument("--every-space", action="store_true", help="with --type distill, let it use every space, new ones too")
     create.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do; repeat for more (default for an agent: ask and tell)")
     create.add_argument("--expires", metavar="TIME", help="when it stops working, such as 2026-03-04T08:00:00Z; automation needs one")
@@ -115,13 +116,20 @@ def build_parser() -> argparse.ArgumentParser:
     user_remove = user_actions.add_parser("remove", help="remove a user and their clients; what they added stays")
     user_remove.add_argument("name")
 
-    space = commands.add_parser("space", help="list or create spaces")
+    space = commands.add_parser("space", help="list, create, or rename spaces, or choose your default")
     space_actions = space.add_subparsers(dest="action", metavar="ACTION", required=True)
-    space_actions.add_parser("list", help="list spaces and their descriptions")
+    space_actions.add_parser("list", help="list spaces, their IDs, and their descriptions")
     space_create = space_actions.add_parser("create", help="create a space")
     space_create.add_argument("name", help="lowercase letters, digits, and dashes, at most 32")
     space_create.add_argument("--description", help="what belongs in the space; agents see it")
     space_create.add_argument("--team", action="store_true", help="a team's space: text that looks like personal data is redacted (unstable)")
+    space_rename = space_actions.add_parser("rename", help="give a space another name; its ID, and who can use it, stay")
+    space_rename.add_argument("space", help="its name or ID")
+    space_rename.add_argument("name", help="lowercase letters, digits, and dashes, at most 32")
+    space_default = space_actions.add_parser("default", help="show or choose the space that you, and what you connect, use when you name none")
+    space_default.add_argument("space", nargs="?", help="its name or ID (default: show the chosen one)")
+    space_id = space_actions.add_parser("id", help="print a space's ID, which stays when it's renamed")
+    space_id.add_argument("space", nargs="?", default=DEFAULT_SPACE, help="its name (default: your default space)")
 
     index = commands.add_parser("index", help="rebuild the index from git")
     index.add_argument("--rebuild", action="store_true", required=True, help="delete the index and build it again")
@@ -131,7 +139,7 @@ def build_parser() -> argparse.ArgumentParser:
     vacuum.add_argument("preset", nargs="?", choices=preset_names(), help="a known tool's files, mounted at ROOT/<preset>")
     vacuum.add_argument("--folders", metavar="FILE", help="a vacuum file (vacuum.yaml), or - to read one from standard input")
     vacuum.add_argument("--mounted", help="without a preset or --folders, the mounts knowr-vacuum made, as --mounts marks them")
-    vacuum.add_argument("--space", help=f"the space to push to (default: the vacuum file's, or {DEFAULT_SPACE})")
+    vacuum.add_argument("--space", help="the space to push to (default: the vacuum file's, or your default space)")
     vacuum.add_argument("--host-path", help="with a preset, its folder on the host as origins show it (default: the preset's, such as ~/.claude)")
     vacuum.add_argument("--root", default="/folders", help="where folders are mounted (default: /folders)")
     modes = vacuum.add_mutually_exclusive_group()
@@ -143,7 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     hook = commands.add_parser("hook", help="print context from knowr for an agent's hook, given the hook's event on standard input")
     hook.add_argument("tool", choices=hooks.TOOLS)
-    hook.add_argument("--space", default=DEFAULT_SPACE, help=f"the space to read (default: {DEFAULT_SPACE})")
+    hook.add_argument("--space", default=DEFAULT_SPACE, help="the space to read (default: your default space)")
     hook.add_argument("--budget", type=int, default=hooks.BUDGET, help=f"the most tokens of notes added to a prompt (default: {hooks.BUDGET})")
     hook.add_argument(
         "--start-budget", type=int, default=hooks.MAX_BUDGET, help=f"the most tokens of map at session start (default and most: {hooks.MAX_BUDGET})"
@@ -151,7 +159,7 @@ def build_parser() -> argparse.ArgumentParser:
     hook.add_argument("--min-terms", type=int, default=hooks.MIN_TERMS, help=f"how many of a prompt's words a note must have, in its text, its headings, or its page's title or keywords, to be added (default: {hooks.MIN_TERMS})")
 
     distill = commands.add_parser("distill", help="print a worksheet for a queued change, or submit operations for one")
-    distill.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    distill.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     distill.add_argument("--change", help="the queued change to distill (default: the oldest)")
     distill.add_argument("--worksheet", help="submit operations for this worksheet")
     distill.add_argument("--ops", metavar="FILE", help="the operations to submit, as JSON, or - for standard input")
@@ -172,18 +180,18 @@ def build_parser() -> argparse.ArgumentParser:
     use.add_argument("--search", action="store_true", help="the model that searches by meaning: built-in, or a search model in models.yaml")
 
     review = commands.add_parser("review", help="approve or reject queued and waiting changes, in an interactive terminal")
-    review.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    review.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     review.add_argument("--as", dest="reviewer", help="the name to record as the reviewer, when no one is signed in (default: $KNOWR_REVIEWER, or owner)")
 
     commands.add_parser("ui", help="print the web UI's address")
 
     recent = commands.add_parser("recent", help="list the changes that applied lately, newest first")
-    recent.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    recent.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     recent.add_argument("--since", default="7d", help="how far back, in hours, days, or weeks, such as 12h, 7d, or 2w (default: 7d)")
 
     show = commands.add_parser("show", help="show one change, open or applied, as the review screen does")
     show.add_argument("change", help="the change's ID, such as c7c2m9q4h")
-    show.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    show.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     show.add_argument("--source", action="store_true", help="show every line of its sources")
 
     undo = commands.add_parser("undo", help="undo an applied change, or what one user's agents applied lately, in new commits on main")
@@ -192,23 +200,23 @@ def build_parser() -> argparse.ArgumentParser:
     undo.add_argument("--since", default="7d", help="with --user, how far back, such as 12h, 7d, or 2w (default: 7d)")
     undo.add_argument("--reason", required=True, help="why, recorded in the commit")
     undo.add_argument("--redo", action="store_true", help="also send its sources back to be distilled again")
-    undo.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    undo.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     undo.add_argument("--as", dest="reviewer", help="the name to record, when no one is signed in (default: $KNOWR_REVIEWER, or owner)")
 
     for command, text in (("archive", "set a claim, or a page and its subpages, aside: searches and agents leave it out"), ("unarchive", "bring back an archived claim, or a page and its subpages")):
         aside = commands.add_parser(command, help=text)
         aside.add_argument("target", help="a claim's ID, such as kq7m2xa, or a page, such as pages/reference/boat.md")
-        aside.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+        aside.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
         aside.add_argument("--as", dest="reviewer", help="the name to record, when no one is signed in (default: $KNOWR_REVIEWER, or owner)")
 
     gone = commands.add_parser("erase", help="erase a source for good, with its claims and every trace in the space's history; this can't be undone")
     gone.add_argument("source", help="the source's path, such as raw/2026/12/2026-12-12-build-box-ssh-3f9a2c1d.md")
     gone.add_argument("--dry-run", action="store_true", help="only show what would go")
-    gone.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    gone.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     gone.add_argument("--as", dest="reviewer", help="the name to record, when no one is signed in (default: $KNOWR_REVIEWER, or owner)")
 
     recheck = commands.add_parser("recheck", help="decide each waiting change again under the current approval rules, applying what now passes")
-    recheck.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    recheck.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     recheck.add_argument("--dry-run", action="store_true", help="show what would change, and change nothing")
 
     for action, text in (("pause", "make the vacuum or distilling wait until it's resumed"), ("resume", "let the paused vacuum or distilling go on"), ("restart", "restart the vacuum or the distill watcher")):
@@ -218,11 +226,11 @@ def build_parser() -> argparse.ArgumentParser:
             control.add_argument("--folder", metavar="NAME", help="with vacuum, only this folder of it (default: all of them)")
 
     lint = commands.add_parser("lint", help="check a space for stale claims, missing sources, duplicates, broken links, and old changes")
-    lint.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    lint.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     lint.add_argument("--worksheet", action="store_true", help="open a change for the findings that need judgment, for a distill run to resolve")
 
     defrag = commands.add_parser("defrag", help="merge claims that say the same, and move scattered ones to their subject's page")
-    defrag.add_argument("--space", default=DEFAULT_SPACE, help=f"the space (default: {DEFAULT_SPACE})")
+    defrag.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     defrag.add_argument("--dry-run", action="store_true", help="only show how fragmented the space is and what there is to look at")
 
     schema = commands.add_parser("schema", help="print one of knowr's JSON Schemas")
@@ -362,17 +370,18 @@ def cmd_share(args: argparse.Namespace) -> int:
         raise UsageError("give claim IDs or --text")
     local = Client()
     if args.claims:
+        source = _known_space(local, args.source)["name"]
         got = local.post("s", args.source, "claims", body={"ids": args.claims})
         if got["missing"]:
-            raise UsageError(f"space {args.source} has no current claim {', '.join(got['missing'])}")
+            raise UsageError(f"space {source} has no current claim {', '.join(got['missing'])}")
         text = "".join(f"- {claim['text']}\n" for claim in got["claims"])
-        note = f"shared from space {args.source}: {', '.join(args.claims)}"
+        note = f"shared from space {source}: {', '.join(args.claims)}"
     else:
         text = sys.stdin.read() if args.text == "-" else args.text
         if not text.strip():
             raise UsageError("there's no text to send")
         text = text if text.endswith("\n") else text + "\n"
-        note = f"shared from space {args.source}"
+        note = "shared" if args.source == DEFAULT_SPACE else f"shared from space {args.source}"
     hits = personal.find(text)
     if hits and not args.yes:
         for hit in hits:
@@ -499,7 +508,7 @@ def cmd_client(args: argparse.Namespace) -> int:
     if args.action == "add":
         if args.kept and args.every_space:
             raise UsageError("--kept checks the spaces that --space names, so it can't go with --every-space")
-        if args.kept and (token := _still_works(sys.stdin.read(200).strip(), args.spaces or [DEFAULT_SPACE])):
+        if args.kept and (token := _still_works(sys.stdin.read(200).strip(), _space_ids(client, args.spaces or [DEFAULT_SPACE]))):
             print(token)
             return 0
         from knowr.connect import on_computer
@@ -530,14 +539,36 @@ def cmd_client(args: argparse.Namespace) -> int:
     return 0
 
 
+def _space_ids(client: Client, spaces: list[str]) -> list[str]:
+    """The IDs of these spaces for whoever is signed in, or the spaces as given when nobody is."""
+    try:
+        return [_known_space(client, space)["id"] for space in spaces]
+    except ServiceError:
+        return spaces
+
+
 def _still_works(token: str, spaces: list[str]) -> str | None:
     """The token, if knowr takes it in all of these spaces."""
     held = Client()
     held.key = token
     try:
-        return token if token and set(spaces) <= {space["name"] for space in held.get("spaces")["spaces"]} else None
-    except ServiceError:
+        for space in spaces if token else ():
+            _known_space(held, space)
+    except (ServiceError, UsageError):
         return None
+    return token or None
+
+
+def _known_space(client: Client, which: str) -> dict:
+    """A space by its name or ID, or the default one, with its ID, name, and description."""
+    found = client.get("spaces")
+    which = found["default_space"] if which == DEFAULT_SPACE else which
+    if which is None:
+        raise UsageError(f"name a space: {', '.join(space['name'] for space in found['spaces']) or 'there are none you can use'}")
+    for space in found["spaces"]:
+        if which in (space["id"], space["name"]):
+            return space
+    raise UsageError(f"there's no space named {which!r}")
 
 
 def cmd_user(args: argparse.Namespace) -> int:
@@ -576,9 +607,20 @@ def cmd_space(args: argparse.Namespace) -> int:
         body = {"name": args.name, "team": args.team, **({"description": args.description} if args.description else {})}
         created = Client().post("admin", "spaces", body=body)
         print(f"Created {'team ' if created['team'] else ''}space {created['name']}: {created['description']}")
-        return 0
-    for space in Client().get("admin", "spaces")["spaces"]:
-        print(f"{space['name']}: {space['description']}" if space["description"] else space["name"])
+    elif args.action == "rename":
+        renamed = Client().post("admin", "s", args.space, "rename", body={"name": args.name})
+        print(f"Renamed space {renamed['before']} to {renamed['name']}. Its ID is still {renamed['id']}.")
+    elif args.action == "default":
+        if args.space is None:
+            print(_known_space(Client(), DEFAULT_SPACE)["name"])
+        else:
+            print(f"Your default space is {Client().post('admin', 'default-space', body={'space': args.space})['name']}.")
+    elif args.action == "id":
+        print(_known_space(Client(), args.space)["id"])
+    else:
+        found = Client().get("admin", "spaces")
+        rows = [("NAME", "ID", "DEFAULT", "DESCRIPTION")]
+        _table(rows + [(space["name"], space["id"], "yes" if space["name"] == found["default_space"] else "-", space["description"]) for space in found["spaces"]])
     return 0
 
 
@@ -617,15 +659,15 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
             listed = _listed_folders() if args.mounts else from_env().get("vacuum")
             if listed["text"] is None and not (args.watch and args.mounted is not None):
                 raise UsageError("no folders are listed; add one under Vacuum on the web UI's Configuration page, or name a preset")
-            loaded = vacuum.VacuumFile(DEFAULT_SPACE, [], None, None) if listed["text"] is None else vacuum.parse_folders(listed["text"], root, "vacuum.yaml")
+            loaded = vacuum.VacuumFile(None, [], None, None) if listed["text"] is None else vacuum.parse_folders(listed["text"], root, "vacuum.yaml")
             if args.mounts:
-                print(f"mounted\t{vacuum.mounted(loaded.folders)}\nspace\t{loaded.space}\n{vacuum.mounts(loaded.folders)}", end="")
+                print(f"mounted\t{vacuum.mounted(loaded.folders)}\nspace\t{loaded.space or DEFAULT_SPACE}\n{vacuum.mounts(loaded.folders)}", end="")
                 return 0
             made = set((args.mounted or "").split(","))
             folders = [folder for folder in loaded.folders if vacuum.mounted([folder]) in made and folder.root.is_dir()]
             unmounted = [folder.name for folder in loaded.folders if folder not in folders]
             about = {"file": listed["version"]}
-            space, interval, settle = args.space or loaded.space, loaded.interval, loaded.settle
+            space, interval, settle = args.space or loaded.space or DEFAULT_SPACE, loaded.interval, loaded.settle
         elif args.folders is not None:
             if args.host_path is not None:
                 raise UsageError("--host-path goes with a preset; a vacuum file gives each folder's path")
@@ -634,11 +676,11 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
             else:
                 loaded = vacuum.load_folders(Path(args.folders), root)
             if args.mounts:
-                print(f"space\t{loaded.space}\n{vacuum.mounts(loaded.folders)}", end="")
+                print(f"space\t{loaded.space or DEFAULT_SPACE}\n{vacuum.mounts(loaded.folders)}", end="")
                 return 0
             folders = [folder for folder in loaded.folders if folder.root.is_dir()]
             unmounted = [folder.name for folder in loaded.folders if folder not in folders]
-            space, interval, settle = args.space or loaded.space, loaded.interval, loaded.settle
+            space, interval, settle = args.space or loaded.space or DEFAULT_SPACE, loaded.interval, loaded.settle
         else:
             folders = [vacuum.preset_folder(args.preset, root / args.preset, args.host_path)]
             if args.mounts:
@@ -890,13 +932,14 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
     root = Instance.from_env().root
     path = root / FILE
     started = _signature(path)
-    every = (lambda: [space["name"] for space in client.get("spaces")["spaces"]]) if args.every_space else None
+    every = (lambda: {space["id"]: space["name"] for space in client.get("spaces")["spaces"]}) if args.every_space else None
     stop = stop_on_signals()
     name = _wait_for_choice(client, stop)
     if name is None:
         return 0
     _service_timezone(client)
     entry = _entry(name)
+    space = None if args.every_space else _known_space(client, args.space)
     locked = [key for key, other in _models().items() if other["adapter"] not in SEARCH and unusable(other, root)]
 
     def ready() -> str | None:
@@ -909,7 +952,7 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
     gauge = Gauge(lambda: memory(entry)) if entry["adapter"] == "openai" and not leaves(entry) else None
     with _reporter(client, "distill", gauge, WAITED) as report:
         return watch(
-            client, args.space, name, entry, sys.stdout, interval=interval, changed=lambda: _signature(path) != started, stop=stop, keep=keep, spaces=every, ready=ready, locked=locked,
+            client, space and space["id"], name, entry, sys.stdout, interval=interval, space_name=space and space["name"], changed=lambda: _signature(path) != started, stop=stop, keep=keep, spaces=every, ready=ready, locked=locked,
             again=report.take_again, pace=lambda: None if args.interval else report.interval, **_controls(report, stop),
         )
 
@@ -969,7 +1012,8 @@ def _distill_with_model(args: argparse.Namespace, client: Client) -> int:
 
     client.agent = sender("knowr-cli", "knowr-distill")
     entry = _entry(args.model)
-    queued = [item["change"] for item in client.get("s", args.space, "queue")["changes"]]
+    found = client.get("s", args.space, "queue")
+    queued = [item["change"] for item in found["changes"]]
     if args.change:
         chosen = [args.change]
     elif args.all:
@@ -977,7 +1021,7 @@ def _distill_with_model(args: argparse.Namespace, client: Client) -> int:
     else:
         chosen = queued[:1]
     if not chosen:
-        print(f"Nothing is queued in space {args.space}.")
+        print(f"Nothing is queued in space {found['space']}.")
         return 0
     guide = client.get("schema", "instructions")["text"]
     schema = client.get("schema", "operations")
@@ -1006,9 +1050,10 @@ def cmd_review(args: argparse.Namespace) -> int:
         raise UsageError("review needs an interactive terminal: run it with docker exec -it, or with the knowr command on your computer")
     reviewer = args.reviewer or os.environ.get("KNOWR_REVIEWER") or "owner"
     client = Client()
-    items = client.get("admin", "s", args.space, "changes")["changes"]
+    found = client.get("admin", "s", args.space, "changes")
+    items = found["changes"]
     if not items:
-        print(f"Nothing to review in space {args.space}.")
+        print(f"Nothing to review in space {found['space']}.")
         return 0
     counts = {"approved": 0, "rejected": 0, "sent back": 0, "skipped": 0}
     for number, item in enumerate(items, start=1):
@@ -1072,12 +1117,13 @@ def cmd_ui(args: argparse.Namespace) -> int:
 
 
 def cmd_recent(args: argparse.Namespace) -> int:
-    items = Client().get("admin", "s", args.space, "recent", query={"since": args.since})["changes"]
+    found = Client().get("admin", "s", args.space, "recent", query={"since": args.since})
+    items = found["changes"]
     if not items:
-        print(f"Nothing applied in space {args.space} in the last {args.since}.")
+        print(f"Nothing applied in space {found['space']} in the last {args.since}.")
         return 0
     look = Look()
-    print(look.style(f"Applied in space {args.space} in the last {args.since}, newest first", "bold"))
+    print(look.style(f"Applied in space {found['space']} in the last {args.since}, newest first", "bold"))
     for item in items:
         when = local_minute(item["when"])
         how = "" if item["decision"] == "auto" else f" ({item['decision']})"
@@ -1115,10 +1161,10 @@ def cmd_undo(args: argparse.Namespace) -> int:
         raise UsageError("give a change or --user")
     client = Client()
     if args.user is not None:
-        items = client.get("admin", "s", args.space, "recent", query={"since": args.since})["changes"]
-        theirs = [item for item in items if item["users"] == [args.user] and not item["undone"]]
+        found = client.get("admin", "s", args.space, "recent", query={"since": args.since})
+        theirs = [item for item in found["changes"] if item["users"] == [args.user] and not item["undone"]]
         if not theirs:
-            print(f"Nothing from {args.user} applied in space {args.space} in the last {args.since}.")
+            print(f"Nothing from {args.user} applied in space {found['space']} in the last {args.since}.")
             return 0
         failed = 0
         for item in theirs:
@@ -1193,7 +1239,7 @@ def cmd_recheck(args: argparse.Namespace) -> int:
     result = Client().post("admin", "s", args.space, "recheck", body={"dry_run": args.dry_run})
     items = result["changes"]
     if not items:
-        print(f"No changes are waiting in space {args.space}.")
+        print(f"No changes are waiting in space {result['space']}.")
         return 0
     look = Look()
     changed = [item for item in items if item["changed"]]

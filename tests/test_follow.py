@@ -586,7 +586,7 @@ def test_a_change_the_model_gave_up_on_doesnt_hold_up_checks(service, search_mod
     service.search.wake()
     monkeypatch.setattr(service, "chosen", lambda: "small")
     assert service.follow(here(service)) == 0 and service.fragmentation(here(service)).queued == 1
-    report = {"id": "00000000000000ab", "part": "distill", "every": 5, "state": {"name": "small", "failures": [{"space": "me", "change": stuck}]}}
+    report = {"id": "00000000000000ab", "part": "distill", "every": 5, "state": {"name": "small", "failures": [{"space": here(service).id, "change": stuck}]}}
     service.health.report(report)
     assert service.fragmentation(here(service)).queued == 0
     assert service.follow(here(service)) == 1

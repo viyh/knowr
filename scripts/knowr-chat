@@ -31,7 +31,7 @@ try:
 except ImportError:
     pass
 
-DEFAULT_SPACE = "me"
+DEFAULT_SPACE = "_"
 MAX_ROUNDS = 6
 MAX_QUERY = 1000
 
@@ -242,7 +242,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("model", help="the Ollama model, such as muse-glimmer-1.5:30b")
     parser.add_argument("question", nargs="*", help="the question to ask; leave it out to start a chat")
-    parser.add_argument("--space", default=DEFAULT_SPACE, help=f"the knowr space to use (default: {DEFAULT_SPACE})")
+    parser.add_argument("--space", default=DEFAULT_SPACE, help="the knowr space to use (default: your default space)")
     args = parser.parse_args()
 
     try:

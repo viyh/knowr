@@ -26,6 +26,7 @@ from knowr.ask import AskError
 from knowr.callers import ADMIN, ANYONE, NOTHING, USER, Caller
 from knowr.children import Adapter, WebUI
 from knowr.clients import ClientError
+from knowr.git import Moved
 from knowr.health import HealthError
 from knowr.index import IndexBuildError
 from knowr.instance import SpaceError
@@ -93,6 +94,9 @@ async def _not_found(request: Request, error: Exception) -> JSONResponse:
 async def _server_error(request: Request, error: Exception) -> JSONResponse:
     if isinstance(error, (IndexBuildError, files.FileError, LogError)):
         return _error(500, str(error))
+    space = getattr(request.state, "space", None)
+    if space and (isinstance(error, Moved) or not space.root.exists()):
+        return _error(409, f"space {space.name} was just renamed; try again")
     return _error(500, "knowr hit an error; the service log has the details")
 
 
@@ -296,6 +300,7 @@ ADMIN_ROUTES: list[tuple[str, str, Callable, str]] = [
     ("DELETE", "/v0/admin/users/{user}", api.remove_user, ADMIN),
     ("GET", "/v0/admin/spaces", api.list_spaces, USER),
     ("POST", "/v0/admin/spaces", api.new_space, ADMIN),
+    ("POST", "/v0/admin/default-space", api.choose_default_space, USER),
     ("GET", "/v0/admin/health", api.show_health, USER),
     ("GET", "/v0/admin/log", api.show_log, ADMIN),
     ("GET", "/v0/admin/log/{record}", api.show_logged, ADMIN),
@@ -315,6 +320,7 @@ ADMIN_ROUTES: list[tuple[str, str, Callable, str]] = [
     ("POST", "/v0/admin/search-model/reindex", api.reindex, ADMIN),
     ("GET", "/v0/admin/s/{space}/settings", api.show_settings, SETTINGS),
     ("POST", "/v0/admin/s/{space}/settings", api.save_settings, SETTINGS),
+    ("POST", "/v0/admin/s/{space}/rename", api.rename_space, SETTINGS),
     ("POST", "/v0/admin/s/{space}/rebuild", api.rebuild, SETTINGS),
     ("GET", "/v0/admin/s/{space}/defrag", api.show_fragmentation, VIEW),
     ("POST", "/v0/admin/s/{space}/defrag", api.start_defrag, DECIDE),

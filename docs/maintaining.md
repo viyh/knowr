@@ -86,7 +86,7 @@ knowr start
 - **To move to another computer,** copy the folder to `~/knowr` there, [install knowr](getting-started.md#1-install-knowr), and connect your agents there.
 - **Keep copies private.** The folder holds everything knowr knows, hashes of passwords and tokens, and any API keys you put there in `.key` files.
 
-Each space is a git repo, so you can also push `~/knowr/spaces/me` to a private remote. It has your pages, sources, and that space's settings, but not your models, users, or clients.
+Each space is a git repo, so you can also push `~/knowr/spaces/me` to a private remote. It has your pages, sources, and that space's ID and settings, but not your models, users, or clients.
 
 ## Move your data to a folder
 
@@ -105,6 +105,21 @@ On Linux, make the files yours, with `sudo chown -R "$(id -u):$(id -g)" ~/knowr`
 - **`knowr lint`** lists stale claims, claims whose file has changed or gone, broken links, and changes that have been open too long. `knowr lint --worksheet` hands the ones that need judgment to the model that distills.
 - **[Archive](using-knowr.md#archive-what-you-dont-need)** what's finished, so searches and agents leave it out.
 - **[Defrag](defrag.md)** gathers scattered claims and merges repeated ones. It runs on its own once a day if a model distills.
+
+## Rename a space, or choose your default
+
+A space has a name, and an ID that never changes. **Configuration > General** renames the space you're in, or:
+
+```bash
+knowr space rename me notes
+```
+
+- **What stays:** who can use it, its history, and the vacuum and distilling, which go on by its ID.
+- **What to change:** links with the old name, and `--space` in any command or script you keep. An ID works there too, and lasts: `knowr space id notes` prints it.
+
+Your **default space** is where you and your agents ask and add when no space is named. It starts as `me`. **Set as default** on the same page changes it, or `knowr space default work`. The vacuum goes on collecting into the space it used before.
+
+If you copy a space's folder, knowr goes on with the one it knew and leaves the copy alone, and the Health page says so. To make the copy a space of its own, delete its `.knowr/space.yaml`.
 
 ## Rebuild the index
 

@@ -13,6 +13,7 @@ from knowr.sign_ins import SignIns
 from knowr.users import Senders, UserError, Users, sender
 
 GOOD = "a long password for tests"
+ME, TEAM, SHARED = "s_mmmmmmmmmmmm", "s_tttttttttttt", "s_ssssssssssss"
 
 
 @pytest.fixture(scope="module")
@@ -29,30 +30,31 @@ def users(tmp_path):
 
 
 def test_a_user_keeps_their_id_whatever_their_name(users, tmp_path, hashed):
-    user = users.add("sam", password=hashed, admin=True, spaces={"me": "manager"})
+    user = users.add("sam", password=hashed, admin=True, spaces={ME: "manager", TEAM: "reader"}, default_space=ME)
     assert user.id.startswith("u_") and users.change("sam", name="sam-b").id == user.id
     assert users.get("sam") is None and users.get("sam-b") == users.get(user.id)
     assert stat.S_IMODE((tmp_path / "users.yaml").stat().st_mode) == 0o600
-    assert hashed not in str(users.get(user.id).shown()) and users.get(user.id).shown()["can_sign_in"]
+    shown = users.get(user.id).shown({ME: "me"})
+    assert hashed not in str(shown) and shown["can_sign_in"] and (shown["spaces"], shown["default_space"]) == ({"me": "manager", TEAM: "reader"}, "me")
 
 
 def test_a_role_is_what_someone_may_do_in_a_space(users):
-    user = users.add("alex", spaces={"team": "contributor", "shared": "reader"})
-    assert [need for need in ("ask", "view", "tell", "distill", "decide", "settings", "erase") if user.may(need, "team")] == ["ask", "view", "tell", "distill"]
-    assert user.may("vacuum", "team") and not user.may("vacuum", "shared") and not user.may("tell", "shared") and not user.may("ask", "me")
+    user = users.add("alex", spaces={TEAM: "contributor", SHARED: "reader"})
+    assert [need for need in ("ask", "view", "tell", "distill", "decide", "settings", "erase") if user.may(need, TEAM)] == ["ask", "view", "tell", "distill"]
+    assert user.may("vacuum", TEAM) and not user.may("vacuum", SHARED) and not user.may("tell", SHARED) and not user.may("ask", ME)
     assert ROLES["reader"] < ROLES["contributor"] < ROLES["reviewer"] < ROLES["manager"]
 
 
 def test_administering_knowr_doesnt_include_reading_a_space(users, hashed):
     user = users.add("sam", password=hashed, admin=True)
-    assert user.admin and not user.may("ask", "me")
+    assert user.admin and not user.may("ask", ME)
 
 
 def test_someone_can_always_administer_knowr_once_someone_could(users, hashed):
     owner = users.add("owner", admin=True, member="local")
     with pytest.raises(UserError, match="can't be removed before knowr is set up"):
         users.remove("owner")
-    assert not users.ready() and users.change("owner", spaces={"me": "manager"}).id == owner.id
+    assert not users.ready() and users.change("owner", spaces={ME: "manager"}).id == owner.id
     users.change("owner", password=hashed)
     assert users.ready()
     for change in (lambda: users.remove("owner"), lambda: users.change("owner", admin=False), lambda: users.change("owner", password=None)):
@@ -68,8 +70,8 @@ def test_someone_can_always_administer_knowr_once_someone_could(users, hashed):
         ({"name": "Sam"}, "isn't a name knowr can use"),
         ({"name": "sam.laptop"}, "isn't a name knowr can use"),
         ({"name": "owner"}, "already someone named 'owner'"),
-        ({"spaces": {"Me": "reader"}}, "isn't a space name"),
-        ({"spaces": {"me": "boss"}}, "a role is one of reader, contributor, reviewer, manager"),
+        ({"spaces": {"me": "reader"}}, "'me' isn't a space's ID"),
+        ({"spaces": {ME: "boss"}}, "a role is one of reader, contributor, reviewer, manager"),
         ({"priority": 1001}, "the priority must be from"),
     ],
 )
@@ -166,9 +168,9 @@ def test_a_setup_code_works_once_and_for_an_hour(tmp_path):
 
 
 def test_tokens_and_members_from_before_become_clients_and_users(instance):
-    tokens = {name: generate() for name in ("laptop", "alice.codex", "alice.desk.codex", "bob.reader")}
+    tokens = {name: generate() for name in ("laptop", "alice.codex", "alice.desk.codex", "bob.reader", "old")}
     kept = [
-        {"name": name, "sha256": digest(token), "spaces": ["me"], "scope": "read" if name == "bob.reader" else "write", "created": "2026-01-02T03:04:05+00:00"}
+        {"name": name, "sha256": digest(token), "spaces": ["gone"] if name == "old" else ["me", "gone"], "scope": "read" if name == "bob.reader" else "write", "created": "2026-01-02T03:04:05+00:00"}
         for name, token in tokens.items()
     ]
     instance.tokens_file.write_text(json.dumps({"version": 0, "tokens": kept}))
@@ -178,8 +180,12 @@ def test_tokens_and_members_from_before_become_clients_and_users(instance):
     start(instance, users, clients)
 
     found = {user.name: (user.admin, user.spaces, user.priority, user.password) for user in users.all()}
-    assert found == {"local": (True, {"me": "manager"}, 0, None), "alice": (False, {"me": "contributor"}, 10, None), "bob": (False, {"me": "reader"}, 0, None), "carol": (False, {}, 5, None)}
+    me = instance.space("me").id
+    assert found == {"local": (True, {me: "manager"}, 0, None), "alice": (False, {me: "contributor"}, 10, None), "bob": (False, {me: "reader"}, 0, None), "carol": (False, {}, 5, None)}
+    assert {user.name: user.default_space for user in users.all()} == {"local": me, "alice": None, "bob": None, "carol": None}
+    assert clients.verify(tokens.pop("old")) is None
     held = {name: clients.verify(token) for name, token in tokens.items()}
+    assert {client.spaces for client in held.values()} == {(me,)}
     names = {user.id: user.name for user in users.all()}
     assert {name: (client.name, names[client.user], client.type) for name, client in held.items()} == {
         "laptop": ("laptop", "local", "agent"), "alice.codex": ("codex", "alice", "agent"), "alice.desk.codex": ("desk.codex", "alice", "agent"), "bob.reader": ("reader", "bob", "agent"),

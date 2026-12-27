@@ -297,7 +297,7 @@ def test_it_refuses_what_it_cant_do(service, me):
 
 def test_it_waits_for_the_model(service, me, monkeypatch):
     source, _ = told(service, me, SECRET + "\n", page(HOSTS), claim(HOSTS, SECRET))
-    monkeypatch.setattr(service.health, "distilling", lambda space: space == "me")
+    monkeypatch.setattr(service.health, "distilling", lambda space: space == me.id)
     with pytest.raises(ApiError, match="being distilled"):
         erased(service, me, source)
 

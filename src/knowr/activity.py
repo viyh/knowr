@@ -8,7 +8,7 @@ import contextlib
 import logging
 import re
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -40,7 +40,7 @@ AFTER = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)(?:_([0-9a-f-]
 """Where a page of records starts: after a record, by its time and ID, or before a time."""
 ACCESS = {
     "version": "BIGINT", "id": "VARCHAR", "time": "TIMESTAMP", "type": "VARCHAR", "action": "VARCHAR", "mode": "VARCHAR", "trigger": "VARCHAR",
-    "outcome": "VARCHAR", "status": "BIGINT", "reason": "VARCHAR", "space": "VARCHAR", "client": "VARCHAR", "client_version": "VARCHAR", "client_id": "VARCHAR", "client_name": "VARCHAR",
+    "outcome": "VARCHAR", "status": "BIGINT", "reason": "VARCHAR", "space": "VARCHAR", "space_id": "VARCHAR", "client": "VARCHAR", "client_version": "VARCHAR", "client_id": "VARCHAR", "client_name": "VARCHAR",
     "interface": "VARCHAR", "session": "VARCHAR", "token": "VARCHAR", "user": "VARCHAR", "user_id": "VARCHAR", "duration_ms": "BIGINT", "input_chars": "BIGINT",
     "output_chars": "BIGINT", "found": "BIGINT", "close": "BOOLEAN", "claims": "VARCHAR[]", "pages": "VARCHAR[]", "sources": "VARCHAR[]",
     "changes": "VARCHAR[]", "targets": "VARCHAR[]",
@@ -61,7 +61,8 @@ class LogError(Exception):
 @dataclass(frozen=True)
 class Filter:
     """Which records to find: from since up to until, with one of the values given for each field, and with every word of
-    search somewhere in what they name, or in their text in the debug log. A client is given by its name or its ID."""
+    search somewhere in what they name, or in their text in the debug log. A client or a space is given by its name or its
+    ID."""
 
     since: datetime | None = None
     until: datetime | None = None
@@ -70,10 +71,12 @@ class Filter:
 
 
 class Activity:
-    """What the logs say."""
+    """What the logs say. logged_as gives the ID of the space that each name is for in records from before spaces had
+    IDs, which are read as if they had it."""
 
-    def __init__(self, logs: Log):
+    def __init__(self, logs: Log, logged_as: Callable[[], Mapping[str, str]] = dict):
         self.logs = logs
+        self.logged_as = logged_as
         self._con: duckdb.DuckDBPyConnection | None = None
         self._lock = threading.RLock()
         """Held for a query at a time, so a long search doesn't keep the others waiting."""
@@ -122,11 +125,11 @@ class Activity:
         for name, allowed in wanted.fields.items():
             if name not in ACCESS:
                 raise ValueError(f"records have no {name}")
-            columns = ("client", "client_id") if name == "client" else (name,)
+            columns = (name, f"{name}_id") if name in ("client", "space") else (name,)
             clauses.append(f"({' OR '.join(f'list_contains(?, a."{column}")' for column in columns)})")
             values += [list(allowed)] * len(columns)
         clauses += [f"contains({SEARCHED}, ?)"] * len(words)
-        records, paths = _source(ACCESS, access)
+        records, paths = self._access(access)
         joined = ""
         if words:
             text, more = _source(DEBUG, debug)
@@ -144,7 +147,8 @@ class Activity:
         days = {(made + timedelta(seconds=seconds)).date() for seconds in (-1, 1)}
         found = []
         for name, columns in (("access", ACCESS), ("debug", DEBUG)):
-            source, paths = _source(columns, [path for day, path in self.logs.files(name).items() if day in days])
+            files = [path for day, path in self.logs.files(name).items() if day in days]
+            source, paths = self._access(files) if name == "access" else _source(columns, files)
             rows = self._run(f"SELECT * FROM ({source}) WHERE id = ? LIMIT 1", [*paths, record])
             found.append(_record(columns, rows[0]) if rows else None)
         return {"record": found[0], "text": found[1]} if found[0] else None
@@ -153,7 +157,8 @@ class Activity:
 
     def used(self, space: str, kind: str, names: Sequence[str] | None = None) -> dict[str, dict]:
         """When a space's claims or pages were last given to an agent or a person who asked, how many times in USED_DAYS
-        days, and to how many sessions as they started. kind is claim or page. One with none of that is left out."""
+        days, and to how many sessions as they started. space is its ID, and kind is claim or page. One with none of that
+        is left out."""
         first = _day(self.logs.now()) - timedelta(days=USED_DAYS - 1)
         named, values = ("", []) if names is None else ("AND list_contains(?, name)", [list(names)])
         rows = self._uses(
@@ -205,7 +210,7 @@ class Activity:
 
     def _add(self, day: date, path: Path) -> None:
         """Adds up a day: the claims and pages given to those who asked, and the clients there were."""
-        source, paths = _source(ACCESS, [path])
+        source, paths = self._access([path])
         asked = "action = 'ask' AND outcome = 'ok' AND trigger <> 'auto'"
         self._run("DELETE FROM uses WHERE day = ?", [day])
         self._run(
@@ -213,8 +218,8 @@ class Activity:
             INSERT INTO uses
             WITH today AS MATERIALIZED ({source})
             SELECT ?, space, kind, name, arg_max(called, time), max(time) FILTER (NOT start), count(*) FILTER (NOT start), count(*) FILTER (start) FROM (
-                SELECT space, 'claim' AS kind, unnest(claims) AS name, NULL AS called, time, trigger = 'session' AS start FROM today WHERE {asked}
-                UNION ALL SELECT space, 'page', unnest(pages), NULL, time, trigger = 'session' FROM today WHERE {asked}
+                SELECT space_id AS space, 'claim' AS kind, unnest(claims) AS name, NULL AS called, time, trigger = 'session' AS start FROM today WHERE {asked}
+                UNION ALL SELECT space_id, 'page', unnest(pages), NULL, time, trigger = 'session' FROM today WHERE {asked}
                 UNION ALL SELECT NULL, 'client', coalesce(client_id, client), coalesce(client_name, client), time, false FROM today WHERE outcome = 'ok'
             ) GROUP BY ALL
             """,
@@ -224,7 +229,7 @@ class Activity:
     # Adding up what's recent
 
     def recent(self) -> dict:
-        """What the log says of the last RECENT_DAYS days: what agents got from each space, each client's use, and the
+        """What the log says of the last RECENT_DAYS days: what agents got from each space, by its ID, each client's use, and the
         requests the port refused; and of the last hour, the searches and the files the vacuum sent. It's all nothing
         while a file can't be read."""
         now = self.logs.now()
@@ -240,17 +245,17 @@ class Activity:
             return self._recent[1]
 
     def _gather(self, paths: list[Path], start: datetime) -> None:
-        source, values = _source(ACCESS, paths)
+        source, values = self._access(paths)
         self._run(f"CREATE OR REPLACE TEMP TABLE recent AS SELECT * FROM ({source}) WHERE time >= ?", [*values, _plain(start)])
 
     def _add_up(self, now: datetime) -> dict:
         got = "len(claims) + len(pages) + len(sources) > 0"
         week = self._run(
             f"""
-            SELECT space, count(*) FILTER (trigger = 'session'), count(*) FILTER (trigger = 'session' AND {got}),
+            SELECT space_id, count(*) FILTER (trigger = 'session'), count(*) FILTER (trigger = 'session' AND {got}),
                    count(*) FILTER (trigger = 'prompt'), count(*) FILTER (trigger = 'prompt' AND {got}),
                    count(*) FILTER (trigger = 'call' AND close IS NOT NULL), count(*) FILTER (trigger = 'call' AND NOT close)
-            FROM recent WHERE action = 'ask' AND outcome = 'ok' AND space IS NOT NULL GROUP BY space
+            FROM recent WHERE action = 'ask' AND outcome = 'ok' AND space_id IS NOT NULL GROUP BY space_id
             """
         )
         hour = [_plain(now - timedelta(hours=1))]
@@ -270,6 +275,12 @@ class Activity:
         }
 
     # Reading
+
+    def _access(self, paths: Sequence[Path]) -> tuple[str, list[Any]]:
+        """SQL for the access records in some files, and its values, each with its space's ID."""
+        source, values = _source(ACCESS, paths)
+        names = self.logged_as()
+        return f"SELECT * REPLACE (coalesce(space_id, map(?::VARCHAR[], ?::VARCHAR[])[space]) AS space_id) FROM ({source})", [list(names), list(names.values()), *values]
 
     def _run(self, sql: str, values: Sequence[Any] = ()) -> list[tuple]:
         """A query's rows, on a connection that can read the logs and nothing else."""
