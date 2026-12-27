@@ -1,0 +1,9 @@
+#!/bin/sh
+# Runs the tests for the files you changed since the last commit, in parallel,
+# in the development image with no network. --since <commit> counts from an
+# earlier commit, --all runs every test, and other arguments go to pytest.
+# Install the packages once first: scripts/dev uv sync --all-packages
+# Example: scripts/test tests/test_ask.py
+set -eu
+
+exec "$(dirname -- "$0")/dev" --offline uv run --frozen --all-packages python tests/affected.py "$@"

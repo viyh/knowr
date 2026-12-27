@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -33,6 +34,8 @@ class UI:
             **os.environ, "KNOWR_DATA": str(root / "data"), "KNOWR_CACHE": str(root / "cache"), "KNOWR_SOCKET": str(root / "run" / "knowr.sock"),
             "KNOWR_PORT": str(free_port()), "KNOWR_UI_PORT": str(self.port),
         }  # fmt: skip
+        if rules := os.environ.get("KNOWR_COMPILED_RULES"):
+            shutil.copytree(rules, root / "cache" / "kingfisher")
 
     def start(self):
         with open(self.root / "service.log", "ab") as log:

@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs a command as you in the development image (the uv Python image plus
 # git), with this repo mounted at /src. --offline runs it with no network, using
-# packages already installed.
+# packages already installed. It can use 3 GB of memory, and it's the first
+# to be stopped if the computer runs out.
 # Example: scripts/dev uv run --all-packages pytest
 set -eu
 
@@ -22,6 +23,9 @@ if [ -t 0 ] && [ -t 1 ]; then
 fi
 
 exec docker run --rm -i $tty $offline \
+    --memory 3g \
+    --memory-swap 3g \
+    --oom-score-adj 1000 \
     --mount "type=bind,src=$repo,dst=/src" \
     --mount type=volume,src=knowr-dev-cache,dst=/cache \
     --mount type=volume,src=knowr-dev-env,dst=/venv \

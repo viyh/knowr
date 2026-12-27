@@ -20,7 +20,7 @@ dependencies = [
 knowr = "knowr.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "pytest-xdist>=3.8"]
 
 [build-system]
 requires = ["uv_build>=0.13.15,<0.14.0"]

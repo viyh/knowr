@@ -26,7 +26,7 @@ from knowr.git import Repo
 from knowr.instance import Instance, Space, identity, is_page_path
 from knowr.moving import start
 from knowr.pages import CLAIM, DEFINITION
-from knowr.secrets import Rules
+from knowr.secrets import scanner
 from knowr.service import Service
 from knowr.users import Users
 
@@ -170,10 +170,18 @@ ALLOW = {"read": ("ask",), "write": ("ask", "tell", "distill")}
 
 @functools.cache
 def compiled_rules() -> tempfile.TemporaryDirectory:
-    """Kingfisher's compiled rules, made once per run and copied to each service's cache, since compiling takes seconds."""
+    """Kingfisher's compiled rules, copied to each service's cache. The development image has them."""
     folder = tempfile.TemporaryDirectory()
-    Rules([], cache_dir=Path(folder.name) / "kingfisher")
+    if made := os.environ.get("KNOWR_COMPILED_RULES"):
+        shutil.copytree(made, Path(folder.name) / "kingfisher")
+    scanner(Path(folder.name))
     return folder
+
+
+@pytest.fixture(autouse=True, scope="session")
+def warm_scanner():
+    """Compiles the bundled rules before the first test, for every scan in this process."""
+    compiled_rules()
 
 
 class Served:

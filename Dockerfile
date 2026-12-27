@@ -33,6 +33,13 @@ ADD --checksum=sha256:e77ea96a124230e23e5bac8e26c3ffe5410154973d8635673fa0220b06
 RUN chmod -R a+rX /opt/knowr/share/model
 
 
+# The secret scanner's rules, compiled once here for the tests.
+FROM deps AS rules
+
+RUN /opt/knowr/bin/python -c "from kingfisher_sdk import Rules; Rules([], cache_dir='/opt/kingfisher')" \
+    && chmod -R a+rX /opt/kingfisher
+
+
 FROM ${UV_IMAGE} AS dev
 
 RUN apt-get update \
@@ -42,8 +49,10 @@ RUN apt-get update \
 
 COPY --from=deps /opt/knowr/share/duckdb /opt/duckdb
 COPY --from=deps /opt/knowr/share/model /opt/model
+COPY --from=rules /opt/kingfisher /opt/kingfisher
 ENV KNOWR_DUCKDB_EXTENSIONS=/opt/duckdb \
-    KNOWR_SEARCH_MODEL=/opt/model
+    KNOWR_SEARCH_MODEL=/opt/model \
+    KNOWR_COMPILED_RULES=/opt/kingfisher
 
 
 FROM deps AS build

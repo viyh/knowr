@@ -9,6 +9,7 @@ import http.client
 import json
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -31,6 +32,8 @@ def service(tmp_path_factory):
     """A running `knowr serve`: its socket and its port."""
     root = tmp_path_factory.mktemp("adapter")
     path = root / "run" / "knowr.sock"
+    if rules := os.environ.get("KNOWR_COMPILED_RULES"):
+        shutil.copytree(rules, root / "cache" / "kingfisher")
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -38,7 +41,7 @@ def service(tmp_path_factory):
     with open(root / "service.log", "wb") as log:
         process = subprocess.Popen([str(BIN / "knowr"), "serve"], env=env, stdout=log, stderr=subprocess.STDOUT)
     deadline = time.monotonic() + 30
-    while not path.exists():
+    while not (path.exists() and (path.parent / "mcp.sock").exists()):
         assert process.poll() is None and time.monotonic() < deadline, (root / "service.log").read_text()
         time.sleep(0.05)
     yield path, port
@@ -163,7 +166,8 @@ LEAVER = {"name": "leaver", "version": "1"}
     ("server/discover", {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": LEAVER, "io.modelcontextprotocol/clientCapabilities": {}}}),
 ])  # fmt: skip
 def test_a_disconnected_session_ends_and_can_come_back(socket_path, method, hello):
-    process = subprocess.Popen([str(BIN / "knowr-mcp")], env={**os.environ, "KNOWR_SOCKET": str(socket_path)}, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    often = "from knowr_mcp import cli, server; server.Presence.EVERY = 0.1; cli.main([])"
+    process = subprocess.Popen([sys.executable, "-c", often], env={**os.environ, "KNOWR_SOCKET": str(socket_path)}, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": hello}).encode() + b"\n")
     process.stdin.flush()
     assert json.loads(process.stdout.readline())["id"] == 1
