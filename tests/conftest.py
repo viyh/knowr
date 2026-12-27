@@ -224,11 +224,17 @@ class Served:
         return self
 
     def set_up(self, name: str = "owner", password: str = PASSWORD) -> None:
-        """Gives the owner a username and password, and signs them in."""
+        """Gives the owner a username and password, and signs them in. The access log has it by the time this returns: a
+        record is written once its answer is sent."""
+        times = lambda: sum(path.read_text().count('"mode":"setup"') for path in (self.root / "data" / "logs" / "access").rglob("*.jsonl"))
+        before = times()
         code = setup.create(Instance(self.root / "data", self.root / "cache").setup_file)
         answer = self.local("POST", "/v0/setup", {"code": code, "name": name, "password": password})
         assert answer.status == 200, answer.body
         self.key = self.env["KNOWR_SIGN_IN"] = answer.body["key"]
+        deadline = time.monotonic() + 10
+        while times() == before and time.monotonic() < deadline:
+            time.sleep(0.02)
 
     def run(self) -> int:
         """Runs `knowr serve` and returns its exit code, for starts that should fail."""

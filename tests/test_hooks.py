@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -260,7 +261,10 @@ def test_an_agent_without_a_valid_token_tells_the_person_once_a_session(notes, t
     assert (ran.returncode, json.loads(ran.stdout)) == (0, said)
     ran = notes.cli("hook", tool, input=asks)
     assert (ran.returncode, json.loads(ran.stdout or "{}")) == (0, {})
-    refused = [row for row in notes.local("GET", "/v0/admin/log?action=sign-in").body["records"] if row["client"] == hooks.TOOLS[tool] and row["outcome"] == "refused"]
+    logged = lambda: [row for row in notes.local("GET", "/v0/admin/log?action=sign-in").body["records"] if row["client"] == hooks.TOOLS[tool] and row["outcome"] == "refused"]
+    deadline = time.monotonic() + 10
+    while len(refused := logged()) < 6 and time.monotonic() < deadline:
+        time.sleep(0.05)
     assert len(refused) == 6 and {row["reason"] for row in refused} == {"unauthorized"}
 
 
