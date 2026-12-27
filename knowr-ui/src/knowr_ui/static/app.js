@@ -40,7 +40,7 @@ const NAV = [
   ["guide", "How it works", "guide"],
 ];
 
-export const state = { space: null, spaces: [], defaultSpace: null, overview: null, open: [], problems: 0, paused: false, view: null, args: [], keys: {} };
+export const state = { user: null, space: null, spaces: [], defaultSpace: null, overview: null, open: [], problems: 0, paused: false, view: null, args: [], keys: {} };
 let frame = null;
 let shown = 0;
 let asked = 0;
@@ -177,6 +177,7 @@ function drawFrame() {
     h("button", { class: "tinted add-button", title: "Add something (n)", "aria-label": "Add something", onclick: openAdd }, icon("plus"), h("span", null, "Add")),
     h("button", { class: "quiet guide-button", "aria-label": "How it works", title: "How it works", onclick: () => go("guide") }, icon("guide")),
     theme,
+    h("span", { class: "signed-in", title: `Signed in as ${state.user.name}` }, icon("user"), h("span", null, state.user.name)),
     h("button", { class: "quiet", "aria-label": "Sign out", title: "Sign out", onclick: async () => { await api.signOut(); welcome(); } }, icon("out")),
   );
   const banner = h("div", { class: "banner", role: "status", hidden: true });
@@ -329,7 +330,7 @@ async function start() {
   }
   if (!api.signedIn()) return welcome();
   try {
-    await readSpaces();
+    [{ user: state.user }] = await Promise.all([api.me(), readSpaces()]);
   } catch (error) {
     return failed(error);
   }
@@ -341,6 +342,16 @@ async function start() {
 window.addEventListener("hashchange", () => {
   if (location.hash.startsWith("#setup=")) location.reload();
   else if (frame) draw();
+});
+
+// Signing in as someone else in another tab changes who this one is too.
+window.addEventListener("storage", async (event) => {
+  if (!frame || event.key !== api.KEY) return;
+  try {
+    if ((await api.me()).user.id !== state.user.id) location.reload();
+  } catch (error) {
+    failed(error);
+  }
 });
 
 window.addEventListener("keydown", (event) => {

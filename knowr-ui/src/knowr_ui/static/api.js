@@ -1,6 +1,6 @@
 // Requests to the web UI's server, with this browser's sign-in key.
 
-const KEY = "knowr-sign-in";
+export const KEY = "knowr-sign-in";
 
 export class ApiError extends Error {
   constructor(status, message, data = {}) {
@@ -48,6 +48,7 @@ export async function signOutAll() {
 
 const query = (values) => "?" + new URLSearchParams(values);
 
+export const me = () => send("GET", path("me"));
 export const spaces = () => send("GET", path("spaces"));
 export const renameSpace = (space, name) => send("POST", path("s", space, "rename"), { name });
 export const chooseDefaultSpace = (space) => send("POST", path("default-space"), { space });

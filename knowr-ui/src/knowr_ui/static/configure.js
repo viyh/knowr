@@ -384,7 +384,7 @@ const server = (health) => box("Server", {},
     asking("Restart", "again", "Restart now?", "Restart", restart)),
 );
 
-/** The password of who is signed in, and a way to sign out everywhere. */
+/** Who is signed in, their password, and a way to sign out everywhere. */
 function account() {
   const place = h("div");
   const field = (label, name, props) => {
@@ -412,6 +412,7 @@ function account() {
     now.focus();
   };
   return box("Account", {},
+    h("div", { class: "setting" }, h("div", null, h("strong", null, "Username"), h("p", null, state.user.name, state.user.admin && ", an administrator"))),
     h("div", { class: "setting" }, h("div", null, h("strong", null, "Password"), h("p", null, "Changing it signs you out everywhere else.")), h("button", { onclick: open }, "Change password")), place,
     h("div", { class: "setting" }, h("div", null, h("strong", null, "Sign-ins"), h("p", null, "You stay signed in when knowr restarts.")),
       asking("Sign out everywhere", "danger", "Sign out in every browser and terminal?", "Sign out", async () => { await api.signOutAll(); location.reload(); })));

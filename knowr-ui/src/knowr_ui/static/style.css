@@ -173,6 +173,9 @@ details[open] > summary .icon { transform: rotate(90deg); }
 .search kbd { position: absolute; right: 11px; top: 9px; color: var(--faint); }
 .search:focus-within kbd { display: none; }
 .menu { display: none; }
+.signed-in { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding-left: 6px; color: var(--soft); font-size: 14px; }
+.signed-in .icon { flex: none; width: 16px; height: 16px; }
+.signed-in span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 main { flex: 1; overflow-y: auto; outline: none; padding: 8px 20px 60px; }
 .banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 20px 6px; padding: 6px 8px 6px 15px; border-radius: 11px; background: var(--change-wash); font-size: 14px; }
@@ -839,6 +842,8 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
 }
 
 @media (max-width: 520px) {
+  .signed-in .icon { display: none; }
+  .signed-in span { max-width: 84px; }
   .page-list :is(th, td).for { display: none; }
 }
 
