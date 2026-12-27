@@ -373,6 +373,9 @@ def test_the_vacuum_gets_a_token_with_a_code_and_keeps_it(computer):
     assert json.loads(computer.sent.read_text().partition("}{")[0] + "}")["clients"] == [{"type": "vacuum"}]
     again = computer.knowr("vacuum", "claude-code", "--watch", "--remote", AWAY, IMAGE="", GOOD=TOKEN)
     assert again.returncode == 0 and "WDJB" not in again.stdout and computer.sent.read_text() == ""
+    assert computer.knowr("vacuum", "claude-code", "--watch", "--remote", AWAY, GOOD=TOKEN).returncode == 0
+    runs = [line for line in computer.calls.read_text().splitlines() if line.startswith("docker run")]
+    assert runs and all(" one " in line for line in runs), "it uses the image that knowr runs here"
     for args in (["--token-file", "mine"], ["--print"]):
         assert computer.knowr("vacuum", "claude-code", "--remote", AWAY, *args, IMAGE="").stdout == f"knowr-vacuum claude-code --remote {AWAY} {' '.join(args)}\n" and computer.sent.read_text() == ""
 

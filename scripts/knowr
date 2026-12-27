@@ -525,6 +525,7 @@ vacuum() {
     esac
     if [ -n "$url" ] && [ -z "$given" ]; then
         # A token of its own from that knowr, unless the one it has works.
+        ! exists "$container" || its_image
         remote
         works "$private/vacuum" || {
             ask '{"type": "vacuum"}'
