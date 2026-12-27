@@ -143,6 +143,7 @@ def stored(served) -> dict[str, list[dict]]:
 def service(serve, monkeypatch):
     served = serve().start()
     monkeypatch.setenv("KNOWR_SOCKET", str(served.socket))
+    monkeypatch.setenv("KNOWR_SIGN_IN", served.key)
     monkeypatch.delenv("KNOWR_URL", raising=False)
     return served
 

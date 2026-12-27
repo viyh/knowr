@@ -16,7 +16,6 @@ Spaces are the only access boundary; there are no per-page or per-claim permissi
 ## Authentication
 
 - **Every request says who sent it,** with `Authorization: Bearer <value>`. The port takes a client's token, and the local socket also a sign-in's key. Without one, only `/v0/health` answers, and on the socket also signing in and the first setup. No setting turns this off.
-- **The local socket** also takes a request with neither, as the owner's. `GET health` lists what connected that way (`no_token`).
 - **The limit:** whoever can run `docker exec` (or `kubectl exec`) in the container, or read the data folder, can read everything in it and can choose a new password. knowr doesn't guard against them. The socket's folder is open only to knowr's own user, so other containers that share the volume can't connect unless they run as that user.
 - **No default credentials:** the first start makes an owner with no password. Until they choose one, no one can sign in.
 

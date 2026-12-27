@@ -51,15 +51,14 @@ def test_what_each_sender_tells_knowr_is_marked(served):
         head = repo.resolve(changes.QUEUED_PREFIX + answer.body["change"])
         return "sets_rules" in json.loads(repo.show(head, changes.envelope_path(answer.body["source"])))
 
-    tell, person = "/v0/s/me/tell", served.signed_in()
+    tell = "/v0/s/me/tell"
     plain, trusted = served.client("plain"), served.client("trusted", permissions=["ask", "tell", "rules"])
     assert not marked(served.http("POST", tell, {"source": "One."}, token=plain))
     assert not marked(served.http("POST", tell, {"source": "Two.", "channel": "mcp"}, token=plain))
     assert marked(served.http("POST", tell, {"source": "Three.", "channel": "mcp"}, token=trusted))
-    assert marked(served.local("POST", tell, {"source": "Four."}, person))
-    assert not marked(served.local("POST", tell, {"source": "Five.", "channel": "mcp"}, person)), "an agent sent it"
-    assert not marked(served.local("POST", tell, {"source": "Six."})), "no one signed in"
-    assert marked(served.local("POST", "/v0/admin/s/me/tell", {"source": "Seven."}, person))
+    assert marked(served.local("POST", tell, {"source": "Four."}))
+    assert not marked(served.local("POST", tell, {"source": "Five.", "channel": "mcp"})), "an agent sent it"
+    assert marked(served.local("POST", "/v0/admin/s/me/tell", {"source": "Six."}))
 
 
 def test_an_agents_rule_is_found_by_asking_but_starts_no_session(service):

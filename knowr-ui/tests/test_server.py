@@ -71,7 +71,8 @@ class UI:
 
     def set_up(self):
         """Chooses the owner's username and password, and returns the key of their sign-in."""
-        return self.request("POST", "/setup", {"code": self.setup_code(), "name": "sam", "password": PASSWORD})[1]["key"]
+        self.env["KNOWR_SIGN_IN"] = self.request("POST", "/setup", {"code": self.setup_code(), "name": "sam", "password": PASSWORD})[1]["key"]
+        return self.env["KNOWR_SIGN_IN"]
 
     def sign_in(self, password=None):
         return self.request("POST", "/sign-in", {"name": "sam", "password": password or PASSWORD})[1]["key"]
@@ -235,12 +236,12 @@ def test_browsing_and_deciding(ui, key):
     for wrong in ("show=all", "kind=other", "since=1m", "exact=yes", "related=1"):
         assert ask("GET", f"browse/search?q=guest&{wrong}")[0] == 400
     shown = ask("GET", f"changes/{first['change']}")[1]
-    assert ask("POST", f"changes/{first['change']}/approve", {"by": "owner", "head": "0" * 40})[0] == 409
-    assert ask("POST", f"changes/{first['change']}/approve", {"by": "owner", "head": shown["head"]})[1]["status"] == "applied"
-    assert ask("POST", f"changes/{second['change']}/reject", {"by": "owner", "reason": "Wrong circuit", "head": second["head"]})[1]["status"] == "rejected"
+    assert ask("POST", f"changes/{first['change']}/approve", {"head": "0" * 40})[0] == 409
+    assert ask("POST", f"changes/{first['change']}/approve", {"head": shown["head"]})[1]["status"] == "applied"
+    assert ask("POST", f"changes/{second['change']}/reject", {"reason": "Wrong circuit", "head": second["head"]})[1]["status"] == "rejected"
     assert ask("GET", "changes")[1]["changes"] == []
     assert ask("GET", "recent?since=1d")[1]["changes"][0]["decision"] == "approved by sam"
-    status, answer, _ = ask("POST", f"changes/{first['change']}/undo", {"by": "owner", "reason": "Testing"})
+    status, answer, _ = ask("POST", f"changes/{first['change']}/undo", {"reason": "Testing"})
     assert status == 409 and "nothing left to undo" in answer["error"]
     assert ask("GET", "browse/page?path=pages/reference/none.md")[0] == 404
 
@@ -273,11 +274,11 @@ def test_adding_something_new(ui, key):
     assert add("  ")[0] == 422
     assert add("x", channel="mcp")[0] == 400
     assert ui.request("POST", "/api/s/me/tell", {"source": "x"})[0] == 401
-    assert ui.request("POST", f"/api/s/me/changes/{receipt['change']}/reject", {"by": "owner", "reason": "Testing"}, key=key)[0] == 200
+    assert ui.request("POST", f"/api/s/me/changes/{receipt['change']}/reject", {"reason": "Testing"}, key=key)[0] == 200
 
 
 def test_settling_a_dispute_reaches_the_service(ui, key):
-    status, answer, _ = ui.request("POST", "/api/s/me/disputes/k000000", {"keep": ["k000000"], "by": "owner"}, key=key)
+    status, answer, _ = ui.request("POST", "/api/s/me/disputes/k000000", {"keep": ["k000000"]}, key=key)
     assert status == 409 and "isn't disputing" in answer["error"]
     for body in ({}, {"keep": [], "remove": []}, {"keep": "k000000"}, {"remove": [1]}):
         assert ui.request("POST", "/api/s/me/disputes/k000000", body, key=key)[0] == 400
@@ -299,7 +300,7 @@ def test_undoing_takes_a_claim_back(ui, key):
     assert submitted.returncode == 0, submitted.stdout + submitted.stderr
     assert ask("GET", "browse/page?path=pages/reference/kiln.md")[1]["title"] == "Kiln"
     [applied] = [item for item in ask("GET", "recent?since=1d")[1]["changes"] if item["summary"] == "Add the kiln"]
-    assert ask("POST", f"changes/{applied['change']}/undo", {"by": "owner", "reason": "Testing"})[1]["status"] == "undone"
+    assert ask("POST", f"changes/{applied['change']}/undo", {"reason": "Testing"})[1]["status"] == "undone"
     assert ask("GET", "browse/page?path=pages/reference/kiln.md")[0] == 404
 
 
@@ -421,6 +422,7 @@ def test_the_vacuums_folders_are_listed_for_it(own):
 
 
 def test_a_vacuum_whose_folders_are_all_removed_waits_for_new_ones(own):
+    own.set_up()
     log = own.root / "vacuum.log"
     with open(log, "wb") as out:
         running = subprocess.Popen([KNOWR, "vacuum", "--watch", "--mounted", "notes=0"], env=own.env, stdout=out, stderr=subprocess.STDOUT)

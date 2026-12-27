@@ -35,7 +35,7 @@
 | `knowr undo CHANGE --reason TEXT` | Undo an applied change in a new commit; `--redo` distills its source again |
 | `knowr archive TARGET`, `knowr unarchive TARGET` | [Archive](using-knowr.md#archive-what-you-dont-need) a claim, by ID, or a page and its subpages, by path, or bring them back |
 | `knowr erase SOURCE [--dry-run]` | [Erase a source for good](using-knowr.md#erase-a-source-for-good), with its claims and its history, in an interactive terminal |
-| `knowr review [--as NAME]` | Approve, reject, or send back queued and waiting changes, in an interactive terminal |
+| `knowr review` | Approve, reject, or send back queued and waiting changes, in an interactive terminal |
 | `knowr recheck [--dry-run]` | Decide waiting changes again after the approval rules change, applying what now passes |
 
 ### Distill and tidy
@@ -244,5 +244,4 @@ For the `knowr` command and [the scripts](../scripts/), on your computer:
 |---|---|---|
 | `KNOWR_CONTAINER` | `knowr` | The container to use |
 | `KNOWR_IMAGE` | the image knowr runs | The image the vacuum and distilling run |
-| `KNOWR_REVIEWER` | your git name | The name recorded when you approve or undo a change with `knowr` |
 | `OLLAMA_HOST` | `127.0.0.1:11434` | Where `knowr-chat` finds Ollama |

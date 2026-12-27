@@ -20,7 +20,7 @@ PASSWORD = "another long password"
 def knowr(serve):
     """A knowr with a second space, and alex, who can add to it and is signed in."""
     served = serve().start()
-    served.owner = served.signed_in()
+    served.owner = {"Authorization": f"Bearer {served.key}"}
     served.cli("space", "create", "work")
     assert served.local("POST", "/v0/admin/users", {"name": "alex", "password": PASSWORD, "spaces": {"work": "contributor"}}).status == 200
     served.alex = {"Authorization": f"Bearer {served.local('POST', '/v0/sign-in', {'name': 'alex', 'password': PASSWORD}).body['key']}"}

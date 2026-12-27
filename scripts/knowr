@@ -4,8 +4,7 @@
 # and the vacuum and distill watchers. So do login and logout, which keep your
 # sign-in for the other commands, and connect --apply, which changes an agent's
 # settings.
-# KNOWR_CONTAINER names the container (default: knowr). KNOWR_REVIEWER names
-# the reviewer that knowr review records (default: git's user.name).
+# KNOWR_CONTAINER names the container (default: knowr).
 set -eu
 
 container=${KNOWR_CONTAINER:-knowr}
@@ -493,6 +492,7 @@ login() {
     say ""
     key=$(printf '%s\n%s\n' "$name" "$password" | docker exec -i "$container" knowr login --print) || exit 1
     say "$key" | keep "$signed_in" || die "couldn't write $signed_in"
+    KNOWR_SIGN_IN=$key
 }
 
 logout() {
@@ -574,6 +574,10 @@ connect() {
     [ "$(cat "$(there "$tools")" "$(there "$hooks")" | cksum)" = "$before" ] || die "$program's settings changed in the meantime, so nothing changed; run this again"
 
     if [ $state = new ]; then
+        docker exec --env KNOWR_SIGN_IN "$container" knowr client list >/dev/null 2>&1 || {
+            say "Sign in to add it:"
+            login
+        }
         token=$(docker exec --env KNOWR_SIGN_IN "$container" knowr client add --number --tool "$agent" --computer "$(hostname)") || die "nothing changed"
         printf 'Authorization: Bearer %s\n' "$token" | keep "$kept" || die "couldn't write $(short "$kept"), so nothing changed"
     fi
@@ -621,8 +625,7 @@ case ${1:-} in
         esac ;;
 esac
 
-reviewer=${KNOWR_REVIEWER:-$(git config --get user.name 2>/dev/null || true)}
 if [ -t 0 ] && [ -t 1 ]; then
-    exec docker exec -it --env KNOWR_SIGN_IN --env KNOWR_REVIEWER="$reviewer" "$container" knowr "$@"
+    exec docker exec -it --env KNOWR_SIGN_IN "$container" knowr "$@"
 fi
-exec docker exec -i --env KNOWR_SIGN_IN --env KNOWR_REVIEWER="$reviewer" "$container" knowr "$@"
+exec docker exec -i --env KNOWR_SIGN_IN "$container" knowr "$@"

@@ -148,6 +148,7 @@ def test_the_watcher_says_why_tries_failed(served, fake, models, monkeypatch):
     good = json.loads(ops("pages/reference/model-35.md"))["operations"][1]
     fake.answers += [ops("pages/reference/model-35.md", time="03:00"), json.dumps({"fixes": [{"index": 1, "operation": good}]})]
     entry = backends.load(served.root / "data")["fake"]
+    monkeypatch.setenv("KNOWR_SIGN_IN", served.key)
     out, state = io.StringIO(), {}
     assert watcher.watch(Client(str(served.socket)), "me", "fake", entry, out, sleep=lambda seconds: None, cycles=1, report=lambda **values: state.update(values)) == 0
     assert f"{change}: waiting by fake in 2 tries (1 not in the cited lines), 2 operations, " in out.getvalue()
@@ -503,6 +504,7 @@ def test_the_watcher_distills_with_a_backend_and_logs_no_content(served, fake, m
     change = tell(served, STORAGE + "Model case 12.\n")
     fake.answers.append(ops("pages/reference/model-twelve.md"))
     entry = backends.load(served.root / "data")["fake"]
+    monkeypatch.setenv("KNOWR_SIGN_IN", served.key)
     out = io.StringIO()
     assert watcher.watch(Client(str(served.socket)), "me", "fake", entry, out, sleep=lambda seconds: None, cycles=2) == 0
     lines = out.getvalue().splitlines()

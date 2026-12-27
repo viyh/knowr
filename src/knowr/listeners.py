@@ -8,7 +8,6 @@ import functools
 import json
 import time
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
 from starlette.applications import Starlette
@@ -123,7 +122,7 @@ EXCEPTION_HANDLERS = {
 
 class Guard:
     """Finds who sent a request before anything else runs. On the port, Host and then Origin come first. A request from
-    no one gets only what needs nothing. On the socket, one with neither a token nor a sign-in is the owner's."""
+    no one gets only what needs nothing."""
 
     def __init__(self, app: ASGIApp, service: Service, *, local: bool, hosts: tuple[str, ...]):
         self.app = app
@@ -144,19 +143,15 @@ class Guard:
         state = scope.setdefault("state", {})
         state["caller"] = None
         if scope["path"] not in (OPEN_ON_SOCKET if self.local else OPEN):
-            given = headers.get("authorization")
+            scheme, _, value = headers.get("authorization", "").partition(" ")
+            presented = value.strip() if scheme.lower() == "bearer" else ""
             try:
-                if given is None and self.local:
-                    state["caller"] = await run_in_threadpool(self.service.callers.owner)
-                else:
-                    scheme, _, value = (given or "").partition(" ")
-                    presented = value.strip() if scheme.lower() == "bearer" else ""
-                    state["caller"] = await run_in_threadpool(self.service.callers.find, presented, self.local)
+                state["caller"] = await run_in_threadpool(self.service.callers.find, presented, self.local)
             except Exception:
                 log.exception("finding who sent a request failed")
                 return await _error(500, "knowr can't read who may use it; the service log has the details")(scope, receive, send)
             if state["caller"] is None:
-                return await _error(401, "a valid token is required" if not self.local else "sign in, or send a valid token")(scope, receive, send)
+                return await _error(401, "a valid token is required" if not self.local else "sign in with knowr login, or send a valid token")(scope, receive, send)
         await self.app(scope, receive, send)
 
 
@@ -217,8 +212,6 @@ class AccessLog:
             caller = scope["state"].get("caller")
             if isinstance(caller, Caller):
                 access.sent_by(record, caller)
-                if caller.no_token and scope["path"] not in OPEN_ON_SOCKET:
-                    self.service.no_token[record.client] = datetime.now().astimezone().isoformat(timespec="seconds")
             if status >= 400 or not scope["path"].startswith(("/v0/admin/health", "/v0/reports")):
                 log.info("%s %s %s %d %s", self.listener, scope["method"], repr(scope["path"])[1:-1], status, caller.name if isinstance(caller, Caller) else "-")
             if self._names(record, scope, status, caller):

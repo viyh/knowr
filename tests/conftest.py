@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from knowr import setup
 from knowr.clients import Clients
 from knowr.git import Repo
 from knowr.instance import Instance, Space, identity, is_page_path
@@ -164,6 +165,7 @@ def serving(instance: Instance) -> Service:
     return Service(instance, users, clients)
 
 
+PASSWORD = "a long password for tests"
 KNOWR = str(Path(sys.executable).with_name("knowr"))
 ALLOW = {"read": ("ask",), "write": ("ask", "tell", "distill")}
 
@@ -187,8 +189,9 @@ def warm_scanner():
 class Served:
     """A real `knowr serve` process with its own data, cache, socket, and port, and ways to call it."""
 
-    def __init__(self, root: Path, **env: str):
+    def __init__(self, root: Path, *, sign_in: bool = True, **env: str):
         self.root = root
+        self.sign_in = sign_in
         self.socket = root / "run" / "knowr.sock"
         self.log = root / "service.log"
         self.port = free_port()
@@ -201,6 +204,8 @@ class Served:
             **env,
         }
         self.process: subprocess.Popen | None = None
+        self.key: str | None = None
+        """The owner's sign-in, which local() and cli() send."""
         shutil.copytree(Path(compiled_rules().name) / "kingfisher", root / "cache" / "kingfisher", dirs_exist_ok=True)
 
     def space_id(self, name: str) -> str:
@@ -214,7 +219,16 @@ class Served:
             if self.process.poll() is not None or time.monotonic() > deadline:
                 raise RuntimeError(f"knowr serve didn't start:\n{self.log.read_text()}")
             time.sleep(0.05)
+        if self.sign_in and self.key is None:
+            self.set_up()
         return self
+
+    def set_up(self, name: str = "owner", password: str = PASSWORD) -> None:
+        """Gives the owner a username and password, and signs them in."""
+        code = setup.create(Instance(self.root / "data", self.root / "cache").setup_file)
+        answer = self.local("POST", "/v0/setup", {"code": code, "name": name, "password": password})
+        assert answer.status == 200, answer.body
+        self.key = self.env["KNOWR_SIGN_IN"] = answer.body["key"]
 
     def run(self) -> int:
         """Runs `knowr serve` and returns its exit code, for starts that should fail."""
@@ -231,8 +245,9 @@ class Served:
         return subprocess.run([KNOWR, *args], env=self.env, input=input, capture_output=True, text=True, timeout=60)
 
     def local(self, method: str, path: str, body=None, headers: dict | None = None) -> "Answer":
-        connection = UnixConnection(str(self.socket))
-        return _exchange(connection, method, path, body, {"Host": "localhost", **(headers or {})})
+        """A request over the socket, from the owner unless headers has an Authorization of its own, or None for none."""
+        sent = {"Host": "localhost", "Authorization": self.key and f"Bearer {self.key}", **(headers or {})}
+        return _exchange(UnixConnection(str(self.socket)), method, path, body, {name: value for name, value in sent.items() if value is not None})
 
     def http(self, method: str, path: str, body=None, *, token: str | None = None, host: str | None = "localhost", headers: dict | None = None) -> "Answer":
         sent = {} if host is None else {"Host": host}
@@ -247,13 +262,6 @@ class Served:
         added = self.local("POST", "/v0/admin/clients", {"name": name, "spaces": list(spaces) or None, **given, **more})
         assert added.status == 200, added.body
         return added.body["token"]
-
-    def signed_in(self, name: str = "owner", password: str = "a long password for tests") -> dict[str, str]:
-        """The headers of a request from the owner, once they have a username and password."""
-        owner = self.local("GET", "/v0/admin/me").body["user"]
-        assert self.local("POST", f"/v0/admin/users/{owner['id']}", {"name": name, "password": password}).status == 200
-        key = self.local("POST", "/v0/sign-in", {"name": name, "password": password, "kind": "terminal"}).body["key"]
-        return {"Authorization": f"Bearer {key}"}
 
     def logged(self) -> str:
         return self.log.read_text()
@@ -323,8 +331,8 @@ def serve(tmp_path_factory):
     """Returns a function that starts a service; every service started is stopped after the test."""
     started = []
 
-    def make(**env: str) -> Served:
-        served = Served(tmp_path_factory.mktemp("serve"), **env)
+    def make(**given) -> Served:
+        served = Served(tmp_path_factory.mktemp("serve"), **given)
         started.append(served)
         return served
 

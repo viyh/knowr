@@ -81,7 +81,7 @@ def test_distill_hands_out_a_worksheet_then_takes_operations(served):
     assert (item["change"], item["status"], item["summary"]) == (change, "waiting", "Storage: the pool and its scrub")
     shown = served.local("GET", f"/v0/admin/s/me/changes/{change}").body
     assert "Knowr-Agent: fake-model" in shown["message"] and "+- Our NAS keeps everything" in shown["diff"]
-    approved = served.local("POST", f"/v0/admin/s/me/changes/{change}/approve", {"by": "Pat Example", "head": shown["head"]})
+    approved = served.local("POST", f"/v0/admin/s/me/changes/{change}/approve", {"head": shown["head"]})
     assert approved.status == 200 and approved.body["pages"] == ["pages/procedure/storage.md"]
     found = served.local("POST", "/v0/s/me/ask", {"query": "tank pool scrub"}).body["text"]
     assert "Our NAS scrubs the tank pool every Sunday at 04:00." in found
@@ -216,7 +216,7 @@ def test_review_approves_rejects_and_skips_in_a_terminal(served):
     time.sleep(1.1)
     third = tell(served, "Lunch was good today.\n")
     prompt = "[s]kip, [q]uit?"
-    code, output = drive(served, [(prompt, "x"), (prompt, "a"), (prompt, "r"), ("Reason:", "Not durable."), (prompt, "s")], "--as", "Pat Example")
+    code, output = drive(served, [(prompt, "x"), (prompt, "a"), (prompt, "r"), ("Reason:", "Not durable."), (prompt, "s")])
     assert code == 0, output
     assert f"CHANGE 1 of 3 · {first} · waiting" in output
     assert "  1  The NAS keeps everything on a ZFS pool called tank." in output
@@ -229,7 +229,7 @@ def test_review_approves_rejects_and_skips_in_a_terminal(served):
     assert left["change"] == third
     log = subprocess.run(["git", "-C", str(served.root / "data" / "spaces" / "me"), "log", "--all", "--format=%(trailers:key=Knowr-Decision,valueonly)"],
                          capture_output=True, text=True).stdout  # fmt: skip
-    assert "approved by Pat Example" in log and "rejected by Pat Example: Not durable." in log
+    assert "approved by owner" in log and "rejected by owner: Not durable." in log
 
 
 def test_review_can_send_back_and_print_a_worksheet(served):

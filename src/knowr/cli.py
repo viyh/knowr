@@ -182,7 +182,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     review = commands.add_parser("review", help="approve or reject queued and waiting changes, in an interactive terminal")
     review.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
-    review.add_argument("--as", dest="reviewer", help="the name to record as the reviewer, when no one is signed in (default: $KNOWR_REVIEWER, or owner)")
 
     commands.add_parser("ui", help="print the web UI's address")
 
@@ -202,19 +201,16 @@ def build_parser() -> argparse.ArgumentParser:
     undo.add_argument("--reason", required=True, help="why, recorded in the commit")
     undo.add_argument("--redo", action="store_true", help="also send its sources back to be distilled again")
     undo.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
-    undo.add_argument("--as", dest="reviewer", help="the name to record, when no one is signed in (default: $KNOWR_REVIEWER, or owner)")
 
     for command, text in (("archive", "set a claim, or a page and its subpages, aside: searches and agents leave it out"), ("unarchive", "bring back an archived claim, or a page and its subpages")):
         aside = commands.add_parser(command, help=text)
         aside.add_argument("target", help="a claim's ID, such as kq7m2xa, or a page, such as pages/reference/boat.md")
         aside.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
-        aside.add_argument("--as", dest="reviewer", help="the name to record, when no one is signed in (default: $KNOWR_REVIEWER, or owner)")
 
     gone = commands.add_parser("erase", help="erase a source for good, with its claims and every trace in the space's history; this can't be undone")
     gone.add_argument("source", help="the source's path, such as raw/2026/12/2026-12-12-build-box-ssh-3f9a2c1d.md")
     gone.add_argument("--dry-run", action="store_true", help="only show what would go")
     gone.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
-    gone.add_argument("--as", dest="reviewer", help="the name to record, when no one is signed in (default: $KNOWR_REVIEWER, or owner)")
 
     recheck = commands.add_parser("recheck", help="decide each waiting change again under the current approval rules, applying what now passes")
     recheck.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
@@ -1052,7 +1048,6 @@ def _distill_with_model(args: argparse.Namespace, client: Client) -> int:
 def cmd_review(args: argparse.Namespace) -> int:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise UsageError("review needs an interactive terminal: run it with docker exec -it, or with the knowr command on your computer")
-    reviewer = args.reviewer or os.environ.get("KNOWR_REVIEWER") or "owner"
     client = Client()
     found = client.get("admin", "s", args.space, "changes")
     items = found["changes"]
@@ -1064,7 +1059,7 @@ def cmd_review(args: argparse.Namespace) -> int:
         shown = client.get("admin", "s", args.space, "changes", item["change"])
         look = Look()
         print(render(shown, number, len(items), look))
-        outcome = _decide(client, args.space, shown, reviewer, look)
+        outcome = _decide(client, args.space, shown, look)
         if outcome == "quit":
             break
         counts[outcome] += 1
@@ -1072,7 +1067,7 @@ def cmd_review(args: argparse.Namespace) -> int:
     return 0
 
 
-def _decide(client: Client, space: str, shown: dict, reviewer: str, look: Look) -> str:
+def _decide(client: Client, space: str, shown: dict, look: Look) -> str:
     change, waiting = shown["change"], shown["status"] == "waiting"
     path = ("admin", "s", space, "changes", change)
     choices = ["[a]pprove", "[r]eject"] + (["[d]istill again"] if waiting else ["[w]orksheet"]) + (["[f]ull source"] if folded(shown) else []) + ["[s]kip", "[q]uit"]
@@ -1084,7 +1079,7 @@ def _decide(client: Client, space: str, shown: dict, reviewer: str, look: Look) 
             return "quit"
         try:
             if answer == "a":
-                applied = client.post(*path, "approve", body={"by": reviewer, "head": shown["head"]})
+                applied = client.post(*path, "approve", body={"head": shown["head"]})
                 print(f"Approved {change}: main is now {applied['commit'][:12]}.")
                 return "approved"
             if answer == "r":
@@ -1092,7 +1087,7 @@ def _decide(client: Client, space: str, shown: dict, reviewer: str, look: Look) 
                 if not reason:
                     print("A rejection needs a reason.")
                     continue
-                client.post(*path, "reject", body={"by": reviewer, "reason": reason, "head": shown["head"]})
+                client.post(*path, "reject", body={"reason": reason, "head": shown["head"]})
                 print(f"Rejected {change}.")
                 return "rejected"
             if answer == "d" and waiting:
@@ -1159,8 +1154,7 @@ def cmd_show(args: argparse.Namespace) -> int:
 
 
 def cmd_undo(args: argparse.Namespace) -> int:
-    name = args.reviewer or os.environ.get("KNOWR_REVIEWER") or "owner"
-    body = {"by": name, "reason": args.reason, "redo": args.redo}
+    body = {"reason": args.reason, "redo": args.redo}
     if (args.change is None) == (args.user is None):
         raise UsageError("give a change or --user")
     client = Client()
@@ -1195,8 +1189,7 @@ def cmd_undo(args: argparse.Namespace) -> int:
 
 def cmd_archive(args: argparse.Namespace) -> int:
     back = args.command == "unarchive"
-    name = args.reviewer or os.environ.get("KNOWR_REVIEWER") or "owner"
-    result = Client().post("admin", "s", args.space, "archive", body={"target": args.target, "back": back, "by": name})
+    result = Client().post("admin", "s", args.space, "archive", body={"target": args.target, "back": back})
     print(f"{'Brought back' if back else 'Archived'} {plural(result['claims'], 'claim')} on {', '.join(result['pages'])}. To undo it: knowr undo {result['change']} --reason TEXT.")
     return 0
 
@@ -1233,8 +1226,7 @@ def cmd_erase(args: argparse.Namespace) -> int:
     if input("Type erase to go on: ").strip().lower() != "erase":
         print("Nothing changed.")
         return 1
-    name = args.reviewer or os.environ.get("KNOWR_REVIEWER") or "owner"
-    client.post("admin", "s", args.space, "erase", body={"source": args.source, "key": found["key"], "by": name})
+    client.post("admin", "s", args.space, "erase", body={"source": args.source, "key": found["key"]})
     print(f"Erased {plural(len(found['versions']), 'source')} and {plural(len(found['claims']), 'claim')}.")
     return 0
 

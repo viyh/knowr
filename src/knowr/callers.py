@@ -15,18 +15,14 @@ someone signed in who administers knowr."""
 @dataclass(frozen=True)
 class Caller:
     """A user who signed in, or a client, which acts for its user if it has one. One of knowr's own parts is neither,
-    and can only read what every caller can. local says it came over the socket, and no_token that it came there with
-    neither a token nor a sign-in, as the owner."""
+    and can only read what every caller can. local says it came over the socket."""
 
     user: User | None = None
     client: Client | None = None
     local: bool = False
-    no_token: bool = False
 
     def reaches(self, space: str) -> bool:
         """Whether the space exists as far as the caller can tell."""
-        if self.no_token:
-            return True
         if self.client and not self.client.covers(space):
             return False
         return bool(self.client and self.client.shared) or (self.user is not None and space in self.user.spaces)
@@ -34,7 +30,7 @@ class Caller:
     def may(self, need: str, space: str | None = None) -> bool:
         """Whether the caller has what a route needs, in a space if it's about one. What isn't, such as the folders to
         vacuum, is only for administrators, and the type of client that's for it."""
-        if need in (NOTHING, ANYONE) or self.no_token:
+        if need in (NOTHING, ANYONE):
             return True
         if need == USER:
             return self.client is None and self.user is not None
@@ -63,7 +59,7 @@ class Caller:
     @property
     def name(self) -> str:
         """What to call it in the service log."""
-        return self.client.id if self.client else self.user.name if self.user and not self.no_token else "-"
+        return self.client.id if self.client else self.user.name if self.user else "-"
 
 
 class Callers:
@@ -87,9 +83,5 @@ class Callers:
             return None
         user = self.users.get(client.user) if client.user else None
         return Caller(user, client, local) if user or client.shared else None
-
-    def owner(self) -> Caller:
-        """Whoever is on the socket with neither, for as long as it answers them."""
-        return Caller(self.users.owner(), local=True, no_token=True)
 
 

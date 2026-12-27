@@ -143,14 +143,11 @@ def caller(user_agent: str | None, session: str | None) -> dict:
 
 
 def sent_by(record: "Record", caller: Caller) -> None:
-    """Adds who sent a request: the user, unless knowr was told another name, and the client's ID and own name. One
-    that came over the socket as no one has its program's name and @local for an ID."""
-    if caller.user and not caller.no_token:
+    """Adds who sent a request: the user, and the client's ID and own name."""
+    if caller.user:
         record.user, record.user_id = caller.user.name, caller.user.id
     if caller.client:
         record.client_id, record.client_name = caller.client.id, caller.client.name
-    elif caller.no_token:
-        record.client_id = f"{record.client}@local"
 
 
 def records(action: str, mode: str | None = None) -> Callable:

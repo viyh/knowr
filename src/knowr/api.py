@@ -403,10 +403,10 @@ async def decide_change(request: Request) -> JSONResponse:
         raise ApiError(404, "the actions are approve, reject, redo, and undo")
     record = _record(request)
     record.action = action
-    body = _fields(await _body(request), {"by": (str,), "reason": (str,), "head": (str,), "redo": (bool,)})
+    body = _fields(await _body(request), {"reason": (str,), "head": (str,), "redo": (bool,)})
     space = _space(request)
     change, head = request.path_params["change"], body.get("head")
-    by = _by(request, body)
+    by = _by(request)
     if action == "undo":
         result = await run_in_threadpool(review.undo, space, change, by, body.get("reason") or "", bool(body.get("redo")))
         result["status"] = "undone"
@@ -568,12 +568,12 @@ async def ui_tell(request: Request) -> JSONResponse:
 @records("settle")
 async def decide_dispute(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    body = _fields(await _body(request), {"keep": (list,), "remove": (list,), "by": (str,), "reason": (str,)})
+    body = _fields(await _body(request), {"keep": (list,), "remove": (list,), "reason": (str,)})
     keep, remove = body.get("keep") or [], body.get("remove") or []
     if not (keep or remove) or not all(isinstance(claim, str) for claim in [*keep, *remove]):
         raise ApiError(400, "keep and remove are lists of claim IDs that together name every claim in the dispute")
     space = _space(request)
-    result = await run_in_threadpool(settle.decide, space, service.index(space), request.path_params["claim"], keep, remove, _by(request, body), body.get("reason") or "")
+    result = await run_in_threadpool(settle.decide, space, service.index(space), request.path_params["claim"], keep, remove, _by(request), body.get("reason") or "")
     record = _record(request)
     record.changes = [result["change"]]
     record.claims, record.pages = [*result["kept"], *result["removed"]], result["pages"]
@@ -584,10 +584,10 @@ async def decide_dispute(request: Request) -> JSONResponse:
 async def set_archived(request: Request) -> JSONResponse:
     """Archives the claim or page a person names, or brings it back."""
     service, _ = _context(request)
-    body = _fields(await _body(request), {"target": (str,), "back": (bool,), "by": (str,)})
+    body = _fields(await _body(request), {"target": (str,), "back": (bool,)})
     if not body.get("target"):
         raise ApiError(400, "target is required: a claim's ID or a page's path")
-    space, name, back = _space(request), _by(request, body), bool(body.get("back"))
+    space, name, back = _space(request), _by(request), bool(body.get("back"))
     record = _record(request)
     record.action = "unarchive" if back else "archive"
     result = await run_in_threadpool(archive.archive, space, body["target"], name, back)
@@ -613,11 +613,11 @@ def _erased(record: Record, shown: dict) -> None:
 async def erase_source(request: Request) -> JSONResponse:
     """Erases the source a person names for good, if that still takes out what they were shown."""
     service, _ = _context(request)
-    body = _fields(await _body(request), {"source": (str,), "key": (str,), "by": (str,)})
+    body = _fields(await _body(request), {"source": (str,), "key": (str,)})
     if not body.get("source") or not body.get("key"):
         raise ApiError(400, "source and key are required: a source's path, and the key that came with what erasing it takes out")
     record = _record(request)
-    erased = await run_in_threadpool(service.erase, _space(request), body["source"], body["key"], _by(request, body))
+    erased = await run_in_threadpool(service.erase, _space(request), body["source"], body["key"], _by(request))
     _erased(record, erased)
     record.changes = [erased["change"]]
     return JSONResponse(erased)
@@ -902,7 +902,7 @@ async def show_health(request: Request) -> JSONResponse:
         user = _user(caller)
         found["clients"] = [client for client in found["clients"] if client["user"] == user.name]
         found["week"] = {space: week for space, week in found["week"].items() if user.may(VIEW, space)}
-        found |= {"problems": [], "refused": {"count": 0, "last": None}, "no_token": []}
+        found |= {"problems": [], "refused": {"count": 0, "last": None}}
     found["week"] = {names[space]: week for space, week in found["week"].items() if space in names}
     return JSONResponse(found)
 
@@ -1247,15 +1247,12 @@ def _sets_rules(caller: Caller, space: Space, channel: str) -> bool:
     to have signed in. What comes over MCP is an agent's, whoever signed in."""
     if caller.client:
         return caller.may(RULES, space.id)
-    return caller.user is not None and not caller.no_token and channel != "mcp"
+    return caller.user is not None and channel != "mcp"
 
 
-def _by(request: Request, body: Mapping) -> str:
-    """The name to record a decision under: who signed in, or for a request from no one, the name it gives."""
-    _, caller = _context(request)
-    name = (body.get("by") or "owner") if caller.no_token else _user(caller).name
-    _record(request).user = name
-    return name
+def _by(request: Request) -> str:
+    """The name to record a decision under: who signed in."""
+    return _user(_context(request)[1]).name
 
 
 async def _body(request: Request) -> Any:

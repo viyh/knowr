@@ -99,7 +99,7 @@ def test_a_client_that_can_ask_asks_and_can_be_removed(served):
 
     listed = served.cli("client", "list")
     row = next(line.split() for line in listed.stdout.splitlines() if " laptop " in line)
-    assert row[0].startswith("c_") and row[1:6] == ["laptop", "agent", "local", "ask", "me"] and row[6] != "never"
+    assert row[0].startswith("c_") and row[1:6] == ["laptop", "agent", "owner", "ask", "me"] and row[6] != "never"
 
     assert served.cli("client", "remove", "laptop").stdout == "Removed laptop. Its token doesn't work any more.\n"
     assert served.http("POST", "/v0/s/me/ask", {"query": "anything"}, token=token).status == 401
@@ -111,7 +111,7 @@ def test_client_commands_refuse_mistakes(served):
     again = served.cli("client", "add", "twice")
     assert (again.returncode, again.stderr) == (1, "knowr: there's already a client named 'twice'\n")
     missing = served.cli("client", "add", "elsewhere", "--space", "nowhere")
-    assert (missing.returncode, missing.stderr) == (1, "knowr: local has no space named 'nowhere'\n")
+    assert (missing.returncode, missing.stderr) == (1, "knowr: owner has no space named 'nowhere'\n")
     unknown = served.cli("client", "remove", "ghost")
     assert (unknown.returncode, unknown.stderr) == (1, "knowr: there's no client 'ghost'\n")
 
@@ -156,7 +156,7 @@ def _envelope(served, raw_path: str) -> str:
 
 
 def test_clients_reach_only_their_spaces(served):
-    create_space(served.root / "data" / "spaces" / "work")
+    assert served.cli("space", "create", "work").returncode == 0
     token = make_token(served, "home", "write", "me")
     for path, body in (("/v0/s/work/ask", {"query": "x"}), ("/v0/s/work/tell", {"source": "x"})):
         answer = served.http("POST", path, body, token=token)
@@ -325,7 +325,7 @@ def test_space_list_and_rebuild(served):
 def test_requests_are_logged_without_secrets(served):
     token = make_token(served, "logged", "read")
     served.http("POST", "/v0/s/me/ask", {"query": "kex"}, token=token)
-    wanted = [f"knowr.service: port POST /v0/s/me/ask 200 {_ids(served, 'logged')[0]}", "knowr.service: socket POST /v0/admin/clients 200 -"]
+    wanted = [f"knowr.service: port POST /v0/s/me/ask 200 {_ids(served, 'logged')[0]}", "knowr.service: socket POST /v0/admin/clients 200 owner"]
     deadline = time.monotonic() + 10
     while (missing := [end for end in wanted if not any(line.endswith(end) for line in served.logged().splitlines())]) and time.monotonic() < deadline:
         time.sleep(0.05)
@@ -464,7 +464,7 @@ def test_the_bootstrap_token_is_registered_and_rotated(serve, tmp_path):
     secret_file.write_text(first + "\n")
     service = serve(KNOWR_BOOTSTRAP_TOKEN_FILE=str(secret_file)).start()
     assert service.http("POST", "/v0/s/me/ask", {"query": "x"}, token=first).status == 200
-    assert service.cli("client", "list").stdout.splitlines()[1].split()[1:6] == ["bootstrap", "agent", "local", "ask,tell", "me"]
+    assert service.cli("client", "list").stdout.splitlines()[1].split()[1:6] == ["bootstrap", "agent", "owner", "ask,tell", "me"]
     assert service.stop() == 0
 
     second = generate()
@@ -569,7 +569,7 @@ def test_a_batch_stores_sources_and_a_change_replaces_the_version_still_waiting(
     assert receipt["change"] in waiting and first.body["changes"][0] not in waiting
     assert "closed change " + first.body["changes"][0] in served.logged()
 
-    approved = served.local("POST", f"/v0/admin/s/me/changes/{receipt['change']}/approve", {"by": "test"})
+    approved = served.local("POST", f"/v0/admin/s/me/changes/{receipt['change']}/approve", {})
     assert approved.status == 200, approved.body
     third = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "The API box runs Debian 15.\n", "origin": memory_origin(path)}]})
     newest = json.loads(_envelope(served, third.body["results"][0]["receipt"]["source"]))

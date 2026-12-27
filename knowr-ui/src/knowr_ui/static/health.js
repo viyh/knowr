@@ -424,7 +424,7 @@ function longList(name, limit, items, build, redraw) {
 
 const sessions = (health) => health.parts.filter((part) => part.part === "mcp");
 
-/** Who can connect, what connects now, and what still does without a token. */
+/** Who can connect, and what connects now. */
 function connections(health, redraw, update) {
   const act = async (event, run, message) => {
     await press(event.currentTarget, run, message);
@@ -460,7 +460,6 @@ function connections(health, redraw, update) {
   const clients = [...health.clients].sort((a, b) => (b.last_used ?? "").localeCompare(a.last_used ?? ""));
   const open = sessions(health);
   return [
-    health.no_token.length > 0 && h("p", { class: "problem" }, "Connected without a token since knowr started: ", health.no_token.map(({ client, last }, at) => [at > 0 && ", ", h("strong", null, client), " (", since(last, " ago"), ")"]), ". Connect each agent again to give it a token, and sign in with knowr login for commands."),
     made && h("div", { class: "made" },
       h("p", null, "Token for ", h("strong", null, made.client.name), ". Copy it now. You won't be able to see it again."), copyable(made.token),
       h("button", { onclick: () => { made = null; redraw(); } }, "Done")),
@@ -665,7 +664,7 @@ export async function healthView(wanted) {
     searching: [h("div"), searching, (now) => now.search],
     defrag: [h("div"), defrag, (now) => [now.defrag, now.search.status, STATUS.distilling(now)]],
     vacuum: [h("div"), (now) => vacuum(now, update), vacuums],
-    connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.clients, now.no_token, now.services, now.refused, made]],
+    connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.clients, now.services, now.refused, made]],
     resources: [h("div"), resources, (now) => now.resources],
     activity: [h("div"), (now) => (now.did.length ? activityList(now.did) : none("Nothing yet.")), (now) => now.did],
   };

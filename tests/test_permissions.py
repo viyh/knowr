@@ -109,8 +109,6 @@ def filled(path: str, space: str = "me") -> str:
 @pytest.mark.parametrize("who", sorted(SIGNED_IN | CLIENTS | STRANGERS | {OWN_PART}))
 def test_each_caller_reaches_only_what_it_may(knowr, listener, who):
     apps, keys, me = knowr
-    if (who, listener) == ("nobody", "socket"):
-        pytest.skip("the socket's own rule for a request with no token")
     routes = {"port": ROUTES + PORT_ROUTES, "socket": ROUTES + SIGN_IN_ROUTES + ADMIN_ROUTES}[listener]
     for method, path, _, need in routes:
         status = send(apps[listener], method, filled(path), keys.get(who))
@@ -151,7 +149,7 @@ def test_a_page_somewhere_else_is_refused_even_with_a_token(knowr):
 @pytest.fixture(scope="module")
 def team(served):
     """A service with a second space and someone who can only add to it, who is signed in."""
-    served.owner = served.signed_in()
+    served.owner = {"Authorization": f"Bearer {served.key}"}
     served.cli("space", "create", "crew")
     assert served.local("POST", "/v0/admin/users", {"name": "alex", "password": "another long password", "spaces": {"crew": "contributor"}}).status == 200
     signed_in = served.local("POST", "/v0/sign-in", {"name": "alex", "password": "another long password"})
@@ -287,7 +285,7 @@ def test_passwords_change_and_sign_out_everywhere(team):
 
 
 def test_setup_gives_the_owner_a_name_and_a_password_once(serve):
-    served = serve(KNOWR_UI_PORT="1").start()
+    served = serve(KNOWR_UI_PORT="1", sign_in=False).start()
     assert served.local("POST", "/v0/sign-in", {"name": "local", "password": "a long password for tests"}).status == 409
     code = served.cli("setup").stdout.split("#setup=")[1].split()[0]
     set_up = lambda **body: served.local("POST", "/v0/setup", {"code": code, "name": "sam", "password": "a long password for tests", **body})

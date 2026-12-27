@@ -317,7 +317,7 @@ def test_the_log_is_served_a_page_at_a_time(served):
     served.cli("ask", "mooring")
     newest(served, "type=read")
     first = served.local("GET", "/v0/admin/log?type=write&type=read&limit=2").body
-    assert [item["action"] for item in first["records"]] == ["ask", "tell"] and first["starts"] and {"knowr", "knowr-cli@local"} <= {client["id"] for client in first["clients"]}
+    assert [item["action"] for item in first["records"]] == ["ask", "tell"] and first["starts"] and {"knowr", "knowr-cli"} <= {client["id"] for client in first["clients"]}
     more = served.local("GET", f"/v0/admin/log?type=write&type=read&limit=9&after={first['next']}").body
     assert [item["action"] for item in more["records"]] == ["tell", "tell"] and more["next"] is None and "clients" not in more
     assert served.local("GET", "/v0/admin/log?since=2020-01-01T00:00:00Z&until=2020-02-01T00:00:00%2B01:00").body["records"] == []

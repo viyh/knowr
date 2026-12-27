@@ -72,8 +72,6 @@ class Service:
         self.sign_ins = SignIns(instance.sign_ins_file)
         self.callers = Callers(users, clients, self.sign_ins)
         self.passwords = Checker()
-        self.no_token: dict[str, str] = {}
-        """Each program that has connected with neither a token nor a sign-in since knowr started, and when it last did."""
         self._indexes: dict[str, Index] = {}
         self.search = searching.Search(instance)
         self._lock = threading.Lock()
@@ -137,10 +135,10 @@ class Service:
             return False
 
     def used(self) -> dict:
-        """What the access log says of recent use, with every client there is now, and what connects as no one."""
+        """What the access log says of recent use, with every client there is now."""
         found = self.activity.recent()
         used = {item["id"]: item for item in found["clients"]}
-        return {**found, "clients": [client | {"recent": used.get(client["id"])} for client in self.list_clients()], "no_token": [{"client": name, "last": last} for name, last in sorted(self.no_token.items())]}
+        return {**found, "clients": [client | {"recent": used.get(client["id"])} for client in self.list_clients()]}
 
     def list_clients(self, user: str | None = None) -> list[dict]:
         """Every client, or a user's, with its user's name, when it was last used, and whether its token still works."""
@@ -366,7 +364,7 @@ class Service:
     def vacuum_space(self, which: str | None) -> Space | None:
         """The space that a vacuum.yaml names, or the owner's default if it names none. None if there's no such space."""
         with contextlib.suppress(SpaceError, ApiError):
-            return self.instance.space(which or self.default_space(self.callers.owner()))
+            return self.instance.space(which or self.default_space(Caller(self.users.owner())))
         return None
 
     def _uncollect(self, space: Space, left: list[dict]) -> int:

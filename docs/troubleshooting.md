@@ -23,7 +23,7 @@ The last lines of `docker logs knowr` say why.
 ## An agent doesn't use knowr
 
 - **It has no knowr tools:** check that `docker ps` lists knowr, then start a new session. An agent that starts while knowr is down gets no tools.
-- **Its token doesn't work, or Health says it connected without one:** run `knowr connect AGENT --apply` again.
+- **Its token doesn't work, or it never had one:** run `knowr connect AGENT --apply` again.
 - **It can't distill:** agents can't until you [let them](connecting-agents.md#what-a-client-may-do).
 - **It has them, but doesn't call them:** add the [hooks](connecting-agents.md#hooks), which bring in your rules and matching notes on their own.
 - **Codex ignores the hooks:** run `/hooks` in Codex and trust them. It skips new and changed hooks without saying so.

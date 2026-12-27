@@ -194,10 +194,10 @@ def test_the_same_agent_with_two_tokens_has_two_ids(served):
     headers = {"User-Agent": "codex-mcp-client/0.5 knowr-mcp/1.0"}
     ask = lambda token: served.http("POST", "/v0/s/me/ask", {}, token=token, headers=headers)
     found = [pick(new(served, lambda token=token: ask(token))[0], "client", "client_id", "client_name", "user") for token in tokens.values()]
-    assert found == [("codex-mcp-client", ids[name], name, "local") for name in tokens]
+    assert found == [("codex-mcp-client", ids[name], name, "owner") for name in tokens]
     [here] = new(served, lambda: served.local("POST", "/v0/s/me/ask", {}, headers=headers))
     [hooked] = new(served, lambda: served.cli("hook", "codex", input=json.dumps({"hook_event_name": "SessionStart"})))
-    assert here["client_id"] == hooked["client_id"] == "codex-mcp-client@local"
+    assert [pick(found, "client_id", "user") for found in (here, hooked)] == [(None, "owner")] * 2
     [stranger] = new(served, lambda: ask("knowr_wrong"))
     assert (stranger["client"], stranger["client_id"]) == ("codex-mcp-client", None)
     assert pick(logged(served)[0], "client", "client_id") == ("knowr", None)
@@ -221,8 +221,8 @@ def test_every_use_of_a_token_is_recorded(served):
 def test_each_decision_is_recorded_as_what_it_was(served):
     [told] = new(served, lambda: served.cli("tell", "-", input="The mast is in the rafters.\n"))
     [change] = told["changes"]
-    decide = lambda action, **body: served.local("POST", f"/v0/admin/s/me/changes/{change}/{action}", {"by": "ada", **body})
-    assert [pick(found, "type", "action", "user", "changes", "outcome") for found in new(served, lambda: decide("reject", reason="not needed"))] == [("review", "reject", "ada", [change], "ok")]
+    decide = lambda action, **body: served.local("POST", f"/v0/admin/s/me/changes/{change}/{action}", body)
+    assert [pick(found, "type", "action", "user", "changes", "outcome") for found in new(served, lambda: decide("reject", reason="not needed"))] == [("review", "reject", "owner", [change], "ok")]
     assert [pick(found, "action", "outcome") for found in new(served, lambda: decide("undo", reason="again"))] == [("undo", "refused")]
     for back, action in ((False, "archive"), (True, "unarchive")):
         assert [found["action"] for found in new(served, lambda: served.local("POST", "/v0/admin/s/me/archive", {"target": "pages/none.md", "back": back}))] == [action]
@@ -259,9 +259,9 @@ def test_an_agents_connection_is_recorded_as_it_opens_and_ends(served):
     assert pick(opened, "action", "client", "client_version", "interface", "trigger", "session") == ("connect", "codex-mcp-client", "0.5", "mcp", "session", report["id"])
     send()
     [part] = [part for part in served.local("GET", "/v0/admin/health").body["parts"] if part["id"] == report["id"]]
-    assert (part["client"], part["version"]) == ("codex-mcp-client@local", "0.5")
+    assert (part["client"], part["version"]) == (None, "0.5")
     [ended] = new(served, lambda: send(ending=True))
-    assert pick(ended, "action", "session", "outcome", "client_id") == ("disconnect", report["id"], "ok", "codex-mcp-client@local")
+    assert pick(ended, "action", "session", "outcome", "client_id") == ("disconnect", report["id"], "ok", None)
 
 
 def test_an_agents_connection_is_recorded_under_its_client_and_user(served):

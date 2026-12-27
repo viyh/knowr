@@ -25,6 +25,8 @@ from mcp.types import Implementation
 from knowr_mcp import cli, server
 
 BIN = Path(sys.executable).parent
+AGENT: dict[Path, str] = {}
+"""The token that session() uses with each service."""
 
 
 @pytest.fixture(scope="module")
@@ -44,9 +46,29 @@ def service(tmp_path_factory):
     while not (path.exists() and (path.parent / "mcp.sock").exists()):
         assert process.poll() is None and time.monotonic() < deadline, (root / "service.log").read_text()
         time.sleep(0.05)
-    yield path, port
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("KNOWR_SIGN_IN", sign_in(path, root / "data"))
+        AGENT[path] = token(path, "tests", "write")
+        yield path, port
     process.terminate()
     assert process.wait(timeout=20) == 0
+
+
+def sign_in(socket_path: Path, data: Path) -> str:
+    """Gives the owner a username and password, and returns the key of their sign-in."""
+    made = subprocess.run([str(BIN / "knowr"), "setup"], env={**os.environ, "KNOWR_DATA": str(data), "KNOWR_SOCKET": str(socket_path), "KNOWR_UI_PORT": "1"}, capture_output=True, text=True, check=True)
+    body = {"code": made.stdout.split("#setup=")[1].split()[0], "name": "sam", "password": "a long password for tests"}
+    return send(socket_path, "POST", "/v0/setup", body)["key"]
+
+
+def send(socket_path: Path, method: str, path: str, body: dict | None = None) -> dict:
+    """A request over the socket, from whoever is signed in."""
+    connection = http.client.HTTPConnection("localhost")
+    connection.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    connection.sock.connect(str(socket_path))
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {os.environ.get('KNOWR_SIGN_IN', '')}"}
+    connection.request(method, path, None if body is None else json.dumps(body), headers)
+    return json.loads(connection.getresponse().read())
 
 
 @pytest.fixture(scope="module")
@@ -56,7 +78,7 @@ def socket_path(service):
 
 def session(socket_path: Path, calls, **env):
     """Runs calls(client) against knowr-mcp started over stdio, and returns what it returns."""
-    parameters = StdioServerParameters(command=str(BIN / "knowr-mcp"), env={"KNOWR_SOCKET": str(socket_path), **env})
+    parameters = StdioServerParameters(command=str(BIN / "knowr-mcp"), env={"KNOWR_SOCKET": str(socket_path), "KNOWR_TOKEN": AGENT[socket_path], **env})
 
     async def run():
         async with Client(parameters, read_timeout_seconds=60) as client:
@@ -125,11 +147,7 @@ def test_tell_then_ask_and_the_map(socket_path):
 
 
 def get(socket_path: Path, name: str) -> dict:
-    connection = http.client.HTTPConnection("localhost")
-    connection.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    connection.sock.connect(str(socket_path))
-    connection.request("GET", f"/v0/admin/{name}")
-    return json.loads(connection.getresponse().read())
+    return send(socket_path, "GET", f"/v0/admin/{name}")
 
 
 def health(socket_path: Path) -> dict:
@@ -167,7 +185,7 @@ LEAVER = {"name": "leaver", "version": "1"}
 ])  # fmt: skip
 def test_a_disconnected_session_ends_and_can_come_back(socket_path, method, hello):
     often = "from knowr_mcp import cli, server; server.Presence.EVERY = 0.1; cli.main([])"
-    process = subprocess.Popen([sys.executable, "-c", often], env={**os.environ, "KNOWR_SOCKET": str(socket_path)}, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    process = subprocess.Popen([sys.executable, "-c", often], env={**os.environ, "KNOWR_SOCKET": str(socket_path), "KNOWR_TOKEN": AGENT[socket_path]}, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": hello}).encode() + b"\n")
     process.stdin.flush()
     assert json.loads(process.stdout.readline())["id"] == 1
@@ -175,11 +193,7 @@ def test_a_disconnected_session_ends_and_can_come_back(socket_path, method, hell
     while not (found := [part["id"] for part in health(socket_path)["parts"] if part["state"].get("client") == "leaver 1"]):
         assert time.monotonic() < deadline
         time.sleep(0.05)
-    connection = http.client.HTTPConnection("localhost")
-    connection.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    connection.sock.connect(str(socket_path))
-    connection.request("POST", "/v0/admin/health/disconnect", json.dumps({"id": found[0]}), {"Content-Type": "application/json"})
-    assert json.loads(connection.getresponse().read()) == {"client": "leaver 1"}
+    assert send(socket_path, "POST", "/v0/admin/health/disconnect", {"id": found[0]}) == {"client": "leaver 1"}
     assert process.wait(timeout=20) == 0
     process.stdin.close()
     process.stdout.close()
@@ -209,7 +223,7 @@ def test_errors_reach_the_model_without_secret_values(socket_path):
     assert budget.is_error
 
 
-def test_when_the_service_goes_down_tell_says_to_keep_the_text_in_memory_files(tmp_path):
+def test_when_the_service_goes_down_tell_says_to_keep_the_text_in_memory_files(tmp_path, monkeypatch):
     path = tmp_path / "run" / "knowr.sock"
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -227,6 +241,8 @@ def test_when_the_service_goes_down_tell_says_to_keep_the_text_in_memory_files(t
         assert process.wait(timeout=20) == 0
         return await client.call_tool("tell", {"source": "The NAS backs up nightly."}), await client.call_tool("ask", {"query": "nas"})
 
+    monkeypatch.setenv("KNOWR_SIGN_IN", sign_in(path, tmp_path / "data"))
+    AGENT[path] = token(path, "tests", "write")
     told, asked = session(path, calls)
     assert told.is_error and "can't reach the knowr service" in text(told)
     assert "keep the text in your own memory files instead; knowr's vacuum can pick it up from there" in text(told)
@@ -415,7 +431,7 @@ def test_ask_says_which_agent_asks(socket_path):
             return super().request(method, parts, body, headers, **options)
 
     async def run():
-        client = Service(str(socket_path))
+        client = Service(str(socket_path), token=AGENT[socket_path])
         async with Client(server.build(client, server.connect(client, 5)), client_info=Implementation(name="codex-mcp-client", version="1")) as session:
             return await session.call_tool("ask", {})
 

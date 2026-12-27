@@ -148,7 +148,7 @@ export function archiver(target, back, name) {
     let done;
     const undo = { action: "Undo", run: async () => {
       try {
-        await api.decide(state.space, done.change, "undo", { by: "owner", reason: back ? "archived again" : "brought back" });
+        await api.decide(state.space, done.change, "undo", { reason: back ? "archived again" : "brought back" });
         toast("Undone");
       } catch (error) {
         toast(error.message, { bad: true });

@@ -56,7 +56,7 @@ def test_each_clients_sources_say_whose_they_are(served):
     bob = make_token(served, "bob.laptop", "write", "band")
     own = make_token(served, "laptop", "read", "band")
     listed = {(client["user"], client["name"]): client["id"] for client in served.local("GET", "/v0/admin/clients").body["clients"]}
-    assert {("alice", "claude-code"), ("alice", "codex"), ("bob", "laptop"), ("local", "laptop")} <= set(listed)
+    assert {("alice", "claude-code"), ("alice", "codex"), ("bob", "laptop"), ("owner", "laptop")} <= set(listed)
     users = {user["name"]: user["id"] for user in served.local("GET", "/v0/admin/users").body["users"]}
 
     told = served.http("POST", "/v0/s/band/tell", {"source": "The band rehearses in the garage.\n"}, token=claude)
@@ -179,7 +179,7 @@ def test_undo_user_undoes_what_one_users_agents_applied(serve):
 
 
 def test_users_are_added_changed_and_removed(served):
-    assert served.cli("user", "set", "local", "--priority", "3").stdout == "Changed local.\n"
+    assert served.cli("user", "set", "owner", "--priority", "3").stdout == "Changed owner.\n"
     served.local("POST", "/v0/admin/users", {"name": "judy", "spaces": {"me": "reader"}, "priority": 10})
     row = next(line.split() for line in served.cli("user", "list").stdout.splitlines() if line.startswith("judy "))
     assert row[1].startswith("u_") and row[2:] == ["-", "me=reader", "10", "-"]

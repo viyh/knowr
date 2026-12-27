@@ -77,7 +77,7 @@ def test_a_session_start_gets_the_map(notes):
 
 
 def test_a_session_start_fills_its_own_budget_without_being_cut(notes):
-    create_space(notes.root / "data" / "spaces" / "big")
+    assert notes.cli("space", "create", "big").returncode == 0
     sources = [{"source": f"Note {number}: build box {number} runs Debian with {number} cores and a quiet fan.\n"} for number in range(150)]
     assert notes.local("POST", "/v0/s/big/batch", {"sources": sources, "client": "test"}).status == 200
     start = {"hook_event_name": "SessionStart", "source": "startup"}
@@ -91,7 +91,7 @@ def test_a_session_start_fills_its_own_budget_without_being_cut(notes):
 
 
 def test_an_empty_space_adds_nothing(notes):
-    create_space(notes.root / "data" / "spaces" / "empty")
+    assert notes.cli("space", "create", "empty").returncode == 0
     assert hook(notes, {"hook_event_name": "SessionStart", "source": "startup"}, "--space", "empty") is None
     assert hook(notes, prompt("When does the NAS scrub its pool?"), "--space", "empty") is None
 

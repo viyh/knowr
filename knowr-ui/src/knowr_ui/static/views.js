@@ -253,9 +253,9 @@ function actions(shown, done, after, models, keys) {
     bar.replaceChildren(note, field, h("div", { class: "buttons" }, h("button", { class: danger ? "danger" : "primary", onclick: submit }, label), h("button", { onclick: () => plainBar() }, "Cancel")));
     field.focus();
   };
-  const approve = () => run("approve", { by: "owner", head: shown.head }, shown.status === "waiting" ? "Approved." : "Kept without claims.", { action: "View", run: () => go("change", shown.change) });
-  const reject = () => ask("Reject", "Why reject it?", (reason) => run("reject", { by: "owner", reason, head: shown.head }, "Rejected."), true);
-  const undo = () => ask("Undo", "Why undo it?", (reason) => run("undo", { by: "owner", reason }, !shown.settled ? "Undone. What it replaced is back." : ["kept", "removed"].every((change) => shown.pages.some((page) => page.claims.some((claim) => claim.change === change))) ? "Undone. What it removed is back." : "Undone. The dispute is open again."), true);
+  const approve = () => run("approve", { head: shown.head }, shown.status === "waiting" ? "Approved." : "Kept without claims.", { action: "View", run: () => go("change", shown.change) });
+  const reject = () => ask("Reject", "Why reject it?", (reason) => run("reject", { reason, head: shown.head }, "Rejected."), true);
+  const undo = () => ask("Undo", "Why undo it?", (reason) => run("undo", { reason }, !shown.settled ? "Undone. What it replaced is back." : ["kept", "removed"].every((change) => shown.pages.some((page) => page.claims.some((claim) => claim.change === change))) ? "Undone. What it removed is back." : "Undone. The dispute is open again."), true);
   const redo = () => run("redo", { head: shown.head }, "Sent back to be distilled again.");
   const again = () => act(() => api.tryAgain(state.space, shown.change), "It'll be tried again.");
   const button = (name, sign, act, look, key) => h("button", { class: look, onclick: act }, icon(sign), name, key && h("kbd", null, key));
@@ -342,7 +342,7 @@ function conflict(item, items) {
     note.hidden = true;
     try {
       const [keep, remove] = [false, true].map((gone) => item.claims.map((claim) => claim.id).filter((id) => removed.has(id) === gone));
-      await api.settle(state.space, item.claims[0].id, { keep, remove, by: "owner", reason: field.value.trim() });
+      await api.settle(state.space, item.claims[0].id, { keep, remove, reason: field.value.trim() });
       toast(`Settled. ${tally("Kept", "Removed")}.`);
     } catch (error) {
       if (error.status !== 409) {
