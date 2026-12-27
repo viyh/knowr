@@ -3,7 +3,7 @@
 import * as api from "./api.js";
 import { link, press, refresh, state } from "./app.js";
 import { connecting, guide } from "./connect.js";
-import { box, count, day, fill, full, h, icon, script, time } from "./dom.js";
+import { box, count, day, fill, full, h, hostCommand, icon, time } from "./dom.js";
 import { TERMS, info } from "./help.js";
 
 const EVERY = 3000;
@@ -229,7 +229,7 @@ export const went = (health, change) => {
 function distilling(health) {
   const { model: chosen, models } = health.distilling;
   const parts = watchers(health);
-  if (!parts.length) return none("No model is running. New sources are searchable right away, and agents can turn them into claims. To do that automatically, start a model with ", h("code", null, script("knowr-distill")), ".");
+  if (!parts.length) return none("No model is running. New sources are searchable right away, and agents can turn them into claims. To do that automatically, choose a model on the Configuration page, then run ", h("code", null, hostCommand("start")), " in a terminal.");
   return parts.map((part) => {
     const { name, model, working, queue, checked, interval, totals, limit, used, problem, given_up: failed } = part.state;
     const next = replaced(health, part);
@@ -381,7 +381,7 @@ function defrag(health) {
 
 function vacuum(health, update) {
   const parts = vacuums(health);
-  if (!parts.length) return none("No vacuum is reporting. Start one with ", h("code", null, script("knowr-vacuum")), " to collect your agents' memory files.");
+  if (!parts.length) return none("No vacuum is reporting. Start one with ", h("code", null, hostCommand("vacuum claude-code --watch")), " to collect your agents' memory files.");
   return parts.map((part) => {
     const { folders, checked, interval, settle, problem, unread } = part.state;
     const sum = (key) => folders.reduce((all, folder) => all + folder[key], 0);

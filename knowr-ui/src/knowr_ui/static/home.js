@@ -3,7 +3,7 @@
 import * as api from "./api.js";
 import { link, refresh, state } from "./app.js";
 import { connecting, copyable, docs } from "./connect.js";
-import { box, count, fill, h, icon, script } from "./dom.js";
+import { box, count, fill, h, hostCommand, icon } from "./dom.js";
 import { openAdd } from "./drawer.js";
 import { follow, read, since, statuses, tiles, troubles, went } from "./health.js";
 import { info } from "./help.js";
@@ -104,7 +104,7 @@ const step = (done, number, name, text, ...rest) => h("li", { class: done ? "don
 /** What to do first in a space that holds nothing yet. */
 const welcome = (health, agents) => h("ol", { class: "steps" },
   step(health.parts.some((part) => part.part === "mcp") || health.tokens.length > 0, 1, "Connect an agent", "It then starts each session with what knowr holds, and adds what it learns.", connecting(agents)),
-  step(running(health, "vacuum").length > 0, 2, "Start the vacuum", "It collects what your agents already saved in their memory files, and keeps watching them.", copyable(script("knowr-vacuum claude-code --watch")), docs("vacuum.md", "More about the vacuum")),
+  step(running(health, "vacuum").length > 0, 2, "Start the vacuum", "It collects what your agents already saved in their memory files, and keeps watching them.", copyable(hostCommand("vacuum claude-code --watch")), docs("vacuum.md", "More about the vacuum")),
   step(false, 3, "Add something yourself", "A fact, a decision, a preference, or how something is done.", h("button", { class: "primary", onclick: openAdd }, icon("plus"), "Add")));
 
 const isNew = () => state.overview.pages.length === 0 && state.open.length === 0;

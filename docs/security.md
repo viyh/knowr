@@ -28,11 +28,11 @@ Local clients need no secrets. For anything that can't run `docker exec`, publis
 
 ```bash
 docker rm -f -v knowr
-docker run -d --name knowr --restart unless-stopped -v ~/knowr:/data -p 127.0.0.1:8767:8767 -p 127.0.0.1:8765:8765 viyh/knowr
-docker exec -it knowr knowr token create my-script --space me --scope write
+docker run -d --name knowr --restart unless-stopped --user "$(id -u):$(id -g)" -v ~/knowr:/data -p 127.0.0.1:8767:8767 -p 127.0.0.1:8765:8765 viyh/knowr
+knowr token create my-script --space me --scope write
 ```
 
-The first line removes the running container, so its options can change. Your data stays in `~/knowr`, unless you started knowr without `-v ~/knowr:/data`; then [copy it out](maintaining.md#move-your-data-to-a-folder) first. On Linux, add the `--user` option from [Getting started](getting-started.md#1-start-knowr).
+The first line removes the running container, so its options can change. Your data stays in `~/knowr`, unless you started knowr without `-v ~/knowr:/data`; then [copy it out](maintaining.md#move-your-data-to-a-folder) first.
 
 ```mermaid
 ---

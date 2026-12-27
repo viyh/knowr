@@ -16,7 +16,7 @@ The last lines of `docker logs knowr` say why.
 ## The web UI doesn't open
 
 - **The page doesn't load:** knowr was started without `-p 127.0.0.1:8767:8767`. [Start it again](maintaining.md#change-a-port-or-another-option) with that option.
-- **The link doesn't sign you in:** it works once, within 10 minutes. Get a new one with `docker exec knowr knowr ui`.
+- **The link doesn't sign you in:** it works once, within 10 minutes. Get a new one with `knowr ui`.
 - **You need it from another computer:** the web UI answers only on the computer it runs on.
 
 ## An agent doesn't use knowr
@@ -40,15 +40,15 @@ Something has to [distill](distill.md) it first. Home lists what's **Queued**.
 ## The model doesn't answer
 
 - **Ollama on this computer:** use `http://host.docker.internal:11434/v1` as its URL, not `127.0.0.1`, which is the container itself. On Linux, Ollama also has to listen on more than loopback, so that a container can reach it.
-- **A command-line model:** `./scripts/knowr-runner` has to be running.
-- **A new API key:** run `./scripts/knowr-distill` again, so the watcher gets the file.
+- **A command-line model:** [`knowr-runner`](distill.md#a-command-line-model-on-your-computer) has to be running.
+- **A new API key:** run `knowr start`, so the watcher gets the file.
 - **It stopped partway through the day:** it may have reached its `daily_limit`.
 
 ## The vacuum doesn't send a file
 
-- `./scripts/knowr-vacuum claude-code --dry-run` lists what it would send.
+- `knowr vacuum claude-code --dry-run` lists what it would send.
 - With `--watch`, a file is sent once it has been unchanged for five minutes.
-- It reads only [these files](vacuum.md#what-it-reads). After adding a folder to the list, run `./scripts/knowr-vacuum --watch` again.
+- It reads only [these files](vacuum.md#what-it-reads). After adding a folder to the list, run `knowr start`.
 - A file with a password or key in it is skipped. `docker logs knowr-vacuum` names the file and the line.
 
 ## A search doesn't find something

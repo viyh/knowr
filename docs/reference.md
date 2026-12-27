@@ -7,7 +7,17 @@
 
 ## Commands
 
-Run these in the container, as `docker exec -it knowr knowr COMMAND`, or [set up `knowr`](getting-started.md#typing-just-knowr) to leave out the first part. Commands that work on a space take `--space S`; the default is `me`. `knowr COMMAND --help` lists every option. The vacuum runs from [its own script](vacuum.md).
+[Installing knowr](getting-started.md#1-install-knowr) puts `knowr` on your computer. `docker exec -it knowr knowr COMMAND` runs these too, except for the first table's. Commands that work on a space take `--space S`; the default is `me`. `knowr COMMAND --help` lists every option.
+
+### Install and run
+
+| Command | Does |
+|---|---|
+| `docker run --rm viyh/knowr knowr install [--data DIR] [--port PORT] [--image IMAGE]` | Print a script that [installs knowr](getting-started.md#1-install-knowr); pipe it to `sh` to run it |
+| `knowr start` | Start knowr, the vacuum, and distilling; run it again after adding a folder or a model's key |
+| `knowr stop` | Stop all three until `knowr start` |
+| `knowr update [--image IMAGE] [--no-pull]` | [Update knowr](maintaining.md#update), or change to another image |
+| `knowr vacuum [PRESET] [--dry-run \| --watch]` | Collect your agents' memory files, once or as they change; `knowr vacuum --help` lists [every option](vacuum.md) |
 
 ### Ask and tell
 
@@ -199,11 +209,11 @@ On knowr's run command, with `-e`:
 | `KNOWR_BOOTSTRAP_TOKEN_FILE` | none | A file that holds a first `write` token, made with `knowr token generate` |
 | `TZ` | none | The time zone |
 
-For the scripts, on your computer, where `knowr start`, `knowr stop`, and `knowr update` [work on the containers](maintaining.md#update) and every other `knowr` command runs in knowr's:
+For the `knowr` command and [the scripts](../scripts/), on your computer:
 
 | Variable | Default | What it does |
 |---|---|---|
 | `KNOWR_CONTAINER` | `knowr` | The container to use |
-| `KNOWR_IMAGE` | the image knowr runs | The image `knowr-vacuum` and `knowr-distill` run |
-| `KNOWR_REVIEWER` | your git name | The name recorded when you approve or undo a change with `./scripts/knowr` |
+| `KNOWR_IMAGE` | the image knowr runs | The image the vacuum and distilling run |
+| `KNOWR_REVIEWER` | your git name | The name recorded when you approve or undo a change with `knowr` |
 | `OLLAMA_HOST` | `127.0.0.1:11434` | Where `knowr-chat` finds Ollama |

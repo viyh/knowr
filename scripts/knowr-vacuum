@@ -6,9 +6,9 @@ set -eu
 
 usage() {
     cat >&2 <<'EOF'
-Usage: knowr-vacuum [options]
-       knowr-vacuum PRESET [--path DIR] [options]
-       knowr-vacuum --folders FILE [options]
+Usage: knowr vacuum [options]
+       knowr vacuum PRESET [--path DIR] [options]
+       knowr vacuum --folders FILE [options]
 
 Without PRESET or --folders, it reads the folders listed in vacuum.yaml in
 knowr's data folder, which the web UI's Configuration page edits.
@@ -493,5 +493,10 @@ fi
 [ -n "${KNOWR_QUIET:-}" ] || show "$@" >&2
 if [ "$mode" = --watch ]; then
     docker rm -f "$container-vacuum" >/dev/null 2>&1 || true
+    if [ -n "${KNOWR_QUIET:-}" ]; then
+        "$@" >/dev/null
+        echo "The vacuum is running"
+        exit
+    fi
 fi
 exec "$@"

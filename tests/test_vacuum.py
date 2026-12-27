@@ -448,7 +448,7 @@ def test_watching_reports_what_it_sent_and_what_went_wrong(service, tree):
 def test_watching_reports_a_folder_that_isnt_mounted_and_watches_the_rest(service, tree):
     state = {}
     code, client, out = watch(service, tree, lambda cycle, now: None, cycles=8, report=lambda **values: state.update(values), unmounted=["notes"], about={"file": "one"})
-    assert "notes isn't mounted; start the vacuum again with scripts/knowr-vacuum --watch" in out.lines
+    assert "notes isn't mounted; run knowr start, so the vacuum can see it" in out.lines
     assert [(folder["name"], folder["sent"], folder["problem"]) for folder in state["folders"]] == [("claude-code", 7, None), ("notes", 0, "notes isn't mounted yet")]
     assert state["file"] == "one" and state["problem"] == "notes isn't mounted yet"
 

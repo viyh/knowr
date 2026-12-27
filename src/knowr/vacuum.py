@@ -917,7 +917,7 @@ def watch(
     owner = {path: folder.name for folder in folders for path in shown(known, folder)}
     missing: dict[str, float] = {}
     for name in unmounted:
-        _log(out, f"{name} isn't mounted; start the vacuum again with scripts/knowr-vacuum --watch")
+        _log(out, f"{name} isn't mounted; run knowr start, so the vacuum can see it")
     _log(out, f"watching {', '.join(folder.name for folder in folders) or 'nothing'} every {interval:g}s, sending changes after {settle:g}s")
 
     def tell_folders(**values: object) -> None:

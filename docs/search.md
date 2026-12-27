@@ -29,7 +29,7 @@ models:
     passage_prefix: "passage: "
 ```
 
-Then choose it under Search, on the Models tab or the Health page, or with `docker exec knowr knowr model use --search multilingual`. knowr tries it first, and doesn't switch if it can't answer.
+Then choose it under Search, on the Models tab or the Health page, or with `knowr model use --search multilingual`. knowr tries it first, and doesn't switch if it can't answer.
 
 - **What it's sent:** every claim, with its page's title and headings, and everything that's searched for, including the prompts that [hooks](connecting-agents.md#hooks) search with. With a hosted model, all of that leaves your computer, and knowr asks before you add one.
 - **Text before each search and claim:** some models expect it, and find less without it. The model's page says so.

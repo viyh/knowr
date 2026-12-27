@@ -3,7 +3,7 @@
 knowr gives every agent the same three tools, over [MCP](https://modelcontextprotocol.io/): `ask`, `tell`, and `distill`. `knowr connect` prints what to run or paste for an agent, and changes nothing itself. **Connect an agent**, on the web UI's Health page, shows the same.
 
 ```bash
-docker exec knowr knowr connect claude-code
+knowr connect claude-code
 ```
 
 | Agent | Connects | Tools | Hooks |
@@ -39,6 +39,7 @@ Codex skips a new or changed hook, without a message, until you trust it.
 **To try them first,** this runs one Claude Code session with the hooks and knowr's tools, from any folder, without changing your settings:
 
 ```bash
+git clone https://github.com/viyh/knowr.git ~/knowr-repo
 claude --settings ~/knowr-repo/scripts/claude-code-hooks.json --mcp-config ~/knowr-repo/scripts/claude-code-mcp.json
 ```
 
@@ -54,9 +55,11 @@ In print mode (`agy -p`), agy denies tool calls it can't ask you about. To let i
 
 `scripts/knowr-chat` chats with an Ollama model that uses knowr. The chat starts with your standing rules and knowr's topic map, and each message gets the notes that match it, as [hooks](#hooks) do. The model can also call `knowr_ask` to search further, and `knowr_tell` to save what you ask it to keep. Notes come with each message because not every model calls a tool when it should.
 
-It runs on the host with [uv](https://docs.astral.sh/uv/), and needs only Python's standard library:
+It's in knowr's repository, and runs on your computer with [uv](https://docs.astral.sh/uv/):
 
 ```bash
+git clone https://github.com/viyh/knowr.git ~/knowr-repo
+cd ~/knowr-repo
 ./scripts/knowr-chat muse-glimmer-1.5:30b
 ./scripts/knowr-chat muse-glimmer-1.5:30b "How do I add a Python package?"
 ```
@@ -72,7 +75,7 @@ With no question, it starts a chat: `/clear` starts over, and `/bye` exits. What
 An agent that can't run `docker` connects to `http://127.0.0.1:8765/mcp` with a token. [Publish the port](security.md#network-access-and-tokens) on loopback first. Then this prints the steps for Claude Code or Codex on macOS, which keep the token in the Keychain:
 
 ```bash
-docker exec knowr knowr connect claude-code --http
+knowr connect claude-code --http
 ```
 
 - **Claude Code** runs a `headersHelper` command at each connection, which prints the token from the Keychain as an `Authorization` header. Nothing is cached in its config.

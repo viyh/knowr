@@ -105,7 +105,7 @@ The losing claim is removed, and git keeps it. A lower-priority member's change 
 On the member's machine, `knowr connect` prints the setup for `claude-code` or `codex`, on macOS. The member's own knowr stays connected as `knowr`, and the team's is added next to it as `knowr-team`:
 
 ```bash
-docker exec knowr knowr connect claude-code --url https://knowr.example.com --member alice
+knowr connect claude-code --url https://knowr.example.com --member alice
 ```
 
 The token goes in the macOS Keychain, and Claude Code reads it at each connection. Codex reads it from an environment variable. Each server's instructions tell the agent what its spaces are for, and an agent that leaves out the space uses the token's own.

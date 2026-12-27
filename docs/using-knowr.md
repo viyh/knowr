@@ -1,6 +1,6 @@
 # Using knowr
 
-Most of the time you don't use knowr directly: your agents ask it and tell it things as they work. This page covers what you can do yourself, in the web UI or with the [`knowr` command](getting-started.md#typing-just-knowr).
+Most of the time you don't use knowr directly: your agents ask it and tell it things as they work. This page covers what you can do yourself, in the web UI or with the [`knowr` command](getting-started.md#1-install-knowr).
 
 ## With your agents
 
@@ -14,7 +14,7 @@ What an agent gets from knowr is marked with where it came from, such as `review
 
 ## The web UI
 
-`docker exec knowr knowr ui` prints a link that signs a browser in. It works once, within 10 minutes. After that, the browser stays signed in for 30 days, unless you set another time, sign out, or choose **Sign out all browsers** on the Configuration page.
+`knowr ui` prints a link that signs a browser in. It works once, within 10 minutes. After that, the browser stays signed in for 30 days, unless you set another time, sign out, or choose **Sign out all browsers** on the Configuration page.
 
 | View | What it's for |
 |---|---|

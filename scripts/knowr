@@ -1,7 +1,7 @@
 #!/bin/sh
-# Runs the knowr CLI inside the knowr container. start, stop, and update run
-# here instead, since they work on the containers: the service, and the vacuum
-# and distill watchers.
+# Runs the knowr CLI inside the knowr container. install, start, stop, update,
+# and vacuum run here instead, since they work on the containers: the service,
+# and the vacuum and distill watchers.
 # KNOWR_CONTAINER names the container (default: knowr). KNOWR_REVIEWER names
 # the reviewer that knowr review records (default: git's user.name).
 set -eu
@@ -11,21 +11,30 @@ vacuum=$container-vacuum
 distill=$container-distill
 # The version before, while an update starts the new one.
 old=$container-old
+# Where install puts this script.
+command=$HOME/.local/bin/knowr
 
 usage() {
     cat >&2 <<'EOF'
-Usage: knowr start
+Usage: knowr install [--data DIR] [--port PORT] [--image IMAGE]
+       knowr start
        knowr stop
        knowr update [--image IMAGE] [--no-pull]
+       knowr vacuum ...
 
+  install             put the knowr command in ~/.local/bin, and start knowr
   start               start knowr, the vacuum if it has folders, and distilling
-                      if a model is chosen; run it again after adding a file or
-                      folder that the vacuum hasn't seen
+                      if a model is chosen; run it again after adding a folder
+                      for the vacuum or a model's key
   stop                stop all three, until knowr start
   update              get the newest image and start knowr on it as it was
                       started before; if it doesn't start, go back
+  vacuum              collect your agents' memory files; knowr vacuum --help
+                      lists its options
 
-  --image IMAGE       change to this image, such as viyh/knowr:develop
+  --data DIR          the folder for knowr's data (default: ~/knowr)
+  --port PORT         the web UI's port (default: 8767)
+  --image IMAGE       use this image, such as viyh/knowr:develop
   --no-pull           use the image that's already on this computer
 
 Every other command runs in the container; knowr --help lists them.
@@ -70,12 +79,38 @@ options_of() {
     about "$1" '{{index .Config.Labels "knowr.options"}}'
 }
 
-# Starts a watcher with the options it had before. Its script comes from the
-# image, so it matches the version that runs.
+# Prints one of the image's scripts, so that it matches the version that runs.
+script() {
+    docker exec "$container" cat "/opt/knowr/share/scripts/$1" 2>/dev/null
+}
+
+# Whether the file where install puts this script is this script, and not a link.
+ours() {
+    [ -f "$command" ] && [ ! -L "$command" ] && grep -q '^# Runs the knowr CLI inside the knowr container' "$command"
+}
+
+# Puts this script, as an image has it, where the shell finds it. It leaves
+# alone a link, such as one into a copy of the repo, and anything else there.
+put_command() {
+    if [ -L "$command" ]; then
+        say "$command is a link, so it stays as it is"
+        return
+    fi
+    [ ! -e "$command" ] || ours || die "$command is something else; move it, then run this again"
+    mkdir -p "${command%/*}"
+    new=$command.new
+    if ! docker run --rm --network none "$1" cat /opt/knowr/share/scripts/knowr >"$new" </dev/null; then
+        rm -f "$new"
+        die "couldn't get the knowr command from $1"
+    fi
+    chmod 755 "$new"
+    mv -f "$new" "$command"
+}
+
+# Starts a watcher with the options it had before.
 watch() {
     name=knowr${1#"$container"}
-    script=$(docker exec "$container" cat "/opt/knowr/share/scripts/$name" 2>/dev/null) ||
-        die "this version of knowr can't start its watchers from here; run knowr update"
+    script=$(script "$name") || die "this version of knowr can't start its watchers from here; run knowr update"
     eval "set -- $(options_of "$1")"
     [ "$name" != knowr-vacuum ] || set -- --watch "$@"
     KNOWR_QUIET=1 sh -c "$script" "$name" "$@" >/dev/null
@@ -92,6 +127,18 @@ check_recorded() {
     esac || die "$1 was started by an older script, which didn't record how; start it again with ./scripts/knowr${1#"$container"}, then update; nothing changed"
 }
 
+# Whether a model has a key file that the distill watcher can't see.
+new_key() {
+    seen=" $(about "$distill" '{{range .Mounts}}{{.Destination}} {{end}}') "
+    for file in $(docker exec "$container" sh -c 'knowr distill --mounts | while read -r file; do [ ! -f "/data/$file" ] || echo "/data/$file"; done' 2>/dev/null); do
+        case $seen in
+            *" $file "*) ;;
+            *) return 0 ;;
+        esac
+    done
+    return 1
+}
+
 stop_watchers() {
     set --
     for name in "$vacuum" "$distill"; do
@@ -102,9 +149,76 @@ stop_watchers() {
     docker stop -t 300 "$@" >/dev/null
 }
 
+install() {
+    image=viyh/knowr
+    data=$HOME/knowr
+    port=8767
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --image | --data | --port)
+                [ $# -ge 2 ] && [ -n "$2" ] || usage
+                case $1 in
+                    --image) image=$2 ;;
+                    --data) data=$2 ;;
+                    --port) port=$2 ;;
+                esac
+                shift ;;
+            -h | --help) usage 0 ;;
+            *) usage ;;
+        esac
+        shift
+    done
+    case $data in
+        *:*) die "Docker can't use a folder with a colon in its name: $data" ;;
+        "~/"*) data=$HOME/${data#"~/"} ;;
+        /*) ;;
+        *) data=$PWD/$data ;;
+    esac
+    case $port in
+        *[!0-9]*) die "--port needs a number" ;;
+    esac
+    [ "$(id -u)" != 0 ] || die "knowr never runs as root; run this as a user who can use Docker without sudo"
+
+    put_command "$image"
+    if exists "$container" || exists "$old"; then
+        say "knowr is here already, so its container and data stay as they are; knowr update gets the newest version"
+        return
+    fi
+    # A new folder is only yours to read.
+    (umask 077 && mkdir -p "$data")
+    set -- --restart unless-stopped --user "$(id -u):$(id -g)" -v "$data:/data" -p "127.0.0.1:$port:$port"
+    [ "$port" = 8767 ] || set -- "$@" -e "KNOWR_UI_PORT=$port"
+    [ "$container" = knowr ] || set -- "$@" -e "KNOWR_CONTAINER=$container"
+    # Docker Engine on Linux has no name for this computer otherwise.
+    [ "$(uname)" != Linux ] || set -- "$@" --add-host=host.docker.internal:host-gateway
+    if ! docker run -d --name "$container" "$@" "$image" >/dev/null || ! answers; then
+        docker logs --tail 20 "$container" >&2 2>&1 || true
+        docker rm -f -v "$container" >/dev/null 2>&1 || true
+        die "knowr didn't start, so its container is removed; what's in $data stays"
+    fi
+
+    say "knowr is running, with its data in $data"
+    say ""
+    say "To open the web UI, use this link:"
+    docker exec "$container" knowr ui
+    case :$PATH: in
+        *":${command%/*}:"*) ;;
+        *)
+            case ${SHELL:-} in
+                */zsh) profile="~/.zshrc" ;;
+                *) profile="~/.bashrc" ;;
+            esac
+            say ""
+            say "To type knowr in new terminals, add its folder to your PATH:"
+            say "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> $profile" ;;
+    esac
+    say ""
+    say "To connect an agent, run knowr connect claude-code, or codex, agy, or claude-desktop."
+}
+
 start() {
     if ! exists "$container"; then
-        exists "$old" || die "there's no container named $container; docs/getting-started.md shows how to make it"
+        exists "$old" || die "there's no container named $container; knowr install makes it"
         say "The last update didn't finish, so this starts the version before it"
         docker rename "$old" "$container"
     fi
@@ -121,11 +235,11 @@ start() {
         say "The vacuum isn't running: ${why#knowr: }"
     fi
 
-    # Distilling goes on undisturbed if its container matches knowr's.
+    # Distilling goes on undisturbed if its container matches knowr's and has each model's key.
     uses='{{.Image}} {{range .Mounts}}{{if eq .Destination "/run/knowr"}}{{.Source}}{{end}}{{end}}'
     if ! why=$(docker exec "$container" knowr model use 2>&1 >/dev/null); then
         say "Distilling isn't running: ${why#knowr: }"
-    elif running "$distill" && [ "$(about "$distill" "$uses")" = "$(about "$container" "$uses")" ]; then
+    elif running "$distill" && [ "$(about "$distill" "$uses")" = "$(about "$container" "$uses")" ] && ! new_key; then
         say "Distilling is running"
     else
         watch "$distill" || die "distilling didn't start"
@@ -183,6 +297,7 @@ update() {
     fi
     after=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null) || die "there's no image $image on this computer; nothing changed"
     if [ "$after" = "$before" ]; then
+        refresh "$image"
         say "knowr is up to date"
         return
     fi
@@ -217,8 +332,29 @@ update() {
     done
     docker image rm "$before" >/dev/null 2>&1 || true
     [ -z "$failed" ] || die "knowr is updated, but not every watcher started; run knowr start"
-    built=$(docker image inspect --format '{{.Created}}' "$image")
-    say "knowr is updated: $(docker exec "$container" knowr --version), built ${built%%T*}"
+    refresh "$image"
+    built=$(docker exec "$container" python -c 'import sys
+from datetime import datetime
+print(datetime.fromisoformat(sys.argv[1]).astimezone(datetime.strptime(sys.argv[2], "%z").tzinfo).strftime("%Y-%m-%d %H:%M"))' \
+        "$(docker image inspect --format '{{.Created}}' "$image")" "$(date +%z)")
+    say "knowr is updated: $(docker exec "$container" knowr --version), built $built"
+}
+
+# Updates the knowr command that install put in place. A link, such as one into
+# a copy of the repo, is only checked.
+refresh() {
+    if [ -L "$command" ]; then
+        if new=$(script knowr) && [ "$new" != "$(cat "$command" 2>/dev/null)" ]; then
+            say "$command is a link to a file that isn't this version's; update that file too, such as with git pull"
+        fi
+    elif ours; then
+        (put_command "$1") || true
+    fi
+}
+
+vacuum() {
+    script=$(script knowr-vacuum) || die "$container isn't running, or is too old for this; try knowr start, then knowr update"
+    KNOWR_QUIET=1 exec sh -c "$script" knowr-vacuum "$@"
 }
 
 case ${1:-} in
@@ -229,9 +365,10 @@ case ${1:-} in
             *) usage ;;
         esac
         exit ;;
-    update)
+    install | update | vacuum)
+        action=$1
         shift
-        update "$@"
+        "$action" "$@" </dev/null
         exit ;;
 esac
 

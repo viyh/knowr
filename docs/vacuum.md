@@ -47,11 +47,11 @@ flowchart LR
 
 ```
 
-It's one of [the scripts](getting-started.md#the-scripts). See what it would send for Claude Code, then start it and leave it watching:
+See what it would send for Claude Code, then start it and leave it watching:
 
 ```bash
-./scripts/knowr-vacuum claude-code --dry-run
-./scripts/knowr-vacuum claude-code --watch
+knowr vacuum claude-code --dry-run
+knowr vacuum claude-code --watch
 ```
 
 For Codex or agy, use `codex` or `agy` in place of `claude-code`. For [project files](#project-files), say where your projects are first.
@@ -59,10 +59,10 @@ For Codex or agy, use `codex` or `agy` in place of `claude-code`. For [project f
 To collect from several places, add them under Vacuum on the web UI's Configuration page, then start it without a name:
 
 ```bash
-./scripts/knowr-vacuum --watch
+knowr vacuum --watch
 ```
 
-A change to that list restarts the vacuum. Docker lets it read a new folder only when it starts, so after adding one, run the command again; the page says when that's needed.
+A change to that list restarts the vacuum. Docker lets it read a new folder only when it starts, so after adding one, run `knowr start`; the page says when that's needed.
 
 ## What it reads
 
@@ -140,7 +140,7 @@ Each of these is a change in Recent, so you can undo it. Your files are your ins
 - **Nothing changes in your folders.** Sources are copies; removing knowr leaves your memories as they were.
 - **Only changes are sent.** Re-running sends new and changed files, compared by SHA-256. With `--watch`, it checks every minute and sends a file once it has been unchanged for five minutes, so a memory edited several times in one session arrives once.
 - **Deleted files stop showing.** A memory deleted from its folder is recorded as deleted, so `ask` and the hooks stop showing it. The record applies on its own, without distilling. Its earlier versions stay in git, readable by path.
-- **It can wait.** `docker exec knowr knowr pause vacuum` stops it sending until `resume`, when it sends what changed in the meantime. Add `--folder NAME` to pause or resume one folder and leave the rest running. The web UI's Health page shows what it's doing, has the same buttons, and lists each folder when there's more than one.
+- **It can wait.** `knowr pause vacuum` stops it sending until `resume`, when it sends what changed in the meantime. Add `--folder NAME` to pause or resume one folder and leave the rest running. The web UI's Health page shows what it's doing, has the same buttons, and lists each folder when there's more than one.
 - **knowr skips files with secrets it recognizes.** The summary names the file and the line, and the rest of the batch is stored. It can miss some, so don't share folders that hold secrets.
 - **Searchable at once.** A [model that distills](distill.md) then turns them into claims, which apply as your approval rules decide; set `vacuum_action: review` to make them all wait for a person. Only the newest waiting version of a file is distilled.
 

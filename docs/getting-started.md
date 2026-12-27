@@ -2,32 +2,24 @@
 
 You need [Docker](https://docs.docker.com/get-started/get-docker/), and an agent that speaks MCP, such as Claude Code. A model that organizes what knowr is told is optional.
 
-## 1. Start knowr
-
-**On macOS:**
+## 1. Install knowr
 
 ```bash
-docker run -d --name knowr --restart unless-stopped -v ~/knowr:/data -p 127.0.0.1:8767:8767 viyh/knowr
+docker run --rm viyh/knowr knowr install | sh
 ```
 
-**On Linux,** Docker keeps each folder's real owner, so make the folder first and run knowr as yourself:
+This puts the `knowr` command in `~/.local/bin`, starts knowr with your data in `~/knowr`, and prints a link to the web UI. If your terminal can't find `knowr` yet, it also prints the line that fixes that.
 
-```bash
-mkdir -p ~/knowr
-docker run -d --name knowr --restart unless-stopped --user "$(id -u):$(id -g)" -v ~/knowr:/data -p 127.0.0.1:8767:8767 viyh/knowr
-```
-
-- `-v ~/knowr:/data` keeps your data in `~/knowr`, where it outlives the container.
-- `-p 127.0.0.1:8767:8767` lets this computer, and no other, open the web UI.
-- `--restart unless-stopped` starts knowr again with Docker, such as after a reboot.
-- If you give the container another name, add `-e KNOWR_CONTAINER=NAME`, so the commands knowr shows you use it.
+- **To read it first,** leave out `| sh`, and it prints the script without running it.
+- **To change the folder or the web UI's port,** add `--data DIR` or `--port PORT` before the `|`.
+- **To see what it started,** run `docker ps`. knowr starts again with Docker, such as after a reboot, and only this computer can reach it.
 
 ## 2. Open the web UI
 
-This prints a link that signs your browser in. It works once, within 10 minutes:
+The link signs your browser in. It works once, within 10 minutes. For a new one:
 
 ```bash
-docker exec knowr knowr ui
+knowr ui
 ```
 
 ## 3. Connect your agent
@@ -66,45 +58,25 @@ Without either, search still works, but nothing is put on pages, merged, or chec
 
 ## 6. Bring in what your agents already know
 
-The vacuum copies the memory files your agents keep, and watches them for changes. It uses a [script](#the-scripts) from this repo. See what it would send, then start it:
+The vacuum copies the memory files your agents keep, and watches them for changes. See what it would send, then start it:
 
 ```bash
-./scripts/knowr-vacuum claude-code --dry-run
-./scripts/knowr-vacuum claude-code --watch
+knowr vacuum claude-code --dry-run
+knowr vacuum claude-code --watch
 ```
 
 [The vacuum](vacuum.md) lists exactly which files it reads.
 
-## The scripts
+## Without the installer
 
-The vacuum, unattended distilling, and a few other things run from scripts in this repo:
-
-```bash
-git clone https://github.com/viyh/knowr.git ~/knowr-repo
-cd ~/knowr-repo
-```
-
-Commands that start with `./scripts/` in these docs run from that folder.
-
-### Typing just `knowr`
-
-Every command runs inside the container, as `docker exec -it knowr knowr COMMAND`. To type `knowr COMMAND` instead, link the script into a folder on your `PATH`, then open a new terminal. If `~/.local/bin` is already on your `PATH`, skip the last line.
-
-On macOS, with zsh:
-
-```zsh
-mkdir -p ~/.local/bin
-ln -s ~/knowr-repo/scripts/knowr ~/.local/bin/knowr
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
-```
-
-On Linux, with bash:
+To run the container yourself, make the folder first, so that it's yours:
 
 ```bash
-mkdir -p ~/.local/bin
-ln -s ~/knowr-repo/scripts/knowr ~/.local/bin/knowr
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+mkdir -p ~/knowr
+docker run -d --name knowr --restart unless-stopped --user "$(id -u):$(id -g)" -v ~/knowr:/data -p 127.0.0.1:8767:8767 viyh/knowr
 ```
+
+`docker exec -it knowr knowr COMMAND` then does what `knowr COMMAND` does, except for `start`, `stop`, `update`, and `vacuum`, which need the command on your computer. `knowr install` adds it, and leaves a container that's already there alone.
 
 ## Next
 

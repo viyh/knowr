@@ -8,6 +8,7 @@
 !knowr-mcp/src/
 !knowr-ui/pyproject.toml
 !knowr-ui/src/
+!scripts/knowr
 !scripts/knowr-distill
 !scripts/knowr-vacuum
 **/__pycache__

@@ -46,7 +46,7 @@ Any agent can distill at any time: the one that pushed, a stronger model later, 
 - **When another model is chosen,** the service tells the watcher to restart with its next report. It finishes the change in progress, exits with 75, and Docker starts it with the new one. If the model can't be used yet, because its key can't be read or the host runner isn't running, the watcher says so, distills nothing, and checks again every interval.
 - **While it's paused** (`knowr pause distill`), whichever model is chosen, it lists changes but distills none. It asks before each change, so a pause takes effect after the one in progress, and one that starts paused distills nothing first.
 - It stops cleanly on SIGTERM, after the change in progress. When `models.yaml` changes, or on `knowr restart distill`, it exits with 75 so Docker starts it again.
-- `scripts/knowr-distill [NAME]` runs it in its own container ([02-deploy.md](02-deploy.md#unattended-distilling-opt-in)).
+- `knowr start`, or `scripts/knowr-distill [NAME]`, runs it in its own container ([02-deploy.md](02-deploy.md#unattended-distilling-opt-in)).
 
 ## Worksheet
 

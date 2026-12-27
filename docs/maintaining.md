@@ -14,7 +14,7 @@ The last two exist only if you started [unattended distilling](distill.md#leave-
 
 ## Update
 
-With [`knowr` on your `PATH`](getting-started.md#typing-just-knowr), one command gets the newest image and starts knowr on it, with the options you started it with. It does the same for the vacuum and distilling, if they're running:
+This gets the newest version and starts it with the options you had. It does the same for the vacuum and distilling, if they're running, and for the `knowr` command itself:
 
 ```bash
 knowr update
@@ -25,26 +25,10 @@ knowr update
 - **It changes nothing** if knowr is up to date, or was started with an option it can't repeat, which it names. Docker Compose has its own way to update.
 - **To change to another image,** such as the latest development build, add `--image viyh/knowr:develop`.
 
-The scripts on your computer, `knowr` among them, come from the repo. To update those, run `git -C ~/knowr-repo pull`.
-
-If you started the vacuum with a script from before this command, start it again first with [`./scripts/knowr-vacuum`](vacuum.md), so knowr knows its options.
-
-### Update by hand
-
-Your data stays in `~/knowr`. Get the new image, then replace the container, with the options you started it with (on Linux, `--user` too):
+If `knowr update` can't do it, get the new version and [replace the container](#change-a-port-or-another-option):
 
 ```bash
 docker pull viyh/knowr
-docker rm -f -v knowr
-docker run -d --name knowr --restart unless-stopped -v ~/knowr:/data -p 127.0.0.1:8767:8767 viyh/knowr
-```
-
-`-v` in `docker rm` removes the container's own volumes. **If you started knowr without `-v ~/knowr:/data`, one of them is your data,** so [move it to a folder](#move-your-data-to-a-folder) first.
-
-Then start the watchers, if you use them:
-
-```bash
-knowr start
 ```
 
 ## Start and stop
@@ -54,30 +38,33 @@ knowr stop
 knowr start
 ```
 
-`knowr stop` stops all three containers, and they stay stopped until `knowr start`, even if Docker restarts. `knowr start` starts knowr, the vacuum if it has folders, and distilling if a model is chosen, and says what isn't running and why. Run it again whenever the vacuum should see a file or folder that's new.
+`knowr stop` stops all three containers, and they stay stopped until `knowr start`, even if Docker restarts. `knowr start` starts knowr, the vacuum if it has folders, and distilling if a model is chosen, and says what isn't running and why. Run it again after adding a folder for the vacuum, or a model's key.
 
 ## Change a port or another option
 
-Docker sets these when it makes a container, so remove it and run it again with the new options, as in [Update by hand](#update-by-hand). For another web UI port, give the same number in all three places:
+Docker sets these when it makes a container, so replace it. Your data stays in `~/knowr`. **If you started knowr without `-v ~/knowr:/data`, [move your data to a folder](#move-your-data-to-a-folder) first,** since this removes it.
 
 ```bash
-docker run -d --name knowr --restart unless-stopped -v ~/knowr:/data -e KNOWR_UI_PORT=9767 -p 127.0.0.1:9767:9767 viyh/knowr
+knowr stop
+docker rm -v knowr
+docker run --rm viyh/knowr knowr install --port 9767 | sh
+knowr start
 ```
 
-To turn the web UI off, use `-e KNOWR_UI_PORT=` and leave out `-p`.
+The last line starts the vacuum and distilling again. For an option that `install` doesn't have, use [your own `docker run`](getting-started.md#without-the-installer) in its place. To turn the web UI off, add `-e KNOWR_UI_PORT=` to that, and leave out `-p`.
 
 ## Back up and restore
 
 Everything that can't be rebuilt is in `~/knowr`. Stop knowr while you copy it, so no file changes partway:
 
 ```bash
-docker stop knowr
+knowr stop
 cp -Rp ~/knowr ~/knowr-backup
-docker start knowr
+knowr start
 ```
 
 - **To restore,** stop knowr, put the copy back at `~/knowr`, and start it.
-- **To move to another computer,** copy the folder there, and [start knowr](getting-started.md#1-start-knowr) on it.
+- **To move to another computer,** copy the folder to `~/knowr` there, and [install knowr](getting-started.md#1-install-knowr).
 - **Keep copies private.** The folder holds everything knowr knows, and any API keys you put there in `.key` files.
 
 Each space is a git repo, so you can also push `~/knowr/spaces/me` to a private remote. It has your pages, sources, and that space's settings, but not your models or tokens.
@@ -92,7 +79,7 @@ docker cp knowr:/data ~/knowr
 docker rm -f -v knowr
 ```
 
-Then [start knowr](getting-started.md#1-start-knowr) with `-v ~/knowr:/data`. On Linux, make the files yours first, with `sudo chown -R "$(id -u):$(id -g)" ~/knowr`.
+On Linux, make the files yours, with `sudo chown -R "$(id -u):$(id -g)" ~/knowr`. Then [install knowr](getting-started.md#1-install-knowr), which uses that folder.
 
 ## Keep claims current
 
@@ -105,7 +92,7 @@ Then [start knowr](getting-started.md#1-start-knowr) with `-v ~/knowr:/data`. On
 knowr keeps its search index current by itself, and rebuilds it when it's missing or damaged. To do it by hand:
 
 ```bash
-docker exec knowr knowr index --rebuild
+knowr index --rebuild
 ```
 
 ## Remove knowr
@@ -126,6 +113,8 @@ docker exec knowr knowr index --rebuild
    docker rm -f -v knowr
    ```
 
-3. Your spaces stay in `~/knowr`, as Markdown in git, until you delete it.
+3. Delete `~/.local/bin/knowr`.
+
+Your spaces stay in `~/knowr`, as Markdown in git, until you delete it.
 
 knowr never changes your memory files, agent configs, or anything else outside its data folder.

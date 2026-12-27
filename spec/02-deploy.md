@@ -36,7 +36,7 @@ docker run -d --name knowr viyh/knowr
 - The DuckDB index lives in `/var/cache/knowr` inside the container. It needs no volume: knowr rebuilds it from git on start when it's missing or stale. Large instances can mount a volume there to skip rebuilds. Kingfisher's compiled rules are cached there too; without that cache, the first scan after a start compiles them.
 - The search model is in the image, at `KNOWR_SEARCH_MODEL` ([10-ask.md](10-ask.md#searching-by-meaning)). It loads the first time a space needs it and stays in memory. A new index has it read every claim, in the background when there are many.
 - The local socket is `/run/knowr/knowr.sock`. The image declares `/run/knowr` as a volume so the vacuum container can reach the socket. The socket belongs to the user knowr runs as, with mode 0600, so only containers running as that user can connect. `knowr-vacuum` and `knowr-distill` run as the same user as the knowr container.
-- A model backend on the host, such as Ollama, is reached at `host.docker.internal` (see [04-store.md](04-store.md#model-backends)). Docker Desktop and Colima name it already. Docker Engine on Linux needs `--add-host=host.docker.internal:host-gateway`: `knowr-distill` adds it to its own container, and to run `knowr distill --model` in the knowr container itself, add it to its run command.
+- A model backend on the host, such as Ollama, is reached at `host.docker.internal` (see [04-store.md](04-store.md#model-backends)). Docker Desktop and Colima name it already. Docker Engine on Linux needs `--add-host=host.docker.internal:host-gateway`, which `knowr install` and `knowr-distill` add.
 
 ## First start
 
@@ -53,27 +53,41 @@ docker run -d --name knowr viyh/knowr
 
 `scripts/knowr-distill [NAME]` starts `knowr distill --watch` in its own container, `knowr-distill`, which restarts with Docker and replaces one already running ([07-tell-distill.md](07-tell-distill.md#unattended-distilling)).
 
+`knowr start` runs the script from the image ([below](#starting-stopping-and-updating)).
+
 - **The model** is `distill.model` in `/data/config.yaml` ([04-store.md](04-store.md#model-backends)). With NAME, the script chooses it first with `knowr model use`; without, it uses the one chosen before. The watcher asks the service for it when it starts, and doesn't see `config.yaml`.
 - **Isolated:** a read-only filesystem, no Linux capabilities, and no new privileges.
 - **Narrow mounts:** knowr's socket folder, read-only, and from the data folder only `models.yaml` and the key file of each model in it, each read-only, in a `/data` that only root can write. The one writable mount is the data folder's `failed-runs`, which the script creates for its owner only, where the watcher saves failed runs. The image lists those files from `models.yaml` in a container with no network.
-- **Keys only from a file:** a backend with `api_key_env` can't be chosen, since a container's environment shows in `docker inspect`. A key file must be in the data folder. The script names a key file that's missing and leaves it out; once it's there, or a model with another key is added, running the script again mounts it.
+- **Keys only from a file:** a backend with `api_key_env` can't be chosen, since a container's environment shows in `docker inspect`. A key file must be in the data folder. The script names a key file that's missing and leaves it out; once it's there, or a model with another key is added, `knowr start` or running the script again mounts it.
 - **Network:** the default bridge, with `host.docker.internal`, to reach the backend.
 - **The data folder** must be a folder on the host, mounted at `/data` (`-v ~/knowr:/data`).
 - **The check:** the script asks whether the chosen model can be used (`knowr distill --check`): its key can be read, and the host runner, for a backend that uses it, allows the model. It says what's wrong, and starts the watcher anyway, which distills nothing until the same check passes.
 - `knowr pause distill` makes it wait, and `knowr restart distill` restarts it ([12-interfaces.md](12-interfaces.md)). `docker stop knowr-distill` stops it; `docker logs knowr-distill` shows what it did.
 
+## Installing
+
+`docker run --rm viyh/knowr knowr install [--data DIR] [--port PORT] [--image IMAGE]` prints the host script `scripts/knowr`, with a first line that has it run `install` with those options. Piped to `sh`, it runs on the host:
+
+1. It puts the script, from IMAGE (default `viyh/knowr`), in `~/.local/bin/knowr`. A link there stays as it is, and a file that isn't this script stops the install.
+2. If the container exists already, it says so and ends, with the container and its data unchanged.
+3. It makes the data folder (default `~/knowr`), which only its owner can read if it's new, and starts the service: as the user who runs it, restarting with Docker, and with the web UI's port (default 8767) published on loopback only. It refuses to run as root.
+4. If the service doesn't answer within a minute, it shows the end of the log, removes the container, and leaves the data folder.
+5. It prints a sign-in link, how to connect an agent, and, if `~/.local/bin` isn't on the `PATH`, the line that adds it. It changes no shell profile and no agent's settings.
+
+Everything the script runs is in functions, with the call at its end, so a script that's cut short does nothing.
+
 ## Starting, stopping, and updating
 
-The host script `scripts/knowr` runs `start`, `stop`, and `update` itself, since they work on the containers: the service, and the watchers named after it (`knowr-vacuum` and `knowr-distill`). `KNOWR_CONTAINER` names the service's. Nothing starts or updates on its own, and no part of knowr in a container uses the Docker socket.
+The host script `scripts/knowr` runs `start`, `stop`, `update`, and `vacuum` itself, since they work on the containers: the service, and the watchers named after it (`knowr-vacuum` and `knowr-distill`). `KNOWR_CONTAINER` names the service's. Nothing starts or updates on its own, and no part of knowr in a container uses the Docker socket.
 
-- **The watchers' scripts come from the image,** in `/opt/knowr/share/scripts`, so they match the version that runs. Each watcher's container records the options its script was given, as the label `knowr.options`, with paths made absolute. `start` and `update` give the same ones again.
-- **`knowr start`** starts the service if it's stopped, and waits until it answers. Then it starts the vacuum again, with its recorded options or else with the folders in `vacuum.yaml`, since its mounts are fixed when it starts. It starts distilling if a model is chosen, unless it's running already with the service's image and socket folder. It says which of them isn't running, and why.
+- **The watchers' scripts come from the image,** in `/opt/knowr/share/scripts`, so they match the version that runs. `knowr vacuum` runs the vacuum's with the arguments it's given. Each watcher's container records the options its script was given, as the label `knowr.options`, with paths made absolute. `start` and `update` give the same ones again.
+- **`knowr start`** starts the service if it's stopped, and waits until it answers. Then it starts the vacuum again, with its recorded options or else with the folders in `vacuum.yaml`, since its mounts are fixed when it starts. It starts distilling if a model is chosen, unless it's running already with the service's image and socket folder, and each model's key file. It says which of them isn't running, and why.
 - **`knowr stop`** stops the watchers, then the service. They stay stopped until `knowr start`.
 - **`knowr update [--image IMAGE] [--no-pull]`** pulls the image the service was started from, or IMAGE, and stops if the service runs it already. Then:
   1. The new image reads the service's options from `docker inspect`, in a container with no network (`python -m knowr.container`): its user, environment, labels, ports, mounts, networks, limits, and restart policy, leaving out what the image or Docker sets. An option it can't repeat, a container that Docker Compose runs, data in the container's own volume, or an image from before `knowr update` ends the update before anything changes. So does a watcher with no recorded options that was started with some.
   2. The watchers that run are stopped, with up to 5 minutes for the change being distilled. The service is stopped and renamed to `knowr-old`.
   3. The new service starts with the same options, and has a minute to answer.
-  4. If it answers, the old container and its image are removed, and the watchers that ran start again. If it doesn't, or the update is interrupted, the end of its log is shown, it's removed, and the old containers start again.
+  4. If it answers, the old container and its image are removed, and the watchers that ran start again. `~/.local/bin/knowr` is replaced with the new version's, unless it's a link, which is only compared with it, or another program. If it doesn't, or the update is interrupted, the end of its log is shown, it's removed, and the old containers start again.
 - **An update that was cut off,** as when the computer loses power, can leave `knowr-old`. If there's no service, `knowr start` puts it back. If there is one, `update` says how to remove the old one, and changes nothing.
 
 ## Local clients (no secrets)
@@ -81,8 +95,8 @@ The host script `scripts/knowr` runs `start`, `stop`, and `update` itself, since
 Anything that can run `docker exec` in the container administers the instance. That's the same trust as owning the data directory ([03-security.md](03-security.md)).
 
 - **MCP over stdio:** `claude mcp add knowr -- docker exec -i knowr knowr mcp`. Any MCP client that launches stdio servers works the same way.
-- **CLI:** a short host script, `knowr`, runs `docker exec -i knowr knowr "$@"`, adding `-t` when it runs in a terminal. `start`, `stop`, and `update` run on the host instead ([above](#starting-stopping-and-updating)). It, `knowr-vacuum`, `knowr-distill`, and `knowr-chat` are in the repo's `scripts/` folder.
-- **Vacuum:** `knowr-vacuum claude-code` starts it in a one-off container that mounts only the memory folders, read-only ([11-vacuum.md](11-vacuum.md)).
+- **CLI:** a short host script, `knowr`, runs `docker exec -i knowr knowr "$@"`, adding `-t` when it runs in a terminal. `install`, `start`, `stop`, `update`, and `vacuum` run on the host instead ([above](#installing)). It, `knowr-vacuum`, and `knowr-distill` are in the image and in the repo's `scripts/` folder, which also has `knowr-runner` and `knowr-chat`.
+- **Vacuum:** `knowr vacuum claude-code` starts it in a one-off container that mounts only the memory folders, read-only ([11-vacuum.md](11-vacuum.md)).
 
 ## Network clients (opt in)
 

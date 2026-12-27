@@ -7,7 +7,7 @@
 | [src/knowr/](../src/knowr/) | The service and the CLI |
 | [knowr-mcp/](../knowr-mcp/) | The MCP adapter, a separate package |
 | [knowr-ui/](../knowr-ui/) | The web UI, a separate package |
-| [scripts/](../scripts/) | Scripts that run on the host: `knowr`, `knowr-vacuum`, `knowr-distill`, `knowr-runner`, and `knowr-chat` for using knowr, `dev` and `eval` for working on it, and each agent's hooks as JSON |
+| [scripts/](../scripts/) | Scripts that run on the host: `knowr`, and `knowr-vacuum` and `knowr-distill`, which it runs from the image; `knowr-runner` and `knowr-chat`; `dev` and `eval` for working on it, and each agent's hooks as JSON |
 | [tests/](../tests/) | Tests for the core and the host scripts |
 | [spec/](../spec/README.md) | How knowr works, one topic per file. Where the code and the spec differ, the spec wins. |
 | [src/knowr/schemas/](../src/knowr/schemas/) | JSON Schemas for knowr's files and contracts |

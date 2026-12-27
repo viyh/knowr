@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import json
 import os
+import shlex
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -16,6 +17,8 @@ from knowr.screen import Look, op_counts, folded, render, source_lines, local_mi
 from knowr.words import plural
 
 DEFAULT_SPACE = "me"
+HOST_SCRIPTS = Path("/opt/knowr/share/scripts")
+"""Where the image keeps the scripts that run on the host."""
 SCOPES = ("read", "write")
 SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet", "defrag-operations", "instructions", "defrag")
 
@@ -24,10 +27,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="knowr",
         description="A knowledge base that agents search and add to.",
+        epilog="On your computer, the knowr command also has start, stop, update, and vacuum: knowr update --help lists them.",
     )
     parser.add_argument("--version", action="version", version=f"knowr {__version__}")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     commands.add_parser("serve", help="run the service")
+    install = commands.add_parser("install", help="print a script that installs knowr on this computer, to pipe to sh")
+    install.add_argument("--data", metavar="DIR", help="the folder for knowr's data (default: ~/knowr)")
+    install.add_argument("--port", help="the web UI's port (default: 8767)")
+    install.add_argument("--image", help="the image to run (default: viyh/knowr)")
     commands.add_parser("mcp", help="MCP over stdio, for local clients")
     share = commands.add_parser("share", help="send chosen claims or text to another space, here or on another knowr (unstable)")
     share.add_argument("claims", nargs="*", metavar="CLAIM", help="claim IDs whose current text to send")
@@ -249,6 +257,14 @@ def _service_timezone(client: Client) -> None:
         return
     if isinstance(zone, str):
         adopt_timezone(zone)
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    """Prints the host's knowr script with its install command filled in."""
+    script = (HOST_SCRIPTS / "knowr").read_text(encoding="utf-8")
+    given = [part for name in ("data", "port", "image") if getattr(args, name) for part in (f"--{name}", getattr(args, name))]
+    print(f"#!/bin/sh\n# Installs knowr. The last lines run what this sets.\nset -- {shlex.join(['install', *given])}\n\n{script.partition(chr(10))[2]}", end="")
+    return 0
 
 
 def cmd_connect(args: argparse.Namespace) -> int:
@@ -492,7 +508,7 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
         with _reporter(client, "vacuum") as report:
             return vacuum.watch(client, space, folders, sys.stdout, interval=interval, settle=settle, stop=stop, held=(lambda: report.folders) if report is not None else set, unmounted=unmounted, about=about, **_controls(report, stop))
     if unmounted and not folders:
-        raise UsageError(f"{', '.join(unmounted)} isn't mounted; run scripts/knowr-vacuum")
+        raise UsageError(f"{', '.join(unmounted)} isn't mounted; run knowr vacuum on your computer, outside the container")
     for name in unmounted:
         print(f"Skipped {name}: it isn't mounted", file=sys.stderr)
     return vacuum.run(client, space, folders, sys.stdout, dry_run=args.dry_run)
@@ -822,7 +838,7 @@ def _distill_with_model(args: argparse.Namespace, client: Client) -> int:
 
 def cmd_review(args: argparse.Namespace) -> int:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise UsageError("review needs an interactive terminal: run it with docker exec -it, or the scripts/knowr host script")
+        raise UsageError("review needs an interactive terminal: run it with docker exec -it, or with the knowr command on your computer")
     reviewer = args.reviewer or os.environ.get("KNOWR_REVIEWER") or "owner"
     client = Client()
     items = client.get("admin", "s", args.space, "changes")["changes"]
@@ -1044,6 +1060,7 @@ def cmd_control(args: argparse.Namespace) -> int:
 
 COMMANDS = {
     "ask": cmd_ask,
+    "install": cmd_install,
     "connect": cmd_connect,
     "tell": cmd_tell,
     "share": cmd_share,

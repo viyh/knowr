@@ -27,19 +27,13 @@ What one agent learns, every other agent knows:
 
 ## Quick start
 
-**1. Start knowr.** Your data stays in `~/knowr`. On Linux, [run it as your user](docs/getting-started.md#1-start-knowr).
+**1. Install knowr.** You need [Docker](https://docs.docker.com/get-started/get-docker/). This starts knowr, with your data in `~/knowr`, and prints a link to its web UI. Leave out `| sh` to [see what it does](docs/getting-started.md#1-install-knowr) first.
 
 ```bash
-docker run -d --name knowr --restart unless-stopped -v ~/knowr:/data -p 127.0.0.1:8767:8767 viyh/knowr
+docker run --rm viyh/knowr knowr install | sh
 ```
 
-**2. Open the web UI** with the link this prints.
-
-```bash
-docker exec knowr knowr ui
-```
-
-**3. [Connect your agent](docs/connecting-agents.md):**
+**2. [Connect your agent](docs/connecting-agents.md):**
 
 ```bash
 # Claude Code
@@ -52,7 +46,7 @@ codex mcp add knowr -- docker exec -i knowr knowr mcp
 agy mcp add knowr -- docker exec -i knowr knowr mcp
 ```
 
-**4. Give it something to remember.** In any project, tell your agent:
+**3. Give it something to remember.** In any project, tell your agent:
 
 ```
 > Remember to always install Python packages with uv.

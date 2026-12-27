@@ -82,8 +82,8 @@ export const box = (title, { beside, ...props }, ...content) => h("section", { c
 
 export const CONTAINER = document.querySelector('meta[name="knowr-container"]').content;
 
-/** A command that runs one of knowr's scripts. */
-export const script = (command) => `${CONTAINER === "knowr" ? "" : `KNOWR_CONTAINER=${CONTAINER} `}./scripts/${command}`;
+/** A command for the knowr command on the host. */
+export const hostCommand = (command) => `${CONTAINER === "knowr" ? "" : `KNOWR_CONTAINER=${CONTAINER} `}knowr ${command}`;
 
 /** A button that copies text. */
 export const copier = (text) => {

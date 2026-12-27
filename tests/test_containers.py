@@ -1,4 +1,4 @@
-"""knowr start, stop, and update: the containers they leave, whatever goes wrong, run with sh against a fake docker."""
+"""knowr install, start, stop, update, and vacuum: the containers and files they leave, whatever goes wrong, run with sh against a fake docker."""
 
 import json
 import os
@@ -8,12 +8,13 @@ from pathlib import Path
 
 import pytest
 
+from knowr import cli
 from knowr.container import ContainerError, options
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "knowr"
 
 FAKE = '''#!{python}
-import fcntl, json, os, signal, sys
+import fcntl, json, os, signal, subprocess, sys
 from pathlib import Path
 
 path = Path({state!r})
@@ -34,7 +35,7 @@ def done(text="", code=0):
 def value(box, form):
     label = box["labels"].get("knowr.options", "")
     return {{
-        "{{{{.Id}}}}": "id", "{{{{.State.Running}}}} {{{{.State.Restarting}}}}": f"{{str(box['running']).lower()}} false", "{{{{.Image}}}}": box["image"], "{{{{.Config.Image}}}}": box["ref"],
+        "{{{{.Id}}}}": "id", "{{{{.State.Running}}}} {{{{.State.Restarting}}}}": f"{{str(box['running']).lower()}} false", "{{{{.Image}}}}": box["image"], "{{{{.Config.Image}}}}": box["ref"], "{{{{range .Mounts}}}}{{{{.Destination}}}} {{{{end}}}}": " ".join(box.get("sees", [])),
         '{{{{index .Config.Labels "knowr.options"}}}}': label, '{{{{join .Config.Cmd " "}}}}': box["cmd"],
     }}.get(form, f"{{box['image']}} {{box['socket']}}")
 
@@ -50,7 +51,9 @@ if args[0] == "exec":
     if args[2] == "cat":
         done(state["script"]) if box["image"] not in state["bare"] else done("no such file", 1)
     if args[2] == "python":
-        done()
+        done(subprocess.run([sys.executable, *args[3:]], capture_output=True, text=True).stdout.strip() if "datetime" in args[4] else "")
+    if args[2] == "sh":
+        done("\\n".join(state["keys"]))
     asked = " ".join(args[3:5])
     done(*state["answers"].get(asked, ["", 0]))
 if args[0] == "pull":
@@ -63,13 +66,15 @@ if args[0] == "image":
     done({{"{{{{.Id}}}}": images[args[4]], "{{{{.Created}}}}": "2026-03-10T08:00:00Z"}}[args[3]]) if args[4] in images else done("no such image", 1)
 if args[0] == "run" and "knowr.container" in args[-1]:
     done("--env 'NOTE=two words' -v /srv/knowr:/data") if not state["refuses"] else done(state["refuses"], 1)
+if args[0] == "run" and "cat" in args:
+    done(state["host"])
 if args[0] == "run":
     name, ref = args[args.index("--name") + 1], args[-1]
     there[name] = {{"image": images[ref], "ref": ref, "running": images[ref] not in state["broken"], "labels": {{}}, "cmd": "", "socket": "new", "args": args}}
     if state["interrupt"]:
         path.write_text(json.dumps(state))
         os.kill(os.getppid(), signal.SIGTERM)
-    done()
+    done() if not state["taken"] else done("the port is already allocated", 125)
 if args[0] == "rename":
     there[args[2]] = there.pop(args[1])
 if args[0] in ("start", "stop"):
@@ -85,13 +90,15 @@ PLAIN = {"vacuum": "knowr vacuum --mounted notes=1a2b --watch", "distill": "know
 
 class Docker:
     def __init__(self, folder: Path) -> None:
-        self.path, self.started, self.bin = folder / "state.json", folder / "started", folder / "bin"
+        self.path, self.started, self.bin, self.home = folder / "state.json", folder / "started", folder / "bin", folder / "home"
+        self.command = self.home / ".local" / "bin" / "knowr"
         self.bin.mkdir()
+        self.home.mkdir()
         (self.bin / "docker").write_text(FAKE.format(python=sys.executable, state=str(self.path)))
         (self.bin / "docker").chmod(0o755)
         self.state = {
             "containers": {}, "images": {"viyh/knowr": "one"}, "newest": {"viyh/knowr": "two"}, "broken": [], "bare": [], "removed": [], "calls": [],
-            "refuses": "", "interrupt": False, "script": WATCHER, "answers": {"--version": ["knowr 2.0", 0], "vacuum --mounts": ["knowr: no folders are listed", 1], "model use": ["knowr: no model is chosen", 1]},
+            "refuses": "", "interrupt": False, "taken": False, "keys": [], "host": SCRIPT.read_text().rstrip(), "script": WATCHER, "answers": {"--version": ["knowr 2.0", 0], "vacuum --mounts": ["knowr: no folders are listed", 1], "model use": ["knowr: no model is chosen", 1], "knowr ui": ["http://127.0.0.1:8767/#a-link", 0], "ui": ["http://127.0.0.1:8767/#a-link", 0]},
         }
 
     def add(self, name: str, *, options: str = "", cmd: str = "", running: bool = True, image: str = "one") -> None:
@@ -101,10 +108,10 @@ class Docker:
         self.add("knowr-vacuum", options="claude-code --path '/srv/my files'")
         self.add("knowr-distill", cmd=PLAIN["distill"])
 
-    def knowr(self, *args: str) -> subprocess.CompletedProcess:
+    def knowr(self, *args: str, piped: str | None = None, **env: str) -> subprocess.CompletedProcess:
         self.path.write_text(json.dumps(self.state))
-        env = os.environ | {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "KNOWR_CONTAINER": "knowr", "STARTED": str(self.started)}
-        result = subprocess.run(["sh", str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=60)
+        env = os.environ | {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "HOME": str(self.home), "KNOWR_CONTAINER": "knowr", "STARTED": str(self.started), "TZ": "XST-5:30"} | env
+        result = subprocess.run(["sh", *([str(SCRIPT), *args] if piped is None else [])], input=piped, capture_output=True, text=True, env=env, timeout=60, cwd=self.home)
         self.state = json.loads(self.path.read_text())
         return result
 
@@ -126,7 +133,7 @@ def test_update_starts_the_new_version_as_the_old_one_was(docker):
     docker.watchers()
     result = docker.knowr("update")
     assert result.returncode == 0, result.stderr
-    assert "knowr is updated: knowr 2.0, built 2026-03-10" in result.stdout
+    assert "knowr is updated: knowr 2.0, built 2026-03-10 13:30" in result.stdout
     assert docker.running() == {"knowr": "two"} and list(docker.state["containers"]) == ["knowr"]
     assert docker.state["containers"]["knowr"]["args"] == ["run", "-d", "--name", "knowr", "--env", "NOTE=two words", "-v", "/srv/knowr:/data", "viyh/knowr"]
     assert docker.watched() == ["knowr-vacuum --watch claude-code --path /srv/my files", "knowr-distill "]
@@ -226,6 +233,16 @@ def test_start_needs_an_image_with_the_scripts(docker):
     assert result.returncode == 1 and "run knowr update" in result.stderr
 
 
+def test_start_restarts_distilling_for_a_new_key(docker):
+    docker.add("knowr-distill", cmd=PLAIN["distill"])
+    docker.state["containers"]["knowr-distill"]["sees"] = ["/run/knowr", "/data/models.yaml"]
+    docker.state["answers"]["model use"] = ["llama", 0]
+    docker.state["keys"] = ["/data/models.yaml"]
+    assert docker.knowr("start").returncode == 0 and docker.watched() == []
+    docker.state["keys"] += ["/data/llama.key"]
+    assert docker.knowr("start").returncode == 0 and docker.watched() == ["knowr-distill "]
+
+
 def test_stop_stops_the_watchers_first(docker):
     docker.watchers()
     assert docker.knowr("stop").returncode == 0
@@ -233,10 +250,99 @@ def test_stop_stops_the_watchers_first(docker):
     assert [call[3:] for call in docker.state["calls"] if call[0] == "stop"] == [["knowr-vacuum", "knowr-distill"], ["knowr"]]
 
 
-@pytest.mark.parametrize("args", [["start", "now"], ["stop", "--force"], ["update", "--image"], ["update", "now"]])
+def printed(capsys, monkeypatch, *args: str) -> str:
+    """The script that the image prints for these options."""
+    monkeypatch.setattr(cli, "HOST_SCRIPTS", SCRIPT.parent)
+    assert cli.main(["install", *args]) == 0
+    return capsys.readouterr().out
+
+
+def test_install_puts_the_command_in_place_and_starts_knowr(docker, capsys, monkeypatch):
+    docker.state["containers"].clear()
+    result = docker.knowr(piped=printed(capsys, monkeypatch))
+    assert result.returncode == 0, result.stderr
+    assert docker.command.read_text() == SCRIPT.read_text() and os.access(docker.command, os.X_OK)
+    data, me = docker.home / "knowr", f"{os.getuid()}:{os.getgid()}"
+    assert data.stat().st_mode & 0o777 == 0o700
+    started = docker.state["containers"]["knowr"]["args"]
+    assert started[:12] == ["run", "-d", "--name", "knowr", "--restart", "unless-stopped", "--user", me, "-v", f"{data}:/data", "-p", "127.0.0.1:8767:8767"]
+    assert started[-1] == "viyh/knowr" and "-e" not in started
+    for line in (f"with its data in {data}", "http://127.0.0.1:8767/#a-link", 'export PATH="$HOME/.local/bin:$PATH"', "knowr connect claude-code"):
+        assert line in result.stdout
+
+
+def test_install_takes_a_folder_a_port_and_an_image(docker, capsys, monkeypatch):
+    docker.state["containers"].clear()
+    docker.state["images"]["viyh/knowr:next"] = "two"
+    piped = printed(capsys, monkeypatch, "--data", "my notes", "--port", "9767", "--image", "viyh/knowr:next")
+    result = docker.knowr(piped=piped, KNOWR_CONTAINER="kb", PATH=f"{docker.bin}{os.pathsep}{docker.command.parent}{os.pathsep}{os.environ['PATH']}")
+    assert result.returncode == 0, result.stderr
+    started = docker.state["containers"]["kb"]["args"]
+    assert f"{docker.home}/my notes:/data" in started and "127.0.0.1:9767:9767" in started and started[-1] == "viyh/knowr:next"
+    assert [started[at + 1] for at, part in enumerate(started) if part == "-e"] == ["KNOWR_UI_PORT=9767", "KNOWR_CONTAINER=kb"]
+    assert "add its folder to your PATH" not in result.stdout
+
+
+def test_install_leaves_a_knowr_thats_here_alone(docker):
+    before = dict(docker.state["containers"])
+    result = docker.knowr("install")
+    assert result.returncode == 0 and "knowr is here already" in result.stdout
+    assert docker.state["containers"] == before and docker.command.exists() and not (docker.home / "knowr").exists()
+
+
+def test_install_reads_a_home_folder_the_shell_left_as_is(docker):
+    docker.state["containers"].clear()
+    assert docker.knowr("install", "--data", "~/notes").returncode == 0
+    assert f"{docker.home}/notes:/data" in docker.state["containers"]["knowr"]["args"] and not (docker.home / "~").exists()
+
+
+@pytest.mark.parametrize("fails", ["taken", "broken"])
+def test_an_install_that_fails_leaves_no_container(docker, fails):
+    docker.state["containers"].clear()
+    docker.state[fails] = ["one"] if fails == "broken" else True
+    result = docker.knowr("install")
+    assert result.returncode == 1 and "knowr didn't start, so its container is removed" in result.stderr
+    assert docker.state["containers"] == {}
+
+
+@pytest.mark.parametrize(("args", "error"), [(["--data", "a:b"], "a colon"), (["--port", "web"], "needs a number")])
+def test_install_refuses_what_docker_cant_use(docker, args, error):
+    docker.state["containers"].clear()
+    result = docker.knowr("install", *args)
+    assert result.returncode == 1 and error in result.stderr and not docker.command.exists()
+
+
+def test_the_command_is_updated_only_if_install_put_it_there(docker, tmp_path):
+    docker.command.parent.mkdir(parents=True)
+    clone = tmp_path / "clone"
+    clone.write_text("a copy of the repo has this\n")
+    docker.command.symlink_to(clone)
+    linked = docker.knowr("update")
+    assert linked.returncode == 0 and "update that file too" in linked.stdout and docker.command.is_symlink()
+    clone.write_text(SCRIPT.read_text())
+    docker.state["script"] = SCRIPT.read_text()
+    assert "update that file too" not in docker.knowr("update").stdout
+    docker.command.unlink()
+    docker.command.write_text("another program\n")
+    assert docker.knowr("update").returncode == 0 and docker.command.read_text() == "another program\n"
+    refused = docker.knowr("install")
+    assert refused.returncode == 1 and "is something else" in refused.stderr
+    docker.command.write_text(SCRIPT.read_text() + "# an older one\n")
+    assert docker.knowr("update").returncode == 0 and docker.command.read_text() == SCRIPT.read_text()
+
+
+def test_vacuum_runs_the_images_script(docker):
+    docker.state["script"] = 'echo "$0 $*"'
+    assert docker.knowr("vacuum", "claude-code", "--path", "my files", "--dry-run").stdout == "knowr-vacuum claude-code --path my files --dry-run\n"
+    docker.state["containers"]["knowr"]["running"] = False
+    stopped = docker.knowr("vacuum", "claude-code")
+    assert stopped.returncode == 1 and "try knowr start" in stopped.stderr
+
+
+@pytest.mark.parametrize("args", [["start", "now"], ["stop", "--force"], ["update", "--image"], ["update", "now"], ["install", "here"], ["install", "--data"]])
 def test_usage_errors(docker, args):
     result = docker.knowr(*args)
-    assert result.returncode == 2 and result.stderr.startswith("Usage: knowr start")
+    assert result.returncode == 2 and result.stderr.startswith("Usage: knowr install")
 
 
 IMAGE = {"Config": {"Env": ["PATH=/opt/knowr/bin", "KNOWR_UI_PORT=8767"], "Cmd": ["knowr", "serve"], "User": "knowr", "Labels": None}}

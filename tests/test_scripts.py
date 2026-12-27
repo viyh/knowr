@@ -244,7 +244,7 @@ def test_vacuum_dry_run(claude, docker):
 def test_vacuum_usage_errors(args):
     result = run("knowr-vacuum", *args)
     assert result.returncode == 2
-    assert "Usage: knowr-vacuum" in result.stderr
+    assert "Usage: knowr vacuum" in result.stderr
 
 
 def test_vacuum_reads_its_folders_from_knowr(claude, docker, monkeypatch, tmp_path):
@@ -680,6 +680,9 @@ def test_vacuum_records_the_options_it_was_started_with(claude, docker, monkeypa
     monkeypatch.chdir(claude.parent)
     assert run("knowr-vacuum", "claude-code", "--path", ".claude", "--space", "me", "--watch", "--interval", "30s").returncode == 0
     assert recorded(docker) == ["claude-code", "--path", f"{claude.parent}/.claude", "--space", "me", "--interval", "30s"]
+    quiet = run("knowr-vacuum", "claude-code", "--watch", env=os.environ | {"KNOWR_QUIET": "1"})
+    assert (quiet.returncode, quiet.stdout) == (0, "The vacuum is running\n") and "docker run" not in quiet.stderr
+    assert recorded(docker) == ["claude-code"]
 
 
 def test_distill_records_its_options_but_not_the_model(store, docker):

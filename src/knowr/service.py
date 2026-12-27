@@ -84,7 +84,7 @@ class SignIns:
         return expires is not None and expires > time.monotonic()
 
 
-LOCKED = "run scripts/knowr-distill again, so the watcher's container gets its key"
+LOCKED = "run knowr start, so the watcher's container gets its key"
 
 
 class Service:

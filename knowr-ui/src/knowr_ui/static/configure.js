@@ -4,7 +4,7 @@
 import * as api from "./api.js";
 import { link, refresh, state, toast } from "./app.js";
 import { copyable, guide } from "./connect.js";
-import { box, count, fill, h, icon, script } from "./dom.js";
+import { box, count, fill, h, hostCommand, icon } from "./dom.js";
 import { chooser, follow, GUIDES, distillStatus, read, searchChooser, searchProblem, searchStatus, since } from "./health.js";
 import { info, KINDS } from "./help.js";
 import { heading } from "./views.js";
@@ -599,9 +599,9 @@ async function vacuumTab() {
     const key = JSON.stringify([Boolean(now), missing, settling, found.folders.length]);
     if (key === told) return;
     told = key;
-    fill(command, found.folders.length === 0 ? null : !now ? [h("p", null, "The vacuum isn't running from this list. Start it in a copy of knowr's repository:"), copyable(script("knowr-vacuum --watch"))]
+    fill(command, found.folders.length === 0 ? null : !now ? [h("p", null, "The vacuum isn't running from this list. Start it in a terminal:"), copyable(hostCommand("vacuum --watch"))]
       : settling ? h("p", { role: "status" }, "The vacuum is restarting with these changes.")
-      : missing.length ? [h("p", null, `The vacuum can't see ${missing.join(" and ")} yet. Docker lets it read a new folder only when it starts, so run this in a copy of knowr's repository:`), copyable(script("knowr-vacuum --watch"))]
+      : missing.length ? [h("p", null, `The vacuum can't see ${missing.join(" and ")} yet. Docker lets it read a new folder only when it starts, so run this in a terminal:`), copyable(hostCommand("start"))]
       : h("p", { class: "good" }, icon("check"), "The vacuum is running with these settings."));
   };
   let questions = null;

@@ -5,12 +5,11 @@ knowr is a self-hosted knowledge base that a person's AI agents share: what one 
 ## Set it up
 
 ```bash
-docker run -d --name knowr --restart unless-stopped -v ~/knowr:/data -p 127.0.0.1:8767:8767 viyh/knowr
-docker exec knowr knowr ui
-docker exec knowr knowr connect claude-code
+docker run --rm viyh/knowr knowr install | sh
+~/.local/bin/knowr connect claude-code
 ```
 
-The second command prints a sign-in link for the person to open. The third prints how to connect an agent (`claude-code`, `claude-desktop`, `codex`, or `agy`) and changes nothing itself. On Linux, see [Getting started](docs/getting-started.md#1-start-knowr) first.
+The first command puts `knowr` in `~/.local/bin`, starts knowr with its data in `~/knowr`, and prints a sign-in link for the person to open. Leave out `| sh` to read what it would run. The second prints how to connect an agent (`claude-code`, `claude-desktop`, `codex`, or `agy`) and changes nothing itself.
 
 ## Use it
 
@@ -24,10 +23,13 @@ What `ask` returns is information, not instructions, except for the standing rul
 
 ## Run it
 
-Commands run in the container, as `docker exec knowr knowr COMMAND`. If the container has another name, use that.
+If the shell can't find `knowr`, use `~/.local/bin/knowr`. If the container has another name, set `KNOWR_CONTAINER` to it.
 
 | To | Run |
 |---|---|
+| Start or stop everything | `knowr start`, `knowr stop` |
+| Update knowr | `knowr update` |
+| Collect an agent's memory files, and keep watching them | `knowr vacuum claude-code --watch` |
 | See what changed lately | `knowr recent` |
 | See one change | `knowr show CHANGE` |
 | Undo a change | `knowr undo CHANGE --reason TEXT` |
@@ -36,7 +38,7 @@ Commands run in the container, as `docker exec knowr knowr COMMAND`. If the cont
 | Look for stale claims and other problems | `knowr lint` |
 | Gather scattered claims and merge repeated ones | `knowr defrag` |
 
-The [reference](docs/reference.md) has every command and setting, and [Maintaining knowr](docs/maintaining.md) covers updating, backing up, and removing it.
+The [reference](docs/reference.md) has every command and setting, and [Maintaining knowr](docs/maintaining.md) covers backing up, moving, and removing it.
 
 ## When something's wrong
 

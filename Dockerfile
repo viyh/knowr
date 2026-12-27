@@ -69,8 +69,8 @@ RUN groupadd --gid 10001 knowr \
 
 COPY --from=build /opt/knowr /opt/knowr
 
-# The watchers' host scripts, which scripts/knowr reads from here.
-COPY scripts/knowr-distill scripts/knowr-vacuum /opt/knowr/share/scripts/
+# The scripts that run on the host, which knowr install and the knowr command read from here.
+COPY scripts/knowr scripts/knowr-distill scripts/knowr-vacuum /opt/knowr/share/scripts/
 
 ENV PATH=/opt/knowr/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \

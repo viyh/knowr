@@ -4,10 +4,10 @@ The vacuum pulls existing memories and docs into a space. It's optional: pushing
 
 ## How it runs
 
-- It runs as a one-off container from the same image, started by the `knowr-vacuum` host script (in the repo's `scripts/` folder):
+- It runs as a one-off container from the same image, started by the `knowr-vacuum` host script, which `knowr vacuum` runs from the image:
 
   ```bash
-  knowr-vacuum claude-code
+  knowr vacuum claude-code
   ```
 
   The argument names a preset: `claude-code`, `codex`, or `agy` (see Presets). The `projects` preset needs folders to look in or a list of projects, so it works only from a vacuum file.
@@ -21,9 +21,9 @@ The vacuum pulls existing memories and docs into a space. It's optional: pushing
 - The vacuum runs as the same user as the service, which is the only user that can reach its socket. That user must be able to read the mounted files: on Linux, a file only its owner can read isn't readable from the container.
 - Of knowr's own volumes, it mounts only the folder that holds the socket, read-only; the script finds it with `docker inspect`. The image's other volumes (`/data` and the cache) get empty, read-only tmpfs mounts, so the vacuum can't see knowr's data and Docker creates no volumes for it.
 - Locally, its container has no network, a read-only root filesystem, and no Linux capabilities. It reaches knowr only through the socket.
-- The script prints the `docker run` command it runs; `--print` prints it without running it.
+- `--print` prints the `docker run` command without running it. Run directly, the script also prints it before running it.
 - It's a client like any other. It pushes through the local socket, or through the HTTP API with a `write` token for a remote instance. Its channel is `vacuum`, so its sources get trust `imported`.
-- **Remote:** `knowr-vacuum claude-code --remote https://knowr.example --token-file FILE` gives the container network instead of the knowr container's volumes, and mounts the token file read-only at `/run/secrets/knowr-token`. It needs HTTPS with TLS 1.3. Inside the container, `KNOWR_URL` and `KNOWR_TOKEN_FILE` select this mode.
+- **Remote:** `scripts/knowr-vacuum claude-code --remote https://knowr.example --token-file FILE` gives the container network instead of the knowr container's volumes, and mounts the token file read-only at `/run/secrets/knowr-token`. It needs HTTPS with TLS 1.3. Inside the container, `KNOWR_URL` and `KNOWR_TOKEN_FILE` select this mode.
 - The service container never mounts folders.
 - **Changes:** re-running sends only new or changed files, compared by SHA-256 with the latest source from the same origin path, which the service lists: the one no later source names as `previous`. A changed file becomes a new raw source whose origin's `previous` points to the file's latest version on main (the service fills it in), and claims that cite that version are included in its worksheet.
 - **Only the newest version waits:** when a new version of a file arrives, an older version still waiting to be distilled is dropped from its change, which is distilled again without it, and a change left with no sources is closed as replaced (`knowr/rejected/<id>`, with `Knowr-Decision: replaced by <change>`). The service also does this when it starts.
@@ -39,7 +39,7 @@ The vacuum pulls existing memories and docs into a space. It's optional: pushing
 
 ## Vacuum file
 
-`vacuum.yaml` in knowr's data folder lists what `knowr-vacuum` collects when it's given no preset. The web UI's Configuration page edits it ([04-store.md](04-store.md#changing-settings)). `--folders FILE` uses a file on the host instead, and `--remote` needs that or a preset:
+`vacuum.yaml` in knowr's data folder lists what `knowr vacuum` collects when it's given no preset. The web UI's Configuration page edits it ([04-store.md](04-store.md#changing-settings)). `--folders FILE` uses a file on the host instead, and `--remote` needs that or a preset:
 
 ```yaml
 version: 0
@@ -73,22 +73,22 @@ folders:
 - `include` and `exclude` are globs relative to `path`, where `**` matches any number of folders.
 - A folder without a preset gets origin `tool: files` and `folder: <name>`. Files ending in `.txt` are sent as plain text.
 - `kind` is a hint for the worksheet, kept in the origin. The agent decides.
-- `knowr-vacuum <preset>` with no vacuum file uses the preset's default path (`~/.claude` for `claude-code`), the folder in its `env` variable if that's set, or the folder given with `--path`. Options and projects need a vacuum file.
+- `knowr vacuum <preset>` with no vacuum file uses the preset's default path (`~/.claude` for `claude-code`), the folder in its `env` variable if that's set, or the folder given with `--path`. Options and projects need a vacuum file.
 
 ## Watching
 
 `--watch` keeps the vacuum running, so what agents write to their own memories reaches knowr without anyone running it by hand:
 
 ```bash
-knowr-vacuum claude-code --watch
+knowr vacuum claude-code --watch
 ```
 
 - The script starts a detached container named `knowr-vacuum` that restarts with Docker, replacing one that's already running.
 - On SIGTERM or SIGINT the watcher finishes the check in progress and exits, so `docker stop` doesn't have to kill it.
 - **When `vacuum.yaml` in the data folder changes,** the service tells the watcher to restart with its next report, and it starts again with the new list. The script passes the container a mark for each folder it mounted, made from that folder's mounts. A folder whose mark is missing or different isn't watched, and shows as a problem, until the script runs again.
-- Mounts are fixed when the container starts, so a listed project, an agent's folder for a new project, or a file mounted on its own that's created later is picked up the next time the script runs. A project in a `find` folder is found at the next check, and so is a new Claude Code project's memory with the `new_projects` option.
+- Mounts are fixed when the container starts, so a listed project, an agent's folder for a new project, or a file mounted on its own that's created later is picked up the next time the script or `knowr start` runs. A project in a `find` folder is found at the next check, and so is a new Claude Code project's memory with the `new_projects` option.
 - A file mounted on its own (such as `CLAUDE.md` or Codex's `MEMORY.md`) disappears inside the container when it's replaced by rename, which is how many editors and agents save. When that happens the watcher exits, and Docker restarts it with the new file mounted. Folder mounts see such changes directly.
-- If a file mounted on its own is deleted, the watcher stops the same way, and Docker can't start it again without the file. Run `knowr-vacuum` again.
+- If a file mounted on its own is deleted, the watcher stops the same way, and Docker can't start it again without the file. Run `knowr start`.
 - Every `interval` (default 60 seconds) it checks modification times, then SHA-256 for files that look changed. A file modified in the 2 seconds before it was read is hashed again on the next check, since a quick edit can keep its size and timestamp.
 - A changed file is sent only once it has stayed unchanged for `settle` (default 5 minutes), so a memory edited several times in one session arrives once. A file seen for the first time counts from its modification time.
 - A file knowr shows that's gone from its folder is recorded as deleted once it has stayed gone for `settle`, so one that's briefly missing while it's saved isn't. Files that went missing while the watcher was stopped are recorded on its first check.
@@ -129,7 +129,7 @@ never:
   - memories_v2/extensions/ad_hoc/instructions.md
 ```
 
-- `path` is the default folder on the host. `env` names a host variable that replaces it when set, for `knowr-vacuum <preset>`; in a vacuum file, a folder without `path` uses the preset's `path`.
+- `path` is the default folder on the host. `env` names a host variable that replaces it when set, for `knowr vacuum <preset>`; in a vacuum file, a folder without `path` uses the preset's `path`.
 - **`mount`** lists what the script may mount, read-only, each as a `file` or a `folder` relative to the folder's path. A `*` stands for one folder name and matches only on the host, never deeper. Nothing else is mounted.
 - **`read`** is the allowlist inside the container: each `glob` (where `**` matches any number of folders) with the origin `label` its files get. `{project}` in a glob matches one folder name and becomes the origin's `project`. `parse: claude-memory` adds the file's frontmatter as `origin.memory`.
 - **`never`** lists globs that are never read, even when a `read` glob matches them.

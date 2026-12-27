@@ -28,27 +28,29 @@ models:
 **2. Try it** on what's waiting, and see what it did:
 
 ```bash
-docker exec knowr knowr distill --model glimmer --all
-docker exec knowr knowr recent
+knowr distill --model glimmer --all
+knowr recent
 ```
 
 **3. Leave it running,** as described next.
 
-`host.docker.internal` is how the container reaches your computer. Docker Desktop and Colima provide that name. With Docker Engine on Linux, add `--add-host=host.docker.internal:host-gateway` to knowr's run command. The watcher below adds it for itself.
+`host.docker.internal` is how the container reaches your computer. `knowr install` sets it up. If you ran the container yourself, with Docker Engine on Linux, add `--add-host=host.docker.internal:host-gateway` to its options.
 
 ## Leave it running
 
-`knowr-distill`, one of [the scripts](getting-started.md#the-scripts), starts a watcher that distills each new change with the model you name. It runs in its own container, checks every minute, and starts again with Docker. knowr's data has to be in a folder (`-v ~/knowr:/data`):
+Choose the model, and start a watcher that distills each new change with it:
 
 ```bash
-./scripts/knowr-distill glimmer
-docker logs -f knowr-distill
+knowr model use glimmer
+knowr start
 ```
+
+The watcher runs in its own container, `knowr-distill`. It checks every minute, and starts again with Docker. knowr's data has to be in a folder, as it is after `knowr install`.
 
 - **To switch models,** pick another on the Health or Configuration page, or run `knowr model use NAME`. The watcher finishes the change it's on first.
 - **To pause it,** use the buttons on the Health page, or `knowr pause distill` and `knowr resume distill`. `docker stop knowr-distill` stops it.
 - **To cap what it spends,** set `daily_limit` for the model: the most requests in a day, defrags included. The count starts over when the watcher restarts.
-- **After adding a model with a new key,** run `./scripts/knowr-distill` again, so the watcher gets the key's file.
+- **After adding a model with a new key,** run `knowr start`, so the watcher gets the key's file.
 - **If a change fails every try,** it's under **Needs you** on Home, with what went wrong. It isn't tried again until you choose **Try again**, its source changes, or distilling restarts.
 - **If the model is down,** the watcher keeps trying, once a minute.
 
@@ -76,10 +78,11 @@ A model CLI installed on your computer, such as Claude Code, can distill too. Ad
     daily_limit: 200
 ```
 
-Then start the runner in a terminal, and leave it running:
+Then start the runner, which is in knowr's repository, and leave it running:
 
 ```bash
-./scripts/knowr-runner
+git clone https://github.com/viyh/knowr.git ~/knowr-repo
+~/knowr-repo/scripts/knowr-runner
 ```
 
 The runner is a [uv](https://docs.astral.sh/uv/) script that answers knowr on loopback and runs the tool. It needs no setup: it knows `claude-code`, and makes its key, `runner.key`, in knowr's data folder. What Claude Code distills goes to Anthropic and counts against your plan or API account, so set `daily_limit` for unattended distilling.
