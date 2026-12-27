@@ -61,6 +61,12 @@ docker pull viyh/knowr
 
 That version doesn't know [what a device can do](spaces.md#choose-what-a-device-can-do) in a space either, so an agent with `tell` could do it in every space it has. Where its device can't, take the space from the agent with `knowr client set`, before you go back.
 
+Spaces from before the update go on as they were. The ones made since for a device or a user can't be opened there, and an agent with no other space gets nothing. What's in them is kept, and is there again once you update. To open them before that, give yourself a role in each. That replaces the roles you have, so name those too:
+
+```bash
+knowr user set alice --role me=manager --role laptop2=manager
+```
+
 ## Start and stop
 
 ```bash
