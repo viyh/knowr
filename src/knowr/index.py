@@ -270,13 +270,22 @@ def claim_states(page: Page) -> dict[str, ClaimState]:
 
 
 @dataclass(frozen=True)
+class Copied:
+    """A space that another knowr keeps, as far as an index of a copy needs it."""
+
+    id: str
+    name: str
+
+
+@dataclass(frozen=True)
 class Snapshot:
     """The index as of one refresh, for reading under the index's lock."""
 
     con: duckdb.DuckDBPyConnection
-    space: Space
+    space: Space | Copied
     config: dict
-    repo: Repo
+    repo: Repo | None
+    """The space's git repo, or None for a copy."""
     vectors: str = ""
     """The name of the search model the index's vectors come from; empty without one."""
     your_files: tuple[str, ...] = ()
@@ -290,9 +299,12 @@ class Index:
     def __init__(self, space: Space, model: Callable[[], meaning.Model | None] = meaning.load):
         if space.cache is None:
             raise IndexBuildError("the space has no cache folder for its index")
-        self.space = space
         self.repo: Repo = space.repo
-        self.path = space.cache / "index" / f"{space.id}.duckdb"
+        self._begin(space, space.cache / "index" / f"{space.id}.duckdb", model)
+
+    def _begin(self, space: Space | Copied, path: Path, model: Callable[[], meaning.Model | None]) -> None:
+        self.space = space
+        self.path = path
         self._lock = threading.Lock()
         self._con: duckdb.DuckDBPyConnection | None = None
         self._config: dict = {}
@@ -311,7 +323,10 @@ class Index:
         with self._lock:
             self._refresh()
             assert self._con is not None
-            yield Snapshot(self._con, self.space, self._config, self.repo, _indexed(self._con), self._your_files)
+            yield self._snapshot()
+
+    def _snapshot(self) -> Snapshot:
+        return Snapshot(self._con, self.space, self._config, self.repo, _indexed(self._con), self._your_files)
 
     def refresh(self) -> None:
         with self._lock:
@@ -366,13 +381,7 @@ class Index:
                 log.warning("index for space %s can't be used (%s); rebuilding it", self.space.name, error)
             if con is not None:
                 con.close()
-            _remove(self.path)
-            con = _connect(self.path)
-            con.begin()
-            con.execute(TABLES)
-            con.execute("INSERT INTO meta VALUES ('schema', ?)", [SCHEMA_VERSION])
-            con.execute(FTS)
-            con.commit()
+            con = _new(self.path)
         self._con = con
         return con
 
@@ -403,7 +412,7 @@ class Index:
                 self._update_changes(con, open_changes)
             con.execute(FTS)
             if meta.get("main") != main:
-                self._update_keywords(con)
+                self._update_keywords(con, self._config["map"])
             con.execute("DELETE FROM meta WHERE key IN ('main', 'changes', 'config', 'your_files', 'model')")
             con.executemany(
                 "INSERT INTO meta VALUES (?, ?)",
@@ -541,7 +550,9 @@ class Index:
         return {path: parse_page(data[blob].decode("utf-8", "replace"), path) for path, blob in sorted(wanted.items())}
 
     def _update_pages(self, con, tree, config, changed: dict[str, tuple[str, datetime]]) -> None:
-        pages = self._read_pages(tree)
+        self._write_pages(con, self._read_pages(tree), changed)
+
+    def _write_pages(self, con, pages: dict[str, Page], changed: dict[str, tuple[str | None, datetime]]) -> None:
         for table in ("every_page", "section"):
             con.execute(f"DELETE FROM {table}")
         con.execute("DELETE FROM every_doc WHERE kind <> 'source'")
@@ -673,9 +684,8 @@ class Index:
             self._reading = False
             raise
 
-    def _update_keywords(self, con) -> None:
+    def _update_keywords(self, con, settings: dict) -> None:
         con.execute("DELETE FROM keyword")
-        settings = self._config["map"]
         if not settings["enabled"]:
             return
         rows = [
@@ -743,6 +753,18 @@ def _connect(path: Path) -> duckdb.DuckDBPyConnection:
     return con
 
 
+def _new(path: Path) -> duckdb.DuckDBPyConnection:
+    """An index with nothing in it, in place of what the file had."""
+    _remove(path)
+    con = _connect(path)
+    con.begin()
+    con.execute(TABLES)
+    con.execute("INSERT INTO meta VALUES ('schema', ?)", [SCHEMA_VERSION])
+    con.execute(FTS)
+    con.commit()
+    return con
+
+
 def _remove(path: Path) -> None:
     for candidate in (path, path.with_name(path.name + ".wal")):
         candidate.unlink(missing_ok=True)
@@ -756,6 +778,14 @@ def _insert(con, table: str, rows: list[tuple]) -> None:
     number = "nextval('doc_id'), " if table == "every_doc" else ""
     columns = ", ".join(f"unnest(?::{kind}[])" for kind in (types[1:] if number else types))
     con.execute(f"INSERT INTO {table} SELECT {number}* FROM (SELECT {columns})", [list(column) for column in zip(*rows, strict=True)])
+
+
+def _insert_named(con, table: str, rows: list[dict]) -> None:
+    """Adds rows that name their columns; the columns that no row names are null."""
+    names = [name for _, name, *_ in con.execute(f"PRAGMA table_info('{table}')").fetchall()]
+    if unknown := {name for row in rows for name in row}.difference(names):
+        raise ValueError(f"{table} has no {', '.join(sorted(unknown))}")
+    _insert(con, table, [tuple(row.get(name) for name in names) for row in rows])
 
 
 def _passage(title: str, headings: tuple[str, ...], text: str) -> str:

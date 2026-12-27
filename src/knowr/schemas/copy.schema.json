@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:copy:0",
+  "title": "a copy of a space",
+  "description": "What GET /v0/s/{space}/copy returns: a space's current claims, for another knowr to answer from.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "space", "ask", "map", "your_files", "sources", "pages"],
+  "properties": {
+    "schema": {"const": "knowr.copy/0"},
+    "space": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "description"],
+      "properties": {
+        "id": {"$ref": "#/$defs/space"},
+        "name": {"$ref": "#/$defs/line"},
+        "description": {"type": "string"}
+      }
+    },
+    "ask": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default_budget"],
+      "properties": {"default_budget": {"type": "integer", "minimum": 100, "maximum": 100000}}
+    },
+    "map": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "keywords", "summary"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "keywords": {"type": "integer", "minimum": 0, "maximum": 20},
+        "summary": {"type": "boolean"}
+      }
+    },
+    "your_files": {"type": "array", "items": {"$ref": "#/$defs/line"}, "description": "The labels of the files a person writes."},
+    "sources": {
+      "type": "array",
+      "description": "Where claims came from, without the text or the path. Claims name them by their place in this list, from 0.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["device", "sets_rules"],
+        "properties": {
+          "author": {"$ref": "#/$defs/line"},
+          "tool": {"$ref": "#/$defs/line"},
+          "device": {"$ref": "#/$defs/line"},
+          "label": {"$ref": "#/$defs/line"},
+          "project": {"$ref": "#/$defs/line", "description": "The name of the project's folder, without the folders it's in."},
+          "trust": {"enum": ["owner", "agent", "imported"]},
+          "sets_rules": {"type": "boolean"},
+          "received": {"$ref": "#/$defs/line"},
+          "modified": {"$ref": "#/$defs/line"}
+        }
+      }
+    },
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "title", "changed", "sections"],
+        "properties": {
+          "path": {"$ref": "#/$defs/line"},
+          "title": {"$ref": "#/$defs/line"},
+          "keywords": {"type": "array", "items": {"$ref": "#/$defs/line"}},
+          "changed": {"$ref": "#/$defs/time"},
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "claims"],
+              "properties": {
+                "path": {"type": "array", "maxItems": 6, "items": {"type": "string"}},
+                "claims": {"type": "array", "items": {"$ref": "#/$defs/claim"}}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "space": {"type": "string", "title": "a space's ID", "pattern": "^s_[a-z0-9]{12}$"},
+    "line": {"type": "string", "minLength": 1},
+    "time": {"type": "string", "title": "a UTC time such as 2026-01-02T03:04:05", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$"},
+    "claim_id": {"type": "string", "pattern": "^k[0-9a-hjkmnp-tv-z]{6}$"},
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text", "strength", "recorded", "sources"],
+      "properties": {
+        "id": {"$ref": "#/$defs/claim_id"},
+        "text": {"$ref": "#/$defs/line"},
+        "strength": {"enum": ["reviewed", "agent", "imported"]},
+        "recorded": {"$ref": "#/$defs/time"},
+        "from": {"type": "string"},
+        "until": {"type": "string"},
+        "by_hand": {"const": true, "description": "A person wrote its text on the page."},
+        "disputes": {"type": "array", "items": {"$ref": "#/$defs/claim_id"}},
+        "sources": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "keeps": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "The sources of what it keeps from the claim it replaced."}
+      }
+    }
+  }
+}
