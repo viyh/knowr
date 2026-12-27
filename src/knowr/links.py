@@ -1,0 +1,256 @@
+"""Links to knowrs on other devices, and the copies of their spaces that this knowr keeps up to date."""
+
+import logging
+import shutil
+import threading
+from collections.abc import Callable, Collection
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from knowr import edit, meaning
+from knowr.client import RemoteClient, ServiceError, Unreachable, token_in
+from knowr.copies import MAX_COPY, SPACE_ID, CopyError, CopyIndex, opened
+from knowr.instance import new_id
+from knowr.users import Kept
+
+log = logging.getLogger(__name__)
+
+HEADER = "# The knowrs that this one gets copies of spaces from. Manage them with knowr link.\n"
+EVERY = 60.0
+"""Seconds between asking a linked knowr for changes."""
+TIMEOUT = 30
+"""Seconds to wait for a linked knowr."""
+REFUSED = 401
+"""The status that says a link's token no longer works."""
+NOT_THIS = (403, 404)
+"""The statuses that say the link no longer gets a space."""
+
+
+class LinkError(Exception):
+    """A link that can't be made."""
+
+
+@dataclass(frozen=True)
+class Link:
+    """A knowr on another device. With rules, the rules in its copies are rules here too."""
+
+    id: str
+    url: str
+    created: str
+    rules: bool = False
+
+
+@dataclass(frozen=True)
+class Copy:
+    """A copy of a space, and the link it came over."""
+
+    link: Link
+    index: CopyIndex
+
+
+@dataclass
+class _State:
+    """How a link is doing: when its knowr last answered, and what's wrong."""
+
+    answered: datetime | None = None
+    problem: str | None = None
+
+
+class Links:
+    """links.yaml, and a copy of each space that a linked knowr gives this one, in the cache folder. Only a knowr that
+    answers can take a copy away: by refusing the token, or by no longer giving the space. keeps says which spaces this
+    knowr keeps itself, by ID; it never takes a copy of one."""
+
+    def __init__(self, root: Path, cache: Path, model: Callable[[], meaning.Model | None] = meaning.load, keeps: Callable[[], Collection[str]] = tuple):
+        self.root, self.folder = root, cache / "copies"
+        self._file = Kept(root / "links.yaml", "links", HEADER)
+        self._model, self._keeps = model, keeps
+        self._copies: dict[tuple[str, str], CopyIndex] = {}
+        self._states: dict[str, _State] = {}
+        self._lock = threading.Lock()
+        self._updating = threading.Lock()
+        self._load()
+
+    def _load(self) -> None:
+        """Finds the copies there are, and deletes those of links that are gone."""
+        links = {link.id for link in self.all()}
+        for folder in sorted(self.folder.glob("l_*")):
+            if folder.name not in links:
+                shutil.rmtree(folder)
+                continue
+            for path in sorted(folder.glob("*.duckdb")):
+                if SPACE_ID.fullmatch(path.stem):
+                    self._copies[folder.name, path.stem] = self._index(folder.name, path.stem)
+
+    def _index(self, link: str, space: str) -> CopyIndex:
+        return CopyIndex(self.folder / link / f"{space}.duckdb", space, self._model)
+
+    def all(self) -> list[Link]:
+        return [Link(entry["id"], entry["url"], entry["created"], entry["rules"]) for entry in self._file.read()]
+
+    def add(self, url: str, token: str, authority: str | None = None, rules: bool = False) -> Link:
+        """Makes a link, once its knowr takes the token. authority is a PEM certificate to trust for it, as well as the
+        usual ones."""
+        link = Link(new_id("l"), url.rstrip("/"), datetime.now().astimezone().isoformat(timespec="seconds"), rules)
+        if any(other.url == link.url for other in self.all()):
+            raise LinkError(f"there's a link to {link.url} already")
+        try:
+            edit.write(self._token(link.id), token.strip() + "\n", 0o600)
+            if authority:
+                edit.write(self._authority(link.id), authority, 0o600)
+            self._client(link).get("spaces")
+            with self._file.changing() as entries:
+                entries.append({"id": link.id, "url": link.url, "rules": link.rules, "created": link.created})
+        except (ValueError, Unreachable, ServiceError) as error:
+            self._forget(link.id)
+            raise LinkError(str(error)) from None
+        except BaseException:
+            self._forget(link.id)
+            raise
+        return link
+
+    def remove(self, which: str) -> Link:
+        """Removes a link, by its ID or address, with its token and copies."""
+        found = next((link for link in self.all() if which.rstrip("/") in (link.id, link.url)), None)
+        if found is None:
+            raise LinkError(f"there's no link {which!r}")
+        with self._updating:
+            with self._file.changing() as entries:
+                entries[:] = [entry for entry in entries if entry["id"] != found.id]
+            self._take_away(found.id)
+            self._forget(found.id)
+        return found
+
+    def _token(self, link: str) -> Path:
+        return self.root / f"link-{link}.key"
+
+    def _authority(self, link: str) -> Path:
+        return self.root / f"link-{link}.crt"
+
+    def _forget(self, link: str) -> None:
+        for path in (self._token(link), self._authority(link)):
+            path.unlink(missing_ok=True)
+
+    def _client(self, link: Link) -> RemoteClient:
+        authority = self._authority(link.id)
+        client = RemoteClient(link.url, token_in(self._token(link.id)), TIMEOUT, authority if authority.exists() else None)
+        client.agent = client.agent.replace("knowr-cli", "knowr-link")
+        return client
+
+    def copies(self) -> list[Copy]:
+        """The copies there are to answer from."""
+        links = {link.id: link for link in self.all()}
+        with self._lock:
+            held = list(self._copies.items())
+        return [Copy(links[link], index) for (link, _), index in held if link in links and index.etag is not None]
+
+    def shown(self) -> list[dict]:
+        """How each link is doing, for the Health page."""
+        copies = self.copies()
+        return [
+            {
+                "id": link.id, "url": link.url, "rules": link.rules, "problem": state.problem, "answered": state.answered and state.answered.isoformat(timespec="seconds"),
+                "spaces": [{"id": copy.index.space.id, "name": copy.index.space.name, "checked": copy.index.checked.isoformat(timespec="seconds")} for copy in copies if copy.link.id == link.id and copy.index.checked],
+            }
+            for link in self.all() for state in [self._states.get(link.id, _State())]
+        ]  # fmt: skip
+
+    def update(self) -> None:
+        """Asks each linked knowr for what changed, and takes away what it no longer gives."""
+        with self._updating:
+            links = self.all()
+            for gone in {link for link, _ in self._copies} - {link.id for link in links}:
+                self._take_away(gone)
+            for link in links:
+                state = self._states.setdefault(link.id, _State())
+                try:
+                    problem = self._follow(link)
+                    state.answered = datetime.now().astimezone()
+                except (Unreachable, ServiceError, CopyError, ValueError) as error:
+                    problem = str(error)
+                except Exception:
+                    log.exception("updating the copies from %s failed", link.url)
+                    problem = "knowr hit an error; the service log has the details"
+                if problem != state.problem:
+                    log.info("link to %s: %s", link.url, problem or "working")
+                state.problem = problem
+
+    def _follow(self, link: Link) -> str | None:
+        """Brings a link's copies up to date, and returns what's wrong, if anything is."""
+        client = self._client(link)
+        try:
+            listed = client.get("spaces")
+        except ServiceError as error:
+            if _said(error, REFUSED):
+                self._take_away(link.id)
+                return "its knowr refuses this device's token, so the copies are deleted"
+            raise
+        spaces = [entry.get("id") for entry in listed["spaces"]] if isinstance(listed, dict) and isinstance(listed.get("spaces"), list) else None
+        if spaces is None or not all(isinstance(space, str) and SPACE_ID.fullmatch(space) for space in spaces):
+            raise CopyError(f"{link.url} didn't list its spaces")
+        own, problems = self._keeps(), []
+        wanted = [space for space in spaces if space not in own]
+        if len(wanted) < len(spaces):
+            problems.append("it gives a space that this knowr keeps itself; was the data folder copied to a second computer?")
+        for space in [space for held, space in list(self._copies) if held == link.id and space not in wanted]:
+            self._drop(link.id, space)
+        for space in wanted:
+            if any(space == held and other != link.id for other, held in self._copies):
+                problems.append(f"space {space} comes over another link already")
+                continue
+            try:
+                self._fetch(client, link.id, space)
+            except CopyError as error:
+                problems.append(str(error))
+        return "; ".join(problems) or None
+
+    def _fetch(self, client: RemoteClient, link: str, space: str) -> None:
+        index = self._copies.get((link, space)) or self._index(link, space)
+        try:
+            found = client.newer("s", space, "copy", etag=index.etag, most=MAX_COPY)
+        except ServiceError as error:
+            if _said(error, REFUSED, *NOT_THIS):
+                self._drop(link, space)
+                return
+            raise
+        now = datetime.now().astimezone()
+        if found is None:
+            index.current(now)
+            return
+        body, etag = found
+        index.fill(opened(body, space), etag, now)
+        with self._lock:
+            self._copies[link, space] = index
+
+    def _drop(self, link: str, space: str) -> None:
+        """Deletes a copy. Answers stop using it first."""
+        with self._lock:
+            index = self._copies.pop((link, space), None)
+        if index:
+            index.drop()
+            log.info("deleted the copy of space %s", space)
+
+    def _take_away(self, link: str) -> None:
+        for held, space in list(self._copies):
+            if held == link:
+                self._drop(link, space)
+        shutil.rmtree(self.folder / link, ignore_errors=True)
+
+    def keep_up(self, stop: threading.Event, every: float = EVERY) -> None:
+        """Updates the copies now, and then again and again until stop is set."""
+        while True:
+            self.update()
+            if stop.wait(every):
+                return
+
+    def close(self) -> None:
+        with self._lock:
+            for index in self._copies.values():
+                index.close()
+            self._copies.clear()
+
+
+def _said(error: ServiceError, *statuses: int) -> bool:
+    """Whether it's a knowr that answered with one of these, and not something in front of it."""
+    return error.status in statuses and isinstance(error.body.get("error"), str)

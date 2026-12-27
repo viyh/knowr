@@ -26,6 +26,7 @@ docker run -d --name knowr viyh/knowr
     sign-ins.json    hashes of signed-in browsers' and terminals' keys, once one has signed in (03-security.md)
     setup.json       the hash of the setup code, until it's used (03-security.md)
     paused.yaml      which watchers and vacuum folders are paused, once one has been (12-interfaces.md)
+    links.yaml       the knowrs this one gets copies of spaces from, with link-*.key and link-*.crt (15-copies.md)
     logs/            the access log, and the debug log if it was ever on (12-interfaces.md)
     failed-runs/
                      replies and problems of failed runs, once knowr-distill has run

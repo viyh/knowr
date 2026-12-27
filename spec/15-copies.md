@@ -22,6 +22,15 @@ A knowr can have read-only copies of spaces that a knowr on another device keeps
 - **Unchanged copies aren't sent.** The answer's `ETag` is a hash of the copy, and a request whose `If-None-Match` names it gets 304. A change that a copy has no part of, such as a new source, doesn't change it.
 - **Over the network,** it's HTTPS with TLS 1.3. A link can trust a certificate authority of its own, as well as the usual ones.
 
+## Links
+
+A link is what a knowr gets copies over. Each is in `links.yaml` in the data folder: an ID (`l_` and 12 letters and digits), the other knowr's address, when it was made, and whether rules in its copies are rules here too (`rules`, off by default). Its token is in `link-<ID>.key` beside it, and its certificate authority, if it has one, in `link-<ID>.crt`, both with mode 0600. A link is kept only once its knowr has taken the token.
+
+Every minute, knowr asks each linked knowr which spaces it gives, then for each one's copy. The other knowr never calls back.
+
+- **A space it keeps itself** is never copied, which happens when a data folder was copied to a second computer. The link reports it.
+- **An answer that isn't a copy of the space asked for** changes nothing. knowr checks it against the schema, and that each page's path is one, that no page or claim is there twice, that text is on one line, and that each source is in its list. One over 256 MiB is refused.
+
 ## The index of a copy
 
 Each copy is one DuckDB file in `copies/<link>/` in the cache folder, so it isn't in backups of the data folder, and a new container without a volume there fetches it again. It has the tables and views of a space's own index, and searches read it the same way. Its sources have random names that mean nothing anywhere else, and there's no git repo behind it.
@@ -29,3 +38,15 @@ Each copy is one DuckDB file in `copies/<link>/` in the cache folder, so it isn'
 - **A new copy makes a new file,** which takes the place of the one before in one step once it's complete. Reads get the one before until then, and nothing that left the space stays in the file.
 - **Vectors** of claims that stayed are brought over, and the search model reads up to 256 new ones first. More are read in the background, and searches match words, and the claims read so far, meanwhile.
 - **After an update that changes the index's tables,** the copy is fetched again.
+
+## Taking away
+
+| What happens | The copies |
+|---|---|
+| The other knowr refuses the token | All of the link's are deleted, with their indexes and vectors |
+| It no longer gives a space, or answers 403 or 404 for one | That one is deleted |
+| The link is removed | All of its are deleted, with its token |
+| A source is erased, or a claim changes or goes | The next copy doesn't have it |
+| It can't be reached, its certificate isn't trusted, or something in front of it answers | They stay |
+
+Only an answer in knowr's own form counts, so an error page from a proxy takes nothing away. A device that never connects again keeps what it had.
