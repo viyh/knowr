@@ -7,6 +7,8 @@ import socket
 from typing import Any
 from urllib.parse import quote
 
+from knowr_mcp import __version__
+
 SOCKET = "/run/knowr/knowr.sock"
 TIMEOUT = 600
 
@@ -61,7 +63,7 @@ class Client:
     ) -> Any:
         url = "/v0/" + "/".join(quote(part, safe="") for part in parts) + (f"?{query}" if query else "")
         payload = None if body is None else json.dumps(body).encode()
-        headers = {**({"Authorization": f"Bearer {self.token}"} if self.token else {}), **(headers or {}), **({"Content-Type": "application/json"} if payload is not None else {})}
+        headers = {"User-Agent": f"knowr-mcp/{__version__}", **({"Authorization": f"Bearer {self.token}"} if self.token else {}), **(headers or {}), **({"Content-Type": "application/json"} if payload is not None else {})}
         if self.port:
             connection: http.client.HTTPConnection = http.client.HTTPConnection(*self.port, timeout=self.timeout)
         else:

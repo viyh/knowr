@@ -732,6 +732,8 @@ def cmd_hook(args: argparse.Namespace) -> int:
             output = hooks.answer(args.tool, data.decode("utf-8"), from_env(), args.space, args.budget, args.min_terms, args.start_budget)
         except Exception as error:
             print(f"knowr hook: {error}", file=sys.stderr)
+            if isinstance(error, ServiceError) and error.status == 401:
+                output = hooks.refused(args.tool, data.decode("utf-8"), str(error))
     output = output or hooks.nothing(args.tool)
     if output:
         print(output)

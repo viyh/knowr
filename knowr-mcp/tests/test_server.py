@@ -421,6 +421,13 @@ def test_mcp_over_stdio_acts_with_the_token_its_given(service):
     assert json.loads(shown.stdout)["client_id"].startswith("c_")
 
 
+@pytest.mark.parametrize("given", [{}, {"KNOWR_TOKEN": "knowr_wrong"}])
+def test_mcp_over_stdio_without_a_valid_token_says_what_fixes_it(socket_path, given):
+    ran = subprocess.run([str(BIN / "knowr-mcp")], env={"KNOWR_SOCKET": str(socket_path), **given}, input="", capture_output=True, text=True, timeout=30)
+    assert (ran.returncode, ran.stdout) == (1, "")
+    assert ran.stderr == "knowr-mcp: this agent has no valid token; knowr connect AGENT --apply gives it one\n"
+
+
 def test_ask_says_which_agent_asks(socket_path):
     named = []
 

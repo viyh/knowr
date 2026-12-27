@@ -92,6 +92,20 @@ def printed(tool: str, event: Event, found: dict) -> str | None:
     return json.dumps({"hookSpecificOutput": {"hookEventName": event.name, "additionalContext": context}})
 
 
+def refused(tool: str, text: str, why: str) -> str | None:
+    """What the tool's hook prints when its token isn't valid: why, in the tool's form for a message to the person, as a
+    session starts, and None for any other event."""
+    event = read(tool, text) if len(text) <= MAX_SOURCE else None
+    if event is None or event.prompt is not None:
+        return None
+    message = f"knowr: {why}"
+    if tool == "agy":
+        return json.dumps({"injectSteps": [{"errorMessage": {"userMessage": message}}]})
+    if tool == "copilot":
+        return json.dumps({"type": "progress", "message": message}) + "\n"
+    return json.dumps({"systemMessage": message})
+
+
 def nothing(tool: str) -> str | None:
     """What the tool's hook prints when there's nothing to add: agy reads an empty object, and the others nothing."""
     return "{}" if tool == "agy" else None

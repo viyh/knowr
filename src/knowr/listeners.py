@@ -4,8 +4,10 @@ Both find who sent a request, and ROUTES says what each route needs. The local s
 administration to users who signed in. The port checks Host, then Origin, before anything else, takes only clients'
 tokens, and serves no administration at all."""
 
+import asyncio
 import functools
 import json
+import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -19,7 +21,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from knowr import access, api, browse, choice, distill, files, intake, users, review, settings
+from knowr import access, api, browse, choice, connect, distill, files, hooks, intake, users, review, settings
 from knowr.activity import LogError
 from knowr.ask import AskError
 from knowr.callers import ADMIN, ANYONE, NOTHING, USER, Caller
@@ -37,6 +39,11 @@ from knowr.worksheets import WorksheetError
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 MAX_ERROR = 64 * 1024
 """Bytes of an error's response read for its message."""
+HOOK = re.compile(r"/v0/s/[^/]+/hook/([a-z-]+)")
+MAX_EVENT = 16 * 1024
+"""Bytes read of a hook's event that came without a valid token, enough for a session's start."""
+EVENT_WAIT = 5
+"""Seconds that such an event has to arrive."""
 
 
 async def _settings_error(request: Request, error: Exception) -> JSONResponse:
@@ -122,7 +129,8 @@ EXCEPTION_HANDLERS = {
 
 class Guard:
     """Finds who sent a request before anything else runs. On the port, Host and then Origin come first. A request from
-    no one gets only what needs nothing."""
+    no one gets only what needs nothing, or an error that says how to fix that. An agent's hook gets it as a message for
+    the person when a session starts."""
 
     def __init__(self, app: ASGIApp, service: Service, *, local: bool, hosts: tuple[str, ...]):
         self.app = app
@@ -151,8 +159,43 @@ class Guard:
                 log.exception("finding who sent a request failed")
                 return await _error(500, "knowr can't read who may use it; the service log has the details")(scope, receive, send)
             if state["caller"] is None:
-                return await _error(401, "a valid token is required" if not self.local else "sign in with knowr login, or send a valid token")(scope, receive, send)
+                return await (await self._refuse(scope, receive))(scope, receive, send)
         await self.app(scope, receive, send)
+
+    async def _refuse(self, scope: Scope, receive: Receive) -> Response:
+        """The answer to a request with no valid token or sign-in."""
+        record: access.Record = scope["state"]["record"]
+        hook = HOOK.fullmatch(scope["path"])
+        tool = hook[1] if hook and hook[1] in hooks.TOOLS else None
+        if tool:
+            record.client, record.client_version, record.interface = hooks.TOOLS[tool], None, "hook"
+        why = self._why(record)
+        if tool and scope["method"] == "POST" and (event := await _event(receive)) and (said := hooks.refused(tool, event, why)):
+            record.action, record.mode, record.outcome, record.reason = "sign-in", "token", "refused", access.REASONS[401]
+            record.text.error = why
+            return Response(said, media_type="application/json")
+        return _error(401, why)
+
+    def _why(self, record: access.Record) -> str:
+        """What's wrong, and what fixes it: a new token for an agent, or signing in for a person."""
+        agent = hooks.named(record.client)
+        if record.interface in ("mcp", "hook") or (agent and not self.local):
+            return f"this agent has no valid token; {connect.apply_command(agent or 'AGENT', self.service.container)} gives it one"
+        return "sign in with knowr login, or send a valid token" if self.local else "a valid token is required"
+
+
+async def _event(receive: Receive) -> str | None:
+    """A hook's event, or None if it's too long or takes too long to arrive."""
+    body, more = b"", True
+    try:
+        async with asyncio.timeout(EVENT_WAIT):
+            while more and len(body) <= MAX_EVENT:
+                message = await receive()
+                body += message.get("body") or b""
+                more = message["type"] == "http.request" and message.get("more_body", False)
+    except TimeoutError:
+        return None
+    return body.decode("utf-8", "replace") if len(body) <= MAX_EVENT else None
 
 
 def host_name(value: str) -> str:

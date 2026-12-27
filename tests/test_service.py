@@ -51,6 +51,23 @@ def test_the_port_needs_a_valid_token(served, authorization):
     answer = served.http("POST", "/v0/s/me/ask", {"query": "anything"}, headers=headers)
     assert answer.status == 401
     assert answer.body == {"error": "a valid token is required"}
+
+
+@pytest.mark.parametrize(
+    ("agent", "local", "error"),
+    [
+        ("claude-code/2.1.0 (cli)", False, "this agent has no valid token; knowr connect claude-code --apply gives it one"),
+        ("codex-mcp-client/1.0 knowr-mcp/0.1.0", True, "this agent has no valid token; knowr connect codex --apply gives it one"),
+        ("knowr-mcp/0.1.0", True, "this agent has no valid token; knowr connect AGENT --apply gives it one"),
+        ("claude-code knowr-cli/0.1.0", True, "sign in with knowr login, or send a valid token"),
+        ("curl/8.7.1", True, "sign in with knowr login, or send a valid token"),
+        ("knowr-vacuum/0.1.0", False, "a valid token is required"),
+    ],
+)
+def test_the_error_without_a_token_says_what_fixes_it(served, agent, local, error):
+    send = served.local if local else served.http
+    answer = send("POST", "/v0/s/me/ask", {"query": "anything"}, headers={"User-Agent": agent, "Authorization": "Bearer knowr_wrong"})
+    assert (answer.status, answer.body) == (401, {"error": error})
     assert answer.headers["www-authenticate"] == "Bearer"
 
 

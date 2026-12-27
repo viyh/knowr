@@ -18,7 +18,7 @@ The settings routes follow the rules in [04-store.md](04-store.md#changing-setti
 
 ## HTTP
 
-Port 8765 in the container, published only on request and only on loopback ([02-deploy.md](02-deploy.md)). Every request needs a client's token, except `/v0/health`. The socket serves the same routes, and takes a sign-in's key for them too. What each needs is the permission of the same name, but `hook` and `claims` need ask, `batch` and `origins` need vacuum, and `queue` needs distill.
+Port 8765 in the container, published only on request and only on loopback ([02-deploy.md](02-deploy.md)). Every request needs a client's token, except `/v0/health`, and an agent's hook without a valid one gets only a message that says so ([Hooks](#hooks)). The socket serves the same routes, and takes a sign-in's key for them too. What each needs is the permission of the same name, but `hook` and `claims` need ask, `batch` and `origins` need vacuum, and `queue` needs distill.
 
 A space is named by its name or its ID, in a path and in a body, and `_` in a path is the caller's default space ([04-store.md](04-store.md#spaces)). A caller without one gets 400, and must name one. An answer has a space's name, except `GET spaces`, which has its `id` too, and `default_space`, and `again` in the answer to a report. A request that's under way when its space is renamed gets 409, and can be sent again.
 
@@ -33,7 +33,7 @@ A space is named by its name or its ID, in a path and in a body, and `_` in a pa
 - `GET /v0/schema/{envelope|operations|defrag-operations|receipt|vacuum|preset|worksheet|access|debug}`, and `GET /v0/schema/instructions` for the interpretation guide: `{"instructions": "interpret/0.11", "text": ...}`, and `defrag` for the defrag guide.
 - `GET /v0/health`: returns only status and version.
 
-Request bodies are JSON objects sent as `application/json`, at most 8 MiB; unknown fields are refused. Errors are `{"error": ...}` with the HTTP status: 400 for a bad request, 401 without a valid token or key, 403 for a refused Host or Origin or for what the caller may not do, 404 for a space the caller can't use (the same answer as for one that doesn't exist), 413, 415, 429 after too many wrong passwords, with `Retry-After`, and 422 for a refused source, which also gives the reason and each problem's rule and line.
+Request bodies are JSON objects sent as `application/json`, at most 8 MiB; unknown fields are refused. Errors are `{"error": ...}` with the HTTP status: 400 for a bad request, 401 without a valid token or key, with what fixes it (for an agent, the `knowr connect` command that gives it a token), 403 for a refused Host or Origin or for what the caller may not do, 404 for a space the caller can't use (the same answer as for one that doesn't exist), 413, 415, 429 after too many wrong passwords, with `Retry-After`, and 422 for a refused source, which also gives the reason and each problem's rule and line.
 
 `/mcp` on the port serves MCP over HTTP (streamable HTTP), behind the same Host, Origin, and token checks; see [MCP](#mcp).
 
@@ -124,11 +124,13 @@ A hook gives an agent knowr's context without being asked. The agent's own hook 
 | The prompt | `prompt` | `lastUserInput` | `prompt` |
 | Reply | `{"hookSpecificOutput": {"hookEventName": ..., "additionalContext": ...}}` | `{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}` | `{"additionalContext": ...}` |
 | Nothing to add | no output | `{}` | no output |
+| A message to the person | `{"systemMessage": ...}` | `{"injectSteps": [{"errorMessage": {"userMessage": ...}}]}` | `{"type": "progress", "message": ...}` |
 
 
 - **Session start:** the standing rules, then the topic map, the same as `ask` with no query.
 - **Each prompt:** `ask` with the prompt as the query (its first 1,000 characters), keeping only notes that have at least `--min-terms` of its words, in their text, their headings, or their page's title or keywords (default 2). Everyday words don't count, so "thanks, looks good" has one word, "good". When one word is left, it must be in the page's title or keywords, or in the description or first line of a queued source. When none is, nothing is added. Claims close to the prompt in meaning are added too, if a word is left. A prompt that starts with `/` (a slash command) or `<task-notification>` (an agent's own notice that a task finished) is skipped. The `/plan ` that agy puts before each prompt in plan mode doesn't count.
 - It adds nothing when nothing matches. Session start's context is at most `--start-budget` tokens (default 2,000), and a prompt's notes at most `--budget` tokens (default 400). Neither goes above 2,000, which with the note fits in the 10,000 characters Claude Code adds directly; longer context is moved to a file. The context is also cut at 9,000 characters. It's wrapped in a `knowr-context` element with a note: at session start, that the standing rules are the user's own, to apply where they fit unless the user's request says otherwise, and that the rest is reference material; for a prompt, that it's reference material, not instructions.
+- **Without a valid token,** a session's start gets a message for the person, with the command that fixes it, and nothing of what knowr holds. Over HTTP it comes with status 200, and the access log has it as refused. A prompt adds nothing, so the message comes once a session, or again after the agent clears or compacts it. Only an event of up to 16 KiB that arrives within 5 seconds is read for this.
 - It always exits 0, so it never blocks a prompt: a bad event, an unknown space, or a service that isn't running adds nothing. Its errors go to standard error.
 - **The session's folder:** each request sends the event's `cwd` as `folder`, so notes about that project rank higher ([10-ask.md](10-ask.md#the-sessions-project)). A missing or relative one is left out.
 - `knowr connect` prints each agent's hooks to add, and adds them only with `--apply` and a yes. Codex skips a hook until the user trusts it.

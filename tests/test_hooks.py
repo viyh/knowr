@@ -234,6 +234,39 @@ def test_a_hook_gets_the_same_over_http_as_from_the_command(notes, tool):
         answer = notes.http("POST", f"/v0/s/_/hook/{tool}", sent, token=token)
         assert answer.status == 200, answer.body
         assert (answer.body or {}) == json.loads(notes.cli("hook", tool, input=sent.decode()).stdout or "{}")
-    assert notes.http("POST", f"/v0/s/_/hook/{tool}", sent).status == 401
     assert notes.http("POST", f"/v0/s/_/hook/{tool}", b"not json", token=token).status == 200
     assert notes.http("POST", "/v0/s/_/hook/another", sent, token=token).status == 404
+
+
+SAID = {
+    "claude-code": lambda text: {"systemMessage": text},
+    "codex": lambda text: {"systemMessage": text},
+    "agy": lambda text: {"injectSteps": [{"errorMessage": {"userMessage": text}}]},
+    "copilot": lambda text: {"type": "progress", "message": text},
+}
+
+
+@pytest.mark.parametrize("tool", list(hooks.TOOLS))
+def test_an_agent_without_a_valid_token_tells_the_person_once_a_session(notes, tool, monkeypatch):
+    monkeypatch.delitem(notes.env, "KNOWR_SIGN_IN")
+    said = SAID[tool](f"knowr: this agent has no valid token; knowr connect {tool} --apply gives it one")
+    start = json.dumps({"session_id": "s4", "conversationId": "s4", "hook_event_name": "SessionStart", "hookEventName": "SessionStart", "cwd": "/work"})
+    asks = json.dumps(prompt("When does the NAS scrub its pool?") | {"hookEventName": "PreInvocation", "lastUserInput": "When does the NAS scrub its pool?"})
+    for headers in ({}, {"Authorization": "Bearer knowr_" + "a" * 52}):
+        answer = notes.http("POST", f"/v0/s/_/hook/{tool}", start.encode(), headers=headers)
+        assert (answer.status, answer.body) == (200, said)
+        assert notes.http("POST", f"/v0/s/_/hook/{tool}", asks.encode(), headers=headers).status == 401
+    ran = notes.cli("hook", tool, input=start)
+    assert (ran.returncode, json.loads(ran.stdout)) == (0, said)
+    ran = notes.cli("hook", tool, input=asks)
+    assert (ran.returncode, json.loads(ran.stdout or "{}")) == (0, {})
+    refused = [row for row in notes.local("GET", "/v0/admin/log?action=sign-in").body["records"] if row["client"] == hooks.TOOLS[tool] and row["outcome"] == "refused"]
+    assert len(refused) == 6 and {row["reason"] for row in refused} == {"unauthorized"}
+
+
+def test_only_a_short_event_is_read_without_a_valid_token(notes):
+    start = {"session_id": "s5", "hook_event_name": "SessionStart", "cwd": "/work"}
+    assert notes.http("POST", "/v0/s/_/hook/claude-code", json.dumps(start | {"more": "x" * 20_000}).encode()).status == 401
+    assert notes.http("POST", "/v0/s/_/hook/claude-code", b"not json").status == 401
+    assert notes.http("POST", "/v0/s/_/hook/another", json.dumps(start).encode()).status == 401
+    assert notes.http("GET", "/v0/s/_/hook/claude-code").status == 401

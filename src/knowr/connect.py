@@ -188,7 +188,7 @@ def _by_hand(found: list[dict]) -> list[dict]:
 
 
 def _apply_step(agent: str, container: str) -> dict:
-    return {"say": f"Run this in a terminal. It shows what it adds to {NAMES[agent]}'s settings, asks, and then adds it.", "copy": _apply(agent, container)}
+    return {"say": f"Run this in a terminal. It shows what it adds to {NAMES[agent]}'s settings, asks, and then adds it.", "copy": apply_command(agent, container)}
 
 
 def snippet(agent: str, *, url: str | None = None, name: str | None = None, container: str | None = None, port: int | None = None) -> str:
@@ -210,7 +210,7 @@ def snippet(agent: str, *, url: str | None = None, name: str | None = None, cont
         url, name = checked(url), named(name or NAME)
         found, by_itself = steps(agent, url, None, name), command_line("knowr", "connect", agent, "--url", url, *(["--name", name] if name != NAME else []), "--apply")
     else:
-        found, by_itself = steps(agent, f"http://127.0.0.1:{port}", container), _apply(agent, container)
+        found, by_itself = steps(agent, f"http://127.0.0.1:{port}", container), apply_command(agent, container)
     if agent != "claude-desktop":
         start = f"# To have knowr do all of this, once you've seen the changes: {by_itself}\n\n"
     return start + "\n".join(f"# {number}. {step['say']}\n{step['copy']}\n" for number, step in enumerate(found, start=1))
@@ -238,7 +238,8 @@ def _named(container: str) -> str:
     return "" if container == "knowr" else f"KNOWR_CONTAINER={container} "
 
 
-def _apply(agent: str, container: str) -> str:
+def apply_command(agent: str, container: str) -> str:
+    """The command that connects an agent, and gives it a token."""
     return f"{_named(container)}knowr connect {agent} --apply"
 
 
