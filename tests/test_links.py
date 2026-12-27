@@ -168,6 +168,8 @@ def test_a_link_that_doesnt_work_isnt_kept(server, links):
     for url, token in ((f"http://127.0.0.1:{server.port}", "knowr_" + "a" * 52), ("http://knowr.example", "knowr_" + "a" * 52), (f"http://127.0.0.1:{server.port}", "nonsense")):
         with pytest.raises(LinkError):
             links.add(url, token)
+    with pytest.raises(LinkError, match="a client of type agent, and a link needs one of type copy"):
+        links.add(f"http://127.0.0.1:{server.port}", server.client("codex", "read"))
     assert links.all() == [] and list(links.root.iterdir()) == []
 
 

@@ -288,7 +288,7 @@ async def timezone(request: Request) -> JSONResponse:
 
 async def list_spaces(request: Request) -> JSONResponse:
     """The spaces the caller can reach, the names of the one it uses when it names none, and of the ones it means by
-    device and user, for a client, its ID and whether it gets new spaces too, and the copies it can ask."""
+    device and user, for a client, its ID and type and whether it gets new spaces too, and the copies it can ask."""
     service, caller = _context(request)
     spaces = await run_in_threadpool(service.spaces, caller)
     try:
@@ -297,7 +297,7 @@ async def list_spaces(request: Request) -> JSONResponse:
         default = None
     names = {space["id"]: space["name"] for space in spaces}
     own = {word: names.get(space or "") for word, space in (await run_in_threadpool(service.own_spaces, caller)).items()}
-    client = caller.client and {"id": caller.client.id, "every_space": has_every(caller.client, caller.device)}
+    client = caller.client and {"id": caller.client.id, "type": caller.client.type, "every_space": has_every(caller.client, caller.device)}
     copied = [copy.shown() for copy in await run_in_threadpool(service.copies, caller)]
     return JSONResponse({"spaces": spaces, "default_space": names.get(default or ""), "own": own, "client": client, "copies": copied})
 

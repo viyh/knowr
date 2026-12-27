@@ -112,7 +112,7 @@ class Links:
             edit.write(self._token(link.id), token.strip() + "\n", 0o600)
             if authority:
                 edit.write(self._authority(link.id), authority, 0o600)
-            self._client(link).get("spaces")
+            _copies_only(self._client(link).get("spaces"))
             with self._file.changing() as entries:
                 entries.append({"id": link.id, "url": link.url, "rules": link.rules, "created": link.created})
         except (ValueError, Unreachable, ServiceError) as error:
@@ -302,6 +302,13 @@ class Links:
             for index in self._copies.values():
                 index.close()
             self._copies.clear()
+
+
+def _copies_only(listed: dict) -> None:
+    """Raises LinkError if the token that a knowr listed these spaces for is of a client that can't get copies."""
+    kind = (listed.get("client") or {}).get("type") if isinstance(listed, dict) else None
+    if kind not in (None, "copy"):
+        raise LinkError(f"that token is for a client of type {kind}, and a link needs one of type copy; without --token-file, knowr link gets one")
 
 
 def _said(error: ServiceError, *statuses: int) -> bool:
