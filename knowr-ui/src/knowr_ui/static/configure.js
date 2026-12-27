@@ -710,7 +710,21 @@ async function vacuumTab(changed) {
   const inMinutes = (time) => time.replace(/^(\d+)s$/, (all, number) => (number % 60 ? all : `${number / 60}m`));
   const timing = () => Object.fromEntries(found.folders.length ? Object.entries(found.defaults).map(([name, time]) => [`${VACUUM}${name}`, { value: inMinutes(found.watch[name] ?? time), default: inMinutes(time) }]) : []);
   const add = h("div", { class: "controls" }, h("button", { class: "tinted", onclick: () => { editing = ""; draw(); } }, icon("plus"), "Add a folder"));
+  const moving = h("div", { role: "alert" });
+  const move = async (space, confirm) => {
+    try {
+      await save({ space }, "Saved", confirm);
+    } catch (error) {
+      if (!error.data?.confirm) {
+        draw();
+        return toast(error.message, { bad: true });
+      }
+      fill(moving, h("ul", { class: "warned" }, error.data.confirm.map((line) => h("li", null, line))),
+        h("div", { class: "controls" }, h("button", { type: "button", onclick: () => draw() }, "Cancel"), h("button", { type: "button", class: "primary", onclick: () => move(space, true) }, "Save anyway")));
+    }
+  };
   const draw = () => {
+    fill(moving);
     add.hidden = editing === "";
     fill(list, editing === "" && folderForm(found, null, null, close, save),
       found.folders.map((item, index) => editing === index ? folderForm(found, item, index, close, save) : h("div", { class: "entry" },
@@ -725,9 +739,10 @@ async function vacuumTab(changed) {
       found.folders.length > 0 && editing !== "" && !found.folders.some((folder) => folder.preset === "projects") && h("p", { class: "none" }, "knowr doesn't read your projects' own files, such as AGENTS.md. Add Project files to collect them."));
     fill(times, found.folders.length > 0 && box("Timing", {},
       TIMING.map((item) => row(timing(), item, changed)),
-      state.spaces.length > 1 && h("div", { class: "setting" }, h("div", null, h("label", { for: "vacuum-space" }, "Space"), h("p", null, "Where it sends what it collects.")),
-        h("select", { id: "vacuum-space", onchange: (event) => save({ space: event.target.value }, "Saved").catch((error) => toast(error.message, { bad: true })) },
-          !state.spaces.some((space) => space.name === found.space) && h("option", { value: "", selected: true, disabled: true }, "Choose a space"), state.spaces.map((space) => h("option", { value: space.name, selected: space.name === found.space }, space.name))))));
+      state.spaces.length > 1 && h("div", { class: "setting" }, h("div", null, h("label", { for: "vacuum-space" }, "Space"), h("p", null, "Where it sends what it collects. When you choose another, what it collected before moves there.")),
+        h("select", { id: "vacuum-space", onchange: (event) => move(event.target.value, false) },
+          !state.spaces.some((space) => space.name === found.space) && h("option", { value: "", selected: true, disabled: true }, "Choose a space"), state.spaces.map((space) => h("option", { value: space.name, selected: space.name === found.space }, space.name)))),
+      moving));
     if (!found.folders.length) for (const [key] of TIMING) drafts.delete(key);
     changed();
   };

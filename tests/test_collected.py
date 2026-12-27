@@ -206,6 +206,43 @@ def test_another_devices_files_arent_on_this_ones_list(service):
     assert not service.origins(service.instance.space("me"), "projects", device=laptop)[f"{ORCHARD}/AGENTS.md"]["deleted"]
 
 
+def test_choosing_another_space_for_the_vacuum_moves_what_it_collected(service):
+    space, barn = service.instance.space("me"), service.instance.create_space("barn", "What's in the barn.")
+    told(service)
+    assert claims(service, HOSTS)
+
+    def save(confirmed: bool = False, **wanted) -> int:
+        version = settings.show_vacuum(service.instance, service.vacuum_space)["version"]
+        settings.save_vacuum(service.instance, wanted, version, service.vacuum_space, service.losing, confirmed)
+        return service.check_collected()
+
+    assert save(space="me") == 0 and claims(service, HOSTS), "it's the same space, by its name"
+    with pytest.raises(settings.SettingsError) as refused:
+        save(space="barn")
+    assert refused.value.confirm == ["1 claim in me will be removed, since the files it came from won't go there anymore. You can undo that in Recent."]
+    assert service.check_collected() == 0 and claims(service, HOSTS), "nothing changed"
+    assert save(True, space="barn") == 1 and claims(service, HOSTS) == []
+    [row] = service.origins(space, "projects").values()
+    assert row["deleted"] and service.origins(barn, "projects") == {}
+    [again] = service.batch(barn, [intake.Item(GLOVES + "\n", "text/markdown", None, origin(f"{ORCHARD}/AGENTS.md", project=ORCHARD))], "test", None)["results"]
+    assert again["status"] == "stored"
+    assert save(True, folders=[]) == 0
+    assert all(row["deleted"] for row in service.origins(barn, "projects").values()), "and leaves with its folder"
+
+
+def test_a_list_that_names_a_space_that_isnt_there_removes_nothing(service):
+    told(service)
+    path = service.instance.root / "vacuum.yaml"
+    before = path.read_text()
+    folder = f"  - {{name: projects, preset: projects, projects: [{ORCHARD}, {PRESS}]"
+    for text in (f"version: 0\nfolders:\n{folder}, spaces: {{brn: ['**']}}}}\n", f"version: 0\nspace: brn\nfolders:\n{folder}}}\n"):
+        path.write_text(text)
+        assert service.check_collected() == 0 and claims(service, HOSTS)
+    path.write_text(before)
+    assert service.check_collected() == 0 and claims(service, HOSTS)
+    assert listing(service, [PRESS]) == 1, "it still knows what the list had"
+
+
 def test_a_file_given_another_space_takes_its_claims_with_it(service):
     service.instance.create_space("kiln-app", "The kiln app.")
     told(service)

@@ -666,12 +666,15 @@ class Service:
     def check_collected(self) -> int:
         """When the vacuum's list has changed, records each file it had and no longer has, or that it gives another
         space, as deleted, and removes the claims that came only from them, unless the space keeps them. Returns how many
-        claims that removed."""
+        claims that removed. A list that names a space that isn't there changes nothing until it's fixed."""
         with self._collecting:
             change = settings.vacuum_change(self.instance)
             if change is None:
                 return 0
             before, now, text = change
+            named = {now.space, *(name for folder in now.folders for name, _ in folder.spaces)} if now.folders else ()
+            if any(self.vacuum_space(which) is None for which in named):
+                return 0
             removed = sum(self._uncollect(space, left) for space, left in self.leaving(before, now))
             settings.vacuum_known(self.instance, text)
             return removed
@@ -685,7 +688,7 @@ class Service:
                 {**row, "tool": tool}
                 for tool in sorted({folder.tool for folder in before.folders} if space else ())
                 for path, row in self.origins(space, tool).items()
-                if vacuum.goes_to(before.folders, tool, path) == given and not self._stays(space, given, vacuum.goes_to(now.folders, tool, path), now.space)
+                if vacuum.goes_to(before.folders, tool, path) == given and not self._stays(space, vacuum.goes_to(now.folders, tool, path), now.space)
             ]
             if space and left:
                 found.append((space, left))
@@ -712,11 +715,11 @@ class Service:
             ).fetchone()
         return found
 
-    def _stays(self, space: Space, given: str, now: str | None, rest: str | None) -> bool:
-        """Whether a file stays in the space it was given, when the vacuum's list now gives it this one, or None if it's
-        no longer read. rest is the space of the files that the list gives no other."""
-        if now is None or now == given:
-            return now is not None
+    def _stays(self, space: Space, now: str | None, rest: str | None) -> bool:
+        """Whether a file stays in the space it's in, when the vacuum's list now gives it this one, or None if it's no
+        longer read. rest is the space of the files that the list gives no other."""
+        if now is None:
+            return False
         other = self.vacuum_space(now or rest)
         return other is not None and other.id == space.id
 

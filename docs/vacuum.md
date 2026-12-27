@@ -138,7 +138,7 @@ folders:
 ```
 
 - **The first pattern that matches** decides, and everything else stays in the device's own space, what agents remember included.
-- **A file is in one space.** When you give it another, it moves: its claims in the old one are removed, and it's distilled again in the new one.
+- **A file is in one space.** When you give it another, it moves: its claims in the old one are removed, and it's distilled again in the new one. Choosing another **Space** under Timing moves every file that you didn't give one here. With `--folders`, that's only between the spaces that the list names, so what's in one you take out of the list stays there.
 - **One device sends each file.** If your laptops have the same `CLAUDE.md`, give it to `user` on only one of them. When a second one sends it, knowr keeps the first one's and says so on the Health page.
 - **The device needs `tell` there.** Without it, Health says how to change that ([Choose what a device can do](spaces.md#choose-what-a-device-can-do)).
 
