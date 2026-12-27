@@ -116,7 +116,7 @@ export async function homeView(at) {
   all = false;
   const parts = [
     [h("div"), needs, () => [waiting(), failed(health), state.overview.disputes, health.problems, troubles(health), Math.floor(Date.now() / 60000)]],
-    [h("div"), () => [vacuum(health), distilling(health)], () => [state.open, health.distilling.model, health.parts.filter((part) => part.part !== "mcp").map(({ id, status, paused, restarting, again, state: { working, folders, problem } }) => [id, status, paused, restarting, again, working, problem, folders?.map((folder) => [folder.files, folder.last_sent])])]],
+    [h("div", { class: "happening" }), () => [vacuum(health), distilling(health)], () => [state.open, health.distilling.model, health.parts.filter((part) => part.part !== "mcp").map(({ id, status, paused, restarting, again, state: { working, folders, problem } }) => [id, status, paused, restarting, again, working, problem, folders?.map((folder) => [folder.files, folder.last_sent])])]],
     [h("div"), () => (changes.length ? changes.map((item) => event(item, true, went(health, item.change))) : h("p", { class: "none" }, "No changes in the last week.")), () => changes.map((item) => [item, went(health, item.change)])],
     [h("div"), (now) => welcome(now, agents), () => health.parts.map((part) => [part.part, part.status])],
     [h("div", at === "queue" ? { "data-reveal": "start" } : null), () => queued(health, () => draw(true)), () => [queue(health), all, running(health, "distill").length]],

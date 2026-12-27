@@ -365,7 +365,9 @@ main:has(.actions) .actions { bottom: 0; }
 .task .sign.bad { background: var(--remove-wash); color: var(--remove); }
 .home .none { padding: 8px 0; }
 .home .none .icon { width: 17px; height: 17px; color: var(--accent); }
-.doing { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: baseline; gap: 4px 14px; padding: 8px 0; font-size: 14px; }
+.happening { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); column-gap: 14px; }
+.doing { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; gap: 4px 14px; padding: 8px 0; font-size: 14px; }
+.doing strong { min-width: 96px; }
 .doing p { color: var(--soft); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .doing p a { color: var(--accent); }
 .home .event { padding-left: 0; padding-right: 0; }
