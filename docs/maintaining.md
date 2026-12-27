@@ -40,6 +40,7 @@ knowr update
 
 - **If the new version doesn't start,** it shows the end of the log and goes back to the version you had.
 - **A change being distilled finishes first,** which can take a few minutes.
+- **A hosted model with no spaces picked distills nothing,** and one chosen in an older version has none. After the update, [pick the spaces it's sent](distill.md#pick-what-a-hosted-model-is-sent).
 - **It changes nothing** if knowr is up to date, or was started with an option it can't repeat, which it names. Docker Compose has its own way to update.
 - **To change to another image,** such as the latest development build, add `--image viyh/knowr:develop`.
 - **To go back to an older version,** see [below](#go-back-to-an-older-version).
