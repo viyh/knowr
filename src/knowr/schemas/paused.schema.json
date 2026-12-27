@@ -8,8 +8,21 @@
   "required": ["version"],
   "properties": {
     "version": {"type": "integer", "const": 0},
-    "vacuum": {"type": "boolean", "default": false, "description": "Whether the whole vacuum is paused."},
-    "vacuum_folders": {"type": "array", "default": [], "items": {"type": "string", "minLength": 1}, "description": "The vacuum folders paused on their own, by name."},
+    "vacuum": {"type": "boolean", "default": false, "description": "Whether every vacuum is paused."},
+    "vacuum_folders": {"type": "array", "default": [], "items": {"type": "string", "minLength": 1}, "description": "The folders paused in every vacuum, by name."},
+    "vacuums": {
+      "type": "object",
+      "default": {},
+      "description": "What's paused of one vacuum, by its client's ID.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "paused": {"type": "boolean", "description": "Whether all of it is paused."},
+          "folders": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Its folders paused on their own, by name."}
+        }
+      }
+    },
     "distill": {"type": "boolean", "default": false, "description": "Whether distilling is paused, whichever model does it."}
   }
 }

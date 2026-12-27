@@ -404,6 +404,19 @@ def test_the_cli_pauses_one_folder_of_the_vacuum(served):
     served.local("POST", "/v0/reports", body | {"ending": True})
 
 
+def test_the_cli_pauses_one_computers_vacuum(served):
+    tokens = [served.cli("client", "add", name, "--type", "vacuum").stdout.strip() for name in ("vacuum-harbor", "vacuum-attic")]
+    bodies = [{"id": f"fedcba987654322{n}", "part": "vacuum", "every": 5, "state": {"folders": [{"name": "notes"}]}} for n in (0, 1)]
+    report = lambda: [served.http("POST", "/v0/reports", body, token=token).body["paused"] for body, token in zip(bodies, tokens, strict=True)]
+    assert report() == [False, False]
+    assert served.cli("pause", "vacuum", "--client", "vacuum-attic").stdout.startswith("Paused the vacuum vacuum-attic.")
+    assert report() == [False, True]
+    assert "there's no client 'vacuum-cellar'" in served.cli("pause", "vacuum", "--client", "vacuum-cellar").stderr
+    for name in ("vacuum-harbor", "vacuum-attic"):
+        assert "use knowr client regenerate" in served.cli("client", "remove", name).stdout
+    assert not [part for part in served.local("GET", "/v0/admin/health").body["parts"] if part["part"] == "vacuum" and part["client_name"]]
+
+
 def test_the_cli_pauses_resumes_and_restarts(served):
     body = {"id": "fedcba9876543210", "part": "distill", "every": 5, "state": {"name": "pausing"}}
     served.local("POST", "/v0/reports", body)

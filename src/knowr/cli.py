@@ -224,6 +224,7 @@ def build_parser() -> argparse.ArgumentParser:
         control.add_argument("part", choices=("vacuum", "distill"), help="the vacuum, or distill for the model that distills")
         if action != "restart":
             control.add_argument("--folder", metavar="NAME", help="with vacuum, only this folder of it (default: all of them)")
+        control.add_argument("--client", metavar="NAME", help="with vacuum, only the one with this client, such as another computer's (default: every one)")
 
     lint = commands.add_parser("lint", help="check a space for stale claims, missing sources, duplicates, broken links, and old changes")
     lint.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
@@ -531,7 +532,10 @@ def cmd_client(args: argparse.Namespace) -> int:
         print(regenerated["token"])
         print(f"knowr: {regenerated['client']['name']} has a new token, and its old one doesn't work any more", file=sys.stderr)
     elif args.action == "remove":
-        print(f"Removed {client.delete('admin', 'clients', args.client)['client']['name']}. Its token doesn't work any more.")
+        removed = client.delete("admin", "clients", args.client)["client"]
+        print(f"Removed {removed['name']}. Its token doesn't work any more.")
+        if removed["type"] == "vacuum":
+            print("What it sent stays. A vacuum you add for the same computer counts as another computer, and sends every file again. To only change a token, use knowr client regenerate.")
     else:
         found = client.get("admin", "clients")["clients"]
         if not found:
@@ -1299,7 +1303,7 @@ def cmd_lint(args: argparse.Namespace) -> int:
 
 def cmd_control(args: argparse.Namespace) -> int:
     folder = getattr(args, "folder", None)
-    name = Client().post("admin", "health", args.command, body={"part": args.part, **({"folder": folder} if folder is not None else {})})["name"]
+    name = Client().post("admin", "health", args.command, body={"part": args.part, **({"folder": folder} if folder is not None else {}), **({"client": args.client} if args.client else {})})["name"]
     done = {"pause": "Paused {}. A change or a file already being worked on finishes first.", "resume": "Resumed {}.", "restart": "Told {} to restart. A change already being worked on finishes first."}
     print(done[args.command].format(name))
     return 0

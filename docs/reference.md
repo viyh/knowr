@@ -52,8 +52,8 @@
 | `knowr defrag [--dry-run]` | Gather what's about one subject, merge claims that say the same, and organize big pages, or only show how fragmented the space is |
 | `knowr lint` | Check for stale claims, claims whose source has moved on, missing or ungrounded sources, duplicates, broken links, and old changes |
 | `knowr lint --worksheet` | Open changes for the findings that need judgment, for a distill run to resolve |
-| `knowr pause vacuum\|distill [--folder NAME]` | Make the vacuum, one folder of it, or distilling wait until it's resumed, even after a restart |
-| `knowr resume vacuum\|distill [--folder NAME]` | Let what's paused go on |
+| `knowr pause vacuum\|distill [--folder NAME] [--client NAME]` | Make the vacuum, one folder of it, or distilling wait until it's resumed, even after a restart |
+| `knowr resume vacuum\|distill [--folder NAME] [--client NAME]` | Let what's paused go on. `--client` is for the vacuum on [one computer](vacuum.md#how-it-works) of several |
 | `knowr restart vacuum\|distill` | Restart a watcher, which also has a model try failed changes again |
 
 ### Sign in

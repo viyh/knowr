@@ -79,6 +79,7 @@ const changeLink = ({ space, change, name }) => h("a", { href: `#/${encodeURICom
 function judge(part, busy, next) {
   return next && part.status === "running" ? ["restart", "wait", "Switching"]
     : part.restarting && !part.overdue ? ["restart", "wait", "Restarting"]
+    : part.status === "lost" && part.away ? ["close", "", "Away"]
     : part.status === "lost" ? ["alert", "bad", "Not reporting"]
     : part.status === "stopped" ? (part.restarting ? ["alert", "bad", "Didn't restart"] : ["close", "", "Stopped"])
     : part.state.problem ? ["alert", "bad", "Has a problem"]
@@ -115,16 +116,25 @@ const replaced = (health, part) => health.distilling.model !== null && part.stat
 
 const OFF = ["off", "", "Off"];
 const vacuums = (health) => health.parts.filter((part) => part.part === "vacuum");
+/** What a vacuum is called when there's more than one: its client's name. */
+export const whose = (part) => part.client_name ?? "Without a client";
+/** The vacuums that say how vacuuming goes: not one that's away or stopped, if another is running. */
+const present = (parts) => parts.some((part) => part.status === "running") ? parts.filter((part) => part.status === "running" || (part.status === "lost" && !part.away)) : parts;
 const heldFolders = (part) => part.state.folders.filter((folder) => part.held.includes(folder.name));
 
 /** The status of each component, as one icon, look, and words. */
 const STATUS = {
   distilling: (health) => watchers(health).length ? worst(watchers(health).map((part) => judge(part, part.state.working, replaced(health, part)))) : OFF,
   searching: (health) => FINDING[health.search.status],
-  vacuum: (health) => vacuums(health).length ? worst(vacuums(health).map((part) => {
-    const [status, held, all] = [judge(part, false), heldFolders(part).length, part.state.folders.length];
-    return !held || status[1] !== "good" ? status : ["pause", "wait", held === all ? "Paused" : `${held} of ${all} paused`];
-  })) : OFF,
+  vacuum: (health) => {
+    if (!vacuums(health).length) return OFF;
+    const all = present(vacuums(health)).map((part) => {
+      const [status, held, all] = [judge(part, false), heldFolders(part).length, part.state.folders.length];
+      return !held || status[1] !== "good" ? status : ["pause", "wait", held === all ? "Paused" : `${held} of ${all} paused`];
+    });
+    const [status, paused] = [worst(all), all.filter(([, , words]) => words === "Paused").length];
+    return status[2] === "Paused" && paused < all.length ? ["pause", "wait", `${paused} of ${all.length} paused`] : status;
+  },
   connections: (health) => health.services.some((service) => !service.running) ? ["alert", "bad", "Stopped"]
     : sessions(health).length ? worst(sessions(health).map((part) => judge(part, false)))
     : health.services.some((service) => service.name.startsWith("MCP")) ? ["check", "good", "Ready"] : OFF,
@@ -155,7 +165,7 @@ export function distillStatus(health, update) {
 
 function vacuumStatus(health, update) {
   const parts = vacuums(health);
-  return [sign(STATUS.vacuum(health)), parts.length > 0 && controls(parts.find((part) => part.status === "running") ?? parts[0], { part: "vacuum" }, "the vacuum", update)];
+  return [sign(STATUS.vacuum(health)), parts.length === 1 && controls(parts[0], { part: "vacuum" }, "the vacuum", update)];
 }
 
 /** A question before something is done: what it is, what it means, and its two buttons. */
@@ -378,9 +388,10 @@ function vacuum(health, update) {
     const [files, settling, skipped, sent] = ["files", "settling", "skipped", "sent"].map(sum);
     const last = folders.map((folder) => folder.last_sent).filter(Boolean).sort((a, b) => b.when.localeCompare(a.when))[0];
     const several = folders.length > 1;
+    const one = { part: "vacuum", ...(parts.length > 1 && part.client ? { client: part.client } : {}) };
     const alone = !several && part.held.includes(folders[0].name);
     return h("div", { class: "part-now" },
-      (parts.length > 1 || !several) && h("header", null, h("h3", null, several ? count(folders.length, "folder") : folders[0].name), parts.length > 1 && standing(part, false)),
+      (parts.length > 1 || !several) && h("header", null, h("h3", null, parts.length > 1 ? whose(part) : folders[0].name), parts.length > 1 && [standing(part, false), controls(part, one, `the vacuum ${whose(part)}`, update)]),
       problem && h("p", { class: "problem" }, sentence(problem)),
       folders.flatMap((folder) => folder.asking ?? []).map(({ project }) => h("p", { class: "problem" }, `Is ${project} yours? knowr doesn't read it until you say. `, h("a", { href: link("configuration", "vacuum") }, "Answer"))),
       h("p", { class: "now" }, part.paused ? "New and changed files aren't sent until you resume it." : checked ? ["Checked ", since(part.status === "running" ? checked : part.seen, " ago"), `, and checks every ${seconds(interval)}.`] : "Starting."),
@@ -395,12 +406,12 @@ function vacuum(health, update) {
       ]),
       (several || alone) && h("table", { class: "folders" },
         h("thead", null, h("tr", null, ["Folder", "Status", "Files", "Not sent yet", "Last sent", "Sent in all"].map((title) => h("th", { scope: "col" }, title)), h("th", { scope: "col", "aria-label": "Actions" }))),
-        h("tbody", null, folders.map((folder) => folderRow(part, folder, update)))));
+        h("tbody", null, folders.map((folder) => folderRow(part, folder, one, update)))));
   });
 }
 
 /** One vacuum folder, with a pause of its own. */
-function folderRow(part, folder, update) {
+function folderRow(part, folder, one, update) {
   const own = part.held.includes(folder.name);
   const shown = { ...part, state: folder, paused: own || part.paused, restarting: false };
   return h("tr", null,
@@ -410,7 +421,7 @@ function folderRow(part, folder, update) {
     h("td", null, folder.settling.toLocaleString()),
     h("td", null, folder.last_sent ? [count(folder.last_sent.files, "file"), ", ", since(folder.last_sent.when, " ago")] : "Nothing yet"),
     h("td", null, folder.sent.toLocaleString()),
-    h("td", null, controls({ ...shown, paused: own }, { part: "vacuum", folder: folder.name }, `vacuuming ${folder.name}`, update, false)));
+    h("td", null, controls({ ...shown, paused: own }, { ...one, folder: folder.name }, `vacuuming ${folder.name}${one.client ? ` for ${whose(part)}` : ""}`, update, false)));
 }
 
 /** Rows up to a limit, and a button that shows the rest. */
@@ -439,7 +450,7 @@ function connections(health, redraw, update) {
   const button = (name, look, sign, key, onclick) => h("button", { class: look, "data-act": key, onclick }, icon(sign), name);
   const actions = (client) => {
     const sure = (question, yes, run, message) => [h("span", null, question), h("button", { class: "danger", "data-act": doing, onclick: (event) => act(event, run, message) }, yes), h("button", { onclick: () => ask(null) }, "Cancel")];
-    if (doing === `remove ${client.id}`) return sure("Remove this client?", "Remove", async () => { await api.removeClient(client.id); if (made?.client.id === client.id) made = null; }, `Removed ${client.name}`);
+    if (doing === `remove ${client.id}`) return sure(client.type === "vacuum" ? "Remove this client? What it sent stays, and a vacuum you add for the same computer sends every file again. To only change its token, regenerate it." : "Remove this client?", "Remove", async () => { await api.removeClient(client.id); if (made?.client.id === client.id) made = null; }, `Removed ${client.name}`);
     if (doing === `regenerate ${client.id}`) return sure("The current token will stop working. Regenerate it?", "Regenerate", async () => { made = await api.regenerateToken(client.id); }, `${client.name} has a new token`);
     const edit = () => ask({ edit: client.id, given: new Set(client.permissions) });
     if (doing?.edit !== client.id) return button("Edit", "", "sliders", `edit ${client.id}`, edit);
@@ -570,11 +581,12 @@ function resources(health) {
   const onGpu = model?.memory.some(([, , gpu]) => gpu > 0);
   const onRam = model?.memory.some(([, memory, gpu]) => memory > gpu) || !onGpu;
   const kept = (total, note) => h("div", { class: "plot-text" }, h("strong", null, size(total)), note && h("span", { class: "faint" }, note));
+  const several = parts.filter(({ part }) => part === "vacuum").length > 1;
   const row = (name, about, ...cells) => h("tr", null, h("th", { scope: "row" }, name, about && h("small", null, about)), cells.map((cell, index) => h("td", { "data-label": COLUMNS[index] }, cell)));
   return h("table", { class: "resources" },
     h("thead", null, h("tr", null, ["", ...COLUMNS].map((title) => h("th", { scope: "col", "aria-label": title || "Part" }, title)))),
     h("tbody", null,
-      parts.map(({ part, points }) => row(USERS[part], null,
+      parts.map(({ part, client_name: client, points }) => row(USERS[part], part === "vacuum" && several && client,
         plot("CPU", points.map(([moment, cpu]) => [moment, cpu]), percent, 10, span),
         plot("RAM", points.map(([moment, , memory]) => [moment, memory]), size, 1, span),
         part === "knowr" ? kept(health.storage.used, `${size(health.storage.free)} free`) : nothing())),
@@ -672,7 +684,7 @@ export async function healthView(wanted) {
     distilling: [h("div", { class: "status-row" }), (now) => distillStatus(now, update), (now) => [STATUS.distilling(now), pace(now), now.distilling.model, watchers(now).map((part) => [part.id, part.status, part.paused, part.restarting, part.state.name, Boolean(part.state.problem), Boolean(part.state.working)])]],
     searching: [h("div", { class: "status-row" }), (now) => [searchStatus(now), h("div", { class: "controls" }, reindexing(now, redrawSearch, update).button)], (now) => [now.search.model, now.search.models, now.search.status]],
     defrag: [h("div", { class: "status-row" }), (now) => now.defrag && [sign(defragStatus(now)), remaining(now, now.defrag.open && now.defrag.open + now.defrag.ahead), h("div", { class: "controls" }, defragging(now, update))], (now) => [now.defrag, STATUS.distilling(now), pace(now)]],
-    vacuum: [h("div", { class: "status-row" }), (now) => vacuumStatus(now, update), (now) => [STATUS.vacuum(now), ...vacuums(now).map((part) => [part.id, part.status, part.paused, part.held, part.restarting, Boolean(part.state.problem)])]],
+    vacuum: [h("div", { class: "status-row" }), (now) => vacuumStatus(now, update), (now) => [STATUS.vacuum(now), ...vacuums(now).map((part) => [part.id, part.status, part.paused, part.held, part.restarting, part.away, Boolean(part.state.problem)])]],
     connections: [h("div", { class: "status-row" }), (now) => sign(STATUS.connections(now)), (now) => STATUS.connections(now)],
   };
   for (const [name, head] of Object.entries(heads)) boxes[`${name} status`] = head;

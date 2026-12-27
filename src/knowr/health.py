@@ -79,23 +79,39 @@ def _total_memory() -> int | None:
 
 
 def load_paused(path: Path) -> set[str]:
-    """What's paused: distill, vacuum, and each vacuum folder paused on its own, as vacuum/NAME."""
+    """What's paused, as _key names it."""
     if not path.is_file():
         return set()
     data = files.load_yaml(path, "paused")
-    return {part for part in WATCHERS if data[part]} | {f"vacuum/{name}" for name in data["vacuum_folders"]}
+    found = {part for part in WATCHERS if data[part]} | {_key(folder=name) for name in data["vacuum_folders"]}
+    for client, held in data["vacuums"].items():
+        found |= ({_key(client)} if held.get("paused") else set()) | {_key(client, name) for name in held.get("folders") or []}
+    return found
 
 
 def save_paused(path: Path, paused: set[str]) -> None:
     """Writes paused.yaml atomically."""
-    data = {"version": 0, "vacuum": "vacuum" in paused, "vacuum_folders": _folders(paused), "distill": "distill" in paused}
+    clients = sorted({client for client, _ in map(_split, paused) if client})
+    vacuums = {client: {"paused": _key(client) in paused, "folders": _folders(paused, client)} for client in clients}
+    data = {"version": 0, "vacuum": "vacuum" in paused, "vacuum_folders": _folders(paused), "vacuums": vacuums, "distill": "distill" in paused}
     text = PAUSED_HEADER + yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
     edit.write(path, text)
 
 
-def _folders(paused: set[str]) -> list[str]:
-    """The names of the vacuum folders paused on their own."""
-    return sorted(key.removeprefix("vacuum/") for key in paused if key.startswith("vacuum/"))
+def _key(client: str | None = None, folder: str | None = None) -> str:
+    """What's paused of the vacuum: all of it or one folder, for one client by its ID, or for every one."""
+    return "vacuum" + (f"@{client}" if client else "") + (f"/{folder}" if folder is not None else "")
+
+
+def _split(key: str) -> tuple[str | None, str | None]:
+    """The client and the folder in a key."""
+    who, slash, folder = key.partition("/")
+    return who.partition("@")[2] or None, folder if slash else None
+
+
+def _folders(paused: set[str], client: str | None = None) -> list[str]:
+    """The names of the vacuum folders paused on their own, for one client or for every one."""
+    return sorted(folder for owner, folder in map(_split, paused) if folder is not None and owner == client)
 
 
 def folder_size(folder: Path) -> int:
@@ -154,6 +170,13 @@ class Part:
     again: set[tuple[str, str]] = field(default_factory=set)
     samples: Samples = field(default_factory=Samples)
     sender: dict = field(default_factory=dict)
+    away: bool = False
+    """Whether it's on another computer than knowr."""
+
+    @property
+    def client(self) -> str | None:
+        """The ID of the client it reports as."""
+        return self.sender.get("client_id")
 
     @property
     def failures(self) -> set[tuple[str, str]]:
@@ -198,20 +221,28 @@ class Health:
         self._size: tuple[float, int] | None = None
         self._lock = threading.Lock()
 
-    def control(self, action: str, kind: str, folder: str | None = None) -> str:
+    def control(self, action: str, kind: str, folder: str | None = None, client: str | None = None, called: str | None = None) -> str:
         """Pauses, resumes, or restarts the vacuum or distilling, or pauses or resumes one vacuum folder, and returns its
-        name. Only a running one can be paused or restarted; a paused one can be resumed whether or not it's running."""
+        name. client is the ID of the only vacuum it's for, and called its name; without it, it's for every one. Only a
+        running one can be paused or restarted; a paused one can be resumed whether or not it's running."""
         if action not in ACTIONS:
             raise HealthError("the actions are " + ", ".join(ACTIONS))
         if kind not in WATCHERS:
             raise HealthError("only distill and vacuum can be paused, resumed, or restarted")
         if folder is not None and (kind != "vacuum" or action == "restart"):
             raise HealthError("only the vacuum's folders can be paused or resumed on their own")
-        name = "distilling" if kind == "distill" else "the vacuum" if folder is None else f"vacuuming {folder}"
-        key = kind if folder is None else f"{kind}/{folder}"
+        if client is not None and kind != "vacuum":
+            raise HealthError("only a vacuum can be paused, resumed, or restarted by its client")
+        name = "distilling" if kind == "distill" else _vacuum(called or client) if folder is None else f"vacuuming {folder}" + (f" for {called or client}" if client else "")
         with self._lock:
-            parts = [part for part in self._parts.values() if part.kind == kind and part.status == "running" and (folder is None or folder in part.folders)]
-            if action == "resume" and key not in self.paused:
+            parts = [part for part in self._parts.values() if part.kind == kind and part.status == "running" and (folder is None or folder in part.folders) and client in (None, part.client)]
+            if kind == "distill":
+                keys = {"distill"} & self.paused if action == "resume" else {"distill"}
+            elif action == "resume":
+                keys = {key for key in self.paused - {"distill"} if _split(key)[1] == folder and (client is None or _split(key)[0] in (None, client))}
+            else:
+                keys = {_key(part.client, folder) for part in parts}
+            if action == "resume" and not keys:
                 raise HealthError(f"{name} isn't paused")
             if action != "resume" and not parts:
                 raise HealthError(f"{name} isn't running")
@@ -219,7 +250,7 @@ class Health:
                 for part in parts:
                     part.restarting = True
             else:
-                changed = self.paused | {key} if action == "pause" else self.paused - {key}
+                changed = self.paused | keys if action == "pause" else self.paused - keys
                 if changed != self.paused:
                     save_paused(self.paused_file, changed)
                     self.paused = changed
@@ -263,11 +294,22 @@ class Health:
             part.leaving = True
             return part.name
 
-    def report(self, body: dict, sender: dict | None = None) -> dict:
+    def forget(self, *clients: str) -> None:
+        """Drops the watchers of clients that were removed, and what was paused of them."""
+        with self._lock:
+            for part in [part for part in self._parts.values() if part.kind in WATCHERS and part.client in clients]:
+                del self._parts[part.id]
+            changed = {key for key in self.paused if _split(key)[0] not in clients}
+            if changed != self.paused:
+                save_paused(self.paused_file, changed)
+                self.paused = changed
+
+    def report(self, body: dict, sender: dict | None = None, away: bool = False) -> dict:
         """Takes a part's report, and answers a watcher with whether it should wait or restart and which changes to try
         again, distilling with how often to check, and an MCP session with whether it should disconnect. A watcher whose model is no longer the chosen one,
-        or whose vacuum.yaml has changed, restarts. One that starts takes the place of the one that's gone. sender is who
-        sent the report, as the access log names it."""
+        or whose vacuum.yaml has changed, restarts. One that starts takes the place of the one that's gone, for a vacuum
+        the one with the same client. A running one with the same client is hidden, unless it reports again. sender is who sent the report, as the access log names it, and away whether they're
+        on another computer."""
         name, kind, every = body.get("id"), body.get("part"), body.get("every")
         state, used, loaded, busy = body.get("state"), body.get("usage"), body.get("loaded"), body.get("busy")
         if not isinstance(name, str) or not REPORT_ID.fullmatch(name) or kind not in PARTS:
@@ -295,10 +337,12 @@ class Health:
             if part is None:
                 if len(self._parts) >= MAX_PARTS:
                     raise HealthError(f"knowr keeps reports from at most {MAX_PARTS} parts")
-                part = self._parts[name] = Part(name, kind, stamp(), state, now, stamp(), float(every))
-                for other in [other for other in self._parts.values() if other.status != "running" and other.kind == part.kind]:
+                part = self._parts[name] = Part(name, kind, stamp(), state, now, stamp(), float(every), sender=sender or {}, away=away)
+                for other in [other for other in self._parts.values() if other.status != "running" and other.kind == part.kind and (kind != "vacuum" or other.client == part.client)]:
                     del self._parts[other.id]
-                part.sender = sender or {}
+                for other in self._parts.values():
+                    if other is not part and kind in WATCHERS and part.client and other.status == "running" and (other.kind, other.client) == (kind, part.client):
+                        self._end(other, "replaced")
                 self._began(part)
             elif part.status != "running":
                 part.status = "running"
@@ -320,8 +364,21 @@ class Health:
             if (chosen is not None and state.get("name") != chosen) or (listed is not None and state["file"] != listed):
                 part.restarting = True
             part.again &= part.failures
-            held = {"folders": _folders(self.paused)} if kind == "vacuum" else {"interval": interval} if interval else {}
-            return {**held, "paused": part.kind in self.paused, "restart": part.restarting, "again": [list(key) for key in sorted(part.again)]}
+            held = {"folders": self._held(part)} if kind == "vacuum" else {"interval": interval} if interval else {}
+            return {**held, "paused": self._waits(part), "restart": part.restarting, "again": [list(key) for key in sorted(part.again)]}
+
+    def _waits(self, part: Part) -> bool:
+        """Whether a part is paused as a whole."""
+        return part.kind in self.paused or (part.kind == "vacuum" and _key(part.client) in self.paused)
+
+    def _held(self, part: Part) -> list[str]:
+        """The folders of a vacuum that are paused on their own."""
+        return sorted({*_folders(self.paused), *_folders(self.paused, part.client)}) if part.kind == "vacuum" else []
+
+    def _named(self, part: Part) -> str:
+        """What a part is called: a vacuum also by its client, if there's more than one."""
+        several = part.kind == "vacuum" and len({other.client for other in self._parts.values() if other.kind == "vacuum" and other.status != "replaced"}) > 1
+        return _vacuum(part.sender.get("client_name")) if several else part.name
 
     def _began(self, part: Part) -> None:
         self._log(part, "connect" if part.kind == "mcp" else "start")
@@ -346,7 +403,7 @@ class Health:
                 quiet = now - part.seen
                 if part.status == "running" and quiet > part.every * MISSED:
                     self._end(part, "lost")
-                elif part.status != "running" and quiet > KEEP_GONE:
+                elif part.status != "running" and quiet > (part.every * MISSED if part.status == "replaced" else KEEP_GONE):
                     del self._parts[part.id]
         used = usage()
         with self._lock:
@@ -366,8 +423,9 @@ class Health:
         free = shutil.disk_usage(self.data).free
         with self._lock:
             parts = [
-                {"id": part.id, "part": part.kind, "status": part.status, "started": part.started, "seen": part.seen_at, "state": part.state, "paused": part.kind in self.paused, "held": _folders(self.paused) if part.kind == "vacuum" else [], "restarting": part.restarting, "overdue": _overdue(part, now), "leaving": part.leaving, "client": part.sender.get("client_id"), "version": part.sender.get("client_version"), "again": [list(key) for key in sorted(part.again)]}
+                {"id": part.id, "part": part.kind, "status": part.status, "started": part.started, "seen": part.seen_at, "state": part.state, "paused": self._waits(part), "held": self._held(part), "away": part.away, "restarting": part.restarting, "overdue": _overdue(part, now), "leaving": part.leaving, "client": part.client, "client_name": part.sender.get("client_name"), "version": part.sender.get("client_version"), "again": [list(key) for key in sorted(part.again)]}
                 for part in self._parts.values()
+                if part.status != "replaced"
             ]
             return {
                 "now": stamp(),
@@ -391,18 +449,18 @@ class Health:
 
     def _used(self) -> list[dict]:
         """The CPU and memory of each of knowr's containers that has been measured."""
-        containers = [("knowr", self.samples)] + [(part.kind, part.samples) for part in self._parts.values() if part.kind != "mcp" and part.status == "running"]
-        return [{"part": name, "points": [list(point) for point in samples.points]} for name, samples in containers if samples.points]
+        containers = [("knowr", None, self.samples)] + [(part.kind, part.sender.get("client_name"), part.samples) for part in self._parts.values() if part.kind != "mcp" and part.status == "running"]
+        return [{"part": name, "client_name": client, "points": [list(point) for point in samples.points]} for name, client, samples in containers if samples.points]
 
     def _problems(self, free: int, now: float) -> list[str]:
         found = []
         for part in self._parts.values():
-            if part.status == "lost":
-                found.append(_sentence(f"{part.name} stopped reporting"))
+            if part.status == "lost" and not part.away:
+                found.append(_sentence(f"{self._named(part)} stopped reporting"))
             elif part.status == "stopped" and _overdue(part, now):
-                found.append(_sentence(f"{part.name} stopped to restart, and hasn't started again"))
+                found.append(_sentence(f"{self._named(part)} stopped to restart, and hasn't started again"))
             elif part.status == "running" and part.state.get("problem"):
-                found.append(_sentence(f"{part.name}: {part.state['problem']}"))
+                found.append(_sentence(f"{self._named(part)}: {part.state['problem']}"))
             if part.kind == "vacuum" and part.status == "running":
                 for folder in part.state.get("folders") or []:
                     if asking := folder.get("asking"):
@@ -414,6 +472,10 @@ class Health:
         if free < LOW_DISK:
             found.append(f"Less than {LOW_DISK // 1024**3} GB of disk space is free for knowr's data")
         return found
+
+
+def _vacuum(client: str | None) -> str:
+    return f"the vacuum {client}" if client else "the vacuum"
 
 
 def _overdue(part: Part, now: float) -> bool:

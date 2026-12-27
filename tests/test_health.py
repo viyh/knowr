@@ -298,6 +298,75 @@ def test_pausing_one_folder_of_the_vacuum(kept, tmp_path):
             again.control(action, kind, folder)
 
 
+FOLDERS = {"folders": [{"name": "claude-code"}, {"name": "notes"}]}
+HARBOR = {"client_id": "c_aaaaaaaaaaaa", "client_name": "vacuum-harbor"}
+ATTIC = {"client_id": "c_bbbbbbbbbbbb", "client_name": "vacuum-attic"}
+
+
+def vacuums(kept) -> dict[str, dict]:
+    return {part["client_name"]: part for part in kept.snapshot()["parts"]}
+
+
+def test_each_computers_vacuum_has_a_pause_of_its_own(kept, tmp_path):
+    kept.report(report(1, "vacuum", FOLDERS), HARBOR)
+    kept.report(report(2, "vacuum", FOLDERS), ATTIC, away=True)
+    assert kept.control("pause", "vacuum", None, ATTIC["client_id"], "vacuum-attic") == "the vacuum vacuum-attic"
+    assert kept.control("pause", "vacuum", "notes", HARBOR["client_id"], "vacuum-harbor") == "vacuuming notes for vacuum-harbor"
+    kept = Health(tmp_path, tmp_path / "paused.yaml")
+    harbor, attic = kept.report(report(3, "vacuum", FOLDERS), HARBOR), kept.report(report(4, "vacuum", FOLDERS), ATTIC, away=True)
+    assert (harbor["paused"], harbor["folders"], attic["paused"], attic["folders"]) == (False, ["notes"], True, [])
+    assert [(part["paused"], part["held"], part["away"]) for part in vacuums(kept).values()] == [(False, ["notes"], False), (True, [], True)]
+    with pytest.raises(HealthError, match="the vacuum vacuum-harbor isn't paused"):
+        kept.control("resume", "vacuum", None, HARBOR["client_id"], "vacuum-harbor")
+    with pytest.raises(HealthError, match="only a vacuum can be"):
+        kept.control("pause", "distill", None, HARBOR["client_id"], "vacuum-harbor")
+    kept.control("restart", "vacuum", None, ATTIC["client_id"], "vacuum-attic")
+    assert [part["restarting"] for part in vacuums(kept).values()] == [False, True]
+    kept.control("pause", "vacuum")
+    assert all(part["paused"] for part in vacuums(kept).values())
+    kept.control("resume", "vacuum")
+    assert not any(part["paused"] for part in vacuums(kept).values()) and vacuums(kept)["vacuum-harbor"]["held"] == ["notes"]
+
+
+def test_a_pause_from_before_vacuums_had_their_own_covers_every_one(tmp_path):
+    (tmp_path / "paused.yaml").write_text("version: 0\nvacuum: true\nvacuum_folders: [notes]\n")
+    kept = Health(tmp_path, tmp_path / "paused.yaml")
+    assert [kept.report(report(n, "vacuum", FOLDERS), who)["paused"] for n, who in ((1, HARBOR), (2, ATTIC))] == [True, True]
+    kept.control("resume", "vacuum", None, HARBOR["client_id"], "vacuum-harbor")
+    assert [(part["paused"], part["held"]) for part in vacuums(kept).values()] == [(False, ["notes"])] * 2
+
+
+def test_a_new_vacuum_takes_the_place_of_its_own_clients_last_one_only(kept, clock):
+    kept.report(report(1, "vacuum", FOLDERS), HARBOR)
+    kept.report(report(2, "vacuum", FOLDERS), ATTIC)
+    kept.report(report(2, "vacuum", FOLDERS, ending=True), ATTIC)
+    kept.report(report(3, "vacuum", FOLDERS), HARBOR)
+    shown = lambda: [(part["client_name"], part["status"]) for part in kept.snapshot()["parts"]]
+    assert shown() == [("vacuum-attic", "stopped"), ("vacuum-harbor", "running")]
+    kept.report(report(1, "vacuum", FOLDERS), HARBOR)
+    assert sorted(shown()) == [("vacuum-attic", "stopped"), ("vacuum-harbor", "running"), ("vacuum-harbor", "running")], "two that share a client both show"
+    kept.report(report(4, "vacuum", FOLDERS), HARBOR)
+    clock.now += 25
+    kept.check()
+    assert len(kept._parts) == 2 and kept.snapshot()["problems"] == ["The vacuum vacuum-harbor stopped reporting"]
+
+
+def test_a_vacuum_thats_away_is_no_problem_and_one_thats_here_is(kept, clock):
+    kept.report(report(1, "vacuum", FOLDERS), HARBOR)
+    kept.report(report(2, "vacuum", FOLDERS), ATTIC, away=True)
+    clock.now += 30
+    kept.check()
+    assert {part["status"] for part in kept.snapshot()["parts"]} == {"lost"} and kept.snapshot()["problems"] == ["The vacuum vacuum-harbor stopped reporting"]
+
+
+def test_a_removed_client_leaves_no_vacuum_behind(kept):
+    kept.report(report(1, "vacuum", FOLDERS), HARBOR)
+    kept.report(report(2, "vacuum", FOLDERS), ATTIC)
+    kept.control("pause", "vacuum")
+    kept.forget(ATTIC["client_id"])
+    assert list(vacuums(kept)) == ["vacuum-harbor"] and health.load_paused(kept.paused_file) == {"vacuum@c_aaaaaaaaaaaa"}
+
+
 def test_a_reporter_hears_which_folders_wait():
     with Reporter(lambda body: {"folders": ["notes"], "paused": False, "restart": False, "again": []}, "vacuum", every=30) as tell:
         tell(files=1)

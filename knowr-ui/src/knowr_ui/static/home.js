@@ -5,7 +5,7 @@ import { link, refresh, state } from "./app.js";
 import { connecting, copyable, docs } from "./connect.js";
 import { box, count, fill, h, hostCommand, icon } from "./dom.js";
 import { openAdd } from "./drawer.js";
-import { follow, read, since, statuses, tiles, troubles, went } from "./health.js";
+import { follow, read, since, statuses, tiles, troubles, went, whose } from "./health.js";
 import { info } from "./help.js";
 import { applies, arrived, event, heading, title } from "./views.js";
 
@@ -80,7 +80,8 @@ function vacuum(health) {
   return parts.map((part) => {
     const sum = (key) => part.state.folders.reduce((total, folder) => total + folder[key], 0);
     const last = part.state.folders.map((folder) => folder.last_sent).filter(Boolean).sort((a, b) => b.when.localeCompare(a.when))[0];
-    return line("Vacuum", part.paused ? "Paused. New and changed files wait until you resume it."
+    return line(parts.length > 1 ? `Vacuum ${whose(part)}` : "Vacuum", part.status !== "running" ? ["Last reported ", since(part.seen, " ago"), "."]
+      : part.paused ? "Paused. New and changed files wait until you resume it."
       : [`Watching ${count(sum("files"), "file")}. `, last ? [`Last sent ${count(last.files, "file")} `, since(last.when, " ago"), "."] : "Nothing sent yet."]);
   });
 }

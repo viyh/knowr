@@ -788,6 +788,7 @@ async def regenerate_token(request: Request) -> JSONResponse:
 async def remove_client(request: Request) -> JSONResponse:
     service, client = await _own_client(request)
     await run_in_threadpool(service.clients.remove, client.id)
+    await run_in_threadpool(service.health.forget, client.id)
     return JSONResponse({"client": client.shown(service.instance.spaces()), "removed": True})
 
 
@@ -844,6 +845,7 @@ async def remove_user(request: Request) -> JSONResponse:
     user = await run_in_threadpool(service.users.remove, before.id)
     clients = [client for client in await run_in_threadpool(service.clients.all) if client.user == user.id]
     await run_in_threadpool(service.clients.remove, *(client.id for client in clients))
+    await run_in_threadpool(service.health.forget, *(client.id for client in clients))
     await run_in_threadpool(service.sign_ins.end_all, user.id)
     _record(request).targets = [user.id, user.name, *(client.id for client in clients)]
     return JSONResponse({"user": user.shown(service.instance.spaces()), "clients": [client.name for client in clients]})
@@ -1029,7 +1031,7 @@ async def health_report(request: Request) -> JSONResponse:
     sender = {name: getattr(record, name) for name in ("client", "client_version", "client_id", "client_name", "interface", "session", "user", "user_id")}
     if isinstance(body.get("state"), dict):
         body["state"] = await run_in_threadpool(service.by_id, body["state"], caller)
-    return JSONResponse(service.health.report(body, sender))
+    return JSONResponse(service.health.report(body, sender, _computer(caller) is not None))
 
 
 @records("disconnect")
@@ -1056,12 +1058,16 @@ async def try_again(request: Request) -> JSONResponse:
 @records("pause")
 async def control_part(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    body = _fields(await _body(request), {"part": (str,), "folder": (str,)})
+    body = _fields(await _body(request), {"part": (str,), "folder": (str,), "client": (str,)})
     action = request.path_params["action"]
     record = _record(request)
     if action in TYPES:
         record.action = action
-    name = await run_in_threadpool(service.health.control, action, body.get("part"), body.get("folder"))
+    try:
+        client = await run_in_threadpool(service.clients.get, body["client"]) if body.get("client") else None
+    except ClientError as error:
+        raise ApiError(404, str(error)) from None
+    name = await run_in_threadpool(service.health.control, action, body.get("part"), body.get("folder"), client and client.id, client and client.name)
     record.targets = [body["part"] + (f"/{body['folder']}" if body.get("folder") else "")]
     return JSONResponse({"name": name})
 
