@@ -50,6 +50,14 @@ def listing(service, projects: list[str], **more) -> int:
     return removed
 
 
+def shared(service, name: str, *permissions: str):
+    """A new space that knowr's own device has these permissions in, ask and tell if none are named."""
+    space, here = service.instance.create_space(name, f"About the {name}."), service.devices.here()
+    service.users.give(here.user, space.id, "manager")
+    service.devices.give(here.id, {space.id: permissions or ("ask", "tell")})
+    return space
+
+
 def sent(service, text: str, path: str, device: str | None = None) -> dict:
     """A file the vacuum sends: its result, and the change it's in. device has the ID of the one it's on, unless knowr runs there."""
     project = next((folder for folder in (ORCHARD, PRESS) if path.startswith(folder)), None)
@@ -207,7 +215,7 @@ def test_another_devices_files_arent_on_this_ones_list(service):
 
 
 def test_choosing_another_space_for_the_vacuum_moves_what_it_collected(service):
-    space, barn = service.instance.space("me"), service.instance.create_space("barn", "What's in the barn.")
+    space, barn = service.instance.space("me"), shared(service, "barn")
     told(service)
     assert claims(service, HOSTS)
 
@@ -243,8 +251,18 @@ def test_a_list_that_names_a_space_that_isnt_there_removes_nothing(service):
     assert listing(service, [PRESS]) == 1, "it still knows what the list had"
 
 
+def test_a_list_that_names_a_space_the_device_cant_tell_removes_nothing(service):
+    told(service)
+    barn = shared(service, "barn", "ask")
+    path = service.instance.root / "vacuum.yaml"
+    path.write_text(f"version: 0\nspace: barn\nfolders:\n  - {{name: projects, preset: projects, projects: [{ORCHARD}, {PRESS}]}}\n")
+    assert service.check_collected() == 0 and claims(service, HOSTS)
+    service.devices.give(service.devices.here().id, {barn.id: ("ask", "tell")})
+    assert service.check_collected() == 1 and claims(service, HOSTS) == [], "it moves once the device can"
+
+
 def test_a_file_given_another_space_takes_its_claims_with_it(service):
-    service.instance.create_space("kiln-app", "The kiln app.")
+    shared(service, "kiln-app")
     told(service)
     [stays] = distilled(service, sent(service, PORT + "\n", f"{PRESS}/AGENTS.md")["receipt"]["change"], claim(HOSTS, PORT))["added"]
     kiln = service.instance.space("kiln-app").id

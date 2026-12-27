@@ -1370,7 +1370,8 @@ async def remove_model(request: Request) -> JSONResponse:
 
 async def show_vacuum(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    return JSONResponse(await run_in_threadpool(settings.show_vacuum, service.instance, service.vacuum_space))
+    found = await run_in_threadpool(settings.show_vacuum, service.instance, service.vacuum_space)
+    return JSONResponse({**found, "sends_to": await run_in_threadpool(service.vacuum_sends)})
 
 
 @records("settings")
@@ -1379,9 +1380,10 @@ async def save_vacuum(request: Request) -> JSONResponse:
     body = _fields(await _body(request), {"space": (str,), "folders": (list,), "watch": (dict,), "version": (str,), "confirm": (bool,)})
     wanted = {key: body[key] for key in ("space", "folders", "watch") if body.get(key) is not None}
     await run_in_threadpool(service.check_collected)
-    found = await run_in_threadpool(settings.save_vacuum, service.instance, wanted, body.get("version"), service.vacuum_space, service.losing, bool(body.get("confirm")))
+    found = await run_in_threadpool(settings.save_vacuum, service.instance, wanted, body.get("version"), service.vacuum_space, service.losing, bool(body.get("confirm")), service.unsendable)
     _record(request).targets = [f"vacuum.{key}" for key in wanted]
-    return JSONResponse({**found, "removed": await run_in_threadpool(service.check_collected)})
+    removed = await run_in_threadpool(service.check_collected)
+    return JSONResponse({**found, "sends_to": await run_in_threadpool(service.vacuum_sends), "removed": removed})
 
 
 async def vacuum_file(request: Request) -> JSONResponse:

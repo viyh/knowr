@@ -435,6 +435,8 @@ type FindSpace = Callable[[str | None], Space | None]
 """Gives the space that vacuum.yaml names, or the one it uses when it names none."""
 type Losing = Callable[[vacuum.VacuumFile, vacuum.VacuumFile], list[str]]
 """Says which claims go when the vacuum's list changes from the first to the second."""
+type Unsendable = Callable[[vacuum.VacuumFile], str | None]
+"""Says why the vacuum can't send to a space that its list names, if it can't."""
 NOTHING = vacuum.VacuumFile(None, [], None, None)
 """The vacuum's list when there's no file."""
 
@@ -461,9 +463,10 @@ def show_vacuum(instance: Instance, find: FindSpace) -> dict:
     }
 
 
-def save_vacuum(instance: Instance, wanted: dict, version: str | None, find: FindSpace, losing: Losing = lambda before, now: [], confirmed: bool = False) -> dict:
+def save_vacuum(instance: Instance, wanted: dict, version: str | None, find: FindSpace, losing: Losing = lambda before, now: [], confirmed: bool = False, unsendable: Unsendable = lambda now: None) -> dict:
     """Changes vacuum.yaml's space, its folders, or its times. It names each space by its ID. With no folders left, the
-    file goes. A change that makes claims go, as losing says, has to be confirmed."""
+    file goes. A change that makes claims go, as losing says, has to be confirmed. One that names a space the vacuum can't
+    send to, as unsendable says, is refused."""
     path = instance.root / VACUUM
 
     def by_id(which: str) -> str:
@@ -500,6 +503,8 @@ def save_vacuum(instance: Instance, wanted: dict, version: str | None, find: Fin
             raise SettingsError(400, str(error)) from None
         if find(loaded.space) is None:
             raise SettingsError(400, f"there's no space named {loaded.space!r}" if loaded.space else "choose the space it sends to")
+        if (wanted.get("space") or wanted.get("folders")) and (problem := unsendable(loaded)):
+            raise SettingsError(400, problem)
         if changed != text:
             _confirm(losing(before, loaded), confirmed)
             edit.write(path, changed)

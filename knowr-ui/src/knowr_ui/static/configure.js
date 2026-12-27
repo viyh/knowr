@@ -739,9 +739,9 @@ async function vacuumTab(changed) {
       found.folders.length > 0 && editing !== "" && !found.folders.some((folder) => folder.preset === "projects") && h("p", { class: "none" }, "knowr doesn't read your projects' own files, such as AGENTS.md. Add Project files to collect them."));
     fill(times, found.folders.length > 0 && box("Timing", {},
       TIMING.map((item) => row(timing(), item, changed)),
-      state.spaces.length > 1 && h("div", { class: "setting" }, h("div", null, h("label", { for: "vacuum-space" }, "Space"), h("p", null, "Where it sends what it collects. When you choose another, what it collected before moves there.")),
+      (found.sends_to.length > 1 || !found.sends_to.includes(found.space)) && h("div", { class: "setting" }, h("div", null, h("label", { for: "vacuum-space" }, "Space"), h("p", null, "Where it sends what it collects. When you choose another, what it collected before moves there.")),
         h("select", { id: "vacuum-space", onchange: (event) => move(event.target.value, false) },
-          !state.spaces.some((space) => space.name === found.space) && h("option", { value: "", selected: true, disabled: true }, "Choose a space"), state.spaces.map((space) => h("option", { value: space.name, selected: space.name === found.space }, space.name)))),
+          !found.sends_to.includes(found.space) && h("option", { value: "", selected: true, disabled: true }, state.spaces.some((space) => space.name === found.space) ? `${found.space} (it can't send there)` : "Choose a space"), found.sends_to.map((name) => h("option", { value: name, selected: name === found.space }, name)))),
       moving));
     if (!found.folders.length) for (const [key] of TIMING) drafts.delete(key);
     changed();

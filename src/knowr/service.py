@@ -23,7 +23,7 @@ from knowr.index import Index
 from knowr.instance import RESERVED, Instance, Space, SpaceError, configured_timezone, seconds
 from knowr.links import Copy, Links
 from knowr.passwords import Checker
-from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, IN_SPACE, TELL, VIEW, in_space, needed
+from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, IN_SPACE, TELL, VACUUM, VIEW, in_space, needed
 from knowr.places import Place
 from knowr.secrets import ScanError, scanner
 from knowr.sign_ins import SignIns
@@ -664,14 +664,13 @@ class Service:
     def check_collected(self) -> int:
         """When the vacuum's list has changed, records each file it had and no longer has, or that it gives another
         space, as deleted, and removes the claims that came only from them, unless the space keeps them. Returns how many
-        claims that removed. A list that names a space that isn't there changes nothing until it's fixed."""
+        claims that removed. A list that names a space it can't send to changes nothing until it's fixed."""
         with self._collecting:
             change = settings.vacuum_change(self.instance)
             if change is None:
                 return 0
             before, now, text = change
-            named = {now.space, *(name for folder in now.folders for name, _ in folder.spaces)} if now.folders else ()
-            if any(self.vacuum_space(which) is None for which in named):
+            if self.unsendable(now):
                 return 0
             removed = sum(self._uncollect(space, left) for space, left in self.leaving(before, now))
             settings.vacuum_known(self.instance, text)
@@ -728,6 +727,32 @@ class Service:
         own = {"device": here.space, "user": self.devices.user_space(here.user)} if here else {}
         with contextlib.suppress(SpaceError):
             return self.instance.space(own.get(which or "device", which) or "")
+        return None
+
+    def vacuum_sends(self) -> list[str]:
+        """The names of the spaces that the vacuum on knowr's own device can send to."""
+        return [name for space, name in self.instance.spaces().items() if self._sends(space)]
+
+    def _sends(self, space: str) -> bool:
+        """Whether that vacuum can send to a space: its device, its client if it has one, and its user all can."""
+        here = self.devices.here()
+        if here is None:
+            return True
+        user = self.users.get(here.user)
+        clients = [client.id for client in self.clients.all() if client.type == VACUUM and client.id in here.clients] or [None]
+        return user is not None and user.may(VACUUM, space) and any(TELL in here.gets(client).get(space, ()) for client in clients)
+
+    def unsendable(self, listed: vacuum.VacuumFile) -> str | None:
+        """Why the vacuum can't send to one of the spaces that its list names, or None if it can send to all of them."""
+        named = [listed.space, *(name for folder in listed.folders for name, _ in folder.spaces)] if listed.folders else []
+        for which in named:
+            space = self.vacuum_space(which)
+            if space is None:
+                return f"there's no space named {which!r}" if which else "choose the space it sends to"
+            if not self._sends(space.id):
+                here = self.devices.here()
+                lacking = here and TELL not in here.gets().get(space.id, ())
+                return _lacking(here, space, VACUUM) if lacking else f"the vacuum on {here.label if here else 'this device'} can't send to {space.name}"
         return None
 
     def _uncollect(self, space: Space, left: list[dict]) -> int:

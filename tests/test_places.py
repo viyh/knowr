@@ -184,6 +184,23 @@ def test_an_agent_distills_only_where_its_device_can_ask_and_tell(two):
     assert (queue.status, sheet.status) == (200, 200) and "Cone 6" in sheet.body["sources"][0]["text"]
 
 
+def test_the_vacuums_list_names_only_spaces_it_can_send_to(two):
+    folders = [{"name": "notes", "path": "~/notes", "include": ["**/*.md"]}]
+    save = lambda **wanted: two.local("POST", "/v0/admin/vacuum", {**wanted, "version": two.local("GET", "/v0/admin/vacuum").body["version"]})
+    name = next(device["id"] for device in two.local("GET", "/v0/admin/devices").body["devices"] if device["here"])
+    saved = save(folders=folders)
+    assert (saved.status, saved.body["space"], saved.body["sends_to"]) == (200, "me", ["everywhere", "me"])
+    for wanted in ({"space": "kiln-app"}, {"folders": [{**folders[0], "spaces": {"kiln-app": ["kiln/**"]}}]}):
+        refused = save(**wanted)
+        assert refused.status == 400 and f"can't tell in kiln-app; to let it, run knowr device set {name} --space kiln-app --allow tell" in refused.body["error"]
+    assert two.local("GET", "/v0/admin/vacuum").body["space"] == "me" and save(watch={"interval": "2m"}).status == 200
+    assert two.cli("device", "set", name, "--space", "kiln-app", "--allow", "ask").returncode == 0
+    assert save(space="kiln-app").status == 400
+    assert two.cli("device", "set", name, "--space", "kiln-app", "--allow", "ask", "--allow", "tell").returncode == 0
+    moved = save(space="kiln-app")
+    assert (moved.status, moved.body["space"], moved.body["sends_to"]) == (200, "kiln-app", ["everywhere", "kiln-app", "me"])
+
+
 def test_a_device_adds_only_where_it_can(two):
     assert two.http("POST", "/v0/s/user/ask", {"query": "kiln"}, token=two.away).status == 200 and told(two, "user", two.here) == "everywhere"
     refused = tell(two, "user", two.away)
