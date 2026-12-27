@@ -17,6 +17,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import Field
+from starlette.responses import Response
 
 from knowr_mcp import __version__
 from knowr_mcp.client import Client, ServiceError, Unreachable
@@ -210,8 +211,9 @@ class Presence:
 
 
 def http_app(client: Client, setup: Setup) -> Any:
-    """MCP over HTTP at /mcp, stateless and answering in JSON. The service's port checks Host, Origin, and the token
-    before passing a request on; the tools pass the request's token on to the API, which decides what it may do."""
+    """MCP over HTTP at /mcp, stateless and answering in JSON, so it takes only POST: there's no stream to open with GET,
+    and no session to end with DELETE. The service's port checks Host, Origin, and the token before passing a request
+    on; the tools pass the request's token on to the API, which decides what it may do."""
     server = build(client, setup)
     app = server.streamable_http_app(
         streamable_http_path="/mcp",
@@ -219,7 +221,14 @@ def http_app(client: Client, setup: Setup) -> Any:
         json_response=True,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
-    return TokenInstructions(app, client)
+    posts = TokenInstructions(app, client)
+
+    async def only_posts(scope: dict, receive: Any, send: Any) -> None:
+        refused = scope["type"] == "http" and scope["method"] != "POST"
+        answer = Response(status_code=405, headers={"Allow": "POST"}) if refused else posts
+        await answer(scope, receive, send)
+
+    return only_posts
 
 
 class TokenInstructions:
@@ -231,7 +240,7 @@ class TokenInstructions:
         self.client = client
 
     async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
-        if scope["type"] != "http" or scope["method"] != "POST":
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         body = b""

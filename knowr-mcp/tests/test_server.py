@@ -318,11 +318,11 @@ def over_http(port: int, secret: str | None, calls):
     return asyncio.run(run())
 
 
-def post(port: int, headers: dict[str, str]) -> tuple[int, dict[str, str]]:
-    """The status and headers of a bare POST to the MCP endpoint."""
+def bare(port: int, headers: dict[str, str], method: str = "POST") -> tuple[int, dict[str, str]]:
+    """The status and headers of a bare request to the MCP endpoint."""
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
-        connection.request("POST", "/mcp", body=b"{}", headers={"Content-Type": "application/json", **headers})
+        connection.request(method, "/mcp", body=b"{}" if method == "POST" else None, headers={"Content-Type": "application/json", **headers})
         response = connection.getresponse()
         response.read()
         return response.status, {key.lower(): value for key, value in response.getheaders()}
@@ -332,13 +332,22 @@ def post(port: int, headers: dict[str, str]) -> tuple[int, dict[str, str]]:
 
 def test_mcp_over_http_needs_a_token_and_a_local_host(service):
     socket_path, port = service
-    status, headers = post(port, {})
+    status, headers = bare(port, {})
     assert status == 401 and headers.get("www-authenticate") == "Bearer"
-    assert post(port, {"Authorization": "Bearer knowr_" + "a" * 52})[0] == 401
+    assert bare(port, {"Authorization": "Bearer knowr_" + "a" * 52})[0] == 401
     good = token(socket_path, "http-host-check", "read")
-    assert post(port, {"Authorization": f"Bearer {good}", "Host": "eve.example"})[0] == 403
-    assert post(port, {"Authorization": f"Bearer {good}", "Origin": "https://eve.example"})[0] == 403
+    assert bare(port, {"Authorization": f"Bearer {good}", "Host": "eve.example"})[0] == 403
+    assert bare(port, {"Authorization": f"Bearer {good}", "Origin": "https://eve.example"})[0] == 403
     assert (socket_path.parent / "mcp.sock").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("method", ["GET", "DELETE"])
+def test_mcp_over_http_takes_only_post(service, method):
+    socket_path, port = service
+    good = token(socket_path, f"http-{method.lower()}", "read")
+    status, headers = bare(port, {"Authorization": f"Bearer {good}", "Accept": "text/event-stream"}, method)
+    assert (status, headers.get("allow")) == (405, "POST")
+    assert bare(port, {}, method)[0] == 401
 
 
 def test_mcp_over_http_acts_with_the_callers_token(service):
