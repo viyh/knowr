@@ -1,5 +1,7 @@
 """The spaces that each device gets: moving over to them, picking them, and what a request can reach."""
 
+import json
+
 import pytest
 
 from knowr import changes, files
@@ -9,6 +11,7 @@ from knowr.git import Repo
 from knowr.instance import RESERVED, Instance, SpaceError, free_name
 from knowr.moving import place, start
 from knowr.users import Users
+from tests.test_activity import soon
 
 
 class Kept:
@@ -131,6 +134,19 @@ def spaces(served, token: str) -> list[str]:
     return [space["name"] for space in served.http("GET", "/v0/spaces", token=token).body["spaces"]]
 
 
+def claim(served, space: str) -> str:
+    """The ID of a claim that's distilled from what the space was told, on a page about the kiln."""
+    sheet = served.local("POST", f"/v0/s/{space}/distill", {}).body
+    text, path = sheet["sources"][0]["text"].partition(": ")[2].strip(), "pages/reference/kiln.md"
+    operations = [
+        {"op": "create_page", "page": path, "kind": "reference", "title": "Kiln", "sections": ["Facts"], "keywords": None},
+        {"op": "add_claim", "page": path, "section": "Facts", "text": text, "sources": [{"source": "s1", "from": 1, "to": 1}], "valid_from": None, "valid_until": None},
+    ]
+    done = served.local("POST", f"/v0/s/{space}/distill", {"schema": "knowr.operations/0", "worksheet": sheet["worksheet"], "summary": "Adds the kiln", "operations": operations, "skipped": []}).body
+    assert done["status"] == "applied", done
+    return done["added"][0]
+
+
 def tell(served, space: str, token: str, text: str = "Cone 6 is 1222 C.\n"):
     return served.http("POST", f"/v0/s/{space}/tell", {"source": text}, token=token)
 
@@ -153,7 +169,7 @@ def test_each_device_reaches_only_its_spaces(two):
 
 
 def test_a_device_adds_only_where_it_can(two):
-    assert two.http("POST", "/v0/s/user/ask", {"query": "kiln"}, token=two.away).status == 200
+    assert two.http("POST", "/v0/s/user/ask", {"query": "kiln"}, token=two.away).status == 200 and told(two, "user", two.here) == "everywhere"
     refused = tell(two, "user", two.away)
     assert refused.status == 403 and refused.body["error"].endswith("knowr device set laptop2 --space everywhere --add")
     changed = two.cli("device", "set", "laptop2", "--space", "user", "--space", "kiln-app", "--add")
@@ -167,12 +183,72 @@ def test_a_device_adds_only_where_it_can(two):
 def test_what_a_device_cant_be_given(two):
     for given, said in (
         (["--space", "me"], "me is only for knowr's own device"), (["--space", "laptop2", "--add"], "is the own space of laptop2"), (["--no-space", "laptop2"], "is the own space of laptop2"),
-        (["--no-space", "kiln-app"], "laptop2 doesn't get the space kiln-app"), (["--space", "nowhere"], "has no space named 'nowhere'"), ([], "say what to change: --space or --no-space"),
+        (["--no-space", "kiln-app"], "laptop2 doesn't get the space kiln-app"), (["--space", "nowhere"], "has no space named 'nowhere'"), ([], "say what to change: --space, --no-space"),
     ):  # fmt: skip
         refused = two.cli("device", "set", "laptop2", *given)
         assert refused.returncode and said in refused.stderr, given
     assert two.cli("space", "create", "again", "--user").stderr.strip().endswith("you have a space of your own already")
     assert "always means your own device's space" in two.cli("space", "create", "device").stderr
+
+
+def ask(served, token: str, space: str = "_", **body):
+    return served.http("POST", f"/v0/s/{space}/ask", body, token=token)
+
+
+@pytest.fixture
+def filled(two):
+    """Each space knows something about the kiln, and laptop2 gets the shared one too."""
+    two.gives("kiln-app", device="laptop2")
+    for space, text in (("everywhere", "Log every kiln firing."), ("kiln-app", "The kiln app runs on port 4410."), ("me", "The kiln key is in the desk."), ("laptop2", "The kiln drawings are on this laptop.")):
+        assert two.local("POST", f"/v0/s/{space}/tell", {"source": f"{text}\n"}).status == 200
+    return two
+
+
+def test_a_question_goes_to_every_space_of_the_device_and_no_other(filled):
+    found = ask(filled, filled.away, query="kiln").body
+    assert found["found"] == 3 and all(f"{space}: " in found["text"] for space in ("laptop2", "kiln-app", "everywhere")) and "desk" not in found["text"]
+    here = ask(filled, filled.here, query="kiln").body
+    assert here["found"] == 2 and "desk" in here["text"] and "4410" not in here["text"]
+    assert ask(filled, filled.away, "device", query="kiln").body["found"] == ask(filled, filled.away, "user", query="kiln").body["found"] == 1
+    assert "desk" in filled.cli("ask", "kiln").stdout and "Log every" not in filled.cli("ask", "kiln").stdout, "someone signed in asks their default space"
+    start = ask(filled, filled.away).body["text"]
+    assert [line.split(":")[0] for line in start.splitlines() if line.startswith(("laptop2: ", "kiln-app: ", "everywhere: "))][:3] == ["laptop2", "kiln-app", "everywhere"]
+
+
+def test_a_client_asks_only_the_spaces_it_has(filled):
+    token = filled.cli("client", "add", "narrow", "--device", "laptop2", "--space", "kiln-app", "--space", "user").stdout.strip()
+    found = ask(filled, token, query="kiln").body
+    assert found["found"] == 2 and "drawings" not in found["text"]
+    assert filled.cli("device", "set", "laptop2", "--no-space", "kiln-app").returncode == 0
+    assert ask(filled, token, query="kiln").body["found"] == 1 and ask(filled, filled.away, query="kiln").body["found"] == 2
+
+
+def test_the_log_has_each_space_an_answer_is_from(filled):
+    find = lambda: filled.local("GET", "/v0/admin/log?action=ask&limit=1").body["records"]
+    ids = {space: filled.space_id(space) for space in ("laptop2", "kiln-app", "everywhere")}
+    for query, space, expected in (("kiln", None, set(ids.values())), ("drawings", "laptop2", {ids["laptop2"]})):
+        assert ask(filled, filled.away, query=query).status == 200
+        [record] = soon(lambda: [item for item in find() if set(item["spaces"]) == expected])
+        assert (record["space"], record["space_id"]) == (space, ids.get(space))
+    assert ask(filled, filled.away, page="pages/none.md").status == 400
+    [record] = soon(lambda: [item for item in find() if item["outcome"] == "refused"])
+    assert record["space"] is None and set(record["spaces"]) == set(ids.values())
+
+
+def test_a_claim_is_looked_up_in_every_space(filled):
+    claims = {space: claim(filled, space) for space in ("laptop2", "everywhere", "me")}
+    found = filled.http("POST", "/v0/s/_/claims", {"ids": list(claims.values())}, token=filled.away).body
+    assert [(item["claim"], item["space"]) for item in found["claims"]] == [(claims[space], space) for space in ("laptop2", "everywhere")] and found["missing"] == [claims["me"]]
+    page = ask(filled, filled.away, page="pages/reference/kiln.md")
+    assert page.status == 400 and "laptop2" in page.body["error"] and "everywhere" in page.body["error"]
+    assert ask(filled, filled.away, "user", page="pages/reference/kiln.md").status == 200
+
+
+def test_a_hook_in_a_public_folder_brings_only_what_belongs_there(filled):
+    assert filled.cli("device", "set", "laptop2", "--public-folder", "~/src/kiln-app").returncode == 0
+    sent = lambda cwd, **more: filled.http("POST", "/v0/s/_/hook/codex", json.dumps({"session_id": "s1", "hook_event_name": "UserPromptSubmit", "prompt": "Where are the kiln drawings kept on this laptop?", "cwd": cwd} | more).encode(), token=filled.away).body or {}
+    assert "drawings" in json.dumps(sent("/home/alice/src/notes")) and sent("/home/alice/src/kiln-app") == sent("/Users/alice/src/kiln-app/docs") == {}
+    assert ask(filled, filled.away, query="kiln drawings", folder="/home/alice/src/kiln-app").body["found"], "asking by hand finds everything"
 
 
 def test_a_client_can_have_fewer_spaces_than_its_device(two):
@@ -194,7 +270,7 @@ def test_the_owners_two_spaces(two):
     assert [line.split("  ")[0] for line in listed.splitlines()[1:]] == ["everywhere", "kiln-app", "laptop2", "me"] and "a user's own" in listed
     assert two.cli("space", "id", "user").stdout.strip() == two.space_id("everywhere") and two.cli("space", "id", "device").stdout.strip() == two.space_id("me")
     devices = two.cli("device", "list").stdout
-    assert "me, everywhere (read only)" in devices and "laptop2, everywhere (read only)" in devices
+    assert "me, everywhere  " in devices and "laptop2, everywhere (read only)" in devices
 
 
 def test_someone_else_picks_for_their_own_devices(two):

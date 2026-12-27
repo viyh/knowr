@@ -53,7 +53,7 @@ function defaultSpace() {
   const chosen = h("select", { "aria-label": "Default space", onchange: choose },
     !state.defaultSpace && h("option", { value: "", disabled: true, selected: true }, "None"),
     state.spaces.map(({ name }) => h("option", { value: name, selected: name === state.defaultSpace }, name)));
-  return setting("Default space", "Where you and your agents ask and add when no space is named.", chosen);
+  return setting("Default space", "Where you ask and add when you name no space. Your agents use the spaces their device gets.", chosen);
 }
 
 export const accountView = () => h("div", { class: "column" },

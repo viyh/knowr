@@ -21,6 +21,7 @@ from knowr.index import Index
 from knowr.instance import RESERVED, Instance, Space, SpaceError, configured_timezone, seconds
 from knowr.passwords import Checker
 from knowr.permissions import ASK, DISTILL, READS, TELL, VIEW
+from knowr.places import Place
 from knowr.secrets import ScanError, scanner
 from knowr.sign_ins import SignIns
 from knowr.users import User, Users
@@ -190,14 +191,16 @@ class Service:
         places.write_down(self.clients, self.devices)
         return self.clients.get(client.id)
 
-    def change_device(self, device: Device, give: Mapping[str, bool], take: Iterable[str]) -> Device:
+    def change_device(self, device: Device, give: Mapping[str, bool], take: Iterable[str], public: Iterable[str] = (), private: Iterable[str] = ()) -> Device:
         """Gives a device spaces that its user can use, each with whether what's on it can add to it, and takes others.
-        Its own stays, and no other device's can be given."""
+        Its own stays, and no other device's can be given. public marks folders on it as public, and private ends that."""
         user = self.users.needed(device.user)
         given = dict(zip(self._named(user, give), give.values(), strict=True))
         taken = self._named(user, take)
         self._shareable(device, [space or device.space for space in (*given, *taken)])
         self._gotten(device, taken)
+        if public or private:
+            self.devices.publish(device.id, public, private)
         if taken:
             self.devices.take(device.id, taken)
         if given:
@@ -240,6 +243,7 @@ class Service:
             "id": device.id, "name": device.label, "user": user.name if user else device.user, "here": device.here, "created": device.created,
             "clients": [client.name for client in self.clients.all() if client.id in device.clients],
             "space": names.get(device.space or ""), "spaces": {names[space]: "add" if add else "read" for space, add in device.spaces.items() if space in names},
+            "public_folders": list(device.public_folders),
         }  # fmt: skip
 
     def remove_clients(self, clients: Collection[str]) -> None:
@@ -313,6 +317,11 @@ class Service:
             raise ApiError(403, f"{caller.device.label} only reads the space {space.name}; its user can let it add with knowr device set {caller.device.name or caller.device.id} --space {space.name} --add")
         raise ApiError(403, f"{'this client' if caller.client else 'you'} can't do this in space {space.name}: it needs {need}")
 
+    def asked(self, which: str, caller: Caller) -> list[Place]:
+        """Where a question is asked: the space with this name or ID, or for _, every one that the caller reads."""
+        found = places.reads(self, caller) if which == DEFAULT_PATH_SPACE else []
+        return found or [places.place(self, caller, self.space(which, caller, ASK))]
+
     def _meant(self, which: str, caller: Caller) -> str:
         """The space that a request means by a name, for the names that mean another for each caller."""
         if which == DEFAULT_PATH_SPACE:
@@ -332,14 +341,18 @@ class Service:
         device = caller.device or (self.devices.here() if caller.client is None else None)
         return {"device": device.space if device and device.user == caller.user.id else None, "user": self.devices.user_space(caller.user.id)}
 
-    def claims(self, space: Space, ids: list[str]) -> list[dict]:
-        """The current text of each claim named that the space has, in the order asked."""
-        with self.index(space).reading() as snapshot:
-            rows = snapshot.con.execute(
-                "SELECT claim_id, page, text FROM current_claim WHERE list_contains(?, claim_id)",
-                [ids],
-            ).fetchall()
-        found = {row[0]: {"claim": row[0], "page": row[1], "text": row[2]} for row in rows}
+    def claims(self, asked: Iterable[Place], ids: list[str]) -> list[dict]:
+        """The current text of each claim named that one of these spaces has, with the first that has it, in the order
+        asked."""
+        found: dict[str, dict] = {}
+        for place in asked:
+            with place.index.reading() as snapshot:
+                rows = snapshot.con.execute(
+                    "SELECT claim_id, page, text FROM current_claim WHERE list_contains(?, claim_id)",
+                    [ids],
+                ).fetchall()
+            for claim, page, text in rows:
+                found.setdefault(claim, {"claim": claim, "space": place.name, "page": page, "text": text})
         return [found[claim] for claim in ids if claim in found]
 
     def default_space(self, caller: Caller) -> str:
@@ -394,7 +407,7 @@ class Service:
 
     def ask(
         self,
-        space: Space,
+        asked: list[Place],
         query: str | None,
         page: str | None,
         map: bool,
@@ -405,12 +418,16 @@ class Service:
         archived: bool = False,
         tool: str | None = None,
         hook: str | None = None,
+        device: Device | None = None,
     ) -> Answer:
-        """Answers from the space's index, and says whether what a search found is close to what was asked."""
-        found = answer(self.index(space), query, page=page, map=map, budget=budget, min_terms=min_terms, as_of=as_of, folder=folder, archived=archived, tool=tool)
+        """Answers from these spaces, and says whether what a search found is close to what was asked. In a public folder
+        on the device, a hook brings only what belongs there."""
+        here = None if device is None or device.here else device.id
+        public = device.public(folder) if hook and device and folder else None
+        found = answer(asked, query, page=page, map=map, budget=budget, min_terms=min_terms, as_of=as_of, folder=folder, archived=archived, tool=tool, device=here, public=public)
         if hook or not query or page is not None or map:
             return found
-        close = found if as_of or min_terms > 1 else answer(self.index(space), query, min_terms=CLOSE_TERMS, folder=folder, archived=archived)
+        close = found if as_of or min_terms > 1 else answer(asked, query, min_terms=CLOSE_TERMS, folder=folder, archived=archived)
         return replace(found, close=bool(close.found))
 
     def origins(self, space: Space, tool: str, applied: bool = False, device: str | None = None) -> dict[str, dict]:

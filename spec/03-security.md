@@ -58,15 +58,16 @@ A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12
 
 ### Devices
 
-A device is a laptop, a server, or anything else that a user's agents and vacuums run on, in `/data/devices.yaml` (mode 0600): an ID (`d_` and 12 random letters and digits) that never changes, a name, the user it belongs to, when it was added, its own space, the other spaces it gets, and the clients on it. The same file names the space that's each user's own.
+A device is a laptop, a server, or anything else that a user's agents and vacuums run on, in `/data/devices.yaml` (mode 0600): an ID (`d_` and 12 random letters and digits) that never changes, a name, the user it belongs to, when it was added, its own space, the other spaces it gets, the clients on it, and its public folders. The same file names the space that's each user's own.
 
 - **The spaces it gets:** its own, which its clients can always add to, and others to read, or with `add`, to add to as well (`knowr device set DEVICE --space S [--add]`, `--no-space S`). Its user picks from the spaces they have a role in. Another device's own space can't be one of them.
 - **A client on it** has every space it gets, or those it lists of them (`knowr client set`). It can't be left with none.
+- **Its public folders** (`public_folders`) are those whose files other people can read (`knowr device set DEVICE --public-folder FOLDER`, `--no-public-folder FOLDER`), such as a public repository's. Each is a whole path, with `~` for a home folder. In a session in one, or in a folder inside it, the hooks bring only what belongs there ([10-ask.md](10-ask.md#the-sessions-project)).
 - **A new device** gets its user's own space to read, and the spaces named with its first client, to add to if that client can do more than read. A device that's there already has to have a space before a client on it can.
 
 - **Which one a client is on:** each `agent` and `vacuum` is on one of its user's devices, named when the client is added (`--device`), which adds the device if it's new. With no name, it's the one that knowr runs on (`here`), which belongs to the owner, or for anyone else, one with their username. An `automation` or a `distill` isn't on any.
 - **Names** are unique among a user's devices, and are written as a space's name is. `knowr device rename` changes one, and nothing else.
-- **knowr's own device** gets its name from `KNOWR_DEVICE` when it has none yet. It can't be removed.
+- **knowr's own device** gets its name from `KNOWR_DEVICE` when it has none yet. When its user makes a space of their own, it can add to it from the start. It can't be removed.
 - **On a source:** the envelope's `device_id` is the device of the client that sent it ([06-sources.md](06-sources.md)). A collected file belongs to the device it's on ([11-vacuum.md](11-vacuum.md)).
 - **Removing:** `knowr device remove` removes the device's clients too. Its entry stays, with `removed` and its own space, so what it sent still has a name, and another device can take the name. Removing a user removes their devices.
 - **From before devices:** at the start, a client that's on no device goes on its user's device with the name of the computer it was added for (`computer` in `clients.yaml`, which isn't used otherwise), or with none, on the one above. The first time, if knowr's own has no name and all of the owner's clients were on one computer, that's the one.

@@ -109,11 +109,13 @@ def build_parser() -> argparse.ArgumentParser:
     device = commands.add_parser("device", help="manage your devices, and the spaces each one gets")
     device_actions = device.add_subparsers(dest="action", metavar="ACTION", required=True)
     device_actions.add_parser("list", help="list devices, with the spaces each one gets and the clients on it")
-    placed = device_actions.add_parser("set", help="give a device a space, or take one from it, from the next request of what's on it")
+    placed = device_actions.add_parser("set", help="give a device a space, take one from it, or mark a public folder on it, from the next request of what's on it")
     placed.add_argument("device", help="its name or ID")
     placed.add_argument("--space", action="append", default=[], dest="spaces", help="a space it gets, or user for your own; repeat for more")
     placed.add_argument("--add", action="store_true", help="let what's on it add to these spaces, instead of only reading them")
     placed.add_argument("--no-space", action="append", default=[], metavar="SPACE", dest="taken", help="a space it doesn't get any more; repeat for more")
+    placed.add_argument("--public-folder", action="append", default=[], metavar="FOLDER", dest="public", help="a folder whose files other people can read, such as a public repository, so the hooks bring only its own notes there; repeat for more")
+    placed.add_argument("--no-public-folder", action="append", default=[], metavar="FOLDER", dest="private", help="a folder that isn't public any more; repeat for more")
     renamed = device_actions.add_parser("rename", help="give a device another name")
     renamed.add_argument("device", help="its name or ID")
     renamed.add_argument("name", help="lowercase letters, digits, and dashes, at most 32")
@@ -566,20 +568,20 @@ def cmd_device(args: argparse.Namespace) -> int:
         renamed = client.post("admin", "devices", args.device, body={"name": args.name})
         print(f"{renamed['before']} is now named {renamed['device']['name']}.")
     elif args.action == "set":
-        if not (args.spaces or args.taken):
-            raise UsageError("say what to change: --space or --no-space")
         if args.add and not args.spaces:
             raise UsageError("--add goes with --space")
-        body = {"spaces": dict.fromkeys(args.spaces, "add" if args.add else "read"), "take": args.taken}
+        body = {"spaces": dict.fromkeys(args.spaces, "add" if args.add else "read"), "take": args.taken, "public": args.public, "private": args.private}
+        if not any(body.values()):
+            raise UsageError("say what to change: --space, --no-space, --public-folder, or --no-public-folder")
         changed = client.post("admin", "devices", args.device, body={name: value for name, value in body.items() if value})["device"]
-        print(f"{changed['name']} gets {_gets(changed)}.")
+        print(f"{changed['name']} gets {_gets(changed)}." + (f" Its public folders: {', '.join(changed['public_folders'])}." if changed["public_folders"] else ""))
     elif args.action == "remove":
         removed = client.delete("admin", "devices", args.device)
         gone = f" and its clients: {', '.join(removed['clients'])}. Their tokens don't work any more" if removed["clients"] else ""
         print(f"Removed {removed['device']['name']}{gone}. What was sent from it stays.")
     else:
         found = client.get("admin", "devices")["devices"]
-        _table([("ID", "NAME", "USER", "SPACES", "CLIENTS"), *((device["id"], device["name"], device["user"], _gets(device), ", ".join(device["clients"]) or "-") for device in found)])
+        _table([("ID", "NAME", "USER", "SPACES", "CLIENTS", "PUBLIC FOLDERS"), *((device["id"], device["name"], device["user"], _gets(device), ", ".join(device["clients"]) or "-", ", ".join(device["public_folders"]) or "-") for device in found)])
     return 0
 
 
@@ -665,7 +667,7 @@ def cmd_space(args: argparse.Namespace) -> int:
         body = {"name": args.name, "team": args.team, "user": args.user, **({"description": args.description} if args.description else {})}
         created = Client().post("admin", "spaces", body=body)
         print(f"Created {'team ' if created['team'] else ''}space {created['name']}: {created['description']}")
-        print("All of your devices read it." if args.user else f"No device gets it yet. To give it to one: knowr device set DEVICE --space {created['name']}")
+        print("All of your devices read it, and only knowr's own can add to it. To let another: knowr device set DEVICE --space user --add" if args.user else f"No device gets it yet. To give it to one: knowr device set DEVICE --space {created['name']}")
     elif args.action == "rename":
         renamed = Client().post("admin", "s", args.space, "rename", body={"name": args.name})
         print(f"Renamed space {renamed['before']} to {renamed['name']}. Its ID is still {renamed['id']}.")

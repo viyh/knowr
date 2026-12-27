@@ -25,6 +25,7 @@ from knowr.devices import Device, DeviceError
 from knowr.instance import Space, SpaceError, SpaceTaken, current_timezone, is_page_path
 from knowr.pages import KINDS
 from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, RULES, TELL, VIEW, role_allows
+from knowr.places import Place
 from knowr.service import DEFAULT_PATH_SPACE, LOCKED, ApiError, Service, StartError, check_files, log
 from knowr.sign_ins import KINDS as SIGN_IN_KINDS
 from knowr.users import User, UserError
@@ -103,11 +104,11 @@ async def _answered(request: Request, service: Service, body: dict) -> dict:
     record.text.query = query
     for name in ("folder", "budget", "min_terms", "as_of"):
         setattr(record.text, name, body.get(name))
-    space, client = _space(request), request.state.caller.client
+    asked, client = _asked(request), request.state.caller.client
     tool = body.get("tool") or hooks.named(record.client, client and client.name)
     found = await run_in_threadpool(
         service.ask,
-        space,
+        asked,
         body.get("query"),
         body.get("page"),
         bool(body.get("map")),
@@ -118,7 +119,9 @@ async def _answered(request: Request, service: Service, body: dict) -> dict:
         bool(body.get("archived")),
         tool,
         body.get("hook"),
+        request.state.caller.device,
     )
+    _about(request, *(place for place in asked if place.id in found.spaces))
     record.found, record.close = found.found, found.close
     record.claims, record.pages, record.sources = found.claims, found.pages, found.sources
     record.output_chars, record.text.answer = len(found.text), found.text
@@ -250,8 +253,7 @@ async def claims_endpoint(request: Request) -> JSONResponse:
     ids = body.get("ids")
     if not ids or len(ids) > 100 or not all(isinstance(claim, str) for claim in ids):
         raise ApiError(400, "ids must be a list of 1 to 100 claim IDs")
-    space = _space(request)
-    found = await run_in_threadpool(service.claims, space, ids)
+    found = await run_in_threadpool(service.claims, _asked(request), ids)
     have = {claim["claim"] for claim in found}
     record = _record(request)
     record.claims, record.pages = [claim["claim"] for claim in found], [claim["page"] for claim in found]
@@ -838,18 +840,18 @@ async def list_devices(request: Request) -> JSONResponse:
 
 @records("device", "save")
 async def change_device(request: Request) -> JSONResponse:
-    """Gives a device another name, or spaces, each to read or to add to, or takes spaces from it. It applies from the
-    next request of each client on it."""
+    """Gives a device another name, or spaces, each to read or to add to, or takes spaces from it, or marks folders on it
+    as public, or not. It applies from the next request of each client on it."""
     service, device = await _own_device(request)
-    body = _fields(await _body(request), {"name": (str,), "spaces": (dict,), "take": (list,)})
-    give, take = body.get("spaces") or {}, body.get("take") or []
-    if not (body.get("name") or give or take):
-        raise ApiError(400, "say which name or spaces it gets")
-    if set(give.values()) - {"add", "read"} or not all(isinstance(which, str) for which in take):
-        raise ApiError(400, "spaces has add or read for each space, and take is a list of names")
+    body = _fields(await _body(request), {"name": (str,), "spaces": (dict,), "take": (list,), "public": (list,), "private": (list,)})
+    give, (take, public, private) = body.get("spaces") or {}, (body.get(name) or [] for name in ("take", "public", "private"))
+    if not (body.get("name") or give or take or public or private):
+        raise ApiError(400, "say which name, spaces, or public folders it gets")
+    if not all(how in ("add", "read") for how in give.values()) or not all(isinstance(which, str) for which in (*take, *public, *private)):
+        raise ApiError(400, "spaces has add or read for each space, take is a list of spaces, and public and private are lists of folders")
     changed = device
-    if give or take:
-        changed = await run_in_threadpool(service.change_device, device, {which: how == "add" for which, how in give.items()}, take)
+    if give or take or public or private:
+        changed = await run_in_threadpool(service.change_device, device, {which: how == "add" for which, how in give.items()}, take, public, private)
     if body.get("name"):
         changed = await run_in_threadpool(service.devices.rename, device.id, body["name"])
         _record(request).mode = "rename"
@@ -1255,7 +1257,7 @@ async def mcp_endpoint(request: Request) -> Response:
 
 def check(request: Request, need: str, *, user: bool = False) -> None:
     """Refuses a request that lacks what its route needs. For a route about a space, that's in the space it names,
-    which _space() then returns. user refuses every client, whatever it was given."""
+    which _space() then returns, or for a question, _asked(). user refuses every client, whatever it was given."""
     caller: Caller | None = request.state.caller
     if need == NOTHING:
         return
@@ -1269,6 +1271,9 @@ def check(request: Request, need: str, *, user: bool = False) -> None:
             raise ApiError(403, "only an administrator can do this" if need == ADMIN else f"this needs {need}")
         return
     try:
+        if need == ASK:
+            request.state.asked = service.asked(name, caller)
+            return _about(request, *request.state.asked)
         space = request.state.space = service.space(name, caller, need)
     except (ApiError, SpaceError):
         with contextlib.suppress(SpaceError):
@@ -1293,15 +1298,21 @@ def _record(request: Request) -> Record:
     return request.state.record
 
 
-def _about(request: Request, space: Space) -> None:
-    """Has the request's record name the space it's about."""
-    record = _record(request)
-    record.space, record.space_id = space.name, space.id
+def _about(request: Request, *spaces: Space | Place) -> None:
+    """Has the request's record name the space it's about, or list the IDs of several."""
+    record, only = _record(request), spaces[0] if len(spaces) == 1 else None
+    record.space, record.space_id = (only.name, only.id) if only else (None, None)
+    record.spaces = [space.id for space in spaces]
 
 
 def _space(request: Request) -> Space:
     """The space the request names, which check() has allowed."""
     return request.state.space
+
+
+def _asked(request: Request) -> list[Place]:
+    """The spaces that a question is asked of, which check() has allowed."""
+    return request.state.asked
 
 
 def _user(caller: Caller) -> User:

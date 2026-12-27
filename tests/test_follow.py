@@ -174,7 +174,7 @@ def test_a_projects_rule_goes_on_its_own_page_beside_the_general_one(service):
     own = parse_page((here(service).root / "pages/reference/orchard.md").read_text(), "pages/reference/orchard.md")
     assert [(one.text, one.section) for one in own.claims] == [(SPACES, ("Rules",))]
     for folder, rules in (("/home/rowan/Code/orchard", {TABS, SPACES}), ("/home/rowan/Code/press", {TABS})):
-        text = service.ask(here(service), None, None, False, None, folder=folder).text
+        text = service.ask(service.index(here(service)), None, None, False, None, folder=folder).text
         assert {rule for rule in (TABS, SPACES) if rule in text} == rules
 
 
@@ -207,7 +207,7 @@ def test_a_project_that_repeats_a_general_rule_waits_for_no_one_and_keeps_it_onc
 
 def rules_in(service, folder: str, tool: str | None = None) -> tuple[str, list[str]]:
     """The line above the standing rules a session gets, and the rules, in order."""
-    text = service.ask(here(service), None, None, False, None, folder=f"/home/rowan/Code/{folder}", tool=tool).text.split("\n\n", 1)[1].partition("\n\nme:")[0]
+    text = service.ask(service.index(here(service)), None, None, False, None, folder=f"/home/rowan/Code/{folder}", tool=tool).text.split("\n\n", 1)[1].partition("\n\nme:")[0]
     return text.split("\n", 1)[0], re.findall(r"^- (.+?) \[", text, re.M)
 
 

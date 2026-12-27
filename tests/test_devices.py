@@ -119,6 +119,22 @@ def test_a_user_who_leaves_takes_their_devices_and_knowrs_own_stays(kept):
     assert devices.owned() == {own.space: alex.id}, "the others are no one's"
 
 
+def test_public_folders_are_kept_by_their_place_under_home(kept):
+    users, clients, devices, starts = kept
+    starts()
+    [own] = devices.all()
+    marked = devices.publish(own.id, ["/Users/alice/src/kiln-app/", "~/src/kiln-app", "/srv/site/docs", "/srv/site"])
+    assert marked.public_folders == devices.get(own.id).public_folders == ("~/src/kiln-app", "/srv/site/docs", "/srv/site")
+    for folder, public in (("/Users/alice/src/kiln-app", "~/src/kiln-app"), ("/home/alice/src/kiln-app/docs", "~/src/kiln-app"), ("/srv/site/docs/pages", "/srv/site"), ("/Users/alice/src/kiln-app-notes", None), ("/Users/alice/src", None), ("/srv", None)):
+        assert marked.public(folder) == public, folder
+    for folder in ("src/kiln-app", "", "/", "~", "/Users/alice", "~/src/../notes", "~bob/src", "~/src\nkiln"):
+        with pytest.raises(DeviceError, match="isn't a folder knowr can use"):
+            devices.publish(own.id, [folder])
+    with pytest.raises(DeviceError, match="has no public folder ~/src/other"):
+        devices.publish(own.id, [], ["~/src/other"])
+    assert devices.publish(own.id, [], ["~/src/kiln-app", "/srv/site/docs"]).public_folders == ("/srv/site",)
+
+
 def test_devices_over_the_api(served):
     token = served.client("codex-desk", tool="codex", device="desk")
     served.client("codex", tool="codex")
@@ -152,3 +168,15 @@ def test_a_vacuum_with_no_device_named_can_only_send_from_knowrs_own(served):
         refused = served.http(method, path, body, token=token)
         assert refused.status == 409 and "--device NAME" in refused.body["error"]
         assert served.local(method, path, body, headers={"Authorization": f"Bearer {token}"}).status == 200
+
+
+def test_a_public_folder_is_marked_and_unmarked_from_the_command_line(served):
+    served.client("codex-shed", tool="codex", device="shed-2")
+    marked = served.cli("device", "set", "shed-2", "--public-folder", "/Users/alice/src/kiln-app", "--public-folder", "~/site")
+    assert marked.stdout == "shed-2 gets shed-2. Its public folders: ~/src/kiln-app, ~/site.\n", marked.stderr
+    assert "~/src/kiln-app, ~/site" in served.cli("device", "list").stdout
+    assert served.cli("device", "set", "shed-2", "--no-public-folder", "~/site").stdout == "shed-2 gets shed-2. Its public folders: ~/src/kiln-app.\n"
+    for args, said in ((["--public-folder", "kiln-app"], "give its whole path"), (["--no-public-folder", "~/site"], "shed-2 has no public folder ~/site"), ([], "say what to change"), (["--add", "--public-folder", "~/site"], "--add goes with --space")):
+        refused = served.cli("device", "set", "shed-2", *args)
+        assert refused.returncode == 1 and said in refused.stderr, args
+    assert served.local("POST", "/v0/admin/devices/shed-2", {"public": [7]}).status == 400

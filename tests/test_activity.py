@@ -371,6 +371,7 @@ def test_a_page_and_a_claim_say_when_they_were_last_used(served):
     page = lambda: served.local("GET", f"/v0/admin/s/me/browse/page?path={path}").body["used"]
     start = served.local("GET", "/v0/admin/log?limit=1").body["starts"]
     assert page() == {"since": start, "days": 90, "pages": {}}
+    served.cli("ask", "mooring")
     before = newest(served, "action=ask")["id"]
     served.cli("ask", "slipway winch volts")
     asked = newest(served, "action=ask", before)
@@ -383,6 +384,7 @@ def test_a_page_and_a_claim_say_when_they_were_last_used(served):
 def test_health_says_when_something_changed(served):
     changed = lambda: served.local("GET", "/v0/admin/health").body["changed"]
     before = changed()
+    served.cli("ask", "mooring")
     asked = newest(served, "action=ask")["id"]
     served.cli("ask", "mooring")
     newest(served, "action=ask", asked)

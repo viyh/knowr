@@ -49,6 +49,11 @@
               }
             }
           },
+          "public_folders": {
+            "type": "array",
+            "description": "Folders whose files other people can read, such as a public repository. ~ is the user's home folder.",
+            "items": {"type": "string", "title": "a folder's whole path, such as ~/src/kiln-app", "pattern": "^[~/]"}
+          },
           "removed": {"$ref": "#/$defs/timestamp", "description": "When it was removed. It's kept for the names of the sources it sent."}
         }
       }

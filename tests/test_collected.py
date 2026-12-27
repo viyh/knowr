@@ -85,7 +85,7 @@ def claims(service, path: str) -> list[str]:
 
 
 def asked(service, query: str) -> str:
-    return service.ask(service.instance.space("me"), query, None, False, None).text.split("\n", 1)[1]
+    return service.ask(service.index(service.instance.space("me")), query, None, False, None).text.split("\n", 1)[1]
 
 
 def last(service) -> dict:

@@ -23,7 +23,7 @@ Each space is a git repo at `/data/spaces/<name>/`:
 - **Name:** its folder's name, lowercase `a-z0-9-`, at most 32 characters. knowr shows it, and takes it or the ID wherever a space is named. `knowr space rename SPACE NAME`, or the Configuration page, renames the folder once what's writing to the space is done. That needs a `manager`. The old name stops working at once, and another space can take it.
 - **A repo in `spaces/` with no ID,** such as one made by hand, gets one in a commit of its own, at the start or in upkeep, with `logged_as`: the name it had then. Access records from before spaces had IDs count for the space that was logged as their name. It gives no one a role.
 - **A copy** has the ID of the space it was made from. knowr goes on with the one it used before, or else the one whose `main` changed last, and leaves the other alone. Health says so. Without its `space.yaml`, the copy becomes a space of its own.
-- **When no space is named:** a client on a device uses that device's own space, and someone signed in uses their default space, which `knowr space default SPACE` or the Account page sets. Someone without one, a client that can't use that space, or a client that isn't on a device gets the only space it can use, or has to name one.
+- **When no space is named:** a client on a device asks every space it gets there ([10-ask.md](10-ask.md#several-spaces)), and adds to the device's own. Someone signed in uses their default space, which `knowr space default SPACE` or the Account page sets. Someone without one, a client that can't use that space, or a client that isn't on a device gets the only space it can use, or has to name one.
 - **`device` and `user`** name the caller's own two spaces wherever a space is named: its device's, or for someone signed in, that of the device knowr runs on if it's theirs, and its user's. No space can have either name. One that does gets a number after it at the start, such as `user-2`.
 - The first start creates `me`; `knowr space create <name> [--description TEXT] [--team]` adds shared ones, and a running service uses a new space at once. A team space's approval rules redact personal data (`personal_data.mode: redact`), and its description says it holds what the team shares ([09-review.md](09-review.md)).
 
@@ -32,7 +32,7 @@ Each space is a git repo at `/data/spaces/<name>/`:
 A space is a device's own, a user's own, or shared. Nothing in the space says which. It follows from `devices.yaml` ([03-security.md](03-security.md#devices)), which names each device's and each user's.
 
 - **A device's own** is made with the device, and only that device gets it. It has the device's name, or if that's taken, its user's name and the device's (`alice-laptop1`), and then that with a number.
-- **A user's own** is made by its user (`knowr space create NAME --user`), once. All of their devices get it to read, new ones too, until `knowr device set` says otherwise.
+- **A user's own** is made by its user (`knowr space create NAME --user`), once. All of their devices get it to read, new ones too, and the one knowr runs on, to add to as well, until `knowr device set` says otherwise.
 - **A shared space** is made by an administrator, who is its `manager`. The devices picked for it get it.
 
 A device or user that's removed leaves its space. A removed device's is still its user's. A removed user's own spaces are no one's, and an administrator can give people a role in them.

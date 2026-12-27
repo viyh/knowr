@@ -4,9 +4,10 @@
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from knowr.instance import SPACE_NAME, new_id
+from knowr.projects import HOME, MAX_FOLDER
 from knowr.users import Kept, User
 
 HEADER = "# The devices whose agents and vacuums connect to knowr. Manage them with knowr device.\n"
@@ -19,8 +20,9 @@ class DeviceError(Exception):
 @dataclass(frozen=True)
 class Device:
     """A user's device: its own space, the others it gets and whether what's on it can add to each, and the clients on
-    it, each with the spaces it has of those, or None for every one, all by their IDs. here says that knowr runs on it.
-    That one has no name until something on it connects. A removed one keeps its name and its space."""
+    it, each with the spaces it has of those, or None for every one, all by their IDs. public_folders are those whose
+    files other people can read. here says that knowr runs on it. That one has no name until something on it connects. A
+    removed one keeps its name and its space."""
 
     id: str
     user: str
@@ -30,6 +32,7 @@ class Device:
     space: str | None = None
     spaces: Mapping[str, bool] = field(default_factory=dict)
     clients: Mapping[str, tuple[str, ...] | None] = field(default_factory=dict)
+    public_folders: tuple[str, ...] = ()
     removed: str | None = None
 
     @property
@@ -42,6 +45,10 @@ class Device:
         found = {**({self.space: True} if self.space else {}), **self.spaces}
         listed = None if client is None else self.clients.get(client, ())
         return found if listed is None else {space: add for space, add in found.items() if space in listed}
+
+    def public(self, folder: str) -> str | None:
+        """The public folder that a folder is or is in, the outermost if several hold it, or None."""
+        return min((marked for marked in self.public_folders if PurePosixPath(HOME.sub("~", folder)).is_relative_to(marked)), key=len, default=None)
 
 
 class Devices:
@@ -154,8 +161,21 @@ class Devices:
 
         return self._change(device, without)
 
+    def publish(self, device: str, folders: Iterable[str], undo: Iterable[str] = ()) -> Device:
+        """Marks folders on a device as public, or with undo, as not public any more."""
+        marked, unmarked = ([_folder(folder) for folder in listed] for listed in (folders, undo))
+
+        def changed(held: Device) -> Device:
+            if missing := [folder for folder in unmarked if folder not in held.public_folders]:
+                raise DeviceError(f"{held.label} has no public folder {missing[0]}")
+            kept = [folder for folder in dict.fromkeys((*held.public_folders, *marked)) if folder not in unmarked]
+            return replace(held, public_folders=tuple(kept))
+
+        return self._change(device, changed)
+
     def give_user(self, user: str, space: str) -> None:
-        """Makes a space a user's own, which their devices get to read, unless they have it already."""
+        """Makes a space a user's own, which their devices get to read, unless they have it already. The one that knowr
+        runs on can add to it too."""
         with self._file.changing("users") as entries:
             if any(entry["id"] == user for entry in entries):
                 raise DeviceError("they have a space of their own already")
@@ -163,7 +183,7 @@ class Devices:
         with self._file.changing() as entries:
             for at, held in enumerate(map(_device, entries)):
                 if held.user == user and not held.removed and space not in held.spaces:
-                    entries[at] = _entry(replace(held, spaces={**held.spaces, space: False}))
+                    entries[at] = _entry(replace(held, spaces={**held.spaces, space: held.here}))
 
     def rename(self, device: str, name: str) -> Device:
         _check(name)
@@ -212,7 +232,8 @@ class Devices:
 def _device(entry: dict) -> Device:
     """A device from its entry. A client that has neither a list nor every space has none."""
     clients = {client["id"]: None if client.get("every_space") else tuple(client.get("spaces") or ()) for client in entry.get("clients") or ()}
-    return Device(**{**entry, "spaces": {space["id"]: space.get("add", False) for space in entry.get("spaces") or ()}, "clients": clients})
+    spaces = {space["id"]: space.get("add", False) for space in entry.get("spaces") or ()}
+    return Device(**{**entry, "spaces": spaces, "clients": clients, "public_folders": tuple(entry.get("public_folders") or ())})
 
 
 def _entry(device: Device) -> dict:
@@ -221,7 +242,17 @@ def _entry(device: Device) -> dict:
         kept["spaces"] = [{"id": space, **({"add": True} if add else {})} for space, add in device.spaces.items()]
     if device.clients:
         kept["clients"] = [{"id": client, **({"every_space": True} if spaces is None else {"spaces": list(spaces)})} for client, spaces in device.clients.items()]
+    if device.public_folders:
+        kept["public_folders"] = list(device.public_folders)
     return kept
+
+
+def _folder(path: str) -> str:
+    """A folder's path as it's kept: with ~ for a home folder, and nothing in it that points elsewhere."""
+    kept = HOME.sub("~", path)
+    if not (kept.startswith(("/", "~/")) and len(kept) <= MAX_FOLDER and kept.isprintable()) or ".." in PurePosixPath(kept).parts or PurePosixPath(kept) in map(PurePosixPath, ("/", "~")):
+        raise DeviceError(f"{path!r} isn't a folder knowr can use: give its whole path, such as ~/src/kiln-app")
+    return str(PurePosixPath(kept))
 
 
 def _called(user: User) -> str:

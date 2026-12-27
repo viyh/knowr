@@ -79,8 +79,8 @@
 | `knowr client set NAME [--allow PERMISSION] [--space S] [--every-space]` | Change [what a client may do](connecting-agents.md#what-a-client-may-do), or its spaces |
 | `knowr client regenerate NAME` | Give a client a new token in place of its old one |
 | `knowr client remove NAME` | Remove a client, so its token stops working |
-| `knowr device list` | List your [devices](spaces.md), with the spaces each one gets and the clients on it |
-| `knowr device set DEVICE [--space S] [--add] [--no-space S]` | Give a device [spaces](spaces.md#choose-what-a-device-gets) to read, or with `--add`, to add to as well, or take one away |
+| `knowr device list` | List your [devices](spaces.md), with the spaces each one gets, the clients on it, and its public folders |
+| `knowr device set DEVICE [--space S] [--add] [--no-space S] [--public-folder FOLDER] [--no-public-folder FOLDER]` | Give a device [spaces](spaces.md#choose-what-a-device-gets) to read, or with `--add`, to add to as well, or take one away; or mark a [folder that other people can read](spaces.md#folders-that-other-people-can-read) |
 | `knowr device rename DEVICE NAME` | Give a device another name |
 | `knowr device remove DEVICE` | Remove a device and its clients, so their tokens stop working |
 | `knowr hook <claude-code\|codex\|agy\|copilot>` | Print context for an agent's hook: the standing rules and topic map at session start, and the notes that match each prompt |

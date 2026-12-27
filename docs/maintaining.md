@@ -117,7 +117,7 @@ knowr space rename me notes
 - **What stays:** who can use it, its history, and the vacuum and distilling, which go on by its ID.
 - **What to change:** links with the old name, and `--space` in any command or script you keep. An ID works there too, and lasts: `knowr space id notes` prints it.
 
-Your **default space** is the one you use in the web UI and with `knowr` when you name none. It starts as `me`. **Account**, in the user menu at the top right, changes it, or `knowr space default work`. Agents and the vacuum use [their device's own space](spaces.md), whatever your default is.
+Your **default space** is the one you use in the web UI and with `knowr` when you name none. It starts as `me`. **Account**, in the user menu at the top right, changes it, or `knowr space default work`. It doesn't change [what your agents and the vacuum use](spaces.md#where-agents-ask-and-add).
 
 If you copy a space's folder, knowr goes on with the one it knew and leaves the copy alone, and the Health page says so. To make the copy a space of its own, delete its `.knowr/space.yaml`.
 

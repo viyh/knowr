@@ -1,5 +1,5 @@
-"""The spaces that a request gets when it names none: the ones it reads, in the order their rules come, and the one it
-adds to. Each device has a space of its own, which is made with it."""
+"""The spaces that a question is answered from when it names none, in the order their rules come. Each device has a space
+of its own, which is made with it."""
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -9,7 +9,7 @@ from knowr.clients import Clients
 from knowr.devices import Device, Devices
 from knowr.index import Index
 from knowr.instance import Instance, Space, free_name
-from knowr.permissions import TELL
+from knowr.permissions import ASK, TELL
 from knowr.users import User, Users
 
 if TYPE_CHECKING:
@@ -34,22 +34,17 @@ class Place:
 
 
 def reads(service: "Service", caller: Caller) -> list[Place]:
-    """What a caller that names no space reads: for a client on a device, every space it gets there, the device's own
-    first, then shared ones by name, then the user's own. For anyone else, it's their default."""
-    names = service.instance.spaces()
-    reached = [space for space in names if caller.reaches(space)] if caller.client and caller.device else []
-    found = [_place(service, caller, space, names[space]) for space in reached or [service.default_space(caller)]]
-    return sorted(found, key=lambda place: (KINDS.index(place.kind), place.name))
+    """What a client on a device reads when it names no space: every space it may ask there, the device's own first, then
+    shared ones by name, then the user's own. Anyone else reads their default, so there's none here."""
+    if caller.client is None or caller.device is None:
+        return []
+    found = [place(service, caller, service.instance.space(space)) for space in service.instance.spaces() if caller.may(ASK, space)]
+    return sorted(found, key=lambda one: (KINDS.index(one.kind), one.name))
 
 
-def adds(service: "Service", caller: Caller) -> Place:
-    """Where what a caller tells goes when it names no space."""
-    space = service.default_space(caller)
-    return _place(service, caller, space, service.instance.spaces()[space])
-
-
-def _place(service: "Service", caller: Caller, space: str, name: str) -> Place:
-    return Place(service.index(service.instance.space(space)), space, name, service.devices.kind(space), caller.may(TELL, space))
+def place(service: "Service", caller: Caller, space: Space) -> Place:
+    """A space as this caller reads it."""
+    return Place(service.index(space), space.id, space.name, service.devices.kind(space.id), caller.may(TELL, space.id))
 
 
 def make_own(instance: Instance, users: Users, devices: Devices) -> None:

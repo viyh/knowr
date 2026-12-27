@@ -75,7 +75,7 @@ def test_each_clients_sources_say_whose_they_are(served):
     assert (nobody.returncode, nobody.stderr) == (1, "knowr: there's no one named 'alice'\n")
 
 
-def test_underscore_names_the_callers_default_space(served):
+def test_underscore_asks_every_space_and_tells_only_the_callers_own(served):
     served.cli("space", "create", "studio")
     served.cli("space", "create", "garden")
     only = make_token(served, "studio-only", "write", "studio")
@@ -85,8 +85,11 @@ def test_underscore_names_the_callers_default_space(served):
     told = served.http("POST", "/v0/s/_/tell", {"source": "The studio key is with the landlord.\n"}, token=only)
     assert told.status == 200
     assert served.http("POST", "/v0/s/studio/ask", {"query": "landlord"}, token=only).body["found"] > 0
-    assert served.http("POST", "/v0/s/_/ask", {"query": "landlord"}, token=both).body["found"] == 0
-    refused = served.http("POST", "/v0/s/_/ask", {"query": "landlord"}, token=two)
+    assert [served.http("POST", "/v0/s/_/ask", {"query": "landlord"}, token=token).body["found"] for token in (both, two)] == [1, 1]
+    refused = served.http("POST", "/v0/s/_/claims", {"ids": ["k000000"]}, token=two)
+    assert (refused.status, refused.body) == (200, {"claims": [], "missing": ["k000000"]})
+    two = make_token(served, "two-to-tell", "write", "studio", "garden")
+    refused = served.http("POST", "/v0/s/_/tell", {"source": "x\n"}, token=two)
     assert (refused.status, refused.body) == (400, {"error": "name a space: garden, studio"})
     assert served.local("POST", "/v0/s/_/ask", {"query": "landlord"}).status == 200
 

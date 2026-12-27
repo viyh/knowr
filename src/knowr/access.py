@@ -224,7 +224,7 @@ class Log:
         if text.query is None and text.answer is None and text.error is None:
             return None
         found = {item.name: getattr(text, item.name) for item in fields(text)}
-        redacted = text.query is not None and not self.safe(record.space_id, text.query)
+        redacted = text.query is not None and not all(self.safe(space, text.query) for space in record.spaces or [record.space_id])
         if redacted:
             found["query"] = found["answer"] = None
         return {"version": VERSIONS["debug"], "id": record.id, "time": record.time, **found, "redacted": redacted}

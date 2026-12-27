@@ -1,5 +1,6 @@
 """Spaces in a running knowr: renaming one while it's used, who can use it afterward, and each user's default."""
 
+import asyncio
 import re
 import shutil
 import subprocess
@@ -7,10 +8,12 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from knowr import listeners
 from knowr.git import Moved, Repo
 
 KNOWR = str(Path(sys.executable).with_name("knowr"))
@@ -167,11 +170,12 @@ def test_each_user_chooses_a_default_space(knowr):
     knowr.cli("space", "create", "choir")
     default = lambda headers: knowr.local("GET", "/v0/spaces", headers=headers).body["default_space"]
     assert (default(knowr.owner), default(knowr.alex)) == ("me", "work")
+    agents = lambda: knowr.http("GET", "/v0/spaces", token=mine).body["default_space"]
     tell(knowr, "work", "The kiln is serviced in May.\n", mine)
-    assert finds(knowr, "_", "kiln", mine) == 0
+    assert agents() == "me" and "kiln" not in knowr.cli("ask", "kiln").stdout.split("\n", 1)[1]
     chosen = knowr.cli("space", "default", "work")
     assert (chosen.stdout, knowr.cli("space", "default").stdout) == ("Your default space is work.\n", "work\n")
-    assert finds(knowr, "_", "kiln", mine) == 0 and "kiln" in knowr.cli("ask", "kiln").stdout
+    assert agents() == "me" and "kiln" in knowr.cli("ask", "kiln").stdout.split("\n", 1)[1]
     assert rename(knowr, "work", "pottery").status == 200 and default(knowr.owner) == "pottery"
     refused = knowr.local("POST", "/v0/admin/default-space", {"space": "me"}, headers=knowr.alex)
     assert (refused.status, refused.body) == (404, {"error": "there's no space named 'me'"})
@@ -200,3 +204,12 @@ def test_health_says_which_folder_isnt_used(knowr):
     assert [problem for problem in problems if "spaces/copy has the same ID as the space work" in problem]
     assert names(knowr) == ["me", "work"] and rename(knowr, "copy", "other").status == 404
     assert not any("spaces/" in problem for problem in knowr.local("GET", "/v0/admin/health", headers=knowr.alex).body["problems"])
+
+
+def test_a_rename_during_a_question_says_to_try_again(tmp_path):
+    here, gone = (SimpleNamespace(name=name, root=tmp_path / name) for name in ("me", "work"))
+    here.root.mkdir()
+    places = [SimpleNamespace(index=SimpleNamespace(space=space), kept_on=None) for space in (here, gone)]
+    said = lambda **state: asyncio.run(listeners._server_error(SimpleNamespace(state=SimpleNamespace(**state)), OSError()))
+    answers = [said(asked=places), said(space=gone), said(asked=places[:1]), said(space=here), said()]
+    assert [answer.status_code for answer in answers] == [409, 409, 500, 500, 500] and b"space work was just renamed" in answers[0].body

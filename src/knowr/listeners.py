@@ -101,9 +101,10 @@ async def _not_found(request: Request, error: Exception) -> JSONResponse:
 async def _server_error(request: Request, error: Exception) -> JSONResponse:
     if isinstance(error, (IndexBuildError, files.FileError, LogError)):
         return _error(500, str(error))
-    space = getattr(request.state, "space", None)
-    if space and (isinstance(error, Moved) or not space.root.exists()):
-        return _error(409, f"space {space.name} was just renamed; try again")
+    asked = [place.index.space for place in getattr(request.state, "asked", ()) if not place.kept_on] or [getattr(request.state, "space", None)]
+    for space in filter(None, asked):
+        if (isinstance(error, Moved) and len(asked) == 1) or not space.root.exists():
+            return _error(409, f"space {space.name} was just renamed; try again")
     return _error(500, "knowr hit an error; the service log has the details")
 
 
