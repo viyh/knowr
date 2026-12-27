@@ -75,6 +75,15 @@ export const addClient = (body) => send("POST", path("clients"), body);
 export const changeClient = (id, permissions) => send("POST", path("clients", id), { permissions });
 export const regenerateToken = (id) => send("POST", path("clients", id, "token"), {});
 export const removeClient = (id) => send("DELETE", path("clients", id));
+export const clients = async () => (await send("GET", path("clients"))).clients;
+export const devices = async () => (await send("GET", path("devices"))).devices;
+export const changeDevice = (id, body) => send("POST", path("devices", id), body);
+export const removeDevice = (id) => send("DELETE", path("devices", id));
+/** How many devices ask to connect. */
+export const asking = async () => (await send("GET", path("asking"))).waiting;
+export const lookAt = (body) => send("POST", path("asking"), body);
+export const approve = (body) => send("POST", path("asking", "approve"), body);
+export const refuse = (code) => send("POST", path("asking", "refuse"), { code });
 export const overview = (space) => send("GET", path("s", space, "browse"));
 export const used = (space) => send("GET", path("s", space, "used"));
 export const page = (space, name) => send("GET", path("s", space, "browse", "page") + query({ path: name }));

@@ -29,6 +29,8 @@ knowr space create kiln-app
 
 ## Choose what a device gets
 
+Open **Devices** in the user menu at the top right of the web UI, and press **Change** on one. It does everything here, and an administrator sees everyone's devices there. In a terminal:
+
 ```bash
 knowr device set laptop2 --space kiln-app --add
 knowr device set laptop2 --space user --add
@@ -125,7 +127,7 @@ laptop1 keeps the knowledge. laptop2 has a knowr of its own, so it works on a tr
 
 ## If you lose a device
 
-`knowr device remove laptop2` stops the tokens of all its agents and its vacuum at once. What they sent stays, in the device's space too, and you can still read it. A knowr on it can't fetch copies any more, and deletes the ones it has the next time it connects.
+**Remove** on the Devices page, or `knowr device remove laptop2`, stops the tokens of all its agents and its vacuum at once. What they sent stays, in the device's space too, and you can still read it. A knowr on it can't fetch copies any more, and deletes the ones it has the next time it connects.
 
 ## Where agents ask and add
 

@@ -16,7 +16,7 @@ What an agent gets from knowr is marked with where it came from, such as `review
 
 `knowr ui` prints its address. Sign in with the username and password you chose when you set knowr up. The browser stays signed in for 30 days, unless you set another time or sign out.
 
-The user icon at the top right opens a menu that shows who is signed in, turns dark mode on or off, and signs you out. **Account**, in the same menu, is where you change your password, choose your default space, or sign out everywhere.
+The user icon at the top right opens a menu that shows who is signed in, turns dark mode on or off, and signs you out. **Account**, in the same menu, is where you change your password, choose your default space, or sign out everywhere. **Devices** shows [the computers your agents run on](spaces.md#choose-what-a-device-gets), and what each one gets.
 
 | View | What it's for |
 |---|---|

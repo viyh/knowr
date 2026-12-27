@@ -5,6 +5,7 @@ import { activityView } from "./activity.js";
 import * as api from "./api.js";
 import { CONTAINER, copier, count, fill, h, icon } from "./dom.js";
 import { configurationView } from "./configure.js";
+import { devicesView } from "./devices.js";
 import { closeDrawer, openAdd } from "./drawer.js";
 import { healthView, holding } from "./health.js";
 import { grouped, guide } from "./help.js";
@@ -23,6 +24,7 @@ const VIEWS = {
   health: healthView,
   configuration: configurationView,
   account: accountView,
+  devices: devicesView,
   guide: () => guide(link),
   pages: pagesView,
   page: pageView,
@@ -190,6 +192,7 @@ function userMenu() {
   const menu = h("div", { class: "user-menu", id: "user-menu", popover: "auto", onbeforetoggle: () => { theme.checked = dark(); } },
     h("p", null, "Signed in as ", h("strong", null, state.user.name)),
     h("label", null, icon("moon"), h("span", null, "Dark mode"), theme),
+    h("button", { onclick: () => { menu.hidePopover(); go("devices"); } }, icon("laptop"), "Devices"),
     h("button", { onclick: () => { menu.hidePopover(); go("account"); } }, icon("user"), "Account"),
     h("button", { onclick: async () => { await api.signOut(); location.reload(); } }, icon("out"), "Sign out"));
   const name = `Signed in as ${state.user.name}`;

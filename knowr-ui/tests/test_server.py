@@ -208,6 +208,30 @@ def test_a_client_can_be_added_given_a_new_token_and_removed(ui, key):
     assert ui.request("GET", "/api/me", key=regenerated["token"])[0] == 401
 
 
+def test_a_device_can_be_connected_by_its_code_changed_and_removed(ui, key):
+    def port(path, body):
+        connection = http.client.HTTPConnection("127.0.0.1", int(ui.env["KNOWR_PORT"]), timeout=30)
+        connection.request("POST", path, json.dumps(body), {"Host": "localhost", "Content-Type": "application/json"})
+        found = json.load(connection.getresponse())
+        connection.close()
+        return found
+
+    asked = port("/v0/connect", {"device": "laptop2", "clients": [{"tool": "codex"}]})
+    assert ui.request("GET", "/api/asking", key=key)[1] == {"waiting": 1}
+    looked = ui.request("POST", "/api/asking", {"code": asked["code"]}, key=key)[1]
+    assert (looked["name"], looked["device"], looked["clients"][0]["label"]) == ("laptop2", None, "Codex")
+    assert ui.request("POST", "/api/asking/approve", {"code": asked["code"], "spaces": ["device"]}, key=key)[0] == 200
+    assert [one["tool"] for one in port("/v0/connect/tokens", {"secret": asked["secret"]})["tokens"]] == ["codex"]
+    [device] = [one for one in ui.request("GET", "/api/devices", key=key)[1]["devices"] if one["name"] == "laptop2"]
+    assert (device["space"], device["spaces"], device["clients"]) == ("laptop2", {}, ["codex-mcp-client-laptop2"])
+    assert [one["device"] for one in ui.request("GET", "/api/clients", key=key)[1]["clients"] if one["name"] == "codex-mcp-client-laptop2"] == ["laptop2"]
+    assert ui.request("POST", f"/api/devices/{device['id']}", {"public": ["~/src/kiln-app"]}, key=key)[1]["device"]["public_folders"] == ["~/src/kiln-app"]
+    assert ui.request("DELETE", f"/api/devices/{device['id']}", key=key)[1]["clients"] == ["codex-mcp-client-laptop2"]
+    refused = port("/v0/connect", {"device": "laptop3", "clients": [{"type": "vacuum"}]})
+    assert ui.request("POST", "/api/asking/refuse", {"code": refused["code"]}, key=key)[1] == {"refused": "laptop3"}
+    assert ui.request("POST", "/api/asking/tokens", {"secret": refused["secret"]}, key=key)[0] == 404
+
+
 def test_a_password_can_be_changed(own):
     key = own.set_up()
     other = own.sign_in()
