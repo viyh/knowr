@@ -14,6 +14,7 @@ from knowr.activity import Activity
 from knowr.ask import Answer, answer, summary
 from knowr.callers import ADMIN, Caller, Callers
 from knowr.clients import Client, Clients
+from knowr.connecting import Asking, Connecting, Wanted, shown
 from knowr.devices import Device, DeviceError, Devices
 from knowr.git import GitError
 from knowr.health import Health, load_paused
@@ -21,7 +22,7 @@ from knowr.index import Index
 from knowr.instance import RESERVED, Instance, Space, SpaceError, configured_timezone, seconds
 from knowr.links import Copy, Links
 from knowr.passwords import Checker
-from knowr.permissions import ASK, DISTILL, READS, TELL, VIEW
+from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, READS, RULES, TELL, VIEW
 from knowr.places import Place
 from knowr.secrets import ScanError, scanner
 from knowr.sign_ins import SignIns
@@ -76,6 +77,7 @@ class Service:
         self.sign_ins = SignIns(instance.sign_ins_file)
         self.callers = Callers(users, clients, devices, self.sign_ins)
         self.passwords = Checker()
+        self.connecting = Connecting()
         self._indexes: dict[str, Index] = {}
         self.search = searching.Search(instance)
         self.links = Links(instance.root, instance.cache, self.search.model, instance.spaces)
@@ -208,6 +210,61 @@ class Service:
             self.devices.put(client.id, found.id, listed)
         return client, token
 
+    def joining(self, asking: Asking, user: User, name: str | None = None) -> dict:
+        """What someone sees of a device that asks to connect, under the name it gives itself or another: whether it's one
+        of theirs already, what it gets, the spaces it can have if it's new, and what each of its clients replaces."""
+        name = name or asking.device
+        device = self.devices.find(user, name)
+        clients = [(wanted, self._replaced(device, wanted, name)) for wanted in asking.wanted]
+        own, names = self.devices.user_space(user.id), self.instance.spaces()
+        return {
+            "code": shown(asking.code), "name": name, "device": self.shown_device(device) if device else None,
+            "clients": [{"label": wanted.label, "replaces": client.name if client else None, "permissions": list(client.permissions if client else CLIENT_TYPES[wanted.type].given)} for wanted, client in clients],
+            "spaces": None if device else {names[space]: space == own for space in self._offers(user)},
+        }  # fmt: skip
+
+    def join(self, asking: Asking, user: User, name: str | None, spaces: Iterable[str] | None, rules: bool) -> Device:
+        """Connects what a device asks for, as the user's. A new device gets these spaces to read, or with none given, the
+        user's own. With rules, its agents can set rules. A client that's there already stays, and gets a new token when
+        the device picks them up."""
+        name = name or asking.device
+        with self._lock:
+            device = self.devices.find(user, name)
+            if device and spaces is not None:
+                raise DeviceError(f"{name} is here already, so it keeps the spaces it gets; knowr device set {name} changes them")
+            own = self.devices.user_space(user.id)
+            picked = [space for space in self._named(user, spaces) if space] if spaces is not None else [own] if own else []
+            self._shareable(None, picked)
+            given = {wanted: (*CLIENT_TYPES[wanted.type].given, *((RULES,) if rules and RULES in CLIENT_TYPES[wanted.type].most else ())) for wanted in asking.wanted}
+            if device is None:
+                device = self.devices.made(user, name)
+                self.devices.take(device.id, [space for space in device.spaces if space not in picked])
+                self.devices.give(device.id, dict.fromkeys(picked, False))
+            places.make_own(self.instance, self.users, self.devices)
+            device, clients = self.devices.get(device.id), []
+            for wanted, permissions in given.items():
+                if client := self._replaced(device, wanted, name):
+                    self.clients.change(client.id, {*client.permissions, *permissions})
+                else:
+                    client, _ = self.clients.add(self.clients.free_name(wanted.called(name), user.id), wanted.type, user.id, device.gets(), permissions, tool=wanted.tool)
+                    self.devices.put(client.id, device.id)
+                clients.append(client.id)
+            asking.clients = tuple(clients)
+        return device
+
+    def _replaced(self, device: Device | None, wanted: Wanted, name: str) -> Client | None:
+        """The client on a device that is what one wants to connect."""
+        return next((client for client in self.clients.all() if device and client.id in device.clients and (client.type, client.tool, client.name) == (wanted.type, wanted.tool, wanted.called(name))), None)
+
+    def picked_up(self, secret: str) -> dict:
+        """What the device with this secret is told: that it waits, that it was refused, or once, its clients' tokens."""
+        asking = self.connecting.collect(secret)
+        if asking.refused or asking.clients is None:
+            return {"status": "refused" if asking.refused else "waiting"}
+        device = self.devices.of(asking.clients[0])
+        tokens = [{"type": wanted.type, "tool": wanted.tool, "name": wanted.name, "token": self.clients.regenerate(client)} for wanted, client in zip(asking.wanted, asking.clients, strict=True)]
+        return {"status": "connected", "device": device.label if device else asking.device, "tokens": tokens}
+
     def limit_client(self, client: Client, user: User, spaces: Iterable[str] | None) -> Client:
         """Gives a client that's on a device these of the device's spaces, or every one it gets."""
         device = self.devices.of(client.id)
@@ -271,8 +328,14 @@ class Service:
             "id": device.id, "name": device.label, "user": user.name if user else device.user, "here": device.here, "created": device.created,
             "clients": [client.name for client in self.clients.all() if client.id in device.clients],
             "space": names.get(device.space or ""), "spaces": {names[space]: "add" if add else "read" for space, add in device.spaces.items() if space in names},
+            "more": [names[space] for space in (self._offers(user) if user else ()) if space not in device.spaces],
             "public_folders": list(device.public_folders),
         }  # fmt: skip
+
+    def _offers(self, user: User) -> list[str]:
+        """The spaces a user can give their devices, their own first: those they have a role in, but no device's own."""
+        own, names = self.devices.user_space(user.id), self.instance.spaces()
+        return sorted((space for space in user.spaces if space in names and not self.devices.of_space(space)), key=lambda space: (space != own, names[space]))
 
     def remove_clients(self, clients: Collection[str]) -> None:
         """Removes clients, by their IDs, so their tokens stop working at the next request."""

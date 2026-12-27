@@ -81,6 +81,7 @@
 | `knowr client remove NAME` | Remove a client, so its token stops working |
 | `knowr device list` | List your [devices](spaces.md), with the spaces each one gets, the clients on it, and its public folders |
 | `knowr device set DEVICE [--space S] [--add] [--no-space S] [--public-folder FOLDER] [--no-public-folder FOLDER]` | Give a device [spaces](spaces.md#choose-what-a-device-gets) to read, or with `--add`, to add to as well, or take one away; or mark a [folder that other people can read](spaces.md#folders-that-other-people-can-read) |
+| `knowr device approve CODE [--name NAME] [--space S] [--rules]` | Connect a device that asks to, by the code on its screen. A new one can read your own space, or the ones you name |
 | `knowr device rename DEVICE NAME` | Give a device another name |
 | `knowr device remove DEVICE` | Remove a device and its clients, so their tokens stop working |
 | `knowr link` | List the knowrs on other devices that this one gets [copies](spaces.md#keep-copies-for-when-the-other-knowr-is-off) from |

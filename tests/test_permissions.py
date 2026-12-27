@@ -144,9 +144,9 @@ def test_every_route_says_what_it_needs():
     for method, path, _, need in ROUTES + SIGN_IN_ROUTES + ADMIN_ROUTES + PORT_ROUTES:
         assert need in WHO, (method, path)
         assert ("{space}" in path) == (need not in ("nothing", "anyone", "user", "admin")) or path in ("/v0/vacuum", "/v0/model"), (method, path)
-    assert [path for _, path, _, need in ROUTES + SIGN_IN_ROUTES + ADMIN_ROUTES + PORT_ROUTES if need == "nothing"] == ["/v0/health", "/v0/sign-in", "/v0/setup"]
+    assert [path for _, path, _, need in ROUTES + SIGN_IN_ROUTES + ADMIN_ROUTES + PORT_ROUTES if need == "nothing"] == ["/v0/health", "/v0/sign-in", "/v0/setup", "/v0/connect", "/v0/connect/tokens"]
     changes = {(method, path.removeprefix("/v0/admin/")) for method, path, _, need in ADMIN_ROUTES if need == "user" and method != "GET"}
-    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "default-space"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}"), ("POST", "spaces"), ("POST", "devices/{device}"), ("DELETE", "devices/{device}")}
+    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "default-space"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}"), ("POST", "spaces"), ("POST", "devices/{device}"), ("DELETE", "devices/{device}"), ("POST", "asking"), ("POST", "asking/approve"), ("POST", "asking/refuse")}
 
 
 def test_a_page_somewhere_else_is_refused_even_with_a_token(knowr):
@@ -195,6 +195,7 @@ def test_a_clients_permissions_change_at_once_and_its_token_stays(team):
 
 
 def test_a_distill_client_works_only_in_its_spaces(team):
+    team.client("beside", "write", "crew", device="laptop2")
     added = team.local("POST", "/v0/admin/clients", {"name": "crews", "type": "distill", "spaces": ["crew"]}, headers=team.owner).body
     change = lambda **body: team.local("POST", f"/v0/admin/clients/{added['client']['id']}", body, headers=team.owner)
     distill = lambda space: team.http("POST", f"/v0/s/{space}/distill", {}, token=added["token"]).status
@@ -202,7 +203,7 @@ def test_a_distill_client_works_only_in_its_spaces(team):
     assert (added["client"]["spaces"], added["client"]["every_space"], added["client"]["user"]) == (["crew"], False, None)
     assert (distill("crew"), distill("me"), distill("_"), listed()) == (200, 404, 200, ["crew"])
     assert (every := change(every_space=True).body["client"])["every_space"] and every["spaces"] == []
-    assert (distill("crew"), distill("me")) == (200, 200) and {"crew", "me"} < set(listed()), "each device's own too"
+    assert (distill("crew"), distill("me")) == (200, 200) and {"crew", "me", "laptop2"} <= set(listed()), "each device's own too"
     assert change(spaces=["me"]).body["client"]["spaces"] == ["me"] and (distill("crew"), distill("me")) == (404, 200)
     for body, status in (({"spaces": []}, 400), ({"spaces": ["nowhere"]}, 404), ({"spaces": ["me"], "every_space": True}, 400), ({"every_space": False}, 400), ({"permissions": ["ask"]}, 400)):
         assert change(**body).status == status, body

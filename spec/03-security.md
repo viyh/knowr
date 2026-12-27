@@ -15,7 +15,7 @@ Spaces are the only access boundary; there are no per-page or per-claim permissi
 
 ## Authentication
 
-- **Every request says who sent it,** with `Authorization: Bearer <value>`. The port takes a client's token, and the local socket also a sign-in's key. Without one, only `/v0/health` answers, and on the socket also signing in and the first setup. No setting turns this off.
+- **Every request says who sent it,** with `Authorization: Bearer <value>`. The port takes a client's token, and the local socket also a sign-in's key. Without one, only `/v0/health` answers, on the port also [a device that asks to connect](#connecting-a-device), and on the socket also signing in and the first setup. No setting turns this off.
 - **The limit:** whoever can run `docker exec` (or `kubectl exec`) in the container, or read the data folder, can read everything in it and can choose a new password. knowr doesn't guard against them. The socket's folder is open only to knowr's own user, so other containers that share the volume can't connect unless they run as that user.
 - **No default credentials:** the first start makes an owner with no password. Until they choose one, no one can sign in.
 
@@ -73,6 +73,19 @@ A device is a laptop, a server, or anything else that a user's agents and vacuum
 - **Removing:** `knowr device remove` removes the device's clients too. Its entry stays, with `removed` and its own space, so what it sent still has a name, and another device can take the name. Removing a user removes their devices.
 - **From before devices:** at the start, a client that's on no device goes on its user's device with the name of the computer it was added for (`computer` in `clients.yaml`, which isn't used otherwise), or with none, on the one above. The first time, if knowr's own has no name and all of the owner's clients were on one computer, that's the one.
 - **From before devices had spaces:** the owner's default space becomes the own space of the device that knowr runs on. If a client on another of the owner's devices has it too, it becomes the owner's own space instead, and if anyone else has a role in it, it's shared. Every other space is shared, for the devices whose clients had it, to add to if one of them could. A client that had fewer than its device keeps its list. So no device gets a space that nothing on it had.
+
+### Connecting a device
+
+A device can ask for its tokens, in place of someone copying them. It shows a code, and someone signed in types that code in the web UI or with `knowr device approve CODE`, on the computer that knowr runs on. It follows the device flow of [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628.txt).
+
+- **A request** (`POST /v0/connect`, on the port, with no token) names the device and up to 8 clients: agents that knowr knows, by their tool, and a vacuum. It can't name a space or a permission, and one that does is refused. It gets a code to show and a secret to keep.
+- **The code** has 8 letters that spell no word, works once, and lasts 10 minutes. After 5 wrong ones, that user waits, as after wrong passwords.
+- **Only someone signed in can approve,** and the device is theirs. They see the name it gives itself, which they can change, what it asks to connect, and what it would get. Nothing lists the requests that wait: `GET asking` only counts them.
+- **A new device** can read its user's own space, or only the spaces they pick. **One they have already,** by its name, keeps what it gets. Agents get `ask` and `tell`, and `rules` only if it's picked.
+- **A client that's there already,** with the same tool and name on that device, keeps its ID, its spaces, and what it may do, and gets a new token.
+- **The tokens** are made when the device picks them up (`POST /v0/connect/tokens` with its secret), once. Until then, a client that's replaced keeps its old one.
+- **Limits:** 20 requests wait at once. A request is at most 4 KiB, and has 5 seconds to arrive. They're kept only in memory, so a restart ends them.
+- **The access log** has each request, approval, refusal, and pickup, with the device's name, and never a code, a secret, or a token.
 
 ## Where tokens are kept
 

@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Any
@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from knowr import archive, browse, choice, connect, copies, distill, erase, files, hooks, intake, keywords, lint, passwords, review, settings, settle, setup, waiting
+from knowr import archive, browse, choice, connect, connecting, copies, distill, erase, files, hooks, intake, keywords, lint, passwords, review, settings, settle, setup, waiting
 from knowr.access import TYPES, Record, records, sent_by
 from knowr.activity import MOST, PAGE, USED_DAYS, Filter
 from knowr.ask import Narrow
@@ -33,6 +33,8 @@ from knowr.worksheets import DEFRAG_INSTRUCTIONS, INSTRUCTIONS as INTERPRET
 
 SINCE = re.compile(r"([1-9][0-9]{0,4})([hdw])")
 MAX_BODY = 8 * 1024 * 1024
+MAX_SMALL, SMALL_WAIT = 4096, 5
+"""The bytes, and the seconds to arrive, of a request that anyone can send."""
 SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet", "defrag-operations", "instructions", "defrag", "access", "debug")
 HOOKS = ("session", "prompt")
 """What a hook asks for: context for a session's start, or for a prompt."""
@@ -928,6 +930,85 @@ async def remove_link(request: Request) -> JSONResponse:
     return JSONResponse({"url": link.url})
 
 
+@records("device", "request")
+async def ask_to_connect(request: Request) -> JSONResponse:
+    """Takes a device's request to connect what's on it, from anyone, and returns the code that someone signed in has to
+    type, and the secret that picks up the tokens. It names only the device and what to connect."""
+    service, body = _service(request), _fields(await _small(request), {"device": (str,), "clients": (list,)})
+    wanted = [_fields(one, {"type": (str,), "tool": (str,), "name": (str,)}, "each of clients: ") for one in body.get("clients") or ()]
+    asking, secret = await run_in_threadpool(service.connecting.ask, body.get("device") or "", wanted)
+    _record(request).targets = [asking.device]
+    return JSONResponse({"code": connecting.shown(asking.code), "secret": secret, "seconds": connecting.LASTS, "every": connecting.EVERY})
+
+
+@records("device", "connect")
+async def pick_up_tokens(request: Request) -> JSONResponse:
+    """Tells the device with this secret whether it still waits or was refused, or gives it its tokens, once."""
+    service, body = _service(request), _fields(await _small(request), {"secret": (str,)})
+    found = await run_in_threadpool(service.picked_up, body.get("secret") or "")
+    if found["status"] == "waiting":
+        _record(request).recorded = False
+    else:
+        _record(request).targets = [found["device"]] if "device" in found else []
+    return JSONResponse(found)
+
+
+async def count_asking(request: Request) -> JSONResponse:
+    """How many devices are asking to connect. Which ones is only for someone with the code."""
+    service, _ = _context(request)
+    return JSONResponse({"waiting": await run_in_threadpool(service.connecting.count)})
+
+
+async def look_at_asking(request: Request) -> JSONResponse:
+    """What the device with this code asks for, and what it would get."""
+    service, caller, body = await _typed(request, {"name": (str,)})
+    with_code = lambda asking: service.joining(asking, _user(caller), body.get("name"))
+    return JSONResponse(await run_in_threadpool(_decide, service, caller, body, with_code))
+
+
+@records("device", "approve")
+async def approve_asking(request: Request) -> JSONResponse:
+    """Connects the device with this code, as the user's. A new one gets these spaces to read, or the user's own."""
+    service, caller, body = await _typed(request, {"name": (str,), "spaces": (list,), "rules": (bool,)})
+    spaces = body.get("spaces")
+    if not all(isinstance(which, str) for which in spaces or ()):
+        raise ApiError(400, "spaces is a list of names")
+    join = lambda asking: service.join(asking, _user(caller), body.get("name"), spaces, bool(body.get("rules")))
+    device = await run_in_threadpool(_decide, service, caller, body, join)
+    _record(request).targets = [device.id, device.label]
+    note = await run_in_threadpool(service.left_out, device.space, caller) if device.space else None
+    return JSONResponse({"device": await run_in_threadpool(service.shown_device, device), "note": note})
+
+
+@records("device", "refuse")
+async def refuse_asking(request: Request) -> JSONResponse:
+    """Refuses the device with this code, which it's told."""
+    service, caller, body = await _typed(request, {})
+
+    def refuse(asking: connecting.Asking) -> str:
+        asking.refused = True
+        return asking.device
+
+    device = await run_in_threadpool(_decide, service, caller, body, refuse)
+    _record(request).targets = [device]
+    return JSONResponse({"refused": device})
+
+
+async def _typed(request: Request, more: dict[str, tuple[type, ...]]) -> tuple[Service, Caller, dict]:
+    """The service, who sent a request about a device that asks to connect, and its body, which has the code."""
+    service, caller = _context(request)
+    body = _fields(await _body(request), {"code": (str,), **more})
+    if not body.get("code"):
+        raise ApiError(400, "code is required: the one that the device shows")
+    return service, caller, body
+
+
+def _decide(service: Service, caller: Caller, body: dict, what: Callable[[connecting.Asking], Any]) -> Any:
+    """What this does with the request that has the code in the body."""
+    with service.connecting.typed(body["code"], _user(caller).id) as asking:
+        return what(asking)
+
+
 async def list_users(request: Request) -> JSONResponse:
     service, _ = _context(request)
     names = await run_in_threadpool(service.instance.spaces)
@@ -1416,25 +1497,34 @@ def _by(request: Request) -> str:
     return _user(_context(request)[1]).name
 
 
-async def _body(request: Request) -> Any:
+async def _small(request: Request) -> Any:
+    """The body of a request that anyone can send, which has to be short and arrive soon."""
+    try:
+        async with asyncio.timeout(SMALL_WAIT):
+            return await _body(request, MAX_SMALL)
+    except TimeoutError:
+        raise ApiError(408, "the request took too long to arrive") from None
+
+
+async def _body(request: Request, most: int = MAX_BODY) -> Any:
     media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if media_type != "application/json":
         raise ApiError(415, "send the request body as application/json")
     try:
-        return json.loads(await _raw_body(request), parse_constant=_no_constant)
+        return json.loads(await _raw_body(request, most), parse_constant=_no_constant)
     except (ValueError, RecursionError):
         raise ApiError(400, "the request body isn't valid JSON") from None
 
 
-async def _raw_body(request: Request) -> bytes:
+async def _raw_body(request: Request, most: int = MAX_BODY) -> bytes:
     length = request.headers.get("content-length")
-    if length is not None and (not length.isdigit() or int(length) > MAX_BODY):
-        raise ApiError(413, f"the request body is larger than {MAX_BODY:,} bytes")
+    if length is not None and (not length.isdigit() or int(length) > most):
+        raise ApiError(413, f"the request body is larger than {most:,} bytes")
     chunks, size = [], 0
     async for chunk in request.stream():
         size += len(chunk)
-        if size > MAX_BODY:
-            raise ApiError(413, f"the request body is larger than {MAX_BODY:,} bytes")
+        if size > most:
+            raise ApiError(413, f"the request body is larger than {most:,} bytes")
         chunks.append(chunk)
     return b"".join(chunks)
 

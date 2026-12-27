@@ -27,6 +27,7 @@ from knowr.ask import AskError
 from knowr.callers import ADMIN, ANYONE, NOTHING, USER, Caller
 from knowr.children import Adapter, WebUI
 from knowr.clients import ClientError
+from knowr.connecting import ConnectingError, Full, Gone
 from knowr.devices import DeviceError
 from knowr.git import Moved
 from knowr.health import HealthError
@@ -90,9 +91,13 @@ async def _bad_request(request: Request, error: Exception) -> JSONResponse:
 
 async def _too_many(request: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, Wait)
-    answer = _error(429, str(error), reason="wrong-passwords")
+    answer = _error(429, str(error), reason=f"wrong-{error.what}")
     answer.headers["Retry-After"] = str(error.seconds)
     return answer
+
+
+async def _full(request: Request, error: Exception) -> JSONResponse:
+    return _error(429, str(error))
 
 
 async def _not_found(request: Request, error: Exception) -> JSONResponse:
@@ -121,6 +126,9 @@ EXCEPTION_HANDLERS = {
     ClientError: _bad_request,
     DeviceError: _bad_request,
     LinkError: _bad_request,
+    ConnectingError: _bad_request,
+    Full: _full,
+    Gone: _not_found,
     users.UserError: _bad_request,
     Wait: _too_many,
     PasswordError: _bad_request,
@@ -155,7 +163,7 @@ class Guard:
                 return await _error(403, "requests from browsers aren't allowed")(scope, receive, send)
         state = scope.setdefault("state", {})
         state["caller"] = None
-        if scope["path"] not in (OPEN_ON_SOCKET if self.local else OPEN):
+        if scope["path"] not in (OPEN_ON_SOCKET if self.local else OPEN_ON_PORT):
             scheme, _, value = headers.get("authorization", "").partition(" ")
             presented = value.strip() if scheme.lower() == "bearer" else ""
             try:
@@ -346,6 +354,10 @@ ADMIN_ROUTES: list[tuple[str, str, Callable, str]] = [
     ("GET", "/v0/admin/links", api.list_links, ADMIN),
     ("POST", "/v0/admin/links", api.add_link, ADMIN),
     ("DELETE", "/v0/admin/links/{link}", api.remove_link, ADMIN),
+    ("GET", "/v0/admin/asking", api.count_asking, USER),
+    ("POST", "/v0/admin/asking", api.look_at_asking, USER),
+    ("POST", "/v0/admin/asking/approve", api.approve_asking, USER),
+    ("POST", "/v0/admin/asking/refuse", api.refuse_asking, USER),
     ("GET", "/v0/admin/users", api.list_users, ADMIN),
     ("POST", "/v0/admin/users", api.add_user, ADMIN),
     ("POST", "/v0/admin/users/{user}", api.change_user, ADMIN),
@@ -399,14 +411,15 @@ ADMIN_ROUTES: list[tuple[str, str, Callable, str]] = [
 ]
 """What only the socket serves, and only to someone who signed in, whatever a client was given."""
 
-PORT_ROUTES: list[tuple[str, str, Callable, str]] = [(method, "/mcp", api.mcp_endpoint, ANYONE) for method in ("GET", "POST", "DELETE")]
-"""What only the port serves."""
+PORT_ROUTES: list[tuple[str, str, Callable, str]] = [
+    *((method, "/mcp", api.mcp_endpoint, ANYONE) for method in ("GET", "POST", "DELETE")),
+    ("POST", "/v0/connect", api.ask_to_connect, NOTHING),
+    ("POST", "/v0/connect/tokens", api.pick_up_tokens, NOTHING),
+]
+"""What only the port serves: MCP, and how a device asks to connect and picks up its tokens."""
 
-OPEN = frozenset(path for _, path, _, need in ROUTES if need == NOTHING)
-"""What answers a request from no one."""
-
-OPEN_ON_SOCKET = OPEN | frozenset(path for _, path, _, _ in SIGN_IN_ROUTES)
-"""The same, on the socket."""
+OPEN_ON_PORT, OPEN_ON_SOCKET = (frozenset(path for _, path, _, need in ROUTES + more if need == NOTHING) for more in (PORT_ROUTES, SIGN_IN_ROUTES))
+"""What answers a request from no one, on each listener."""
 
 
 def _needing(endpoint: Callable, need: str, user: bool) -> Callable:

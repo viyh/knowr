@@ -109,6 +109,12 @@ def build_parser() -> argparse.ArgumentParser:
     device = commands.add_parser("device", help="manage your devices, and the spaces each one gets")
     device_actions = device.add_subparsers(dest="action", metavar="ACTION", required=True)
     device_actions.add_parser("list", help="list devices, with the spaces each one gets and the clients on it")
+    approved = device_actions.add_parser("approve", help="connect a device that asks to, by the code on its screen")
+    approved.add_argument("code", help="such as WDJB-MJHT")
+    approved.add_argument("--name", help="call it this, in place of the name it gives itself")
+    approved.add_argument("--space", action="append", default=[], dest="spaces", help="a space that a new device can read, besides its own (default: user, for your own); repeat for more, or device for none")
+    approved.add_argument("--rules", action="store_true", help="let its agents set rules")
+    approved.add_argument("--yes", action="store_true", help="don't ask first")
     placed = device_actions.add_parser("set", help="give a device a space, take one from it, or mark a public folder on it, from the next request of what's on it")
     placed.add_argument("device", help="its name or ID")
     placed.add_argument("--space", action="append", default=[], dest="spaces", help="a space it gets, or user for your own; repeat for more")
@@ -577,6 +583,8 @@ def cmd_device(args: argparse.Namespace) -> int:
     if args.action == "rename":
         renamed = client.post("admin", "devices", args.device, body={"name": args.name})
         print(f"{renamed['before']} is now named {renamed['device']['name']}.")
+    elif args.action == "approve":
+        return _approve_device(client, args)
     elif args.action == "set":
         if args.add and not args.spaces:
             raise UsageError("--add goes with --space")
@@ -592,6 +600,40 @@ def cmd_device(args: argparse.Namespace) -> int:
     else:
         found = client.get("admin", "devices")["devices"]
         _table([("ID", "NAME", "USER", "SPACES", "CLIENTS", "PUBLIC FOLDERS"), *((device["id"], device["name"], device["user"], _gets(device), ", ".join(device["clients"]) or "-", ", ".join(device["public_folders"]) or "-") for device in found)])
+    return 0
+
+
+def _approve_device(client: Client, args: argparse.Namespace) -> int:
+    if not args.yes and not sys.stdin.isatty():
+        raise UsageError("approving a device needs a terminal, or --yes")
+    named = {"name": args.name} if args.name else {}
+    found = client.post("admin", "asking", body={"code": args.code, **named})
+    device, wanted = found["device"], [one["label"] for one in found["clients"]]
+    listed = " and ".join(filter(None, (", ".join(wanted[:-1]), wanted[-1])))
+    print(f"{found['name']}, {'a device you have already' if device else 'a new device'}, asks to connect {listed}.")
+    if replaced := [one["replaces"] for one in found["clients"] if one["replaces"]]:
+        print(f"{', '.join(replaced)} {'keeps its' if len(replaced) == 1 else 'keep their'} spaces and permissions, with a new token. The old one stops working.")
+    picked = args.spaces
+    if device:
+        print(f"It gets {_gets(device)}.")
+    else:
+        picked = picked or (["user"] if any(found["spaces"].values()) else ["device"])
+        own = next((space for space, own in found["spaces"].items() if own), "user")
+        read = [own if space == "user" else space for space in picked if space not in ("device", "_")]
+        print("It gets a space of its own" + (f", and can read {', '.join(read)}." if read else "."))
+    if args.rules or any("rules" in one["permissions"] for one in found["clients"]):
+        print("Its agents can set rules.")
+    if not args.yes:
+        print("Go on only if you started this, and the code is on that device's screen now.")
+        if input("Connect it? [y/N] ").strip().lower() not in ("y", "yes"):
+            client.post("admin", "asking", "refuse", body={"code": args.code})
+            print("It isn't connected.")
+            return 1
+    body = {"code": args.code, **named, "rules": args.rules, **({"spaces": picked} if picked else {})}
+    joined = client.post("admin", "asking", "approve", body=body)
+    print(f"{joined['device']['name']} is connected. It finishes by itself in a few seconds.")
+    if joined["note"]:
+        print(f"{joined['note']}.")
     return 0
 
 
