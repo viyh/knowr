@@ -33,8 +33,10 @@ If the shell can't find `knowr`, use `~/.local/bin/knowr`. If the container has 
 | See what changed lately | `knowr recent` |
 | See one change | `knowr show CHANGE` |
 | Undo a change | `knowr undo CHANGE --reason TEXT` |
+| Set aside a claim or page that searches should leave out, or bring it back | `knowr archive TARGET`, `knowr unarchive TARGET` |
 | See the models, and which one distills | `knowr model list` |
-| Pause or resume distilling or the vacuum | `knowr pause distill`, `knowr resume vacuum` |
+| Choose the model that distills | `knowr model use NAME` |
+| Pause, resume, or restart distilling or the vacuum | `knowr pause distill`, `knowr resume vacuum`, `knowr restart distill` |
 | Look for stale claims and other problems | `knowr lint` |
 | Gather scattered claims and merge repeated ones | `knowr defrag` |
 
@@ -43,7 +45,7 @@ The [reference](docs/reference.md) has every command and setting, and [Maintaini
 ## When something's wrong
 
 1. Open the web UI's Health page, which shows each part's status and what's wrong with it.
-2. Read the logs: `docker logs knowr`, and `knowr-distill` or `knowr-vacuum` if they're running. `logs/access` in the data folder has a line for every request ([See what was used](docs/maintaining.md#see-what-was-used)).
+2. Read the logs: `docker logs knowr`, and `knowr-distill` or `knowr-vacuum` if they're running. `logs/access` in the data folder has a line for everything knowr was asked or did, but not what was asked or answered. The web UI's Activity page shows it, with filters ([See what was used](docs/maintaining.md#see-what-was-used)).
 3. If knowr doesn't start, the last lines of its log name the file and the setting it can't use.
 4. [Troubleshooting](docs/troubleshooting.md) lists common problems and what to do.
 
@@ -54,7 +56,8 @@ The [reference](docs/reference.md) has every command and setting, and [Maintaini
 - Erasing a source. It can't be undone, so the person runs `knowr erase` themselves; you can show them what would go with `--dry-run`.
 - Removing the container without knowing where its data is. It's safe only if `/data` is a folder or volume that stays.
 - Publishing a port on anything but `127.0.0.1`.
-- Adding a model that isn't on their computer, since it's sent what it distills.
+- Adding or choosing a model that isn't on their computer, since it's sent what it distills.
+- Turning on the debug log (`logs.debug`), or reading it in `logs/debug`. It holds their prompts, and what knowr answered.
 - Adding a folder to the vacuum. Choose only folders whose files they wrote: a repository cloned from someone else has that person's rules in it.
 
 Never print or read `tokens.yaml`, `sessions.json`, or any `.key` file in the data folder.
