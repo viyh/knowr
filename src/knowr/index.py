@@ -22,7 +22,7 @@ from knowr.pages import Page, parse_page
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "13"
+SCHEMA_VERSION = "14"
 FILE_MODES = ("100644", "100755")
 VECTOR_BATCH = 64
 QUICK = 256
@@ -43,7 +43,7 @@ CREATE TABLE keyword (page VARCHAR, section INTEGER, term VARCHAR, weight DOUBLE
 CREATE TABLE fact_claim_version (claim_id VARCHAR, page VARCHAR, section VARCHAR[], text VARCHAR,
     valid_from VARCHAR, valid_until VARCHAR, recorded_from TIMESTAMP, recorded_to TIMESTAMP, status VARCHAR,
     replaced_by VARCHAR, reason VARCHAR, strength VARCHAR, reviewer VARCHAR, commit VARCHAR, disputes VARCHAR[], said_from TIMESTAMP,
-    edited TIMESTAMP);
+    edited TIMESTAMP, trimmed BOOLEAN);
 CREATE VIEW current_claim AS SELECT * REPLACE (said_from AS recorded_from) FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL;
 CREATE VIEW kept_claim AS SELECT * REPLACE (said_from AS recorded_from) FROM fact_claim_version WHERE status IN ('current', 'archived') AND recorded_to IS NULL;
 CREATE TABLE claim_source (claim_id VARCHAR, raw_path VARCHAR, line_from INTEGER, line_to INTEGER, kept BOOLEAN);
@@ -110,6 +110,8 @@ class Version:
     """When it was recorded, not counting times it was archived or brought back."""
     edited: datetime | None = None
     """When a person wrote its text on the page themselves, if they did."""
+    trimmed: bool = False
+    """Whether a check replaced it, with the part of it that still holds."""
 
     def row(self, archived: Container[str] = ()) -> tuple:
         """The version as the index holds it. A dispute with an archived claim is left out."""
@@ -117,7 +119,7 @@ class Version:
             self.claim_id, self.page, list(self.section), self.text, self.valid_from, self.valid_until,
             self.recorded_from, self.recorded_to, self.status, self.replaced_by, self.reason, self.strength, self.reviewer, self.commit,
             [other for other in self.state.disputes if other not in archived] if self.state else [],
-            self.said_from or self.recorded_from, self.edited,
+            self.said_from or self.recorded_from, self.edited, self.trimmed,
         )  # fmt: skip
 
 
@@ -130,6 +132,7 @@ class Commit:
     trust: str
     removes: dict[str, str]
     changes: tuple[tuple[str, str | None], ...]
+    channel: str = ""
 
 
 @dataclass
@@ -196,7 +199,7 @@ class History:
             self.closed.append(current)
             status, by, reason = self._ending(claim_id, commit)
             ended = _version(claim_id, current.page, current.state, commit, status, current.strength, current.reviewer)
-            ended.replaced_by, ended.reason = by, reason
+            ended.replaced_by, ended.reason, ended.trimmed = by, reason, by is not None and commit.channel == "check"
             self.open[claim_id] = ended
 
     def _ending(self, claim_id: str, commit: Commit) -> tuple[str, str | None, str | None]:
@@ -450,11 +453,11 @@ class Index:
         pages = {path: claim_states(page) for path, page in self._read_pages(self.repo.tree(commit)).items()}
         pages = {path: claims for path, claims in pages.items() if claims}
         history = History(pages=pages)
-        columns = "claim_id, page, section, text, valid_from, valid_until, recorded_from, status, strength, reviewer, commit, replaced_by, reason, said_from, edited"
+        columns = "claim_id, page, section, text, valid_from, valid_until, recorded_from, status, strength, reviewer, commit, replaced_by, reason, said_from, edited, trimmed"
         for row in con.execute(f"SELECT {columns} FROM fact_claim_version WHERE recorded_to IS NULL").fetchall():
-            claim_id, page, section, text, valid_from, valid_until, recorded, status, strength, reviewer, made, by, reason, said, edited = row
+            claim_id, page, section, text, valid_from, valid_until, recorded, status, strength, reviewer, made, by, reason, said, edited, trimmed = row
             version = Version(claim_id, page, tuple(section), text, valid_from, valid_until, recorded, status, strength, reviewer, made)
-            version.replaced_by, version.reason, version.said_from, version.edited = by, reason, said, edited
+            version.replaced_by, version.reason, version.said_from, version.edited, version.trimmed = by, reason, said, edited, trimmed
             if status in KEPT:
                 version.state = pages.get(page, {}).get(claim_id)
                 if version.state is None:
@@ -481,6 +484,7 @@ class Index:
             "%(trailers:key=Knowr-Decision,valueonly,separator=%x1d)",
             "%(trailers:key=Knowr-Trust,valueonly,separator=%x1d)",
             "%(trailers:key=Knowr-Remove,valueonly,separator=%x1d)",
+            "%(trailers:key=Knowr-Channel,valueonly,separator=%x1d)",
         ]  # fmt: skip
         out = self.repo.run_bytes(
             "log", "--first-parent", "--reverse", "--root", "--diff-merges=first-parent", "--no-renames",
@@ -489,7 +493,7 @@ class Index:
         commits = []
         for chunk in out.split("\x1e")[1:]:
             head, _, rest = chunk.partition("\x1f\0")
-            commit_id, parents, seconds, decision, trust, remove = head.split("\x1f")[:6]
+            commit_id, parents, seconds, decision, trust, remove, channel = head.split("\x1f")[:7]
             tokens = rest.lstrip("\n").split("\0")
             changes = []
             position = 0
@@ -518,6 +522,7 @@ class Index:
                     trust.split("\x1d")[0].strip(),
                     removes,
                     tuple(changes),
+                    channel.split(" ")[0].strip(),
                 )
             )
         return commits

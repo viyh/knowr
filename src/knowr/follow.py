@@ -301,9 +301,10 @@ def to_check(space: Space, index: Index) -> list[Group]:
     files do now, or what a person took out."""
     standing = look(space, index)
     with index.reading() as snapshot:
-        rows, skip, looked = close.claims(snapshot.con) + close.reworded(snapshot.con), disputed(snapshot.con), before(space, snapshot.con)
+        facts = distill.known(snapshot.con, space.approvals)
+        yours, dates = {claim_id for claim_id, info in facts.items() if info.yours}, {claim_id: info.since for claim_id, info in facts.items() if not info.yours}
+        rows, skip, looked = close.claims(snapshot.con) + close.reworded(snapshot.con, yours), disputed(snapshot.con), before(space, snapshot.con)
         settings, rules = snapshot.config, projects.rules(snapshot.con, approvals.your_files(space.approvals))
-        dates = {claim_id: info.since for claim_id, info in distill.known(snapshot.con, space.approvals).items() if not info.yours}
     _, partly = taken_out(standing)
     found = [
         Group("check", (claim_id,), gone=new, still=still)

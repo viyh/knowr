@@ -285,7 +285,7 @@ def _defrag(snapshot: Snapshot, worksheet_id: str, change_id: str, base: str, he
         document["pages"] = [details[page] for page in shown]
     if group.kind == "check":
         was: dict[str, list[str]] = {}
-        for claim_id, _, text, _, _ in close.reworded(snapshot.con):
+        for claim_id, _, text, _, _ in close.reworded(snapshot.con, {claim_id for claim_id, info in facts.items() if info.yours}):
             was.setdefault(claim_id, []).append(text)
         claims = [_told(entry, facts, was.get(entry["id"], [])[:WAS]) for entry in claims if entry["id"] in facts]
     document |= {

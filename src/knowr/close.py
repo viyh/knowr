@@ -3,7 +3,7 @@ fragmented a space is, and which claims and pages may belong together."""
 
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from urllib.parse import unquote
 
@@ -144,22 +144,25 @@ def claims(con) -> list[tuple]:
     ).fetchall()
 
 
-def reworded(con) -> list[tuple]:
+def reworded(con, yours: Collection[str] = ()) -> list[tuple]:
     """What claims said before they changed, as claims() has them, newest first, each under the ID of the claim there
-    now. A claim merged into another counts for none."""
+    now. A claim merged into another counts for none, and neither does one that a check trimmed since, unless it's in
+    yours, the claims a person wrote: a newer fact outdated its words, and other claims may still say how it was."""
     rows = con.execute(
-        "SELECT f.claim_id, f.replaced_by, f.page, f.text, v.v, f.reason FROM fact_claim_version f LEFT JOIN vector v ON v.passage = f.text "
+        "SELECT f.claim_id, f.replaced_by, f.page, f.text, v.v, f.reason, f.trimmed FROM fact_claim_version f LEFT JOIN vector v ON v.passage = f.text "
         "WHERE f.status = 'replaced' AND f.recorded_to IS NULL AND f.replaced_by IS NOT NULL ORDER BY f.recorded_from DESC, f.claim_id"
     ).fetchall()
     after = {row[0]: row[1] for row in rows}
+    trims = {row[0] for row in rows if row[6]}
     found = []
-    for claim_id, by, page, text, vector, reason in rows:
+    for claim_id, by, page, text, vector, reason, _ in rows:
         if not (reason or "").endswith(MERGED):
             seen = {claim_id}
             while by in after and by not in seen:
                 seen.add(by)
                 by = after[by]
-            found.append((by, page, text, vector, None))
+            if by in yours or not seen & trims:
+                found.append((by, page, text, vector, None))
     return found
 
 

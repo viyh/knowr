@@ -448,6 +448,20 @@ def test_a_check_shows_what_a_claim_said_before(service):
     assert checked(service, group, {"op": "remove_claim", "claim": note, "by": rule, "reason": "Any day now."})["status"] == "applied", "nothing checkable is lost, so it isn't asked again"
 
 
+def test_what_a_check_trimmed_from_a_note_doesnt_outdate_other_claims(service, search_model):
+    first, later = "The pond is low, at 40 cm, and the pump is fine.", "The pond is at 70 cm, and full."
+    note, now, record = told(service, NOTES, first, later, "In June the pond was at 40 cm, which is low.", where=SHED)
+    [note] = checked(service, close.Group("check", (note, now)), {"op": "replace_claim", "claim": note, "text": "The pump is fine.", "by": now, "reason": "It's full now."})["added"]
+    space, index = here(service), service.index(here(service))
+    change = intake.tell(space, close.Group("check", (note, now, record)).text(), channel="check")["change"]
+    assert not any("was" in entry for entry in distill.worksheet(index, service.worksheets, change).document["claims"])
+    with index.reading() as snapshot:
+        assert close.reworded(snapshot.con) == [] and [row[2] for row in close.reworded(snapshot.con, {note})] == [first]
+    index.rebuild()
+    with index.reading() as snapshot:
+        assert close.reworded(snapshot.con) == [], "a rebuilt index knows it too"
+
+
 def test_a_check_that_removes_a_claim_is_asked_once_about_the_rest_of_it(service):
     [note] = told(service, NOTES, API, where="pages/reference/press.md")
     [mine] = told(service, MINE, "The press API listens on port 4250.", where="pages/reference/press.md")
