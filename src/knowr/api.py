@@ -26,6 +26,7 @@ from knowr.instance import Space, SpaceError, SpaceTaken, current_timezone, is_p
 from knowr.pages import KINDS
 from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, RULES, TELL, VIEW, role_allows
 from knowr.places import Place
+from knowr.projects import MAX_FOLDER
 from knowr.service import DEFAULT_PATH_SPACE, LOCKED, ApiError, Service, StartError, check_files, log
 from knowr.sign_ins import KINDS as SIGN_IN_KINDS
 from knowr.users import User, UserError
@@ -149,8 +150,16 @@ async def hook_endpoint(request: Request) -> Response:
     event, body = asked
     record.client, record.client_version, record.interface = hooks.TOOLS[tool], None, "hook"
     record.session = event.session
+    if (device := request.state.caller.device) and (public := next(filter(device.public, _folders(request, body.get("folder"))), None)):
+        body["folder"] = public
     found = await _answered(request, service, body)
     return Response(hooks.printed(tool, event, found) or hooks.nothing(tool), media_type="application/json")
+
+
+def _folders(request: Request, told: str | None) -> list[str]:
+    """A session's folder as its agent tells it, then as the hook does, which can be by other paths."""
+    said = [value.encode("latin-1").decode("utf-8", "replace") for value in request.headers.getlist("knowr-folder")]
+    return [folder for folder in (told, *said) if folder and folder.startswith("/") and len(folder) <= MAX_FOLDER]
 
 
 @records("tell")

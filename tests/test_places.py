@@ -248,6 +248,9 @@ def test_a_hook_in_a_public_folder_brings_only_what_belongs_there(filled):
     assert filled.cli("device", "set", "laptop2", "--public-folder", "~/src/kiln-app").returncode == 0
     sent = lambda cwd, **more: filled.http("POST", "/v0/s/_/hook/codex", json.dumps({"session_id": "s1", "hook_event_name": "UserPromptSubmit", "prompt": "Where are the kiln drawings kept on this laptop?", "cwd": cwd} | more).encode(), token=filled.away).body or {}
     assert "drawings" in json.dumps(sent("/home/alice/src/notes")) and sent("/home/alice/src/kiln-app") == sent("/Users/alice/src/kiln-app/docs") == {}
+    assert sent("/home/alice/SRC/Kiln-App") == {}
+    linked = lambda *folders: filled.http("POST", "/v0/s/_/hook/codex", json.dumps({"session_id": "s1", "hook_event_name": "UserPromptSubmit", "prompt": "Where are the kiln drawings kept on this laptop?", "cwd": "/home/alice/work"}).encode(), token=filled.away, headers={"Knowr-Folder": list(folders)}).body or {}
+    assert "drawings" in json.dumps(linked("/home/alice/work", "/srv/work")) and linked("/home/alice/work", "/home/alice/src/kiln-app") == linked("/home/alice/src/kiln-app", "/srv/kiln") == {}
     assert ask(filled, filled.away, query="kiln drawings", folder="/home/alice/src/kiln-app").body["found"], "asking by hand finds everything"
 
 

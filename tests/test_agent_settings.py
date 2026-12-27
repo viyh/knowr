@@ -11,7 +11,7 @@ import pytest
 
 from knowr.agent_settings import PLACE, PROGRAMS, SettingsError, hooks, insert, old, tools
 from knowr.cli import main
-from knowr.connect import CALLED, HOOKS, TOOLS, command_line, hooks_config, old_hook, server_entry, toml_table
+from knowr.connect import CALLED, FOLDERS, HOOKS, TOOLS, command_line, hooks_config, old_hook, server_entry, toml_table
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "knowr"
 SECRET = "sk-made-up-value"
@@ -383,6 +383,16 @@ def test_a_new_address_replaces_the_one_before(agent):
     assert old(agent, "knowr", AWAY, True, held, "")[0] == command_line(*PROGRAMS[agent], "knowr")
     new, say = hooks(agent, "knowr", AWAY, True, hooks_config(agent, HERE), "a file")
     assert json.loads(new) == json.loads(hooks_config(agent, AWAY)) and "becomes their command" in say
+
+
+@pytest.mark.parametrize("agent", list(HOOKS))
+def test_a_hook_that_doesnt_say_its_folder_gets_the_new_command(agent):
+    before = hooks_config(agent, HERE).replace(json.dumps(FOLDERS)[1:-1], "")
+    assert before != hooks_config(agent, HERE)
+    for url in (HERE, AWAY):
+        new, say = hooks(agent, "knowr", url, True, before, "a file")
+        assert json.loads(new) == json.loads(hooks_config(agent, url)) and "becomes their command" in say
+    assert hooks(agent, "knowr", HERE, True, hooks_config(agent, HERE), "a file")[0] is None
 
 
 @pytest.mark.parametrize("agent", list(HOOKS))

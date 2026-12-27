@@ -1,6 +1,7 @@
 """Which pages, claims, and sources belong to the project an agent is working in, found from its session's folder."""
 
 import re
+import unicodedata
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -26,6 +27,7 @@ LOADED, INSTRUCTED, TOLD = 0, 1, 2
 """Where a person wrote a claim: in instructions that the session's own tool loads on its own device, in others that
 hold in the session, or straight to knowr."""
 HOME = re.compile(r"^(?:/Users/[^/]+|/home/[^/]+|/root)(?=/|$)")
+ANY_HOME = re.compile(HOME.pattern, re.IGNORECASE)
 HOME_NAME = re.compile(r"^-(?:(?:Users|home)-[^-]+|root)(?=-|$)")
 """A home folder in the name Claude Code gives a project's."""
 
@@ -102,7 +104,7 @@ def find(cons: Sequence, folder: str, public: str | None = None) -> list[Project
     start = PurePosixPath(folder)
     for place in (start, *start.parents):
         name = _plain(place.name)
-        if public and not PurePosixPath(_home(str(place))).is_relative_to(_home(public)):
+        if public and not within(str(place), public):
             break
         if not name:
             continue
@@ -152,6 +154,16 @@ def unread(noted: Iterable[str], listed: Collection[str], parents: Collection[st
 def _home(path: str) -> str:
     """A path as the vacuum names it: with ~ for a home folder."""
     return HOME.sub("~", path)
+
+
+def alike(path: str) -> str:
+    """A path the same way however it's typed, for systems where capitals and accents don't tell two folders apart."""
+    return unicodedata.normalize("NFC", ANY_HOME.sub("~", path)).casefold()
+
+
+def within(folder: str, other: str) -> bool:
+    """Whether a folder is another one or in it, however they're typed."""
+    return PurePosixPath(alike(folder)).is_relative_to(alike(other))
 
 
 def _dashed(path: str) -> str:

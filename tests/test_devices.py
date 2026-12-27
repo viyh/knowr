@@ -127,6 +127,10 @@ def test_public_folders_are_kept_by_their_place_under_home(kept):
     assert marked.public_folders == devices.get(own.id).public_folders == ("~/src/kiln-app", "/srv/site/docs", "/srv/site")
     for folder, public in (("/Users/alice/src/kiln-app", "~/src/kiln-app"), ("/home/alice/src/kiln-app/docs", "~/src/kiln-app"), ("/srv/site/docs/pages", "/srv/site"), ("/Users/alice/src/kiln-app-notes", None), ("/Users/alice/src", None), ("/srv", None)):
         assert marked.public(folder) == public, folder
+    for folder in ("/Users/alice/SRC/Kiln-App/docs", "/users/Alice/src/kiln-app"):
+        assert marked.public(folder) == "~/src/kiln-app", "capitals don't tell folders apart everywhere"
+    assert devices.publish(own.id, ["~/src/Kiln-App", "~/src/caf\u00e9"]).public("/home/alice/src/cafe\u0301") == "~/src/caf\u00e9"
+    assert devices.publish(own.id, [], ["~/SRC/caf\u00e9"]).public_folders == marked.public_folders
     for folder in ("src/kiln-app", "", "/", "~", "/Users/alice", "~/src/../notes", "~bob/src", "~/src\nkiln"):
         with pytest.raises(DeviceError, match="isn't a folder knowr can use"):
             devices.publish(own.id, [folder])

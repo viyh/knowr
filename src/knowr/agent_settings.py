@@ -23,7 +23,7 @@ import sys
 import tomllib
 from collections.abc import Iterator
 
-from knowr.connect import ADDRESS, NAME, add_command, command_line, hooks_config, layout, old_hook, server_entry, toml_table
+from knowr.connect import ADDRESS, FOLDERS, NAME, add_command, command_line, hooks_config, layout, old_hook, server_entry, toml_table
 
 SPACE = " \t\r\n"
 PROGRAMS = {"claude-code": ("claude", "mcp", "remove", "--scope", "user"), "codex": ("codex", "mcp", "remove"), "agy": ("agy", "mcp", "remove"), "copilot": ("copilot", "mcp", "remove")}
@@ -130,12 +130,12 @@ def _with_table(text: str, name: str, entry: dict, path: str) -> str:
 
 def hooks(agent: str, container: str, url: str, fresh: bool, text: str, path: str, name: str = NAME) -> tuple[str | None, str]:
     """An agent's settings file with knowr's hooks added, or None if it has them, and what to say. Hooks that knowr set
-    up to run in the container or for another address get the new command in place."""
+    up to run in the container, for another address, or without their folder get the new command in place."""
     text = text if text.strip() else "{}\n"
     settings = _read(text, path)
     wanted = json.loads(hooks_config(agent, url))
     [command] = set(_commands(wanted))
-    anywhere = re.compile(re.escape(command).replace(re.escape(url), ADDRESS.pattern))
+    anywhere = re.compile(re.escape(command).replace(re.escape(url), ADDRESS.pattern).replace(re.escape(FOLDERS), f"(?:{re.escape(FOLDERS)})?"))
     before = {had for had in _commands(settings) if had == old_hook(agent, container) or had != command and anywhere.fullmatch(had)}
     replaced = [had for had in map(json.dumps, before) if had in text]
     for had in replaced:

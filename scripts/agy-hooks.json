@@ -2,12 +2,12 @@
   "knowr": {
     "SessionStart": [{
       "type": "command",
-      "command": "curl -fsS -m 8 -H @\"$HOME/.config/knowr/agy\" -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:8765/v0/s/_/hook/agy 2>/dev/null || echo '{}'",
+      "command": "curl -fsS -m 8 -H @\"$HOME/.config/knowr/agy\" -H \"Content-Type: application/json\" -H \"Knowr-Folder: $(pwd | tr -d '\\r\\n')\" -H \"Knowr-Folder: $(pwd -P | tr -d '\\r\\n')\" --data-binary @- http://127.0.0.1:8765/v0/s/_/hook/agy 2>/dev/null || echo '{}'",
       "timeout": 10
     }],
     "PreInvocation": [{
       "type": "command",
-      "command": "curl -fsS -m 8 -H @\"$HOME/.config/knowr/agy\" -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:8765/v0/s/_/hook/agy 2>/dev/null || echo '{}'",
+      "command": "curl -fsS -m 8 -H @\"$HOME/.config/knowr/agy\" -H \"Content-Type: application/json\" -H \"Knowr-Folder: $(pwd | tr -d '\\r\\n')\" -H \"Knowr-Folder: $(pwd -P | tr -d '\\r\\n')\" --data-binary @- http://127.0.0.1:8765/v0/s/_/hook/agy 2>/dev/null || echo '{}'",
       "timeout": 10
     }]
   }

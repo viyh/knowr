@@ -3,12 +3,12 @@
   "hooks": {
     "SessionStart": [{
       "type": "command",
-      "bash": "curl -fsS -m 8 -H @\"$HOME/.config/knowr/copilot\" -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:8765/v0/s/_/hook/copilot 2>/dev/null || true",
+      "bash": "curl -fsS -m 8 -H @\"$HOME/.config/knowr/copilot\" -H \"Content-Type: application/json\" -H \"Knowr-Folder: $(pwd | tr -d '\\r\\n')\" -H \"Knowr-Folder: $(pwd -P | tr -d '\\r\\n')\" --data-binary @- http://127.0.0.1:8765/v0/s/_/hook/copilot 2>/dev/null || true",
       "timeoutSec": 10
     }],
     "UserPromptSubmit": [{
       "type": "command",
-      "bash": "curl -fsS -m 8 -H @\"$HOME/.config/knowr/copilot\" -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:8765/v0/s/_/hook/copilot 2>/dev/null || true",
+      "bash": "curl -fsS -m 8 -H @\"$HOME/.config/knowr/copilot\" -H \"Content-Type: application/json\" -H \"Knowr-Folder: $(pwd | tr -d '\\r\\n')\" -H \"Knowr-Folder: $(pwd -P | tr -d '\\r\\n')\" --data-binary @- http://127.0.0.1:8765/v0/s/_/hook/copilot 2>/dev/null || true",
       "timeoutSec": 10
     }]
   }

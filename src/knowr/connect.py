@@ -102,12 +102,17 @@ def add_command(entry: dict, server: str = NAME) -> str:
     return command_line("claude", "mcp", "add-json", "--scope", "user", server, json.dumps(entry))
 
 
+FOLDERS = r''' -H "Knowr-Folder: $(pwd | tr -d '\r\n')" -H "Knowr-Folder: $(pwd -P | tr -d '\r\n')"'''
+"""What a hook says of the folder it runs in: its path as it was opened, and its real one, without links. A line break in
+one can't start another header."""
+
+
 def hooks_config(agent: str, url: str) -> str:
     """The JSON that has an agent ask knowr for context when a session starts and at each prompt. If knowr can't be
     reached, the agent carries on without it."""
     otherwise = "echo '{}'" if agent == "agy" else "true"
     command = (
-        f'curl -fsS -m 8 -H @"$HOME/{token_file(agent)}" -H "Content-Type: application/json" --data-binary @- '
+        f'curl -fsS -m 8 -H @"$HOME/{token_file(agent)}" -H "Content-Type: application/json"{FOLDERS} --data-binary @- '
         f"{url}/v0/s/_/hook/{agent} 2>/dev/null || {otherwise}"
     )
     return _hooks(agent, command)

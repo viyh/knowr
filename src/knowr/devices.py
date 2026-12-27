@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from knowr.instance import SPACE_NAME, new_id
-from knowr.projects import HOME, MAX_FOLDER
+from knowr.projects import HOME, MAX_FOLDER, alike, within
 from knowr.users import Kept, User
 
 HEADER = "# The devices whose agents and vacuums connect to knowr. Manage them with knowr device.\n"
@@ -47,8 +47,8 @@ class Device:
         return found if listed is None else {space: add for space, add in found.items() if space in listed}
 
     def public(self, folder: str) -> str | None:
-        """The public folder that a folder is or is in, the outermost if several hold it, or None."""
-        return min((marked for marked in self.public_folders if PurePosixPath(HOME.sub("~", folder)).is_relative_to(marked)), key=len, default=None)
+        """The public folder that a folder is or is in, however it's typed, the outermost if several hold it, or None."""
+        return min((marked for marked in self.public_folders if within(folder, marked)), key=len, default=None)
 
 
 class Devices:
@@ -166,10 +166,14 @@ class Devices:
         marked, unmarked = ([_folder(folder) for folder in listed] for listed in (folders, undo))
 
         def changed(held: Device) -> Device:
-            if missing := [folder for folder in unmarked if folder not in held.public_folders]:
+            kept = {alike(folder): folder for folder in held.public_folders}
+            for folder in marked:
+                kept.setdefault(alike(folder), folder)
+            if missing := [folder for folder in unmarked if alike(folder) not in kept]:
                 raise DeviceError(f"{held.label} has no public folder {missing[0]}")
-            kept = [folder for folder in dict.fromkeys((*held.public_folders, *marked)) if folder not in unmarked]
-            return replace(held, public_folders=tuple(kept))
+            for folder in unmarked:
+                kept.pop(alike(folder), None)
+            return replace(held, public_folders=tuple(kept.values()))
 
         return self._change(device, changed)
 

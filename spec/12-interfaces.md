@@ -122,7 +122,7 @@ It's plain JavaScript and CSS with no build step and nothing loaded from elsewhe
 
 ## Hooks
 
-A hook gives an agent knowr's context without being asked. The agent's own hook sends its event to `POST /v0/s/{space}/hook/{agent}` with `curl` and the agent's token, and prints the answer. `knowr hook <agent>` does the same from inside the container, over the socket.
+A hook gives an agent knowr's context without being asked. The agent's own hook sends its event to `POST /v0/s/{space}/hook/{agent}` with `curl` and the agent's token, and prints the answer. It also sends the folder it runs in, as `Knowr-Folder` headers: the path it was opened by, and the real one without links. If the event's own folder isn't in [a public one](10-ask.md#the-sessions-project) and one of those is, that one counts. `knowr hook <agent>` does the same from inside the container, over the socket.
 
 | | Claude Code and Codex | agy | Copilot CLI |
 |---|---|---|---|

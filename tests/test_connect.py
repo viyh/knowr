@@ -79,6 +79,13 @@ def test_the_hooks_send_what_the_agent_says_with_its_token(shell, client):
     [command] = {item[key] for item in walk(found) if key in item}
     words = shell(command).splitlines()
     assert f"@{shell.home}/.config/knowr/{client}" in words and words[-1] == f"{HERE}/v0/s/_/hook/{client}" and words[words.index("--data-binary") + 1] == "@-"
+    real, link = shell.home / "kiln\napp", shell.home / "work"
+    real.mkdir()
+    link.symlink_to(real)
+    said = [word for word in shell(command, cwd=link).splitlines() if word.startswith("Knowr-Folder: ")]
+    assert {f"Knowr-Folder: {shell.home.resolve()}/kilnapp"} <= set(said) and len(said) == 2
+    opened = shell(f'cd "{link}" && {command}').splitlines()
+    assert f"Knowr-Folder: {link}" in opened and "app" not in opened, "a line break in a folder's name isn't sent"
     stub(shell.home.parent / "bin", "curl", "echo 'no answer' >&2; exit 7")
     assert shell(command) == ("{}\n" if client == "agy" else "")
 

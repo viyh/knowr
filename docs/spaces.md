@@ -55,6 +55,8 @@ knowr device set laptop1 --public-folder ~/src/kiln-app
 
 In a session there, or in a folder inside it, [the hooks](connecting-agents.md#hooks) add your standing rules, and only the notes that belong to that project. If knowr has none for it, they add only the rules. When you or an agent asks, `ask` still finds everything. `--no-public-folder` ends it.
 
+Give the folder's real path, as `pwd -P` prints it there. A session that opens it through a link, or with other capitals, counts too.
+
 ## Keep copies for when the other knowr is off
 
 A laptop with a knowr of its own can keep read-only copies of the spaces that another knowr gives it, and answer from them while that one is off or out of reach. It has to reach the other one [over HTTPS](https.md) to get them.

@@ -4,14 +4,14 @@
       "matcher": "startup|clear|compact",
       "hooks": [{
         "type": "command",
-        "command": "curl -fsS -m 8 -H @\"$HOME/.config/knowr/claude-code\" -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:8765/v0/s/_/hook/claude-code 2>/dev/null || true",
+        "command": "curl -fsS -m 8 -H @\"$HOME/.config/knowr/claude-code\" -H \"Content-Type: application/json\" -H \"Knowr-Folder: $(pwd | tr -d '\\r\\n')\" -H \"Knowr-Folder: $(pwd -P | tr -d '\\r\\n')\" --data-binary @- http://127.0.0.1:8765/v0/s/_/hook/claude-code 2>/dev/null || true",
         "timeout": 10
       }]
     }],
     "UserPromptSubmit": [{
       "hooks": [{
         "type": "command",
-        "command": "curl -fsS -m 8 -H @\"$HOME/.config/knowr/claude-code\" -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:8765/v0/s/_/hook/claude-code 2>/dev/null || true",
+        "command": "curl -fsS -m 8 -H @\"$HOME/.config/knowr/claude-code\" -H \"Content-Type: application/json\" -H \"Knowr-Folder: $(pwd | tr -d '\\r\\n')\" -H \"Knowr-Folder: $(pwd -P | tr -d '\\r\\n')\" --data-binary @- http://127.0.0.1:8765/v0/s/_/hook/claude-code 2>/dev/null || true",
         "timeout": 10
       }]
     }]
