@@ -1,5 +1,6 @@
 import logging
 import stat
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -274,6 +275,20 @@ def test_main_jumping_to_another_line_is_replayed_from_the_start(space):
     index.rebuild()
     assert dump(index) == live
     assert [row[0:1] + row[5:7] for row in versions(index)] == [("k111111", "12-03", None), ("k222222", "12-01", None)]
+
+
+def test_opening_an_index_that_the_thread_has_open_is_an_error(space):
+    index = Index(space)
+    with index.reading():
+        with pytest.raises(RuntimeError, match="already has the space's index open"):
+            index.refresh()
+        others = threading.Thread(target=index.refresh)
+        others.start()
+        others.join(0.2)
+        assert others.is_alive(), "another thread waits for its turn"
+    others.join(10)
+    assert not others.is_alive()
+    index.refresh()
 
 
 def test_a_failed_refresh_changes_nothing(space):

@@ -294,6 +294,24 @@ class Snapshot:
     """The origin labels of the files a person writes, by the approval rules on main."""
 
 
+class OwnLock:
+    """A lock that raises an error when the thread that has it takes it again, which would wait forever."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._holder: int | None = None
+
+    def __enter__(self) -> None:
+        if self._holder == threading.get_ident():
+            raise RuntimeError("this thread already has the space's index open")
+        self._lock.acquire()
+        self._holder = threading.get_ident()
+
+    def __exit__(self, *_: object) -> None:
+        self._holder = None
+        self._lock.release()
+
+
 class Index:
     """A space's index in the cache folder. Each read first brings it up to date with git. The search model reads new
     claims in the background when there are many, or when a server runs it, and searches use the vectors there are."""
@@ -307,7 +325,7 @@ class Index:
     def _begin(self, space: Space | Copied, path: Path, model: Callable[[], meaning.Model | None]) -> None:
         self.space = space
         self.path = path
-        self._lock = threading.Lock()
+        self._lock = OwnLock()
         self._con: duckdb.DuckDBPyConnection | None = None
         self._config: dict = {}
         self._your_files: tuple[str, ...] = ()
