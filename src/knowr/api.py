@@ -231,7 +231,7 @@ async def batch_endpoint(request: Request) -> JSONResponse:
 @records("distill")
 async def distill_endpoint(request: Request) -> JSONResponse:
     service, caller = _context(request)
-    body = await _body(request)
+    body = await _added(request)
     if not isinstance(body, dict):
         raise ApiError(400, "the body must be a JSON object")
     record = _record(request)
@@ -1521,7 +1521,7 @@ async def _small(request: Request) -> Any:
 
 
 async def _added(request: Request) -> Any:
-    """The body of a request that adds sources, which counts toward what a client can add in an hour."""
+    """The body of a request that adds something, which counts toward what a client can add in an hour."""
     service, caller = _context(request)
     client = caller.client
     return await _body(request, count=(lambda size: service.allowance.take(client.id, size)) if client else None)
