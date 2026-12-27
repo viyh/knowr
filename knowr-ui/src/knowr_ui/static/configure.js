@@ -2,7 +2,7 @@
 // Save sends them together. Models and the vacuum's folders are saved one at a time.
 
 import * as api from "./api.js";
-import { link, refresh, renamed, state, toast } from "./app.js";
+import { link, may, refresh, renamed, state, toast } from "./app.js";
 import { copyable, guide } from "./connect.js";
 import { box, count, fill, h, hostCommand, icon } from "./dom.js";
 import { chooser, follow, GUIDES, distillStatus, read, searchChooser, searchProblem, searchStatus, since } from "./health.js";
@@ -26,7 +26,7 @@ function searchModel({ search }) {
   return [
     "Also finds claims that say the same thing in other words. Without a model, searches match words only.",
     h("span", { class: "chosen" }, "The chosen model is ", used?.name === BUILT_IN ? "the built-in one, " : used && used.name !== used.model && `${used.name}, `, h("code", null, used?.model ?? search.model), used ? ". " : ", which isn't set up. ",
-      h("a", { href: link("configuration", "models") }, "Choose or add a model")),
+      may("configuration", "models") && h("a", { href: link("configuration", "models") }, "Choose or add a model")),
   ];
 }
 
@@ -783,7 +783,7 @@ export async function configurationView(tab = "general") {
   const guides = { distilling: GUIDES.distilling, defrag: GUIDES.defrag, search: GUIDES.searching };
   const page = h("div", { class: "column wide configuration" },
     heading("Configuration", state.spaces.length > 1 ? `Settings for the ${state.space} space, and for knowr itself.` : null),
-    h("div", { class: "tabs-row" }, h("nav", { class: "tabs", "aria-label": "Settings" }, Object.entries(TABS).map(([name, title]) => h("a", { href: link("configuration", name), class: name === tab ? "here" : null, "aria-current": name === tab ? "page" : null }, title))), reset),
+    h("div", { class: "tabs-row" }, h("nav", { class: "tabs", "aria-label": "Settings" }, Object.entries(TABS).filter(([name]) => may("configuration", name)).map(([name, title]) => h("a", { href: link("configuration", name), class: name === tab ? "here" : null, "aria-current": name === tab ? "page" : null }, title))), reset),
     own && SETTINGS[tab].map(([title, list], index) => box(title, { beside: index === 0 && guides[tab] && guide(...guides[tab]) }, title === "This space" && thisSpace(), list.map((item) => row(settings, typeof item[2] === "function" ? item.with(2, item[2](health)) : item, changed)))),
     tab === "general" && [server(health), zones()], content, bar);
   follow(page, update ?? (() => {}));

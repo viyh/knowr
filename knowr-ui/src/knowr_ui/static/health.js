@@ -1,7 +1,7 @@
 // The Health page: what each part of knowr is doing now. It asks every few seconds and redraws only what changed.
 
 import * as api from "./api.js";
-import { link, press, refresh, state } from "./app.js";
+import { link, may, press, refresh, state } from "./app.js";
 import { connecting, copyable, guide } from "./connect.js";
 import { box, count, facts, fill, full, h, hostCommand, icon, seconds } from "./dom.js";
 import { TERMS, info } from "./help.js";
@@ -332,8 +332,7 @@ export function searchChooser(health, redraw, update, { asked } = {}) {
 function searching(health) {
   const { model: chosen, models, status, problem, read, claims, cutoffs, searches, average } = health.search;
   const used = models.find((item) => item.name === chosen);
-  const setting = h("a", { href: link("configuration", "search") }, "Search settings");
-  if (status === "off") return h("p", { class: "now" }, "Searches match words only, and no search model is running. Turn it on in ", setting, ".");
+  if (status === "off") return h("p", { class: "now" }, "Searches match words only, and no search model is running.", state.user.admin && may("configuration", "search") && [" Turn it on in ", h("a", { href: link("configuration", "search") }, "Search settings"), "."]);
   if (status === "missing") return h("p", { class: "now" }, "Searches match words only, because this knowr doesn't include the built-in model.");
   return h("div", { class: "part-now" },
     searchProblem(health.search),
@@ -390,7 +389,7 @@ function defrag(health) {
     facts([
       [["Fragmentation", info("fragmentation")], fragmentation !== null ? `${Math.round(fragmentation * 100)}%` : claims < 2 ? "-" : health.search.status === "off" ? "Needs a search model" : "Not known yet"],
       ["Last run", last ? since(last, " ago") : "None yet"],
-      ["Runs on its own", [enabled ? `Every ${number === "1" ? "" : `${number} `}${EVERY_UNITS[unit]}${number === "1" ? "" : "s"}` : "Off", h("a", { href: link("configuration", "defrag"), class: "change" }, "Change")]],
+      ["Runs on its own", [enabled ? `Every ${number === "1" ? "" : `${number} `}${EVERY_UNITS[unit]}${number === "1" ? "" : "s"}` : "Off", may("configuration", "defrag") && h("a", { href: link("configuration", "defrag"), class: "change" }, "Change")]],
     ], "single"));
 }
 
@@ -408,7 +407,7 @@ function vacuum(health, update) {
     return h("div", { class: "part-now" },
       (parts.length > 1 || !several) && h("header", null, h("h3", null, parts.length > 1 ? whose(part) : folders[0].name), parts.length > 1 && [standing(part, false), controls(part, one, `the vacuum ${whose(part)}`, update)]),
       problem && h("p", { class: "problem" }, sentence(problem)),
-      folders.flatMap((folder) => folder.asking ?? []).map(({ project }) => h("p", { class: "problem" }, `Is ${project} yours? knowr doesn't read it until you say. `, h("a", { href: link("configuration", "vacuum") }, "Answer"))),
+      folders.flatMap((folder) => folder.asking ?? []).map(({ project }) => h("p", { class: "problem" }, `Is ${project} yours? knowr doesn't read it until you say. `, may("configuration", "vacuum") && h("a", { href: link("configuration", "vacuum") }, "Answer"))),
       h("p", { class: "now" }, part.paused ? "New and changed files aren't sent until you resume it." : checked ? ["Checked ", since(part.status === "running" ? checked : part.seen, " ago"), `, and checks every ${seconds(interval)}.`] : "Starting."),
       facts([
         ["Files watched", files.toLocaleString()],
@@ -416,7 +415,7 @@ function vacuum(health, update) {
         ["Last sent", last ? [count(last.files, "file"), ", ", since(last.when, " ago")] : "Nothing yet"],
         ["Sent in all", sent.toLocaleString()],
         skipped > 0 && [["Skipped", info("unread")], count(skipped, "file")],
-        unread > 0 && [["Unread projects", info("noted")], [unread.toLocaleString(), h("a", { href: link("configuration", "vacuum"), class: "change" }, "Read their files")]],
+        unread > 0 && [["Unread projects", info("noted")], [unread.toLocaleString(), may("configuration", "vacuum") && h("a", { href: link("configuration", "vacuum"), class: "change" }, "Read their files")]],
         part.status === "running" && ["Running for", since(part.started)],
       ]),
       (several || alone) && h("table", { class: "folders" },

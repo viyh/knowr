@@ -25,7 +25,7 @@ const VIEWS = {
   configuration: configurationView,
   account: accountView,
   devices: devicesView,
-  guide: () => guide(link),
+  guide: () => guide(link, may),
   pages: pagesView,
   page: pageView,
   source: sourceView,
@@ -39,12 +39,13 @@ const NAV = [
   ["disputes", "Disputes", "dispute"],
   ["pages", "Pages", "pages"],
 ];
-/** The pages for running knowr, under Admin in the sidebar, and who may open each. */
-const ADMIN = [
-  ["activity", "Activity", "log", () => state.user.admin],
-  ["health", "Health", "health", () => true],
-  ["configuration", "Configuration", "sliders", () => state.user.spaces[state.space] === "manager"],
-];
+/** The pages for running knowr, under Admin in the sidebar. */
+const ADMIN = [["activity", "Activity", "log"], ["health", "Health", "health"], ["configuration", "Configuration", "sliders"]];
+/** Who may open a page that isn't for everyone, or one of its tabs. */
+const ONLY = {
+  activity: () => state.user.admin,
+  configuration: (space, tab) => state.user.spaces[space] === "manager" && (state.user.admin || !["vacuum", "models"].includes(tab)),
+};
 
 export const state = { user: null, space: null, spaces: [], defaultSpace: null, overview: null, open: [], problems: 0, paused: false, view: null, args: [], keys: {} };
 let frame = null;
@@ -52,6 +53,8 @@ let shown = 0;
 let asked = 0;
 let answered = 0;
 
+/** Whether who is signed in may open a page, or one of its tabs. */
+export const may = (view, tab, space = state.space) => ONLY[view]?.(space, tab) ?? true;
 export const link = (view, ...args) => "#/" + [state.space, view, ...args].map(encodeURIComponent).join("/");
 export const go = (view, ...args) => {
   location.hash = link(view, ...args);
@@ -210,7 +213,7 @@ function drawBanner() {
     drawBanner();
   };
   fill(frame.banner,
-    h("p", null, h("strong", null, "The debug log is on."), " knowr is keeping the text of questions and answers. ", h("a", { href: link("configuration", "general") }, "Change")),
+    h("p", null, h("strong", null, "The debug log is on."), " knowr is keeping the text of questions and answers. ", state.user.admin && may("configuration") && h("a", { href: link("configuration", "general") }, "Change")),
     h("button", { class: "quiet", "aria-label": "Dismiss", title: "Dismiss", onclick: dismiss }, icon("close")));
 }
 
@@ -245,7 +248,7 @@ function drawSidebar() {
   const entry = ([view, name, sign]) => h("a", { href: link(view), class: here(view), "aria-current": state.view === view ? "page" : null }, icon(sign), h("span", null, name),
     view === "health" && state.paused && h("span", { class: "paused", role: "img", "aria-label": "Something is paused", title: "Something is paused" }, icon("pause")),
     badges[view] > 0 && h("span", { class: `badge ${view}`, "aria-label": count(badges[view], "item") }, badges[view]));
-  const admin = ADMIN.filter(([, , , allowed]) => allowed());
+  const admin = ADMIN.filter(([view]) => may(view));
   const tree = h("div", { class: "tree" });
   const drawTree = () => {
     const wanted = filter.toLowerCase();
@@ -297,7 +300,7 @@ const here = (view, path) => (state.view === view && (path === undefined || stat
 export async function draw() {
   const [named, view, ...args] = location.hash.replace(/^#\//, "").split("/").map(decodeURIComponent);
   const space = state.spaces.find((item) => [item.name, item.id].includes(named))?.name;
-  if (!space || !(view in VIEWS)) {
+  if (!space || !(view in VIEWS) || !may(view, args[0], space)) {
     history.replaceState(null, "", `#/${encodeURIComponent(space ?? state.space ?? state.defaultSpace ?? state.spaces[0].name)}/home`);
     return draw();
   }

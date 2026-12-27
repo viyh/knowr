@@ -155,11 +155,11 @@ const JOBS = [
 ];
 const KEYS = [["/", "Search"], ["n", "Add something"], ["j", "Next in Review"], ["k", "Previous in Review"], ["a", "Approve"], ["r", "Reject"], ["Esc", "Close a panel"]];
 
-export const guide = (link) => h("div", { class: "column guide" },
+export const guide = (link, may) => h("div", { class: "column guide" },
   h("header", { class: "heading" }, h("div", null, h("h1", null, "How knowr works"), h("p", null, "knowr remembers what you and your agents learn, so every agent starts out knowing it."))),
   h("ol", { class: "steps" }, STEPS.map(([name, text], index) => h("li", null, h("span", { class: "sign" }, index + 1), h("div", null, h("strong", null, name), h("p", null, text))))),
   h("h2", null, "What you do here"),
-  h("dl", null, JOBS.map(([view, name, text]) => h("div", null, h("dt", null, h("a", { href: link(view) }, name)), h("dd", null, text)))),
+  h("dl", null, JOBS.filter(([view]) => may(view)).map(([view, name, text]) => h("div", null, h("dt", null, h("a", { href: link(view) }, name)), h("dd", null, text)))),
   h("h2", null, "What the words mean"),
   h("dl", null, ["source", "distill", "claim", "page", "policy", "procedure", "status", "reference", "dispute", "strength"].map((term) => h("div", null, h("dt", null, TERMS[term][0]), h("dd", null, TERMS[term][1])))),
   h("h2", null, "Keys"),
