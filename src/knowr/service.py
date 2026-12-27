@@ -11,6 +11,7 @@ from typing import Any
 
 from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, links, models, places, review, searching, settings, settle, vacuum
 from knowr.activity import Activity
+from knowr.allowance import Allowance
 from knowr.ask import Answer, answer, summary
 from knowr.callers import ADMIN, Caller, Callers
 from knowr.clients import Client, Clients
@@ -77,6 +78,7 @@ class Service:
         self.sign_ins = SignIns(instance.sign_ins_file)
         self.callers = Callers(users, clients, devices, self.sign_ins)
         self.passwords = Checker()
+        self.allowance = Allowance()
         self.connecting = Connecting()
         self._indexes: dict[str, Index] = {}
         self.search = searching.Search(instance)

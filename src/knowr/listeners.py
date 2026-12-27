@@ -23,6 +23,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from knowr import access, api, browse, choice, connect, distill, files, hooks, intake, models, users, review, settings
 from knowr.activity import LogError
+from knowr.allowance import TooMuch
 from knowr.ask import AskError
 from knowr.callers import ADMIN, ANYONE, NOTHING, USER, Caller
 from knowr.children import Adapter, WebUI
@@ -96,6 +97,13 @@ async def _too_many(request: Request, error: Exception) -> JSONResponse:
     return answer
 
 
+async def _too_much(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, TooMuch)
+    answer = _error(429, str(error), reason="too-much")
+    answer.headers["Retry-After"] = str(error.seconds)
+    return answer
+
+
 async def _full(request: Request, error: Exception) -> JSONResponse:
     return _error(429, str(error))
 
@@ -131,6 +139,7 @@ EXCEPTION_HANDLERS = {
     Gone: _not_found,
     users.UserError: _bad_request,
     Wait: _too_many,
+    TooMuch: _too_much,
     PasswordError: _bad_request,
     SpaceError: _not_found,
     distill.DistillError: _status_error,

@@ -157,7 +157,7 @@ async def hook_endpoint(request: Request) -> Response:
 async def tell_endpoint(request: Request) -> JSONResponse:
     service, caller = _context(request)
     fields = {"source": (str,), "note": (str,), "media_type": (str,), "channel": (str,), "client": (str,), "confirm_personal_data": (bool,)}
-    body = _fields(await _body(request), fields)
+    body = _fields(await _added(request), fields)
     if body.get("source") is None:
         raise ApiError(400, "source is required")
     record = _record(request)
@@ -188,7 +188,7 @@ async def tell_endpoint(request: Request) -> JSONResponse:
 @records("vacuum")
 async def batch_endpoint(request: Request) -> JSONResponse:
     service, caller = _context(request)
-    body = _fields(await _body(request), {"sources": (list,), "client": (str,)})
+    body = _fields(await _added(request), {"sources": (list,), "client": (str,)})
     sources = body.get("sources")
     if not sources:
         raise ApiError(400, "sources must be a list of at least one source")
@@ -1506,12 +1506,22 @@ async def _small(request: Request) -> Any:
         raise ApiError(408, "the request took too long to arrive") from None
 
 
-async def _body(request: Request, most: int = MAX_BODY) -> Any:
+async def _added(request: Request) -> Any:
+    """The body of a request that adds sources, which counts toward what a client can add in an hour."""
+    service, caller = _context(request)
+    client = caller.client
+    return await _body(request, count=(lambda size: service.allowance.take(client.id, size)) if client else None)
+
+
+async def _body(request: Request, most: int = MAX_BODY, count: Callable[[int], None] | None = None) -> Any:
     media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if media_type != "application/json":
         raise ApiError(415, "send the request body as application/json")
+    body = await _raw_body(request, most)
+    if count:
+        count(len(body))
     try:
-        return json.loads(await _raw_body(request, most), parse_constant=_no_constant)
+        return json.loads(body, parse_constant=_no_constant)
     except (ValueError, RecursionError):
         raise ApiError(400, "the request body isn't valid JSON") from None
 

@@ -37,6 +37,11 @@ class ServiceError(Exception):
         self.body = body or {}
         super().__init__(message)
 
+    @property
+    def passes(self) -> bool:
+        """Whether the same request can be taken later."""
+        return self.status >= 500 or self.status == 429
+
 
 class UnixConnection(http.client.HTTPConnection):
     def __init__(self, path: str, timeout: float):

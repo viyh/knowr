@@ -1195,7 +1195,7 @@ def _send_ready(
                         elif result.get("reason") == OTHER_DEVICE:
                             refused[candidate.display] = result["error"]
         except (Unreachable, ServiceError) as error:
-            if isinstance(error, ServiceError) and error.status < 500 and space == spaces.ids[""]:
+            if isinstance(error, ServiceError) and not error.passes and space == spaces.ids[""]:
                 raise
             unsent = len(files) - sum(len(batch.results) for batch in sent)
             problems.append(f"couldn't send {plural(unsent, 'file')}{where}, will try again: {error}")
@@ -1212,7 +1212,7 @@ def _record_gone(
     try:
         lines = record_deletions(client, [stored[place] for place in places], datetime.fromtimestamp(now), spaces, moved)
     except (Unreachable, ServiceError) as error:
-        if isinstance(error, ServiceError) and error.status < 500:
+        if isinstance(error, ServiceError) and not error.passes:
             raise
         _log(out, f"couldn't record {plural(len(places), 'deletion')}, will try again: {error}")
         return

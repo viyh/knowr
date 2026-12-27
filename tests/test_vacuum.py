@@ -520,6 +520,11 @@ def test_watching_retries_a_server_error_but_stops_on_a_refusal(service, tree):
         watch(service, tree, lambda cycle, now: None, cycles=9, client=Refusing(403))
 
 
+def test_watching_goes_on_after_sending_all_it_could_for_now(service, tree):
+    _, client, out = watch(service, tree, lambda cycle, now: None, cycles=9, client=Refusing(429))
+    assert out.lines.count("couldn't send 7 files, will try again: refused with 429") == 2 and len(client.sent) == 3
+
+
 def test_watching_stops_when_a_file_mounted_alone_goes_stale(service, tree):
     code, _, out = watch(service, tree, lambda cycle, now: cycle == 2 and (tree.root / "CLAUDE.md").unlink(), cycles=10)
     assert code == vacuum.STALE_EXIT
