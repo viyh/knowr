@@ -273,7 +273,31 @@ def test_the_vacuums_space_is_kept_by_its_id_and_shown_by_its_name(instance):
             assert vacuum.parse_folders(text).space == after and text.startswith("# Mine.\n")
 
 
+def test_the_spaces_of_a_folders_files_keep_their_order_and_follow_a_rename(instance):
+    kiln, shed = (instance.create_space(name, "Pots.") for name in ("kiln-app", "shed"))
+    path = instance.root / "vacuum.yaml"
+
+    def given(*names: str) -> list[str]:
+        """Saves which spaces the files go to, and returns them as they're written."""
+        spaces = {name: ["AGENTS.md"] if name == names[0] else ["**"] for name in names}
+        shown = collect(instance, folders=[{"name": "codex", "preset": "codex", **({"spaces": spaces} if spaces else {})}])["folders"][0].get("spaces", {})
+        assert list(shown) == list(names) and shown == spaces
+        return [space for space, _ in vacuum.parse_folders(path.read_text()).folders[0].spaces]
+
+    assert given("kiln-app", "shed") == [kiln.id, shed.id]
+    assert given("shed", "kiln-app") == [shed.id, kiln.id]
+    collect(instance, watch={"interval": "2m"})
+    assert [space for space, _ in vacuum.parse_folders(path.read_text()).folders[0].spaces] == [shed.id, kiln.id]
+    assert given() == []
+    text = "# Mine.\nversion: 0\nfolders:\n  - name: codex\n    preset: codex\n    spaces:\n      shed: [AGENTS.md]\n      kiln-app: ['**']\n"
+    path.write_text(text)
+    settings.vacuum_by_id(instance, shed)
+    assert path.read_text().startswith("# Mine.\n") and vacuum.parse_folders(path.read_text()).folders[0].spaces == ((shed.id, ("AGENTS.md",)), ("kiln-app", ("**",)))
+
+
 @pytest.mark.parametrize("wanted,message", [
+    ({"folders": [{"name": "a", "preset": "codex", "spaces": {"gone": ["*"]}}]}, "no space named 'gone'"),
+    ({"folders": [{"name": "a", "preset": "codex", "spaces": {"user": ["*"]}}]}, "you have no space of your own yet"),
     ({"folders": [{"name": "a", "preset": "nope"}]}, "no preset named"),
     ({"folders": [{"name": "a", "preset": "codex"}, {"name": "a", "preset": "agy"}]}, "two folders"),
     ({"folders": [{"name": "a", "path": "~/x"}]}, "needs include"),

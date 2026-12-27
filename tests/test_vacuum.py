@@ -1,5 +1,6 @@
 """The vacuum against a generated fake ~/.claude: what it reads, sends, and skips, and that it changes nothing."""
 
+import dataclasses
 import hashlib
 import io
 import json
@@ -748,6 +749,9 @@ def test_a_file_another_folder_reads_isnt_recorded_as_deleted(service, tmp_path,
         ("version: 0\nfolders:\n  - {name: a, preset: claude-code, extra: 1}\n", "extra"),
         ("version: 0\nfolders:\n  - {name: a, preset: claude-code, include: ['*.md']}\n", "folder 'a' has a preset, which decides what to read; use exclude"),
         ("version: 0\nfolders:\n  - {name: a, preset: claude-code}\nwatch: {interval: soon}\n", "interval"),
+        ("version: 0\nfolders:\n  - {name: a, preset: claude-code, spaces: {Kiln: ['*.md']}}\n", "spaces"),
+        ("version: 0\nfolders:\n  - {name: a, preset: claude-code, spaces: {kiln-app: []}}\n", "spaces"),
+        ("version: 0\nfolders:\n  - {name: a, preset: claude-code, spaces: {kiln-app: ['../*.md']}}\n", "spaces"),
     ],
 )
 def test_vacuum_file_mistakes(text, error):
@@ -1369,3 +1373,130 @@ def test_remote_addresses_and_token_files(tmp_path, monkeypatch):
     monkeypatch.setenv("KNOWR_TOKEN_FILE", str(secret))
     here = from_env()
     assert type(here) is Client and here.key == "knowr_x"
+
+
+# Spaces
+
+
+GIVEN = (("user", ("CLAUDE.md", "rules/**")),)
+OWN_FILES = {"~/.claude/CLAUDE.md", "~/.claude/rules/style.md", "~/.claude/rules/hosts/debian.md"}
+
+
+@pytest.fixture
+def spaces(service):
+    """The service with a space that's its owner's own, alice, and one they share, kiln-app."""
+    client = Client()
+    client.post("admin", "spaces", body={"name": "alice", "team": False, "user": True})
+    client.post("admin", "spaces", body={"name": "kiln-app", "team": True, "user": False})
+    return service
+
+
+def claude(tree, *given, **more) -> vacuum.Folder:
+    """The fake ~/.claude, without the file that's never taken, and with some of its files given to other spaces."""
+    return dataclasses.replace(vacuum.preset_folder("claude-code", tree.root, None), spaces=given, exclude=("**/leak.md",), **more)
+
+
+def held(served, space: str) -> set[str]:
+    """The paths of the files that a space has and that aren't gone."""
+    return {row["path"] for row in Client().get("s", space, "origins", "claude-code")["origins"] if not row["deleted"]}
+
+
+def watching(tree, folder, cycles: int = 1, steps=lambda cycle, now: None, client=None):
+    """Watches a folder, and returns what it wrote and the last problem it reported for the folder."""
+    clock, out, told = Clock(steps), Output(), []
+    vacuum.watch(client or Recorder(), "me", [folder], out, interval=60, settle=0, clock=clock.time, sleep=clock.sleep, cycles=cycles, report=lambda **values: told.append(values))
+    return out.lines, told[-1]["folders"][0]["problem"]
+
+
+def test_each_file_goes_to_the_first_space_that_matches_it():
+    text = "version: 0\nfolders:\n  - {name: a, preset: projects, projects: [~/src/kiln], spaces: {kiln-app: [AGENTS.md], user: ['**']}}\n  - {name: b, path: ~/notes, include: ['*.md']}\n"
+    folders = vacuum.parse_folders(text).folders
+    found = {path: vacuum.goes_to(folders, tool, path) for tool, path in (("projects", "~/src/kiln/AGENTS.md"), ("projects", "~/src/kiln/web/AGENTS.md"), ("projects", "~/src/barn/AGENTS.md"), ("files", "~/notes/a.md"))}
+    assert found == {"~/src/kiln/AGENTS.md": "kiln-app", "~/src/kiln/web/AGENTS.md": "user", "~/src/barn/AGENTS.md": None, "~/notes/a.md": ""}
+
+
+def test_a_run_sends_each_file_to_its_space(spaces, tree, capsys):
+    folder = claude(tree, *GIVEN)
+    assert vacuum.run(Client(), "me", [folder], sys.stdout, dry_run=True) == 0
+    planned = capsys.readouterr().out
+    assert "Would send user files to alice: ~/.claude/CLAUDE.md" in planned and f"Would send project {ALPHA} to me: " in planned
+    assert held(spaces, "alice") == set()
+    assert vacuum.run(Client(), "me", [folder], sys.stdout) == 0
+    assert "Sent user files to alice: 3 sources" in capsys.readouterr().out
+    assert held(spaces, "alice") == OWN_FILES and held(spaces, "me") and not held(spaces, "me") & OWN_FILES
+    assert vacuum.run(Client(), "me", [folder], sys.stdout) == 0
+    again = capsys.readouterr().out
+    assert "Sent" not in again and "Recorded" not in again
+
+
+def test_a_file_given_another_space_leaves_the_one_it_was_in(spaces, tree, capsys):
+    for given, where, left in (((), "me", None), (GIVEN, "alice", "me"), ((("user", ("rules/**",)),), "me", "alice")):
+        assert vacuum.run(Client(), "me", [claude(tree, *given)], sys.stdout) == 0
+        assert "~/.claude/CLAUDE.md" in held(spaces, where)
+        if left:
+            assert "~/.claude/CLAUDE.md" not in held(spaces, left) and f"Recorded as no longer in {left}: ~/.claude/CLAUDE.md" in capsys.readouterr().out
+    [record] = [envelope["origin"] for envelope in applied_deletions(spaces) if envelope["origin"]["path"] == "~/.claude/CLAUDE.md"]
+    assert record["uncollected"] is True
+
+
+def test_a_watched_file_leaves_its_old_space_only_once_the_new_one_has_it(spaces, tree):
+    assert watching(tree, claude(tree))[1] is None
+    old = held(spaces, "me")
+    client = Recorder()
+    client.fail = 1
+    lines, problem = watching(tree, claude(tree, *GIVEN), client=client)
+    assert held(spaces, "me") == old and "couldn't send 3 files to alice, will try again" in problem and not any("no longer in" in line for line in lines)
+    lines, problem = watching(tree, claude(tree, *GIVEN))
+    assert held(spaces, "alice") == OWN_FILES and held(spaces, "me") == old - OWN_FILES and problem is None
+    assert sum("Recorded as no longer in me" in line for line in lines) == 3
+
+
+def test_a_file_deleted_from_disk_goes_from_the_space_it_is_in(spaces, tree):
+    def steps(cycle, now):
+        (tree.root / "rules/style.md").unlink(missing_ok=True)
+
+    lines, _ = watching(tree, claude(tree, *GIVEN), 3, steps)
+    assert "Recorded as deleted: ~/.claude/rules/style.md" in lines and held(spaces, "alice") == OWN_FILES - {"~/.claude/rules/style.md"}
+
+
+def test_files_for_a_space_the_vacuum_doesnt_have_wait_and_the_rest_go(spaces, tree, capsys):
+    folder = claude(tree, ("barn", ("CLAUDE.md",)))
+    lines, problem = watching(tree, folder)
+    assert problem == "this vacuum has no space 'barn'"
+    assert held(spaces, "me") and "~/.claude/CLAUDE.md" not in held(spaces, "me")
+    assert vacuum.run(Client(), "me", [claude(tree)], sys.stdout) == vacuum.run(Client(), "me", [folder], sys.stdout) == 0
+    assert "Skipped ~/.claude/CLAUDE.md: this vacuum has no space 'barn'" in capsys.readouterr().out and "~/.claude/CLAUDE.md" in held(spaces, "me")
+
+
+def test_a_file_that_another_device_sends_is_refused_and_named(spaces, tree):
+    token = Client().post("admin", "clients", body={"name": "vacuum-laptop2", "type": "vacuum", "device": "laptop2", "spaces": ["kiln-app"]})["token"]
+    file = {"source": "- Label every jar.\n", "origin": {"tool": "claude-code", "label": "user-instructions", "path": "~/.claude/CLAUDE.md"}}
+    sent = spaces.http("POST", "/v0/s/kiln-app/batch", {"sources": [file]}, token=token)
+    assert sent.status == 200 and sent.body["results"][0]["status"] == "stored", sent.body
+    lines, problem = watching(tree, claude(tree, ("kiln-app", ("CLAUDE.md", "rules/style.md"))), 2)
+    assert problem == "laptop2 already sends ~/.claude/CLAUDE.md to kiln-app, where a file comes from one device"
+    assert held(spaces, "kiln-app") == {"~/.claude/rules/style.md"}
+    assert watching(tree, claude(tree))[1] is None and "~/.claude/CLAUDE.md" in held(spaces, "me"), "in a device's own space, each has its own"
+
+
+def test_files_for_a_space_the_device_can_only_read_wait_until_it_can_add(spaces, tree):
+    token = Client().post("admin", "clients", body={"name": "vacuum-laptop2", "type": "vacuum", "device": "laptop2"})["token"]
+    laptop = lambda: RemoteClient(f"http://localhost:{spaces.port}/", token)
+    out = Output()
+
+    def steps(cycle, now):
+        if cycle == 2:
+            Client().post("admin", "devices", "laptop2", body={"spaces": {"alice": "add"}})
+
+    def watched(cycles):
+        told = []
+        clock = Clock(steps)
+        code = vacuum.watch(laptop(), "_", [claude(tree, *GIVEN)], out, settle=0, clock=clock.time, sleep=clock.sleep, cycles=cycles, report=lambda **values: told.append(values))
+        return code, told[-1]["folders"][0]["problem"]
+
+    code, problem = watched(9)
+    assert code == vacuum.STALE_EXIT and problem == "this device can't add to alice; to let it, run knowr device set DEVICE --space alice --add"
+    known = laptop().get("s", "laptop2", "origins", "claude-code")["origins"]
+    assert known and not {row["path"] for row in known} & OWN_FILES
+    assert watched(1) == (0, None)
+    assert {row["path"] for row in laptop().get("s", "alice", "origins", "claude-code")["origins"]} == OWN_FILES

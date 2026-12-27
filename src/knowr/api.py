@@ -53,6 +53,7 @@ ORIGIN_FIELDS = {
     "modified_at": (str,),
     "kind": (str,),
     "deleted": (bool,),
+    "uncollected": (bool,),
 }
 
 

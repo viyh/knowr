@@ -62,5 +62,5 @@ In a session there, or in a folder inside it, [the hooks](connecting-agents.md#h
 - **An agent asks every space its device gets,** all at once, and each page it's given says which space it's in. Where rules disagree, the device's own come first, then a shared space's, then yours. It can also ask only one, by its name.
 - **An agent adds to its device's own space,** unless it names another that the device can add to. `device` and `user` name the device's own space and yours.
 - **You,** in the web UI and with `knowr`, use your [default space](maintaining.md#rename-a-space-or-choose-your-default), unless you choose another.
-- **[The vacuum](vacuum.md)** collects into its device's own space, unless its `space` names another.
+- **[The vacuum](vacuum.md)** collects into its device's own space, unless its `space` names another, or [its list gives a file one](vacuum.md#choose-where-files-go).
 - **[The model that distills](distill.md)** works in every space.

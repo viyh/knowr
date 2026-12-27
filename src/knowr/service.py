@@ -460,7 +460,14 @@ class Service:
         """Stores a batch from the vacuum, pointing each changed file's origin at its latest version on main (none
         when that records its deletion), drops older versions that are still waiting, then applies records of
         deleted files. device has the ID of the one they're on, unless knowr runs on it. rule_tools has
-        the tools whose own files, such as an agent's memory, can set rules."""
+        the tools whose own files, such as an agent's memory, can set rules. A file that another device sends to the same
+        space is refused, unless the space is a device's own."""
+        refused = self._sent_elsewhere(space, items, device)
+        if refused:
+            taken = [item for at, item in enumerate(items) if at not in refused]
+            result = self.batch(space, taken, client, sent_by, device, rule_tools) if taken else {"changes": [], "results": []}
+            rest = iter(result["results"])
+            return {**result, "results": [refused[at] if at in refused else next(rest) for at in range(len(items))]}
         latest: dict[tuple[str, str], str] = {}
         newest: dict[tuple[str, str], str] = {}
         for tool in sorted({item.origin["tool"] for item in items if item.origin}):
@@ -480,6 +487,22 @@ class Service:
         self.close_replaced(space, frozenset(entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"))
         return result
 
+    def _sent_elsewhere(self, space: Space, items: list[intake.Item], device: str | None) -> dict[int, dict]:
+        """The refusal for each file that another device already sends to a user's or shared space, by its place among
+        the items."""
+        if self.devices.kind(space.id) == "device":
+            return {}
+        others = [other for other in self.devices.all() if (None if other.here else other.id) != device]
+        found: dict[int, dict] = {}
+        for tool in {item.origin["tool"] for item in items if item.origin}:
+            for other in others:
+                rows = self.origins(space, tool, device=None if other.here else other.id)
+                for at, item in enumerate(items):
+                    if item.origin and item.origin["tool"] == tool and (row := rows.get(item.origin["path"])) and not row["deleted"]:
+                        error = f"{other.label} already sends {row['path']} to {space.name}, where a file comes from one device"
+                        found[at] = {"status": "rejected", "reason": vacuum.OTHER_DEVICE, "error": error, "problems": []}
+        return found
+
     def gone(self, space: Space) -> frozenset[str]:
         """The stored sources from files whose latest source records that they're gone."""
         with self.index(space).reading() as snapshot:
@@ -489,33 +512,48 @@ class Service:
         return frozenset(source for source, *file in rows if tuple(file) in found)
 
     def check_collected(self) -> int:
-        """When the vacuum's list has changed, records each file it had and no longer has as deleted, and removes the
-        claims that came only from them, unless the space keeps them. Returns how many claims that removed."""
+        """When the vacuum's list has changed, records each file it had and no longer has, or that it gives another
+        space, as deleted, and removes the claims that came only from them, unless the space keeps them. Returns how many
+        claims that removed."""
         with self._collecting:
             change = settings.vacuum_change(self.instance)
             if change is None:
                 return 0
             before, now, text = change
-            removed = 0
-            space = self.vacuum_space(before.space) if before.folders else None
-            if space:
-                left = [
-                    {**row, "tool": tool}
-                    for tool in sorted({folder.tool for folder in before.folders})
-                    for path, row in self.origins(space, tool).items()
-                    if any(folder.collects(tool, path) for folder in before.folders) and not any(folder.collects(tool, path) for folder in now.folders)
-                ]
-                if left:
-                    removed = self._uncollect(space, left)
+            removed = sum(self._uncollect(space, left) for space, left in self.leaving(before, now))
             settings.vacuum_known(self.instance, text)
             return removed
+
+    def leaving(self, before: vacuum.VacuumFile, now: vacuum.VacuumFile) -> list[tuple[Space, list[dict]]]:
+        """The origins of the files that go from each space when the vacuum's list changes."""
+        found = []
+        for given in dict.fromkeys(["", *(name for folder in before.folders for name, _ in folder.spaces)]):
+            space = self.vacuum_space(given or before.space) if before.folders else None
+            left = [
+                {**row, "tool": tool}
+                for tool in sorted({folder.tool for folder in before.folders} if space else ())
+                for path, row in self.origins(space, tool).items()
+                if vacuum.goes_to(before.folders, tool, path) == given and not self._stays(space, given, vacuum.goes_to(now.folders, tool, path), now.space)
+            ]
+            if space and left:
+                found.append((space, left))
+        return found
+
+    def _stays(self, space: Space, given: str, now: str | None, rest: str | None) -> bool:
+        """Whether a file stays in the space it was given, when the vacuum's list now gives it this one, or None if it's
+        no longer read. rest is the space of the files that the list gives no other."""
+        if now is None or now == given:
+            return now is not None
+        other = self.vacuum_space(now or rest)
+        return other is not None and other.id == space.id
 
     def vacuum_space(self, which: str | None) -> Space | None:
         """The space that a vacuum.yaml names, or if it names none, the own space of the device that knowr runs on. None if
         there's no such space."""
         here = self.devices.here()
+        own = {"device": here.space, "user": self.devices.user_space(here.user)} if here else {}
         with contextlib.suppress(SpaceError):
-            return self.instance.space(which or (here and here.space) or "")
+            return self.instance.space(own.get(which or "device", which) or "")
         return None
 
     def _uncollect(self, space: Space, left: list[dict]) -> int:

@@ -651,31 +651,34 @@ def test_a_deletion_record_applies_with_no_distill_and_a_file_that_comes_back_is
 def test_the_same_path_on_two_devices_is_two_files(served):
     path = "~/.claude/projects/api/memory/ferns.md"
     assert served.cli("space", "create", "ferns").returncode == 0
-    desk, laptop = (served.client(f"vacuum-{name}", "", "ferns", type="vacuum", device=name) for name in ("desk", "laptop"))
+    desk, laptop = (served.client(f"vacuum-{name}", "", type="vacuum", device=name) for name in ("desk", "laptop"))
+    assert all(served.cli("device", "set", name, "--space", "ferns", "--add").returncode == 0 for name in ("desk", "laptop"))
     ways = {None: served.local, desk: functools.partial(served.http, token=desk), laptop: functools.partial(served.http, token=laptop)}
     devices = {device["name"]: device["id"] for device in served.local("GET", "/v0/admin/devices").body["devices"]}
-    ids = {None: None, desk: devices["desk"], laptop: devices["laptop"]}
+    own = {None: ("me", None), desk: ("desk", devices["desk"]), laptop: ("laptop", devices["laptop"])}
 
-    def push(who: str | None, text: str, **fields) -> dict:
-        answer = ways[who]("POST", "/v0/s/ferns/batch", {"sources": [{"source": text, "origin": memory_origin(path, **fields)}]})
+    def push(who: str | None, text: str, space: str, **fields) -> dict:
+        answer = ways[who]("POST", f"/v0/s/{space}/batch", {"sources": [{"source": text, "origin": memory_origin(path, **fields)}]})
         assert answer.status == 200, answer.body
-        return answer.body["results"][0]["receipt"]
+        return answer.body["results"][0]
 
-    def latest(who: str | None) -> dict:
-        [row] = [row for row in ways[who]("GET", "/v0/s/ferns/origins/claude-code").body["origins"] if row["path"] == path]
+    def latest(who: str | None, space: str) -> dict:
+        [row] = [row for row in ways[who]("GET", f"/v0/s/{space}/origins/claude-code").body["origins"] if row["path"] == path]
         return row
 
-    made = {who: push(who, f"The ferns are watered on day {number}.\n") for number, who in enumerate(ways, start=1)}
-    for who, receipt in made.items():
-        assert latest(who)["source"] == receipt["source"], "each device has its own"
-        assert json.loads(_envelope(served, receipt["source"], "ferns"))["origin"].get("device") == ids[who]
-    waiting = {item["change"] for item in served.local("GET", "/v0/admin/s/ferns/changes").body["changes"]}
-    assert {receipt["change"] for receipt in made.values()} <= waiting, "none replaces another's"
+    for number, (who, (space, device)) in enumerate(own.items(), start=1):
+        source = push(who, f"The ferns are watered on day {number}.\n", space)["receipt"]["source"]
+        assert latest(who, space)["source"] == source and json.loads(_envelope(served, source, space))["origin"].get("device") == device
+    push(laptop, "No longer in its folder.\n", "laptop", deleted=True)
+    assert latest(laptop, "laptop")["deleted"] and not latest(desk, "desk")["deleted"] and not latest(None, "me")["deleted"]
 
-    push(laptop, "No longer in its folder.\n", deleted=True)
-    assert latest(laptop)["deleted"] and not latest(desk)["deleted"] and not latest(None)["deleted"]
-    answer = served.cli("ask", "ferns", "watered", "--space", "ferns").stdout
-    assert "day 1" in answer and "day 2" in answer and "day 3" not in answer
+    assert push(desk, "The ferns are watered on day 4.\n", "ferns")["status"] == "stored"
+    for who in (laptop, None):
+        refused = push(who, "The ferns are watered on day 5.\n", "ferns")
+        assert (refused["status"], refused["reason"]) == ("rejected", "other-device") and refused["error"] == f"desk already sends {path} to ferns, where a file comes from one device"
+    assert push(desk, "The ferns are watered on day 6.\n", "ferns")["status"] == "stored", "its own newer version is taken"
+    push(desk, "No longer in its folder.\n", "ferns", deleted=True)
+    assert push(laptop, "The ferns are watered on day 7.\n", "ferns")["status"] == "stored" and latest(desk, "ferns")["deleted"]
 
 
 def test_a_vacuum_cant_say_which_device_it_is_on(served):

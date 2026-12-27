@@ -124,6 +124,24 @@ folders:
 
 **A subfolder's rules stay in that subfolder.** A claim from an instruction file in one names the folder, so it sits beside the project's own rule instead of replacing it. In the same way, a claim from an `AGENTS.override.md` says it's for Codex, since other agents still read the `AGENTS.md` beside it.
 
+### Choose where files go
+
+The vacuum's files go to its device's own space. To have some of them on all your devices, give them your own space, `user`, or a shared one by its name:
+
+```yaml
+version: 0
+folders:
+  - name: claude-code
+    preset: claude-code
+    spaces:
+      user: ["CLAUDE.md", "rules/**"]
+```
+
+- **The first pattern that matches** decides, and everything else stays in the device's own space, what agents remember included.
+- **A file is in one space.** When you give it another, it moves: its claims in the old one are removed, and it's distilled again in the new one.
+- **One device sends each file.** If your laptops have the same `CLAUDE.md`, give it to `user` on only one of them. When a second one sends it, knowr keeps the first one's and says so on the Health page.
+- **The device has to be able to add there.** If it can only read the space, Health says how to change that ([Choose what a device gets](spaces.md#choose-what-a-device-gets)).
+
 ### When you stop collecting something
 
 When you take a folder or a project off the list, or exclude some of its files, searches stop showing those files, and the claims that came only from them are removed. A claim with a source from anywhere else stays. It's one change in Recent, so you can undo it. To keep the claims, set **When you stop collecting a folder** under Approvals. If you add the folder again, its files are sent and distilled again.

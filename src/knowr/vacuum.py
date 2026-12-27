@@ -38,6 +38,11 @@ USER_FILES = "user files"
 SKIPPED_FOLDERS = ("node_modules", "vendor")
 """Folders of other people's code, which ** in a mount never enters."""
 CLIENT = f"knowr vacuum {__version__}"
+OTHER_DEVICE = "other-device"
+"""Why the service refuses a file that another device sends to the same space."""
+REFUSALS = 3
+"""The most refused files that a problem names."""
+DEFAULT_SPACE = "_"
 
 
 REMOTE = re.compile(r'^\s*\[remote "(?P<name>[^"\n]+)"\]\s*\n(?:(?!\s*\[).*\n)*?\s*url\s*=\s*(?P<url>.+)$', re.M)
@@ -164,6 +169,13 @@ class Folder:
     """Whose repositories count as the person's among the projects it finds, such as github.com/rowan."""
     mine: tuple[str, ...] = ()
     not_mine: tuple[str, ...] = ()
+    spaces: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    """The spaces that some of its files go to, each with globs for them."""
+
+    def space_of(self, relative: str) -> str:
+        """The space a file goes to, as the vacuum file names it: the first with a glob that matches, or an empty name
+        for the one that the rest go to."""
+        return next((space for space, globs in self.spaces if any(PurePosixPath(relative).full_match(glob) for glob in globs)), "")
 
     @property
     def places(self) -> tuple[tuple[str, str], ...]:
@@ -179,10 +191,15 @@ class Folder:
 
     def collects(self, tool: str, path: str) -> bool:
         """Whether it reads files with this origin path, whether or not the file is there."""
+        return self.goes_to(tool, path) is not None
+
+    def goes_to(self, tool: str, path: str) -> str | None:
+        """The space that a file with this origin path goes to, as space_of() names it, whether or not the file is
+        there. None if the folder doesn't read it."""
         if tool != self.tool:
-            return False
+            return None
         if any(path.startswith(f"{project}/") for project in self.not_mine):
-            return False
+            return None
         parents = {f"{parent}/" for parent in self.find}
         for prefix in self.prefixes:
             relative = path.removeprefix(prefix)
@@ -195,8 +212,8 @@ class Folder:
                 preset = load_preset(self.preset)
                 globs, never = tuple(rule.glob for rule in preset.rules if self.enabled(rule)), preset.never
             if any(PurePosixPath(relative).full_match(glob) for glob in globs) and not any(PurePosixPath(relative).full_match(glob) for glob in never):
-                return True
-        return False
+                return self.space_of(relative)
+        return None
 
     @property
     def tool(self) -> str:
@@ -221,6 +238,8 @@ class Candidate:
     """How to read details from the file into its origin, such as claude-memory."""
     shown: str | None = None
     """The file's path on the host, when it isn't under the folder's own path."""
+    space: str = ""
+    """The space it goes to, as Folder.space_of() names it."""
 
     @property
     def path(self) -> Path:
@@ -380,10 +399,10 @@ def _candidate(folder: Folder, prefix: str, path: str, rule: Rule | None, listed
     relative = f"{prefix}/{path}" if prefix else path
     shown = f"{listed}/{path}" if listed else None
     if rule is None:
-        return Candidate(folder, relative, f"project {listed}" if listed else USER_FILES, "", listed, skip=skip, shown=shown)
+        return Candidate(folder, relative, f"project {listed}" if listed else USER_FILES, "", listed, skip=skip, shown=shown, space=folder.space_of(path))
     project = listed or (path.split("/")[rule.project] if rule.project is not None else None)
     batch = f"project {project}" if project else USER_FILES
-    return Candidate(folder, relative, batch, rule.label, project, skip, rule.parse, shown)
+    return Candidate(folder, relative, batch, rule.label, project, skip, rule.parse, shown, folder.space_of(path))
 
 
 def _folder(root: Path, folder: str) -> list[tuple[str, bool]]:
@@ -439,7 +458,7 @@ def _matching(folder: Folder) -> list[Candidate]:
     found = []
     for relative in _walk(folder.root, ""):
         if any(PurePosixPath(relative).full_match(glob) for glob in folder.include) and not _excluded(folder, relative):
-            found.append(Candidate(folder, relative, folder.name, folder.name))
+            found.append(Candidate(folder, relative, folder.name, folder.name, space=folder.space_of(relative)))
     return found
 
 
@@ -559,6 +578,11 @@ class VacuumFile:
     settle: float | None
 
 
+def goes_to(folders: Iterable[Folder], tool: str, path: str) -> str | None:
+    """The space that a file goes to, by the first of these folders that reads it. None if none does."""
+    return next((space for folder in folders if (space := folder.goes_to(tool, path)) is not None), None)
+
+
 def load_folders(path: Path, root: Path = FOLDERS_ROOT) -> VacuumFile:
     """Reads a vacuum file (vacuum.yaml); each folder is mounted at root/<name>."""
     data = files.load_yaml(path, "vacuum")
@@ -614,6 +638,7 @@ def _folders(data: dict, root: Path) -> VacuumFile:
                 enable,
                 projects,
                 find,
+                spaces=tuple((space, tuple(globs)) for space, globs in entry.get("spaces", {}).items()),
                 **found,
             )
         )
@@ -675,6 +700,48 @@ def duration(text: str) -> float:
     return float(match.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[match.group(2)]
 
 
+# Spaces
+
+
+@dataclass(frozen=True)
+class Spaces:
+    """The spaces that files go to."""
+
+    ids: dict[str, str]
+    """What to call each in a request, by what the vacuum file calls it. The one that the rest go to has an empty name."""
+    names: dict[str, str]
+    """The name of each, by what ids has."""
+    problems: dict[str, str]
+    """Why files can't go to a space, by what the vacuum file calls it, for each that ids leaves out."""
+
+
+def find_spaces(client: Client, space: str, folders: Collection[Folder]) -> tuple[Spaces, "Known"]:
+    """The spaces that the folders' files go to, and what each has from them. space has the files that no folder gives
+    another. Only a problem with that one is an error."""
+    named = {name for folder in folders for name, _ in folder.spaces}
+    if not named:
+        return Spaces({"": space}, {space: space}, {}), {space: known_origins(client, space, folders)}
+    found = client.get("spaces")
+    ids = {called: one["id"] for one in found["spaces"] for called in (one["id"], one["name"])}
+    words = {DEFAULT_SPACE: found["default_space"], **found["own"]}
+    meant = {name: ids.get(words.get(name, name) or "") for name in named}
+    rest = ids.get(words.get(space, space) or "", space)
+    names = {rest: space, **{one["id"]: one["name"] for one in found["spaces"]}}
+    spaces, known = Spaces({"": rest}, names, {}), {rest: known_origins(client, rest, folders)}
+    for name, one in sorted(meant.items()):
+        if one is None:
+            spaces.problems[name] = f"this vacuum has no space {name!r}"
+            continue
+        try:
+            known[one] = known.get(one) or known_origins(client, one, folders)
+            spaces.ids[name] = one
+        except ServiceError as error:
+            if error.status != 403:
+                raise
+            spaces.problems[name] = f"this device can't add to {names[one]}; to let it, run knowr device set DEVICE --space {names[one]} --add"
+    return spaces, known
+
+
 # Planning and sending
 
 
@@ -685,7 +752,10 @@ class Plan:
     unchanged: list[Found]
     skipped: list[Skipped]
     deleted: list[dict]
-    """The origins of files that knowr shows but the folders no longer have."""
+    """The origins of files that knowr shows but the folders no longer have, each with its space."""
+    moved: list[dict]
+    """The origins of files in a space that they no longer go to."""
+    spaces: Spaces
 
     @property
     def to_send(self) -> list[Found]:
@@ -695,27 +765,33 @@ class Plan:
 def plan(client: Client, space: str, folders: Iterable[Folder]) -> Plan:
     """Reads every allowed file and compares it with the latest source from its origin path."""
     folders = list(folders)
-    known = known_origins(client, space, folders)
-    result = Plan([], [], [], [], [])
-    seen = set()
+    spaces, known = find_spaces(client, space, folders)
+    result = Plan([], [], [], [], [], [], spaces)
+    seen: dict[str, str | None] = {}
     for folder in folders:
-        for candidate in candidates(folder, found_projects(folder, _collected(known[folder.tool].values()))):
+        for candidate in candidates(folder, found_projects(folder, _collected(row for tools in known.values() for row in tools[folder.tool].values()))):
+            if candidate.display in seen:
+                continue
             found = read(candidate)
             if found is None:
                 continue
-            seen.add(candidate.display)
+            into = seen[candidate.display] = spaces.ids.get(candidate.space)
             if isinstance(found, Skipped):
                 result.skipped.append(found)
                 continue
-            latest = known[folder.tool].get(candidate.display)
+            if into is None:
+                result.skipped.append(Skipped(candidate, spaces.problems[candidate.space]))
+                continue
+            latest = known[into][folder.tool].get(candidate.display)
             if latest is None or latest.get("deleted"):
                 result.new.append(found)
             elif latest["sha256"] != found.sha256:
                 result.changed.append(found)
             else:
                 result.unchanged.append(found)
-    rows = {path: row for folder in folders for path, row in shown(known, folder).items() if path not in seen}
-    result.deleted += [row for _, row in sorted(rows.items())]
+    rows = {place: row for folder in folders for place, row in shown(known, folder).items()}
+    result.deleted += [row for (_, path), row in sorted(rows.items()) if path not in seen]
+    result.moved += [row for (into, path), row in sorted(rows.items()) if seen.get(path) not in (None, into)]
     return result
 
 
@@ -731,12 +807,21 @@ def _collected(origins: Iterable[dict]) -> set[str]:
     return {row["project"] for row in origins if row.get("project") and not row.get("deleted")}
 
 
-def shown(known: dict[str, dict[str, dict]], folder: Folder) -> dict[str, dict]:
-    """The origins under a folder whose latest source isn't a deletion record, each with its tool. A project that isn't
-    mounted has none, so its files don't count as deleted, and neither has a folder of projects with no folder in it, as
-    when its disk is gone."""
+type Known = dict[str, dict[str, dict[str, dict]]]
+"""The latest source from each origin path, by space and tool."""
+
+
+def shown(known: Known, folder: Folder) -> dict[tuple[str, str], dict]:
+    """The origins under a folder whose latest source isn't a deletion record, by space and path, each with both and its
+    tool. A project that isn't mounted has none, so its files don't count as deleted, and neither has a folder of
+    projects with no folder in it, as when its disk is gone."""
     prefixes = tuple(f"{display}/" for place, display in folder.places if (folder.root / place).is_dir() and (display not in folder.find or _holds_folders(folder.root / place)))
-    return {path: {**row, "tool": folder.tool} for path, row in known[folder.tool].items() if path.startswith(prefixes) and not row.get("deleted")}
+    return {
+        (space, path): {**row, "tool": folder.tool, "space": space}
+        for space, tools in known.items()
+        for path, row in tools[folder.tool].items()
+        if path.startswith(prefixes) and not row.get("deleted")
+    }
 
 
 def _holds_folders(path: Path) -> bool:
@@ -756,25 +841,28 @@ def deletion(origin: dict, when: datetime, what: str = "No longer in its folder"
     return {"source": text, "media_type": "text/plain", "origin": fields}
 
 
-def record_deletions(client: Client, space: str, origins: list[dict], when: datetime) -> list[str]:
-    """Sends a deletion record for each origin and returns the report lines."""
+def record_deletions(client: Client, origins: list[dict], when: datetime, spaces: Spaces, moved: bool = False) -> list[str]:
+    """Sends a deletion record for each origin to its space and returns the report lines. With moved, each says that the
+    file is no longer collected there."""
     lines = []
-    for start in range(0, len(origins), BATCH_SOURCES):
-        chunk = [deletion(origin, when) for origin in origins[start : start + BATCH_SOURCES]]
-        answer = client.post("s", space, "batch", body={"sources": chunk, "client": CLIENT})
-        for item, result in zip(chunk, answer["results"]):
-            path = item["origin"]["path"]
-            stored = result["status"] != "rejected"
-            lines.append(f"Recorded as deleted: {path}" if stored else f"Rejected the deletion record for {path}: {result['error']}")
+    for space in dict.fromkeys(origin["space"] for origin in origins):
+        rows = [origin for origin in origins if origin["space"] == space]
+        for start in range(0, len(rows), BATCH_SOURCES):
+            chunk = [deletion(origin, when, "No longer collected") if moved else deletion(origin, when) for origin in rows[start : start + BATCH_SOURCES]]
+            for item in chunk if moved else ():
+                item["origin"]["uncollected"] = True
+            answer = client.post("s", space, "batch", body={"sources": chunk, "client": CLIENT})
+            done = f"Recorded as no longer in {spaces.names[space]}" if moved else "Recorded as deleted"
+            for item, result in zip(chunk, answer["results"]):
+                path = item["origin"]["path"]
+                stored = result["status"] != "rejected"
+                lines.append(f"{done}: {path}" if stored else f"Rejected the deletion record for {path}: {result['error']}")
     return lines
 
 
 def known_origins(client: Client, space: str, folders: Iterable[Folder]) -> dict[str, dict[str, dict]]:
-    """The latest source from each origin path, for each tool the folders use."""
-    known = {}
-    for tool in sorted({folder.tool for folder in folders}):
-        known[tool] = {row["path"]: row for row in client.get("s", space, "origins", tool)["origins"]}
-    return known
+    """The latest source from each origin path in a space, for each tool the folders use."""
+    return {tool: {row["path"]: row for row in client.get("s", space, "origins", tool)["origins"]} for tool in sorted({folder.tool for folder in folders})}
 
 
 @dataclass(frozen=True)
@@ -785,7 +873,7 @@ class Sent:
 
 
 def send(client: Client, space: str, found: list[Found], named: bool = False) -> list[Sent]:
-    """Pushes files as one batch per project or folder, in requests the service accepts; named puts the
+    """Pushes files to a space as one batch per project or folder, in requests the service accepts; named puts the
     folder's name in each batch's label, for a run with more than one folder."""
     sent = []
     for batch, items in _by_batch(found, named):
@@ -793,6 +881,15 @@ def send(client: Client, space: str, found: list[Found], named: bool = False) ->
             answer = client.post("s", space, "batch", body={"sources": [item.request() for item in chunk], "client": CLIENT})
             sent.append(Sent(batch, answer["changes"], list(zip(chunk, answer["results"]))))
     return sent
+
+
+def _by_space(found: Iterable[Found], spaces: Spaces) -> list[tuple[str, str, list[Found]]]:
+    """Files grouped by the space they go to, each group with the space, and with how a report says so when there's more
+    than one. The space that most go to comes first."""
+    groups: dict[str, list[Found]] = {space: [] for space in dict.fromkeys(spaces.ids.values())}
+    for item in found:
+        groups[spaces.ids[item.candidate.space]].append(item)
+    return [(space, f" to {spaces.names[space]}" if len(groups) > 1 else "", items) for space, items in groups.items() if items]
 
 
 def _by_batch(found: list[Found], named: bool = False) -> list[tuple[str, list[Found]]]:
@@ -833,24 +930,33 @@ def run(client: Client, space: str, folders: list[Folder], out: IO[str], *, dry_
     print(f"vacuum{' (dry run)' if dry_run else ''}: {total} files in {names}: {counts}", file=out)
     if dry_run:
         new = {id(item) for item in result.new}
-        for batch, items in _by_batch(result.to_send, len(folders) > 1):
-            listed = ", ".join(f"{item.candidate.display} ({'new' if id(item) in new else 'changed'}, {len(item.text.encode()):,} bytes)" for item in items)
-            print(f"Would send {batch}: {listed}", file=out)
+        for _, where, found in _by_space(result.to_send, result.spaces):
+            for batch, items in _by_batch(found, len(folders) > 1):
+                files = ", ".join(f"{item.candidate.display} ({'new' if id(item) in new else 'changed'}, {len(item.text.encode()):,} bytes)" for item in items)
+                print(f"Would send {batch}{where}: {files}", file=out)
     else:
-        for line in _report(send(client, space, result.to_send, len(folders) > 1)):
-            print(line, file=out)
+        refused = set()
+        for into, where, found in _by_space(result.to_send, result.spaces):
+            sent = send(client, into, found, len(folders) > 1)
+            refused |= {item.candidate.display for batch in sent for item, answer in batch.results if answer["status"] == "rejected"}
+            for line in _report(sent, where):
+                print(line, file=out)
+        result.moved = [row for row in result.moved if row["path"] not in refused]
     for skipped in result.skipped:
         print(f"Skipped {skipped.candidate.display}: {skipped.reason}", file=out)
     if dry_run:
         for origin in result.deleted:
             print(f"Would record as deleted: {origin['path']}", file=out)
+        for origin in result.moved:
+            print(f"Would record as no longer in {result.spaces.names[origin['space']]}: {origin['path']}", file=out)
     else:
-        for line in record_deletions(client, space, result.deleted, datetime.now()):
+        now = datetime.now()
+        for line in [*record_deletions(client, result.deleted, now, result.spaces), *record_deletions(client, result.moved, now, result.spaces, moved=True)]:
             print(line, file=out)
     return 0
 
 
-def _report(sent: list[Sent]) -> list[str]:
+def _report(sent: list[Sent], where: str = "") -> list[str]:
     lines = []
     for batch in sent:
         stored = [found for found, result in batch.results if result["status"] == "stored"]
@@ -861,7 +967,7 @@ def _report(sent: list[Sent]) -> list[str]:
         if duplicates:
             parts.append(f"{duplicates} already stored")
         if parts:
-            lines.append(f"Sent {batch.batch}: {'; '.join(parts)}")
+            lines.append(f"Sent {batch.batch}{where}: {'; '.join(parts)}")
         lines += [f"Rejected {found.candidate.display}: {result['error']}" for found, result in batch.results if result["status"] == "rejected"]
     return lines
 
@@ -896,13 +1002,14 @@ def watch(
     """Checks the folders every interval and sends each changed file once it has stayed unchanged for settle.
 
     A file knowr shows that has been gone from its folder for settle is recorded as deleted, at once for one
-    that was already gone at the start.
+    that was already gone at the start. One that goes to another space than it's in is recorded as no longer collected
+    in that one, once the other has it.
 
     While paused() says so, it keeps checking but sends and records nothing; it asks before it does either. The same
     goes for each folder held() names.
 
-    Returns STALE_EXIT when a file mounted on its own was replaced or removed, or restart() says to, so Docker
-    restarts the container with the new file mounted. Returns 0 once stop is set, after the check in progress.
+    Returns STALE_EXIT when a file mounted on its own was replaced or removed, a space that files wait for can be used,
+    or restart() says to, so Docker restarts the container with the new file mounted. Returns 0 once stop is set, after the check in progress.
     report is told what the Health page shows, as it changes, with about. unmounted names folders that are listed but
     not mounted, which it only reports.
     """
@@ -911,15 +1018,18 @@ def watch(
     everything = {folder.name for folder in folders}
     seen = {folder.name: {"name": folder.name, "files": 0, "settling": 0, "skipped": 0, "sent": 0, "last_sent": None, "problem": None} for folder in folders}
     idle = [{"name": name, "files": 0, "settling": 0, "skipped": 0, "sent": 0, "last_sent": None, "problem": f"{name} isn't mounted yet"} for name in unmounted]
+    folder_of = {folder.name: folder for folder in folders}
     holding: set[str] = set()
     sleep = stop.wait if sleep is None else sleep
-    known = known_origins(client, space, folders)
+    spaces, known = find_spaces(client, space, folders)
     singles = [path for folder in folders for path in single_files(folder)]
     tracked: dict[str, Tracked] = {}
     reported: dict[str, str] = {}
-    stored = {path: origin for folder in folders for path, origin in shown(known, folder).items()}
-    owner = {path: folder.name for folder in folders for path in shown(known, folder)}
-    missing: dict[str, float] = {}
+    stored = {place: origin for folder in folders for place, origin in shown(known, folder).items()}
+    owner = {path: folder.name for folder in folders for _, path in shown(known, folder)}
+    missing: dict[tuple[str, str], float] = {}
+    goes: dict[str, str | None] = {}
+    refused: dict[str, str] = {}
     for name in unmounted:
         _log(out, f"{name} isn't mounted; run knowr start, so the vacuum can see it")
     _log(out, f"watching {', '.join(folder.name for folder in folders) or 'nothing'} every {interval:g}s, sending changes after {settle:g}s")
@@ -934,6 +1044,9 @@ def watch(
         if restart():
             _log(out, "told to restart; stopping so Docker starts the vacuum again")
             return STALE_EXIT
+        if cycle and spaces.problems and find_spaces(client, space, folders)[0].problems != spaces.problems:
+            _log(out, "the spaces it can use have changed; stopping so Docker starts the vacuum again")
+            return STALE_EXIT
         for path in singles:
             if _stale(path):
                 _log(out, f"{path.name} was replaced or removed; stopping so Docker mounts it again")
@@ -946,7 +1059,9 @@ def watch(
                 seen[folder.name]["asking"] = [{"project": project.path, "owner": project.owner} for project in projects if not project.mine]
             for candidate in candidates(folder, projects):
                 key = candidate.display
-                owner[key] = folder.name
+                if key in present:
+                    continue
+                owner[key], goes[key] = folder.name, spaces.ids.get(candidate.space)
                 try:
                     status = candidate.path.lstat()
                 except FileNotFoundError:
@@ -963,26 +1078,26 @@ def watch(
                         continue
                     reported.pop(key, None)
                     if entry is None:
-                        latest = known[folder.tool].get(key)
+                        latest = known[goes[key]][folder.tool].get(key) if goes[key] else None
                         sent = latest["sha256"] if latest and not latest.get("deleted") else None
                         entry = tracked[key] = Tracked(found.signature, found.sha256, found.modified, sent)
                     elif found.sha256 != entry.sha256:
                         entry.signature, entry.sha256, entry.stable_since = found.signature, found.sha256, now
                     else:
                         entry.signature = found.signature
-                if entry.sha256 != entry.sent and now - entry.stable_since >= settle:
+                if goes[key] and entry.sha256 != entry.sent and now - entry.stable_since >= settle:
                     ready.append(candidate)
-        for key in sorted(set(tracked) - present - set(stored)):
+        for key in sorted(set(tracked) - present - {path for _, path in stored}):
             _log(out, f"Gone before it was sent: {key}")
             del tracked[key]
         gone = []
         away = tuple(f"{parent}/" for folder in folders for number, parent in enumerate(folder.find, start=len(folder.projects)) if not _holds_folders(folder.root / str(number)))
-        for key in sorted(stored):
-            if key in present or key.startswith(away):
-                missing.pop(key, None)
-            elif now - missing.setdefault(key, now if cycle else now - settle) >= settle:
-                gone.append(key)
-        if ready or gone:
+        for place in sorted(stored):
+            if place[1] in present or place[1].startswith(away):
+                missing.pop(place, None)
+            elif now - missing.setdefault(place, now if cycle else now - settle) >= settle:
+                gone.append(place)
+        if ready or gone or _left(stored, goes, present):
             before, holding = holding, everything if paused() else everything & set(held())
             for word, names in (("paused", holding - before), ("resumed", before - holding)):
                 if names:
@@ -990,18 +1105,24 @@ def watch(
         for name, row in seen.items():
             row["problem"] = None
             sending = [candidate for candidate in ready if candidate.folder.name == name and name not in holding]
-            going = [key for key in gone if owner[key] == name and name not in holding]
+            going = [place for place in gone if owner[place[1]] == name and name not in holding]
+            problem = None
             if sending:
-                count, row["problem"] = _send_ready(client, space, sending, tracked, stored, now, out, len(folders) > 1)
+                count, problem = _send_ready(client, spaces, sending, tracked, stored, refused, now, out, len(folders) > 1)
                 if count:
                     row["sent"] += count
                     row["last_sent"] = {"when": stamp(), "files": count}
                     tell_folders()
             if going:
-                _record_gone(client, space, [stored[key] for key in going], stored, missing, now, out)
-                for key in going:
-                    if key not in stored:
-                        tracked.pop(key, None)
+                _record_gone(client, spaces, going, stored, missing, now, out)
+                for place in going:
+                    if place not in stored:
+                        tracked.pop(place[1], None)
+                        refused.pop(place[1], None)
+            if name not in holding and (left := [place for place in _left(stored, goes, present) if owner[place[1]] == name]):
+                _record_gone(client, spaces, left, stored, missing, now, out, moved=True)
+            others = [spaces.problems[given] for given, _ in folder_of[name].spaces if given in spaces.problems]
+            row["problem"] = "; ".join(filter(None, [problem, *others, _refusals([refused[key] for key in sorted(present & refused.keys()) if owner[key] == name])])) or None
             row["files"] = sum(1 for key in present & tracked.keys() if owner[key] == name)
             row["settling"] = sum(1 for key, entry in tracked.items() if owner[key] == name and entry.sha256 != entry.sent)
             row["skipped"] = sum(1 for key in present & reported.keys() if owner[key] == name)
@@ -1023,19 +1144,32 @@ def stop_on_signals() -> threading.Event:
     return stop
 
 
+def _left(stored: Collection[tuple[str, str]], goes: dict[str, str | None], present: Collection[str]) -> list[tuple[str, str]]:
+    """The files that are still in a space they no longer go to, and in the one they do, by space and path."""
+    return sorted((space, path) for space, path in stored if path in present and goes[path] not in (None, space) and (goes[path], path) in stored)
+
+
+def _refusals(errors: list[str]) -> str | None:
+    """What to say about files that another device sends, naming the first few."""
+    more = len(errors) - REFUSALS
+    return "; ".join(errors[:REFUSALS] + ([f"{plural(more, 'other file')} refused the same way"] if more > 0 else [])) or None
+
+
 def _send_ready(
     client: Client,
-    space: str,
+    spaces: Spaces,
     ready: list[Candidate],
     tracked: dict[str, Tracked],
-    stored: dict[str, dict],
+    stored: dict[tuple[str, str], dict],
+    refused: dict[str, str],
     now: float,
     out: IO[str],
     named: bool = False,
 ) -> tuple[int, str | None]:
-    """Sends the files that are ready, and returns how many got through and what kept the rest from it."""
+    """Sends the files that are ready, and returns how many got through and what kept the rest from it. refused keeps why
+    a file that another device sends wasn't taken. A space that turns the vacuum down keeps only its own files waiting,
+    unless it's the one that the rest go to."""
     found = []
-    problem = None
     for candidate in ready:
         item = read(candidate)
         entry = tracked[candidate.display]
@@ -1043,40 +1177,48 @@ def _send_ready(
             found.append(item)
         elif isinstance(item, Found):
             entry.signature, entry.sha256, entry.stable_since = item.signature, item.sha256, now
-    sent: list[Sent] = []
+    count, problems = 0, []
+    for space, where, files in _by_space(found, spaces):
+        sent: list[Sent] = []
+        try:
+            for _, items in _by_batch(files):
+                for batch in send(client, space, items, named):
+                    sent.append(batch)
+                    for item, result in batch.results:
+                        candidate = item.candidate
+                        tracked[candidate.display].sent = item.sha256
+                        refused.pop(candidate.display, None)
+                        if result["status"] != "rejected":
+                            raw = result.get("receipt", {}).get("source")
+                            origin = {"tool": candidate.folder.tool, "path": candidate.display, "label": candidate.origin_label, "project": candidate.project}
+                            stored[space, candidate.display] = origin | {"source": raw, "space": space}
+                        elif result.get("reason") == OTHER_DEVICE:
+                            refused[candidate.display] = result["error"]
+        except (Unreachable, ServiceError) as error:
+            if isinstance(error, ServiceError) and error.status < 500 and space == spaces.ids[""]:
+                raise
+            unsent = len(files) - sum(len(batch.results) for batch in sent)
+            problems.append(f"couldn't send {plural(unsent, 'file')}{where}, will try again: {error}")
+            _log(out, problems[-1])
+        for line in _report(sent, where):
+            _log(out, line)
+        count += sum(len(batch.results) for batch in sent)
+    return count, "; ".join(problems) or None
+
+
+def _record_gone(
+    client: Client, spaces: Spaces, places: list[tuple[str, str]], stored: dict[tuple[str, str], dict], missing: dict[tuple[str, str], float], now: float, out: IO[str], moved: bool = False
+) -> None:
     try:
-        for _, items in _by_batch(found):
-            for batch in send(client, space, items, named):
-                sent.append(batch)
-                for item, result in batch.results:
-                    candidate = item.candidate
-                    tracked[candidate.display].sent = item.sha256
-                    if result["status"] != "rejected":
-                        raw = result.get("receipt", {}).get("source")
-                        origin = {"tool": candidate.folder.tool, "path": candidate.display, "label": candidate.origin_label, "project": candidate.project}
-                        stored[candidate.display] = origin | {"source": raw}
+        lines = record_deletions(client, [stored[place] for place in places], datetime.fromtimestamp(now), spaces, moved)
     except (Unreachable, ServiceError) as error:
         if isinstance(error, ServiceError) and error.status < 500:
             raise
-        unsent = len(found) - sum(len(batch.results) for batch in sent)
-        problem = f"couldn't send {plural(unsent, 'file')}, will try again: {error}"
-        _log(out, problem)
-    for line in _report(sent):
-        _log(out, line)
-    return sum(len(batch.results) for batch in sent), problem
-
-
-def _record_gone(client: Client, space: str, origins: list[dict], stored: dict[str, dict], missing: dict[str, float], now: float, out: IO[str]) -> None:
-    try:
-        lines = record_deletions(client, space, origins, datetime.fromtimestamp(now))
-    except (Unreachable, ServiceError) as error:
-        if isinstance(error, ServiceError) and error.status < 500:
-            raise
-        _log(out, f"couldn't record {plural(len(origins), 'deletion')}, will try again: {error}")
+        _log(out, f"couldn't record {plural(len(places), 'deletion')}, will try again: {error}")
         return
-    for origin in origins:
-        stored.pop(origin["path"], None)
-        missing.pop(origin["path"], None)
+    for place in places:
+        stored.pop(place, None)
+        missing.pop(place, None)
     for line in lines:
         _log(out, line)
 

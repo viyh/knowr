@@ -196,6 +196,24 @@ def test_another_devices_files_arent_on_this_ones_list(service):
     assert not service.origins(service.instance.space("me"), "projects", device=laptop)[f"{ORCHARD}/AGENTS.md"]["deleted"]
 
 
+def test_a_file_given_another_space_takes_its_claims_with_it(service):
+    service.instance.create_space("kiln-app", "The kiln app.")
+    told(service)
+    [stays] = distilled(service, sent(service, PORT + "\n", f"{PRESS}/AGENTS.md")["receipt"]["change"], claim(HOSTS, PORT))["added"]
+    kiln = service.instance.space("kiln-app").id
+    assert listing(service, [ORCHARD, PRESS], spaces={"kiln-app": ["CLAUDE.md"]}) == 0
+    assert f"{kiln}:" in (service.instance.root / "vacuum.yaml").read_text()
+    path = service.instance.root / "vacuum.yaml"
+    text = path.read_text()
+    path.write_text(text + f"  - {{name: orchard, preset: projects, projects: [{ORCHARD}], spaces: {{kiln-app: [AGENTS.md]}}}}\n")
+    assert service.check_collected() == 0, "the first folder that reads a file decides"
+    path.write_text(f"version: 0\nfolders:\n  - {{name: orchard, preset: projects, projects: [{ORCHARD}], spaces: {{kiln-app: [AGENTS.md]}}}}\n  - {{name: press, preset: projects, projects: [{PRESS}]}}\n")
+    assert service.check_collected() == 1 and claims(service, HOSTS) == [stays]
+    for spaces in ("spaces: {me: ['**']}", "exclude: [none.md]"):
+        path.write_text(f"version: 0\nfolders:\n  - {{name: press, preset: projects, projects: [{PRESS}], {spaces}}}\n")
+        assert service.check_collected() == 0 and claims(service, HOSTS) == [stays], "it's the same space"
+
+
 def test_what_no_list_named_is_left_alone(service):
     change = sent(service, GLOVES + "\n", "~/Code/elsewhere/AGENTS.md")["receipt"]["change"]
     [made] = distilled(service, change, page(HOSTS), claim(HOSTS, GLOVES))["added"]

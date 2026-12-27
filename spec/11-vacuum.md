@@ -30,9 +30,9 @@ The vacuum pulls existing memories and docs into a space. It's optional: pushing
 - **Only the newest version waits:** when a new version of a file arrives, an older version still waiting to be distilled is dropped from its change, which is distilled again without it, and a change left with no sources is closed as replaced (`knowr/rejected/<id>`, with `Knowr-Decision: replaced by <change>`). The service also does this when it starts.
 - A file that was refused, for example because it holds a secret, is sent again on each run until it changes, since knowr keeps no record of refusals. Each run's summary names it with the rule and line.
 - **Deletions:** a file sent before that the folders no longer have, because it was deleted, is recorded as deleted: the vacuum sends a short source whose origin has `deleted: true`, and the service points its `previous` at the file's last version on main, so `ask` shows neither ([10-ask.md](10-ask.md)); a version still waiting is dropped as above. Records of deleted files go in a change of their own, which applies once the older versions are dropped, without distilling, since there's nothing in it to distill. What's on main stays in git, readable by path. If the file comes back, it's sent as new, with no `previous`. A dry run lists what it would record. The claims from a file a person writes go with it, unless another of their files says the same ([09-review.md](09-review.md#what-a-person-takes-out)); those from an agent's file stay as they are, and `knowr lint` reports them (`origin-deleted`).
-- **No longer collected:** when a folder or a project leaves `vacuum.yaml` in the data folder, or an exclude covers more, each file knowr has that the old list covered and the new one doesn't is recorded as deleted too, with `uncollected: true` in its origin, which only knowr sets. The list is for knowr's own computer, so files from others aren't compared with it.
+- **No longer collected:** when a folder or a project leaves `vacuum.yaml` in the data folder, or an exclude covers more, each file knowr has that the old list covered and the new one doesn't is recorded as deleted too, with `uncollected: true` in its origin, which only knowr and its vacuum set. So is one that the new list gives [another space](#a-space-for-each-file), in the space it was in. The list is for knowr's own computer, so files from others aren't compared with it.
   - With `tell.uncollected: remove`, the default, that change also removes each claim whose sources all come from files that are gone, at least one of them no longer collected. A claim with any other source stays: something told, or a file that's still there. Headings left empty go, and so does a page left with no claims and no other text. It applies on its own, with a `Knowr-Remove` line for each claim, and `knowr undo` brings the claims and their pages back. With `keep`, the claims stay.
-  - The service compares the list with `collected.yaml`, its copy of the list as it last saw it, when the Configuration page saves the list, when the vacuum asks for it, and in its regular upkeep. With no copy yet, it only makes one. A list that can't be used changes nothing until it's fixed. Changing the list's `space` doesn't count as leaving files out. Lists given with `--folders` aren't compared.
+  - The service compares the list with `collected.yaml`, its copy of the list as it last saw it, when the Configuration page saves the list, when the vacuum asks for it, and in its regular upkeep. With no copy yet, it only makes one. A list that can't be used changes nothing until it's fixed. Changing the list's `space` doesn't count as leaving files out, or as giving them another space. Lists given with `--folders` aren't compared.
 - **Coming back:** a file whose latest record says it's gone is sent and distilled again, even when its text is the same as before.
 - **Batches:** for each folder, one change per project for files that have one, plus one for user-level files; a folder without a preset gets one. Each is split where it would exceed `worksheet_budget` (estimated at 4 characters per token); a file larger than the budget gets a change of its own, and its worksheet is split into parts ([07-tell-distill.md](07-tell-distill.md#worksheet)).
 - `--dry-run` lists what would be sent, batch by batch, and sends nothing.
@@ -66,6 +66,7 @@ folders:
 ```
 
 - `space` is a space's name or ID, or the own space of the device it runs on without it ([04-store.md](04-store.md#spaces)). knowr writes the ID in `vacuum.yaml`, and puts it in place of a name when that space is renamed. In a `--folders` file, a name has to be changed by hand.
+- `spaces` gives some of a folder's files another space ([below](#a-space-for-each-file)).
 - `path` is on the host, absolute or starting with `~/`. The script mounts each folder read-only at `/folders/<name>`: only what its preset's `mount` list allows, or the whole `path` for a folder without a preset. It also mounts a file given with `--folders`, read-only; the vacuum asks the service for the one in the data folder. A preset folder without `path` uses the preset's.
 - The script can't parse YAML, so it asks the image what to mount (`knowr vacuum --folders - --mounts`, in a container with no network, or `knowr vacuum --mounts` in the knowr container for the file in the data folder). That also checks the file before anything is mounted. `knowr schema vacuum` prints its schema.
 - `preset` decides what to read and fills in origin details for a known tool. A preset folder takes `exclude` to leave files out, but not `include`. Without a preset, `include` is required.
@@ -76,6 +77,23 @@ folders:
 - A folder without a preset gets origin `tool: files` and `folder: <name>`. Files ending in `.txt` are sent as plain text.
 - `kind` is a hint for the worksheet, kept in the origin. The agent decides.
 - `knowr vacuum <preset>` with no vacuum file uses the preset's default path (`~/.claude` for `claude-code`), the folder in its `env` variable if that's set, or the folder given with `--path`. Options and projects need a vacuum file.
+
+### A space for each file
+
+```yaml
+folders:
+  - name: claude-code
+    preset: claude-code
+    spaces:
+      user: ["CLAUDE.md", "rules/**"]
+      kiln-app: ["projects/-home-alice-src-kiln-app/**"]
+```
+
+- **`spaces`** has globs by space, relative to `path` as `exclude` is, or to each project. A file goes to the first space with a glob that matches it, and any other file to the list's `space`. When two folders read the same file, the first one decides.
+- **Names:** a space is named by its name or ID, or is `user` or `device`, for the own space of the vacuum's user or device. In `vacuum.yaml`, knowr writes IDs in place of names, as it does for `space`.
+- **A file is in one space.** Given another, it's sent there, and recorded as no longer collected in the one it was in, whose claims from it go as above. For `vacuum.yaml`, the service records that when the list changes. For a list given with `--folders`, the vacuum does, once the new space has the file, and only among the spaces that the list names.
+- **From one device:** in a user's or shared space, a file with the same tool and path comes from one device. When a second device sends it, it's refused (`other-device`) with the first one's name, and the rest of the batch is stored. The Health page shows it as a problem until the first device's file is gone or the list changes. In a device's own space, each device has its own.
+- **A space the vacuum can't use** keeps the files for it waiting, and they stay in the space they're in. The rest are sent. The Health page says whether there's no such space or the device can only read it, and the watcher starts again once that changes.
 
 ## Watching
 

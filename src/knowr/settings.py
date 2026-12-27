@@ -15,7 +15,7 @@ from typing import Any
 
 from knowr import changes, choice, edit, files, models, searching, secrets, vacuum
 from knowr.git import GitError
-from knowr.instance import Instance, Space, SpaceError, check_timezone, seconds
+from knowr.instance import RESERVED, Instance, Space, SpaceError, check_timezone, seconds
 from knowr.review import ReviewError, fast_forward
 
 VACUUM = "vacuum.yaml"
@@ -436,7 +436,7 @@ type FindSpace = Callable[[str | None], Space | None]
 
 
 def show_vacuum(instance: Instance, find: FindSpace) -> dict:
-    """vacuum.yaml as it's written, with its space's name, and the presets a folder can use."""
+    """vacuum.yaml as it's written, with its spaces' names, and the presets a folder can use."""
     text = _read(instance.root / VACUUM)
     data = files.parse_yaml(text, "vacuum", VACUUM) if (instance.root / VACUUM).is_file() else {"folders": []}
     space = find(data.get("space"))
@@ -444,7 +444,7 @@ def show_vacuum(instance: Instance, find: FindSpace) -> dict:
     return {
         "version": _version(text),
         "space": space.name if space else data.get("space"),
-        "folders": data["folders"],
+        "folders": _calling(data["folders"], lambda which: found.name if which not in RESERVED and (found := find(which)) else which),
         "watch": data.get("watch", {}),
         "uncollected": space.config["tell"]["uncollected"] if space else "keep",
         "defaults": {"interval": f"{vacuum.DEFAULT_INTERVAL:g}s", "settle": f"{vacuum.DEFAULT_SETTLE:g}s"},
@@ -459,8 +459,17 @@ def show_vacuum(instance: Instance, find: FindSpace) -> dict:
 
 
 def save_vacuum(instance: Instance, wanted: dict, version: str | None, find: FindSpace) -> dict:
-    """Changes vacuum.yaml's space, which it names by its ID, its folders, or its times. With no folders left, the file goes."""
+    """Changes vacuum.yaml's space, its folders, or its times. It names each space by its ID. With no folders left, the
+    file goes."""
     path = instance.root / VACUUM
+
+    def by_id(which: str) -> str:
+        if (space := find(which)) is None:
+            raise SettingsError(400, "you have no space of your own yet" if which == "user" else f"there's no space named {which!r}")
+        return which if which in RESERVED else space.id
+
+    if wanted.get("folders"):
+        wanted = {**wanted, "folders": _calling(wanted["folders"], by_id)}
     if wanted.get("space"):
         try:
             wanted = {**wanted, "space": instance.space(wanted["space"]).id}
@@ -472,7 +481,7 @@ def save_vacuum(instance: Instance, wanted: dict, version: str | None, find: Fin
         if wanted.get("folders") == []:
             path.unlink(missing_ok=True)
             return show_vacuum(instance, find)
-        steps = [((key,), value) for key, value in wanted.items() if value]
+        steps = (_afresh(text, wanted["folders"]) if wanted.get("folders") else []) + [((key,), value) for key, value in wanted.items() if value]
         changed = _rewrite(text, steps, VACUUM)
         _parse(changed, "vacuum", VACUUM)
         try:
@@ -488,17 +497,44 @@ def save_vacuum(instance: Instance, wanted: dict, version: str | None, find: Fin
     return show_vacuum(instance, find)
 
 
+def _calling(folders: list[dict], call: Callable[[str], str]) -> list[dict]:
+    """The vacuum's folders, with their spaces called something else."""
+    found = []
+    for folder in folders:
+        spaces = folder.get("spaces") if isinstance(folder, dict) else None
+        if isinstance(spaces, dict):
+            called = {call(str(space)): globs for space, globs in spaces.items()}
+            if len(called) < len(spaces):
+                raise SettingsError(400, f"{folder.get('name')} names a space twice")
+            folder = {key: value for key, value in {**folder, "spaces": called}.items() if key != "spaces" or called}
+        found.append(folder)
+    return found
+
+
+def _afresh(text: str, folders: list[dict]) -> list:
+    """Takes out each folder's spaces that change, so they're written again in their order, which decides where a file goes."""
+    wanted = {folder.get("name"): folder.get("spaces") for folder in folders if isinstance(folder, dict)}
+    now = files.parse_yaml(text, "vacuum", VACUUM)["folders"] if text != EMPTY else []
+    return [(("folders", at, "spaces"), edit.REMOVE) for at, folder in enumerate(now) if "spaces" in folder and list(folder["spaces"].items()) != list((wanted.get(folder["name"]) or {}).items())]
+
+
 def vacuum_by_id(instance: Instance, space: Space, unnamed: bool = False) -> None:
-    """Has vacuum.yaml name this space by its ID, if it names it by its name, or with unnamed, if it names none."""
+    """Has vacuum.yaml name this space by its ID wherever it names it by its name, or with unnamed, if it names none."""
     with edit.LOCK:
         for name in (VACUUM, COLLECTED):
             try:
                 text = (instance.root / name).read_text(encoding="utf-8")
-                named = files.parse_yaml(text, "vacuum", name).get("space")
+                data = files.parse_yaml(text, "vacuum", name)
             except (OSError, ValueError, files.FileError):
                 continue
-            if named == space.name or (named is None and unnamed):
-                edit.write(instance.root / name, _rewrite(text, [(("space",), space.id)], name))
+            named = data.get("space")
+            steps = [(("space",), space.id)] if named == space.name or (named is None and unnamed) else []
+            for at, folder in enumerate(data["folders"]):
+                if space.name in (spaces := folder.get("spaces", {})) and space.id not in spaces:
+                    [called] = _calling([folder], lambda which: space.id if which == space.name else which)
+                    steps += [(("folders", at, "spaces"), edit.REMOVE), (("folders", at, "spaces"), called["spaces"])]
+            if steps:
+                edit.write(instance.root / name, _rewrite(text, steps, name))
 
 
 def vacuum_change(instance: Instance) -> tuple[vacuum.VacuumFile, vacuum.VacuumFile, str] | None:
