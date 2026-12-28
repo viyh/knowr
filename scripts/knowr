@@ -57,8 +57,9 @@ Usage: knowr install [--data DIR] [--port PORT] [--agent-port PORT]
                       lists its options
   connect             with --apply, show what connecting claude-code, codex,
                       agy, or copilot, or several of them, changes in their
-                      settings, ask, and then change it; without it, print the
-                      steps for one
+                      settings, ask, and then change it, and ask whether the
+                      vacuum should collect their memory files; without it,
+                      print the steps for one
   link                get copies of the spaces that this device can ask on
                       another device's knowr, with a code that this shows, for
                       someone signed in there to type, or with no URL, list the
@@ -502,6 +503,66 @@ refresh() {
     fi
 }
 
+# Has you sign in, unless you are.
+sign_in() {
+    docker exec --env KNOWR_SIGN_IN "$container" knowr client list >/dev/null 2>&1 </dev/null || {
+        say "Sign in $1:"
+        login
+    }
+}
+
+# Where an agent keeps its files, if you moved them.
+moved() {
+    case $1 in
+        claude-code) moved=${CLAUDE_CONFIG_DIR:-} ;;
+        codex) moved=${CODEX_HOME:-} ;;
+        *) moved= ;;
+    esac
+    [ -z "$moved" ] || short "$moved"
+}
+
+# Adds an agent to the list of what the vacuum collects, with its folder if that's not the usual one.
+add_to_list() {
+    docker exec --env KNOWR_SIGN_IN "$container" knowr vacuum "$1" --add ${2:+--host-path "$2"} </dev/null
+}
+
+# Says which of an agent's files the vacuum would collect, or nothing if they're in its list.
+not_listed() {
+    docker exec "$container" knowr vacuum "$1" --add --dry-run ${2:+--host-path "$2"} </dev/null
+}
+
+# Reads how the vacuum was started: for one agent alone, with its folder, and its times. It fails if it was given a
+# space, a knowr on another device, or another list.
+recorded() {
+    alone=
+    place=
+    times=
+    eval "set -- $(options_of "$vacuum")"
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --path) place=$(short "$2") ;;
+            --interval | --settle) times="$times $1 $2" ;;
+            -*) return 1 ;;
+            *) alone=$1 ;;
+        esac
+        case $1 in
+            -*) shift ;;
+        esac
+        shift
+    done
+    [ -z "$alone" ] || place=${place:-$(moved "$alone")}
+}
+
+# Starts the vacuum on its list, with the times given. An agent that it was started for alone goes in the list first.
+watch_list() {
+    if ! recorded; then
+        say "This takes the place of the vacuum that was started with $(options_of "$vacuum")"
+    elif [ -n "$alone" ]; then
+        add_to_list "$alone" "$place" || return 1
+    fi
+    KNOWR_QUIET=1 sh -c "$script" knowr-vacuum --watch "$@"
+}
+
 vacuum() {
     script=$(script knowr-vacuum) || {
         exists "$container" || die "can't get the vacuum from the image $image"
@@ -511,18 +572,56 @@ vacuum() {
     given=
     authority=
     server=knowr
+    agent=
+    folder=
+    watching=
+    apart=
     last=
     for word in "$@"; do
         case $last in
             --remote) url=$word ;;
             --token-file) given=$word ;;
             --ca-file) authority=$word ;;
+            --path) folder=$word ;;
+            --folders | --space | --interval | --settle) ;;
+            *)
+                case $word in
+                    --watch) watching=1 ;;
+                    --folders | --space | --remote | --dry-run | --print | -h | --help) apart=1 ;;
+                    -*) ;;
+                    *) agent=$word ;;
+                esac ;;
         esac
         last=$word
     done
     case " $* " in
         *' --print '* | *' -h '* | *' --help '*) url= ;;
     esac
+    if [ -n "$watching" ] && [ -n "$agent" ] && [ -z "$apart" ]; then
+        if [ -n "$folder" ]; then
+            full=$(CDPATH='' cd -- "$folder" 2>/dev/null && pwd) || die "$folder isn't a folder"
+            folder=$(short "$full")
+        else
+            folder=$(moved "$agent")
+        fi
+        files=$(not_listed "$agent" "$folder") || exit 1
+        [ -z "$files" ] || [ ! -t 0 ] || sign_in "to add it to what the vacuum collects"
+        add_to_list "$agent" "$folder" || exit 1
+        # What's left are the times.
+        last=
+        for word in "$@"; do
+            shift
+            case $last$word in
+                --interval* | --settle*) set -- "$@" "$word" ;;
+            esac
+            last=
+            case $word in
+                --interval | --settle) last=$word ;;
+            esac
+        done
+        watch_list "$@"
+        exit
+    fi
     if [ -n "$url" ] && [ -z "$given" ]; then
         # A token of its own from that knowr, unless the one it has works.
         ! exists "$container" || its_image
@@ -840,10 +939,7 @@ get_tokens() {
         done
         ask "$wanted"
     else
-        docker exec --env KNOWR_SIGN_IN "$container" knowr client list >/dev/null 2>&1 || {
-            say "Sign in to add it:"
-            login
-        }
+        sign_in "to add it"
     fi
     for agent in $needed; do
         its_own "$agent"
@@ -887,6 +983,33 @@ apply() {
         replace "$hooks" "$new" || die "couldn't write $(short "$hooks"), so knowr's hooks aren't in it; $again"
         say "knowr's hooks are in $(short "$hooks")"
     fi
+}
+
+# Asks whether the vacuum should collect the files of the agents that were connected, and starts it if so. It asks
+# nothing if the vacuum was started with a space or a list of its own.
+offer_vacuum() {
+    recorded || return 0
+    wanted=
+    for agent in $agents; do
+        [ "$agent" != copilot ] && [ "$agent" != "$alone" ] || continue
+        files=$(not_listed "$agent" "$(moved "$agent")" 2>/dev/null) && [ -n "$files" ] || continue
+        say ""
+        say "$files"
+        printf 'Collect them? [y/N] '
+        read -r answer || say ""
+        case $answer in
+            [yY] | [yY][eE][sS]) wanted=${wanted:+$wanted }$agent ;;
+            *) say "Not collected. To do it later, run knowr vacuum $agent --watch" ;;
+        esac
+    done
+    [ -n "$wanted" ] || return 0
+    script=$(script knowr-vacuum) || die "this version of knowr can't start the vacuum from here; run knowr update"
+    sign_in "to start the vacuum"
+    for agent in $wanted; do
+        add_to_list "$agent" "$(moved "$agent")" || exit 1
+    done
+    # shellcheck disable=SC2086
+    watch_list $times
 }
 
 connect() {
@@ -984,7 +1107,10 @@ connect() {
         needed=${needed:+$needed }$agent
         say "$agent gets a token of its own, which goes in $(short "$kept")."
     done
-    [ -n "$changing" ] || return 0
+    if [ -z "$changing" ]; then
+        [ -n "$folder$away" ] || offer_vacuum
+        return
+    fi
     printf 'Make these changes? [y/N] '
     read -r answer || say ""
     case $answer in
@@ -1014,6 +1140,7 @@ connect() {
             *' codex '*) say "In Codex, run /hooks, and trust knowr's hooks. Codex skips them until you do." ;;
         esac
     fi
+    [ -n "$folder$away" ] || offer_vacuum
 }
 
 case ${1:-} in
@@ -1028,10 +1155,14 @@ case ${1:-} in
         shift
         link "$@"
         exit ;;
-    install | update | vacuum)
+    install | update)
         action=$1
         shift
         "$action" "$@" </dev/null
+        exit ;;
+    vacuum)
+        shift
+        vacuum "$@"
         exit ;;
     connect)
         case " $* " in

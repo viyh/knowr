@@ -48,6 +48,8 @@ if args[0] == "inspect" and args[1] == "--type":
 if args[0] == "inspect":
     done("[]") if args[2] in images.values() or args[2] in state["untagged"] else done("no such object", 1)
 if args[0] == "exec":
+    if args[1] == "--env":
+        args = [args[0], *args[3:]]
     box = there.get(args[1])
     if not box or not box["running"] or box["image"] in state["broken"]:
         done("not running", 1)
@@ -418,6 +420,33 @@ def test_vacuum_runs_the_images_script(docker):
     docker.state["containers"]["knowr"]["running"] = False
     stopped = docker.knowr("vacuum", "claude-code")
     assert stopped.returncode == 1 and "try knowr start" in stopped.stderr
+
+
+def test_a_watching_vacuum_collects_what_its_list_has(docker):
+    listed = lambda: [call[5:] for call in docker.state["calls"] if call[:1] == ["exec"] and "--add" in call and "--dry-run" not in call]
+    folder = docker.home / "my files"
+    folder.mkdir()
+    result = docker.knowr("vacuum", "codex", "--watch", "--interval", "5m", "--path", "my files", "--settle", "0")
+    assert result.returncode == 0, result.stderr
+    assert listed() == [["vacuum", "codex", "--add", "--host-path", "~/my files"]] and docker.watched() == ["knowr-vacuum --watch --interval 5m --settle 0"]
+    docker.add("knowr-vacuum", options="claude-code")
+    docker.state["calls"] = []
+    assert docker.knowr("vacuum", "agy", "--watch", CLAUDE_CONFIG_DIR="").returncode == 0
+    assert [call[1] for call in listed()] == ["agy", "claude-code"], "what ran without the list goes in it"
+    docker.add("knowr-vacuum", options="--folders /srv/list.yaml")
+    assert "takes the place of the vacuum that was started with --folders /srv/list.yaml\n" in docker.knowr("vacuum", "agy", "--watch").stdout
+    for args in (["--space", "crew"], ["--dry-run"], ["--print"]):
+        docker.state["calls"] = []
+        assert docker.knowr("vacuum", "codex", "--watch", *args).returncode == 0 and listed() == []
+        assert docker.watched()[-1] == f"knowr-vacuum codex --watch {' '.join(args)}"
+    refused = docker.knowr("vacuum", "codex", "--watch", "--path", "nowhere")
+    assert refused.returncode == 1 and "nowhere isn't a folder" in refused.stderr
+
+
+def test_a_vacuum_isnt_started_if_its_list_cant_change(docker):
+    docker.state["answers"]["vacuum codex"] = ["knowr: sign in with knowr login", 1]
+    result = docker.knowr("vacuum", "codex", "--watch")
+    assert result.returncode == 1 and "sign in with knowr login" in result.stderr and docker.watched() == []
 
 
 @pytest.mark.parametrize("args", [["start", "now"], ["stop", "--force"], ["update", "--image"], ["update", "now"], ["update", "--agent-port"], ["install", "here"], ["install", "--data"], ["login", "me"], ["logout", "now"]])

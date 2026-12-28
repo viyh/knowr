@@ -1,6 +1,7 @@
 """Which model in models.yaml distills: the choice, kept in config.yaml in the data folder, what can be chosen, and which
 spaces a hosted one is sent."""
 
+import contextlib
 import ipaddress
 import os
 import urllib.parse
@@ -9,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from knowr import edit, files, models
-from knowr.instance import Instance
+from knowr.devices import Devices
+from knowr.instance import Instance, SpaceError
 
 COMMENT = "# The model in models.yaml that distills. Choose one with knowr model use, or in the web UI."
 LOCAL = ("localhost", "127.0.0.1", "::1", "host.docker.internal")
@@ -96,6 +98,23 @@ def listing(instance: Instance) -> dict:
     elif picked == []:
         problem = f"distilling uses {name}, a hosted model, and no space is picked for it, so nothing is distilled; pick the spaces it's sent with knowr model use {name} --space NAME"
     return {"model": name, "models": found, "spaces": picked, "problem": problem}
+
+
+def sent_to(instance: Instance, space: str | None) -> tuple[str, str] | None:
+    """The model that distills, and where it's sent what's in the space that a vacuum.yaml names, or if it names none, the
+    own space of the device that knowr runs on. None if that stays on this computer, or isn't distilled."""
+    found = listing(instance)
+    entry = next((item for item in found["models"] if item["name"] == found["model"]), None)
+    if entry is None or not entry["to"]:
+        return None
+    if found["spaces"] is not None:
+        devices = Devices(instance.devices_file)
+        here = devices.here()
+        own = {"device": here.space, "user": devices.user_space(here.user)} if here else {}
+        with contextlib.suppress(SpaceError):
+            if instance.find(own.get(space or "device", space) or "")[0] not in found["spaces"]:
+                return None
+    return entry["name"], entry["to"]
 
 
 def _to(entry: dict) -> str | None:

@@ -769,6 +769,30 @@ def test_durations(text, seconds):
     assert vacuum.duration(text) == seconds
 
 
+def test_the_cli_adds_an_agent_to_the_vacuums_list(service):
+    path = service.root / "data" / "vacuum.yaml"
+    add = lambda *args: service.cli("vacuum", *args, "--add")
+    said = add("codex", "--dry-run").stdout
+    assert "  ~/.codex/AGENTS.md: Your instructions for every project\n" in said and "rollout_summaries" not in said and "sent to" not in said and not path.exists()
+    path.write_text("# Mine.\nversion: 0\nfolders:\n  - name: notes\n    path: ~/notes\n    include: ['*.md']\n")
+    assert add("codex", "--host-path", "~/two").stdout == "The vacuum's list has codex now\n" and add("claude-code", "--host-path", "~/.claude").returncode == 0
+    text = path.read_text()
+    assert text.startswith("# Mine.\n") and [(folder.name, folder.display) for folder in vacuum.parse_folders(text).folders] == [("notes", "~/notes"), ("codex", "~/two"), ("claude-code", "~/.claude")]
+    assert text.count("path:") == 2, "the usual folder isn't written"
+    assert [(one.returncode, one.stdout) for one in (add("codex"), add("codex", "--dry-run"))] == [(0, "")] * 2
+    for args, error in ((["codex", "--host-path", "~/three"], "collects codex from ~/two"), (["projects"], "list the projects"), ([], "--add goes with a preset"), (["codex", "--watch"], "--add goes with a preset")):
+        assert (refused := add(*args)).returncode == 1 and error in refused.stderr
+    assert path.read_text() == text
+
+
+def test_adding_an_agent_says_where_a_model_sends_its_files(service):
+    service.root.joinpath("data", "models.yaml").write_text("version: 0\nmodels:\n  far:\n    adapter: openai\n    url: https://api.example.com/v1\n    model: far-1\n")
+    service.cli("space", "create", "crew")
+    for picked, sent in (("crew", False), ("me", True)):
+        assert service.cli("model", "use", "far", "--space", picked).returncode == 0
+        assert ("far distills what they say, so it's sent to api.example.com." in service.cli("vacuum", "codex", "--add", "--dry-run").stdout) is sent
+
+
 def test_the_cli_reads_a_vacuum_file(service, tree, tmp_path, monkeypatch, capsys):
     path = tmp_path / "vacuum.yaml"
     path.write_text("version: 0\nfolders:\n  - name: claude-code\n    preset: claude-code\n    path: /home/pat/.claude\n")

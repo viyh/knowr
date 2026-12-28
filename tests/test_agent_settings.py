@@ -160,13 +160,15 @@ def test_codexs_own_settings_stay_as_they_are():
 DOCKER = '''#!/bin/sh
 echo "docker $(echo "$*" | tr '\\n' ' ')" >>"$CALLS"
 case $1 in
-    inspect) case $* in *Config.Image*) echo two ;; *NetworkMode*) echo "${NETWORK:-bridge}" ;; *PortBindings*) echo "$PORT" ;; *) echo "$IMAGE" ;; esac ;;
+    inspect) case $* in *knowr.options*) echo "${OPTIONS:-}" ;; *Config.Image*) echo two ;; *NetworkMode*) echo "${NETWORK:-bridge}" ;; *PortBindings*) echo "$PORT" ;; *) echo "$IMAGE" ;; esac ;;
     image) [ "$3" != gone ] ;;
     exec)
         case $* in
             *KNOWR_PORT*) echo 8765 ;;
             *"knowr link"*) cat >/dev/null; exit "${LINKS:-0}" ;;
             *"client add"*) [ -n "${REFUSED:-}" ] && exit 1; echo "$TOKEN" ;;
+            *--dry-run*) case " ${LISTED:-claude-code codex agy} " in *" $5 "*) ;; *) echo "What $5 keeps." ;; esac ;;
+            *" cat "*) echo 'echo "The vacuum is running"; echo "$0 $*" >>"$CALLS"' ;;
         esac ;;
     run)
         case $* in *" cat "*) echo 'echo "$0 $*"'; exit ;; esac
@@ -469,6 +471,25 @@ def test_apply_says_when_theres_nothing_to_change(computer):
     result = computer.connect("agy", "--apply", answer="", WORKS="1")
     assert result.returncode == 0 and "There's nothing to change" in result.stdout
     assert computer.ran() == [] and computer.files() == before and "client add" not in computer.calls.read_text()
+
+
+def test_apply_asks_whether_the_vacuum_collects_the_agents_files(computer):
+    added = lambda: [line for line in computer.calls.read_text().splitlines() if "--add" in line and "--dry-run" not in line]
+    result = computer.connect("claude-code", "codex", "copilot", "--apply", answer="y\nn\ny\n", LISTED="agy", CODEX_HOME=str(computer.home / "two"))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.endswith("What claude-code keeps.\nCollect them? [y/N] Not collected. To do it later, run knowr vacuum claude-code --watch\n\nWhat codex keeps.\nCollect them? [y/N] The vacuum is running\n")
+    assert added() == ["docker exec --env KNOWR_SIGN_IN knowr knowr vacuum codex --add --host-path ~/two "] and computer.ran()[-1] == "knowr-vacuum --watch"
+
+    again = computer.connect("codex", "--apply", answer="yes\n", LISTED="agy", WORKS="1", OPTIONS="claude-code --path '/srv/my files' --settle 2m", CODEX_HOME=str(computer.home / "two"))
+    assert "There's nothing to change" in again.stdout and computer.ran() == ["knowr-vacuum --watch --settle 2m"]
+    assert [line.split("vacuum ")[1] for line in added()] == ["codex --add --host-path ~/two ", "claude-code --add --host-path /srv/my files "], "what ran without the list goes in it"
+
+
+@pytest.mark.parametrize(("env", "asks"), [({}, True), ({"OPTIONS": "codex"}, False), ({"OPTIONS": "agy --space crew"}, False), ({"LISTED": "codex"}, False)])
+def test_one_yes_never_starts_the_vacuum(computer, env, asks):
+    result = computer.connect("codex", "--apply", **{"LISTED": "agy"} | env)
+    assert result.returncode == 0, result.stderr
+    assert ("Collect them?" in result.stdout) is asks and "knowr-vacuum" not in " ".join(computer.ran())
 
 
 @pytest.mark.parametrize("agent", ["codex", "agy", "copilot"])

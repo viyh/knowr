@@ -15,7 +15,9 @@ Without PRESET or --folders, it reads the folders listed in vacuum.yaml in
 knowr's data folder, which the web UI's Configuration page edits.
 
   PRESET              a tool's files: claude-code, codex, or agy (project files
-                      need a list, so they work only from a vacuum file)
+                      need a list, so they work only from a vacuum file);
+                      knowr vacuum PRESET --watch adds it to vacuum.yaml, so
+                      that one vacuum collects them all
   --path DIR          the tool's folder (default: the preset's, such as ~/.claude)
   --folders FILE      a vacuum file kept somewhere else, such as with --remote
   --space NAME        the space to push to, by its name or ID

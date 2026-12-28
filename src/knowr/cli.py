@@ -179,6 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
     modes.add_argument("--dry-run", action="store_true", help="list what would be sent, and send nothing")
     modes.add_argument("--watch", action="store_true", help="keep checking, and send each change once it settles")
     modes.add_argument("--mounts", action="store_true", help="print what a preset or a vacuum file needs mounted, for knowr-vacuum")
+    vacuum.add_argument("--add", action="store_true", help="put a preset in vacuum.yaml, the list of what the vacuum collects, or with --dry-run, say what that would collect")
     vacuum.add_argument("--interval", help="with --watch, how often to check, such as 60s (default: 60s)")
     vacuum.add_argument("--settle", help="with --watch, how long a file stays unchanged before it's sent (default: 5m)")
 
@@ -786,10 +787,49 @@ def _listed_folders() -> dict:
         raise UsageError(str(error)) from None
 
 
+def _add_folder(args: argparse.Namespace) -> int:
+    """Adds a preset to vacuum.yaml, or with --dry-run, says what that would collect, and where it's sent if the model that
+    distills it isn't on this computer. One that's listed already stays as it is, and a dry run says nothing about it."""
+    from knowr import choice, vacuum
+    from knowr.files import FileError
+    from knowr.instance import Instance
+
+    if args.preset is None or args.folders or args.mounted or args.space or args.watch or args.mounts:
+        raise UsageError("--add goes with a preset, and --host-path or --dry-run")
+    try:
+        folder = vacuum.preset_folder(args.preset, None, args.host_path)
+        text = _listed_folders()["text"]
+        listed = vacuum.parse_folders(text, name="vacuum.yaml") if text else vacuum.VacuumFile(None, [], None, None)
+    except (vacuum.VacuumError, FileError) as error:
+        raise UsageError(str(error)) from None
+    there = next((one for one in listed.folders if one.preset == args.preset), None)
+    if args.dry_run:
+        if there is None:
+            print("The vacuum can copy these files into knowr, and send them again when they change:")
+            for rule in vacuum.load_preset(args.preset).rules:
+                if rule.option is None:
+                    print(f"  {folder.display}/{rule.glob}: {rule.about}")
+            if sent := choice.sent_to(Instance.from_env(), listed.space):
+                print("{} distills what they say, so it's sent to {}.".format(*sent))
+        return 0
+    if there is not None:
+        if args.host_path is not None and there.display != folder.display:
+            raise UsageError(f"the vacuum collects {there.name} from {there.display}; to change that, use Vacuum on the web UI's Configuration page")
+        return 0
+    client = Client()
+    found = client.get("admin", "vacuum")
+    added = {"name": args.preset, "preset": args.preset, **({"path": folder.display} if folder.display != vacuum.load_preset(args.preset).path else {})}
+    client.post("admin", "vacuum", body={"folders": [*found["folders"], added], "version": found["version"]})
+    print(f"The vacuum's list has {args.preset} now")
+    return 0
+
+
 def cmd_vacuum(args: argparse.Namespace) -> int:
     from knowr import vacuum
     from knowr.files import FileError
 
+    if args.add:
+        return _add_folder(args)
     root = Path(args.root)
     about, unmounted = None, []
     try:
