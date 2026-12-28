@@ -1,6 +1,6 @@
 [project]
 name = "knowr-ui"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Web UI for knowr: review changes and browse what a space holds."
 license = "MIT"
 requires-python = ">=3.14"
@@ -13,5 +13,13 @@ dependencies = [
 knowr-ui = "knowr_ui.cli:main"
 
 [build-system]
-requires = ["uv_build>=0.13.15,<0.14.0"]
-build-backend = "uv_build"
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+# The version is the main package's.
+[tool.hatch.version]
+path = "../pyproject.toml"
+pattern = '^version = "(?P<version>.+)"$'
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "../pyproject.toml" }, { dir = "src" }]

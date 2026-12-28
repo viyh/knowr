@@ -1,6 +1,6 @@
 [project]
 name = "knowr-mcp"
-version = "0.1.0"
+dynamic = ["version"]
 description = "MCP server for knowr: serves knowr's API to MCP clients over stdio."
 license = "MIT"
 requires-python = ">=3.14"
@@ -10,5 +10,13 @@ dependencies = ["mcp>=2.3,<3"]
 knowr-mcp = "knowr_mcp.cli:main"
 
 [build-system]
-requires = ["uv_build>=0.13.15,<0.14.0"]
-build-backend = "uv_build"
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+# The version is the main package's.
+[tool.hatch.version]
+path = "../pyproject.toml"
+pattern = '^version = "(?P<version>.+)"$'
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "../pyproject.toml" }, { dir = "src" }]

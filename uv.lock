@@ -554,7 +554,6 @@ dev = [
 
 [[package]]
 name = "knowr-mcp"
-version = "0.1.0"
 source = { editable = "knowr-mcp" }
 dependencies = [
     { name = "mcp" },
@@ -565,7 +564,6 @@ requires-dist = [{ name = "mcp", specifier = ">=2.3,<3" }]
 
 [[package]]
 name = "knowr-ui"
-version = "0.1.0"
 source = { editable = "knowr-ui" }
 dependencies = [
     { name = "starlette" },
