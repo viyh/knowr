@@ -111,7 +111,7 @@ def test_a_user_who_leaves_takes_their_devices_and_knowrs_own_stays(kept):
     starts()
     [own] = devices.all()
     desk = on(devices, "c_aaaaaaaaaaaa", users.owner(), "desk")
-    devices.settle(desk.id, "s_aaaaaaaaaaaa")
+    devices.set_up(desk.id, "s_aaaaaaaaaaaa")
     devices.give_user(users.owner().id, "s_bbbbbbbbbbbb")
     assert devices.owned() == {own.space: own.user, "s_aaaaaaaaaaaa": own.user, "s_bbbbbbbbbbbb": own.user}
     devices.leave(users.owner().id, alex.id)

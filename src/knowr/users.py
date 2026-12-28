@@ -1,16 +1,13 @@
 """Users: who can sign in, and what each may do, kept in /data/users.yaml."""
 
 import re
-import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-import yaml
-
-from knowr import edit, files
-from knowr.instance import SPACE_ID, new_id
+from knowr.ids import SPACE_ID, new_id
+from knowr.list_file import ListFile
 from knowr.permissions import ROLES, role_allows
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -58,7 +55,7 @@ class Users:
 
     def __init__(self, path: Path, now: Callable[[], datetime] | None = None, owned: Callable[[], Mapping[str, str]] = dict):
         self._now = now or (lambda: datetime.now().astimezone())
-        self._file = Kept(path, "users", HEADER)
+        self._file = ListFile(path, "users", HEADER)
         self._owned = owned
 
     def all(self) -> list[User]:
@@ -164,68 +161,6 @@ def _check(user: User, others: list[dict]) -> None:
             raise UserError(f"{space!r} isn't a space's ID")
         if role not in ROLES:
             raise UserError(f"a role is one of {', '.join(ROLES)}")
-
-
-class Kept:
-    """A YAML file that holds a list, or more than one, read again whenever it changes, and written in one step with mode
-    0600. The first list has the file's name, and is the one meant when none is named."""
-
-    def __init__(self, path: Path, name: str, header: str, *more: str):
-        self.path = path
-        self._names = (name, *more)
-        self._name = name
-        self._header = header
-        self._lock = threading.RLock()
-        self._seen: tuple[int, int, int] | None = None
-        self._lists: dict[str, list[dict]] = {}
-
-    def read(self, name: str | None = None) -> list[dict]:
-        """A copy of the entries, or none if there's no file."""
-        with self._lock:
-            try:
-                status = self.path.stat()
-            except FileNotFoundError:
-                self._seen, self._lists = None, {}
-                return []
-            seen = (status.st_ino, status.st_mtime_ns, status.st_size)
-            if seen != self._seen:
-                found = files.load_yaml(self.path, self._name)
-                self._lists = {name: found[name] for name in self._names}
-                self._seen = seen
-            return [dict(entry) for entry in self._lists.get(name or self._name, [])]
-
-    def changing(self, name: str | None = None) -> "_Change":
-        """A list's entries, to change in place in a with block. They're saved when it ends, unless it raises."""
-        return _Change(self, name or self._name)
-
-    def save(self, name: str, entries: list[dict]) -> None:
-        lists = {self._name: [], **self._lists, name: entries}
-        kept = {name: lists[name] for name in self._names if lists.get(name) or name == self._name}
-        text = self._header + yaml.safe_dump({"version": 0, **kept}, sort_keys=False, allow_unicode=True)
-        files.parse_yaml(text, self._name, self.path.name)
-        edit.write(self.path, text, 0o600)
-        self._seen = None
-
-
-class _Change:
-    def __init__(self, kept: Kept, name: str):
-        self._kept, self._name = kept, name
-
-    def __enter__(self) -> list[dict]:
-        self._kept._lock.acquire()
-        try:
-            self._entries = self._kept.read(self._name)
-        except BaseException:
-            self._kept._lock.release()
-            raise
-        return self._entries
-
-    def __exit__(self, kind: type | None, error: object, trace: object) -> None:
-        try:
-            if kind is None:
-                self._kept.save(self._name, self._entries)
-        finally:
-            self._kept._lock.release()
 
 
 class Senders:

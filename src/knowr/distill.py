@@ -18,54 +18,20 @@ from typing import Any
 
 from knowr import __version__, approvals, changes, close, defrag, edits, follow, intake, projects, resolve, review, secrets
 from knowr.approvals import RANK, ClaimInfo, Decision
-from knowr.changes import file_of
+from knowr.changes import AUTO_DECISION, file_of
+from knowr.claims import claim_info
 from knowr.git import GitError, Repo
-from knowr.index import Index, local_time
+from knowr.index import Index
 from knowr.instance import Space, is_page_path
 from knowr.meaning import Unavailable
 from knowr.operations import Applied, Base, OperationError, Problem, apply_operations, content_lines, failures, keep_passing, keep_sources, missed, source_lines, tidy, validate
 from knowr.pages import Page, claim_kind, page_kind, parse_page
-from knowr.users import Senders, sender
+from knowr.users import sender
 from knowr.words import one_line, plural
 from knowr.worksheets import Worksheet, WorksheetError, Worksheets, build, passages
 
 log = logging.getLogger("knowr.distill")
 REDACTED = "[redacted: secret]"
-AUTO_DECISION = "Knowr-Decision: auto"
-# when knowr received it), the files its sources are versions of, where each source came from (its file, or else
-# the source), what says who sent them ('' for nothing), and when each was last modified, or else received. Sources of
-# what a claim keeps from the one it replaced don't count as its own, but still show whether a person wrote it: for
-# those, the last two lists have each source's date and whether it's a project's own file.
-CLAIMS = """
-SELECT v.claim_id, v.strength, v.valid_from, v.recorded_from,
-    max(coalesce(left(r.origin_modified_at, 10), left(r.received_at, 10))) FILTER (WHERE NOT s.kept),
-    list(DISTINCT coalesce(r.origin_device || ':', '') || r.origin_path) FILTER (WHERE r.origin_path IS NOT NULL AND NOT s.kept),
-    list(DISTINCT coalesce(r.origin_path, s.raw_path)) FILTER (WHERE NOT s.kept),
-    list(DISTINCT coalesce(r.sender, '')) FILTER (WHERE NOT s.kept),
-    list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE NOT s.kept),
-    list(DISTINCT coalesce(r.origin_project, '')) FILTER (WHERE r.origin_tool = 'projects' AND NOT s.kept),
-    list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE r.trust = 'owner' OR list_contains(?, r.origin_label)),
-    coalesce(bool_or((r.trust = 'owner' OR list_contains(?, r.origin_label)) AND r.origin_tool IS DISTINCT FROM 'projects'), false), v.edited, v.claim_id IN (SELECT claim_id FROM can_rule)
-FROM current_claim v
-LEFT JOIN claim_source s ON s.claim_id = v.claim_id
-LEFT JOIN raw_source r ON r.path = s.raw_path
-GROUP BY ALL
-"""
-
-
-def known(con, rules: Mapping, senders: Senders) -> dict[str, ClaimInfo]:
-    """What the approval rules, and settling what claims contradict, need to know about each current claim. One that a
-    person wrote on its page is theirs, whatever it cites."""
-    labels = approvals.your_files(rules)
-    return {
-        claim_id: ClaimInfo(
-            strength, valid_from, local_time(recorded).date().isoformat(), sourced, frozenset(files or ()), frozenset(origins or ()), frozenset(projects or ()),
-            frozenset(map(senders.who, sent_by or ())), approvals.newest([*(wrote or []), local_time(edited).isoformat()] if edited else wrote or dates or ()), bool(wrote or edited), general, can_rule,
-        )  # fmt: skip
-        for claim_id, strength, valid_from, recorded, sourced, files, origins, sent_by, dates, projects, wrote, general, edited, can_rule in con.execute(CLAIMS, [labels, labels]).fetchall()
-    }
-
-
 class DistillError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(message)
@@ -76,7 +42,7 @@ class DistillError(Exception):
 def worksheet(index: Index, worksheets: Worksheets, change: str | None = None) -> Worksheet | None:
     """A new worksheet for a queued change, or for the oldest one; None when nothing is queued."""
     with index.reading() as snapshot:
-        sheet = build(snapshot, worksheets.new_id(), change, facts=known(snapshot.con, index.space.approvals, index.space.senders))
+        sheet = build(snapshot, worksheets.new_id(), change, facts=claim_info(snapshot.con, index.space.approvals, index.space.senders))
         indexed = snapshot.vectors
     model = index.model()
     if sheet is not None and sheet.group is None and model and indexed == model.name:
@@ -126,7 +92,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
             raise DistillError(409, f"change {sheet.change} changed or closed since worksheet {sheet.id}; ask for a new worksheet")
         with index.reading() as snapshot:
             config = snapshot.config
-            claims = known(snapshot.con, space.approvals, space.senders)
+            claims = claim_info(snapshot.con, space.approvals, space.senders)
             rules = projects.rules(snapshot.con, approvals.your_files(space.approvals))
             taken = {row[0] for row in snapshot.con.execute("SELECT DISTINCT claim_id FROM fact_claim_version").fetchall()}
         tries = config["tell"]["max_submissions"]
@@ -194,7 +160,7 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
         if ours:
             resolved = permitted
             if sheet.group.kind == "check":
-                resolved.operations, notes = follow.settle(resolved.operations, claims, lambda first, other: defrag.apart(rules, first, other))
+                resolved.operations, notes = follow.as_applied(resolved.operations, claims, lambda first, other: defrag.apart(rules, first, other))
                 resolved.notes += notes
             applied = Applied() if sheet.group.kind == "gather" else defrag.apply(base, resolved.operations, lambda: edits.new_claim_id(taken))
         else:

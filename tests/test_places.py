@@ -101,14 +101,14 @@ def test_no_client_can_do_more_or_less_than_before(tmp_path, computers, theirs):
 
 def test_a_move_that_was_stopped_goes_on_as_it_began(kept, monkeypatch):
     kept.client("codex", "me"), kept.client("codex-laptop2", "me", computer="laptop2")
-    settle = kept.devices.settle
+    set_up = kept.devices.set_up
 
     def stopped(device: str, *more):
         if kept.devices.get(device).here:
             raise OSError("stopped")
-        return settle(device, *more)
+        return set_up(device, *more)
 
-    monkeypatch.setattr(kept.devices, "settle", stopped)
+    monkeypatch.setattr(kept.devices, "set_up", stopped)
     with pytest.raises(OSError, match="stopped"):
         kept.move()
     monkeypatch.undo()

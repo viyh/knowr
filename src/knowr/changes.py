@@ -9,6 +9,7 @@ from pathlib import PurePosixPath
 from knowr.git import Repo
 
 MAIN = "refs/heads/main"
+AUTO_DECISION = "Knowr-Decision: auto"
 QUEUED_PREFIX = "refs/heads/knowr/c/"
 REJECTED_PREFIX = "refs/heads/knowr/rejected/"
 ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"

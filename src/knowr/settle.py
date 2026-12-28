@@ -5,7 +5,8 @@ import logging
 from collections.abc import Mapping
 from datetime import datetime
 
-from knowr import approvals, changes, distill, edits, review, waiting
+from knowr import approvals, changes, edits, review, waiting
+from knowr.claims import claim_info
 from knowr.edits import EditError
 from knowr.index import Index, local_time
 from knowr.instance import Space
@@ -26,7 +27,7 @@ def settle_disputes(space: Space, index: Index, now: datetime | None = None, ove
     now = now or datetime.now().astimezone()
     with index.reading() as snapshot:
         rows = snapshot.con.execute("SELECT claim_id, page, disputes, recorded_from, section FROM current_claim").fetchall()
-        facts = distill.known(snapshot.con, space.approvals, space.senders)
+        facts = claim_info(snapshot.con, space.approvals, space.senders)
     current = {row[0]: (row[1], local_time(row[3])) for row in rows}
     pages = {row[0]: row[1] for row in rows}
     placed = {row[0] for row in rows if claim_kind(page_kind(row[1]), row[4]) == "policy"}
@@ -63,7 +64,7 @@ def settle_disputes(space: Space, index: Index, now: datetime | None = None, ove
                 if loser == claim_id:
                     break
             try:
-                settled.append(_settle(space, pages, claim_id, rivals, removes, distill.AUTO_DECISION, now))
+                settled.append(_settle(space, pages, claim_id, rivals, removes, changes.AUTO_DECISION, now))
             except EditError as error:
                 log.warning("settle: space %s: can't settle the dispute of claim %s: %s", space.name, claim_id, error)
                 continue
@@ -136,7 +137,7 @@ def _end_disputes(space: Space, pages: dict[str, str], disputes: dict[str, list[
         lines.append(f"{claim_id} no longer disputes {', '.join(gone)}, which {'is' if len(gone) == 1 else 'are'} gone")
         ended[claim_id] = page
     if lines:
-        message = "knowr: end disputes\n\n" + "\n".join(lines) + f"\n\n{distill.AUTO_DECISION}\n"
+        message = "knowr: end disputes\n\n" + "\n".join(lines) + f"\n\n{changes.AUTO_DECISION}\n"
         commit = repo.make_commit(main, {page: text.encode("utf-8") for page, text in texts.items()}, message, now.replace(microsecond=0).isoformat())
         review.fast_forward(space, commit)
     return ended

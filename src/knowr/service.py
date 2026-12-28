@@ -15,7 +15,7 @@ from knowr.allowance import Allowance
 from knowr.ask import Answer, answer, summary
 from knowr.callers import ADMIN, Caller, Callers
 from knowr.clients import Client, Clients
-from knowr.connecting import Approval, Request, Requests, Wanted, shown
+from knowr.connecting import Approved, Request, Requests, Wanted, shown
 from knowr.devices import Device, DeviceError, Devices, check_name
 from knowr.git import GitError
 from knowr.health import Health, load_paused
@@ -251,10 +251,10 @@ class Service:
         for wanted in request.wanted:
             if self._replaced(device, wanted, name) is None:
                 self.clients.check(self.clients.free_name(wanted.called(name), user.id), wanted.type, user.id, CLIENT_TYPES[wanted.type].given, tool=wanted.tool)
-        request.approval = Approval(user.id, name, device.id if device else None)
+        request.approval = Approved(user.id, name, device.id if device else None)
         return device
 
-    def _join(self, request: Request, approval: Approval) -> tuple[Device, list[tuple[Wanted, str]]]:
+    def _join(self, request: Request, approval: Approved) -> tuple[Device, list[tuple[Wanted, str]]]:
         """Makes what someone approved, and returns the device, and each client's token. A client that's there already keeps
         its spaces and permissions, and gets a new token."""
         with self._lock:

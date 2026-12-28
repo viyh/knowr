@@ -6,6 +6,7 @@ from datetime import datetime
 import pytest
 
 from knowr import changes, distill, intake
+from knowr.claims import CLAIM_INFO
 from knowr.distill import DistillError
 from knowr.git import GitError
 from knowr.index import Index
@@ -435,7 +436,7 @@ def test_a_claims_source_is_dated_when_its_file_was_modified_or_else_received(fi
     index = Index(space)
     try:
         with index.reading() as snapshot:
-            dates = {row[0]: row[4] for row in snapshot.con.execute(distill.CLAIMS, [[], []]).fetchall()}
+            dates = {row[0]: row[4] for row in snapshot.con.execute(CLAIM_INFO, [[], []]).fetchall()}
     finally:
         index.close()
     assert dates["kr8n2vd"] == "2026-10-30"

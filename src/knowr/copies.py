@@ -27,7 +27,6 @@ log = logging.getLogger(__name__)
 SCHEMA = "knowr.copy/0"
 MAX_COPY = 256 * 1024 * 1024
 """The most bytes a copy may have."""
-SPACE_ID = re.compile(r"s_[a-z0-9]{12}")
 
 
 class CopyError(Exception):

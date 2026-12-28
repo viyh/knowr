@@ -607,7 +607,7 @@ def apply_deletions(space: Space) -> tuple[dict[str, str], dict[str, str]]:
                     applied = apply(space, item.id, item.head, DELETIONS)
                 else:
                     repo.update_ref(branch, head, item.head)
-                    applied = apply(space, item.id, head, "Knowr-Decision: auto")
+                    applied = apply(space, item.id, head, changes.AUTO_DECISION)
             except ReviewError as error:
                 if head is not None:
                     repo.update_ref(branch, item.head, head)

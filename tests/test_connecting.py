@@ -6,7 +6,7 @@ import re
 import pytest
 
 from knowr import connecting
-from knowr.connecting import Approval, ConnectingError, Full, Gone, Requests
+from knowr.connecting import Approved, ConnectingError, Full, Gone, Requests
 from knowr.passwords import Wait
 from tests.test_activity import soon
 
@@ -38,7 +38,7 @@ def test_a_code_is_typed_any_way_and_works_until_its_decided(kept):
         with asks.typed(typed, "u_1") as found:
             assert found is request
     with asks.typed(shown, "u_1") as found:
-        found.approval = Approval("u_1", "laptop2")
+        found.approval = Approved("u_1", "laptop2")
     with pytest.raises(Gone), asks.typed(shown, "u_1"):
         pass
     clock.now += connecting.PICK_UP - 1

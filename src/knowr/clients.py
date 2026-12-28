@@ -11,9 +11,10 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from knowr.instance import SPACE_ID, new_id
+from knowr.ids import SPACE_ID, new_id
+from knowr.list_file import ListFile
 from knowr.permissions import CLIENT_TYPES, PERMISSIONS, RULES
-from knowr.users import Kept, User
+from knowr.users import User
 
 TOKEN = re.compile(r"knowr_[a-z2-7]{52}")
 NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
@@ -83,7 +84,7 @@ class Clients:
 
     def __init__(self, path: Path, now: Callable[[], datetime] | None = None):
         self._now = now or (lambda: datetime.now().astimezone())
-        self._file = Kept(path, "clients", HEADER)
+        self._file = ListFile(path, "clients", HEADER)
 
     def all(self) -> list[Client]:
         return [_client(entry) for entry in self._file.read()]

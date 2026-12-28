@@ -31,7 +31,8 @@ from knowr import hooks  # noqa: E402
 from knowr.ask import Answer, Item, answer, tokens  # noqa: E402
 from knowr.git import Repo  # noqa: E402
 from knowr.index import Index  # noqa: E402
-from knowr.instance import Space, new_id  # noqa: E402
+from knowr.ids import new_id  # noqa: E402
+from knowr.instance import Space  # noqa: E402
 from knowr.places import Place  # noqa: E402
 
 CASES = ROOT / "eval" / "ask"

@@ -6,10 +6,12 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
-from knowr.instance import SPACE_NAME, new_id
+from knowr.ids import new_id
+from knowr.instance import SPACE_NAME
+from knowr.list_file import ListFile
 from knowr.permissions import ASK, IN_SPACE
 from knowr.projects import HOME, MAX_FOLDER, alike, within
-from knowr.users import Kept, User
+from knowr.users import User
 
 HEADER = "# The devices whose agents and vacuums connect to knowr. Manage them with knowr device.\n"
 
@@ -58,7 +60,7 @@ class Devices:
 
     def __init__(self, path: Path, now: Callable[[], datetime] | None = None):
         self._now = now or (lambda: datetime.now().astimezone())
-        self._file = Kept(path, "devices", HEADER, "users")
+        self._file = ListFile(path, "devices", HEADER, "users")
 
     def all(self, removed: bool = False) -> list[Device]:
         """Every device, with those that were removed if asked."""
@@ -142,7 +144,7 @@ class Devices:
             for at, held in enumerate(map(_device, entries)):
                 entries[at] = _entry(replace(held, clients={one: spaces for one, spaces in held.clients.items() if one not in clients}))
 
-    def settle(self, device: str, space: str, spaces: Mapping[str, tuple[str, ...]] | None = None, clients: Mapping[str, tuple[str, ...] | None] | None = None) -> Device:
+    def set_up(self, device: str, space: str, spaces: Mapping[str, tuple[str, ...]] | None = None, clients: Mapping[str, tuple[str, ...] | None] | None = None) -> Device:
         """Gives a device its own space, and the others it gets and what each client has of them, unless they stay."""
         more = {name: value for name, value in (("spaces", spaces), ("clients", clients)) if value is not None}
         return self._change(device, lambda held: replace(held, space=space, **more))

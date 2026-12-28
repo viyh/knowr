@@ -4,7 +4,6 @@ import json
 import logging
 import os
 import re
-import secrets
 import shutil
 import time
 import zoneinfo
@@ -16,18 +15,18 @@ from pathlib import Path
 
 from knowr import edit, files
 from knowr.git import GitError, Repo
+from knowr.ids import SPACE_ID, new_id
 from knowr.pages import Finding, Page, parse_page
+from knowr.users import Senders, Users
 
 log = logging.getLogger("knowr.instance")
 SPACE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
-SPACE_ID = re.compile(r"s_[a-z0-9]{12}")
 SPACE_FILE = ".knowr/space.yaml"
 """Where a space keeps its ID, in its folder."""
 FIRST_SPACE = "me"
 """The space that knowr makes when there are none."""
 RESERVED = ("device", "user")
 """What names the caller's own two spaces, their device's and theirs, wherever a space is named."""
-LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"
 TEAM_DESCRIPTION = "Team knowledge: facts, decisions, procedures, and status the team shares."
 SKIPPED_DIRS = {".git", ".knowr", "raw"}
 # A time zone name such as America/Los_Angeles, or a POSIX rule such as PST8PDT,M3.2.0,M11.1.0.
@@ -238,11 +237,6 @@ class SpaceError(Exception):
 
 class SpaceTaken(SpaceError):
     """A new space's name that another space has."""
-
-
-def new_id(kind: str) -> str:
-    """A random, permanent ID: s_ for a space, u_ for a user, c_ for a client, d_ for a device."""
-    return f"{kind}_{''.join(secrets.choice(LETTERS) for _ in range(12))}"
 
 
 @dataclass(frozen=True)
@@ -458,10 +452,8 @@ class Space:
         return Repo(self.root)
 
     @property
-    def senders(self) -> "Senders":
+    def senders(self) -> Senders:
         """Who sent each source, and each user's weight in a dispute, from the instance's users.yaml, read each time."""
-        from knowr.users import Users, Senders
-
         return Senders(Users(self.root.parent.parent / "users.yaml").all())
 
     @cached_property

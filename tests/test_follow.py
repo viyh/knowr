@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from knowr import ask, close, distill, follow, intake, lint, resolve, review, settle
+from knowr.claims import claim_info
 from knowr.pages import parse_page
 from tests.test_operations import skip_rest
 from tests.conftest import serving
@@ -118,7 +119,7 @@ def test_a_claim_a_person_corrects_on_its_page_is_theirs(service):
     here(service).repo.run("commit", "-qam", "Fix the indent rule")
     service.refresh(here(service))
     with service.index(here(service)).reading() as snapshot:
-        assert distill.known(snapshot.con, here(service).approvals, here(service).senders)[note].yours
+        assert claim_info(snapshot.con, here(service).approvals, here(service).senders)[note].yours
     change = sent(service, NOTES, TABS + "\nRowan really does indent with tabs.\n", "2026-12-20", **MAY)["receipt"]["change"]
     assert "which you wrote" in distilled(service, change, replaced(note, TABS, 1))["approvals"]
     assert said(service) == {note: SPACES} and followed(service) is None
@@ -150,7 +151,7 @@ def test_an_agent_can_add_words_to_what_a_person_wrote_but_take_none_out(service
     [added] = distilled(service, change, replaced(mine, more, 1))["added"]
     assert said(service) == {added: more}
     with service.index(here(service)).reading() as snapshot:
-        assert distill.known(snapshot.con, here(service).approvals, here(service).senders)[added].yours
+        assert claim_info(snapshot.con, here(service).approvals, here(service).senders)[added].yours
 
 
 def test_agents_disagreeing_is_settled_by_the_newer_note_after_a_while(service):

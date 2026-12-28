@@ -9,8 +9,9 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from knowr import __version__, approvals, changes, close, defrag, distill, intake, projects, review
+from knowr import __version__, approvals, changes, close, defrag, intake, projects, review
 from knowr.changes import File
+from knowr.claims import claim_info
 from knowr.close import Group
 from knowr.defrag import disputed, earlier, lost_words, past
 from knowr.index import Index
@@ -215,7 +216,7 @@ def withdraw(space: Space, index: Index, now: datetime | None = None) -> dict | 
         files: dict[str, bytes | None] = {path: text.encode("utf-8") for path, text in applied.texts.items()} | dict.fromkeys(applied.gone)
         when = (now or datetime.now().astimezone()).replace(microsecond=0).isoformat()
         summary = ", and ".join(parts)
-        commit = repo.make_commit(main, files, summary + "\n\n" + "\n".join([*trailers, distill.AUTO_DECISION]) + "\n", when)
+        commit = repo.make_commit(main, files, summary + "\n\n" + "\n".join([*trailers, changes.AUTO_DECISION]) + "\n", when)
         review.fast_forward(space, commit)
     log.info("follow: space %s: removed %d claim(s) whose lines a person took out", space.name, len(removed))
     return {"change": change, "removed": removed, "pages": sorted({*applied.texts, *applied.gone}), "summary": summary}
@@ -299,7 +300,7 @@ def to_check(space: Space, index: Index) -> list[Group]:
     files do now, or what a person took out."""
     standing = look(space, index)
     with index.reading() as snapshot:
-        facts = distill.known(snapshot.con, space.approvals, space.senders)
+        facts = claim_info(snapshot.con, space.approvals, space.senders)
         yours, dates = {claim_id for claim_id, info in facts.items() if info.yours}, {claim_id: info.since for claim_id, info in facts.items() if not info.yours}
         rows, skip, looked = close.claims(snapshot.con) + close.reworded(snapshot.con, yours), disputed(snapshot.con), before(space, snapshot.con)
         settings, rules = snapshot.config, projects.rules(snapshot.con, approvals.your_files(space.approvals))
@@ -333,7 +334,7 @@ def repeats(space: Space, index: Index) -> list[Group]:
         return []
     found = []
     with index.reading() as snapshot:
-        facts = distill.known(snapshot.con, space.approvals, space.senders)
+        facts = claim_info(snapshot.con, space.approvals, space.senders)
         recorded = dict(snapshot.con.execute("SELECT claim_id, recorded_from FROM current_claim").fetchall())
         looked, skip = before(space, snapshot.con), disputed(snapshot.con)
         cutoff = min(snapshot.config["check"][key] for key in ("similar", "same_page"))
@@ -352,7 +353,7 @@ def open_checks(space: Space, found: Iterable[Group], now: datetime | None = Non
     return [intake.tell(space, group.text(), channel=CHECK, client=f"knowr check {__version__}", now=now) for group in found]
 
 
-def settle(operations: Sequence[Mapping], claims: Mapping[str, approvals.ClaimInfo], apart: Callable[[str, str], bool]) -> tuple[list[dict], list[str]]:
+def as_applied(operations: Sequence[Mapping], claims: Mapping[str, approvals.ClaimInfo], apart: Callable[[str, str], bool]) -> tuple[list[dict], list[str]]:
     """The operations a check proposes, as they apply: what a person wrote never yields to an agent's note, and rules for
     different places, as apart says, stay side by side."""
     made: list[dict] = []

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from knowr import browse, distill, intake, review, settle, waiting
+from knowr.claims import CLAIM_INFO
 from knowr.index import Index
 from knowr.instance import Space
 from knowr.pages import parse_page
@@ -446,7 +447,7 @@ def test_kept_sources_dont_count_as_support_or_date_the_claim(space):
     index = Index(space)
     try:
         with index.reading() as snapshot:
-            rows = {row[0]: row for row in snapshot.con.execute(distill.CLAIMS, [[], []]).fetchall()}
+            rows = {row[0]: row for row in snapshot.con.execute(CLAIM_INFO, [[], []]).fetchall()}
             stored = snapshot.con.execute("SELECT raw_path, kept FROM claim_source WHERE claim_id = ? ORDER BY kept", [new]).fetchall()
         shown = browse.claim(index, new)["sources"]
     finally:

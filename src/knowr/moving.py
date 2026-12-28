@@ -96,4 +96,4 @@ def _share(instance: Instance, users: Users, clients: Clients, devices: Devices)
         space = own if device.here and own else own_space(instance, users.needed(device.user), device).id
         everything = {*gets, own} if space == own else set(gets)
         lists = {client: None if everything <= set(spaces) else tuple(spaces) for client, spaces in had[device.id].items()}
-        devices.settle(device.id, space, {given: permissions for given, permissions in gets.items() if given != space}, lists)
+        devices.set_up(device.id, space, {given: permissions for given, permissions in gets.items() if given != space}, lists)

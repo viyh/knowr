@@ -61,7 +61,7 @@ def make_own(instance: Instance, users: Users, devices: Devices) -> None:
     """Makes a space for each device that has none of its own."""
     for device in devices.all():
         if device.space is None:
-            devices.settle(device.id, own_space(instance, users.needed(device.user), device).id)
+            devices.set_up(device.id, own_space(instance, users.needed(device.user), device).id)
 
 
 def own_name(instance: Instance, user: User, device: str | None) -> str:

@@ -10,9 +10,9 @@ from pathlib import Path
 
 from knowr import edit, meaning
 from knowr.client import RemoteClient, ServiceError, Unreachable, token_in
-from knowr.copies import MAX_COPY, SPACE_ID, CopyError, CopyIndex, opened
-from knowr.instance import new_id
-from knowr.users import Kept
+from knowr.copies import MAX_COPY, CopyError, CopyIndex, opened
+from knowr.ids import SPACE_ID, new_id
+from knowr.list_file import ListFile
 
 log = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ class _State:
 
 def check(root: Path) -> None:
     """Reads links.yaml, which raises if it isn't as it should be."""
-    Kept(root / "links.yaml", "links", HEADER).read()
+    ListFile(root / "links.yaml", "links", HEADER).read()
 
 
 class Links:
@@ -79,7 +79,7 @@ class Links:
 
     def __init__(self, root: Path, cache: Path, model: Callable[[], meaning.Model | None] = meaning.load, keeps: Callable[[], Collection[str]] = tuple):
         self.root, self.folder = root, cache / "copies"
-        self._file = Kept(root / "links.yaml", "links", HEADER)
+        self._file = ListFile(root / "links.yaml", "links", HEADER)
         self._model, self._keeps = model, keeps
         self._copies: dict[tuple[str, str], CopyIndex] = {}
         self._states: dict[str, _State] = {}

@@ -66,7 +66,7 @@ class Wanted:
 
 
 @dataclass(frozen=True)
-class Approval:
+class Approved:
     """What someone approved: whose device it is, its name, and its ID if it was there already."""
 
     user: str
@@ -84,7 +84,7 @@ class Request:
     code: str
     sha256: str
     ends: float
-    approval: Approval | None = None
+    approval: Approved | None = None
     refused: bool = False
 
     @property

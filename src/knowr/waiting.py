@@ -8,7 +8,8 @@ from knowr.approvals import Decision
 from knowr.git import Repo
 from knowr.instance import Space
 from knowr.pages import claim_kind
-from knowr.distill import AUTO_DECISION, TRUNCATED, knowr_wrote, log
+from knowr.changes import AUTO_DECISION
+from knowr.distill import TRUNCATED, knowr_wrote, log
 
 CARRIED = (
     ("replaces ", "stronger_claim"),
