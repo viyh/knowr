@@ -135,7 +135,7 @@ class Person:
         self.log.append(out.getvalue())
 
     def folders(self) -> list[vacuum.Folder]:
-        """What knowr-vacuum would mount: each tool's folder there is, and the projects the case lists, copied where the
+        """What knowr-vacuum would mount: each agent's folder there is, and the projects the case lists, copied where the
         vacuum looks for them."""
         found = [vacuum.preset_folder(preset, self.home / name, f"~/{name}") for preset, name in FOLDERS.items() if (self.home / name).is_dir()]
         mounts = self.root / "mounts" / "projects"

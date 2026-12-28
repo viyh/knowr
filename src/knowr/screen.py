@@ -62,7 +62,7 @@ def render(shown: dict, number: int | None, total: int | None, look: Look, full:
     for index, entry in enumerate(shown["sources"], start=1):
         origin = entry["origin"]
         if origin:
-            where = f"{origin['path']} ({origin['tool']}, {entry['channel']})"
+            where = f"{origin['path']} ({origin['preset']}, {entry['channel']})"
         else:
             where = f"told via {entry['channel']}" + (f" ({entry['client']})" if entry["client"] else "")
         lines += look.wrap((f"Source {index}: " if many else "") + where, "    ", "      ")

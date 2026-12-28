@@ -1,6 +1,5 @@
 # agy: global instructions and rules in ~/.gemini.
 version: 0
-tool: agy
 path: ~/.gemini
 mount:
   - file: AGENTS.md

@@ -58,7 +58,7 @@ def short_name(host: str) -> str:
 
 def _added(agent: str, container: str) -> str:
     """The command that adds an agent's client, and prints its token."""
-    return f'{_named(container)}knowr client add --number --tool {agent}'
+    return f'{_named(container)}knowr client add --number --agent {agent}'
 
 
 def token_file(agent: str, server: str = NAME) -> str:
@@ -142,7 +142,7 @@ def steps(agent: str, url: str, container: str | None, server: str = NAME) -> li
         made = f"$({_added(agent, container)})"
         first = {"say": f"Give {AGENTS[agent].title} an ID and a token of its own. This keeps the token in a file that only you can read.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Authorization: Bearer %s\\n' \"{made}\" >~/{file})"}
     else:
-        first = {"say": f"Get a token for {AGENTS[agent].title}: on that knowr's device, run knowr client add --number --tool {agent} --device NAME, with a name for this computer, or ask whoever runs it. Then run this here, and paste the token.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Token: ' && stty -echo && read -r token; stty echo; printf 'Authorization: Bearer %s\\n' \"$token\" >~/{file})"}
+        first = {"say": f"Get a token for {AGENTS[agent].title}: on that knowr's device, run knowr client add --number --agent {agent} --device NAME, with a name for this computer, or ask whoever runs it. Then run this here, and paste the token.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Token: ' && stty -echo && read -r token; stty echo; printf 'Authorization: Bearer %s\\n' \"$token\" >~/{file})"}
     entry = server_entry(agent, url, server)
     copy = f"Put the token from ~/{file} where it says {TOKEN}."
     if agent == "claude-code":
@@ -171,12 +171,12 @@ def desktop_steps(container: str) -> list[dict]:
 def setups(container: str, port: int = PORT) -> list[dict]:
     """How to connect each agent on this computer, for the web UI: its name, its page in docs/, and its steps."""
     docs = "connecting-agents.md"
-    agents = [{"client": agent, "name": AGENTS[agent].title, "docs": docs, "steps": [_apply_step(agent, container), *_by_hand(steps(agent, f"http://127.0.0.1:{port}", container))]} for agent in WITH_HOOKS]
+    agents = [{"agent": agent, "name": AGENTS[agent].title, "docs": docs, "steps": [_apply_step(agent, container), *_by_hand(steps(agent, f"http://127.0.0.1:{port}", container))]} for agent in WITH_HOOKS]
     chat = {"say": "Chat with a local model that uses knowr. Run this in a copy of knowr's repository.", "copy": f"{_named(container)}./scripts/knowr-chat muse-glimmer-1.5:30b"}
     return [
         *agents,
-        {"client": "claude-desktop", "name": AGENTS["claude-desktop"].title, "docs": docs, "steps": desktop_steps(container)},
-        {"client": "ollama", "name": "Ollama", "docs": f"{docs}#chat-with-a-local-model", "steps": [chat]},
+        {"agent": "claude-desktop", "name": AGENTS["claude-desktop"].title, "docs": docs, "steps": desktop_steps(container)},
+        {"agent": "ollama", "name": "Ollama", "docs": f"{docs}#chat-with-a-local-model", "steps": [chat]},
     ]
 
 

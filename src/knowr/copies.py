@@ -24,7 +24,7 @@ from knowr.projects import _dashed, _home, HOME_NAME
 
 log = logging.getLogger(__name__)
 
-SCHEMA = "knowr.copy/0"
+SCHEMA = "knowr.copy/1"
 MAX_COPY = 256 * 1024 * 1024
 """The most bytes a copy may have."""
 
@@ -93,7 +93,7 @@ def _sources(con, claims: list[str], name: Callable[[str | None], str], here: st
     order = {claim: number for number, claim in enumerate(claims)}
     rows = con.execute(
         """
-        SELECT DISTINCT s.claim_id, s.raw_path, s.kept, r.sender, r.origin_tool, r.origin_device, r.origin_label, r.origin_project, r.trust,
+        SELECT DISTINCT s.claim_id, s.raw_path, s.kept, r.sender, r.origin_preset, r.origin_device, r.origin_label, r.origin_project, r.trust,
             coalesce(r.sets_rules, false), r.received_at, r.origin_modified_at
         FROM claim_source s JOIN raw_source r ON r.path = s.raw_path WHERE list_contains(?, s.claim_id)
         """,
@@ -104,10 +104,10 @@ def _sources(con, claims: list[str], name: Callable[[str | None], str], here: st
     found: list[dict] = []
     places: dict[str, int] = {}
     cited: dict[str, tuple[list[int], list[int]]] = {}
-    for claim_id, path, kept, sender, tool, device, label, project, trust, sets_rules, received, modified in rows:
+    for claim_id, path, kept, sender, preset, device, label, project, trust, sets_rules, received, modified in rows:
         if path not in places:
             places[path] = len(found)
-            more = {"author": name(sender), "tool": tool, "label": label, "project": folder.get(project), "trust": trust, "received": received, "modified": modified}
+            more = {"author": name(sender), "preset": preset, "label": label, "project": folder.get(project), "trust": trust, "received": received, "modified": modified}
             found.append({"device": device or here, "sets_rules": sets_rules, **_given(more)})
         cited.setdefault(claim_id, ([], []))[bool(kept)].append(places[path])
     return found, cited
@@ -310,7 +310,7 @@ class CopyIndex(Index):
         names = [f"copied/{secrets.token_hex(16)}" for _ in copy["sources"]]
         _insert_named(con, "raw_source", [
             {
-                "path": name, "received_at": source.get("received"), "trust": source.get("trust"), "origin_tool": source.get("tool"),
+                "path": name, "received_at": source.get("received"), "trust": source.get("trust"), "origin_preset": source.get("preset"),
                 "origin_label": source.get("label"), "origin_project": source.get("project"), "origin_modified_at": source.get("modified"),
                 "origin_deleted": False, "origin_uncollected": False, "origin_device": source["device"], "status": "applied",
                 "sender": source.get("author"), "sets_rules": source["sets_rules"],

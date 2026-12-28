@@ -1,6 +1,5 @@
 # Codex: user instructions, applied memories, ad hoc notes, and optionally session summaries.
 version: 0
-tool: codex
 path: ~/.codex
 env: CODEX_HOME
 mount:

@@ -213,7 +213,7 @@ def test_the_sessions_folder_is_sent_only_when_it_can_be_looked_up(cwd, folder):
 
 
 @pytest.mark.parametrize(
-    "names, tool",
+    "names, agent",
     [
         (("claude-code", None), "claude-code"),
         (("codex-mcp-client", "press-desk"), "codex"),
@@ -224,19 +224,19 @@ def test_the_sessions_folder_is_sent_only_when_it_can_be_looked_up(cwd, folder):
         ((None, None), None),
     ],
 )
-def test_an_agent_is_known_by_its_programs_name_or_its_clients(names, tool):
-    assert hooks.named(*names) == tool
+def test_an_agent_is_known_by_its_programs_name_or_its_clients(names, agent):
+    assert hooks.named(*names) == agent
 
 
-@pytest.mark.parametrize("tool", WITH_HOOKS)
-def test_a_hook_gets_the_same_over_http_as_from_the_command(notes, tool):
-    token = notes.client(f"{tool}-hooks", "ask")
+@pytest.mark.parametrize("agent", WITH_HOOKS)
+def test_a_hook_gets_the_same_over_http_as_from_the_command(notes, agent):
+    token = notes.client(f"{agent}-hooks", "ask")
     for event in (prompt("When does the NAS scrub its pool?"), prompt("Nothing here matches at all"), {"session_id": "s2", "hook_event_name": "SessionStart", "cwd": "/work"}):
         sent = json.dumps(event).encode()
-        answer = notes.http("POST", f"/v0/s/_/hook/{tool}", sent, token=token)
+        answer = notes.http("POST", f"/v0/s/_/hook/{agent}", sent, token=token)
         assert answer.status == 200, answer.body
-        assert (answer.body or {}) == json.loads(notes.cli("hook", tool, input=sent.decode()).stdout or "{}")
-    assert notes.http("POST", f"/v0/s/_/hook/{tool}", b"not json", token=token).status == 200
+        assert (answer.body or {}) == json.loads(notes.cli("hook", agent, input=sent.decode()).stdout or "{}")
+    assert notes.http("POST", f"/v0/s/_/hook/{agent}", b"not json", token=token).status == 200
     assert notes.http("POST", "/v0/s/_/hook/another", sent, token=token).status == 404
 
 
@@ -248,21 +248,21 @@ SAID = {
 }
 
 
-@pytest.mark.parametrize("tool", WITH_HOOKS)
-def test_an_agent_without_a_valid_token_tells_the_person_once_a_session(notes, tool, monkeypatch):
+@pytest.mark.parametrize("agent", WITH_HOOKS)
+def test_an_agent_without_a_valid_token_tells_the_person_once_a_session(notes, agent, monkeypatch):
     monkeypatch.delitem(notes.env, "KNOWR_SIGN_IN")
-    said = SAID[tool](f"knowr: this agent has no valid token; knowr connect {tool} --apply gives it one")
+    said = SAID[agent](f"knowr: this agent has no valid token; knowr connect {agent} --apply gives it one")
     start = json.dumps({"session_id": "s4", "conversationId": "s4", "hook_event_name": "SessionStart", "hookEventName": "SessionStart", "cwd": "/work"})
     asks = json.dumps(prompt("When does the NAS scrub its pool?") | {"hookEventName": "PreInvocation", "lastUserInput": "When does the NAS scrub its pool?"})
     for headers in ({}, {"Authorization": "Bearer knowr_" + "a" * 52}):
-        answer = notes.http("POST", f"/v0/s/_/hook/{tool}", start.encode(), headers=headers)
+        answer = notes.http("POST", f"/v0/s/_/hook/{agent}", start.encode(), headers=headers)
         assert (answer.status, answer.body) == (200, said)
-        assert notes.http("POST", f"/v0/s/_/hook/{tool}", asks.encode(), headers=headers).status == 401
-    ran = notes.cli("hook", tool, input=start)
+        assert notes.http("POST", f"/v0/s/_/hook/{agent}", asks.encode(), headers=headers).status == 401
+    ran = notes.cli("hook", agent, input=start)
     assert (ran.returncode, json.loads(ran.stdout)) == (0, said)
-    ran = notes.cli("hook", tool, input=asks)
+    ran = notes.cli("hook", agent, input=asks)
     assert (ran.returncode, json.loads(ran.stdout or "{}")) == (0, {})
-    logged = lambda: [row for row in notes.local("GET", "/v0/admin/log?action=sign-in").body["records"] if row["client"] == AGENTS[tool].calls_itself and row["outcome"] == "refused"]
+    logged = lambda: [row for row in notes.local("GET", "/v0/admin/log?action=sign-in").body["records"] if row["client"] == AGENTS[agent].calls_itself and row["outcome"] == "refused"]
     deadline = time.monotonic() + 10
     while len(refused := logged()) < 6 and time.monotonic() < deadline:
         time.sleep(0.05)

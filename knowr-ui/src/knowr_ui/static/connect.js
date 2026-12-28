@@ -18,12 +18,12 @@ let picked = null;
 /** Picks an agent and shows how to connect it. */
 export function connecting(agents) {
   const steps = h("div", { class: "setup", "aria-live": "polite" });
-  const show = (client) => {
-    picked = client;
-    const agent = agents.find((item) => item.client === client);
+  const show = (chosen) => {
+    picked = chosen;
+    const agent = agents.find((item) => item.agent === chosen);
     fill(steps, agent.steps.map((step) => [h("p", null, step.say), copyable(step.copy)]), docs(agent.docs, `More about connecting ${agent.name}`));
   };
-  const select = h("select", { onchange: () => show(select.value) }, agents.map((agent) => h("option", { value: agent.client, selected: agent.client === picked }, agent.name)));
+  const select = h("select", { onchange: () => show(select.value) }, agents.map((agent) => h("option", { value: agent.agent, selected: agent.agent === picked }, agent.name)));
   show(select.value);
   return [h("div", { class: "chooser" }, h("label", null, h("span", null, "Agent"), select)), steps];
 }

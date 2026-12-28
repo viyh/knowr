@@ -9,7 +9,7 @@ A knowr can have copies of spaces that a knowr on another device keeps. It answe
 - **The space:** its ID, name, kind (`user` or `shared`), and description, the device that keeps it, its `ask.default_budget` and `map` settings, and the labels of the files a person writes.
 - **Each current claim:** its ID, text, page, section, strength, the date it was recorded, its valid time, the current claims it disputes, and whether a person wrote it on the page.
 - **Each page with a current claim:** its path, title, keywords, and the date it changed.
-- **Each source a claim comes from:** its author's name, tool, device, label, trust, dates, whether it can set rules, and the name of its project's folder. The claims name it by its place in a list.
+- **Each source a claim comes from:** its author's name, preset, device, label, trust, dates, whether it can set rules, and the name of its project's folder. The claims name it by its place in a list.
 
 **A `device` space** is never copied, whatever a client is given. The answer is 403.
 

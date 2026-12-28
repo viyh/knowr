@@ -82,9 +82,8 @@ class Rule:
 @dataclass(frozen=True)
 class Preset:
     name: str
-    tool: str
     path: str | None
-    """The tool's folder on the host; None for a preset that reads each project a folder lists."""
+    """The agent's folder on the host; None for a preset that reads each project a folder lists."""
     env: str | None
     mounts: tuple[Mount, ...]
     rules: tuple[Rule, ...]
@@ -115,7 +114,6 @@ def load_preset(name: str) -> Preset:
         raise VacuumError(f"{label}: a preset has either path or projects")
     preset = Preset(
         name,
-        data["tool"],
         data["path"].rstrip("/") if "path" in data else None,
         data.get("env"),
         _mounts(data["mount"]),
@@ -184,14 +182,14 @@ class Folder:
         """How the origin paths of this folder's files start."""
         return tuple(f"{display}/" for _, display in self.places)
 
-    def collects(self, tool: str, path: str) -> bool:
+    def collects(self, preset: str, path: str) -> bool:
         """Whether it reads files with this origin path, whether or not the file is there."""
-        return self.goes_to(tool, path) is not None
+        return self.goes_to(preset, path) is not None
 
-    def goes_to(self, tool: str, path: str) -> str | None:
+    def goes_to(self, preset: str, path: str) -> str | None:
         """The space that a file with this origin path goes to, as space_of() names it, whether or not the file is
         there. None if the folder doesn't read it."""
-        if tool != self.tool:
+        if preset != self.origin_preset:
             return None
         if any(path.startswith(f"{project}/") for project in self.not_mine):
             return None
@@ -204,15 +202,16 @@ class Folder:
                 continue
             globs, never = self.include, ()
             if self.preset:
-                preset = load_preset(self.preset)
-                globs, never = tuple(rule.glob for rule in preset.rules if self.enabled(rule)), preset.never
+                loaded = load_preset(self.preset)
+                globs, never = tuple(rule.glob for rule in loaded.rules if self.enabled(rule)), loaded.never
             if any(PurePosixPath(relative).full_match(glob) for glob in globs) and not any(PurePosixPath(relative).full_match(glob) for glob in never):
                 return self.space_of(relative)
         return None
 
     @property
-    def tool(self) -> str:
-        return load_preset(self.preset).tool if self.preset else "files"
+    def origin_preset(self) -> str:
+        """What its origins have as their preset."""
+        return self.preset or "files"
 
     def enabled(self, entry: Mount | Rule) -> bool:
         return entry.option is None or entry.option in self.enable
@@ -259,7 +258,7 @@ class Found:
     def origin(self) -> dict:
         candidate = self.candidate
         origin = {
-            "tool": candidate.folder.tool,
+            "preset": candidate.folder.origin_preset,
             "label": candidate.origin_label,
             "path": candidate.display,
             "project": candidate.project,
@@ -573,9 +572,9 @@ class VacuumFile:
     settle: float | None
 
 
-def goes_to(folders: Iterable[Folder], tool: str, path: str) -> str | None:
+def goes_to(folders: Iterable[Folder], preset: str, path: str) -> str | None:
     """The space that a file goes to, by the first of these folders that reads it. None if none does."""
-    return next((space for folder in folders if (space := folder.goes_to(tool, path)) is not None), None)
+    return next((space for folder in folders if (space := folder.goes_to(preset, path)) is not None), None)
 
 
 def load_folders(path: Path, root: Path = FOLDERS_ROOT) -> VacuumFile:
@@ -765,7 +764,7 @@ def plan(client: Client, space: str, folders: Iterable[Folder]) -> Plan:
     result = Plan([], [], [], [], [], [], spaces)
     seen: dict[str, str | None] = {}
     for folder in folders:
-        for candidate in candidates(folder, found_projects(folder, collected(row for tools in known.values() for row in tools[folder.tool].values()))):
+        for candidate in candidates(folder, found_projects(folder, collected(row for presets in known.values() for row in presets[folder.origin_preset].values()))):
             if candidate.display in seen:
                 continue
             found = read(candidate)
@@ -778,7 +777,7 @@ def plan(client: Client, space: str, folders: Iterable[Folder]) -> Plan:
             if into is None:
                 result.skipped.append(Skipped(candidate, spaces.problems[candidate.space]))
                 continue
-            latest = known[into][folder.tool].get(candidate.display)
+            latest = known[into][folder.origin_preset].get(candidate.display)
             if latest is None or latest.get("deleted"):
                 result.new.append(found)
             elif latest["sha256"] != found.sha256:
@@ -794,7 +793,7 @@ def plan(client: Client, space: str, folders: Iterable[Folder]) -> Plan:
 def unread_projects(folders: Iterable[Folder], origins: Iterable[dict]) -> int:
     """How many projects an agent has notes about whose own files the folders don't collect."""
     folders = list(folders)
-    noted = {row["project"] for row in origins if row.get("project") and row.get("tool") != "projects"}
+    noted = {row["project"] for row in origins if row.get("project") and row.get("preset") != "projects"}
     return projects.unread(noted, [project for folder in folders for project in (*folder.projects, *folder.not_mine)], [parent for folder in folders for parent in folder.find])
 
 
@@ -804,18 +803,18 @@ def collected(origins: Iterable[dict]) -> set[str]:
 
 
 type Known = dict[str, dict[str, dict[str, dict]]]
-"""The latest source from each origin path, by space and tool."""
+"""The latest source from each origin path, by space and preset."""
 
 
 def shown(known: Known, folder: Folder) -> dict[tuple[str, str], dict]:
     """The origins under a folder whose latest source isn't a deletion record, by space and path, each with both and its
-    tool. A project that isn't mounted has none, so its files don't count as deleted, and neither has a folder of
+    preset. A project that isn't mounted has none, so its files don't count as deleted, and neither has a folder of
     projects with no folder in it, as when its disk is gone."""
     prefixes = tuple(f"{display}/" for place, display in folder.places if (folder.root / place).is_dir() and (display not in folder.find or _holds_folders(folder.root / place)))
     return {
-        (space, path): {**row, "tool": folder.tool, "space": space}
-        for space, tools in known.items()
-        for path, row in tools[folder.tool].items()
+        (space, path): {**row, "preset": folder.origin_preset, "space": space}
+        for space, presets in known.items()
+        for path, row in presets[folder.origin_preset].items()
         if path.startswith(prefixes) and not row.get("deleted")
     }
 
@@ -834,7 +833,7 @@ def _holds_folders(path: Path) -> bool:
 
 def deletion(origin: dict, when: datetime, what: str = "No longer in its folder") -> dict:
     """A record that a file knowr shows is gone; it names the file, so ask stops showing it."""
-    fields = {"tool": origin["tool"], "label": origin.get("label") or "unknown", "path": origin["path"], "deleted": True}
+    fields = {"preset": origin["preset"], "label": origin.get("label") or "unknown", "path": origin["path"], "deleted": True}
     if origin.get("project"):
         fields["project"] = origin["project"]
     last = f"Last version: {origin['source']}\n" if origin.get("source") else ""
@@ -862,8 +861,8 @@ def record_deletions(client: Client, origins: list[dict], when: datetime, spaces
 
 
 def known_origins(client: Client, space: str, folders: Iterable[Folder]) -> dict[str, dict[str, dict]]:
-    """The latest source from each origin path in a space, for each tool the folders use."""
-    return {tool: {row["path"]: row for row in client.get("s", space, "origins", tool)["origins"]} for tool in sorted({folder.tool for folder in folders})}
+    """The latest source from each origin path in a space, for each preset the folders use."""
+    return {preset: {row["path"]: row for row in client.get("s", space, "origins", preset)["origins"]} for preset in sorted({folder.origin_preset for folder in folders})}
 
 
 @dataclass(frozen=True)

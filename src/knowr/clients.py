@@ -30,8 +30,8 @@ class ClientError(Exception):
 @dataclass(frozen=True)
 class Client:
     """A program with a token: its user, and what it was given in which spaces, by their IDs, or in every space there is
-    or will be. sender is what its sources were recorded under before clients had IDs. tool is the agent it is, as the
-    vacuum names it, when it's known, and computer the name of the device it was on before devices had IDs."""
+    or will be. sender is what its sources were recorded under before clients had IDs. agent is which agent it is, by its
+    preset's name, when it's known, and computer the name of the device it was on before devices had IDs."""
 
     id: str
     name: str
@@ -45,7 +45,7 @@ class Client:
     expires: str | None = None
     last_used: str | None = None
     sender: str | None = None
-    tool: str | None = None
+    agent: str | None = None
     computer: str | None = None
 
     @property
@@ -67,7 +67,7 @@ class Client:
 
     def shown(self, names: Mapping[str, str]) -> dict:
         """What others can see of a client; never its token's hash. names has each space's name by its ID."""
-        return {"id": self.id, "name": self.name, "type": self.type, "user": self.user, "spaces": sorted(names.get(space, space) for space in self.spaces), "every_space": self.every_space, "permissions": list(self.permissions), "tool": self.tool, "created": self.created, "expires": self.expires, "last_used": self.last_used}
+        return {"id": self.id, "name": self.name, "type": self.type, "user": self.user, "spaces": sorted(names.get(space, space) for space in self.spaces), "every_space": self.every_space, "permissions": list(self.permissions), "agent": self.agent, "created": self.created, "expires": self.expires, "last_used": self.last_used}
 
 
 def generate(prefix: str = "knowr_") -> str:
@@ -133,7 +133,7 @@ class Clients:
         expires: str | None = None,
         token: str | None = None,
         sender: str | None = None,
-        tool: str | None = None,
+        agent: str | None = None,
     ) -> tuple[Client, str]:
         """Adds a client, and returns it with its token, which knowr never shows again. token gives one made before."""
         token = token or generate()
@@ -141,7 +141,7 @@ class Clients:
             raise ClientError("that isn't a knowr token; make one with knowr client generate")
         client = Client(
             new_id("c"), name, type, _stamp(self._now()), digest(token), user, tuple(sorted(set(spaces))), every_space,
-            _in_order(CLIENT_TYPES[type].given if permissions is None and type in CLIENT_TYPES else permissions or ()), expires, sender=sender, tool=tool,
+            _in_order(CLIENT_TYPES[type].given if permissions is None and type in CLIENT_TYPES else permissions or ()), expires, sender=sender, agent=agent,
         )  # fmt: skip
         self._check(client)
         self._check_spaces(client)
@@ -150,9 +150,9 @@ class Clients:
             entries.append(_entry(client))
         return client, token
 
-    def check(self, name: str, type: str, user: str | None, permissions: Iterable[str], *, expires: str | None = None, tool: str | None = None, **_: object) -> None:
+    def check(self, name: str, type: str, user: str | None, permissions: Iterable[str], *, expires: str | None = None, agent: str | None = None, **_: object) -> None:
         """Raises if add() would for this client, whatever its spaces are."""
-        client = Client("", name, type, _stamp(self._now()), "", user, permissions=_in_order(permissions), expires=expires, tool=tool)
+        client = Client("", name, type, _stamp(self._now()), "", user, permissions=_in_order(permissions), expires=expires, agent=agent)
         self._check(client)
         self._check_free(client, self._file.read())
 
@@ -166,15 +166,15 @@ class Clients:
                     entry["spaces"] = changed.get(entry["id"], entry.get("spaces"))
                 entries[:] = [_entry(_client(entry)) for entry in entries]
 
-    def rule_tools(self, beside: Collection[str], user: User | None, space: str) -> frozenset[str]:
-        """The tools whose memory files can set rules in a space, when a vacuum of the user's sends them: those of the
+    def rule_presets(self, beside: Collection[str], user: User | None, space: str) -> frozenset[str]:
+        """The presets whose files can set rules in a space, when a vacuum of the user's sends them: those of the
         user's agents beside it on its device, by their IDs, that may set rules there."""
         if user is None or not user.may(RULES, space):
             return frozenset()
         now = self._now()
         return frozenset(
-            client.tool for client in self.all()
-            if client.tool and client.id in beside and client.user == user.id and client.given(RULES, space) and not client.expired(now)
+            client.agent for client in self.all()
+            if client.agent and client.id in beside and client.user == user.id and client.given(RULES, space) and not client.expired(now)
         )  # fmt: skip
 
     def bring(self, name: str, user: str, sha256: str, spaces: Iterable[str], permissions: Iterable[str], sender: str) -> None:
@@ -231,8 +231,8 @@ class Clients:
         kind = CLIENT_TYPES[client.type]
         if not NAME.fullmatch(client.name):
             raise ClientError(f"{client.name!r} isn't a name knowr can use: lowercase letters, digits, dots, and dashes, at most 64")
-        if client.tool and not NAME.fullmatch(client.tool):
-            raise ClientError(f"{client.tool!r} isn't a name knowr can use for a tool: lowercase letters, digits, dots, and dashes, at most 64")
+        if client.agent and not NAME.fullmatch(client.agent):
+            raise ClientError(f"{client.agent!r} isn't a name knowr can use for an agent: lowercase letters, digits, dots, and dashes, at most 64")
         if extra := [one for one in client.permissions if one not in kind.most]:
             raise ClientError(f"a client of type {client.type} can't have {', '.join(extra)}; it can have {', '.join(kind.most)}")
         if not client.permissions:

@@ -159,7 +159,7 @@ def answer(
     folder: str | None = None,
     narrow: Narrow | None = None,
     archived: bool = False,
-    tool: str | None = None,
+    agent: str | None = None,
     device: str | None = None,
     public: str | None = None,
 ) -> Answer:
@@ -168,7 +168,7 @@ def answer(
     word counts, it must be what the page or queued source is about, and when none does, nothing matches. With as_of, a
     date, it answers from the claims as they stood then. With folder, the one an agent's session is in, what belongs to
     that project ranks higher. With narrow, a query keeps only some of what it finds. With archived, a query also
-    finds archived claims, and a page is shown with them. tool names the session's agent, such as codex, and
+    finds archived claims, and a page is shown with them. agent names the session's agent, such as codex, and
     device has the ID of the one it's on, unless knowr runs there, so the standing rules it loads itself come last.
     places are the spaces to answer from, in the order their rules come. public is the folder that the session's is
     in whose files other people can read, if there's one. Only what belongs to its project is found there, beside the
@@ -205,7 +205,7 @@ def answer(
             spaces = [read.id]
         elif not query:
             header = "ask"
-            body, found, shown = _start(reads, room, tool, device, bool(public))
+            body, found, shown = _start(reads, room, agent, device, bool(public))
         elif map:
             header, body = f'ask --map "{query}"', _map(reads, query, room)
         else:
@@ -798,7 +798,7 @@ class _Facts:
         self.sources = {
             row[0]: _source_label(*row[1:])
             for row in con.execute(
-                "SELECT path, channel, origin_tool, origin_label, status, received_at FROM raw_source WHERE list_contains(?, path)",
+                "SELECT path, channel, origin_preset, origin_label, status, received_at FROM raw_source WHERE list_contains(?, path)",
                 [raw_paths],
             ).fetchall()
         }
@@ -950,10 +950,10 @@ def _matched(found: set[str], words: dict[str, str], order: list[str]) -> str:
     return f", matched: {', '.join(dict.fromkeys(shown))}" if shown else ""
 
 
-def _start(reads: list[Read], budget: int, tool: str | None, device: str | None, public: bool) -> tuple[str, int, tuple[Item, ...]]:
+def _start(reads: list[Read], budget: int, agent: str | None, device: str | None, public: bool) -> tuple[str, int, tuple[Item, ...]]:
     """The standing rules, then each space's table of contents, how much there is, and the rules it shows. With public,
     only the pages of the session's project come after the rules."""
-    rules, shown = _rules(reads, math.floor(budget * RULES_SHARE), tool, device)
+    rules, shown = _rules(reads, math.floor(budget * RULES_SHARE), agent, device)
     rest = budget - tokens(rules) - 1 if rules else budget
     if public:
         pages = [label + _page_line(detail) for read, label in zip(reads, _labels(reads).values(), strict=True) for detail in _own_pages(read)]
@@ -1002,10 +1002,10 @@ def _first(reads: list[Read]) -> str:
     return f". Where two disagree, {first} hold over {second}" + "".join(f", and those over {names}" for names in last)
 
 
-def _rules(reads: list[Read], budget: int, tool: str | None = None, device: str | None = None) -> tuple[str, tuple[Item, ...]]:
+def _rules(reads: list[Read], budget: int, agent: str | None = None, device: str | None = None) -> tuple[str, tuple[Item, ...]]:
     """The rules that fit in the budget, as text, and those claims; nothing if none fit. They come in the order of RULES,
     and within each kind in the order of the spaces, then in page order."""
-    ranked = [(place, order, item) for order, read in enumerate(reads) if read.rules for place, item in _space_rules(read, tool, device)]
+    ranked = [(place, order, item) for order, read in enumerate(reads) if read.rules for place, item in _space_rules(read, agent, device)]
     ranked.sort(key=lambda entry: entry[:2])
     items = [item for *_, item in ranked]
     if not items:
@@ -1018,10 +1018,10 @@ def _rules(reads: list[Read], budget: int, tool: str | None = None, device: str 
     return view.render(count), tuple(items[:count])
 
 
-def _space_rules(read: Read, tool: str | None, device: str | None) -> list[tuple[int, Item]]:
+def _space_rules(read: Read, agent: str | None, device: str | None) -> list[tuple[int, Item]]:
     """A space's rules in page order, each with its place in RULES: the project's own, from Rules sections; what a person
     wrote in the project's own files or for every project, on any page, or told knowr as a rule; the rest of the policy
-    pages; and what the person wrote in the instructions that the session's tool loads itself on this device. What only
+    pages; and what the person wrote in the instructions that the session's agent loads itself on this device. What only
     clients that can't set rules said isn't one."""
     snapshot, project = read.snapshot, read.project
     rows = snapshot.con.execute(
@@ -1031,7 +1031,7 @@ def _space_rules(read: Read, tool: str | None, device: str | None) -> list[tuple
         WHERE d.kind = 'claim' AND d.claim_id IN (SELECT claim_id FROM can_rule) ORDER BY d.page, d.section, d.line_from
         """
     ).fetchall()
-    wrote = projects.wrote(snapshot.con, snapshot.user_files, project, tool, device)
+    wrote = projects.wrote(snapshot.con, snapshot.user_files, project, agent, device)
 
     def rank(row: tuple) -> int | None:
         where, policy = wrote.get(row[2]), row[5] == "policy"
@@ -1084,7 +1084,7 @@ def _queued(con) -> list[tuple]:
     """Queued sources that nothing hides, newest first: path, label, the project or folder or channel it came from, and a summary line."""
     rows = con.execute(
         f"""
-        SELECT path, channel, origin_tool, origin_label, origin_path, origin_project, status, received_at FROM raw_source
+        SELECT path, channel, origin_preset, origin_label, origin_path, origin_project, status, received_at FROM raw_source
         WHERE status IN ('queued', 'waiting') AND path NOT IN ({HIDDEN})
         ORDER BY CAST(received_at AS TIMESTAMPTZ) DESC NULLS LAST, path DESC
         """
@@ -1093,11 +1093,11 @@ def _queued(con) -> list[tuple]:
     return [
         (
             path,
-            _source_label(channel, tool, source, status, received),
-            _group(origin_path, project, tool or channel),
+            _source_label(channel, preset, source, status, received),
+            _group(origin_path, project, preset or channel),
             starts.get(path, ""),
         )
-        for path, channel, tool, source, origin_path, project, status, received in rows
+        for path, channel, preset, source, origin_path, project, status, received in rows
     ]
 
 
@@ -1111,7 +1111,7 @@ def _starts(con, paths: list[str]) -> dict[str, str]:
 
 
 def _group(origin_path: str | None, project: str | None, fallback: str | None) -> str:
-    """Where a source came from, for counting: its project, else its folder, else its tool or channel."""
+    """Where a source came from, for counting: its project, else its folder, else its preset or channel."""
     if project:
         return project
     if origin_path and "/" in origin_path:
@@ -1273,7 +1273,7 @@ def _whole_page(read: Read, label: str, path: str, budget: int, archived: bool) 
     elif read.kept_on:
         raise AskError(f"{read.name} is a copy, which has no sources; {read.kept_on} keeps the space")
     else:
-        blob, *about = con.execute("SELECT blob, channel, origin_tool, origin_label, status, received_at FROM raw_source WHERE path = ?", [path]).fetchone()
+        blob, *about = con.execute("SELECT blob, channel, origin_preset, origin_label, status, received_at FROM raw_source WHERE path = ?", [path]).fetchone()
         head = f"{label}{path} ({_source_label(*about)})"
         text = snapshot.repo.read_blobs([blob])[blob].decode("utf-8", "replace")
     lines = text.rstrip("\n").split("\n")
@@ -1334,8 +1334,8 @@ def _runs(numbered: list[tuple[int, str]]) -> list[list[tuple[int, str]]]:
     return runs
 
 
-def _source_label(channel, tool, source, status, received_at) -> str:
-    origin = f"{tool} {source}" if tool and source else (tool or channel or "unknown")
+def _source_label(channel, preset, source, status, received_at) -> str:
+    origin = f"{preset} {source}" if preset and source else (preset or channel or "unknown")
     parts = [origin, status]
     if received_at:
         parts.append(f"received {received_at[:10]}")

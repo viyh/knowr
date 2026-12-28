@@ -129,7 +129,7 @@ The losing claim is removed, and git keeps it. A lower-priority user's change to
 On the team's host, add a client for each agent, and send its token to the person over a channel you'd trust with a password:
 
 ```bash
-knowr client add --tool claude-code --device laptop --user alice --space crew
+knowr client add --agent claude-code --device laptop --user alice --space crew
 ```
 
 A new device can `ask` and `tell` in the space named. Give one that's there already the space first, with `knowr device set laptop --space crew --allow ask --allow tell`.

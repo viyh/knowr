@@ -53,7 +53,7 @@ knowr client set claude-code-desk --allow ask --allow tell --allow rules
 ```
 
 - **Without `rules`,** a rule that an agent tells knowr is kept as an ordinary claim. Agents can find it by asking, but no session starts with it, and it doesn't change or remove a rule you have.
-- **It covers the agent's memory files too,** when [the vacuum](vacuum.md) on the same device collects them. knowr knows whose they are by the client's tool and device, which `knowr connect` and `knowr-vacuum` record. Without both, a memory file sets no rules.
+- **It covers the agent's memory files too,** when [the vacuum](vacuum.md) on the same device collects them. knowr knows whose they are by the client's agent and device, which `knowr connect` and `knowr-vacuum` record. Without both, a memory file sets no rules.
 - **What counts as yours** without any of this: your instruction files and rules, and those of your projects, what you add in the web UI or with `knowr tell` while signed in, what you approve in Review, and what you write on a page yourself.
 - **It applies to what an agent says, and what changes in its memory files, from then on.** To make a rule of something from before, add it yourself in the web UI. To take back a rule it set, use `knowr undo`.
 - **An agent that may `distill`** writes the claims for everyone's text, so let only one you trust do that too.
@@ -99,7 +99,7 @@ knowr vacuum claude-code --watch --remote https://knowr.example.com
 ```
 
 - **If you made the certificate yourself,** or a private authority did, add it to the computer's own trusted certificates, which `curl` and the agents use. The vacuum runs in a container that can't see those, so give it the certificate with `--ca-file FILE`.
-- **Where nobody can type a code,** make the token on knowr's device with `knowr client add --tool codex --device NAME`, or for the vacuum, `knowr client add knowr-vacuum --type vacuum --device NAME`. Keep it in a file that only you can read, and add `--token-file FILE`.
+- **Where nobody can type a code,** make the token on knowr's device with `knowr client add --agent codex --device NAME`, or for the vacuum, `knowr client add knowr-vacuum --type vacuum --device NAME`. Keep it in a file that only you can read, and add `--token-file FILE`.
 - **If the address changes,** run `knowr connect` again with the new one.
 - **To use two knowrs from one agent,** such as your own and [a team's](teams.md), name the second: `--name knowr-team`. It gives its tools, and only the main one's hooks run.
 
@@ -202,7 +202,7 @@ knowr client add nightly-report --type automation --expires 2027-06-30T00:00:00Z
 - **Over HTTP:** connect to `http://127.0.0.1:8765/mcp`, and send the token as `Authorization: Bearer TOKEN`. A script can use [the API](../spec/12-interfaces.md#http) on the same port.
 - **Over stdio:** run `docker exec -i --env KNOWR_TOKEN knowr knowr mcp`, with the token in `KNOWR_TOKEN`. Claude Desktop connects this way.
 
-If the vacuum collects the client's memory files, add `--tool` with the name the vacuum has for it, and `--device` with the name of the device it's on, if knowr doesn't run there. [`rules`](#what-a-client-may-do) needs both to cover those files.
+If the vacuum collects the client's memory files, add `--agent` with the name of its [preset](vacuum.md), and `--device` with the name of the device it's on, if knowr doesn't run there. [`rules`](#what-a-client-may-do) needs both to cover those files.
 
 Keep the token in a file that only you can read or in a secret store, never on a command line, where other programs can see it.
 

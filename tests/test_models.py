@@ -648,7 +648,7 @@ def test_a_new_space_isnt_sent_to_a_hosted_model_and_says_so(served, hosted):
     made = served.cli("space", "create", "after").stdout
     assert "far is a hosted model, so it isn't sent what's in after. To have it distill that too: knowr model use far --space crew --space after." in made
     assert served.local("GET", "/v0/model").body["spaces"] == [served.space_id("crew")]
-    added = served.cli("client", "add", "far-codex", "--tool", "codex", "--device", "far-laptop")
+    added = served.cli("client", "add", "far-codex", "--agent", "codex", "--device", "far-laptop")
     assert "isn't sent what's in far-laptop" in added.stderr and added.stdout.startswith("knowr_")
 
 

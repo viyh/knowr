@@ -30,7 +30,7 @@ def space(fixture_space):
 
 
 def file(name: str, modified: str) -> dict:
-    return {"tool": "claude-code", "label": "auto-memory", "path": f"~/memory/{name}.md", "previous": None, "modified_at": modified}
+    return {"preset": "claude-code", "label": "auto-memory", "path": f"~/memory/{name}.md", "previous": None, "modified_at": modified}
 
 
 def distilled(space, text: str, *operations: dict, token: str | None = None, origin: dict | None = None) -> dict:

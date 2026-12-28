@@ -197,7 +197,7 @@ esac
 
 def connected(*tokens: str) -> str:
     """What knowr answers a device that's approved."""
-    return json.dumps({"status": "connected", "device": "laptop2", "tokens": [{"type": "agent", "tool": "codex", "name": None, "token": token} for token in tokens]}, separators=(",", ":"))
+    return json.dumps({"status": "connected", "device": "laptop2", "tokens": [{"type": "agent", "agent": "codex", "name": None, "token": token} for token in tokens]}, separators=(",", ":"))
 
 
 class Computer:
@@ -252,7 +252,7 @@ def test_apply_connects_an_agent(computer, agent):
         settings = AGENTS[agent].settings.removeprefix("~/")
         assert files.pop(settings) == there_whole(agent) and (computer.home / settings).stat().st_mode & 0o077 == 0
     assert files == {}
-    assert f"client add --number --tool {agent} \n" in computer.calls.read_text()
+    assert f"client add --number --agent {agent} \n" in computer.calls.read_text()
     runs = [line for line in computer.calls.read_text().splitlines() if line.startswith("docker run")]
     assert len(runs) == 3 and all("--network none --read-only" in line and str(computer.home) not in line for line in runs)
 
@@ -270,7 +270,7 @@ def test_apply_connects_an_agent_to_a_knowr_on_another_computer(computer, agent)
     result = computer.connect(agent, "--url", f"{AWAY}/", "--apply", IMAGE="")
     assert result.returncode == 0, result.stderr
     asked, *collected = computer.sent.read_text().replace("}{", "}\n{").splitlines()
-    assert json.loads(asked)["clients"] == [{"tool": agent}] and [json.loads(one) for one in collected] == [{"secret": "a-secret"}] * 2
+    assert json.loads(asked)["clients"] == [{"agent": agent}] and [json.loads(one) for one in collected] == [{"secret": "a-secret"}] * 2
     assert "\n    WDJB-MJHT\n" in result.stdout and "knowr device approve WDJB-MJHT" in result.stdout and "within 10 minutes" in result.stdout
     assert not [one for one in (TOKEN, "a-secret") if one in result.stdout + result.stderr + computer.calls.read_text()]
     files = computer.files()
@@ -325,7 +325,7 @@ def test_one_code_connects_several_agents_each_with_its_own_token(computer):
     second = TOKEN.replace("a", "b")
     result = computer.connect("claude-code", "codex", "claude-code", "--url", AWAY, "--apply", IMAGE="", ANSWER=connected(TOKEN, second))
     assert result.returncode == 0, result.stderr
-    assert json.loads(computer.sent.read_text().partition("}{")[0] + "}")["clients"] == [{"tool": "claude-code"}, {"tool": "codex"}] and result.stdout.count("WDJB-MJHT") == 2
+    assert json.loads(computer.sent.read_text().partition("}{")[0] + "}")["clients"] == [{"agent": "claude-code"}, {"agent": "codex"}] and result.stdout.count("WDJB-MJHT") == 2
     files = computer.files()
     assert [files[f".config/knowr/{agent}"] for agent in ("claude-code", "codex")] == [f"Authorization: Bearer {token}\n" for token in (TOKEN, second)]
     assert tomllib.loads(files[".codex/config.toml"])["mcp_servers"]["knowr"] == server_entry("codex", AWAY, token=second)
@@ -336,7 +336,7 @@ def test_several_agents_connect_next_to_knowr_too(computer):
     assert computer.connect("codex", "--apply").returncode == 0
     result = computer.connect("codex", "copilot", "--apply", GOOD=TOKEN)
     assert result.returncode == 0 and "There's nothing to change for codex" in result.stdout and "knowr's tools are added to copilot" in result.stdout, result.stderr
-    assert "client add --number --tool copilot" in computer.calls.read_text() and "--tool codex" not in computer.calls.read_text()
+    assert "client add --number --agent copilot" in computer.calls.read_text() and "--agent codex" not in computer.calls.read_text()
 
 
 def test_a_token_from_a_file_needs_no_code(computer):
@@ -407,7 +407,7 @@ def test_files_sets_up_a_folder_for_an_agent_in_a_container(computer, agent, arg
     (computer.bin / PROGRAMS[agent][0]).unlink()
     result = computer.connect(agent, *args, "--files", "./dev/agent/", NETWORK="agents", CODEX_HOME="/nowhere")
     assert result.returncode == 0, result.stderr
-    added = f'{{"tool": "{agent}", "name": "{AGENTS[agent].calls_itself}-agent"}}' if args else f"client add {AGENTS[agent].calls_itself}-agent --number --tool {agent} \n"
+    added = f'{{"agent": "{agent}", "name": "{AGENTS[agent].calls_itself}-agent"}}' if args else f"client add {AGENTS[agent].calls_itself}-agent --number --agent {agent} \n"
     assert added in (computer.sent if args else computer.calls).read_text()
     assert f"~/dev/agent is set up as the home folder of {agent}." in result.stdout and TOKEN not in result.stdout + result.stderr + computer.calls.read_text()
     files = {name.removeprefix("dev/agent/"): text for name, text in computer.files().items()}

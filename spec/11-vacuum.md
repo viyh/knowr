@@ -12,7 +12,7 @@ The vacuum pulls existing memories and docs into a space. It's optional: pushing
 
   The argument names a preset: `claude-code`, `codex`, or `agy` (see Presets). The `projects` preset needs folders to look in or a list of projects, so it works only from a vacuum file.
 - **Narrow mounts:** the script mounts only what the preset's `mount` list allows, each one read-only, at the same relative path under `/folders/<name>`. For `claude-code` that means `~/.claude/CLAUDE.md`, `~/.claude/rules`, and each `~/.claude/projects/*/memory` folder. Transcripts, settings, credentials, skills, and plugins are never mounted, so the container can't see them. The allowlist inside the vacuum checks again.
-- The script knows no tool by name: it asks the image for the mount list (`knowr vacuum --mounts`, in a container with no network) and checks each entry on the host.
+- The script knows no preset by name: it asks the image for the mount list (`knowr vacuum --mounts`, in a container with no network) and checks each entry on the host.
 - The script mounts only paths that exist, and always with `--mount`, never `-v`. Given a missing path, `-v` creates a folder there on the host; `--mount` refuses.
 - **Missing or empty folders** in a vacuum file don't stop the others. One that isn't there, or a project that isn't, is skipped with a message, and what knowr has from it stays as it is, since the folder may only be unavailable; the Health page shows a missing folder as not mounted. A preset's folder or a project with nothing to read gets an empty mount and a message, so files that were in it count as deleted. With a preset named on the command line, either one stops the script.
 - A file or folder reached through a symbolic link is skipped and reported, so a link can't widen what's mounted. The exception is an agent's own instruction files, such as `~/.claude/CLAUDE.md`, which the presets mark with `follow`: when one is itself a link, the script mounts the file it leads to in its place, read-only, if that's a file whose name ends in `.md`. Its origin keeps the link's path. Where it leads is worked out when the script runs. Also skipped is a path that `--mount` can't express (one with a comma, quote, or newline).
@@ -25,7 +25,7 @@ The vacuum pulls existing memories and docs into a space. It's optional: pushing
 - It's a client of type `vacuum`, which can only send files ([03-security.md](03-security.md#clients)). `knowr-vacuum` keeps its token in `~/.config/knowr` and mounts it read-only. When there's none that works, it has knowr add a client, which takes a sign-in. It pushes through the local socket, or through the HTTP API for a remote instance. Its channel is `vacuum`, so its sources get trust `imported`.
 - **Remote:** `knowr vacuum claude-code --remote https://knowr.example` gives the container network instead of the knowr container's volumes, and mounts the token file read-only at `/run/secrets/knowr-token`. It needs HTTPS with TLS 1.3. `--ca-file FILE` mounts the certificate of a private authority, which is trusted as well as the usual ones (`KNOWR_CA_FILE` inside the container); nothing turns the check off. Inside the container, `KNOWR_URL` and `KNOWR_TOKEN_FILE` select this mode. The `knowr` command gets its token by asking that knowr with a code ([03-security.md](03-security.md#connecting-a-device)), and keeps it in `~/.config/knowr/vacuum` (mode 0600) for as long as it works. `--token-file FILE` names another, such as one from `knowr client add knowr-vacuum --type vacuum --device NAME`. Its device has to be the one that computer's agents are on, so that the `rules` permission covers their memory files ([09-review.md](09-review.md#who-sets-rules)).
 - The service container never mounts folders.
-- **Devices:** a file is its tool, its path, and its device, so the same path on two devices is two files. Neither's versions replace the other's, and a file that one doesn't have says nothing about the other's. The service puts the ID of the vacuum's device ([03-security.md](03-security.md#devices)) in each origin as `device`; a vacuum can't set that itself. Files from the device that knowr runs on have no `device`. Its vacuum uses the local socket, so one that's on that device and comes over the network gets a 409, which says to add it with its device's name. A vacuum that's removed and added again for the same device goes on from there.
+- **Devices:** a file is its preset, its path, and its device, so the same path on two devices is two files. Neither's versions replace the other's, and a file that one doesn't have says nothing about the other's. The service puts the ID of the vacuum's device ([03-security.md](03-security.md#devices)) in each origin as `device`; a vacuum can't set that itself. Files from the device that knowr runs on have no `device`. Its vacuum uses the local socket, so one that's on that device and comes over the network gets a 409, which says to add it with its device's name. A vacuum that's removed and added again for the same device goes on from there.
 - **Changes:** re-running sends only new or changed files, compared by SHA-256 with the latest source from the same file, which the service lists: the one no later source names as `previous`. A changed file becomes a new raw source whose origin's `previous` points to the file's latest version on main (the service fills it in), and claims that cite that version are included in its worksheet.
 - **Only the newest version waits:** when a new version of a file arrives, an older version still waiting to be distilled is dropped from its change, which is distilled again without it, and a change left with no sources is closed as replaced (`knowr/rejected/<id>`, with `Knowr-Decision: replaced by <change>`). The service also does this when it starts.
 - A file that was refused, for example because it holds a secret, is sent again on each run until it changes, since knowr keeps no record of refusals. Each run's summary names it with the rule and line.
@@ -69,12 +69,12 @@ folders:
 - `spaces` gives some of a folder's files another space ([below](#a-space-for-each-file)).
 - `path` is on the host, absolute or starting with `~/`. The script mounts each folder read-only at `/folders/<name>`: only what its preset's `mount` list allows, or the whole `path` for a folder without a preset. It also mounts a file given with `--folders`, read-only; the vacuum asks the service for the one in the data folder. A preset folder without `path` uses the preset's.
 - The script can't parse YAML, so it asks the image what to mount (`knowr vacuum --folders - --mounts`, in a container with no network, or `knowr vacuum --mounts` in the knowr container for the file in the data folder). That also checks the file before anything is mounted. `knowr schema vacuum` prints its schema.
-- `preset` decides what to read and fills in origin details for a known tool. A preset folder takes `exclude` to leave files out, but not `include`. Without a preset, `include` is required.
+- `preset` decides what to read and fills in origin details for an agent knowr knows. A preset folder takes `exclude` to leave files out, but not `include`. Without a preset, `include` is required.
 - `enable` turns on a preset's options by name; naming an option the preset doesn't have is an error.
 - `projects` lists the projects a folder with preset `projects` reads, as host folders, absolute or starting with `~/`. Such a folder has no `path`. Each project is mounted at `/folders/<name>/<n>`, only what the preset allows, and its origins name it by its host path. `exclude` is relative to each project.
 - **Excluded folders aren't mounted:** for a preset folder, an exclude written as a folder's literal path followed by `/**`, such as `projects/-Users-alice-src-atlas/**`, keeps that folder out of the container. Other patterns leave out matching files when the vacuum reads them. A folder without a preset mounts its whole `path`, and its excludes apply when reading.
 - `include` and `exclude` are globs relative to `path`, where `**` matches any number of folders.
-- A folder without a preset gets origin `tool: files` and `folder: <name>`. Files ending in `.txt` are sent as plain text.
+- A folder without a preset gets origin `preset: files` and `folder: <name>`. Files ending in `.txt` are sent as plain text.
 - `kind` is a hint for the worksheet, kept in the origin. The agent decides.
 - `knowr vacuum <preset>` with no vacuum file uses the preset's default path (`~/.claude` for `claude-code`), the folder in its `env` variable if that's set, or the folder given with `--path`. Options and projects need a vacuum file.
 
@@ -92,7 +92,7 @@ folders:
 - **`spaces`** has globs by space, relative to `path` as `exclude` is, or to each project. A file goes to the first space with a glob that matches it, and any other file to the list's `space`. When two folders read the same file, the first one decides.
 - **Names:** a space is named by its name or ID, or is `user` or `device`, for the own space of the vacuum's user or device. In `vacuum.yaml`, knowr writes IDs in place of names, as it does for `space`.
 - **A file is in one space.** Given another, it's sent there, and recorded as no longer collected in the one it was in, whose claims from it go as above. For `vacuum.yaml`, the service records that when the list changes. For a list given with `--folders`, the vacuum does, once the new space has the file, and only among the spaces that the list names.
-- **From one device:** in a `user` or `shared` space, a file with the same tool and path comes from one device. When a second device sends it, it's refused (`other-device`) with the first one's name, and the rest of the batch is stored. The Health page shows it as a problem until the first device's file is gone or the list changes. In a device's own space, each device has its own.
+- **From one device:** in a `user` or `shared` space, a file with the same preset and path comes from one device. When a second device sends it, it's refused (`other-device`) with the first one's name, and the rest of the batch is stored. The Health page shows it as a problem until the first device's file is gone or the list changes. In a device's own space, each device has its own.
 - **A space the vacuum can't use** keeps the files for it waiting, and they stay in the space they're in. The rest are sent. The Health page says whether there's no such space or the device can't `tell` there, and the watcher starts again once that changes.
 
 ## Watching
@@ -118,17 +118,16 @@ knowr vacuum claude-code --watch
 - When knowr is unreachable or answers with a server error, the watcher logs it and tries again on the next check. A refusal, such as a token that was removed, stops it.
 - Each cycle's changes go out as one change per batch, as in a normal run.
 - It polls rather than waiting for file events, which works the same on every platform and through Docker's file sharing.
-- A memory file is the record of what an agent chose to remember, so watching the files captures exactly that, for every tool that keeps memories as files, with nothing installed on the host.
+- A memory file is the record of what an agent chose to remember, so watching the files captures exactly that, for every agent that keeps memories as files, with nothing installed on the host.
 
 `--interval` and `--settle` set both, as do `watch: {interval: 60s, settle: 5m}` in a vacuum file.
 
 ## Presets
 
-A preset is a YAML file in the image, `presets/<name>.yaml`, checked against `knowr schema preset`. It says where a tool keeps what it chose to remember, what the script may mount, what the vacuum may read, and how origins name each file. Only the presets in the image exist; a folder can't supply its own, since a preset decides what's mounted from the host. A folder no preset covers is a folder with `include` and `exclude`.
+A preset is a YAML file in the image, `presets/<name>.yaml`, checked against `knowr schema preset`. It says where an agent keeps what it chose to remember, what the script may mount, what the vacuum may read, and how origins name each file. Only the presets in the image exist; a folder can't supply its own, since a preset decides what's mounted from the host. A folder no preset covers is a folder with `include` and `exclude`.
 
 ```yaml
 version: 0
-tool: codex
 path: ~/.codex
 env: CODEX_HOME
 mount:
@@ -173,7 +172,7 @@ never:
 
   ```json
   "origin": {
-    "tool": "claude-code",
+    "preset": "claude-code",
     "label": "auto-memory",
     "path": "~/.claude/projects/-Users-alice-src-atlas/memory/atlas-deploy.md",
     "project": "-Users-alice-src-atlas",

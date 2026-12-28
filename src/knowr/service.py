@@ -247,7 +247,7 @@ class Service:
         check_name(name)
         for wanted in request.wanted:
             if self._replaced(device, wanted, name) is None:
-                self.clients.check(self.clients.free_name(wanted.called(name), user.id), wanted.type, user.id, CLIENT_TYPES[wanted.type].given, tool=wanted.tool)
+                self.clients.check(self.clients.free_name(wanted.called(name), user.id), wanted.type, user.id, CLIENT_TYPES[wanted.type].given, agent=wanted.agent)
         request.approval = Approved(user.id, name, device.id if device else None)
         return device
 
@@ -268,14 +268,14 @@ class Service:
                 if client := self._replaced(device, wanted, approval.name):
                     token = self.clients.regenerate(client.id)
                 else:
-                    client, token = self.clients.add(self.clients.free_name(wanted.called(approval.name), user.id), wanted.type, user.id, device.gets(), CLIENT_TYPES[wanted.type].given, tool=wanted.tool)
+                    client, token = self.clients.add(self.clients.free_name(wanted.called(approval.name), user.id), wanted.type, user.id, device.gets(), CLIENT_TYPES[wanted.type].given, agent=wanted.agent)
                     self.devices.put(client.id, device.id)
                 tokens.append((wanted, token))
         return device, tokens
 
     def _replaced(self, device: Device | None, wanted: Wanted, name: str) -> Client | None:
         """The client on a device that is what one wants to connect."""
-        return next((client for client in self.clients.all() if device and client.id in device.clients and (client.type, client.tool, client.name) == (wanted.type, wanted.tool, wanted.called(name))), None)
+        return next((client for client in self.clients.all() if device and client.id in device.clients and (client.type, client.agent, client.name) == (wanted.type, wanted.agent, wanted.called(name))), None)
 
     def picked_up(self, secret: str) -> tuple[dict, Device | None]:
         """What the device with this secret is told: that it waits, that it was refused, or once, its clients' tokens. Then
@@ -284,7 +284,7 @@ class Service:
         if request.approval is None:
             return {"status": "refused" if request.refused else "waiting"}, None
         device, made = self._join(request, request.approval)
-        tokens = [{"type": wanted.type, "tool": wanted.tool, "name": wanted.name, "token": token} for wanted, token in made]
+        tokens = [{"type": wanted.type, "agent": wanted.agent, "name": wanted.name, "token": token} for wanted, token in made]
         return {"status": "connected", "device": device.label, "tokens": tokens}, device
 
     def change_client(self, client: Client, user: User, permissions: Sequence[str] | None, spaces: Sequence[str] | None, every_space: bool = False) -> Client:
@@ -567,7 +567,7 @@ class Service:
         as_of: str | None = None,
         folder: str | None = None,
         archived: bool = False,
-        tool: str | None = None,
+        agent: str | None = None,
         hook: str | None = None,
         device: Device | None = None,
     ) -> Answer:
@@ -575,14 +575,14 @@ class Service:
         on the device, a hook brings only what belongs there."""
         here = None if device is None or device.here else device.id
         public = device.public(folder) if hook and device and folder else None
-        found = answer(asked, query, page=page, map=map, budget=budget, min_terms=min_terms, as_of=as_of, folder=folder, archived=archived, tool=tool, device=here, public=public)
+        found = answer(asked, query, page=page, map=map, budget=budget, min_terms=min_terms, as_of=as_of, folder=folder, archived=archived, agent=agent, device=here, public=public)
         if hook or not query or page is not None or map:
             return found
         close = found if as_of or min_terms > 1 else answer(asked, query, min_terms=CLOSE_TERMS, folder=folder, archived=archived)
         return replace(found, close=bool(close.found))
 
-    def origins(self, space: Space, tool: str, applied: bool = False, device: str | None = None) -> dict[str, dict]:
-        """The latest source from each origin path of a tool, by origin path: the one no later source names as previous.
+    def origins(self, space: Space, preset: str, applied: bool = False, device: str | None = None) -> dict[str, dict]:
+        """The latest source from each origin path of a preset, by origin path: the one no later source names as previous.
         They're the files on one device, by its ID, or on the one that knowr runs on.
         Of two received at the same time, it's the one still waiting, since older waiting versions are dropped, and then
         the one that isn't a record of a deletion. With applied, it's the latest of those on main."""
@@ -591,13 +591,13 @@ class Service:
                 f"""
                 SELECT r.origin_path, r.sha256, r.path, r.status, r.received_at, r.origin_label, r.origin_project, r.origin_deleted
                 FROM raw_source r LEFT JOIN (SELECT DISTINCT origin_previous FROM raw_source) n ON n.origin_previous = r.path
-                WHERE r.origin_tool = ? AND r.origin_device IS NOT DISTINCT FROM ? AND r.origin_path IS NOT NULL {"AND r.status = 'applied'" if applied else ""}
+                WHERE r.origin_preset = ? AND r.origin_device IS NOT DISTINCT FROM ? AND r.origin_path IS NOT NULL {"AND r.status = 'applied'" if applied else ""}
                 QUALIFY row_number() OVER (
                     PARTITION BY r.origin_path ORDER BY n.origin_previous IS NOT NULL, CAST(r.received_at AS TIMESTAMPTZ) DESC, r.status = 'applied', coalesce(r.origin_deleted, false), r.path DESC
                 ) = 1
                 ORDER BY r.origin_path
                 """,
-                [tool, device],
+                [preset, device],
             ).fetchall()
         return {
             row[0]: {
@@ -607,34 +607,34 @@ class Service:
             for row in rows
         }
 
-    def batch(self, space: Space, items: list[intake.Item], client: str | None, sent_by: Mapping[str, str], device: str | None = None, rule_tools: Collection[str] = ()) -> dict:
+    def batch(self, space: Space, items: list[intake.Item], client: str | None, sent_by: Mapping[str, str], device: str | None = None, rule_presets: Collection[str] = ()) -> dict:
         """Stores a batch from the vacuum, pointing each changed file's origin at its latest version on main (none
         when that records its deletion), drops older versions that are still waiting, then applies records of
-        deleted files. device has the ID of the one they're on, unless knowr runs on it. rule_tools has
-        the tools whose own files, such as an agent's memory, can set rules. A file that another device sends to the same
+        deleted files. device has the ID of the one they're on, unless knowr runs on it. rule_presets has
+        the presets whose files, such as an agent's memory, can set rules. A file that another device sends to the same
         space is refused, unless the space is a device's own."""
         refused = self._sent_elsewhere(space, items, device)
         if refused:
             taken = [item for at, item in enumerate(items) if at not in refused]
-            result = self.batch(space, taken, client, sent_by, device, rule_tools) if taken else {"changes": [], "results": []}
+            result = self.batch(space, taken, client, sent_by, device, rule_presets) if taken else {"changes": [], "results": []}
             rest = iter(result["results"])
             return {**result, "results": [refused[at] if at in refused else next(rest) for at in range(len(items))]}
         latest: dict[tuple[str, str], str] = {}
         newest: dict[tuple[str, str], str] = {}
-        for tool in sorted({item.origin["tool"] for item in items if item.origin}):
-            newest |= {(tool, path): row["source"] for path, row in self.origins(space, tool, device=device).items()}
-            for path, row in self.origins(space, tool, applied=True, device=device).items():
+        for preset in sorted({item.origin["preset"] for item in items if item.origin}):
+            newest |= {(preset, path): row["source"] for path, row in self.origins(space, preset, device=device).items()}
+            for path, row in self.origins(space, preset, applied=True, device=device).items():
                 if not row["deleted"]:
-                    latest[(tool, path)] = row["source"]
+                    latest[(preset, path)] = row["source"]
         where = {"device": device} if device else {}
         items = [
-            intake.Item(item.text, item.media_type, item.note, {**item.origin, **where, "previous": latest.get((item.origin["tool"], item.origin["path"]))})
+            intake.Item(item.text, item.media_type, item.note, {**item.origin, **where, "previous": latest.get((item.origin["preset"], item.origin["path"]))})
             if item.origin
             else item
             for item in items
         ]
         budget = space.config["tell"]["worksheet_budget"]
-        result = intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, sent_by=sent_by, gone=self.gone(space), newest=newest, rule_tools=rule_tools)
+        result = intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, sent_by=sent_by, gone=self.gone(space), newest=newest, rule_presets=rule_presets)
         self.close_replaced(space, frozenset(entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"))
         return result
 
@@ -645,11 +645,11 @@ class Service:
             return {}
         others = [other for other in self.devices.all() if (None if other.here else other.id) != device]
         found: dict[int, dict] = {}
-        for tool in {item.origin["tool"] for item in items if item.origin}:
+        for preset in {item.origin["preset"] for item in items if item.origin}:
             for other in others:
-                rows = self.origins(space, tool, device=None if other.here else other.id)
+                rows = self.origins(space, preset, device=None if other.here else other.id)
                 for at, item in enumerate(items):
-                    if item.origin and item.origin["tool"] == tool and not item.origin.get("deleted") and (row := rows.get(item.origin["path"])) and not row["deleted"]:
+                    if item.origin and item.origin["preset"] == preset and not item.origin.get("deleted") and (row := rows.get(item.origin["path"])) and not row["deleted"]:
                         error = f"{other.label} already sends {row['path']} to {space.name}, where a file comes from one device"
                         found[at] = {"status": "rejected", "reason": vacuum.OTHER_DEVICE, "error": error, "problems": []}
         return found
@@ -657,9 +657,9 @@ class Service:
     def gone(self, space: Space) -> frozenset[str]:
         """The stored sources from files whose latest source records that they're gone."""
         with self.index(space).reading() as snapshot:
-            places = snapshot.con.execute("SELECT DISTINCT origin_tool, origin_device FROM raw_source WHERE origin_deleted").fetchall()
-            rows = snapshot.con.execute("SELECT path, origin_tool, origin_path, origin_device FROM raw_source WHERE origin_path IS NOT NULL").fetchall()
-        found = {(tool, path, device) for tool, device in places for path, row in self.origins(space, tool, device=device).items() if row["deleted"]}
+            places = snapshot.con.execute("SELECT DISTINCT origin_preset, origin_device FROM raw_source WHERE origin_deleted").fetchall()
+            rows = snapshot.con.execute("SELECT path, origin_preset, origin_path, origin_device FROM raw_source WHERE origin_path IS NOT NULL").fetchall()
+        found = {(preset, path, device) for preset, device in places for path, row in self.origins(space, preset, device=device).items() if row["deleted"]}
         return frozenset(source for source, *file in rows if tuple(file) in found)
 
     def check_collected(self) -> int:
@@ -684,10 +684,10 @@ class Service:
         for given in dict.fromkeys(["", *(name for folder in before.folders for name, _ in folder.spaces)]):
             space = self.vacuum_space(given or before.space) if before.folders else None
             left = [
-                {**row, "tool": tool}
-                for tool in sorted({folder.tool for folder in before.folders} if space else ())
-                for path, row in self.origins(space, tool).items()
-                if vacuum.goes_to(before.folders, tool, path) == given and not self._stays(space, vacuum.goes_to(now.folders, tool, path), now.space)
+                {**row, "preset": preset}
+                for preset in sorted({folder.origin_preset for folder in before.folders} if space else ())
+                for path, row in self.origins(space, preset).items()
+                if vacuum.goes_to(before.folders, preset, path) == given and not self._stays(space, vacuum.goes_to(now.folders, preset, path), now.space)
             ]
             if space and left:
                 found.setdefault(space.id, (space, []))[1].extend(left)
@@ -704,9 +704,9 @@ class Service:
 
     def _backed_only_by(self, space: Space, left: list[dict]) -> int:
         """How many claims have only sources from files that are gone, or that leave now, with at least one of those."""
-        files, gone = {(row["tool"], row["path"]) for row in left}, self.gone(space)
+        files, gone = {(row["preset"], row["path"]) for row in left}, self.gone(space)
         with self.index(space).reading() as snapshot:
-            rows = snapshot.con.execute("SELECT path, origin_tool, origin_path FROM raw_source WHERE origin_device IS NULL AND origin_path IS NOT NULL").fetchall()
+            rows = snapshot.con.execute("SELECT path, origin_preset, origin_path FROM raw_source WHERE origin_device IS NULL AND origin_path IS NOT NULL").fetchall()
             leaving = [source for source, *file in rows if tuple(file) in files]
             [found] = snapshot.con.execute(
                 "SELECT count(*) FROM (SELECT claim_id FROM claim_source GROUP BY claim_id HAVING bool_and(list_contains(?, raw_path)) AND bool_or(list_contains(?, raw_path)))",

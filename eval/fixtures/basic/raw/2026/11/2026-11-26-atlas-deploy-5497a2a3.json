@@ -9,7 +9,7 @@
   "trust": "imported",
   "note": null,
   "origin": {
-    "tool": "claude-code",
+    "preset": "claude-code",
     "label": "auto-memory",
     "path": "~/.claude/projects/-Users-alice-Code-atlas/memory/atlas-deploy.md",
     "project": "-Users-alice-Code-atlas",

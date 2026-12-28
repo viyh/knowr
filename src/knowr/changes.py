@@ -16,7 +16,7 @@ ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
 CHANGE_ID = re.compile(r"c[0-9a-hjkmnp-tv-z]{8}")
 
 File = tuple[str, str, str]
-"""A file the vacuum collects: its tool, its path, and the ID of its computer's vacuum, or nothing on knowr's own."""
+"""A file the vacuum collects: its preset, its path, and the ID of the device it's on, or nothing for knowr's own."""
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,7 @@ def envelope_path(path: str) -> str:
 def file_of(envelope: Mapping) -> File | None:
     """The file a source is a version of, if the vacuum collected it."""
     origin = envelope.get("origin") or {}
-    return (origin["tool"], origin["path"], origin.get("device") or "") if origin.get("tool") and origin.get("path") else None
+    return (origin["preset"], origin["path"], origin.get("device") or "") if origin.get("preset") and origin.get("path") else None
 
 
 def op_counts(text: str) -> dict[str, int]:

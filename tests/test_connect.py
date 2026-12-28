@@ -48,7 +48,7 @@ def test_the_first_step_keeps_the_token_in_a_file_only_its_owner_can_read(shell,
     kept = shell.home / ".config" / "knowr" / client
     assert kept.read_text() == f"Authorization: Bearer {TOKEN}\n"
     assert kept.stat().st_mode & 0o777 == 0o600 and kept.parent.stat().st_mode & 0o777 == 0o700
-    assert (shell.home / "asked").read_text().startswith(f"client add --number --tool {client}")
+    assert (shell.home / "asked").read_text().startswith(f"client add --number --agent {client}")
 
 
 def test_claude_code_reads_the_token_from_its_file_at_each_connection(shell):
@@ -101,17 +101,17 @@ def walk(value):
 
 def test_claude_desktop_starts_the_mcp_server_with_a_token():
     first, second = steps_of("claude-desktop")
-    assert first == 'knowr client add --number --tool claude-desktop'
+    assert first == 'knowr client add --number --agent claude-desktop'
     assert json.loads(second) == {"mcpServers": {"knowr": {"command": "docker", "args": ["exec", "-i", "--env", "KNOWR_TOKEN", "knowr", "knowr", "mcp"], "env": {"KNOWR_TOKEN": "TOKEN"}}}}
 
 
 def steps_of(client: str) -> list[str]:
     """What the web UI has to copy for an agent."""
-    return [step["copy"] for agent in setups("knowr") if agent["client"] == client for step in agent["steps"]]
+    return [step["copy"] for agent in setups("knowr") if agent["agent"] == client for step in agent["steps"]]
 
 
 def test_the_web_ui_offers_the_same_steps_as_the_cli():
-    agents = {agent["client"]: agent for agent in setups("knowr")}
+    agents = {agent["agent"]: agent for agent in setups("knowr")}
     assert set(agents) == {*AGENTS, "ollama"}
     for client in AGENTS:
         assert all(copy in snippet(client) for copy in steps_of(client))
@@ -141,7 +141,7 @@ def test_agents_connect_to_the_port_in_KNOWR_AGENT_PORT(monkeypatch):
     assert "http://127.0.0.1:9765/mcp" in snippet("codex") and "http://127.0.0.1:9000/mcp" in snippet("codex", port=9000)
     for agent in setups("knowr", 9765):
         text = " ".join(step["copy"] for step in agent["steps"])
-        assert ("127.0.0.1:9765/mcp" in text) == (agent["client"] in WITH_HOOKS) and ":8765" not in text
+        assert ("127.0.0.1:9765/mcp" in text) == (agent["agent"] in WITH_HOOKS) and ":8765" not in text
     for wrong in ("0", "70000", "http"):
         monkeypatch.setenv("KNOWR_AGENT_PORT", wrong)
         with pytest.raises(ConnectError, match="KNOWR_AGENT_PORT must be"):

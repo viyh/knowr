@@ -321,7 +321,7 @@ def test_a_projects_rules_cant_reach_other_projects_through_a_move(boats):
     raw = "raw/2026/12/rules-00000000"
     commit(space, {
         f"{raw}.md": "Haul the nets at dawn.\n",
-        f"{raw}.json": '{"origin": {"tool": "projects", "project": "~/src/crew", "path": "~/src/crew/AGENTS.md"}}',
+        f"{raw}.json": '{"origin": {"preset": "projects", "project": "~/src/crew", "path": "~/src/crew/AGENTS.md"}}',
         CREW: page(("Rules", "k666666", "Haul the nets at dawn.", None), title="Crew").replace(RAW, f"{raw}.md"),
     })  # fmt: skip
     _, result = answered(boats, Group("strays", ("k666666",), into=BOAT), move(BOAT, "Rules", "k666666"))

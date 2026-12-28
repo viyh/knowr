@@ -10,7 +10,7 @@ from knowr.connecting import Approved, ConnectingError, Full, Gone, Requests
 from knowr.passwords import Wait
 from tests.test_activity import soon
 
-CODEX = {"tool": "codex"}
+CODEX = {"agent": "codex"}
 PASSWORD = "another long password"
 
 
@@ -96,8 +96,8 @@ def test_wrong_codes_make_only_that_user_wait(kept):
 
 
 @pytest.mark.parametrize(("device", "clients"), [
-    ("Laptop 2", [CODEX]), ("", [CODEX]), ("laptop2", []), ("laptop2", [CODEX] * 2), ("laptop2", [{"tool": "codex", "name": f"codex-{at}"} for at in range(9)]),
-    ("laptop2", [{"tool": "something"}]), ("laptop2", [{}]), ("laptop2", [{"type": "distill"}]), ("laptop2", [{"type": "vacuum", "tool": "codex"}]), ("laptop2", [{"tool": "codex", "name": "Not A Name"}]), ("laptop2", [{"tool": "codex", "name": "a" * 57}]),
+    ("Laptop 2", [CODEX]), ("", [CODEX]), ("laptop2", []), ("laptop2", [CODEX] * 2), ("laptop2", [{"agent": "codex", "name": f"codex-{at}"} for at in range(9)]),
+    ("laptop2", [{"agent": "something"}]), ("laptop2", [{}]), ("laptop2", [{"type": "distill"}]), ("laptop2", [{"type": "vacuum", "agent": "codex"}]), ("laptop2", [{"agent": "codex", "name": "Not A Name"}]), ("laptop2", [{"agent": "codex", "name": "a" * 57}]),
 ])
 def test_a_request_names_only_what_can_be_on_a_device(kept, device, clients):
     with pytest.raises(ConnectingError):
@@ -157,7 +157,7 @@ def test_an_agent_that_asks_again_keeps_its_id_and_gets_a_new_token(knowr):
     [old] = knowr.collects(first).body["tokens"]
     ids = lambda: {one["name"]: one["id"] for one in knowr.local("GET", "/v0/admin/clients").body["clients"] if one["device"] == "laptop4"}
     before = ids()
-    again = knowr.asks("laptop4", CODEX, {"tool": "codex", "name": "codex-box"})
+    again = knowr.asks("laptop4", CODEX, {"agent": "codex", "name": "codex-box"})
     seen = knowr.local("POST", "/v0/admin/requests", {"code": again["code"]}).body
     assert (seen["device"], seen["space"], seen["spaces"]) == (knowr.device("laptop4")["id"], "laptop4", {"everywhere": ["ask"]}) and [one["replaces"] for one in seen["clients"]] == ["codex-mcp-client-laptop4", None]
     assert knowr.approves(again).status == 200 and knowr.http("GET", "/v0/spaces", token=old["token"]).status == 200, "the old token works until the new one is picked up"
@@ -257,7 +257,7 @@ def test_a_refused_device_is_told_once(knowr):
 
 
 def test_only_someone_signed_in_can_approve(knowr):
-    asked, token = knowr.asks("laptop6", CODEX), knowr.client("asker", tool="codex")
+    asked, token = knowr.asks("laptop6", CODEX), knowr.client("asker", agent="codex")
     for path in ("", "/approve", "/refuse"):
         assert knowr.http("POST", f"/v0/admin/requests{path}", {"code": asked["code"]}, token=token).status == 404
         for key in (token, "", "knowr_wrong"):
@@ -296,7 +296,7 @@ def test_the_log_says_what_happened_and_never_a_code_or_token(knowr):
 
 
 def test_a_device_is_approved_from_the_command_line(knowr):
-    asked = knowr.asks("laptop10", {"tool": "claude-code"}, CODEX)
+    asked = knowr.asks("laptop10", {"agent": "claude-code"}, CODEX)
     assert "needs a terminal, or --yes" in knowr.cli("device", "approve", asked["code"]).stderr
     done = knowr.cli("device", "approve", asked["code"].lower(), "--yes")
     assert done.returncode == 0, done.stderr

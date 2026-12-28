@@ -189,7 +189,7 @@ def test_a_run_sends_the_allowlist_in_batches_and_reads_nothing_else(service, tr
     hosts = envelopes[f"~/.claude/projects/{ALPHA}/memory/hosts.md"]
     modified = datetime.fromtimestamp(os.stat(tree.root / f"projects/{ALPHA}/memory/hosts.md").st_mtime).astimezone().replace(microsecond=0)
     assert hosts["origin"] == {
-        "tool": "claude-code",
+        "preset": "claude-code",
         "label": "auto-memory",
         "path": f"~/.claude/projects/{ALPHA}/memory/hosts.md",
         "project": ALPHA,
@@ -264,7 +264,7 @@ def test_a_deleted_file_is_hidden_until_it_comes_back(service, tree, capsys):
     assert capsys.readouterr().out.splitlines()[-1] == f"Recorded as deleted: {OK}"
     assert not [envelope for group in stored(service).values() for envelope in group if envelope["origin"].get("deleted")]
     (record,) = applied_deletions(service)
-    expected = {"tool": "claude-code", "label": "auto-memory", "path": OK, "project": "beta", "deleted": True, "previous": None}
+    expected = {"preset": "claude-code", "label": "auto-memory", "path": OK, "project": "beta", "deleted": True, "previous": None}
     assert {key: record["origin"].get(key) for key in expected} == expected
     assert record["media_type"] == "text/plain"
     assert "8443" not in asked("beta API port") and "8443" not in asked() and "No longer at its folder" not in asked("folder beta")
@@ -286,12 +286,12 @@ def test_a_deleted_file_is_hidden_until_it_comes_back(service, tree, capsys):
 
 def test_a_deletion_record_names_the_last_version():
     when = datetime(2026, 12, 13, 8, 54, 9).astimezone()
-    origin = {"tool": "claude-code", "label": "auto-memory", "path": OK, "project": "beta", "source": "raw/a.md", "status": "queued"}
+    origin = {"preset": "claude-code", "label": "auto-memory", "path": OK, "project": "beta", "source": "raw/a.md", "status": "queued"}
     record = vacuum.deletion(origin, when)
     assert record == {
         "source": f"No longer in its folder: {OK}\nLast version: raw/a.md\nNoticed: {when.isoformat()}\n",
         "media_type": "text/plain",
-        "origin": {"tool": "claude-code", "label": "auto-memory", "path": OK, "deleted": True, "project": "beta"},
+        "origin": {"preset": "claude-code", "label": "auto-memory", "path": OK, "deleted": True, "project": "beta"},
     }
     assert vacuum.deletion(origin | {"source": "raw/b.md"}, when)["source"] != record["source"]
 
@@ -660,8 +660,8 @@ def test_a_vacuum_file_lists_its_folders_and_mounts(tmp_path):
     loaded = vacuum.parse_folders(FOLDERS, tmp_path)
     assert (loaded.space, loaded.interval, loaded.settle) == ("notes", 90, 120)
     claude, notes = loaded.folders
-    assert (claude.root, claude.display, claude.tool) == (tmp_path / "claude", "~/.claude", "claude-code")
-    assert (notes.display, notes.tool, notes.include, notes.exclude, notes.kind) == ("~/notes", "files", ("**/*.md",), ("drafts/**",), "reference")
+    assert (claude.root, claude.display, claude.origin_preset) == (tmp_path / "claude", "~/.claude", "claude-code")
+    assert (notes.display, notes.origin_preset, notes.include, notes.exclude, notes.kind) == ("~/notes", "files", ("**/*.md",), ("drafts/**",), "reference")
     assert vacuum.mounts(loaded.folders) == f"folder\tclaude\tclaude-code\t~/.claude\t-\t\n{CLAUDE_MOUNTS}folder\tnotes\t-\t~/notes\t-\t\n"
 
 
@@ -714,7 +714,7 @@ def test_a_folder_without_a_preset_matches_its_globs(service, tmp_path, capsys):
     envelopes = by_path(next(iter(stored(service).values())))
     assert envelopes["~/notes/deep/c.txt"]["media_type"] == "text/plain"
     assert envelopes["~/notes/top.md"]["origin"] == {
-        "tool": "files",
+        "preset": "files",
         "label": "notes",
         "path": "~/notes/top.md",
         "project": None,
@@ -903,7 +903,7 @@ def test_codex_sends_its_memories_and_reads_nothing_else(service, codex, watched
         "memories_v2/extensions/ad_hoc/team/owners.md": "ad-hoc-note",
     }
     origin = envelopes["~/.codex/memories_v2/MEMORY.md"]["origin"]
-    assert (origin["tool"], origin["project"], origin["memory"]) == ("codex", None, None)
+    assert (origin["preset"], origin["project"], origin["memory"]) == ("codex", None, None)
 
     history = git(service, "log", "--all", "-p")
     assert MARKER not in history and MARKER not in service.logged()
@@ -1050,7 +1050,7 @@ def test_agy_sends_its_global_files_and_reads_nothing_else(service, agy, watched
     opened = {path for event, path in list(watched) if event == "open" and path.startswith(str(agy.mounts))}
     assert opened == {str(agy.root / name) for name in agy.files}
     assert capsys.readouterr().out.splitlines()[0] == "vacuum: 3 files in agy: 3 new, 0 changed, 0 unchanged"
-    origins = {path: (e["origin"]["tool"], e["origin"]["label"], e["origin"]["project"]) for path, e in by_path(envelope for group in stored(service).values() for envelope in group).items()}
+    origins = {path: (e["origin"]["preset"], e["origin"]["label"], e["origin"]["project"]) for path, e in by_path(envelope for group in stored(service).values() for envelope in group).items()}
     assert origins == {
         "~/.gemini/GEMINI.md": ("agy", "user-instructions", None),
         "~/.gemini/config/AGENTS.md": ("agy", "user-instructions", None),
@@ -1070,7 +1070,7 @@ def test_projects_send_their_agent_files_and_read_nothing_else(service, projects
     assert lines[0] == "vacuum: 13 files in projects: 13 new, 0 changed, 0 unchanged"
     assert sorted(line.split(":")[0] for line in lines if line.startswith("Sent ")) == [f"Sent project {PRESS}", f"Sent project {ORCHARD}"]
     assert lines[-1] == f"Skipped {ORCHARD}/.agents/rules/link.md: symbolic link"
-    origins = {path: (e["origin"]["tool"], e["origin"]["label"], e["origin"]["project"]) for path, e in by_path(envelope for group in stored(service).values() for envelope in group).items()}
+    origins = {path: (e["origin"]["preset"], e["origin"]["label"], e["origin"]["project"]) for path, e in by_path(envelope for group in stored(service).values() for envelope in group).items()}
     assert origins == {
         f"{ORCHARD}/AGENTS.md": ("projects", "project-instructions", ORCHARD),
         f"{ORCHARD}/packages/api/AGENTS.md": ("projects", "project-instructions", ORCHARD),
@@ -1283,7 +1283,7 @@ def test_each_folder_is_its_own_batch_in_a_run_with_several(service, codex, proj
         f"Sent projects project {PRESS}",
         f"Sent projects project {ORCHARD}",
     ]
-    tools = sorted(tuple(sorted({envelope["origin"]["tool"] for envelope in group})) for group in stored(service).values())
+    tools = sorted(tuple(sorted({envelope["origin"]["preset"] for envelope in group})) for group in stored(service).values())
     assert tools == [("codex",), ("projects",), ("projects",)]
 
 
@@ -1332,7 +1332,7 @@ def test_projects_cant_be_read_without_a_list():
 )
 def test_preset_project_mistakes(monkeypatch, top, error):
     monkeypatch.setattr(vacuum.files, "preset_names", lambda: ("demo",))
-    monkeypatch.setattr(vacuum.files, "preset_text", lambda name: f"version: 0\ntool: demo\n{top}\n")
+    monkeypatch.setattr(vacuum.files, "preset_text", lambda name: f"version: 0\n{top}\n")
     vacuum.load_preset.cache_clear()
     try:
         with pytest.raises(vacuum.VacuumError, match=error):
@@ -1441,7 +1441,7 @@ def watching(tree, folder, cycles: int = 1, steps=lambda cycle, now: None, clien
 def test_each_file_goes_to_the_first_space_that_matches_it():
     text = "version: 0\nfolders:\n  - {name: a, preset: projects, projects: [~/src/kiln], spaces: {kiln-app: [AGENTS.md], user: ['**']}}\n  - {name: b, path: ~/notes, include: ['*.md']}\n"
     folders = vacuum.parse_folders(text).folders
-    found = {path: vacuum.goes_to(folders, tool, path) for tool, path in (("projects", "~/src/kiln/AGENTS.md"), ("projects", "~/src/kiln/web/AGENTS.md"), ("projects", "~/src/barn/AGENTS.md"), ("files", "~/notes/a.md"))}
+    found = {path: vacuum.goes_to(folders, preset, path) for preset, path in (("projects", "~/src/kiln/AGENTS.md"), ("projects", "~/src/kiln/web/AGENTS.md"), ("projects", "~/src/barn/AGENTS.md"), ("files", "~/notes/a.md"))}
     assert found == {"~/src/kiln/AGENTS.md": "kiln-app", "~/src/kiln/web/AGENTS.md": "user", "~/src/barn/AGENTS.md": None, "~/notes/a.md": ""}
 
 
@@ -1515,7 +1515,7 @@ def test_files_for_a_space_the_vacuum_doesnt_have_dont_stop_it_while_knowr_is_aw
 
 def test_a_file_that_another_device_sends_is_refused_and_named(spaces, tree):
     token = Client().post("admin", "clients", body={"name": "vacuum-laptop2", "type": "vacuum", "device": "laptop2", "spaces": ["kiln-app"]})["token"]
-    file = {"source": "- Label every jar.\n", "origin": {"tool": "claude-code", "label": "user-instructions", "path": "~/.claude/CLAUDE.md"}}
+    file = {"source": "- Label every jar.\n", "origin": {"preset": "claude-code", "label": "user-instructions", "path": "~/.claude/CLAUDE.md"}}
     sent = spaces.http("POST", "/v0/s/kiln-app/batch", {"sources": [file]}, token=token)
     assert sent.status == 200 and sent.body["results"][0]["status"] == "stored", sent.body
     lines, problem = watching(tree, claude(tree, ("kiln-app", ("CLAUDE.md", "rules/style.md"))), 2)

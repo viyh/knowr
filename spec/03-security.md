@@ -34,7 +34,7 @@ A user is a person, in `/data/users.yaml`: an ID (`u_` and 12 random letters and
 
 ### Clients
 
-A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12 random letters and digits) that never changes, a name, a type, the agent it is (`tool`, as the vacuum names it), when that's known, the user it belongs to, its spaces and permissions, its token's SHA-256, when it was added and last used, and when it expires, if it does.
+A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12 random letters and digits) that never changes, a name, a type, the agent it is (`agent`, by its preset's name), when that's known, the user it belongs to, its spaces and permissions, its token's SHA-256, when it was added and last used, and when it expires, if it does.
 
 - **What a request may do** is what its client was given, what the client's type can ever have, what its device gets, and what its user may do in that space. All of these are checked on each request, so a change to any of them applies at once.
 - **Its spaces:** for a client on a device, `devices.yaml` decides, and `clients.yaml` is written to match. An `automation` or a `distill` has the ones it was given, or for a `distill`, every one if it was given that. To a client, a space it doesn't have is one that doesn't exist, in every answer, error, and count.
@@ -80,11 +80,11 @@ A device is a laptop, a server, or anything else that a user's agents and vacuum
 
 A device can ask for its tokens, in place of someone copying them. It shows a code, and someone signed in types that code in the web UI or with `knowr device approve CODE`, on the computer that knowr runs on. It follows the device flow of [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628.txt).
 
-- **A request** (`POST /v0/connect`, on the port, with no token) names the device and up to 8 clients: agents that knowr knows, by their tool, a vacuum, and a knowr of its own, which gets [copies](15-copies.md#links). It can't name a space or a permission, and one that does is refused. It gets a code to show and a secret to keep.
+- **A request** (`POST /v0/connect`, on the port, with no token) names the device and up to 8 clients: agents that knowr knows, by name, a vacuum, and a knowr of its own, which gets [copies](15-copies.md#links). It can't name a space or a permission, and one that does is refused. It gets a code to show and a secret to keep.
 - **The code** has 8 letters that spell no word, works once, and lasts 10 minutes. After 5 wrong ones, that user waits, as after wrong passwords.
 - **Only someone signed in can approve,** and the device is theirs. They see the name it gives itself, which they can change, what it asks to connect, and what it could do. An approval says which device they saw, so if another has the name by then, it's refused. The name of the device that knowr runs on is refused, since nothing else can be that one. Nothing lists the requests that wait: `GET requests` only counts them.
 - **A new device** gets its own space, and `ask` in its user's. **One they have already,** by its name, keeps what it has. A new client has what its type gets when it's added. More is given afterwards.
-- **A client that's there already,** with the same tool and name on that device, keeps its ID, its spaces, and its permissions, and gets a new token.
+- **A client that's there already,** with the same agent and name on that device, keeps its ID, its spaces, and its permissions, and gets a new token.
 - **Nothing is made until the device picks up its tokens** (`POST /v0/connect/tokens` with its secret), once: the device, its space, its clients, and their tokens. One that never does leaves nothing, and until then, a client that's replaced keeps its old token.
 - **Limits:** 20 requests wait at once. A request is at most 4 KiB, and has 5 seconds to arrive. They're kept only in memory, so a restart ends them.
 - **The access log** has each request, approval, refusal, and pickup, with the device's name, and never a code, a secret, or a token.

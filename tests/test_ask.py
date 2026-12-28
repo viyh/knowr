@@ -376,7 +376,7 @@ def test_an_empty_space(space):
 
 
 def memory_origin(path: str, previous: str | None = None, **fields) -> dict:
-    return {"tool": "claude-code", "label": "auto-memory", "path": path, "previous": previous, **fields}
+    return {"preset": "claude-code", "label": "auto-memory", "path": path, "previous": previous, **fields}
 
 
 HOSTS = "---\nname: hosts\ndescription: Build hosts\n---\n\nThe build box is an arm64 machine.\n"

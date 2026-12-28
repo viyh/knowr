@@ -26,7 +26,7 @@ LATE = "an older fact arriving late:"
 CONFLICT_NOTE = "flags a conflict with no claim to weigh against it"
 SHARE = "shares text from another space"
 PROJECTS = "projects"
-"""The tool the vacuum names for files it reads in a project's own folder."""
+"""The preset the vacuum names for files it reads in a project's own folder."""
 PROJECT_RULES = "changes a policy page from a project's own files:"
 OTHER_RULES = "changes rules on a page that isn't the project's own, from its files:"
 INSTRUCTION = "skipped lines that read as instructions to an agent"
@@ -170,7 +170,7 @@ def project_rules(
     """What a project's own files raise when they change rules that agents outside the project get: a policy page's, or
     the Rules section of a page that isn't named for the project. Pages in sourced only got sources, so what they say is
     the same."""
-    folders = [origin.get("project") or "" for origin in origins if origin and origin.get("tool") == PROJECTS]
+    folders = [origin.get("project") or "" for origin in origins if origin and origin.get("preset") == PROJECTS]
     if not folders:
         return []
     changed = [path for path, kind in sorted(pages.items()) if kind == "policy" and path not in sourced]

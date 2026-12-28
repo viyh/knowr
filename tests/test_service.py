@@ -302,7 +302,7 @@ def test_ask_puts_the_rules_an_agent_loads_itself_last(told, name, program, has)
 @pytest.fixture(scope="module")
 def told(served):
     """A service with a rule from the instructions a person wrote for Claude Code."""
-    origin = {"tool": "claude-code", "label": "user-instructions", "path": "~/.claude/CLAUDE.md"}
+    origin = {"preset": "claude-code", "label": "user-instructions", "path": "~/.claude/CLAUDE.md"}
     [change] = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "Indent with tabs.\n", "origin": origin}]}).body["changes"]
     sheet = served.local("POST", "/v0/s/me/distill", {"change": change}).body
     assert sheet["sources"][0]["text"] == "1: Indent with tabs.\n"
@@ -571,7 +571,7 @@ def test_the_service_creates_a_private_socket_folder(serve):
 
 
 def memory_origin(path: str, **fields) -> dict:
-    return {"tool": "claude-code", "label": "auto-memory", "path": path, **fields}
+    return {"preset": "claude-code", "label": "auto-memory", "path": path, **fields}
 
 
 def test_a_batch_stores_sources_and_a_change_replaces_the_version_still_waiting(served):
@@ -604,7 +604,7 @@ def test_a_batch_stores_sources_and_a_change_replaces_the_version_still_waiting(
     third = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "The API box runs Debian 15.\n", "origin": memory_origin(path)}]})
     newest = json.loads(_envelope(served, third.body["results"][0]["receipt"]["source"]))
     assert newest["origin"]["previous"] == receipt["source"]
-    assert served.local("GET", "/v0/s/me/origins/nothing").body == {"tool": "nothing", "origins": []}
+    assert served.local("GET", "/v0/s/me/origins/nothing").body == {"preset": "nothing", "origins": []}
 
 
 def latest_from(served, path: str) -> dict:
@@ -686,7 +686,7 @@ def test_the_vacuums_list_says_how_many_claims_go_before_it_changes(served):
     folders = [{"name": "sheds", "preset": "projects", "projects": ["~/Code/shed"]}]
     save = lambda folders, **more: served.local("POST", "/v0/admin/vacuum", {"folders": folders, "version": served.local("GET", "/v0/admin/vacuum").body["version"], **more})
     assert save(folders).status == 200
-    origin = {"tool": "projects", "label": "project-instructions", "path": "~/Code/shed/AGENTS.md", "project": "~/Code/shed"}
+    origin = {"preset": "projects", "label": "project-instructions", "path": "~/Code/shed/AGENTS.md", "project": "~/Code/shed"}
     sent = served.local("POST", "/v0/s/me/batch", {"sources": [{"source": "The shed key hangs by the door.\n", "origin": origin}]}).body["results"][0]
     sheet = served.local("POST", "/v0/s/me/distill", {"change": sent["receipt"]["change"]}).body
     page = "pages/reference/shed.md"
@@ -749,9 +749,9 @@ def test_a_batch_reports_each_rejection_and_stores_the_rest(served, fake):
         ({"sources": [{"text": "x"}]}, "source 1: unknown field 'text'"),
         ({"sources": [{"source": "x"}, {"note": "y"}]}, "source 2: source is required"),
         ({"sources": [{"source": "x", "origin": "~/.claude"}]}, "source 1: origin must be a JSON object"),
-        ({"sources": [{"source": "x", "origin": {"tool": "t", "label": "s"}}]}, "source 1: origin: path is required"),
-        ({"sources": [{"source": "x", "origin": {"tool": "t", "label": "s", "path": "p", "previous": "raw/x"}}]}, "source 1: origin: unknown field 'previous'"),
-        ({"sources": [{"source": "x", "origin": {"tool": "t", "label": "s", "path": "p", "project": 3}}]}, "source 1: origin: project must be a string"),
+        ({"sources": [{"source": "x", "origin": {"preset": "t", "label": "s"}}]}, "source 1: origin: path is required"),
+        ({"sources": [{"source": "x", "origin": {"preset": "t", "label": "s", "path": "p", "previous": "raw/x"}}]}, "source 1: origin: unknown field 'previous'"),
+        ({"sources": [{"source": "x", "origin": {"preset": "t", "label": "s", "path": "p", "project": 3}}]}, "source 1: origin: project must be a string"),
         ({"sources": [{"source": "x"}], "channel": "cli"}, "unknown field 'channel'"),
         ({"sources": [{"source": "x"}] * 501}, "a batch holds at most 500 sources"),
     ],

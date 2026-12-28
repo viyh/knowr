@@ -52,66 +52,66 @@ class Event:
     session: str | None = None
 
 
-def answer(tool: str, text: str, client: Client, space: str, budget: int, min_terms: int, start_budget: int = MAX_BUDGET) -> str | None:
-    """What the tool's hook prints for this event: knowr's context in the tool's form, or None for nothing to add."""
-    asks = asked(tool, text, budget, min_terms, start_budget)
+def answer(agent: str, text: str, client: Client, space: str, budget: int, min_terms: int, start_budget: int = MAX_BUDGET) -> str | None:
+    """What the agent's hook prints for this event: knowr's context in the agent's form, or None for nothing to add."""
+    asks = asked(agent, text, budget, min_terms, start_budget)
     if asks is None:
         return None
     event, body = asks
-    client.user_agent, client.session = user_agent("knowr-hook", AGENTS[tool].calls_itself), event.session
-    return printed(tool, event, client.post("s", space, "ask", body=body))
+    client.user_agent, client.session = user_agent("knowr-hook", AGENTS[agent].calls_itself), event.session
+    return printed(agent, event, client.post("s", space, "ask", body=body))
 
 
 def named(*names: str | None) -> str | None:
     """The agent that the first name to start like one belongs to, such as codex for codex-mcp-client-desk."""
-    return next((tool for name in names if name for start, tool in STARTS.items() if name.lower().startswith(start)), None)
+    return next((agent for name in names if name for start, agent in STARTS.items() if name.lower().startswith(start)), None)
 
 
-def asked(tool: str, text: str, budget: int = BUDGET, min_terms: int = MIN_TERMS, start_budget: int = MAX_BUDGET) -> tuple[Event, dict] | None:
+def asked(agent: str, text: str, budget: int = BUDGET, min_terms: int = MIN_TERMS, start_budget: int = MAX_BUDGET) -> tuple[Event, dict] | None:
     """The event, and what to ask knowr for it, or None if it gets no context."""
-    event = read(tool, text) if len(text) <= MAX_SOURCE else None
+    event = read(agent, text) if len(text) <= MAX_SOURCE else None
     if event is None:
         return None
     if event.prompt is None:
-        body = {"budget": min(start_budget, MAX_BUDGET), "tool": tool, "hook": "session"}
+        body = {"budget": min(start_budget, MAX_BUDGET), "agent": agent, "hook": "session"}
     else:
         body = {"query": event.prompt[:MAX_QUERY], "budget": min(budget, MAX_BUDGET), "min_terms": min_terms, "hook": "prompt"}
     return event, body | ({"folder": event.folder} if event.folder else {})
 
 
-def printed(tool: str, event: Event, found: dict) -> str | None:
-    """What the tool's hook prints for ask's answer: knowr's context in the tool's form, or None if it found nothing."""
+def printed(agent: str, event: Event, found: dict) -> str | None:
+    """What the agent's hook prints for ask's answer: knowr's context in the agent's form, or None if it found nothing."""
     if not found.get("found"):
         return None
     context = wrap(START_NOTE if event.prompt is None else PROMPT_NOTE, found["text"].split("\n\n", 1)[-1])
-    if tool == "agy":
+    if agent == "agy":
         return json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": context}}]})
-    if tool == "copilot":
+    if agent == "copilot":
         return json.dumps({"additionalContext": context})
     return json.dumps({"hookSpecificOutput": {"hookEventName": event.name, "additionalContext": context}})
 
 
-def refused(tool: str, text: str, why: str) -> str | None:
-    """What the tool's hook prints when its token isn't valid: why, in the tool's form for a message to the person, as a
+def refused(agent: str, text: str, why: str) -> str | None:
+    """What the agent's hook prints when its token isn't valid: why, in the agent's form for a message to the person, as a
     session starts, and None for any other event."""
-    event = read(tool, text) if len(text) <= MAX_SOURCE else None
+    event = read(agent, text) if len(text) <= MAX_SOURCE else None
     if event is None or event.prompt is not None:
         return None
     message = f"knowr: {why}"
-    if tool == "agy":
+    if agent == "agy":
         return json.dumps({"injectSteps": [{"errorMessage": {"userMessage": message}}]})
-    if tool == "copilot":
+    if agent == "copilot":
         return json.dumps({"type": "progress", "message": message}) + "\n"
     return json.dumps({"systemMessage": message})
 
 
-def nothing(tool: str) -> str | None:
-    """What the tool's hook prints when there's nothing to add: agy reads an empty object, and the others nothing."""
-    return "{}" if tool == "agy" else None
+def nothing(agent: str) -> str | None:
+    """What the agent's hook prints when there's nothing to add: agy reads an empty object, and the others nothing."""
+    return "{}" if agent == "agy" else None
 
 
-def read(tool: str, text: str) -> Event | None:
-    """The event a tool's hook got, or None for one that gets no context. agy runs its prompt hook before every model
+def read(agent: str, text: str) -> Event | None:
+    """The event an agent's hook got, or None for one that gets no context. agy runs its prompt hook before every model
     call, so only a turn's first call counts; its number is left out when it's 0. A session that Copilot resumes has its
     context already."""
     try:
@@ -120,7 +120,7 @@ def read(tool: str, text: str) -> Event | None:
         return None
     if not isinstance(event, dict):
         return None
-    agy = tool == "agy"
+    agy = agent == "agy"
     name = event.get("hookEventName" if agy else "hook_event_name")
     folder = event.get("cwd")
     if not isinstance(folder, str) or not folder.startswith("/") or len(folder) > MAX_FOLDER:
@@ -128,7 +128,7 @@ def read(tool: str, text: str) -> Event | None:
     session = event.get("conversationId" if agy else "session_id")
     if not isinstance(session, str) or not SESSION.fullmatch(session):
         session = None
-    if tool == "copilot" and event.get("source") == "resume":
+    if agent == "copilot" and event.get("source") == "resume":
         return None
     if name == "SessionStart":
         return Event(name, None, folder, session)

@@ -201,7 +201,7 @@ class Attempt:
         senders = {ref: space.senders.who(sender(envelope)) for ref, envelope in envelopes.items()}
         dates = {ref: approvals.newest([_origin(envelope).get("modified_at") or envelope.get("received_at")]) for ref, envelope in envelopes.items()}
         yours = self._refs(lambda envelope: approvals.yours(space.approvals, envelope))
-        folders = {ref: envelope["origin"].get("project") for ref, envelope in envelopes.items() if _origin(envelope).get("tool") == approvals.PROJECTS}
+        folders = {ref: envelope["origin"].get("project") for ref, envelope in envelopes.items() if _origin(envelope).get("preset") == approvals.PROJECTS}
         resolved = resolve.resolve(permitted.operations, base, self.claims, space.approvals, space.senders.priorities, senders, origins, dates, yours, folders)
         try:
             applied = apply_operations(base, resolved.operations, self.refs, self._new_id)
@@ -458,7 +458,7 @@ def _decide(
     files = {ref: f"{file[2]}:{file[1]}".removeprefix(":") for ref, envelope in envelopes.items() if (file := file_of(envelope))}
     origins = [envelope.get("origin") for envelope in envelopes.values()]
     moved = {claim_id for operation in submission["operations"] if operation["op"] in ("move_claims", "merge_claims") for claim_id in operation["claims"]}
-    origins += [{"tool": approvals.PROJECTS, "project": project} for claim_id in moved if claim_id in claims for project in claims[claim_id].projects]
+    origins += [{"preset": approvals.PROJECTS, "project": project} for claim_id in moved if claim_id in claims for project in claims[claim_id].projects]
     sections = {part for path, text in applied.texts.items() for part in _section_kinds(base.pages.get(path), parse_page(text, path).active())}
     sourced = {path for path, text in applied.texts.items() if path in base.pages and _says(base.pages[path]) == _says(parse_page(text, path).active())}
     return approvals.decide(approvals_doc, submission["operations"], kinds, claims, _trust(envelopes), from_vacuum, config["tell"]["vacuum_action"], skipped, files, origins, sections, sourced)

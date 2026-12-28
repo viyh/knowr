@@ -140,13 +140,13 @@ def _client_options(commands: Any) -> None:
     actions = client.add_subparsers(dest="action", metavar="ACTION", required=True)
     actions.add_parser("list", help="list clients, never their tokens")
     create = actions.add_parser("add", help="add a client and print its token, once")
-    create.add_argument("name", nargs="?", help="lowercase letters, digits, dots, and dashes (default: what the agent that --tool names calls itself)")
+    create.add_argument("name", nargs="?", help="lowercase letters, digits, dots, and dashes (default: what the agent that --agent names calls itself)")
     create.add_argument("--type", choices=CLIENT_TYPES, default="agent", help="what it is, which limits what it can be allowed (default: agent)")
     create.add_argument("--space", action="append", dest="spaces", help="a space it can use; repeat for more (default: every one its device gets, or for automation and distill, your default space)")
     create.add_argument("--every-space", action="store_true", help="every space there is with --type distill, or that its device gets, new ones too")
     create.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do; repeat for more (default for an agent: ask and tell)")
     create.add_argument("--expires", metavar="TIME", help="when it stops working, such as 2026-03-04T08:00:00Z; automation needs one")
-    create.add_argument("--tool", help="which agent it is, such as claude-code, so that rules covers its memory files too")
+    create.add_argument("--agent", help="which agent it is, such as claude-code, so that rules covers its memory files too")
     create.add_argument("--device", metavar="NAME", help="your device that it's on, which is added to its name (default: the one that knowr runs on)")
     create.add_argument("--number", action="store_true", help="if the name is taken, add a number to it")
     create.add_argument("--kept", action="store_true", help="if the token on standard input still works in these spaces, print it again and add nothing")
@@ -236,7 +236,7 @@ def _index_options(commands: Any) -> None:
 
 def _vacuum_options(commands: Any) -> None:
     vacuum = commands.add_parser("vacuum", help="push new and changed memory files from mounted folders")
-    vacuum.add_argument("preset", nargs="?", choices=preset_names(), help="a known tool's files, mounted at ROOT/<preset>")
+    vacuum.add_argument("preset", nargs="?", choices=preset_names(), help="an agent's files, mounted at ROOT/<preset>")
     vacuum.add_argument("--folders", metavar="FILE", help="a vacuum file (vacuum.yaml), or - to read one from standard input")
     vacuum.add_argument("--mounted", help="without a preset or --folders, the mounts knowr-vacuum made, as --mounts marks them")
     vacuum.add_argument("--space", help="the space to push to (default: the vacuum file's, or its device's own)")
@@ -253,7 +253,7 @@ def _vacuum_options(commands: Any) -> None:
 
 def _hook_options(commands: Any) -> None:
     hook = commands.add_parser("hook", help="print context from knowr for an agent's hook, given the hook's event on standard input")
-    hook.add_argument("tool", choices=WITH_HOOKS)
+    hook.add_argument("agent", choices=WITH_HOOKS)
     hook.add_argument("--space", default=DEFAULT_SPACE, help="the space to read (default: your default space)")
     hook.add_argument("--budget", type=int, default=hooks.BUDGET, help=f"the most tokens of notes added to a prompt (default: {hooks.BUDGET})")
     hook.add_argument(
@@ -641,11 +641,11 @@ def cmd_client(args: argparse.Namespace) -> int:
             return 0
         from knowr.connect import short_name
 
-        if not (args.name or args.tool):
-            raise UsageError("give the client a name, or say which agent it is with --tool")
+        if not (args.name or args.agent):
+            raise UsageError("give the client a name, or say which agent it is with --agent")
         device = short_name(args.device or "")
-        name = args.name or (AGENTS[args.tool].calls_itself if args.tool in AGENTS else args.tool)
-        body = {"name": "-".join(filter(None, (name, device))), "tool": args.tool, "device": device, "type": args.type, "spaces": args.spaces, "every_space": args.every_space, "permissions": args.allow, "expires": args.expires, "number": args.number, "user": args.user}
+        name = args.name or (AGENTS[args.agent].calls_itself if args.agent in AGENTS else args.agent)
+        body = {"name": "-".join(filter(None, (name, device))), "agent": args.agent, "device": device, "type": args.type, "spaces": args.spaces, "every_space": args.every_space, "permissions": args.allow, "expires": args.expires, "number": args.number, "user": args.user}
         added = client.post("admin", "clients", body={name: value for name, value in body.items() if value})
         print(added["token"])
         if added["note"]:
@@ -1022,12 +1022,12 @@ def cmd_hook(args: argparse.Namespace) -> int:
     output = None
     if len(data) <= hooks.MAX_SOURCE:
         try:
-            output = hooks.answer(args.tool, data.decode("utf-8"), from_env(), args.space, args.budget, args.min_terms, args.start_budget)
+            output = hooks.answer(args.agent, data.decode("utf-8"), from_env(), args.space, args.budget, args.min_terms, args.start_budget)
         except Exception as error:
             print(f"knowr hook: {error}", file=sys.stderr)
             if isinstance(error, ServiceError) and error.status == 401:
-                output = hooks.refused(args.tool, data.decode("utf-8"), str(error))
-    output = output or hooks.nothing(args.tool)
+                output = hooks.refused(args.agent, data.decode("utf-8"), str(error))
+    output = output or hooks.nothing(args.agent)
     if output:
         print(output)
     return 0

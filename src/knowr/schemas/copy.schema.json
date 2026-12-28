@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:knowr:schema:copy:0",
+  "$id": "urn:knowr:schema:copy:1",
   "title": "a copy of a space",
   "description": "What GET /v0/s/{space}/copy returns: a space's current claims, for another knowr to answer from.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "space", "device", "ask", "map", "user_files", "sources", "pages"],
   "properties": {
-    "schema": {"const": "knowr.copy/0"},
+    "schema": {"const": "knowr.copy/1"},
     "space": {
       "type": "object",
       "additionalProperties": false,
@@ -55,7 +55,7 @@
         "required": ["device", "sets_rules"],
         "properties": {
           "author": {"$ref": "#/$defs/line"},
-          "tool": {"$ref": "#/$defs/line"},
+          "preset": {"$ref": "#/$defs/line"},
           "device": {"$ref": "#/$defs/line"},
           "label": {"$ref": "#/$defs/line"},
           "project": {"$ref": "#/$defs/line", "description": "The name of the project's folder, without the folders it's in."},

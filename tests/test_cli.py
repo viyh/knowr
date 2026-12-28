@@ -92,7 +92,7 @@ def test_the_review_screen_shows_why_where_from_and_changes_by_page(monkeypatch)
                 "redacted": redacted, "previous": (origin or {}).get("previous"), "text": text}  # fmt: skip
 
     long = "".join(f"line {number}\n" for number in range(1, 21))
-    origin = {"tool": "claude-code", "path": "~/.claude/CLAUDE.md", "previous": "raw/old.md"}
+    origin = {"preset": "claude-code", "path": "~/.claude/CLAUDE.md", "previous": "raw/old.md"}
     claims = [
         {"change": "replaced", "section": "Steps", "text": "New.", "sources": [{"path": "raw/a.md", "from": 2, "to": 3}, {"path": "raw/b.md", "from": 1, "to": 1}],
          "was": ["Old."], "reason": "Changed.", "valid_from": "2026-12-12", "valid_until": None},
@@ -206,11 +206,11 @@ def test_client_set_changes_what_a_client_can_do(served):
 
 def test_an_agents_client_is_named_after_it_and_its_device(served):
     for name in ("claude-code-desk", "claude-code-desk-2"):
-        assert f"added {name} (c_" in served.cli("client", "add", "--tool", "claude-code", "--device", "Desk.example", "--number").stderr
-    assert "added antigravity-client (c_" in served.cli("client", "add", "--tool", "agy").stderr
-    assert "added mine-desk (c_" in served.cli("client", "add", "mine", "--tool", "my-agent", "--device", "desk").stderr
-    kept = {client["name"]: (client["tool"], client["device"]) for client in served.local("GET", "/v0/admin/clients").body["clients"]}
+        assert f"added {name} (c_" in served.cli("client", "add", "--agent", "claude-code", "--device", "Desk.example", "--number").stderr
+    assert "added antigravity-client (c_" in served.cli("client", "add", "--agent", "agy").stderr
+    assert "added mine-desk (c_" in served.cli("client", "add", "mine", "--agent", "my-agent", "--device", "desk").stderr
+    kept = {client["name"]: (client["agent"], client["device"]) for client in served.local("GET", "/v0/admin/clients").body["clients"]}
     assert kept["claude-code-desk"] == kept["claude-code-desk-2"] == ("claude-code", "desk")
     assert (kept["antigravity-client"], kept["mine-desk"]) == (("agy", "knowr's own device"), ("my-agent", "desk"))
-    assert "say which agent it is with --tool" in served.cli("client", "add").stderr
-    assert "isn't a name knowr can use" in served.cli("client", "add", "odd", "--tool", "Not A Name").stderr
+    assert "say which agent it is with --agent" in served.cli("client", "add").stderr
+    assert "isn't a name knowr can use" in served.cli("client", "add", "odd", "--agent", "Not A Name").stderr

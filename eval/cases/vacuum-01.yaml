@@ -5,7 +5,7 @@ received: "2026-12-12"
 channel: vacuum
 sources:
   - origin:
-      tool: claude-code
+      preset: claude-code
       label: auto-memory
       path: "~/.claude/projects/-Users-alice-Code-atlas/memory/atlas-deploy.md"
       project: "-Users-alice-Code-atlas"

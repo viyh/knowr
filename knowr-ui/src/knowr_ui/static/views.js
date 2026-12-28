@@ -202,7 +202,7 @@ function changed(page, sources) {
 
 function source(entry, open) {
   return h("details", { class: "source", open },
-    h("summary", null, icon("chevron"), h("span", null, origin(entry)), h("span", { class: "faint" }, [entry.origin?.path && arrival(entry.channel), entry.origin?.tool].filter(Boolean).join(", ")), entry.redacted && h("span", { class: "tag" }, "Secret hidden")),
+    h("summary", null, icon("chevron"), h("span", null, origin(entry)), h("span", { class: "faint" }, [entry.origin?.path && arrival(entry.channel), entry.origin?.preset].filter(Boolean).join(", ")), entry.redacted && h("span", { class: "tag" }, "Secret hidden")),
     entry.note && h("p", null, entry.note),
     numbered(entry.text),
     h("p", { class: "faint path" }, h("a", { href: link("source", entry.path) }, entry.path)));
@@ -482,7 +482,7 @@ function claimRow(item, text = inline(item.text)) {
 
 export async function sourceView(path, from, to) {
   const source = await api.source(state.space, path);
-  const facts = [arrival(source.channel), source.tool].filter(Boolean).join(", ");
+  const facts = [arrival(source.channel), source.preset].filter(Boolean).join(", ");
   return h("div", { class: "column" },
     h("header", { class: "heading page" }, h("div", null,
       h("p", { class: "path" }, source.path), h("h1", null, origin(source)),

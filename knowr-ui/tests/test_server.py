@@ -216,12 +216,12 @@ def test_a_device_can_be_connected_by_its_code_changed_and_removed(ui, key):
         connection.close()
         return found
 
-    asked = port("/v0/connect", {"device": "laptop2", "clients": [{"tool": "codex"}]})
+    asked = port("/v0/connect", {"device": "laptop2", "clients": [{"agent": "codex"}]})
     assert ui.request("GET", "/api/requests", key=key)[1] == {"waiting": 1}
     looked = ui.request("POST", "/api/requests", {"code": asked["code"]}, key=key)[1]
     assert (looked["name"], looked["device"], looked["clients"][0]["label"]) == ("laptop2", None, "Codex")
     assert ui.request("POST", "/api/requests/approve", {"code": asked["code"], "device": None}, key=key)[0] == 200
-    assert [one["tool"] for one in port("/v0/connect/tokens", {"secret": asked["secret"]})["tokens"]] == ["codex"]
+    assert [one["agent"] for one in port("/v0/connect/tokens", {"secret": asked["secret"]})["tokens"]] == ["codex"]
     [device] = [one for one in ui.request("GET", "/api/devices", key=key)[1]["devices"] if one["name"] == "laptop2"]
     assert (device["space"], device["spaces"], device["clients"]) == ("laptop2", {}, ["codex-mcp-client-laptop2"])
     assert [one["device"] for one in ui.request("GET", "/api/clients", key=key)[1]["clients"] if one["name"] == "codex-mcp-client-laptop2"] == ["laptop2"]

@@ -36,9 +36,9 @@
         {"type": "null"},
         {
           "type": "object",
-          "required": ["tool", "label", "path", "previous"],
+          "required": ["preset", "label", "path", "previous"],
           "properties": {
-            "tool": {"type": "string", "minLength": 1},
+            "preset": {"type": "string", "minLength": 1},
             "label": {"type": "string", "minLength": 1},
             "path": {"type": "string", "minLength": 1},
             "device": {"type": "string", "description": "The ID of the device the file is on, if it isn't the one that knowr runs on. The same path on two devices is two files.", "pattern": "^d_[a-z0-9]{12}$"},

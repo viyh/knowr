@@ -31,9 +31,9 @@ SECRETS = ("Zanzibar", "hidden-folder", "Users", ".claude/", "AGENTS.md", "raw/"
 def filled(space):
     """A space with sources from files, a claim that replaced another, an archived one, a queued source, and text that isn't a claim."""
     paths = {}
-    for number, (path, (tool, label, project, text)) in enumerate(SENT.items(), start=1):
+    for number, (path, (preset, label, project, text)) in enumerate(SENT.items(), start=1):
         name = paths[path] = f"raw/2026/12/file{number}-00000000.md"
-        origin = {"tool": tool, "label": label, "path": path, "device": "d_bbbbbbbbbbbb" if number == 3 else None, "project": project}
+        origin = {"preset": preset, "label": label, "path": path, "device": "d_bbbbbbbbbbbb" if number == 3 else None, "project": project}
         envelope = {"schema": "knowr.envelope/0", "received_at": "2026-12-01T10:00:00+00:00", "channel": "vacuum", "trust": "imported", "note": "Marmalade", "user_id": "u_aaaaaaaaaaaa",
                     "sets_rules": number < 3, "origin": {key: value for key, value in origin.items() if value}}  # fmt: skip
         commit(space, {name: text, name.replace(".md", ".json"): json.dumps(envelope)}, message=OPS)
@@ -70,9 +70,9 @@ def test_a_copy_has_only_current_claims_and_where_they_came_from(filled):
     ]}]  # fmt: skip
     common = {"author": "Sam", "trust": "imported", "received": "2026-12-01T10:00:00+00:00"}
     assert copy["sources"] == [
-        {"device": HERE, "sets_rules": True, "tool": "claude-code", "label": "user-instructions", **common},
-        {"device": HERE, "sets_rules": True, "tool": "projects", "label": "agent-instructions", "project": "kiln-app", **common},
-        {"device": "d_bbbbbbbbbbbb", "sets_rules": False, "tool": "claude-code", "label": "memory", "project": "kiln-app", **common},
+        {"device": HERE, "sets_rules": True, "preset": "claude-code", "label": "user-instructions", **common},
+        {"device": HERE, "sets_rules": True, "preset": "projects", "label": "agent-instructions", "project": "kiln-app", **common},
+        {"device": "d_bbbbbbbbbbbb", "sets_rules": False, "preset": "claude-code", "label": "memory", "project": "kiln-app", **common},
     ]
     assert copied(filled) == (body, etag), "it's the same until the space changes"
 

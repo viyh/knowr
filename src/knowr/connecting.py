@@ -45,24 +45,24 @@ class Gone(ConnectingError):
 
 @dataclass(frozen=True)
 class Wanted:
-    """Something on the device to connect: an agent, by its tool, or a client of another type, and maybe its name."""
+    """Something on the device to connect: an agent, by its name in AGENTS, or a client of another type, and maybe its name."""
 
     type: str
-    tool: str | None = None
+    agent: str | None = None
     name: str | None = None
 
     @property
-    def agent(self) -> Agent | None:
-        return AGENTS.get(self.tool or "")
+    def known(self) -> Agent | None:
+        return AGENTS.get(self.agent or "")
 
     def called(self, device: str) -> str:
         """What its client on this device is named, unless that's taken."""
-        return f"{self.name or (self.agent.calls_itself if self.agent else self.type)}-{device}"
+        return f"{self.name or (self.known.calls_itself if self.known else self.type)}-{device}"
 
     @property
     def label(self) -> str:
         """What to call it: the agent, such as Claude Code, or its type, with its name if it has one."""
-        return (self.agent.title if self.agent else self.type) + (f" ({self.name})" if self.name else "")
+        return (self.known.title if self.known else self.type) + (f" ({self.name})" if self.name else "")
 
 
 @dataclass(frozen=True)
@@ -176,9 +176,9 @@ def shown(code: str) -> str:
 
 def _wanted(given: Mapping) -> Wanted:
     """What a request names, which can be only an agent that knowr knows, or another type of client for a device."""
-    found = Wanted(given.get("type") or "agent", given.get("tool"), given.get("name"))
+    found = Wanted(given.get("type") or "agent", given.get("agent"), given.get("name"))
     if found.type not in TYPES:
         raise ConnectingError(f"a client's type is one of {', '.join(TYPES)}")
-    if (found.type == "agent") != (found.tool in AGENTS):
-        raise ConnectingError(f"an agent's tool is one of {', '.join(AGENTS)}, and nothing else has one")
+    if (found.type == "agent") != (found.agent in AGENTS):
+        raise ConnectingError(f"an agent is one of {', '.join(AGENTS)}, and no other type of client names one")
     return found

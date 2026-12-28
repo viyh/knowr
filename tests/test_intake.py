@@ -84,7 +84,7 @@ def test_names_come_from_the_origin_file_or_the_first_line(space):
     assert slug("Café Molière") == "cafe-moliere"
     assert slug("x" * 60) == "x" * 40
     assert slug("!!!") == "source"
-    origin = {"tool": "claude-code", "label": "memory", "path": "projects/atlas/memory/Deploy Notes.md", "previous": None, "modified_at": None}
+    origin = {"preset": "claude-code", "label": "memory", "path": "projects/atlas/memory/Deploy Notes.md", "previous": None, "modified_at": None}
     receipt = tell(space, "\n\n# Atlas deploys\n", channel="vacuum", origin=origin, media_type="text/plain", now=NOW)
     assert receipt["source"].startswith("raw/2026/12/2026-12-12-deploy-notes-")
     assert receipt["source"].endswith(".txt")
@@ -257,7 +257,7 @@ def test_a_source_at_the_size_limit_is_stored(space):
 
 
 def origin(path: str, **fields) -> dict:
-    return {"tool": "claude-code", "label": "auto-memory", "path": path, "previous": None, **fields}
+    return {"preset": "claude-code", "label": "auto-memory", "path": path, "previous": None, **fields}
 
 
 def test_a_batch_stores_its_sources_in_one_change(space):
@@ -292,7 +292,7 @@ def test_a_batch_splits_at_the_budget_and_keeps_its_order(space):
 
 def test_a_rejected_source_leaves_the_rest_of_the_batch(space, fake):
     token = fake("betterleaks.github-pat")
-    items = [Item("A plain memory.\n"), Item(f"line one\nkey {token}\n"), Item(""), Item("Another memory.\n", origin={"tool": "claude-code"})]
+    items = [Item("A plain memory.\n"), Item(f"line one\nkey {token}\n"), Item(""), Item("Another memory.\n", origin={"preset": "claude-code"})]
     result = tell_batch(space, items, channel="vacuum", budget=6000, now=NOW)
     statuses = [item["status"] for item in result["results"]]
     assert statuses == ["stored", "rejected", "rejected", "rejected"]

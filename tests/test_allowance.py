@@ -22,7 +22,7 @@ def test_a_client_gets_its_share_at_once_and_again_over_each_hour():
 
 
 def test_a_client_that_adds_too_much_can_still_ask_and_others_can_add(served):
-    first, second = served.client("first", tool="codex"), served.client("second")
+    first, second = served.client("first", agent="codex"), served.client("second")
     large = {"source": "x" * 7_900_000}
     tell = lambda token, body: served.http("POST", "/v0/s/_/tell", body, token=token)
     assert [tell(first, large).status for _ in range(2)] == [422, 422]

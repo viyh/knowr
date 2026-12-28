@@ -9,7 +9,7 @@
   "trust": "imported",
   "note": null,
   "origin": {
-    "tool": "claude-code",
+    "preset": "claude-code",
     "label": "auto-memory",
     "path": "~/.claude/projects/-home-alice-src-beacon/memory/deploys.md",
     "previous": null,

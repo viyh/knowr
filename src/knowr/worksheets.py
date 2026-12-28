@@ -153,7 +153,7 @@ def build(
     base = con.execute("SELECT value FROM meta WHERE key = 'main'").fetchone()[0]
     rows = con.execute(
         """
-        SELECT path, blob, received_at, channel, origin_tool, origin_label, origin_path, origin_project, origin_deleted, origin_previous
+        SELECT path, blob, received_at, channel, origin_preset, origin_label, origin_path, origin_project, origin_deleted, origin_previous
         FROM raw_source WHERE change = ? ORDER BY path
         """,
         [change_id],
@@ -244,11 +244,11 @@ def _sources(snapshot: Snapshot, head: str, rows: list[tuple]) -> Sources:
     data = repo.read_blobs(blob for _, blob in listed.values())
     envelopes = {path: json.loads(data[blob]) for path, (_, blob) in listed.items()}
     sources = Sources(refers=list(dict.fromkeys(item for envelope in envelopes.values() for item in envelope.get("refers", []))))
-    for path, blob, _, channel, tool, label, origin_path, project, deleted, _ in rows:
+    for path, blob, _, channel, preset, label, origin_path, project, deleted, _ in rows:
         lines = split(blobs[blob].decode("utf-8", "replace"))
         envelope = envelopes.get(changes.envelope_path(path), {})
         note = "\n".join(filter(None, [envelope.get("note"), _limited(origin_path, project)])) or None
-        entry = sources.add(path, lines, _origin(channel, envelope.get("client"), tool, label, origin_path, project, deleted), note, limits.names(origin_path, project))
+        entry = sources.add(path, lines, _origin(channel, envelope.get("client"), preset, label, origin_path, project, deleted), note, limits.names(origin_path, project))
         query, wanted = lines, range(1, len(lines) + 1)
         if path in earlier:
             earlier_path, earlier_blob = earlier[path]
@@ -270,14 +270,14 @@ def _add_referred(snapshot: Snapshot, change_id: str, sources: Sources) -> froze
         if path in own:
             continue
         found = snapshot.con.execute(
-            "SELECT blob, channel, origin_tool, origin_label, origin_path, origin_project, origin_deleted FROM raw_source WHERE path = ? AND status = 'applied'",
+            "SELECT blob, channel, origin_preset, origin_label, origin_path, origin_project, origin_deleted FROM raw_source WHERE path = ? AND status = 'applied'",
             [path],
         ).fetchone()
         if found is None:
             raise WorksheetError(f"change {change_id} refers to {path}, which isn't on main")
-        blob, channel, tool, label, origin_path, project, deleted = found
+        blob, channel, preset, label, origin_path, project, deleted = found
         lines = split(snapshot.repo.read_blobs([blob])[blob].decode("utf-8", "replace"))
-        entry = sources.add(path, lines, _origin(channel, None, tool, label, origin_path, project, deleted), REFERRED, limits.names(origin_path, project))
+        entry = sources.add(path, lines, _origin(channel, None, preset, label, origin_path, project, deleted), REFERRED, limits.names(origin_path, project))
         referred.add(entry["ref"])
     return frozenset(referred)
 
@@ -642,13 +642,13 @@ def _tiers(
     return found
 
 
-def _origin(channel, client, tool, source, path, project, deleted) -> str:
+def _origin(channel, client, preset, source, path, project, deleted) -> str:
     """Where a source came from, in a line."""
     origin = f"tell via {channel}" if channel != "vacuum" else "vacuum"
     if client:
         origin += f" ({client})"
-    if tool:
-        origin += f": {tool} {source or ''}".rstrip() + (f" {path}" if path else "")
+    if preset:
+        origin += f": {preset} {source or ''}".rstrip() + (f" {path}" if path else "")
         if project:
             origin += f", project {project}"
         if deleted:

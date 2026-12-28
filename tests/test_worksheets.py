@@ -127,9 +127,9 @@ def test_today_is_the_day_the_sources_arrived(basic):
 def test_a_vacuum_batch_lists_each_source_with_its_origin(basic):
     space, index = basic
     items = [
-        intake.Item("Second memory.\n", "text/markdown", None, {"tool": "claude-code", "label": "auto-memory", "path": "~/.claude/projects/p/memory/b.md", "project": "p", "previous": None}),
-        intake.Item("First memory.\nWith two lines.\n", "text/markdown", None, {"tool": "claude-code", "label": "user-instructions", "path": "~/.claude/CLAUDE.md", "previous": None}),
-        intake.Item("No longer at its source.\n", "text/plain", None, {"tool": "claude-code", "label": "auto-memory", "path": "~/.claude/projects/p/memory/c.md", "deleted": True, "previous": None}),
+        intake.Item("Second memory.\n", "text/markdown", None, {"preset": "claude-code", "label": "auto-memory", "path": "~/.claude/projects/p/memory/b.md", "project": "p", "previous": None}),
+        intake.Item("First memory.\nWith two lines.\n", "text/markdown", None, {"preset": "claude-code", "label": "user-instructions", "path": "~/.claude/CLAUDE.md", "previous": None}),
+        intake.Item("No longer at its source.\n", "text/plain", None, {"preset": "claude-code", "label": "auto-memory", "path": "~/.claude/projects/p/memory/c.md", "deleted": True, "previous": None}),
     ]
     result = intake.tell_batch(space, items, channel="vacuum", budget=6000, client="knowr-vacuum 0", now=NOW)
     files, deletions = result["changes"]
@@ -165,7 +165,7 @@ def test_an_origin_says_where_an_instruction_file_holds():
 
 def test_only_a_file_that_holds_in_one_place_gets_a_note_on_it(basic):
     space, index = basic
-    origin = {"tool": "projects", "label": "project-instructions", "project": "~/Code/orchard", "previous": None}
+    origin = {"preset": "projects", "label": "project-instructions", "project": "~/Code/orchard", "previous": None}
     items = [intake.Item(f"Rule {name}.\n", "text/markdown", None, {**origin, "path": f"~/Code/orchard/{name}"}) for name in ("AGENTS.md", "web/CLAUDE.md")]
     intake.tell_batch(space, items, channel="vacuum", budget=6000, client="test", now=NOW)
     notes = {entry["text"]: entry["note"] for entry in worksheet(index).document["sources"]}
@@ -187,7 +187,7 @@ def test_a_page_the_source_names_comes_first_with_all_its_claims(basic):
 
 def test_claims_citing_an_earlier_version_of_the_same_file_come_before_search_results(basic):
     space, index = basic
-    origin = {"tool": "claude-code", "label": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW}
+    origin = {"preset": "claude-code", "label": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW}
     intake.tell(space, "atlas now deploys with the build box KEX mlkem768x25519-sha256.\n", channel="vacuum", origin=origin, now=NOW)
     claims = [claim["id"] for claim in worksheet(index).document["claims"]]
     assert set(claims[:2]) == {"kj4b8sw", "kh7n3pz"}
@@ -196,7 +196,7 @@ def test_claims_citing_an_earlier_version_of_the_same_file_come_before_search_re
 
 def test_an_earlier_version_is_followed_back_through_several_changes(basic):
     space, index = basic
-    origin = {"tool": "claude-code", "label": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW}
+    origin = {"preset": "claude-code", "label": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW}
     middle = intake.tell(space, "A middle version that says nothing searchable.\n", channel="vacuum", origin=origin, now=NOW)
     hold(space, middle["change"])
     origin = {**origin, "previous": middle["source"]}
@@ -213,7 +213,7 @@ ATLAS_V2 = (
 
 def test_a_new_version_of_a_distilled_file_marks_what_changed(basic):
     space, index = basic
-    origin = {"tool": "claude-code", "label": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW}
+    origin = {"preset": "claude-code", "label": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW}
     intake.tell(space, ATLAS_V2, channel="vacuum", origin=origin, now=NOW)
     document = worksheet(index).document
     [entry] = document["sources"]
@@ -225,7 +225,7 @@ def test_a_new_version_of_a_distilled_file_marks_what_changed(basic):
 
 def test_changes_are_against_the_newest_version_on_main(basic):
     space, index = basic
-    origin = {"tool": "claude-code", "label": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW}
+    origin = {"preset": "claude-code", "label": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW}
     middle = intake.tell(space, ATLAS_V2.replace("15:00", "14:00"), channel="vacuum", origin=origin, now=NOW)
     hold(space, middle["change"])
     origin = {**origin, "previous": middle["source"]}
@@ -236,7 +236,7 @@ def test_changes_are_against_the_newest_version_on_main(basic):
 
 def test_a_new_file_has_no_changes_and_a_deletion_gets_no_worksheet(basic):
     space, index = basic
-    deleted = {"tool": "claude-code", "label": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW, "deleted": True}
+    deleted = {"preset": "claude-code", "label": "auto-memory", "path": ATLAS_PATH, "previous": ATLAS_RAW, "deleted": True}
     record = intake.tell(space, "No longer at its source.\n", channel="vacuum", origin=deleted, now=NOW)
     assert worksheet(index) is None
     with pytest.raises(WorksheetError, match="only records deleted files"):
@@ -377,7 +377,7 @@ def spread_memory(space) -> None:
         "token": None,
         "trust": "imported",
         "note": None,
-        "origin": {"tool": "claude-code", "label": "auto-memory", "path": MEMORY_PATH, "project": "-Users-alice-Code-widgets", "previous": None},
+        "origin": {"preset": "claude-code", "label": "auto-memory", "path": MEMORY_PATH, "project": "-Users-alice-Code-widgets", "previous": None},
     }
     (root / changes.envelope_path(MEMORY_RAW)).write_text(json.dumps(envelope, indent=2) + "\n")
     for group in range(4):
@@ -396,7 +396,7 @@ def test_claims_whose_cited_lines_changed_come_first_wherever_their_page_sorts(b
     space, index = basic
     spread_memory(space)
     configure(space, "worksheet_budget: 6000", "worksheet_budget: 500")
-    origin = {"tool": "claude-code", "label": "auto-memory", "path": MEMORY_PATH, "previous": MEMORY_RAW}
+    origin = {"preset": "claude-code", "label": "auto-memory", "path": MEMORY_PATH, "previous": MEMORY_RAW}
     intake.tell(space, _memory("The deploy image is viyh/knowr."), channel="vacuum", origin=origin, now=NOW)
     sheet = worksheet(index)
     claims = [claim["id"] for claim in sheet.document["claims"]]
@@ -410,7 +410,7 @@ def test_claims_whose_lines_were_already_gone_come_after_those_the_source_change
     space, index = basic
     spread_memory(space)
     configure(space, "vacuum_action: review", "vacuum_action: rules")
-    origin = {"tool": "claude-code", "label": "auto-memory", "path": MEMORY_PATH, "previous": MEMORY_RAW}
+    origin = {"preset": "claude-code", "label": "auto-memory", "path": MEMORY_PATH, "previous": MEMORY_RAW}
     middle = _memory("The deploy image is viyh/knowr.").replace("Widget 3 runs on host h3", "Widget 3 moved to host h9")
     record = intake.tell(space, middle, channel="vacuum", origin=origin, now=NOW)
     sheet = worksheet(index)
@@ -430,7 +430,7 @@ def test_claims_whose_lines_were_already_gone_come_after_those_the_source_change
 def test_other_claims_on_earlier_versions_are_ranked_by_what_changed(basic):
     space, index = basic
     spread_memory(space)
-    origin = {"tool": "claude-code", "label": "auto-memory", "path": MEMORY_PATH, "previous": MEMORY_RAW}
+    origin = {"preset": "claude-code", "label": "auto-memory", "path": MEMORY_PATH, "previous": MEMORY_RAW}
     added = _memory("The deploy image is knowr:0.").replace("Widget 6 runs", "Widget 5 on host h5 now has setting s5 and 64 GB.\nWidget 6 runs")
     intake.tell(space, added, channel="vacuum", origin=origin, now=NOW)
     claims = [claim["id"] for claim in worksheet(index).document["claims"]]
@@ -444,7 +444,7 @@ def test_a_worksheet_that_left_claims_out_says_so_and_can_wait(basic):
     spread_memory(space)
     configure(space, "worksheet_budget: 6000", "worksheet_budget: 500")
     configure(space, "vacuum_action: review", "vacuum_action: rules")
-    origin = {"tool": "claude-code", "label": "auto-memory", "path": MEMORY_PATH, "previous": MEMORY_RAW}
+    origin = {"preset": "claude-code", "label": "auto-memory", "path": MEMORY_PATH, "previous": MEMORY_RAW}
     sheets = Worksheets()
 
     def with_wait(value):

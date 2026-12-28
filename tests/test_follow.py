@@ -20,7 +20,7 @@ SHED = "pages/reference/shed.md"
 TABS = "Indent with tabs."
 SPACES = "Indent with two spaces."
 FRENCH = "Write commit subjects in French."
-MAY = {"rule_tools": ("codex",)}
+MAY = {"rule_presets": ("codex",)}
 """The agent whose memory NOTES is may set rules."""
 
 
@@ -35,14 +35,14 @@ def here(service):
     return service.instance.space("me")
 
 
-def sent(service, path: str, text: str, day: str = "2026-12-01", device: str | None = None, rule_tools: tuple[str, ...] = (), **more) -> dict:
-    """A file the vacuum sends: its result. device has the ID of the one it's on, unless knowr runs there, and rule_tools the
+def sent(service, path: str, text: str, day: str = "2026-12-01", device: str | None = None, rule_presets: tuple[str, ...] = (), **more) -> dict:
+    """A file the vacuum sends: its result. device has the ID of the one it's on, unless knowr runs there, and rule_presets the
     tools whose own files can set rules."""
     label = "user-instructions" if path == MINE else "project-instructions" if path.startswith("~/Code/") else "auto-memory"
-    tool = "claude-code" if path == MINE else "projects" if path.startswith("~/Code/") else "codex"
-    project = "/".join(path.split("/")[:3]) if tool == "projects" else None
-    origin = {"tool": tool, "label": label, "path": path, "project": project, "modified_at": f"{day}T10:00:00-08:00", **more}
-    [result] = service.batch(here(service), [intake.Item(text, "text/markdown", None, origin)], "test", None, device, rule_tools)["results"]
+    preset = "claude-code" if path == MINE else "projects" if path.startswith("~/Code/") else "codex"
+    project = "/".join(path.split("/")[:3]) if preset == "projects" else None
+    origin = {"preset": preset, "label": label, "path": path, "project": project, "modified_at": f"{day}T10:00:00-08:00", **more}
+    [result] = service.batch(here(service), [intake.Item(text, "text/markdown", None, origin)], "test", None, device, rule_presets)["results"]
     service.refresh(here(service))
     return result
 
@@ -139,7 +139,7 @@ def test_a_new_line_given_as_a_source_of_another_claim_is_sent_back_once(service
 
 def test_the_newer_of_two_things_a_person_wrote_wins(service):
     [old] = told(service, MINE, TABS, day="2026-12-01")
-    change = sent(service, MINE.replace("CLAUDE", "OTHER"), SPACES + "\n", "2026-12-05", label="user-rules", tool="claude-code")["receipt"]["change"]
+    change = sent(service, MINE.replace("CLAUDE", "OTHER"), SPACES + "\n", "2026-12-05", label="user-rules", preset="claude-code")["receipt"]["change"]
     result = distilled(service, change, conflict(old, SPACES, 1))
     assert result["replaced"] == {old: result["added"][0]} and "you wrote the new one later" in result["approvals"]
 
@@ -206,9 +206,9 @@ def test_a_project_that_repeats_a_general_rule_waits_for_no_one_and_keeps_it_onc
     assert followed(service) is None
 
 
-def rules_in(service, folder: str, tool: str | None = None) -> tuple[str, list[str]]:
+def rules_in(service, folder: str, agent: str | None = None) -> tuple[str, list[str]]:
     """The line above the standing rules a session gets, and the rules, in order."""
-    text = service.ask(service.index(here(service)), None, None, False, None, folder=f"/home/rowan/Code/{folder}", tool=tool).text.split("\n\n", 1)[1].partition("\n\nme:")[0]
+    text = service.ask(service.index(here(service)), None, None, False, None, folder=f"/home/rowan/Code/{folder}", agent=agent).text.split("\n\n", 1)[1].partition("\n\nme:")[0]
     return text.split("\n", 1)[0], re.findall(r"^- (.+?) \[", text, re.M)
 
 
@@ -237,7 +237,7 @@ def test_a_rule_from_the_same_tool_on_another_device_isnt_one_the_agent_has(serv
     distilled(service, sent(service, MINE, TABS + "\n", device=laptop)["receipt"]["change"], page(STYLE), claim(STYLE, TABS, 1))
 
     def head(device: str | None) -> str:
-        return ask.answer(service.index(here(service)), tool="claude-code", device=device).text.split("\n")[2]
+        return ask.answer(service.index(here(service)), agent="claude-code", device=device).text.split("\n")[2]
 
     assert head(laptop) == "Standing rules, from the person's instructions that you already have:"
     assert head(desk) == head(None) == "Standing rules, from the person's own instructions:"
@@ -284,7 +284,7 @@ def test_a_line_that_moved_was_rewrapped_or_is_an_agents_own_stays(service):
 
 def test_a_deleted_file_takes_its_claims_unless_the_space_keeps_them(service):
     told(service, MINE, FRENCH, TABS)
-    record = {"tool": "claude-code", "label": "user-instructions", "path": MINE, "deleted": True}
+    record = {"preset": "claude-code", "label": "user-instructions", "path": MINE, "deleted": True}
     service.batch(here(service), [intake.Item(f"No longer in its folder: {MINE}\n", "text/plain", None, record)], "test", None)
     service.refresh(here(service))
     path = here(service).root / ".knowr" / "config.yaml"
@@ -297,7 +297,7 @@ def test_a_deleted_file_takes_its_claims_unless_the_space_keeps_them(service):
 
 def test_a_file_that_comes_back_brings_its_claims_back(service):
     told(service, MINE, TABS)
-    gone = {"tool": "claude-code", "label": "user-instructions", "path": MINE, "deleted": True}
+    gone = {"preset": "claude-code", "label": "user-instructions", "path": MINE, "deleted": True}
     service.batch(here(service), [intake.Item(f"No longer in its folder: {MINE}\n", "text/plain", None, gone)], "test", None)
     service.refresh(here(service))
     assert followed(service) and said(service) == {}

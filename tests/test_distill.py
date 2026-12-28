@@ -430,7 +430,7 @@ def test_a_claims_source_is_dated_when_its_file_was_modified_or_else_received(fi
     repo = space.repo
     path = "raw/2026/11/2026-11-10-home-network-beb8352b.json"
     envelope = json.loads((space.root / path).read_text())
-    envelope["origin"] = {"tool": "claude-code", "label": "auto-memory", "path": "~/.claude/memory/home.md", "modified_at": "2026-10-30T22:00:00-08:00"}
+    envelope["origin"] = {"preset": "claude-code", "label": "auto-memory", "path": "~/.claude/memory/home.md", "modified_at": "2026-10-30T22:00:00-08:00"}
     main = repo.resolve(changes.MAIN)
     repo.update_ref(changes.MAIN, repo.make_commit(main, {path: json.dumps(envelope).encode()}, "edit\n", "2026-12-12T09:00:00-08:00"), main)
     index = Index(space)
@@ -448,8 +448,8 @@ def test_instructions_skipped_only_from_the_users_own_files_apply_with_a_note():
     mine, theirs = {"reason": "instruction", "own": True}, {"reason": "instruction", "own": False}
     assert approvals_reasons([], pages, skipped=[mine]) == (True, (OWN_INSTRUCTION, "pages/status/now.md (status) is auto"))
     assert approvals_reasons([], pages, skipped=[mine, theirs]) == (False, ("skipped lines that read as instructions to an agent",))
-    assert own({}, {"tool": "claude-code", "label": "auto-memory"}) and own({}, {"label": "user-instructions"})
-    assert not own({}, {"tool": "files", "label": "files"}) and not own({}, None)
+    assert own({}, {"preset": "claude-code", "label": "auto-memory"}) and own({}, {"label": "user-instructions"})
+    assert not own({}, {"preset": "files", "label": "files"}) and not own({}, None)
     assert not own({"instruction_files": []}, {"label": "auto-memory"}) and own({"instruction_files": ["notes"]}, {"label": "notes"})
 
 

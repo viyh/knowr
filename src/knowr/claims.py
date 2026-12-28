@@ -20,9 +20,9 @@ SELECT v.claim_id, v.strength, v.valid_from, v.recorded_from,
     list(DISTINCT coalesce(r.origin_path, s.raw_path)) FILTER (WHERE NOT s.kept),
     list(DISTINCT coalesce(r.sender, '')) FILTER (WHERE NOT s.kept),
     list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE NOT s.kept),
-    list(DISTINCT coalesce(r.origin_project, '')) FILTER (WHERE r.origin_tool = 'projects' AND NOT s.kept),
+    list(DISTINCT coalesce(r.origin_project, '')) FILTER (WHERE r.origin_preset = 'projects' AND NOT s.kept),
     list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE r.trust = 'user' OR list_contains(?, r.origin_label)),
-    coalesce(bool_or((r.trust = 'user' OR list_contains(?, r.origin_label)) AND r.origin_tool IS DISTINCT FROM 'projects'), false), v.edited, v.claim_id IN (SELECT claim_id FROM can_rule)
+    coalesce(bool_or((r.trust = 'user' OR list_contains(?, r.origin_label)) AND r.origin_preset IS DISTINCT FROM 'projects'), false), v.edited, v.claim_id IN (SELECT claim_id FROM can_rule)
 FROM current_claim v
 LEFT JOIN claim_source s ON s.claim_id = v.claim_id
 LEFT JOIN raw_source r ON r.path = s.raw_path

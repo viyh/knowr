@@ -139,8 +139,8 @@ def test_public_folders_are_kept_by_their_place_under_home(kept):
 
 
 def test_devices_over_the_api(served):
-    token = served.client("codex-desk", tool="codex", device="desk")
-    served.client("codex", tool="codex")
+    token = served.client("codex-desk", agent="codex", device="desk")
+    served.client("codex", agent="codex")
     listed = served.local("GET", "/v0/admin/devices").body["devices"]
     assert [(device["name"], device["user"], device["here"], device["clients"]) for device in listed] == [(OWN, "owner", True, ["codex"]), ("desk", "owner", False, ["codex-desk"])]
     refused = served.local("POST", "/v0/admin/clients", {"name": "nightly", "type": "automation", "device": "desk", "expires": "2999-01-01T00:00:00Z"})
@@ -174,7 +174,7 @@ def test_a_vacuum_with_no_device_named_can_only_send_from_knowrs_own(served):
 
 
 def test_a_public_folder_is_marked_and_unmarked_from_the_command_line(served):
-    served.client("codex-shed", tool="codex", device="shed-2")
+    served.client("codex-shed", agent="codex", device="shed-2")
     marked = served.cli("device", "set", "shed-2", "--public-folder", "/Users/alice/src/kiln-app", "--public-folder", "~/site")
     assert marked.stdout == "shed-2 can ask, tell in shed-2. Its public folders: ~/src/kiln-app, ~/site.\n", marked.stderr
     assert "~/src/kiln-app, ~/site" in served.cli("device", "list").stdout

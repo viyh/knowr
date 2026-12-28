@@ -20,8 +20,8 @@ GLOVES = "Every orchard helper wears purple gloves."
 PORT = "The orchard API listens on port 8443."
 
 
-def origin(path: str, tool: str = "projects", label: str = "project-instructions", project: str | None = None) -> dict:
-    return {"tool": tool, "label": label, "path": path, "project": project}
+def origin(path: str, preset: str = "projects", label: str = "project-instructions", project: str | None = None) -> dict:
+    return {"preset": preset, "label": label, "path": path, "project": project}
 
 
 @pytest.fixture

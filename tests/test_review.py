@@ -404,7 +404,7 @@ def test_only_the_newest_waiting_version_of_a_file_stays(fixture_space):
     space = fixture_space("basic")
 
     def memory(name: str, text: str) -> intake.Item:
-        return intake.Item(text, "text/markdown", None, {"tool": "claude-code", "label": "auto-memory", "path": f"~/.claude/memory/{name}", "previous": None})
+        return intake.Item(text, "text/markdown", None, {"preset": "claude-code", "label": "auto-memory", "path": f"~/.claude/memory/{name}", "previous": None})
 
     later = NOW.replace(minute=31)
     batch = intake.tell_batch(space, [memory("a.md", "Alpha one.\n"), memory("b.md", "Beta one.\n")], channel="vacuum", budget=6000, now=NOW)
@@ -498,7 +498,7 @@ def test_a_change_whose_apply_fails_in_a_recheck_waits(setup):
 
 
 def own_memory(name: str, text: str) -> intake.Item:
-    return intake.Item(text, "text/markdown", None, {"tool": "claude-code", "label": "auto-memory", "path": f"~/.claude/memory/{name}", "previous": None})
+    return intake.Item(text, "text/markdown", None, {"preset": "claude-code", "label": "auto-memory", "path": f"~/.claude/memory/{name}", "previous": None})
 
 
 ZIGBEE = {"op": "add_claim", "page": "pages/reference/hosts.md", "section": "Mini PCs", "text": "nuc2 runs Zigbee2MQTT.", "sources": [{"source": "s1", "from": 2, "to": 2}],

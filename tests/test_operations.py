@@ -834,7 +834,7 @@ def test_lines_that_say_nothing_on_their_own_arent_missed(fixture_space):
 
 def test_only_changed_lines_are_missed_in_a_new_version_and_none_in_a_lint_source(fixture_space):
     space = fixture_space("basic")
-    origin = {"tool": "claude-code", "label": "auto-memory", "path": "~/memory/kiln.md", "previous": None}
+    origin = {"preset": "claude-code", "label": "auto-memory", "path": "~/memory/kiln.md", "previous": None}
     first = intake.tell(space, "The kiln is in the shed.\nIt fires to cone 6.\n", channel="vacuum", origin=origin, now=NOW)
     review.approve(space, first["change"], "owner")
     sheet = told(space, "The kiln is in the shed.\nIt fires to cone 10.\n", origin={**origin, "previous": first["source"]})

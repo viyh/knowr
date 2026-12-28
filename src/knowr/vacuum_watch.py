@@ -183,7 +183,7 @@ class Watcher:
         self.skipped.pop(key, None)
         if entry is None:
             space = self.goes[key]
-            latest = self.known[space][candidate.folder.tool].get(key) if space else None
+            latest = self.known[space][candidate.folder.origin_preset].get(key) if space else None
             sent = latest["sha256"] if latest and not latest.get("deleted") else None
             entry = self.tracked[key] = Tracked(found.signature, found.sha256, found.modified, sent)
         elif found.sha256 != entry.sha256:
@@ -280,7 +280,7 @@ class Watcher:
         self.refused.pop(key, None)
         if result["status"] != "rejected":
             self.stored[space, key] = {
-                "tool": candidate.folder.tool, "path": key, "label": candidate.origin_label, "project": candidate.project, "source": result.get("receipt", {}).get("source"), "space": space,
+                "preset": candidate.folder.origin_preset, "path": key, "label": candidate.origin_label, "project": candidate.project, "source": result.get("receipt", {}).get("source"), "space": space,
             }  # fmt: skip
         elif result.get("reason") == OTHER_DEVICE:
             self.refused[key] = result["error"]

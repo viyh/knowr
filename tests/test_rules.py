@@ -92,8 +92,8 @@ def test_a_persons_file_sets_rules_and_an_agents_memory_only_if_it_may(service):
 def test_an_agents_memory_counts_by_what_that_agent_may_do_on_that_device(served):
     texts = (f"Note {number}." for number in itertools.count())
 
-    def marked(tool: str, label: str = "memory", space: str = "me", **by) -> bool:
-        body = {"sources": [{"source": next(texts), "origin": {"tool": tool, "label": label, "path": f"~/{tool}/{label}.md"}}]}
+    def marked(preset: str, label: str = "memory", space: str = "me", **by) -> bool:
+        body = {"sources": [{"source": next(texts), "origin": {"preset": preset, "label": label, "path": f"~/{preset}/{label}.md"}}]}
         answer = served.http("POST", "/v0/s/_/batch", body, **by) if by else served.local("POST", "/v0/s/_/batch", body)
         assert answer.status == 200, answer.body
         [result] = answer.body["results"]
@@ -102,9 +102,9 @@ def test_an_agents_memory_counts_by_what_that_agent_may_do_on_that_device(served
         return json.loads(repo.show(head, changes.envelope_path(result["receipt"]["source"])))["sets_rules"]
 
     desk, barn = ({"space": name, "token": served.client(f"vacuum-{name}", type="vacuum", device=name)} for name in ("desk", "barn"))
-    served.client("codex-desk", permissions=["ask", "tell", "rules"], tool="codex", device="desk")
-    served.client("claude-code-desk", tool="claude-code", device="desk")
-    served.client("agy-barn", permissions=["ask", "rules"], tool="agy", device="barn")
+    served.client("codex-desk", permissions=["ask", "tell", "rules"], agent="codex", device="desk")
+    served.client("claude-code-desk", agent="claude-code", device="desk")
+    served.client("agy-barn", permissions=["ask", "rules"], agent="agy", device="barn")
     assert marked("codex", **desk) and not marked("claude-code", **desk) and not marked("agy", **desk)
     assert marked("agy", **barn) and not marked("codex", **barn), "that's another device's"
     assert not marked("codex"), "no client sent it"

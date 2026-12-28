@@ -156,7 +156,7 @@ def _sources(snapshot: Snapshot, claim_id: str) -> list[dict]:
     """Where a claim came from: each source, its origin, and the lines cited."""
     rows = snapshot.con.execute(
         """
-        SELECT s.raw_path, s.line_from, s.line_to, r.blob, r.origin_tool, r.origin_path, r.channel, r.received_at, s.kept
+        SELECT s.raw_path, s.line_from, s.line_to, r.blob, r.origin_preset, r.origin_path, r.channel, r.received_at, s.kept
         FROM claim_source s LEFT JOIN raw_source r ON r.path = s.raw_path
         WHERE s.claim_id = ? ORDER BY s.kept, r.received_at DESC, s.raw_path, s.line_from
         """,
@@ -164,10 +164,10 @@ def _sources(snapshot: Snapshot, claim_id: str) -> list[dict]:
     ).fetchall()
     blobs = snapshot.repo.read_blobs(row[3] for row in rows if row[3])
     found = []
-    for path, first, last, blob, tool, origin, channel, received, kept in rows:
+    for path, first, last, blob, preset, origin, channel, received, kept in rows:
         lines = blobs[blob].decode("utf-8", "replace").split("\n") if blob else []
         quote = "\n".join(lines[first - 1 : last])
-        found.append({"path": path, "from": first, "to": last, "quote": quote, "tool": tool, "origin": origin, "channel": channel, "received": received, "kept": kept})
+        found.append({"path": path, "from": first, "to": last, "quote": quote, "preset": preset, "origin": origin, "channel": channel, "received": received, "kept": kept})
     return found
 
 
@@ -176,7 +176,7 @@ def raw_source(index: Index, path: str) -> dict:
     with index.reading() as snapshot:
         row = snapshot.con.execute(
             """
-            SELECT blob, channel, trust, origin_tool, origin_label, origin_path, origin_project, received_at, status, change
+            SELECT blob, channel, trust, origin_preset, origin_label, origin_path, origin_project, received_at, status, change
             FROM raw_source WHERE path = ?
             """,
             [path],
@@ -192,7 +192,7 @@ def raw_source(index: Index, path: str) -> dict:
             """,
             [path],
         ).fetchall()
-    names = ("channel", "trust", "tool", "label", "origin", "project", "received", "status", "change")
+    names = ("channel", "trust", "preset", "label", "origin", "project", "received", "status", "change")
     return {
         "path": path,
         "text": text,

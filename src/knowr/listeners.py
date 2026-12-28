@@ -189,11 +189,11 @@ class Guard:
         """The answer to a request with no valid token or sign-in."""
         record: access.Record = scope["state"]["record"]
         hook = HOOK.fullmatch(scope["path"])
-        tool = hook[1] if hook and hook[1] in WITH_HOOKS else None
-        if tool:
-            record.client, record.client_version, record.interface = AGENTS[tool].calls_itself, None, "hook"
+        agent = hook[1] if hook and hook[1] in WITH_HOOKS else None
+        if agent:
+            record.client, record.client_version, record.interface = AGENTS[agent].calls_itself, None, "hook"
         why = self._why(record)
-        if tool and scope["method"] == "POST" and (event := await _event(receive)) and (said := hooks.refused(tool, event, why)):
+        if agent and scope["method"] == "POST" and (event := await _event(receive)) and (said := hooks.refused(agent, event, why)):
             record.action, record.mode, record.outcome, record.reason = "sign-in", "token", "refused", access.REASONS[401]
             record.text.error = why
             return Response(said, media_type="application/json")
@@ -332,11 +332,11 @@ ROUTES: list[tuple[str, str, Callable, str]] = [
     ("GET", "/v0/vacuum", api.vacuum_file, VACUUM),
     ("GET", "/v0/model", api.show_model, DISTILL),
     ("POST", "/v0/s/{space}/ask", api.ask_endpoint, ASK),
-    ("POST", "/v0/s/{space}/hook/{tool}", api.hook_endpoint, ASK),
+    ("POST", "/v0/s/{space}/hook/{agent}", api.hook_endpoint, ASK),
     ("POST", "/v0/s/{space}/claims", api.claims_endpoint, ASK),
     ("POST", "/v0/s/{space}/tell", api.tell_endpoint, TELL),
     ("POST", "/v0/s/{space}/batch", api.batch_endpoint, VACUUM),
-    ("GET", "/v0/s/{space}/origins/{tool}", api.origins_endpoint, VACUUM),
+    ("GET", "/v0/s/{space}/origins/{preset}", api.origins_endpoint, VACUUM),
     ("GET", "/v0/s/{space}/queue", api.show_queue, DISTILL),
     ("POST", "/v0/s/{space}/distill", api.distill_endpoint, DISTILL),
     ("GET", "/v0/s/{space}/copy", api.copy_endpoint, COPY),

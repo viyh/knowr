@@ -14,17 +14,17 @@ MAX_FOLDER = 4096
 
 
 RULES = """
-SELECT v.claim_id, v.page, v.section, list(DISTINCT r.origin_project) FILTER (WHERE r.origin_tool = 'projects' AND r.origin_project IS NOT NULL),
-    coalesce(bool_or((r.trust = 'user' OR list_contains(?, r.origin_label)) AND r.origin_tool IS DISTINCT FROM 'projects'), false),
+SELECT v.claim_id, v.page, v.section, list(DISTINCT r.origin_project) FILTER (WHERE r.origin_preset = 'projects' AND r.origin_project IS NOT NULL),
+    coalesce(bool_or((r.trust = 'user' OR list_contains(?, r.origin_label)) AND r.origin_preset IS DISTINCT FROM 'projects'), false),
     list(DISTINCT [r.origin_path, coalesce(r.origin_project, '')]) FILTER (WHERE r.origin_path IS NOT NULL AND list_contains(?, r.origin_label))
 FROM current_claim v LEFT JOIN claim_source s ON s.claim_id = v.claim_id LEFT JOIN raw_source r ON r.path = s.raw_path GROUP BY ALL
 """
 WROTE = """
-SELECT s.claim_id, s.raw_path, r.origin_tool, r.origin_device, coalesce(list_contains(?, r.origin_label), false) FROM claim_source s JOIN raw_source r ON r.path = s.raw_path
+SELECT s.claim_id, s.raw_path, r.origin_preset, r.origin_device, coalesce(list_contains(?, r.origin_label), false) FROM claim_source s JOIN raw_source r ON r.path = s.raw_path
 WHERE NOT s.kept AND (list_contains(?, r.origin_label) OR r.trust = 'user')
 """
 LOADED, INSTRUCTED, TOLD = 0, 1, 2
-"""Where a person wrote a claim: in instructions that the session's own tool loads on its own device, in others that
+"""Where a person wrote a claim: in instructions that the session's own agent loads on its own device, in others that
 hold in the session, or straight to knowr."""
 HOME = re.compile(r"^(?:/Users/[^/]+|/home/[^/]+|/root)(?=/|$)")
 ANY_HOME = re.compile(HOME.pattern, re.IGNORECASE)
@@ -76,15 +76,15 @@ def rules(con, labels: Sequence[str]) -> dict[str, str]:
     return found
 
 
-def wrote(con, labels: Sequence[str], project: Project | None = None, tool: str | None = None, device: str | None = None) -> dict[str, int]:
-    """The current claims that a person wrote and that hold in a session of this tool in this project, each with where:
+def wrote(con, labels: Sequence[str], project: Project | None = None, agent: str | None = None, device: str | None = None) -> dict[str, int]:
+    """The current claims that a person wrote and that hold in a session of this agent in this project, each with where:
     LOADED, INSTRUCTED, or TOLD, the first that applies. labels name the files a person writes, and device is the ID of
     the one the session is on, or None for the one that knowr runs on."""
     found: dict[str, int] = {}
     for claim_id, path, origin, origin_device, instructions in con.execute(WROTE, [list(labels), list(labels)]).fetchall():
         if instructions and origin == "projects" and (project is None or path not in project.sources):
             continue
-        where = TOLD if not instructions else LOADED if (origin, origin_device) == (tool, device) else INSTRUCTED
+        where = TOLD if not instructions else LOADED if (origin, origin_device) == (agent, device) else INSTRUCTED
         found[claim_id] = min(where, found.get(claim_id, where))
     return found
 

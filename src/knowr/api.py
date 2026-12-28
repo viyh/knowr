@@ -49,7 +49,7 @@ RESTART_WAIT = 0.2
 MAX_BATCH = 500
 MAX_NAME = 64
 ORIGIN_FIELDS = {
-    "tool": (str,),
+    "preset": (str,),
     "label": (str,),
     "path": (str,),
     "project": (str,),
@@ -95,7 +95,7 @@ def _tools(caller: Caller) -> list[str]:
 @records("ask")
 async def ask_endpoint(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    fields = {"query": (str,), "page": (str,), "map": (bool,), "budget": (int,), "min_terms": (int,), "as_of": (str,), "folder": (str,), "archived": (bool,), "tool": (str,), "hook": (str,)}
+    fields = {"query": (str,), "page": (str,), "map": (bool,), "budget": (int,), "min_terms": (int,), "as_of": (str,), "folder": (str,), "archived": (bool,), "agent": (str,), "hook": (str,)}
     body = _fields(await _body(request), fields)
     if body.get("hook") is not None and body["hook"] not in HOOKS:
         raise ApiError(400, f"hook must be one of {', '.join(HOOKS)}")
@@ -113,7 +113,7 @@ async def _answered(request: Request, service: Service, body: dict) -> dict:
     for name in ("folder", "budget", "min_terms", "as_of"):
         setattr(record.text, name, body.get(name))
     asked, client = _asked(request), request.state.caller.client
-    tool = body.get("tool") or hooks.named(record.client, client and client.name)
+    agent = body.get("agent") or hooks.named(record.client, client and client.name)
     found = await run_in_threadpool(
         service.ask,
         asked,
@@ -125,7 +125,7 @@ async def _answered(request: Request, service: Service, body: dict) -> dict:
         body.get("as_of"),
         body.get("folder"),
         bool(body.get("archived")),
-        tool,
+        agent,
         body.get("hook"),
         request.state.caller.device,
     )
@@ -141,23 +141,23 @@ async def hook_endpoint(request: Request) -> Response:
     """Answers an agent's hook with what the hook prints, given what the agent sent it. One that asks for nothing isn't
     recorded."""
     service, _ = _context(request)
-    tool, record = request.path_params["tool"], _record(request)
-    if tool not in WITH_HOOKS:
-        raise ApiError(404, f"{tool} has no hooks here")
+    agent, record = request.path_params["agent"], _record(request)
+    if agent not in WITH_HOOKS:
+        raise ApiError(404, f"{agent} has no hooks here")
     given = {name: request.query_params.get(name, "") for name in ("budget", "start_budget", "min_terms")}
     if not all(value == "" or (value.isdecimal() and len(value) < 7) for value in given.values()):
         raise ApiError(400, "budget, start_budget, and min_terms are whole numbers")
-    asked = hooks.asked(tool, (await _raw_body(request)).decode("utf-8", "replace"), **{name: int(value) for name, value in given.items() if value})
+    asked = hooks.asked(agent, (await _raw_body(request)).decode("utf-8", "replace"), **{name: int(value) for name, value in given.items() if value})
     if asked is None:
         record.recorded = False
-        return Response(hooks.nothing(tool), media_type="application/json")
+        return Response(hooks.nothing(agent), media_type="application/json")
     event, body = asked
-    record.client, record.client_version, record.interface = AGENTS[tool].calls_itself, None, "hook"
+    record.client, record.client_version, record.interface = AGENTS[agent].calls_itself, None, "hook"
     record.session = event.session
     if (device := request.state.caller.device) and (public := next(filter(device.public, _folders(request, body.get("folder"))), None)):
         body["folder"] = public
     found = await _answered(request, service, body)
-    return Response(hooks.printed(tool, event, found) or hooks.nothing(tool), media_type="application/json")
+    return Response(hooks.printed(agent, event, found) or hooks.nothing(agent), media_type="application/json")
 
 
 def _folders(request: Request, told: str | None) -> list[str]:
@@ -216,7 +216,7 @@ async def batch_endpoint(request: Request) -> JSONResponse:
         origin = entry.get("origin")
         if origin is not None:
             _fields(origin, ORIGIN_FIELDS, f"{where}origin: ")
-            for key in ("tool", "label", "path"):
+            for key in ("preset", "label", "path"):
                 if not origin.get(key):
                     raise ApiError(400, f"{where}origin: {key} is required")
         items.append(intake.Item(entry["source"], entry.get("media_type") or "text/markdown", entry.get("note"), origin))
@@ -224,7 +224,7 @@ async def batch_endpoint(request: Request) -> JSONResponse:
     record = _record(request)
     record.input_chars = sum(len(item.text) for item in items)
     space = _space(request)
-    result = await run_in_threadpool(service.batch, space, items, client, _sent_by(caller), _device(caller), service.clients.rule_tools(caller.device.clients if caller.device else (), caller.user, space.id))
+    result = await run_in_threadpool(service.batch, space, items, client, _sent_by(caller), _device(caller), service.clients.rule_presets(caller.device.clients if caller.device else (), caller.user, space.id))
     record.sources = [entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"]
     record.changes = result["changes"]
     if any(entry and entry["status"] == "rejected" for entry in result["results"]):
@@ -279,9 +279,9 @@ async def claims_endpoint(request: Request) -> JSONResponse:
 async def origins_endpoint(request: Request) -> JSONResponse:
     service, caller = _context(request)
     space = _space(request)
-    tool = request.path_params["tool"]
-    origins = await run_in_threadpool(lambda: service.origins(space, tool, device=_device(caller)))
-    return JSONResponse({"tool": tool, "origins": list(origins.values())})
+    preset = request.path_params["preset"]
+    origins = await run_in_threadpool(lambda: service.origins(space, preset, device=_device(caller)))
+    return JSONResponse({"preset": preset, "origins": list(origins.values())})
 
 
 async def timezone(request: Request) -> JSONResponse:
@@ -762,7 +762,7 @@ async def add_client(request: Request) -> JSONResponse:
     and returns its token, once. With number, a name that's taken gets a number after it. device names the user's device
     it's on, whose spaces are the ones it can have; without spaces, it has every one the device gets."""
     service, caller = _context(request)
-    body = _fields(await _body(request), {"name": (str,), "type": (str,), "spaces": (list,), "every_space": (bool,), "permissions": (list,), "expires": (str,), "number": (bool,), "user": (str,), "tool": (str,), "device": (str,)})
+    body = _fields(await _body(request), {"name": (str,), "type": (str,), "spaces": (list,), "every_space": (bool,), "permissions": (list,), "expires": (str,), "number": (bool,), "user": (str,), "agent": (str,), "device": (str,)})
     kind, user = body.get("type") or "agent", _user(caller)
     if body.get("user") and body["user"] not in (user.id, user.name):
         if not caller.may(ADMIN):
@@ -777,7 +777,7 @@ async def add_client(request: Request) -> JSONResponse:
     if every_space and body.get("spaces"):
         raise ApiError(400, "give a client some spaces or every space, not both")
     permissions = CLIENT_TYPES[kind].given if body.get("permissions") is None else body["permissions"]
-    more = {"expires": body.get("expires"), "tool": body.get("tool")}
+    more = {"expires": body.get("expires"), "agent": body.get("agent")}
     owner = None if shared else user.id
     name = body.get("name") or kind
     if body.get("number"):
@@ -971,7 +971,7 @@ async def ask_to_connect(request: Request) -> JSONResponse:
     """Takes a device's request to connect what's on it, from anyone, and returns the code that someone signed in has to
     type, and the secret that picks up the tokens. It names only the device and what to connect."""
     service, body = _service(request), _fields(await _small(request), {"device": (str,), "clients": (list,)})
-    wanted = [_fields(one, {"type": (str,), "tool": (str,), "name": (str,)}, "each of clients: ") for one in body.get("clients") or ()]
+    wanted = [_fields(one, {"type": (str,), "agent": (str,), "name": (str,)}, "each of clients: ") for one in body.get("clients") or ()]
     asked, secret = await run_in_threadpool(service.requests.ask, body.get("device") or "", wanted)
     _record(request).targets = [asked.device]
     return JSONResponse({"code": connecting.shown(asked.code), "secret": secret, "seconds": connecting.LASTS, "every": connecting.EVERY})

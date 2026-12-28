@@ -124,13 +124,13 @@ def tell_batch(
     now: datetime | None = None,
     gone: Collection[str] = (),
     newest: Mapping[tuple[str, str], str] | None = None,
-    rule_tools: Collection[str] = (),
+    rule_presets: Collection[str] = (),
 ) -> dict:
     """Stores several sources as changes of at most `budget` tokens each, checking each source on its own. Records
     of deleted files go in changes of their own. gone names stored sources whose files are gone; one with the same
-    text as a new source doesn't make it a duplicate. newest names each collected file's newest source, by tool and
+    text as a new source doesn't make it a duplicate. newest names each collected file's newest source, by preset and
     path: a file with one is a duplicate only of that one, so text that comes back is stored again. A file that a person
-    writes is never a duplicate of another file. rule_tools has the tools whose own files can set rules; those that a
+    writes is never a duplicate of another file. rule_presets has the presets whose files can set rules; those that a
     person writes always can.
     Checks run in order: size, duplicates, then secrets, so a source stored before isn't scanned again.
     A rejected source is reported and the others are stored. Returns one result per item, in order.
@@ -138,7 +138,7 @@ def tell_batch(
     if channel not in CHANNELS:
         raise ValueError(f"unknown channel {channel!r}")
     batch = _Batch(space, list(items), _received(now), channel, client, sent_by)
-    batch.check(gone, newest or {}, rule_tools)
+    batch.check(gone, newest or {}, rule_presets)
     created, queued = batch.store(budget)
     results = batch.answers(queued)
     counts = Counter(result["status"] for result in results)
@@ -180,7 +180,7 @@ class _Batch:
         """The first item with each text, by its hash and whether it can set rules."""
         self.new: list[_New] = []
 
-    def check(self, gone: Collection[str], newest: Mapping[tuple[str, str], str], rule_tools: Collection[str]) -> None:
+    def check(self, gone: Collection[str], newest: Mapping[tuple[str, str], str], rule_presets: Collection[str]) -> None:
         """Checks each item, without the space's lock. The options are tell_batch's."""
         everything = changes.stored_sources(self.repo)
         self.seen = {item.path: item for item in everything}
@@ -189,13 +189,13 @@ class _Batch:
         labels = approvals.user_files(self.space.approvals)
         for position, item in enumerate(self.items):
             origin = item.origin or {}
-            place = (origin.get("tool"), origin.get("path"))
+            place = (origin.get("preset"), origin.get("path"))
             own = None
             if place in newest:
                 own = [self.seen[newest[place]]] if newest[place] in self.seen else []
             elif origin.get("label") in labels:
                 own = []
-            sets_rules = bool(origin) and (origin.get("label") in labels or origin.get("tool") in rule_tools)
+            sets_rules = bool(origin) and (origin.get("label") in labels or origin.get("preset") in rule_presets)
             try:
                 self._check(position, stored, own, sets_rules)
             except SourceRejected as error:
