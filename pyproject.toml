@@ -1,6 +1,6 @@
 [project]
 name = "knowr"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "A knowledge base that agents search and add to, kept as Markdown in git."
 license = "MIT"
 readme = "README.md"

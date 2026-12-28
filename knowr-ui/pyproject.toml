@@ -1,6 +1,6 @@
 [project]
 name = "knowr-ui"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Web UI for knowr: review changes and browse what a space holds."
 license = "MIT"
 requires-python = ">=3.14"

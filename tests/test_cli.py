@@ -1,5 +1,6 @@
 import os
 import time
+from importlib.metadata import version
 
 import pytest
 
@@ -12,6 +13,10 @@ def test_version(capsys):
         cli.main(["--version"])
     assert exited.value.code == 0
     assert capsys.readouterr().out == f"knowr {__version__}\n"
+
+
+def test_every_package_has_the_same_version():
+    assert version("knowr-mcp") == version("knowr-ui") == __version__
 
 
 def test_no_command_prints_help(capsys):

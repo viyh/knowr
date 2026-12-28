@@ -71,11 +71,15 @@ jobs:
         with:
           context: .
           platforms: ${{ matrix.platform }}
+          build-args: COMMIT=${{ github.sha }}
           load: true
           tags: knowr:test
 
       - name: Test
         run: |
+          for name in knowr knowr-mcp knowr-ui; do
+            docker run --rm knowr:test $name --version | grep "+${GITHUB_SHA::7}$"
+          done
           mkdir "$RUNNER_TEMP/data"
           docker run --rm knowr:test knowr client generate > "$RUNNER_TEMP/token"
           token="-v $RUNNER_TEMP/token:/run/token:ro -e KNOWR_BOOTSTRAP_TOKEN_FILE=/run/token"
@@ -104,6 +108,7 @@ jobs:
         with:
           context: .
           platforms: ${{ matrix.platform }}
+          build-args: COMMIT=${{ github.sha }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
 
       - name: Save the digest

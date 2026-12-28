@@ -64,6 +64,10 @@ COPY knowr-ui/src knowr-ui/src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --all-packages --no-editable
 
+# Adds the commit to each package's version, such as 0.1.0+1a2b3c4.
+ARG COMMIT=
+RUN [ -z "$COMMIT" ] || sed -i "s/^Version: .*/&+$(echo "$COMMIT" | cut -c 1-7)/" /opt/knowr/lib/python*/site-packages/knowr*.dist-info/METADATA
+
 
 FROM python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
 
