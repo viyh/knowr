@@ -196,6 +196,26 @@ def test_an_agent_keeps_its_limits_when_its_device_was_renamed(knowr):
     assert clients("travel") == {"travel-codex-mcp-client": (before["laptop21-codex-mcp-client"][0], ["ask"]), "travel-box-codex": (before["laptop21-box-codex"][0], ["ask", "tell"])}
 
 
+def test_an_agent_whose_client_has_a_number_keeps_its_limits(knowr):
+    listed = lambda: {one["name"]: (one["id"], one["every_space"]) for one in knowr.local("GET", "/v0/admin/clients").body["clients"] if one["device"] == "laptop23"}
+    sees = lambda asked: [(one["replaces"], one["several"]) for one in knowr.sees(asked)["clients"]]
+    connect = lambda *wanted: (asked := knowr.asks("laptop23", *wanted), sees(asked), knowr.approves(asked), knowr.collects(asked))[1]
+    usual, numbered = "laptop23-codex-mcp-client", [f"laptop23-codex-mcp-client-{number}" for number in (2, 3, 4)]
+    knowr.client(usual, device="laptop23")
+    assert connect(CODEX) == [(None, [])] and set(listed()) == {usual, numbered[0]}
+    assert knowr.cli("client", "set", numbered[0], "--every-space", "--allow", "ask").returncode == 0
+    before = listed()
+    assert connect(CODEX) == [(numbered[0], [])] and listed() == before and before[numbered[0]][1] == ["ask"]
+    assert connect(CODEX, {"agent": "codex", "name": "codex-mcp-client-2"}) == [(None, []), (numbered[0], [])], "the one that asks by its name gets it"
+    assert set(listed()) == {usual, *numbered[:2]}
+    asked = knowr.asks("laptop23", CODEX)
+    assert sees(asked) == [(None, numbered[:2])]
+    said = knowr.cli("device", "approve", asked["code"], "--yes").stdout
+    assert f"Codex: ask, tell. It could be {numbered[0]} and {numbered[1]}, so it's added as another client, and those stay as they are.\n" in said
+    held = listed()
+    assert knowr.collects(asked).status == 200 and listed() == held | {numbered[2]: listed()[numbered[2]]}
+
+
 def test_a_device_isnt_renamed_if_a_client_cant_be(knowr):
     knowr.client("laptop22-codex", device="laptop22")
     knowr.client("mine", device="laptop22")

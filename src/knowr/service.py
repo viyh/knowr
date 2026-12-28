@@ -3,6 +3,7 @@
 import contextlib
 import logging
 import os
+import re
 import threading
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
@@ -218,18 +219,18 @@ class Service:
 
     def asked_for(self, request: Request, user: User, name: str | None = None) -> dict:
         """What someone sees of a request to connect, under the name its device gives itself or another: the ID of the
-        device with that name, if it's there already, what each of its clients may do and replaces, and what the device
-        can do in which spaces. taken says why it needs another name, if it does."""
+        device with that name, if it's there already, what each of its clients may do and replaces, or the
+        several it could be, and what the device can do in which spaces. taken says why it needs another name, if it does."""
         name = name or request.device
         device = self.devices.find(user, name)
         taken = _taken(device)
         device = None if taken else device
-        clients = [(wanted, self._replaced(device, wanted, name)) for wanted in request.wanted]
+        clients = [(wanted, self._replaced(device, wanted, request, name), [client.name for client in self._could_be(device, wanted, request, name)]) for wanted in request.wanted]
         own, names = self.devices.user_space(user.id), self.instance.spaces()
         spaces = {space: [permission for permission in permissions if user.may(permission, space)] for space, permissions in (device.spaces if device else {own: (ASK,)} if own else {}).items()}
         return {
             "code": shown(request.code), "name": name, "calls_itself": request.device, "taken": taken, "device": device.id if device else None,
-            "clients": [{"label": wanted.label, "type": wanted.type, "replaces": client.name if client else None, "permissions": list(client.permissions if client else CLIENT_TYPES[wanted.type].given)} for wanted, client in clients],
+            "clients": [{"label": wanted.label, "type": wanted.type, "replaces": client.name if client else None, "several": [] if client else could_be, "permissions": list(client.permissions if client else CLIENT_TYPES[wanted.type].given)} for wanted, client, could_be in clients],
             "space": names.get(device.space or "") if device else places.own_name(self.instance, user, name), "spaces": {names[space]: permissions for space, permissions in spaces.items() if permissions and space in names},
         }  # fmt: skip
 
@@ -245,7 +246,7 @@ class Service:
             raise DeviceError(f"{name} was {'connected' if device else 'removed'} since you looked at this request; look at it again")
         check_name(name)
         for wanted in request.wanted:
-            if self._replaced(device, wanted, name) is None:
+            if self._replaced(device, wanted, request, name) is None:
                 self.clients.check(self.clients.free_name(wanted.called(name), user.id), wanted.type, user.id, every_space=CLIENT_TYPES[wanted.type].given, agent=wanted.agent)
         request.approval = Approved(user.id, name, device.id if device else None)
         return device
@@ -264,7 +265,7 @@ class Service:
             places.make_own(self.instance, self.users, self.devices)
             device, tokens = self.devices.get(device.id), []
             for wanted in request.wanted:
-                if client := self._replaced(device, wanted, approval.name):
+                if client := self._replaced(device, wanted, request, approval.name):
                     token = self.clients.regenerate(client.id)
                 else:
                     client, token = self.clients.add(self.clients.free_name(wanted.called(approval.name), user.id), wanted.type, user.id, every_space=CLIENT_TYPES[wanted.type].given, agent=wanted.agent)
@@ -272,9 +273,17 @@ class Service:
                 tokens.append((wanted, token))
         return device, tokens
 
-    def _replaced(self, device: Device | None, wanted: Wanted, name: str) -> Client | None:
-        """The client on a device that is what one wants to connect."""
-        return next((client for client in self.clients.all() if device and client.id in device.clients and (client.type, client.agent, client.name) == (wanted.type, wanted.agent, wanted.called(name))), None)
+    def _replaced(self, device: Device | None, wanted: Wanted, request: Request, name: str) -> Client | None:
+        """The client on a device that is what one wants to connect, or None if there's none, or it could be several."""
+        found = self._could_be(device, wanted, request, name)
+        return found[0] if len(found) == 1 else None
+
+    def _could_be(self, device: Device | None, wanted: Wanted, request: Request, name: str) -> list[Client]:
+        """The clients on a device that could be what one wants to connect: the one with its usual name, or else those
+        with a number after it, but none that has the usual name of something else in the request."""
+        usual, others = wanted.called(name), {one.called(name) for one in request.wanted}
+        there = [client for client in self.clients.all() if device and client.id in device.clients and (client.type, client.agent) == (wanted.type, wanted.agent)]
+        return [client for client in there if client.name == usual] or [client for client in there if re.fullmatch(rf"{re.escape(usual)}-\d+", client.name) and client.name not in others]
 
     def picked_up(self, secret: str) -> tuple[dict, Device | None]:
         """What the device with this secret is told: that it waits, that it was refused, or once, its clients' tokens. Then
@@ -319,7 +328,7 @@ class Service:
             self.clients.check_rename(device.clients, device.name, name)
 
     def rename_device(self, device: Device, name: str) -> Device:
-        """Gives a device another name, after its clients whose names start with it, so that connecting it again finds
+        """Gives a device another name, and its clients whose names start with it, so that connecting it again finds
         them."""
         with self._lock:
             device = self.devices.get(device.id)

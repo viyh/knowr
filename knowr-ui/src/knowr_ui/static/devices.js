@@ -72,7 +72,7 @@ function connecting(waiting, update) {
       h("label", null, h("span", null, "Name"), name),
       h("table", null, h("tbody", null,
         row(found.name, can.join("; ")),
-        found.clients.map((client) => row(client.label, client.permissions.join(", "), client.replaces && h("span", { class: "faint" }, ` It's ${client.replaces}, which gets a new token. The old one stops working.`))))),
+        found.clients.map((client) => row(client.label, client.permissions.join(", "), client.replaces && h("span", { class: "faint" }, ` It's ${client.replaces}, which gets a new token. The old one stops working.`), client.several.length > 0 && h("span", { class: "faint" }, ` It could be ${joined(client.several)}, so it's added as another client, and those stay as they are.`))))),
       h("p", { class: "warn" }, "Approve it only if you started this, and the device setup code ", h("strong", { class: "code" }, found.code), " is on that device's screen now."),
       h("div", { class: "controls" }, h("button", { class: "primary", disabled: Boolean(found.taken) }, "Approve"), h("button", { type: "button", onclick: refuse }, "Refuse"))));
   };

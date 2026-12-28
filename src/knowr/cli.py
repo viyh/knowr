@@ -736,10 +736,10 @@ def _approve_device(client: Client, args: argparse.Namespace) -> int:
         raise UsageError(f"{found['taken']}; add --name and one")
     wanted = [one["label"] for one in found["clients"]]
     itself = f" that calls itself {found['calls_itself']}" if found["name"] != found["calls_itself"] else ""
-    print(f"{found['name']}, {'a device you have already' if found['device'] else 'a new device'}{itself}, asks to connect {' and '.join(filter(None, (', '.join(wanted[:-1]), wanted[-1])))}.")
+    print(f"{found['name']}, {'a device you have already' if found['device'] else 'a new device'}{itself}, asks to connect {_joined(wanted)}.")
     print(f"It can {_can(found)}.")
     for one in found["clients"]:
-        print(f"{one['label']}: {', '.join(one['permissions'])}" + (f". It's {one['replaces']}, which gets a new token. The old one stops working." if one["replaces"] else ""))
+        print(f"{one['label']}: {', '.join(one['permissions'])}" + (f". It's {one['replaces']}, which gets a new token. The old one stops working." if one["replaces"] else f". It could be {_joined(one['several'])}, so it's added as another client, and those stay as they are." if one["several"] else ""))
     if not args.yes:
         print("Approve it only if you started this, and the device setup code is on that device's screen now.")
         if input("Approve it? [y/N] ").strip().lower() not in ("y", "yes"):
@@ -751,6 +751,10 @@ def _approve_device(client: Client, args: argparse.Namespace) -> int:
     if approved["note"]:
         print(f"{approved['note']}.")
     return 0
+
+
+def _joined(names: list[str]) -> str:
+    return " and ".join(filter(None, (", ".join(names[:-1]), names[-1])))
 
 
 def _can(device: dict) -> str:
