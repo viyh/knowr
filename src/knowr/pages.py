@@ -205,6 +205,27 @@ def parse_page(text: str, path: str) -> Page:
             text_lines.append(number)
     close_section(len(lines))
 
+    resolved = _with_footnotes(claims, definitions, path, findings)
+    keywords = frontmatter.get("keywords") or ()
+    return Page(
+        path=path,
+        kind=page_kind(path),
+        title=frontmatter.get("title") or title_heading or PurePosixPath(path).stem,
+        owner=frontmatter.get("owner"),
+        stale_after=frontmatter.get("stale_after"),
+        keywords=tuple(keywords),
+        lines=lines,
+        sections=[section for section in sections if section.path or section.end >= section.start],
+        claims=resolved,
+        findings=findings,
+        text_lines=text_lines,
+        footnote_lines={claim_id: line for claim_id, (line, _) in definitions.items()},
+        archived=bool(resolved) and all(claim.archived for claim in resolved),
+    )
+
+
+def _with_footnotes(claims: list[Claim], definitions: dict[str, tuple[int, str]], path: str, findings: list[Finding]) -> list[Claim]:
+    """The claims with their footnotes, given each footnote's line and text by claim ID. Adds what doesn't match up to findings."""
     resolved: list[Claim] = []
     seen: set[str] = set()
     for claim in claims:
@@ -223,23 +244,7 @@ def parse_page(text: str, path: str) -> Page:
     for claim_id, (def_line, _) in definitions.items():
         if claim_id not in seen:
             findings.append(Finding("claim-syntax", path, def_line, f"footnote {claim_id} isn't referenced by a claim"))
-
-    keywords = frontmatter.get("keywords") or ()
-    return Page(
-        path=path,
-        kind=page_kind(path),
-        title=frontmatter.get("title") or title_heading or PurePosixPath(path).stem,
-        owner=frontmatter.get("owner"),
-        stale_after=frontmatter.get("stale_after"),
-        keywords=tuple(keywords),
-        lines=lines,
-        sections=[section for section in sections if section.path or section.end >= section.start],
-        claims=resolved,
-        findings=findings,
-        text_lines=text_lines,
-        footnote_lines={claim_id: line for claim_id, (line, _) in definitions.items()},
-        archived=bool(resolved) and all(claim.archived for claim in resolved),
-    )
+    return resolved
 
 
 def parse_footnote(body: str) -> tuple[Footnote | None, str | None]:

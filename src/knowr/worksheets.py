@@ -522,35 +522,14 @@ def _context(
     current = {row[0]: row for row in con.execute(CURRENT_CLAIMS + " ORDER BY v.page, 9, v.claim_id").fetchall()}
     page_rows = _page_entries(con)
 
-    ranked = con.execute(
-        """
-        SELECT kind, page, claim_id, score FROM (
-            SELECT *, fts_main_every_doc.match_bm25(id, ?) AS score FROM doc WHERE kind IN ('claim', 'title', 'heading', 'keywords')
-        ) WHERE score IS NOT NULL
-        """,
-        [query],
-    ).fetchall()
-    claim_scores: dict[str, float] = {}
-    page_scores: dict[str, float] = {}
-    for kind, page, claim_id, score in ranked:
-        if kind == "claim":
-            claim_scores[claim_id] = max(claim_scores.get(claim_id, 0.0), score)
-        else:
-            page_scores[page] = max(page_scores.get(page, 0.0), score)
-
+    claim_scores, page_scores = _scores(con, query)
     candidates: list[tuple[str, str]] = [("claim", claim_id) for claim_id in dict.fromkeys(NAMED.findall(text)) if claim_id in current]
     for path in page_rows if named_pages else ():
         if path in text:
             candidates.append(("page", path))
             candidates += [("claim", claim_id) for claim_id, row in current.items() if row[1] == path]
 
-    previous = dict(con.execute("SELECT path, origin_previous FROM raw_source WHERE origin_previous IS NOT NULL").fetchall())
-    lineage: dict[str, str] = {}
-    for path in raw_paths:
-        seen, walk = {path}, path
-        while (walk := previous.get(walk)) and walk not in seen:
-            seen.add(walk)
-            lineage.setdefault(walk, path)
+    lineage = _lineage(con, raw_paths)
     if lineage:
         cited: dict[str, list[tuple[str, int | None, int | None]]] = {}
         for claim_id, raw_path, line_from, line_to in con.execute(
@@ -570,9 +549,45 @@ def _context(
     candidates += [("claim", claim_id) for claim_id in sorted(ranks, key=lambda key: -ranks[key]) if claim_id in current]
     candidates += [("page", path) for path in sorted(page_scores, key=lambda key: (-page_scores[key], key)) if path in page_rows]
 
-    budget = snapshot.config["tell"]["worksheet_budget"]
+    pages, claims, truncated = _fill(candidates, current, page_rows, snapshot.config["tell"]["worksheet_budget"])
+    return list(pages.values()), list(claims.values()), truncated, len(wanted - set(claims))
+
+
+def _scores(con, query: str) -> tuple[dict[str, float], dict[str, float]]:
+    """How well each claim matches the query, by ID, and each page, by its title, headings, or keywords."""
+    ranked = con.execute(
+        """
+        SELECT kind, page, claim_id, score FROM (
+            SELECT *, fts_main_every_doc.match_bm25(id, ?) AS score FROM doc WHERE kind IN ('claim', 'title', 'heading', 'keywords')
+        ) WHERE score IS NOT NULL
+        """,
+        [query],
+    ).fetchall()
+    claims: dict[str, float] = {}
+    pages: dict[str, float] = {}
+    for kind, page, claim_id, score in ranked:
+        if kind == "claim":
+            claims[claim_id] = max(claims.get(claim_id, 0.0), score)
+        else:
+            pages[page] = max(pages.get(page, 0.0), score)
+    return claims, pages
+
+
+def _lineage(con, raw_paths: list[str]) -> dict[str, str]:
+    """Every earlier version of the sources' files, with the source it leads to."""
+    previous = dict(con.execute("SELECT path, origin_previous FROM raw_source WHERE origin_previous IS NOT NULL").fetchall())
+    lineage: dict[str, str] = {}
+    for path in raw_paths:
+        seen, walk = {path}, path
+        while (walk := previous.get(walk)) and walk not in seen:
+            seen.add(walk)
+            lineage.setdefault(walk, path)
+    return lineage
+
+
+def _fill(candidates: list[tuple[str, str]], current: dict[str, tuple], page_rows: dict[str, dict], budget: int) -> tuple[dict[str, dict], dict[str, dict], bool]:
+    """The pages and claims to show, in order, each claim with its page, up to the budget, and whether it cut them short."""
     used = 0
-    truncated = False
     pages: dict[str, dict] = {}
     claims: dict[str, dict] = {}
     for kind, key in candidates:
@@ -581,17 +596,15 @@ def _context(
         adding = []
         page = current[key][1] if kind == "claim" else key
         if page not in pages:
-            adding.append(("page", page, page_rows[page]))
+            adding.append((pages, page, page_rows[page]))
         if kind == "claim":
-            adding.append(("claim", key, _claim_entry(current[key])))
-        cost = sum(tokens(json.dumps(entry, ensure_ascii=False)) for _, _, entry in adding)
-        if used + cost > budget:
-            truncated = True
-            break
-        used += cost
-        for added_kind, added_key, entry in adding:
-            (claims if added_kind == "claim" else pages)[added_key] = entry
-    return list(pages.values()), list(claims.values()), truncated, len(wanted - set(claims))
+            adding.append((claims, key, _claim_entry(current[key])))
+        used += sum(tokens(json.dumps(entry, ensure_ascii=False)) for _, _, entry in adding)
+        if used > budget:
+            return pages, claims, True
+        for shown, name, entry in adding:
+            shown[name] = entry
+    return pages, claims, False
 
 
 def _tiers(

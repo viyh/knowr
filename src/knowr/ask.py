@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import zip_longest
@@ -176,27 +176,8 @@ def answer(
     query = " ".join((query or "").split())
     if page is not None and (query or map):
         raise AskError("ask takes a page or a query, not both")
-    day = None
-    if as_of is not None:
-        if page is not None or map:
-            raise AskError("as_of works with a query, or alone for every claim then; not with page or map")
-        try:
-            day = date.fromisoformat(as_of) if len(as_of) == 10 else None
-        except ValueError:
-            day = None
-        if day is None:
-            raise AskError(f"as_of must be a date such as 2026-12-01, not {as_of!r}")
-    if folder is not None:
-        if page is not None or map or day is not None:
-            raise AskError("folder works with a query, or alone; not with page, map, or as_of")
-        if not folder.startswith("/") or len(folder) > projects.MAX_FOLDER:
-            raise AskError(f"folder must be an absolute path of at most {projects.MAX_FOLDER} characters")
-    if archived and (map or day is not None or not (query or page is not None)):
-        raise AskError("archived works with a query or a page; not alone, or with map or as_of")
-    if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or not 1 <= budget <= MAX_BUDGET):
-        raise AskError(f"budget must be a whole number from 1 to {MAX_BUDGET}")
-    if isinstance(min_terms, bool) or not isinstance(min_terms, int) or not 1 <= min_terms <= MAX_MIN_TERMS:
-        raise AskError(f"min_terms must be a whole number from 1 to {MAX_MIN_TERMS}")
+    day = _day(as_of, page is not None or map)
+    _check_options(query, page, map, day, folder, archived, budget, min_terms)
     found = None
     shown: tuple[Item, ...] = ()
     named: tuple[list[str], list[str], list[str]] | None = None
@@ -236,6 +217,32 @@ def answer(
         named = [item.claim_id for item in shown if item.claim_id], [item.page for item in shown if item.page], [item.raw_path for item in shown if item.raw_path]
     claims, pages, sources = (tuple(dict.fromkeys(names)) for names in named)
     return Answer(f"{header} (budget {budget}, used {tokens(body)})\n\n{body}", found, shown, claims, pages, sources, spaces=tuple(dict.fromkeys(spaces)))
+
+
+def _day(as_of: str | None, whole: bool) -> date | None:
+    """The day that as_of names. whole says whether a page or the map was asked for, which it doesn't go with."""
+    if as_of is None:
+        return None
+    if whole:
+        raise AskError("as_of works with a query, or alone for every claim then; not with page or map")
+    with suppress(ValueError):
+        if len(as_of) == 10:
+            return date.fromisoformat(as_of)
+    raise AskError(f"as_of must be a date such as 2026-12-01, not {as_of!r}")
+
+
+def _check_options(query: str, page: str | None, map: bool, day: date | None, folder: str | None, archived: bool, budget: int | None, min_terms: int) -> None:
+    if folder is not None:
+        if page is not None or map or day is not None:
+            raise AskError("folder works with a query, or alone; not with page, map, or as_of")
+        if not folder.startswith("/") or len(folder) > projects.MAX_FOLDER:
+            raise AskError(f"folder must be an absolute path of at most {projects.MAX_FOLDER} characters")
+    if archived and (map or day is not None or not (query or page is not None)):
+        raise AskError("archived works with a query or a page; not alone, or with map or as_of")
+    if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or not 1 <= budget <= MAX_BUDGET):
+        raise AskError(f"budget must be a whole number from 1 to {MAX_BUDGET}")
+    if isinstance(min_terms, bool) or not isinstance(min_terms, int) or not 1 <= min_terms <= MAX_MIN_TERMS:
+        raise AskError(f"min_terms must be a whole number from 1 to {MAX_MIN_TERMS}")
 
 
 def _as_of(reads: list[Read], query: str, day: date, budget: int) -> tuple[str, int, list[tuple[str, tuple]]]:

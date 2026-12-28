@@ -164,18 +164,23 @@ def distill(
             return outcome("queued", tries, 0, last)
         grouped = {0: result.get("problems", [])} if len(parts) == 1 else _by_part(result.get("problems", []), answers, parts)
         for number, problems in grouped.items():
-            feedback = "knowr checked that answer and found these problems:\n" + json.dumps(problems, indent=1, ensure_ascii=False)
-            feedback += "\n" + FIXES
-            if any(LINES.fullmatch(problem.get("field") or "") for problem in problems):
-                feedback += " " + ADDITIONS
-            elif any("add_claim of its own" in problem["message"] for problem in problems):
-                feedback += " " + SPLIT
-            if result.get("tries_left") == 1:
-                feedback += " This is the last try: operations that still have problems are left out, and the rest is kept."
+            feedback = _feedback(problems, last_try=result.get("tries_left") == 1)
             messages = [*bases[number], {"role": "assistant", "content": shown[number]}, {"role": "user", "content": feedback}]
             answer, text = asking.ask(number, messages, answers[number])
             if answer is not None:
                 answers[number], shown[number] = answer, text
+
+
+def _feedback(problems: list[dict], last_try: bool) -> str:
+    """What to tell the model of its answer's problems."""
+    feedback = "knowr checked that answer and found these problems:\n" + json.dumps(problems, indent=1, ensure_ascii=False) + "\n" + FIXES
+    if any(LINES.fullmatch(problem.get("field") or "") for problem in problems):
+        feedback += " " + ADDITIONS
+    elif any("add_claim of its own" in problem["message"] for problem in problems):
+        feedback += " " + SPLIT
+    if last_try:
+        feedback += " This is the last try: operations that still have problems are left out, and the rest is kept."
+    return feedback
 
 
 class _Asking:
