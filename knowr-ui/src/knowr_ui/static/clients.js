@@ -4,7 +4,7 @@ import * as api from "./api.js";
 import { press, state, toast } from "./app.js";
 import { asking } from "./configure.js";
 import { connecting, copyable, guide } from "./connect.js";
-import { box, count, date, facts, fill, h, opening } from "./dom.js";
+import { box, count, date, fill, h, opening } from "./dom.js";
 import { info } from "./help.js";
 
 export const IN_SPACE = ["ask", "tell"];
@@ -63,7 +63,7 @@ export function spaceBoxes(client, device, change) {
 }
 
 /** What to ask before a client is removed. */
-export const removing = (client) => client.type === "vacuum" ? "Remove this client? What it sent stays, and a vacuum you add for the same device goes on from there. To only change its token, regenerate it." : "Remove this client?";
+const removing = (client) => client.type === "vacuum" ? "Remove this client? What it sent stays, and a vacuum you add for the same device goes on from there. To only change its token, regenerate it." : "Remove this client?";
 
 /** A form that adds a client in this space, of any type that works for one user, except one that copies for another
  *  knowr, which knowr link connects from there. added takes the client and its token. */
@@ -116,22 +116,22 @@ export async function clientsTab(wanted) {
 
   const settings = (client) => {
     const device = data.devices.find((one) => one.user === client.user && one.name === client.device), boxes = [...permissionBoxes(client, device, data, change)];
-    return [made?.client.id === client.id && token(),
+    return [h("div", { class: "client-actions" },
+        asking("Regenerate token", "", "The current token will stop working. Regenerate it?", "Regenerate", async () => { await show(await api.regenerateToken(client.id)); toast(`${client.name} has a new token`); }),
+        asking("Remove client", "danger", removing(client), "Remove", async () => { await api.removeClient(client.id); toast(`Removed ${client.name}`); await update(); }),
+        client.expires && h("span", { class: "faint" }, `Expires ${date(client.expires)}`)),
+      made?.client.id === client.id && token(),
       h("div", { class: "grids" },
         h("div", null, h("h3", null, "Permissions"), boxes.length ? h("div", { class: "client-permissions" }, boxes.map(([permission, input]) => h("label", null, input, permission))) : h("p", null, client.permissions.join(", "))),
-        h("div", null, h("h3", null, "Spaces"), spaceBoxes(client, device, change))),
-      facts([["Type", client.type], ["Added", date(client.created)], client.expires && ["Expires", date(client.expires)]]),
-      h("div", { class: "device-settings" },
-        asking("Regenerate token", "", "The current token will stop working. Regenerate it?", "Regenerate", async () => { await show(await api.regenerateToken(client.id)); toast(`${client.name} has a new token`); }),
-        asking("Remove client", "danger", removing(client), "Remove", async () => { await api.removeClient(client.id); toast(`Removed ${client.name}`); await update(); }))];
+        h("div", null, h("h3", null, "Spaces"), spaceBoxes(client, device, change)))];
   };
 
   const draw = () => {
     const focused = place.contains(document.activeElement) && document.activeElement.getAttribute("aria-label");
     const several = new Set(data.clients.map((client) => client.user).filter(Boolean)).size > 1;
     const rows = data.clients.map((client) => opening(open === client.id, () => { open = open === client.id ? null : client.id; draw(); }, { name: client.name, "data-reveal": client.id === wanted ? "center" : null },
-      [h("code", null, client.id), ...(several ? [client.user ?? "Everyone"] : []), client.device ?? "None", client.permissions.join(", "), client.expired ? h("span", { class: "problem" }, "Expired") : client.every_space ? "every space" : client.spaces.join(", ")], () => settings(client)));
-    fill(place, rows.length ? table(["Name", "Client ID", ...(several ? ["User"] : []), "Device", "Permissions", "Spaces"], rows, "overview clients") : h("p", { class: "none" }, "No clients yet."));
+      [h("code", null, client.id), ...(several ? [client.user ?? "Everyone"] : []), client.device ?? "None", client.type, [date(client.created), client.expired && h("span", { class: "problem" }, " Expired")]], () => settings(client)));
+    fill(place, rows.length ? table(["Name", "Client ID", ...(several ? ["User"] : []), "Device", "Type", "Added"], rows, "overview clients") : h("p", { class: "none" }, "No clients yet."));
     if (focused) place.querySelector(`[aria-label="${CSS.escape(focused)}"]`)?.focus();
   };
 

@@ -2,7 +2,6 @@
 
 import * as api from "./api.js";
 import { link, may, press, refresh, state } from "./app.js";
-import { removing } from "./clients.js";
 import { guide } from "./connect.js";
 import { box, count, facts, fill, full, h, hostCommand, icon, seconds } from "./dom.js";
 import { TERMS, info } from "./help.js";
@@ -20,7 +19,6 @@ const SVG = "http://www.w3.org/2000/svg";
 
 let offset = 0;
 const opened = new Set();
-let doing = null;
 let switching = null;
 let picking = new Set();
 let finding = null;
@@ -457,26 +455,15 @@ const sessions = (health) => health.parts.filter((part) => part.part === "mcp");
 function connections(health, redraw, update) {
   const act = async (event, run, message) => {
     await press(event.currentTarget, run, message);
-    doing = null;
     await update();
     redraw();
   };
-  const ask = (what) => {
-    doing = what;
-    redraw();
-  };
-  const actions = ({ id, name }) => [
-    h("a", { class: "icon-action", href: link("configuration", "clients", id), "aria-label": `Settings of ${name}`, title: "Settings" }, icon("gear")),
-    h("button", { class: "icon-action remove", "data-act": `remove ${id}`, "aria-label": `Remove ${name}`, title: "Remove", onclick: () => ask(`remove ${id}`) }, icon("erase"))];
-  const sure = (client) => doing === `remove ${client.id}` && h("div", { class: "controls", role: "group", "aria-label": `Remove ${client.name}` }, h("span", null, removing(client)),
-    h("button", { class: "danger", "data-act": doing, onclick: (event) => act(event, () => api.removeClient(client.id), `Removed ${client.name}`) }, "Remove"), h("button", { onclick: () => ask(null) }, "Cancel"));
+  const settings = ({ id, name }) => h("a", { class: "icon-action", href: link("configuration", "clients", id), "aria-label": `Settings of ${name}`, title: "Settings" }, icon("sliders"));
   const leave = (part) => !state.user.admin ? null : part.leaving ? h("span", { class: "faint" }, "Disconnecting")
     : h("button", { class: "mark-hold", "data-act": `disconnect ${part.id}`, onclick: (event) => act(event, () => api.disconnect(part.id), "It ends within a few seconds. Its agent can connect again.") }, icon("out"), "Disconnect");
   const table = (titles, rows) => h("table", { class: "connections" },
     h("thead", null, h("tr", null, titles.map((title) => h("th", { scope: "col" }, title)), h("th", { scope: "col", "aria-label": "Actions" }))),
-    h("tbody", null, rows.map(([cells, doable, below]) => [
-      h("tr", null, cells.map((cell, at) => h("td", { "data-label": titles[at] }, cell)), h("td", null, h("div", { class: "controls" }, doable))),
-      below && h("tr", { class: "below" }, h("td", { colspan: String(titles.length + 1) }, below))])));
+    h("tbody", null, rows.map(([cells, doable]) => h("tr", null, cells.map((cell, at) => h("td", { "data-label": titles[at] }, cell)), h("td", null, h("div", { class: "controls" }, doable))))));
   const named = (name, note) => [h("strong", null, name), note && [" ", h("span", { class: "faint" }, note)]];
   const several = new Set(health.clients.map((client) => client.user).filter(Boolean)).size > 1;
   const clients = [...health.clients].sort((a, b) => (b.last_used ?? "").localeCompare(a.last_used ?? ""));
@@ -491,7 +478,7 @@ function connections(health, redraw, update) {
     h("h3", null, "Clients"),
     clients.length === 0 ? none("No clients yet.") : longList("connections", MANY, clients, (shown) => table(["Client ID", "Name", "Software", "Version", ...(several ? ["User"] : []), "Device", "Last used", "Calls, 7 days"], shown.map((client) => [[
       h("code", null, client.id), named(client.name), client.recent?.client ?? "-", client.recent?.version ?? "-", ...(several ? [client.user ?? "Everyone"] : []), client.device ?? "None",
-      client.expired ? h("span", { class: "problem" }, "Expired") : client.last_used ? since(client.last_used, " ago") : "Never", (client.recent?.requests ?? 0).toLocaleString()], actions(client), sure(client)])), redraw),
+      client.expired ? h("span", { class: "problem" }, "Expired") : client.last_used ? since(client.last_used, " ago") : "Never", (client.recent?.requests ?? 0).toLocaleString()], settings(client)])), redraw),
     h("p", { class: "more" }, h("a", { href: link("configuration", "clients") }, "Connect an agent or add a client")),
     open.length > 0 && [h("h3", null, "Sessions"), longList("sessions", MANY, open, (shown) => table(["Client", "Connected for", "Calls"], shown.map((part) => [[
       named(part.client ?? part.state.client ?? "An MCP client", part.version), since(part.started), part.state.calls.toLocaleString()], leave(part)])), redraw)],

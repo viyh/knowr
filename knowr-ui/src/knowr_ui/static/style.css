@@ -669,12 +669,9 @@ button.copy { flex: none; width: 34px; min-height: 34px; padding: 0; justify-con
 .facts-list.services { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin: 0 0 16px; }
 .services .faint { font-size: 12.5px; overflow-wrap: anywhere; }
 .connections code { white-space: nowrap; }
-.connections .below td { padding-top: 0; border-top: 0; }
 .icon-action { display: grid; place-items: center; width: 30px; min-height: 30px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--accent); }
 .controls .icon-action { padding: 0; }
 .icon-action:hover { background: var(--accent-wash); }
-.icon-action.remove { color: var(--soft); }
-.icon-action.remove:hover { background: var(--remove-wash); color: var(--remove); }
 .facts-list.single { display: flex; flex-wrap: wrap; gap: 9px clamp(20px, 5%, 56px); }
 .facts-list.single > div { white-space: nowrap; }
 .facts-list .change { margin-left: 14px; font-size: 13px; }
@@ -828,6 +825,7 @@ input.code { width: 190px; text-transform: uppercase; }
 .clients .opened { font-size: 13.5px; }
 .clients .opened .made { margin: 6px 0 14px; }
 .clients .opened h3 { margin-bottom: 5px; }
+.client-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 6px 0 16px; }
 .clients > thead th:first-child { width: 26%; }
 .picking td { border-top: 0; }
 .device-settings { display: flex; flex-wrap: wrap; gap: 14px 36px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13.5px; }
