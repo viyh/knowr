@@ -95,6 +95,28 @@ export const opening = (open, toggle, { name, ...props }, cells, more) => [
     h("th", { scope: "row" }, h("button", { class: "name", "aria-expanded": String(open), onclick: toggle }, icon("chevron"), name)), cells.map((cell) => h("td", null, cell))),
   open && h("tr", { class: "opened" }, h("td", { colspan: String(cells.length + 1) }, more()))];
 
+/** The boxes that were opened or closed, by their keys. */
+export const folds = new Map();
+
+/** A box that opens from its line. What's in it is made when it's opened. first says whether it starts open. */
+export function fold(key, look, line, inside, first = false) {
+  const make = () => {
+    const open = folds.get(key) ?? first;
+    return h("section", { class: `fold ${look}${open ? " open" : ""}` },
+      h("button", { class: "fold-line", "data-key": key, "aria-expanded": String(open), onclick: () => {
+        folds.set(key, !open);
+        const next = make();
+        box.replaceWith(next);
+        box = next;
+        box.querySelector("button").focus();
+      } }, icon("chevron"), line), open && h("div", { class: "fold-body" }, inside()));
+  };
+  let box = make();
+  return box;
+}
+/** The line of such a box: its title, what it's about, and how many it has. */
+export const titled = (title, note, total) => [h("span", { class: "titled" }, h("strong", null, title), " ", h("span", { class: "soft" }, note)), total && h("span", { class: "faint" }, total)];
+
 /** The name of knowr's container, for commands. */
 export const CONTAINER = document.querySelector('meta[name="knowr-container"]').content;
 

@@ -4,7 +4,7 @@ import * as api from "./api.js";
 import { press, state, toast } from "./app.js";
 import { asking } from "./configure.js";
 import { connecting, copyable, guide } from "./connect.js";
-import { box, date, fill, h, icon, opening } from "./dom.js";
+import { box, date, fill, fold, h, icon, opening, titled } from "./dom.js";
 import { info } from "./help.js";
 
 export const IN_SPACE = ["ask", "tell"];
@@ -132,8 +132,8 @@ function adding(types, added) {
     note, h("button", { class: "primary" }, "Add client"));
 }
 
-/** The Clients tab: each client, the steps that connect an agent, and a form that adds a client. The row of the client
- *  with this ID is open at first. */
+/** The Clients tab: each client, a form that adds a client, and the steps that connect an agent, which start closed. The
+ *  row of the client with this ID is open at first. */
 export async function clientsTab(wanted) {
   const place = h("div");
   let open = wanted, made = null, data;
@@ -173,7 +173,7 @@ export async function clientsTab(wanted) {
   draw();
   return [
     box(["Clients ", info("clients")], { beside: guide("connecting-agents.md#your-clients", "Clients, and what each may do") }, place),
-    box("Connect an agent", {}, connecting(agents)),
     box("Add a client", {}, adding(data.types, show)),
+    fold("connect an agent", "", titled("Connect an agent", "The steps for each kind of agent"), () => connecting(agents)),
   ];
 }

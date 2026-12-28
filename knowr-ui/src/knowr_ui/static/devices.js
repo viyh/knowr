@@ -5,7 +5,7 @@ import { press, state, toast } from "./app.js";
 import { applying, changing, givenIn, having, IN_SPACE, lacking, listing, permissionTable, permitted, redraw, table, typed } from "./clients.js";
 import { asking } from "./configure.js";
 import { copyable, docs, guide } from "./connect.js";
-import { count, fill, h, icon } from "./dom.js";
+import { count, fill, fold, folds, h, icon, titled } from "./dom.js";
 import { since } from "./health.js";
 import { heading, sentence } from "./views.js";
 
@@ -13,28 +13,9 @@ import { heading, sentence } from "./views.js";
 const NAMED = 3;
 const joined = (names) => names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
 
-/** What the page shows: by device or by space, the words it's filtered by, the boxes that were opened or closed, the
- *  device setup code of the request that's being looked at, and the name of a device that was approved, until it's there. */
-const view = { by: "device", words: "", open: new Map(), request: null, arriving: null };
-
-/** A box that opens from its line. What's in it is made when it's opened. first says whether it starts open. */
-function fold(key, look, line, inside, first = false) {
-  const make = () => {
-    const open = view.open.get(key) ?? first;
-    return h("section", { class: `fold ${look}${open ? " open" : ""}` },
-      h("button", { class: "fold-line", "data-key": key, "aria-expanded": String(open), onclick: () => {
-        view.open.set(key, !open);
-        const next = make();
-        box.replaceWith(next);
-        box = next;
-        box.querySelector("button").focus();
-      } }, icon("chevron"), line), open && h("div", { class: "fold-body" }, inside()));
-  };
-  let box = make();
-  return box;
-}
-/** The line of a box in a device's: its title, what it's about, and how many it has. */
-const titled = (title, note, total) => [h("span", { class: "titled" }, h("strong", null, title), " ", h("span", { class: "soft" }, note)), total && h("span", { class: "faint" }, total)];
+/** What the page shows: by device or by space, the words it's filtered by, the device setup code of the request
+ *  that's being looked at, and the name of a device that was approved, until it's there. */
+const view = { by: "device", words: "", request: null, arriving: null };
 
 /** A box that says how to connect a device, takes the device setup code it shows, and then shows what that's for. It
  *  starts open if a request is waiting. */
@@ -123,7 +104,7 @@ export async function devicesView() {
     data = { devices, types, needs, clients, waiting, several, on: (device) => clients.filter((client) => client.user === device.user && client.device === device.name) };
     const arrived = devices.find((device) => device.name === view.arriving);
     if (!arrived) return;
-    view.open.set(arrived.id, true);
+    folds.set(arrived.id, true);
     [view.by, view.arriving] = ["device", null];
   };
   const update = async () => { await load(); draw(); };
