@@ -325,11 +325,6 @@ def _line(lines: Mapping[KeyPath, int], path: KeyPath) -> int | None:
         path = path[:-1]
 
 
-def defrag_guide() -> str:
-    """The guide for defragging claims and pages."""
-    return files("knowr").joinpath("schemas", "defrag.md").read_text()
-
-
-def instructions() -> str:
-    """The interpretation guide that agents get with every worksheet."""
-    return files("knowr").joinpath("schemas", "instructions.md").read_text()
+def prompt(name: str) -> str:
+    """What a model or an agent is told to do with a worksheet: distill, for turning sources into claims, or defrag."""
+    return files("knowr").joinpath("prompts", f"{name}.md").read_text(encoding="utf-8")

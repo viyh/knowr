@@ -47,7 +47,7 @@ class Direct(Client):
 
     def get(self, *parts: str, query=None):
         if parts[0] == "schema":
-            return {"text": files.defrag_guide()} if parts[1] == "defrag" else files.schema(parts[1])
+            return {"text": files.prompt("defrag")} if parts[1] == "defrag" else files.schema(parts[1])
         assert parts[2] == "origins"
         return {"origins": list(self.service.origins(self.space(parts[1]), parts[3]).values())}
 
@@ -171,7 +171,7 @@ class Person:
     def distill(self) -> None:
         name, entry = self.model
         while queued := self.queued():
-            outcome = answers.distill(self.client, "me", name, entry, queued[0], files.instructions(), files.schema("operations"))
+            outcome = answers.distill(self.client, "me", name, entry, queued[0], files.prompt("distill"), files.schema("operations"))
             self.calls += len(outcome.replies)
             for reply in outcome.replies:
                 self.log.append(reply["text"])

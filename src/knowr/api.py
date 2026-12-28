@@ -69,9 +69,9 @@ async def schema(request: Request) -> JSONResponse:
     if name not in SCHEMAS:
         raise ApiError(404, f"there's no schema named {name!r}; there are {', '.join(SCHEMAS)}")
     if name == "instructions":
-        return JSONResponse({"instructions": INTERPRET, "text": files.instructions()})
+        return JSONResponse({"instructions": INTERPRET, "text": files.prompt("distill")})
     if name == "defrag":
-        return JSONResponse({"instructions": DEFRAG_INSTRUCTIONS, "text": files.defrag_guide()})
+        return JSONResponse({"instructions": DEFRAG_INSTRUCTIONS, "text": files.prompt("defrag")})
     return JSONResponse(files.schema(name))
 
 

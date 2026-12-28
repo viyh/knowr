@@ -164,7 +164,7 @@ class LocalClient:
 
 
 def run_model(name: str, entry: dict, cases: list[dict], label: str) -> int:
-    guide, schema = files.instructions(), files.schema("operations")
+    guide, schema = files.prompt("distill"), files.schema("operations")
     results = []
     with tempfile.TemporaryDirectory() as scratch:
         for case in cases:

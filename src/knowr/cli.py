@@ -916,17 +916,10 @@ def cmd_hook(args: argparse.Namespace) -> int:
 
 
 def cmd_schema(args: argparse.Namespace) -> int:
-    from knowr.files import schema
+    from knowr.files import prompt, schema
 
-    if args.name == "instructions":
-        from knowr.files import instructions
-
-        print(instructions(), end="")
-        return 0
-    if args.name == "defrag":
-        from knowr.files import defrag_guide
-
-        print(defrag_guide(), end="")
+    if name := {"instructions": "distill", "defrag": "defrag"}.get(args.name):
+        print(prompt(name), end="")
         return 0
     print(json.dumps(schema(args.name), indent=2))
     return 0

@@ -11,6 +11,7 @@
 | [tests/](../tests/) | Tests for the core and the host scripts |
 | [spec/](../spec/README.md) | How knowr works, one topic per file. Where the code and the spec differ, the spec wins. |
 | [src/knowr/schemas/](../src/knowr/schemas/) | JSON Schemas for knowr's files and contracts |
+| [src/knowr/prompts/](../src/knowr/prompts/) | What a model or an agent is told when it distills or defrags |
 | [eval/](../eval/) | Eval cases and fixtures |
 
 ## Building and testing
