@@ -24,12 +24,12 @@ export const changing = (update) => async (send, message) => {
 
 export const table = (heads, rows, look = "") => h("table", { class: look }, h("thead", null, h("tr", null, heads.map((head) => h("th", { scope: "col", class: PERMISSIONS.includes(head) ? "permission" : null }, head)))), h("tbody", null, rows));
 
-/** A check box for a permission. note says more about it, and idle why it has no effect: a lock takes its place when it's
- *  off. The others with it wait until a change is saved. */
-export const permitted = (permission, whose, { on, fixed, note, idle, change }) => idle && !on
+/** A check box for a permission. key names it among all on the page, for redraw. note says more about it, and idle why
+ *  it has no effect: a lock takes its place when it's off. The others with it wait until a change is saved. */
+export const permitted = (permission, whose, { key, on, fixed, note, idle, change }) => idle && !on
   ? h("span", { class: "lock", role: "img", title: idle, "aria-label": `${permission} for ${whose}: ${idle}` }, icon("lock"))
   : h("input", {
-    type: "checkbox", checked: on, disabled: fixed, class: idle ? "idle" : null, title: (idle && `No effect: ${idle}`) || note || null, "aria-label": `${permission} for ${whose}`,
+    type: "checkbox", "data-key": `${key} ${permission}`, checked: on, disabled: fixed, class: idle ? "idle" : null, title: (idle && `No effect: ${idle}`) || note || null, "aria-label": `${permission} for ${whose}`,
     onchange: (event) => {
       event.target.dataset.changed = "";
       for (const box of event.target.closest(".permissions").querySelectorAll("input")) box.disabled = true;
@@ -53,17 +53,24 @@ export function listing(key, items, row, noun, around = (rows) => rows) {
   return place;
 }
 
-/** Draws a place again, and puts the focus back where it was, or on the next box in its row if that's gone. */
+/** Draws a place again, and puts the focus back on what has the same data-key, or on another box in its row if
+ *  that's gone. */
 export function redraw(place, draw) {
   const at = place.contains(document.activeElement) ? document.activeElement : place.querySelector("[data-changed]");
-  const same = [at, ...at?.closest("tr, .fold-row")?.querySelectorAll("input") ?? []].map((one) => one?.dataset.key ? `[data-key="${CSS.escape(one.dataset.key)}"]` : one?.ariaLabel && `[aria-label="${CSS.escape(one.ariaLabel)}"]`).filter(Boolean);
+  const same = [at, ...at?.closest("tr, .fold-row")?.querySelectorAll("input") ?? []].map((one) => one?.dataset.key).filter(Boolean);
   draw();
-  same.map((one) => place.querySelector(one)).find(Boolean)?.focus();
+  same.map((key) => place.querySelector(`[data-key="${CSS.escape(key)}"]`)).find(Boolean)?.focus();
 }
+
+/** Spaces' names in order: the user's, and then the others by name. */
+const ordered = (names) => {
+  const kind = new Map(state.spaces.map((space) => [space.name, space.kind]));
+  return names.sort((one, other) => (kind.get(other) === "user") - (kind.get(one) === "user") || one.localeCompare(other));
+};
 
 /** What a device can do in each space it has, as far as its user's role lets it, its own first. */
 export const applying = (device) => new Map([...(device.space ? [[device.space, IN_SPACE]] : []),
-  ...Object.entries(device.spaces).map(([space, permissions]) => [space, permissions.filter((permission) => device.can_have[space]?.includes(permission))])]);
+  ...ordered(Object.keys(device.spaces)).map((space) => [space, device.spaces[space].filter((permission) => device.can_have[space]?.includes(permission))])]);
 export const having = (device, permission) => [...applying(device)].filter(([, permissions]) => permissions.includes(permission)).map(([space]) => space);
 
 /** What a permission needs that a device doesn't have in a space where it has these. */
@@ -76,19 +83,19 @@ export const givenIn = (client, space) => client.spaces[space] ?? client.every_s
  *  permission that its type can have. They change it at once. */
 export function permissionTable(client, device, { types, needs }, change) {
   const { most, on_device: placed, shared } = types[client.type], can = device && applying(device);
-  const spaces = device ? [...can.keys()] : [...new Set([...(shared ? state.spaces.map((space) => space.name) : []), ...Object.keys(client.spaces)])];
-  const boxes = (called, given, idle, send) => most.map((permission) => {
+  const spaces = device ? [...can.keys()] : ordered([...new Set([...(shared ? state.spaces.map((space) => space.name) : []), ...Object.keys(client.spaces)])]);
+  const boxes = (key, called, given, idle, send) => most.map((permission) => {
     const on = given.includes(permission), next = most.filter((one) => one === permission ? !on : given.includes(one));
-    return h("td", { class: "permission" }, permitted(permission, `${client.name} in ${called}`, { on, idle: idle(permission),
+    return h("td", { class: "permission" }, permitted(permission, `${client.name} in ${called}`, { key: `${client.id} ${key}`, on, idle: idle(permission),
       change: () => change(() => api.changeClient(client.id, send(next)), next.length ? `${client.name} can ${next.join(", ")} in ${called}` : `${client.name} can't use ${called} now`) }));
   });
   const row = (space) => {
     const lacks = (permission) => can ? lacking(can.get(space), permission, needs) : [], missing = IN_SPACE.filter((one) => most.some((permission) => lacks(permission).includes(one)));
     return h("tr", null, h("th", { scope: "row" }, space, missing.length > 0 && h("small", null, `${device.name} can't ${missing.join(" or ")} here`)),
-      boxes(space, givenIn(client, space), (permission) => lacks(permission).length > 0 && `${device.name} can't ${lacks(permission).join(" or ")} in ${space}`, (next) => ({ spaces: { [space]: next } })));
+      boxes(space, space, givenIn(client, space), (permission) => lacks(permission).length > 0 && `${device.name} can't ${lacks(permission).join(" or ")} in ${space}`, (next) => ({ spaces: { [space]: next } })));
   };
   const fresh = (placed || shared) && h("tr", { class: "every" }, h("th", { scope: "row" }, "New spaces", h("small", null, `what it gets when ${device ? `${device.name} gets another space` : "there's another space"}`)),
-    boxes("new spaces", client.every_space, () => null, (next) => ({ every_space: next })));
+    boxes("*", "new spaces", client.every_space, () => null, (next) => ({ every_space: next })));
   return listing(`${client.id} spaces`, spaces, row, "spaces", (rows) => table([`What ${client.name} can do in each space`, ...most], [rows, fresh], "permissions"));
 }
 

@@ -110,7 +110,7 @@ const few = (names) => names.length === 0 ? h("span", { class: "faint" }, "-") :
   names.length > NAMED && h("span", { class: "faint", title: names.join(", ") }, ` +${names.length - NAMED}`)];
 
 /** A menu that adds what's picked to a device or a space. */
-const adding = (label, whose, names, add) => names.length > 0 && h("select", { class: "adding", "aria-label": `${label} to ${whose}`, onchange: (event) => { event.target.disabled = true; add(event.target.value); } }, h("option", { value: "" }, label), found(names).map((name) => h("option", null, name)));
+const adding = (label, key, whose, names, add) => names.length > 0 && h("select", { class: "adding", "data-key": key, "aria-label": `${label} to ${whose}`, onchange: (event) => { event.target.disabled = true; add(event.target.value); } }, h("option", { value: "" }, label), found(names).map((name) => h("option", null, name)));
 
 export async function devicesView() {
   const page = h("div", { class: "column wide" });
@@ -137,7 +137,7 @@ export async function devicesView() {
     const missing = IN_SPACE.filter((one) => !could.includes(one));
     return { note: missing.length > 0 && h("small", null, `${device.user}'s role can't ${missing.join(" or ")} here`), boxes: IN_SPACE.map((permission) => {
       const on = has.includes(permission), next = IN_SPACE.filter((one) => one === permission ? !on : has.includes(one));
-      return permitted(permission, `${called(device)} in ${space}`, { on, fixed: own, note: own && "A device can always ask and tell its own space", idle: missing.includes(permission) && `${device.user}'s role in ${space} can't ${permission}`,
+      return permitted(permission, `${called(device)} in ${space}`, { key: `${device.id} ${space}`, on, fixed: own, note: own && "A device can always ask and tell its own space", idle: missing.includes(permission) && `${device.user}'s role in ${space} can't ${permission}`,
         change: () => change(() => api.changeDevice(device.id, { spaces: { [space]: next } }), next.length ? `${device.name} can ${next.join(", ")} in ${space}` : `${device.name} doesn't have ${space} now`) });
     }) };
   };
@@ -158,10 +158,10 @@ export async function devicesView() {
     h("span", { class: "client-can" }, summary(client, device)), h("span", { class: "faint when" }, client.last_used ? since(client.last_used, " ago") : "Never used")], () => permissionTable(client, device, data, change));
 
   const settings = (device) => {
-    const name = h("input", { value: device.name, required: true, maxlength: "32", "aria-label": `Name of ${device.name}`, ...typed });
-    const folder = h("input", { required: true, placeholder: "~/src/kiln-app", "aria-label": `Public folder on ${device.name}`, ...typed });
+    const name = h("input", { value: device.name, required: true, maxlength: "32", "data-key": `${device.id} name`, "aria-label": `Name of ${device.name}`, ...typed });
+    const folder = h("input", { required: true, placeholder: "~/src/kiln-app", "data-key": `${device.id} folder`, "aria-label": `Public folder on ${device.name}`, ...typed });
     const folders = (list, message) => change(() => api.changeDevice(device.id, { public_folders: list }), message);
-    const form = (field, button, send) => h("form", { class: "controls", onsubmit: (event) => { event.preventDefault(); send(field.value.trim()); } }, field, h("button", null, button));
+    const form = (field, button, send) => h("form", { class: "controls", onsubmit: (event) => { event.preventDefault(); send(field.value.trim()); } }, field, h("button", { "data-key": `${device.id} ${button}` }, button));
     return h("div", { class: "device-settings" },
       h("div", null, h("h3", null, "Name"), form(name, "Rename", (renamed) => change(() => api.changeDevice(device.id, { name: renamed }), "Device renamed"))),
       h("div", null, h("h3", { title: "Folders whose files other people can read, such as a public repository's. Sessions there get only what belongs to that project." }, "Public folders"),
@@ -177,7 +177,7 @@ export async function devicesView() {
     const notes = [data.several && device.user, device.here && "knowr runs here"].filter(Boolean).join(", ");
     return fold(device.id, "device", [icon("laptop"), h("span", { class: "fold-cells" }, h("span", { class: "called" }, h("strong", null, view.words && matching(device.name) ? h("mark", null, device.name) : device.name), notes && h("small", null, notes)),
       cell("Can ask", "spaces", few(having(device, "ask"))), cell("Can tell", "spaces", few(having(device, "tell"))), cell("Clients", "many", String(clients.length)), cell("Last used", "when", last ? since(last, " ago") : "Never"))], () => {
-      const kind = kinds(), spaces = found([device.space, ...Object.keys(device.spaces).sort((one, other) => (kind.get(other) === "user") - (kind.get(one) === "user") || one.localeCompare(other))].filter(Boolean));
+      const kind = kinds(), spaces = found([...applying(device).keys()]);
       const row = (space) => {
         const { note, boxes } = inSpace(device, space);
         return h("tr", null, h("th", { scope: "row" }, space, note), h("td", { class: "faint" }, space === device.space ? "device" : kind.get(space) ?? ""), boxes.map((box) => h("td", { class: "permission" }, box)));
@@ -185,7 +185,7 @@ export async function devicesView() {
       return [
         fold(`${device.id} spaces`, "", titled(`What ${device.name} can do`, "The limit for every client on it", count(spaces.length, "space")), () => [
           listing(`${device.id} spaces`, spaces, row, "spaces", (rows) => table(["Space", "Kind", ...IN_SPACE], rows, "permissions")),
-          adding("Add space", device.name, Object.keys(device.can_have).filter((space) => !(space in device.spaces)), (space) => give(device, space))], true),
+          adding("Add space", `${device.id} add`, device.name, Object.keys(device.can_have).filter((space) => !(space in device.spaces)), (space) => give(device, space))], true),
         fold(`${device.id} clients`, "", titled(`Clients on ${device.name}`, `Each can do as much as ${device.name}, or less. A lock or a dim tick means ${device.name} can't.`, count(clients.length, "client")), () => clients.length
           ? listing(`${device.id} clients`, [...clients].sort((one, other) => (view.words ? matching(other.name) - matching(one.name) : 0) || one.name.localeCompare(other.name)), (client) => onDevice(client, device), "clients") : h("p", { class: "faint" }, "No clients"), true),
         fold(`${device.id} settings`, "", titled("Settings", device.here ? "Name and public folders" : "Name, public folders, and removing it"), () => settings(device))];
@@ -205,7 +205,7 @@ export async function devicesView() {
           return h("div", { class: "fold-row permissions" }, h("span", { class: "who" }, h("strong", null, called(device)), " ", h("span", { class: "faint" }, count(data.on(device).length, "client")), note), boxes.map((box, place) => h("label", null, box, IN_SPACE[place])));
         };
         return [devices.length ? listing(`${space.id} devices`, found(devices.map(called)).map((name) => devices.find((device) => called(device) === name)), row, "devices") : h("p", { class: "faint" }, "No devices"),
-          adding("Add device", space.name, others.map(called), (name) => give(others.find((device) => called(device) === name), space.name))];
+          adding("Add device", `${space.id} add`, space.name, others.map(called), (name) => give(others.find((device) => called(device) === name), space.name))];
       });
     });
   };
