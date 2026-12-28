@@ -1,5 +1,5 @@
-"""Devices that ask to connect. Each gets a short code to show, and someone who is signed in types it to say what's
-connected. A request is kept only in memory, and only its device, with a secret of its own, picks up the tokens, once."""
+"""Devices that ask to connect. Each gets a device setup code to show, and someone who is signed in enters it to say
+what's connected. A request is kept only in memory, and only its device, with a secret of its own, picks up the tokens, once."""
 
 import hmac
 import re
@@ -16,7 +16,7 @@ from knowr.instance import SPACE_NAME
 from knowr.passwords import Tries
 
 LETTERS = "BCDFGHJKLMNPQRSTVWXZ"
-"""What a code is made of: nothing that spells a word, or looks like something else."""
+"""What a device setup code is made of: nothing that spells a word, or looks like something else."""
 LENGTH = 8
 LASTS = 10 * 60
 """Seconds until a request ends by itself."""
@@ -123,15 +123,15 @@ class Requests:
         return request, secret
 
     def count(self) -> int:
-        """How many wait for someone to type their code."""
+        """How many wait for someone to enter their device setup code."""
         with self._lock:
             self._sweep()
             return len(self._waiting())
 
     @contextmanager
     def typed(self, code: str, user: str) -> Iterator[Request]:
-        """The request with this code, which nothing else decides or picks up in the meantime. After a few wrong codes, a
-        user has to wait."""
+        """The request with this device setup code, which nothing else decides or picks up in the meantime. After a few
+        wrong ones, a user has to wait."""
         wanted = re.sub(r"[\s-]", "", code).upper()
         with self._lock:
             self._sweep()
@@ -139,7 +139,7 @@ class Requests:
             found = next((request for request in self._waiting() if hmac.compare_digest(request.code.encode(), wanted.encode())), None)
             if found is None:
                 self._tries.wrong(user)
-                raise Gone("no request has that code. Check it on the device's screen; it works once, for 10 minutes")
+                raise Gone("no request has that device setup code. Check it on the device's screen; it works once, for 10 minutes")
             self._tries.right(user)
             yield found
             if found.decided:
@@ -170,7 +170,7 @@ def _code() -> str:
 
 
 def shown(code: str) -> str:
-    """A code as it's shown, in two halves."""
+    """A device setup code as it's shown, in two halves."""
     return f"{code[: LENGTH // 2]}-{code[LENGTH // 2 :]}"
 
 

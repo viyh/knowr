@@ -167,7 +167,7 @@ def _device_options(commands: Any) -> None:
     device = commands.add_parser("device", help="manage your devices, and what each one can do in which spaces")
     device_actions = device.add_subparsers(dest="action", metavar="ACTION", required=True)
     device_actions.add_parser("list", help="list devices, with the spaces that each can ask and tell, and the clients on it")
-    approved = device_actions.add_parser("approve", help="approve a device's request to connect, by the code on its screen")
+    approved = device_actions.add_parser("approve", help="approve a device's request to connect, by the device setup code on its screen")
     approved.add_argument("code", help="such as WDJB-MJHT")
     approved.add_argument("--name", help="call it this, in place of the name it gives itself")
     approved.add_argument("--yes", action="store_true", help="don't ask first")
@@ -722,7 +722,7 @@ def _approve_device(client: Client, args: argparse.Namespace) -> int:
     for one in found["clients"]:
         print(f"{one['label']}: {', '.join(one['permissions'])}" + (f". It's {one['replaces']}, which gets a new token. The old one stops working." if one["replaces"] else ""))
     if not args.yes:
-        print("Approve it only if you started this, and the code is on that device's screen now.")
+        print("Approve it only if you started this, and the device setup code is on that device's screen now.")
         if input("Approve it? [y/N] ").strip().lower() not in ("y", "yes"):
             client.post("admin", "requests", "refuse", body={"code": args.code})
             print("Refused.")
@@ -1607,7 +1607,7 @@ def cmd_link(args: argparse.Namespace) -> int:
             print("That knowr didn't answer, or couldn't end the token, so it may still work there. On its computer, find the client of type copy for this device with knowr client list, and end it with knowr client remove NAME.")
     elif args.url:
         if sys.stdin.isatty():
-            raise UsageError("give the token on standard input, with a certificate authority after it if it needs one; the knowr command that knowr install puts on your computer gets one with a code")
+            raise UsageError("give the token on standard input, with a certificate authority after it if it needs one; the knowr command that knowr install puts on your computer gets one with a device setup code")
         token, _, certificate = sys.stdin.read().partition("\n")
         body = {"url": args.url, "rules": args.rules, **({"certificate": certificate} if certificate.strip() else {})}
         if not token.strip():

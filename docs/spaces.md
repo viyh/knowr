@@ -62,18 +62,18 @@ Give the folder's real path, as `pwd -P` prints it there. A session that opens i
 
 A laptop with a knowr of its own can keep copies of the spaces that it can `ask` on another knowr, and answer from them while that one is off or out of reach. It has to reach the other one [over HTTPS](https.md) to get them.
 
-1. On the laptop, link to that knowr, which shows a code:
+1. On the laptop, link to that knowr, which shows a device setup code:
 
    ```bash
    knowr link https://knowr.example.com --rules
    ```
 
-2. On the device with the other knowr, type the code within 10 minutes, under **Devices** in the web UI's user menu, or with `knowr device approve CODE`. The laptop gets your `user` space. Give it others there, or with `knowr device set laptop2 --space kiln-app`.
+2. On the device with the other knowr, enter the device setup code within 10 minutes, under **Devices** in the web UI's user menu, or with `knowr device approve CODE`. The laptop gets your `user` space. Give it others there, or with `knowr device set laptop2 --space kiln-app`.
 
 - **`--rules`** makes rules in the copies apply to the laptop's agents. Without it, they're notes like any other.
 - **A certificate that you made yourself,** or one from a private authority, needs `--ca-file FILE`, with that certificate or the authority's. knowr runs in a container, which can't see what the laptop trusts.
 - **The copies are of every space the laptop can `ask` there,** so [change those](#choose-what-a-device-can-do) to change what's copied.
-- **Where nobody can type a code,** make a token with `knowr client add copy --type copy --device laptop2` on the device with the other knowr. Keep it in a file that only you can read, and add `--token-file FILE`.
+- **Where nobody can enter a device setup code,** make a token with `knowr client add copy --type copy --device laptop2` on the device with the other knowr. Keep it in a file that only you can read, and add `--token-file FILE`.
 - **Copies follow within a minute** while the other knowr answers. What's erased there, or taken from the laptop, is deleted here too.
 - **A copy can only be asked.** Tell and change things on the knowr that keeps the space.
 - **An old copy says so.** After a week without reaching the other knowr, answers from a copy give its age.
@@ -95,7 +95,7 @@ laptop1 keeps the knowledge. laptop2 has a knowr of its own, so it works on a tr
    knowr device set laptop1 --space kiln-app --allow ask --allow tell
    ```
 
-2. **On laptop2,** link to it, which shows a code. With [a certificate that you made](https.md), add `--ca-file ~/knowr.crt`:
+2. **On laptop2,** link to it, which shows a device setup code. With [a certificate that you made](https.md), add `--ca-file ~/knowr.crt`:
 
    ```bash
    knowr link https://knowr.example.com --rules

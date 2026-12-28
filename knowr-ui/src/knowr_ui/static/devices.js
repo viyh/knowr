@@ -3,7 +3,7 @@
 import * as api from "./api.js";
 import { press, state, toast } from "./app.js";
 import { asking } from "./configure.js";
-import { guide } from "./connect.js";
+import { copyable, docs, guide } from "./connect.js";
 import { count, fill, h, icon } from "./dom.js";
 import { since } from "./health.js";
 import { heading, sentence } from "./views.js";
@@ -16,20 +16,23 @@ const joined = (names) => names.length < 3 ? names.join(" and ") : `${names.slic
 const typed = { autocomplete: "off", autocapitalize: "none", spellcheck: "false" };
 
 /** What the page shows: by device or by space, the words it's filtered by, the row that's open, the lists shown whole,
- *  the client whose spaces are being picked, the code of the request that's being looked at, and the name of a device
- *  that was approved, until it's there. */
+ *  the client whose spaces are being picked, the device setup code of the request that's being looked at, and the name
+ *  of a device that was approved, until it's there. */
 const view = { by: "device", words: "", open: null, whole: new Set(), picking: null, request: null, arriving: null };
 
-/** A box that takes the code of a request to connect, and then shows what it's for. */
+/** A box that says how to connect a device, takes the device setup code it shows, and then shows what that's for. */
 function connecting(waiting, update) {
   const place = h("div");
   const problem = h("p", { class: "problem", role: "alert" });
-  const code = h("input", { class: "code", required: true, maxlength: "16", placeholder: "WDJB-MJHT", "aria-label": "Code", ...typed, autocapitalize: "characters" });
+  const code = h("input", { class: "code", required: true, maxlength: "16", placeholder: "WDJB-MJHT", ...typed, autocapitalize: "characters" });
   const start = () => {
     view.request = null;
     code.value = "";
-    fill(place, h("form", { class: "controls", onsubmit: (event) => { event.preventDefault(); look(); } },
-      h("h2", null, "Connect a device"), h("span", null, "Type the code it shows"), code, h("button", null, "Continue"), waiting > 0 && h("span", { class: "faint" }, `${count(waiting, "request")} ${waiting === 1 ? "is" : "are"} waiting`)));
+    fill(place, h("h2", null, "Connect a device"), h("ol", { class: "setup" },
+      h("li", null, h("p", null, "On the other device, run this, with your knowr's HTTPS address in place of the example:"), copyable("knowr connect claude-code --url https://knowr.example.com --apply"),
+        h("p", { class: "guides" }, docs("connecting-agents.md#from-another-device", "Other agents, and installing the command"), docs("https.md", "Set up HTTPS"), docs("spaces.md#keep-copies-for-when-the-other-knowr-is-off", "Link a device that has its own knowr"))),
+      h("li", null, h("form", { class: "controls", onsubmit: (event) => { event.preventDefault(); look(); } },
+        h("label", null, h("span", null, "Enter device setup code"), code), h("button", null, "Continue"), waiting > 0 && h("span", { class: "faint" }, `${count(waiting, "request")} ${waiting === 1 ? "is" : "are"} waiting`)))));
   };
   const look = async (name) => {
     try {
@@ -72,7 +75,7 @@ function connecting(waiting, update) {
       h("table", null, h("tbody", null,
         row(found.name, can.join("; ")),
         found.clients.map((client) => row(client.label, client.permissions.join(", "), client.replaces && h("span", { class: "faint" }, ` It's ${client.replaces}, which gets a new token. The old one stops working.`))))),
-      h("p", { class: "warn" }, "Approve it only if you started this, and the code ", h("strong", { class: "code" }, found.code), " is on that device's screen now."),
+      h("p", { class: "warn" }, "Approve it only if you started this, and the device setup code ", h("strong", { class: "code" }, found.code), " is on that device's screen now."),
       h("div", { class: "controls" }, h("button", { class: "primary", disabled: Boolean(found.taken) }, "Approve"), h("button", { type: "button", onclick: refuse }, "Refuse"))));
   };
   start();

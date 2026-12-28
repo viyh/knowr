@@ -968,8 +968,8 @@ async def remove_link(request: Request) -> JSONResponse:
 
 @records("device", "request")
 async def ask_to_connect(request: Request) -> JSONResponse:
-    """Takes a device's request to connect what's on it, from anyone, and returns the code that someone signed in has to
-    type, and the secret that picks up the tokens. It names only the device and what to connect."""
+    """Takes a device's request to connect what's on it, from anyone, and returns the device setup code that someone
+    signed in has to enter, and the secret that picks up the tokens. It names only the device and what to connect."""
     service, body = _service(request), _fields(await _small(request), {"device": (str,), "clients": (list,)})
     wanted = [_fields(one, {"type": (str,), "agent": (str,), "name": (str,)}, "each of clients: ") for one in body.get("clients") or ()]
     asked, secret = await run_in_threadpool(service.requests.ask, body.get("device") or "", wanted)
@@ -988,13 +988,13 @@ async def pick_up_tokens(request: Request) -> JSONResponse:
 
 
 async def count_requests(request: Request) -> JSONResponse:
-    """How many requests to connect are waiting. What they are is only for someone with the code."""
+    """How many requests to connect are waiting. What they are is only for someone with the device setup code."""
     service, _ = _context(request)
     return JSONResponse({"waiting": await run_in_threadpool(service.requests.count)})
 
 
 async def look_at_request(request: Request) -> JSONResponse:
-    """What the request with this code asks for, and what its device would get."""
+    """What the request with this device setup code asks for, and what its device would get."""
     service, caller, body = await _typed(request, {"name": (str,)})
     look = lambda asked: service.asked_for(asked, _user(caller), body.get("name"))
     return JSONResponse(await run_in_threadpool(_decide, service, caller, body, look))
@@ -1002,8 +1002,8 @@ async def look_at_request(request: Request) -> JSONResponse:
 
 @records("device", "approve")
 async def approve_request(request: Request) -> JSONResponse:
-    """Approves the request with this code. The device is the user's, and connected once it picks up its tokens. device is
-    the ID of the one they saw, or null for a new one."""
+    """Approves the request with this device setup code. The device is the user's, and connected once it picks up its
+    tokens. device is the ID of the one they saw, or null for a new one."""
     service, caller, body = await _typed(request, {"name": (str,), "device": (str,)})
     if "device" not in body:
         raise ApiError(400, "device is required: its ID, as POST requests gives it, or null for a new one")
@@ -1020,7 +1020,7 @@ async def approve_request(request: Request) -> JSONResponse:
 
 @records("device", "refuse")
 async def refuse_request(request: Request) -> JSONResponse:
-    """Refuses the request with this code, which its device is told."""
+    """Refuses the request with this device setup code, which its device is told."""
     service, caller, body = await _typed(request, {})
 
     def refuse(asked: connecting.Request) -> str:
@@ -1033,16 +1033,16 @@ async def refuse_request(request: Request) -> JSONResponse:
 
 
 async def _typed(request: Request, more: dict[str, tuple[type, ...]]) -> tuple[Service, Caller, dict]:
-    """The service, who sent this about a request to connect, and its body, which has the code."""
+    """The service, who sent this about a request to connect, and its body, which has the device setup code."""
     service, caller = _context(request)
     body = _fields(await _body(request), {"code": (str,), **more})
     if not body.get("code"):
-        raise ApiError(400, "code is required: the one that the device shows")
+        raise ApiError(400, "code is required: the device setup code that the device shows")
     return service, caller, body
 
 
 def _decide(service: Service, caller: Caller, body: dict, what: Callable[[connecting.Request], Any]) -> Any:
-    """What this does with the request that has the code in the body."""
+    """What this does with the request that has the device setup code in the body."""
     with service.requests.typed(body["code"], _user(caller).id) as asked:
         return what(asked)
 

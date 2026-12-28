@@ -1,4 +1,4 @@
-"""Devices that ask to connect: the code someone signed in types, what a device gets, and how it picks up its tokens."""
+"""Devices that ask to connect: the device setup code someone signed in enters, what a device gets, and how it picks up its tokens."""
 
 import json
 import re
@@ -302,7 +302,7 @@ def test_a_device_is_approved_from_the_command_line(knowr):
     assert done.returncode == 0, done.stderr
     assert done.stdout.splitlines() == ["laptop10, a new device, asks to connect Claude Code and Codex.", "It can ask, tell in laptop10; ask in everywhere.", "Claude Code: ask, tell", "Codex: ask, tell", "Approved. laptop10 connects by itself in a few seconds."]
     assert knowr.collects(asked).body["status"] == "connected"
-    assert "no request has that code" in knowr.cli("device", "approve", asked["code"], "--yes").stderr
+    assert "no request has that device setup code" in knowr.cli("device", "approve", asked["code"], "--yes").stderr
     again = knowr.asks("laptop10", CODEX)
     said = knowr.cli("device", "approve", again["code"], "--yes").stdout
     assert "a device you have already, asks to connect Codex.\nIt can ask, tell in laptop10; ask in everywhere.\nCodex: ask, tell. It's codex-mcp-client-laptop10, which gets a new token." in said

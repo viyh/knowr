@@ -28,8 +28,8 @@ knowr's data folder, which the web UI's Configuration page edits.
   --settle TIME       with --watch, how long a file stays unchanged before it's sent
   --remote URL        push to a knowr service over HTTPS, not the local container
   --token-file FILE   with --remote, a file that holds a vacuum client's token
-                      (default: one that this gets by showing a code, for
-                      someone signed in there to type)
+                      (default: one that this gets by showing a device
+                      setup code, for someone signed in there to enter)
   --ca-file FILE      with --remote, the certificate of a private authority to
                       trust too, in PEM
   --print             print the docker command without running it
@@ -403,7 +403,7 @@ done
 [ -z "$root" ] || [ -n "$preset" ] || die "--path goes with a preset; a vacuum file gives each folder's path"
 [ -z "$interval$settle" ] || [ "$mode" = --watch ] || die "--interval and --settle go with --watch"
 [ -z "$remote" ] || [ -n "$preset$folders" ] || die "--remote needs a preset or --folders"
-[ -z "$remote" ] || [ -n "$token_file" ] || die "--remote needs --token-file; only the knowr command can get one with a code"
+[ -z "$remote" ] || [ -n "$token_file" ] || die "--remote needs --token-file; only the knowr command can get one with a device setup code"
 [ -z "$token_file" ] || [ -n "$remote" ] || die "--token-file goes with --remote"
 [ -z "$ca_file" ] || [ -n "$remote" ] || die "--ca-file goes with --remote"
 case $remote in

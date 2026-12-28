@@ -62,17 +62,18 @@ Usage: knowr install [--data DIR] [--port PORT] [--agent-port PORT]
                       vacuum should collect their memory files; without it,
                       print the steps for one
   link                get copies of the spaces that this device can ask on
-                      another device's knowr, with a code that this shows, for
-                      someone signed in there to type, or with no URL, list the
-                      links
+                      another device's knowr, with a device setup code that this
+                      shows, for someone signed in there to enter, or with no
+                      URL, list the links
 
   --command-only      don't start knowr, for a computer that uses one elsewhere
   --url URL           connect to the knowr at this address, on another device;
-                      this shows a code, for someone signed in there to type
+                      this shows a device setup code, for someone signed in
+                      there to enter
   --files FOLDER      put an agent's settings in this folder, for a container
   --ca-file FILE      trust the certificate authority in this file for a link
   --token-file FILE   use the token in this file, so connect and link show no
-                      code
+                      device setup code
   --rules             take rules in a link's copies as rules here too
   --remove            remove a link, with its token and copies
   --network NETWORK   put knowr on this Docker network too, so that containers
@@ -827,8 +828,8 @@ reason() {
 }
 
 # Asks the knowr at url for a token for each client in a JSON list, shows the
-# code that someone types there, and waits. The tokens go in tokens, a line
-# each, in the same order.
+# device setup code that someone enters there, and waits. The tokens go in
+# tokens, a line each, in the same order.
 ask() {
     asked=$(request connect "{\"device\": \"$device\", \"clients\": [$1]}")
     code=$(part code "$asked")
@@ -839,7 +840,7 @@ ask() {
         why=$(reason "$asked")
         die "the knowr at $url didn't take the request${why:+: $why}; nothing changed"
     fi
-    say "On the device that runs that knowr, open Devices in the web UI's user menu, and type this code within $((lasts / 60)) minutes:"
+    say "On the device that runs that knowr, open Devices in the web UI's user menu, and enter this device setup code within $((lasts / 60)) minutes:"
     say ""
     say "    $code"
     say ""
@@ -854,10 +855,10 @@ ask() {
                 tokens=$(part token "$answer")
                 return ;;
             *'"status":"refused"'*) die "it was refused there, so nothing changed" ;;
-            *'"error"'*) die "$(reason "$answer"), so nothing changed; run this again for another code" ;;
+            *'"error"'*) die "$(reason "$answer"), so nothing changed; run this again for another device setup code" ;;
         esac
     done
-    die "nobody typed the code in time, so nothing changed; run this again for another code"
+    die "nobody entered the device setup code in time, so nothing changed; run this again for another"
 }
 
 # Finds how a container on this computer reaches knowr: by its name, on a

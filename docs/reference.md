@@ -71,7 +71,7 @@
 | Command | Does |
 |---|---|
 | `knowr connect AGENT... --apply` | Show what [connecting](connecting-agents.md) Claude Code, Codex, agy, or Copilot CLI, or several of them, changes in their settings, ask, and then change it. Then ask whether to collect their memory files |
-| `knowr connect AGENT... --url URL [--token-file FILE] --apply` | The same, for a knowr [on another device](connecting-agents.md#from-another-device). It shows a code to type there, unless a file has the token |
+| `knowr connect AGENT... --url URL [--token-file FILE] --apply` | The same, for a knowr [on another device](connecting-agents.md#from-another-device). It shows a device setup code to enter there, unless a file has the token |
 | `knowr connect AGENT... [--url URL] --files FOLDER` | Put the settings in a folder, for an agent [in a container](connecting-agents.md#in-a-container) |
 | `knowr connect AGENT [--url URL]` | Print the steps that connect Claude Code, Claude Desktop, Codex, agy, or Copilot CLI |
 | `knowr client list` | List the [clients](connecting-agents.md#each-agents-id-and-token): each one's ID, name, type, device, permissions, spaces, and last use |
@@ -81,11 +81,11 @@
 | `knowr client remove NAME` | Remove a client, so its token stops working |
 | `knowr device list` | List your [devices](spaces.md), with the spaces each one can ask and tell, the clients on it, and its public folders |
 | `knowr device set DEVICE [--space S] [--allow PERMISSION] [--no-space S] [--public-folder FOLDER] [--no-public-folder FOLDER]` | Choose [what a device can do](spaces.md#choose-what-a-device-can-do) in a space, `ask` unless `--allow` says otherwise, or take a space from it; or mark a [folder that other people can read](spaces.md#folders-that-other-people-can-read) |
-| `knowr device approve CODE [--name NAME]` | Approve a device's [request to connect](connecting-agents.md#from-another-device), by the code on its screen, or refuse it |
+| `knowr device approve CODE [--name NAME]` | Approve a device's [request to connect](connecting-agents.md#from-another-device), by the device setup code on its screen, or refuse it |
 | `knowr device rename DEVICE NAME` | Give a device another name |
 | `knowr device remove DEVICE` | Remove a device and its clients, so their tokens stop working |
 | `knowr link` | List the knowrs on other devices that this one gets [copies](spaces.md#keep-copies-for-when-the-other-knowr-is-off) from |
-| `knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` | Get copies of the spaces that this device can ask on another device's knowr. It shows a code to type there, unless a file has the token. `--rules` takes their rules as rules here too |
+| `knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` | Get copies of the spaces that this device can ask on another device's knowr. It shows a device setup code to enter there, unless a file has the token. `--rules` takes their rules as rules here too |
 | `knowr link URL --remove` | Remove a link, with its token and copies, and end the token on the other knowr if it answers |
 | `knowr hook <claude-code\|codex\|agy\|copilot>` | Print context for an agent's hook: the standing rules and topic map at session start, and the notes that match each prompt |
 | `knowr mcp` | MCP over stdio, with a client's token in `KNOWR_TOKEN` |
