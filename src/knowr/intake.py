@@ -29,7 +29,7 @@ log = logging.getLogger("knowr.intake")
 MAX_SOURCE_BYTES = 1_000_000
 MAX_NOTE = 2000
 EXTENSIONS = {"text/markdown": "md", "text/plain": "txt"}
-CHANNELS = ("mcp", "http", "cli", "ui", "vacuum", "lint", "share", "defrag", "check")
+CHANNELS = ("mcp", "api", "cli", "ui", "vacuum", "lint", "share", "defrag", "check")
 OWN_CHANNELS = ("lint", "defrag", "check")
 """The channels of sources knowr writes itself."""
 SLUG_LENGTH = 40

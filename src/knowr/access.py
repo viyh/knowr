@@ -29,7 +29,7 @@ TYPES = {
     **dict.fromkeys(("start", "stop", "connect", "disconnect", "sign-in", "sign-out", "pause", "resume", "restart", "retry", "settings", "model", "space", "client", "device", "link", "user", "password", "token", "member"), "admin"),
 }
 """Every action, with its type."""
-INTERFACES = {"knowr-mcp": "mcp", "knowr-hook": "hook", "knowr-cli": "cli", "knowr-ui": "web", "knowr-vacuum": "internal", "knowr-distill": "internal"}
+INTERFACES = {"knowr-mcp": "mcp", "knowr-hook": "hook", "knowr-cli": "cli", "knowr-ui": "ui", "knowr-vacuum": "internal", "knowr-distill": "internal"}
 """What the last program in a User-Agent says about how a request came; any other is api."""
 REASONS = {400: "invalid", 401: "unauthorized", 403: "forbidden", 404: "not-found", 405: "invalid", 409: "conflict", 413: "too-large", 415: "invalid", 422: "invalid"}
 PRODUCT = re.compile(r"([!#$%&'*+.^_`|~0-9A-Za-z-]+)(?:/([!#$%&'*+.^_`|~0-9A-Za-z-]+))?")

@@ -115,7 +115,7 @@ lint:
 # The trust each channel's sources get: agent or imported, or user for ui, what a person adds in the web UI.
 channels:
   mcp: agent
-  http: agent
+  api: agent
   cli: agent
   ui: user
   vacuum: imported

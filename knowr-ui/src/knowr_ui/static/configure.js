@@ -124,7 +124,7 @@ const SETTINGS = {
     ["How far sources are trusted", [
       ["config.channels.ui", "What you add here", "Text from Add in this web UI.", { choices: TRUST }],
       ["config.channels.mcp", "Agents", "What connected agents tell knowr.", { choices: TRUST }],
-      ["config.channels.http", "Requests over the network", "Anything sent to the API with a token.", { choices: TRUST }],
+      ["config.channels.api", "Requests over the network", "Anything sent to the API with a token.", { choices: TRUST }],
       ["config.channels.cli", "The command line", "Text from knowr tell.", { choices: TRUST }],
       ["config.channels.vacuum", "The vacuum", "Files it collects.", { choices: TRUST }],
       ["config.channels.lint", "Lint", "Fixes from knowr lint.", { choices: TRUST }],

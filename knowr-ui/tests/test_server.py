@@ -394,7 +394,7 @@ def test_settings_are_shown_saved_and_guarded(own):
     assert save({"config.ask.default_budget": 1})[0] == 400 and save({"config.version": 1})[0] == 400
     assert own.request("GET", "/api/s/me/settings", key=key)[1]["settings"]["config.ask.default_budget"]["value"] == 3000
     [first, *_] = own.request("GET", "/api/log?action=settings&outcome=ok", key=key)[1]["records"]
-    assert (first["client"], first["interface"], first["targets"]) == ("knowr-ui", "web", ["approvals.wait.removal"])
+    assert (first["client"], first["interface"], first["targets"]) == ("knowr-ui", "ui", ["approvals.wait.removal"])
 
 
 def test_a_pages_keywords_can_be_changed(own):

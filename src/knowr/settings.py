@@ -55,7 +55,7 @@ FILES = {
             "tell.vacuum_action", "tell.uncollected", "tell.deleted", "lint.old_after",
             "check.enabled", "check.limit", "check.similar", "check.same_page",
             "defrag.enabled", "defrag.interval", "defrag.limit", "defrag.similar", "defrag.page_size",
-            "channels.ui", "channels.mcp", "channels.http", "channels.cli", "channels.vacuum", "channels.lint", "channels.share",
+            "channels.ui", "channels.mcp", "channels.api", "channels.cli", "channels.vacuum", "channels.lint", "channels.share",
         ),
     ),
     "approvals": File(

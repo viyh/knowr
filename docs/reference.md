@@ -164,7 +164,7 @@ In `.knowr/config.yaml` in the space's folder, such as `~/knowr/spaces/me`. If y
 | `check.same_page` | `0.65` | The same, for two claims on one page |
 | `lint.old_after` | `14d` | How long a change can stay open before lint lists it |
 | `defrag` | on | See [Defrag](defrag.md#settings) |
-| `channels` | `agent`, but `user` for the web UI and `imported` for the vacuum | How far each way in is trusted: `mcp`, `http`, `cli`, `ui`, `vacuum`, `lint`, and `share` |
+| `channels` | `agent`, but `user` for the web UI and `imported` for the vacuum | How far each way in is trusted: `mcp`, `api`, `cli`, `ui`, `vacuum`, `lint`, and `share` |
 
 ### Approvals
 

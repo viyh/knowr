@@ -41,7 +41,7 @@ SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet",
 HOOKS = ("session", "prompt")
 """What a hook asks for: context for a session's start, or for a prompt."""
 USER_CHANNELS = ("cli", "share", "mcp")
-CLIENT_CHANNELS = ("http", "mcp", "share")
+CLIENT_CHANNELS = ("api", "mcp", "share")
 """How a source can say it came, from a user and from a client. The first is what one that doesn't say gets."""
 SIGN_INS = {"browser": "web_ui", "terminal": "cli"}
 """The section of config.yaml that says how long each kind of sign-in lasts."""

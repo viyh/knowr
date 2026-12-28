@@ -79,7 +79,7 @@ lint:
 
 channels:
   mcp: agent
-  http: agent
+  api: agent
   cli: agent
   ui: user
   vacuum: imported

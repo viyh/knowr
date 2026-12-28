@@ -24,7 +24,7 @@
     "client_version": {"type": ["string", "null"], "description": "The client's version, by its own word.", "maxLength": 64},
     "client_id": {"type": ["string", "null"], "description": "Which client it was, by the ID that's always its own. Null for a user who signed in, for knowr itself, and if knowr turned it away before it knew. A record from before clients had IDs has its program's name, an @, and its token's name, or local if it had none.", "pattern": "^(c_[a-z0-9]{12}|[a-z0-9][a-z0-9._-]{0,63}@[a-z0-9][a-z0-9.-]{0,63})$"},
     "client_name": {"type": ["string", "null"], "description": "The name the client was given in knowr, as it was then.", "maxLength": 64},
-    "interface": {"enum": ["mcp", "hook", "cli", "web", "api", "internal"], "description": "How it reached knowr. internal: knowr did it itself, or one of its watchers."},
+    "interface": {"enum": ["mcp", "hook", "cli", "ui", "api", "internal"], "description": "How it reached knowr. internal: knowr did it itself, or one of its watchers."},
     "session": {"type": ["string", "null"], "description": "The agent's session, as its hook names it, or the MCP connection. The two don't match for the same session.", "maxLength": 64},
     "token": {"type": ["string", "null"], "description": "The name of the network token, in a record from before clients had IDs."},
     "user": {"type": ["string", "null"], "description": "Whose request it was, by the name they had then: who signed in, or who the client belongs to.", "maxLength": 200},

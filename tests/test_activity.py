@@ -284,7 +284,7 @@ def test_recent_use_adds_up_by_space_and_client(log, activity, clock):
     write(mode="search", close=True, space="boats", duration_ms=200)
     write(mode="page", duration_ms=200)
     write(mode="search", outcome="refused", status=400)
-    write(action="view", mode="search", interface="web")
+    write(action="view", mode="search", interface="ui")
     write(action="vacuum", sources=[f"raw/2026/03/2026-03-10-x-0a1b2c{number}d.md" for number in range(3)])
     write(action="sign-in", mode="token", outcome="refused", status=401, space=None)
     write(action="tell", outcome="refused", status=403, client_id="c_laptop")

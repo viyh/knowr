@@ -10,7 +10,7 @@ const drawer = document.getElementById("drawer");
 const CHANNELS = {
   ui: "added by you here",
   mcp: "told by an agent",
-  http: "told over the network",
+  api: "told over the network",
   cli: "told on the command line",
   vacuum: "collected from a file",
   share: "shared from another space",

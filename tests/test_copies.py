@@ -42,7 +42,7 @@ def filled(space):
     fill = lambda claim, note: page.format(claim=claim, note=note, second=second, third=third)
     commit(space, {"pages/reference/kiln.md": fill("- Fire it to cone 5.[^k111111]", f"[^k111111]: {first}#L1")}, message=OPS, day="2026-12-02")
     commit(space, {"pages/reference/kiln.md": fill("- Fire the kiln to cone 6.[^k555555]", f"[^k555555]: {first}#L1 | replaces k111111: worn out")}, message=OPS, day="2026-12-03")
-    intake.tell(space, "Wombat burrows wait to be read.", channel="http", now=NOW)
+    intake.tell(space, "Wombat burrows wait to be read.", channel="api", now=NOW)
     return space
 
 

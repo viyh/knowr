@@ -81,7 +81,7 @@
       "default": {},
       "properties": {
         "mcp": {"$ref": "#/$defs/trust", "default": "agent"},
-        "http": {"$ref": "#/$defs/trust", "default": "agent"},
+        "api": {"$ref": "#/$defs/trust", "default": "agent"},
         "cli": {"$ref": "#/$defs/trust", "default": "agent"},
         "ui": {"enum": ["user", "agent", "imported"], "default": "user"},
         "vacuum": {"$ref": "#/$defs/trust", "default": "imported"},

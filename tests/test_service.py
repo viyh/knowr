@@ -138,9 +138,9 @@ def test_a_client_that_can_tell_tells_over_http(served):
     answer = served.http("POST", "/v0/s/me/tell", {"source": "The CI runner moved to the closet box."}, token=token, headers={"User-Agent": "curl/8.17"})
     assert answer.status == 200
     envelope = json.loads(_envelope(served, answer.body["source"]))
-    assert (envelope["channel"], envelope["client"], envelope["client_id"], envelope["user_id"], envelope["token"], envelope["trust"]) == ("http", "curl/8.17", *_ids(served, "ci"), None, "agent")
+    assert (envelope["channel"], envelope["client"], envelope["client_id"], envelope["user_id"], envelope["token"], envelope["trust"]) == ("api", "curl/8.17", *_ids(served, "ci"), None, "agent")
     refused = served.http("POST", "/v0/s/me/tell", {"source": "x", "channel": "cli"}, token=token)
-    assert (refused.status, refused.body) == (400, {"error": "channel must be one of http, mcp, share"})
+    assert (refused.status, refused.body) == (400, {"error": "channel must be one of api, mcp, share"})
     assert "closet box" not in served.logged()
 
 
@@ -153,7 +153,7 @@ def test_tell_works_from_the_command_with_a_token_or_as_a_person(served, monkeyp
 
     assert stored("The barn has two doors.") == ("cli", None)
     monkeypatch.setitem(served.env, "KNOWR_TOKEN", make_token(served, "nightly", "write"))
-    assert stored("The barn has three doors.") == ("http", _ids(served, "nightly")[0])
+    assert stored("The barn has three doors.") == ("api", _ids(served, "nightly")[0])
 
 
 def _ids(served, name: str) -> tuple[str, str]:
@@ -257,7 +257,7 @@ def test_ask_requests_are_checked(served, body, headers, status, error):
 
 def test_tell_requests_are_checked(served):
     assert served.local("POST", "/v0/s/me/tell", {}).body == {"error": "source is required"}
-    assert served.local("POST", "/v0/s/me/tell", {"source": "x", "channel": "http"}).body == {"error": "channel must be one of cli, share, mcp"}
+    assert served.local("POST", "/v0/s/me/tell", {"source": "x", "channel": "api"}).body == {"error": "channel must be one of cli, share, mcp"}
     assert served.local("POST", "/v0/s/me/tell", {"source": "x", "origin": {}}).body == {"error": "unknown field 'origin'"}
     empty = served.local("POST", "/v0/s/me/tell", {"source": "  \n"})
     assert (empty.status, empty.body["reason"]) == (422, "empty")

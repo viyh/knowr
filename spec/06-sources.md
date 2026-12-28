@@ -24,7 +24,7 @@ Envelope (`<name>.json`):
 }
 ```
 
-- **`channel`:** `mcp`, `http`, `cli`, `ui` (what a person adds in the web UI), `vacuum`, `share`, `lint` (`knowr lint --worksheet`, [13-index-lint.md](13-index-lint.md)), `defrag` ([13-index-lint.md](13-index-lint.md#defrag)), or `check` ([13-index-lint.md](13-index-lint.md#checks)).
+- **`channel`:** `mcp`, `api`, `cli`, `ui` (what a person adds in the web UI), `vacuum`, `share`, `lint` (`knowr lint --worksheet`, [13-index-lint.md](13-index-lint.md)), `defrag` ([13-index-lint.md](13-index-lint.md#defrag)), or `check` ([13-index-lint.md](13-index-lint.md#checks)).
 - **`client`:** the MCP client's reported name and version, or the HTTP `User-Agent`.
 - **`user_id`**, **`client_id`**, and **`device_id`:** whose source it is, the client that sent it, and the device that client is on, if it's on one ([03-security.md](03-security.md#authentication)). A source from a user who signed in has only `user_id`, and one knowr writes itself has none. An envelope may have `token` instead, the name of the token it came with, or null for one that came over the socket; its user is the part before the first dot, or else the owner.
 - **`trust`:** comes from the channel's setting in the space's config, never from the request. The values are `user`, `agent`, and `imported`. Every channel maps to `agent` or `imported` except `ui`, which is `user` unless the config says otherwise.
