@@ -269,7 +269,7 @@ function distilling(health) {
         failed > 0 && [["Failed every try", info("failed")], failed.toLocaleString()],
         limit && ["Requests today", `${used} of ${limit}`],
         part.status === "running" && ["Running for", since(part.started)],
-      ]),
+      ], "single"),
       failures(totals.failed) && facts([[["Why tries failed", info("tries")], failures(totals.failed)]], "wide"));
   });
 }
@@ -419,7 +419,7 @@ function vacuum(health, update) {
         skipped > 0 && [["Skipped", info("unread")], count(skipped, "file")],
         unread > 0 && [["Unread projects", info("noted")], [unread.toLocaleString(), may("configuration", "vacuum") && h("a", { href: link("configuration", "vacuum"), class: "change" }, "Read their files")]],
         part.status === "running" && ["Running for", since(part.started)],
-      ]),
+      ], "single"),
       (several || alone) && h("table", { class: "folders" },
         h("thead", null, h("tr", null, ["Folder", "Status", "Files", "Not sent yet", "Last sent", "Sent in all"].map((title) => h("th", { scope: "col" }, title)), h("th", { scope: "col", "aria-label": "Actions" }))),
         h("tbody", null, folders.map((folder) => folderRow(part, folder, one, update)))));
