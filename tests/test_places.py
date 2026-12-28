@@ -6,6 +6,7 @@ import re
 import pytest
 
 from knowr import changes
+from knowr.clients import Clients
 from knowr.devices import Devices
 from knowr.git import Repo
 from knowr.instance import RESERVED, Instance, SpaceError, free_name
@@ -26,7 +27,7 @@ def kept(tmp_path):
     make_owner(instance, users)
 
     def starts(name: str | None = "laptop1") -> dict[str, dict]:
-        make_devices(instance, users, devices, name)
+        make_devices(instance, users, Clients(instance.clients_file), devices, name)
         names = instance.spaces()
         return {device.label: {names[space]: permissions for space, permissions in device.gets().items()} for device in devices.all()}
 
@@ -81,7 +82,7 @@ def two(serve):
     assert served.cli("space", "create", "everywhere", "--user").returncode == 0
     created = served.cli("space", "create", "kiln-app")
     assert created.stdout.splitlines()[1:] == ["No device gets it yet. To give it to one: knowr device set DEVICE --space kiln-app"], created.stderr
-    served.here, served.away = served.client("codex", agent="codex"), served.client("laptop2-codex", agent="codex", device="laptop2")
+    served.here, served.away = served.client("codex", agent="codex"), served.client("codex", agent="codex", device="laptop2")
     return served
 
 
@@ -247,7 +248,7 @@ def test_a_device_is_shown_with_what_its_users_role_allows(two):
     shown = lambda: next(device for device in two.local("GET", "/v0/admin/devices").body["devices"] if device["name"] == "tablet")
     listed = lambda: next(re.split(r"\s{2,}", line)[3:5] for line in two.cli("device", "list").stdout.splitlines() if "  tablet  " in line)
     assert two.local("POST", "/v0/admin/users", {"name": "sam", "password": "a long password for sam", "spaces": {"kiln-app": "contributor"}}).status == 200
-    assert two.local("POST", "/v0/admin/clients", {"name": "codex-tablet", "agent": "codex", "device": "tablet", "user": "sam", "spaces": {"kiln-app": ["ask", "tell"]}}).status == 200
+    assert two.local("POST", "/v0/admin/clients", {"name": "codex", "agent": "codex", "device": "tablet", "user": "sam", "spaces": {"kiln-app": ["ask", "tell"]}}).status == 200
     assert (shown()["spaces"], shown()["can_have"], listed()) == ({"kiln-app": ["ask", "tell"]}, {"kiln-app": ["ask", "tell"]}, ["tablet, kiln-app", "tablet, kiln-app"])
     role(**{"kiln-app": "reader"})
     assert (shown()["spaces"], shown()["can_have"], listed()) == ({"kiln-app": ["ask", "tell"]}, {"kiln-app": ["ask"]}, ["tablet, kiln-app", "tablet"])

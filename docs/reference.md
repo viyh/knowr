@@ -75,7 +75,7 @@
 | `knowr connect AGENT... [--url URL] --files FOLDER` | Put the settings in a folder, for an agent [in a container](connecting-agents.md#in-a-container) |
 | `knowr connect AGENT [--url URL]` | Print the steps that connect Claude Code, Claude Desktop, Codex, agy, or Copilot CLI |
 | `knowr client list` | List the [clients](connecting-agents.md#each-agents-id-and-token): each one's ID, name, type, device, permissions, spaces, and last use |
-| `knowr client add [NAME] [--agent AGENT] [--device NAME] [--type TYPE] [--allow PERMISSION] [--space S] [--every-space] [--expires TIME] [--user NAME]` | Add a client, and print its token once. Without a name, it's named after its agent. With a device, it's on that one, and named after it too |
+| `knowr client add [NAME] [--agent AGENT] [--device NAME] [--type TYPE] [--allow PERMISSION] [--space S] [--every-space] [--expires TIME] [--user NAME]` | Add a client, and print its token once. Without a name, it's named after its agent. Its device's name goes in front: the one you give, or the one knowr runs on |
 | `knowr client set NAME [--space S] [--every-space] [--allow PERMISSION] [--no-space S] [--no-every-space]` | Change [what a client may do](connecting-agents.md#what-a-client-may-do) in a space, or in every one |
 | `knowr client regenerate NAME` | Give a client a new token in place of its old one |
 | `knowr client remove NAME` | Remove a client, so its token stops working |

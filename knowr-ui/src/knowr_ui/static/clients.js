@@ -68,15 +68,17 @@ const removing = (client) => client.type === "vacuum" ? "Remove this client? Wha
 /** A form that adds a client in this space, of any type that works for one user, except one that copies for another
  *  knowr, which knowr link connects from there. added takes the client and its token. */
 function adding(types, added) {
-  const name = h("input", { required: true, maxlength: "64", placeholder: "such as desk-codex", ...typed });
+  const name = h("input", { required: true, maxlength: "64", placeholder: "such as codex", ...typed });
   const kind = h("select", { onchange: () => show() }, Object.keys(types).filter((type) => !types[type].shared && type !== "copy").map((type) => h("option", { value: type }, type)));
   const expires = h("input", { type: "date", required: true });
   const more = h("div", { class: "given" });
+  const note = h("p", { class: "faint" });
   let boxes = [];
   const show = () => {
-    const { given, most, dated } = types[kind.value];
+    const { given, most, dated, on_device: placed } = types[kind.value];
     boxes = (most.length > 1 ? most : []).map((one) => h("input", { type: "checkbox", value: one, checked: given.includes(one) }));
     fill(more, boxes.map((one) => h("label", null, one, h("span", null, one.value))), dated && h("label", null, h("span", null, "Expires"), expires));
+    fill(note, placed && "Its device's name goes in front of its own. ", `It can use the space ${state.space}. You'll see its token once.`);
   };
   show();
   const submit = async (event) => {
@@ -84,13 +86,13 @@ function adding(types, added) {
     const body = { name: name.value.trim(), type: kind.value, spaces: { [state.space]: boxes.length ? boxes.filter((one) => one.checked).map((one) => one.value) : types[kind.value].given } };
     if (types[kind.value].dated) body.expires = new Date(`${expires.value}T23:59:59`).toISOString();
     let made;
-    if (!(await press(event.submitter, async () => { made = await api.addClient(body); }, `Added ${body.name}`))) return;
+    if (!(await press(event.submitter, async () => (made = await api.addClient(body)), ({ client }) => `Added ${client.name}`))) return;
     name.value = "";
     await added(made);
   };
   return h("form", { class: "adding", onsubmit: submit },
     h("div", { class: "chooser" }, h("label", null, h("span", null, "Name"), name), h("label", null, h("span", null, "Type"), kind)), more,
-    h("p", { class: "faint" }, `It can use the space ${state.space}. You'll see its token once.`), h("button", { class: "primary" }, "Add client"));
+    note, h("button", { class: "primary" }, "Add client"));
 }
 
 /** The Clients tab: each client, the steps that connect an agent, and a form that adds a client. The row of the client

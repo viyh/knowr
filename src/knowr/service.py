@@ -15,9 +15,9 @@ from knowr.activity import Activity
 from knowr.allowance import Allowance
 from knowr.ask import Answer, answer, summary
 from knowr.callers import ADMIN, Caller, Callers
-from knowr.clients import Client, Clients
+from knowr.clients import Client, Clients, on_device
 from knowr.connecting import Approved, Request, Requests, Wanted, shown
-from knowr.devices import Device, DeviceError, Devices, check_name
+from knowr.devices import Device, DeviceError, Devices, called, check_name
 from knowr.git import GitError
 from knowr.health import Health, load_paused
 from knowr.index import Index
@@ -196,13 +196,16 @@ class Service:
         """What others can see of a client, with its device's name."""
         return client.shown(spaces) | {"device": device.label if device else None}
 
-    def add_client(self, name: str, kind: str, user: User, spaces: Mapping[str, Sequence[str]], every_space: Sequence[str] = (), device: str | None = None, **more: Any) -> tuple[Client, str]:
-        """Adds a client to the user's device with this name, with these permissions in each of these spaces of the
-        device's, and in every other it gets, and returns it with its token. A device that there isn't yet is made, and
-        gets the spaces named that the client can use."""
-        self.clients.check(name, kind, user.id, spaces, every_space, **more)
+    def add_client(self, name: str, kind: str, user: User, spaces: Mapping[str, Sequence[str]], every_space: Sequence[str] = (), device: str | None = None, number: bool = False, **more: Any) -> tuple[Client, str]:
+        """Adds a client to the user's device with this name, which goes in front of the client's, with these
+        permissions in each of these spaces of the device's, and in every other it gets, and returns it with its token.
+        A device that there isn't yet is made, and gets the spaces named that the client can use. With number, a name
+        that's taken gets a number after it."""
         with self._lock:
             found = self.devices.find(user, device)
+            name = on_device(name, found.name if found else device or called(user))
+            name = self.clients.free_name(name, user.id) if number else name
+            self.clients.check(name, kind, user.id, spaces, every_space, **more)
             given = dict(zip(self._named(user, spaces), spaces.values(), strict=True))
             others = {space: permissions for space, permissions in given.items() if space}
             if found:
@@ -324,7 +327,7 @@ class Service:
     def check_rename(self, device: Device, name: str) -> None:
         """Raises unless a device can have this name, and its clients too."""
         self.devices.check_rename(device, name)
-        self.clients.renamed(device.clients, device.name, name)
+        starting.new_names(self.clients, device, name)
 
     def rename_device(self, device: Device, name: str) -> Device:
         """Gives a device another name, and its clients whose names start with it, so that connecting it again finds
@@ -332,7 +335,7 @@ class Service:
         with self._lock:
             starting.finish_renames(self.clients, self.devices)
             device = self.devices.get(device.id)
-            self.devices.rename(device.id, name, self.clients.renamed(device.clients, device.name, name))
+            self.devices.rename(device.id, name, starting.new_names(self.clients, device, name))
             starting.finish_renames(self.clients, self.devices)
             return self.devices.get(device.id)
 

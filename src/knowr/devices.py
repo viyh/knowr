@@ -88,7 +88,7 @@ class Devices:
         """The user's device with this name, or with none, the one that made() would return."""
         devices = self.all()
         here = next((device for device in devices if name is None and device.here and device.user == user.id), None)
-        at = _named(devices, user.id, name or _called(user))
+        at = _named(devices, user.id, name or called(user))
         return here or (None if at is None else devices[at])
 
     def here(self) -> Device | None:
@@ -112,16 +112,12 @@ class Devices:
         """The device whose own space this is."""
         return next((device for device in self.all(removed=True) if device.space == space), None)
 
-    def own(self, user: str, name: str | None = None) -> Device:
-        """The device that knowr runs on, made if there's none, as this user's. It takes the name if it has none yet, and
-        none of their other devices has it."""
+    def own(self, user: str) -> Device:
+        """The device that knowr runs on, made if there's none, as this user's."""
         with self._file.changing() as entries:
             devices = [_device(entry) for entry in entries]
             at = next((at for at, device in enumerate(devices) if device.here), len(devices))
             device = replace(devices[at], user=user) if at < len(devices) else Device(new_id("d"), user, self._stamp(), here=True)
-            if name and not device.name and _named(devices, user, name) is None:
-                check_name(name)
-                device = replace(device, name=name)
             entries[at:] = [_entry(device), *entries[at + 1 :]]
         return device
 
@@ -129,7 +125,7 @@ class Devices:
         """The user's device with this name, made if there's none, which can ask their own space. With no name, it's the
         one that knowr runs on, or for someone who doesn't have that one, a device named after them."""
         if (found := self.find(user, name)) is None:
-            name = name or _called(user)
+            name = name or called(user)
             check_name(name)
             own = self.user_space(user.id)
             found = Device(new_id("d"), user.id, self._stamp(), name, spaces={own: (ASK,)} if own else {})
@@ -256,7 +252,8 @@ def _folder(path: str) -> str:
     return str(PurePosixPath(kept))
 
 
-def _called(user: User) -> str:
+def called(user: User) -> str:
+    """What the device of someone who doesn't have the one that knowr runs on is named, unless they say."""
     return user.name[:32].rstrip("-")
 
 

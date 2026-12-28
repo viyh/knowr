@@ -17,7 +17,7 @@ import uvicorn
 from knowr import __version__, connect, setup, starting
 from knowr.children import MCPServer, WebUI
 from knowr.client import SOCKET
-from knowr.clients import TOKEN, Clients
+from knowr.clients import TOKEN, Clients, on_device
 from knowr.devices import DeviceError, Devices
 from knowr.instance import Instance, use_timezone
 from knowr.listeners import LOCAL_HOSTS, build_app
@@ -89,7 +89,7 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
         log.info("time zone %s", zone)
     setup_code(instance, users)
     try:
-        starting.make_devices(instance, users, devices, connect.own_device())
+        starting.make_devices(instance, users, clients, devices, connect.own_device())
     except DeviceError as error:
         raise StartError(f"can't name the device that knowr runs on: {error}") from None
     starting.finish_renames(clients, devices)
@@ -161,13 +161,15 @@ def bootstrap(users: Users, clients: Clients, devices: Devices) -> None:
         return
     if not TOKEN.fullmatch(value):
         raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE doesn't hold a knowr token; make one with knowr client generate")
-    held = next((client for client in clients.all() if (client.name, client.user) == (BOOTSTRAP, owner.id)), None)
+    here = devices.here()
+    name = on_device(BOOTSTRAP, here.name)
+    held = next((client for client in clients.all() if client.user == owner.id and (client.name == name or clients.has(client.id, value))), None)
     if held is None:
-        held, _ = clients.add(BOOTSTRAP, "agent", owner.id, every_space=CLIENT_TYPES["agent"].given, token=value)
+        held, _ = clients.add(name, "agent", owner.id, every_space=CLIENT_TYPES["agent"].given, token=value)
     elif not clients.has(held.id, value):
         clients.regenerate(held.id, value)
     if devices.of(held.id) is None:
-        devices.put(held.id, devices.here().id)
+        devices.put(held.id, here.id)
 
 
 def bind_unix(path: Path) -> socket.socket:

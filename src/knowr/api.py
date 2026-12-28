@@ -21,7 +21,7 @@ from knowr.agents import AGENTS, WITH_HOOKS
 from knowr.ask import Narrow
 from knowr.callers import ADMIN, NOTHING, Caller
 from knowr.children import MCPServer
-from knowr.clients import Client, ClientError
+from knowr.clients import Client, ClientError, on_device
 from knowr.devices import Device, DeviceError
 from knowr.instance import Space, SpaceError, SpaceTaken, current_timezone, is_page_path
 from knowr.pages import KINDS
@@ -760,8 +760,9 @@ async def list_clients(request: Request) -> JSONResponse:
 async def add_client(request: Request) -> JSONResponse:
     """Adds a client for the user, or for someone else if they administer knowr, with no more than that user may do,
     and returns its token, once. With number, a name that's taken gets a number after it. device names the user's device
-    it's on. Without spaces or every_space, it gets what its type starts with, in every space its device gets, or for one
-    that isn't on a device, in the user's default space."""
+    it's on, which goes in front of its name, as knowr's own device does for one that belongs to no user. Without spaces
+    or every_space, it gets what its type starts with, in every space its device gets, or for one that isn't on a device,
+    in the user's default space."""
     service, caller = _context(request)
     body = _fields(await _body(request), {"name": (str,), "type": (str,), "spaces": (dict,), "every_space": (list,), "expires": (str,), "number": (bool,), "user": (str,), "agent": (str,), "device": (str,)})
     kind, user = body.get("type") or "agent", _user(caller)
@@ -780,15 +781,15 @@ async def add_client(request: Request) -> JSONResponse:
     more = {"expires": body.get("expires"), "agent": body.get("agent")}
     owner = None if shared else user.id
     name = body.get("name") or kind
-    if body.get("number"):
-        name = await run_in_threadpool(service.clients.free_name, name, owner)
     if CLIENT_TYPES[kind].on_device:
         await run_in_threadpool(_within, service, user, _others(spaces))
-        client, token = await run_in_threadpool(lambda: service.add_client(name, kind, user, spaces, every_space or (), body.get("device"), **more))
+        client, token = await run_in_threadpool(lambda: service.add_client(name, kind, user, spaces, every_space or (), body.get("device"), bool(body.get("number")), **more))
     elif body.get("device"):
         raise ApiError(400, f"a client of type {kind} isn't on a device")
     else:
         found = await run_in_threadpool(_within, service, user, spaces, shared)
+        name = on_device(name, service.devices.here().name) if shared else name
+        name = await run_in_threadpool(service.clients.free_name, name, owner) if body.get("number") else name
         client, token = await run_in_threadpool(lambda: service.clients.add(name, kind, owner, found, every_space or (), **more))
     _record(request).targets = [client.id, client.name]
     device = service.devices.of(client.id)

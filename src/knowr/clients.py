@@ -163,9 +163,10 @@ class Clients:
         )  # fmt: skip
 
     def free_name(self, name: str, user: str | None) -> str:
-        """The name, or with a number after it if a client of this user has it already."""
+        """The name, or with a number after it if a client of this user has it already, cut to what a name can have."""
         taken = {client.name for client in self.all() if client.user == user}
-        return next(tried for number in range(1, len(taken) + 2) if (tried := name if number == 1 else f"{name}-{number}") not in taken)
+        tried = [name[:64].rstrip("-."), *(f"{name[:59].rstrip('-.')}-{number}" for number in range(2, len(taken) + 3))]
+        return next(name for name in tried if name not in taken)
 
     def has(self, client: str, token: str) -> bool:
         """Whether this is the client's token."""
@@ -197,10 +198,10 @@ class Clients:
         return changed
 
     def renamed(self, ids: Collection[str], before: str | None, after: str) -> dict[str, str]:
-        """The names that these clients get when their device's name changes, by their IDs: those that start with it.
-        Raises if one can't have its new name."""
+        """The names that these clients get when their device's name changes, by their IDs: those that start with it, or
+        all if it had none. Raises if one can't have its new name."""
         clients = self.all()
-        found = {client.id: after + client.name.removeprefix(before) for client in clients if before and client.id in ids and client.name.startswith(f"{before}-")}
+        found = {client.id: on_device(client.name.removeprefix(f"{before}-"), after) for client in clients if client.id in ids and (before is None or client.name.startswith(f"{before}-"))}
         users, taken = {client.id: client.user for client in clients}, {(client.user, client.name) for client in clients if client.id not in found}
         for client, name in found.items():
             _check_name(name)
@@ -249,6 +250,11 @@ class Clients:
     def _check_free(self, client: Client, entries: list[dict]) -> None:
         if any((entry["name"], entry.get("user")) == (client.name, client.user) for entry in entries):
             raise ClientError(f"there's already a client named {client.name!r}")
+
+
+def on_device(name: str, device: str | None) -> str:
+    """What a client is named: its device's name, if that has one, then its own."""
+    return f"{device}-{name}" if device else name
 
 
 def _check_name(name: str) -> None:

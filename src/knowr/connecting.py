@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from knowr.agents import AGENTS, Agent
-from knowr.clients import NAME, digest, generate
+from knowr.clients import NAME, digest, generate, on_device
 from knowr.instance import SPACE_NAME
 from knowr.passwords import Tries
 
@@ -57,7 +57,7 @@ class Wanted:
 
     def called(self, device: str) -> str:
         """What its client on this device is named, unless that's taken."""
-        return f"{device}-{self.name or (self.known.calls_itself if self.known else self.type)}"
+        return on_device(self.name or (self.known.calls_itself if self.known else self.type), device)
 
     @property
     def label(self) -> str:

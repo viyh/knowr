@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from knowr import changes, files
-from knowr.clients import Clients
+from knowr.clients import Clients, generate
 from knowr.devices import DeviceError, Devices
 from knowr.git import Repo
 from knowr.instance import Instance
@@ -27,7 +27,7 @@ def kept(tmp_path):
     clients, devices = Clients(instance.clients_file), Devices(instance.devices_file)
     users = Users(instance.users_file, owned=devices.owned)
     users.add("sam", admin=True, member="local")
-    return users, clients, devices, lambda name=None: make_devices(instance, users, devices, name)
+    return users, clients, devices, lambda name=None: make_devices(instance, users, clients, devices, name)
 
 
 @pytest.fixture
@@ -61,9 +61,11 @@ def test_a_client_on_no_device_can_do_nothing(setup):
 @pytest.mark.parametrize("cut", ["before the clients", "after the clients"])
 def test_a_rename_thats_cut_off_is_finished_once(setup, monkeypatch, cut):
     service, owner = setup
-    for name in ("lap-codex", "lap-old-codex", "mine"):
+    for name in ("codex", "old-codex"):
         service.add_client(name, "agent", owner, {}, ["ask"], "lap")
-    device, names = service.devices.get("lap"), lambda: sorted(client.name for client in service.clients.all())
+    device = service.devices.get("lap")
+    service.devices.put(service.clients.add("mine", "agent", owner.id, every_space=["ask"])[0].id, device.id)
+    names = lambda: sorted(client.name for client in service.clients.all())
     with monkeypatch.context() as patch:
         patch.setattr(*((service.clients, "rename") if cut.startswith("before") else (service.devices, "renamed")), Mock(side_effect=OSError("no space left")))
         with pytest.raises(OSError, match="no space left"):
@@ -75,6 +77,35 @@ def test_a_rename_thats_cut_off_is_finished_once(setup, monkeypatch, cut):
     assert names() == ["lap-old-codex", "lap-old-old-codex", "mine"]
     service.rename_device(device, "lap")
     assert names() == ["lap-codex", "lap-old-codex", "mine"]
+
+
+def test_every_client_on_a_device_is_named_after_it_first(serve, tmp_path):
+    """knowr's own device too, once it has a name, with the clients that belong to no user."""
+    token = tmp_path / "token"
+    token.write_text(generate())
+    knowr = serve(KNOWR_BOOTSTRAP_TOKEN_FILE=str(token)).start()
+    names = lambda: sorted(client["name"] for client in knowr.local("GET", "/v0/admin/clients").body["clients"])
+    knowr.cli("client", "add", "--agent", "codex")
+    knowr.cli("client", "add", "knowr-distill", "--type", "distill", "--every-space")
+    assert names() == ["bootstrap", "codex-mcp-client", "knowr-distill"]
+    knowr.stop()
+    knowr.env["KNOWR_DEVICE"] = "Desk.example"
+    knowr.start()
+    assert names() == ["desk-bootstrap", "desk-codex-mcp-client", "desk-knowr-distill"]
+    for more in (("knowr-vacuum", "--type", "vacuum"), ("knowr-distill", "--type", "distill", "--every-space")):
+        assert knowr.cli("client", "add", *more, "--number").returncode == 0
+    assert knowr.cli("client", "add", "nightly", "--type", "automation", "--expires", "2999-01-01T00:00:00Z").returncode == 0
+    assert names() == ["desk-bootstrap", "desk-codex-mcp-client", "desk-knowr-distill", "desk-knowr-distill-2", "desk-knowr-vacuum", "nightly"]
+    assert knowr.cli("device", "rename", "desk", "bench").returncode == 0
+    knowr.stop()
+    knowr.start()
+    assert names() == ["bench-bootstrap", "bench-codex-mcp-client", "bench-knowr-distill", "bench-knowr-distill-2", "bench-knowr-vacuum", "nightly"]
+
+
+def test_a_long_name_leaves_room_for_a_number(setup):
+    service, owner = setup
+    made = [service.add_client("c" * 60, "agent", owner, {}, ["ask"], "desk", number=True)[0].name for _ in range(2)]
+    assert made == [f"desk-{'c' * 59}", f"desk-{'c' * 54}-2"]
 
 
 def on(devices, client: str, user, name: str):
@@ -146,7 +177,7 @@ def test_public_folders_are_kept_by_their_place_under_home(kept):
 
 
 def test_devices_over_the_api(served):
-    token = served.client("desk-codex", agent="codex", device="desk")
+    token = served.client("codex", agent="codex", device="desk")
     served.client("codex", agent="codex")
     listed = served.local("GET", "/v0/admin/devices").body["devices"]
     assert [(device["name"], device["user"], device["here"], device["clients"]) for device in listed] == [(OWN, "owner", True, ["codex"]), ("desk", "owner", False, ["desk-codex"])]
@@ -175,7 +206,7 @@ def test_devices_over_the_api(served):
 def test_a_device_goes_after_its_clients(setup, monkeypatch):
     """If it's stopped halfway, their tokens don't work any more, and the device is still there to remove."""
     service, owner = setup
-    client, token = service.add_client("desk-codex", "agent", owner, {}, ["ask"], "desk")
+    client, token = service.add_client("codex", "agent", owner, {}, ["ask"], "desk")
     desk, here = service.devices.of(client.id), service.devices.here()
     own, _ = service.add_client("codex", "agent", owner, {}, ["ask"])
 
@@ -196,7 +227,7 @@ def test_a_device_goes_after_its_clients(setup, monkeypatch):
 def test_a_new_device_gets_only_the_spaces_its_client_can_use(served):
     for name in ("bricks", "tiles"):
         assert served.cli("space", "create", name).returncode == 0
-    added = served.local("POST", "/v0/admin/clients", {"name": "bench-codex", "device": "bench", "spaces": {"bricks": [], "tiles": ["ask"]}, "every_space": ["ask", "tell"]})
+    added = served.local("POST", "/v0/admin/clients", {"name": "codex", "device": "bench", "spaces": {"bricks": [], "tiles": ["ask"]}, "every_space": ["ask", "tell"]})
     assert added.status == 200 and added.body["client"]["spaces"] == {"tiles": ["ask"], "bricks": []}
     [bench] = [device for device in served.local("GET", "/v0/admin/devices").body["devices"] if device["name"] == "bench"]
     assert (bench["space"], bench["spaces"]) == ("bench", {"tiles": ["ask"]})
@@ -214,7 +245,7 @@ def test_a_vacuum_with_no_device_named_can_only_send_from_knowrs_own(served):
 
 
 def test_a_public_folder_is_marked_and_unmarked_from_the_command_line(served):
-    served.client("codex-shed", agent="codex", device="shed-2")
+    served.client("codex", agent="codex", device="shed-2")
     marked = served.cli("device", "set", "shed-2", "--public-folder", "/Users/alice/src/kiln-app", "--public-folder", "~/site")
     assert marked.stdout == "shed-2 can ask, tell in shed-2. Its public folders: ~/src/kiln-app, ~/site.\n", marked.stderr
     assert "~/src/kiln-app, ~/site" in served.cli("device", "list").stdout

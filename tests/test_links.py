@@ -120,7 +120,7 @@ def test_copies_stay_while_the_other_knowr_is_away(server, links):
 
 def test_a_lost_space_goes_and_the_others_stay(server, links):
     linked(server, links)
-    assert server.cli("client", "set", "copies", "--no-space", "barn").returncode == 0
+    assert server.cli("client", "set", "laptop-copies", "--no-space", "barn").returncode == 0
     links.update()
     assert held(links) == ["ferns"] and not any(KILN.encode() in path.read_bytes() for path in on_disk(links))
     assert {path.name.partition(".")[0] for path in on_disk(links)} == {server.space_id("ferns")}
@@ -128,7 +128,7 @@ def test_a_lost_space_goes_and_the_others_stay(server, links):
 
 def test_a_refused_token_takes_every_copy(server, links):
     linked(server, links)
-    assert server.cli("client", "remove", "copies").returncode == 0
+    assert server.cli("client", "remove", "laptop-copies").returncode == 0
     links.update()
     assert held(links) == [] and on_disk(links) == []
     assert "refuses" in links.shown()[0]["problem"]
@@ -269,10 +269,10 @@ def test_links_are_listed_shown_and_removed(server, second):
     assert again.returncode != 0 and "already" in again.stderr
     assert "already" in second.cli("link", url, input="\n").stderr, "it says so before anyone types a code"
     assert "no link" in second.cli("link", "https://elsewhere.example", "--remove").stderr
-    assert " copies " in server.cli("client", "list").stdout
+    assert " laptop-copies " in server.cli("client", "list").stdout
     removed = second.cli("link", url, "--remove")
     assert removed.returncode == 0 and "may still work" not in removed.stdout, removed.stderr
-    assert " copies " not in server.cli("client", "list").stdout and "laptop" in server.cli("device", "list").stdout, "only the client goes"
+    assert " laptop-copies " not in server.cli("client", "list").stdout and "laptop" in server.cli("device", "list").stdout, "only the client goes"
     assert not [path for path in folder.rglob("*") if path.is_file()] and not list((second.root / "data").glob("link-*"))
     assert "No links" in second.cli("link").stdout and asked(second, "barn").status == 404
 

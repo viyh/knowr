@@ -704,7 +704,7 @@ def test_the_vacuums_list_says_how_many_claims_go_before_it_changes(served):
 
 def test_a_vacuum_cant_say_which_device_it_is_on(served):
     origin = memory_origin("~/.claude/CLAUDE.md", device="d_aaaaaaaaaaaa")
-    answer = served.http("POST", "/v0/s/_/batch", {"sources": [{"source": "x\n", "origin": origin}]}, token=served.client("vacuum-shed", type="vacuum", device="shed"))
+    answer = served.http("POST", "/v0/s/_/batch", {"sources": [{"source": "x\n", "origin": origin}]}, token=served.client("vacuum", type="vacuum", device="shed"))
     assert answer.status == 400 and "device" in answer.body["error"]
 
 
@@ -762,7 +762,7 @@ def test_batch_requests_are_checked(served, body, error):
 
 
 def test_batches_over_the_port_need_a_vacuum(served):
-    reader, writer = make_token(served, None, "write"), served.client("vacuum-box", type="vacuum", device="box")
+    reader, writer = make_token(served, None, "write"), served.client("vacuum", type="vacuum", device="box")
     body = {"sources": [{"source": "Sent from another device's vacuum.\n", "origin": memory_origin("~/.claude/CLAUDE.md", kind=None)}]}
     assert served.http("POST", "/v0/s/me/batch", body).status == 401
     assert served.http("POST", "/v0/s/me/batch", body, token=reader).status == 403
@@ -771,7 +771,7 @@ def test_batches_over_the_port_need_a_vacuum(served):
     answer = served.http("POST", "/v0/s/_/batch", body, token=writer, headers={"User-Agent": "knowr vacuum 0"})
     assert answer.status == 200, answer.body
     envelope = json.loads(_envelope(served, answer.body["results"][0]["receipt"]["source"], "box"))
-    assert (envelope["client_id"], envelope["client"], envelope["channel"]) == (_ids(served, "vacuum-box")[0], "knowr vacuum 0", "vacuum")
+    assert (envelope["client_id"], envelope["client"], envelope["channel"]) == (_ids(served, "box-vacuum")[0], "knowr vacuum 0", "vacuum")
 
 
 def test_the_web_ui_is_off_unless_its_port_is_set(served):

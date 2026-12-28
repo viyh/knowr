@@ -49,13 +49,13 @@ A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12
 
 - **No client administers.** The routes under `/v0/admin/` answer only a user who signed in, and only over the socket.
 - **Tokens** are `knowr_` followed by 52 base32 characters (32 random bytes from the operating system). The prefix lets secret scanners, knowr's own included, catch a leaked one. knowr shows a token once, never logs it, and compares hashes in constant time. A random 256-bit value needs no slow password hash.
-- **Names** are unique among a user's clients. `knowr connect` uses the device's name if it's another one than knowr runs on, then what the agent calls itself, and adds a number if that's taken.
+- **Names** are unique among a user's clients. Each is the name of the device that the client is on, then its own: what the agent calls itself, or what was given. A `distill` is named after the device that knowr runs on, and an `automation` after none. `knowr connect` adds a number if a name is taken.
 - **Adding and changing:** `knowr client add|set|regenerate|remove`, or the Clients tab of the web UI's Configuration page. A user manages their own clients, and an administrator everyone's. No one can give a client more than its user may do.
 - **Unused:** a client that isn't used for 90 days stops working until it gets a new token.
 - **How much it can add:** 20 MB at once, and as much again over each hour, counted in bytes of its `tell`, `batch`, and `distill` requests. More gets 429, with the seconds to wait in `Retry-After`. Asking never counts, and nor does what a person who signed in adds. The vacuum sends the rest later by itself. The counts start over when knowr restarts.
 - **knowr's own parts:** the vacuum and the distill watcher each have a client of their own. The MCP server that knowr starts gets a token made at each start and kept only in memory. It can read what every caller can, such as the instructions, and passes on each agent's own token for the rest.
 - **By hand:** knowr reads both files again whenever they change, so an edit takes effect at once.
-- **Bootstrap without exec:** `knowr client generate`, run in any copy of the image, prints a new random token without adding a client. Mount it as a file, and set `KNOWR_BOOTSTRAP_TOKEN_FILE`. On start, knowr gives it to an agent named `bootstrap` that belongs to the owner, on the device that knowr runs on, in place of the token it had, so changing the secret and restarting rotates it. A file that's missing or doesn't hold a token stops the start.
+- **Bootstrap without exec:** `knowr client generate`, run in any copy of the image, prints a new random token without adding a client. Mount it as a file, and set `KNOWR_BOOTSTRAP_TOKEN_FILE`. On start, knowr gives it to an agent named `bootstrap`, after the device that knowr runs on, that belongs to the owner, on the device that knowr runs on, in place of the token it had, so changing the secret and restarting rotates it. A file that's missing or doesn't hold a token stops the start.
 
 ### Devices
 
@@ -68,8 +68,8 @@ A device is a laptop, a server, or anything else that a user's agents and vacuum
 - **A new device** gets `ask` in its user's space, and what its first client can do in the spaces named with it. A device that's there already has to have a space before a client on it can.
 
 - **Which one a client is on:** each `agent` and `vacuum` is on one of its user's devices, named when the client is added (`--device`), which adds the device if it's new. With no name, it's the one that knowr runs on (`here`), which belongs to the owner, or for anyone else, one with their username. An `automation` or a `distill` isn't on any.
-- **Names** are unique among a user's devices, and are written as a space's name is. `knowr device rename` changes one, and the names of its clients that start with it, so that connecting the device again finds them. Their IDs and tokens stay. If it's cut off, the next start finishes it.
-- **knowr's own device** gets its name from `KNOWR_DEVICE` when it has none yet. When its user makes a `user` space, it has `ask` and `tell` there from the start. It can't be removed.
+- **Names** are unique among a user's devices, and are written as a space's name is. `knowr device rename` changes one, and the names of its clients that start with it, with those of `distill` clients for knowr's own device, so that connecting the device again finds them. Their IDs and tokens stay. If it's cut off, the next start finishes it.
+- **knowr's own device** gets its name from `KNOWR_DEVICE` when it has none yet, and puts it in front of its clients' names. When its user makes a `user` space, it has `ask` and `tell` there from the start. It can't be removed.
 - **On a source:** the envelope's `device_id` is the device of the client that sent it ([06-sources.md](06-sources.md)). A collected file belongs to the device it's on ([11-vacuum.md](11-vacuum.md)).
 - **Removing:** `knowr device remove` removes the device's clients too. Its entry stays, with `removed` and its own space, so what it sent still has a name, shown as `NAME (removed)`, and another device can take the name. Removing a user removes their devices.
 

@@ -56,7 +56,7 @@ def test_each_clients_sources_say_whose_they_are(served):
     bob = make_token(served, "bob.laptop", "write", "band")
     own = make_token(served, "laptop", "read", "band")
     listed = {(client["user"], client["name"]): client["id"] for client in served.local("GET", "/v0/admin/clients").body["clients"]}
-    assert {("alice", "claude-code"), ("alice", "codex"), ("bob", "laptop"), ("owner", "laptop")} <= set(listed)
+    assert {("alice", "alice-claude-code"), ("alice", "alice-codex"), ("bob", "bob-laptop"), ("owner", "laptop")} <= set(listed)
     users = {user["name"]: user["id"] for user in served.local("GET", "/v0/admin/users").body["users"]}
 
     told = served.http("POST", "/v0/s/band/tell", {"source": "The band rehearses in the garage.\n"}, token=claude)
@@ -64,9 +64,9 @@ def test_each_clients_sources_say_whose_they_are(served):
     repo = served.root / "data" / "spaces" / "band"
     shown = subprocess.run(["git", "-C", str(repo), "show", f"knowr/c/{told.body['change']}:{told.body['source'].rsplit('.', 1)[0]}.json"], capture_output=True, text=True, check=True)
     envelope = json.loads(shown.stdout)
-    assert (envelope["user_id"], envelope["client_id"], envelope["token"]) == (users["alice"], listed["alice", "claude-code"], None)
+    assert (envelope["user_id"], envelope["client_id"], envelope["token"]) == (users["alice"], listed["alice", "alice-claude-code"], None)
 
-    assert served.cli("user", "remove", "alice").stdout == "Removed alice, with claude-code, codex.\n"
+    assert served.cli("user", "remove", "alice").stdout == "Removed alice, with alice-claude-code, alice-codex.\n"
     for token in (claude, codex):
         assert served.http("POST", "/v0/s/band/ask", {"query": "garage"}, token=token).status == 401
     for token in (bob, own):

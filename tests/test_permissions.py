@@ -221,28 +221,28 @@ def test_a_user_sees_and_changes_only_their_own_clients(team):
     mine = team.local("POST", "/v0/admin/clients", {"name": "mine", "spaces": {"me": ["ask"]}}, headers=team.owner).body["client"]
     theirs = team.local("POST", "/v0/admin/clients", {"name": "theirs", "spaces": {"crew": ["ask"]}}, headers=team.alex).body["client"]
     listed = lambda headers: {client["name"] for client in team.local("GET", "/v0/admin/clients", headers=headers).body["clients"]}
-    assert "mine" not in listed(team.alex) and {"mine", "theirs"} <= listed(team.owner)
+    assert "mine" not in listed(team.alex) and {"mine", "alex-theirs"} <= listed(team.owner)
     for method, end, body in (("POST", "", {"every_space": ["ask"]}), ("POST", "/token", None), ("DELETE", "", None)):
         assert team.local(method, f"/v0/admin/clients/{mine['id']}{end}", body, headers=team.alex).status == 404
-    assert team.local("DELETE", f"/v0/admin/clients/{theirs['id']}", headers=team.owner).status == 200 and "theirs" not in listed(team.alex)
+    assert team.local("DELETE", f"/v0/admin/clients/{theirs['id']}", headers=team.owner).status == 200 and "alex-theirs" not in listed(team.alex)
 
 
 def test_health_shows_a_user_only_whats_theirs(team):
     report = lambda token, id, part, **state: team.local("POST", "/v0/reports", {"id": id, "part": part, "every": 5, "state": state}, headers={"Authorization": f"Bearer {token}"}).status
-    tokens = {name: team.local("POST", "/v0/admin/clients", {"name": name, "spaces": {space: ["ask", "tell"]}}, headers=headers).body["token"] for name, space, headers in (("owners-codex", "me", team.owner), ("alexs-codex", "crew", team.alex))}
+    tokens = {name: team.local("POST", "/v0/admin/clients", {"name": name, "spaces": {space: ["ask", "tell"]}}, headers=headers).body["token"] for name, space, headers in (("codex", "me", team.owner), ("agy", "crew", team.alex))}
     distill = team.local("POST", "/v0/admin/clients", {"name": "distiller", "type": "distill", "every_space": ["distill"]}, headers=team.owner).body["token"]
     elsewhere = team.local("POST", "/v0/admin/clients", {"name": "distills-me", "type": "distill"}, headers=team.owner).body["token"]
     secret = team.local("POST", "/v0/s/me/tell", {"source": "The safe is behind the clock.\n"}, headers=team.owner).body["change"]
     failures = [{"space": space, "change": "c0000000b", "when": "2026-03-04T08:00:00+00:00", "tries": 3} for space in ("me", "crew")]
-    assert report(tokens["owners-codex"], "00000000000000d1", "mcp", calls=1) == report(tokens["alexs-codex"], "00000000000000d2", "mcp", calls=1) == 200
+    assert report(tokens["codex"], "00000000000000d1", "mcp", calls=1) == report(tokens["agy"], "00000000000000d2", "mcp", calls=1) == 200
     assert report(distill, "00000000000000d3", "distill", name="toy", space=None, working={"space": "me", "change": secret}, failures=failures, given_up=2, problem="me/c0000000b: still queued") == 200
     assert report(elsewhere, "00000000000000d5", "distill", name="private", space="me") == 200
-    team.http("POST", "/v0/s/me/ask", {"query": "safe"}, token=tokens["owners-codex"])
+    team.http("POST", "/v0/s/me/ask", {"query": "safe"}, token=tokens["codex"])
     seen = {who: team.local("GET", "/v0/admin/health", headers=headers).body for who, headers in (("owner", team.owner), ("alex", team.alex))}
-    assert {"owners-codex", "alexs-codex", "distiller"} <= {client["name"] for client in seen["owner"]["clients"]} and "me" in seen["owner"]["week"]
+    assert {"codex", "alex-agy", "distiller"} <= {client["name"] for client in seen["owner"]["clients"]} and "me" in seen["owner"]["week"]
     assert [part["state"]["working"]["name"] for part in seen["owner"]["parts"] if part["id"] == "00000000000000d3"] == ["The safe is behind the clock."]
     assert {part["state"]["name"] for part in seen["owner"]["parts"] if part["part"] == "distill"} == {"toy", "private"}
-    assert report(tokens["owners-codex"], "00000000000000d4", "distill", name="toy") == report(team.alex["Authorization"].split()[1], "00000000000000d4", "distill", name="toy") == 403
+    assert report(tokens["codex"], "00000000000000d4", "distill", name="toy") == report(team.alex["Authorization"].split()[1], "00000000000000d4", "distill", name="toy") == 403
     assert report(team.owner["Authorization"].split()[1], "00000000000000d4", "vacuum", folders=[]) == 200
     assert {client["user"] for client in seen["alex"]["clients"]} == {"alex"} and "me" not in seen["alex"]["week"]
     assert [part["id"] for part in seen["alex"]["parts"] if part["part"] == "mcp"] == ["00000000000000d2"]
@@ -253,7 +253,7 @@ def test_health_shows_a_user_only_whats_theirs(team):
 
 def test_taking_a_role_away_takes_it_from_their_clients_at_once(team):
     token = team.local("POST", "/v0/admin/clients", {"name": "demoted", "spaces": {"crew": ["ask", "tell"]}}, headers=team.alex).body["token"]
-    [demoted] = [client["id"] for client in team.local("GET", "/v0/admin/clients", headers=team.alex).body["clients"] if client["name"] == "demoted"]
+    [demoted] = [client["id"] for client in team.local("GET", "/v0/admin/clients", headers=team.alex).body["clients"] if client["name"] == "alex-demoted"]
     tell = lambda: team.http("POST", "/v0/s/crew/tell", {"source": "The crew meets on Tuesdays.\n"}, token=token).status
     assert tell() == 200
     alex = lambda role: team.local("POST", "/v0/admin/users/alex", {"spaces": role}, headers=team.owner).status
@@ -271,7 +271,7 @@ def test_removing_a_user_ends_their_clients_and_sign_ins(team):
     kim = {"Authorization": f"Bearer {key}"}
     token = team.local("POST", "/v0/admin/clients", {"name": "codex", "spaces": {"crew": ["ask"]}}, headers=kim).body["token"]
     assert team.http("POST", "/v0/s/crew/ask", {}, token=token).status == 200
-    assert team.local("DELETE", "/v0/admin/users/kim", headers=team.owner).body["clients"] == ["codex"]
+    assert team.local("DELETE", "/v0/admin/users/kim", headers=team.owner).body["clients"] == ["kim-codex"]
     assert team.http("POST", "/v0/s/crew/ask", {}, token=token).status == 401 and team.local("GET", "/v0/admin/me", headers=kim).status == 401
 
 

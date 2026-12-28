@@ -28,7 +28,7 @@ Agents connect to `http://127.0.0.1:8765`, which only this computer can reach. F
 
 Every program that connects is a **client**, with an ID, a token, and permissions of its own, and it belongs to one user. The same agent on two devices is two clients, so you can tell them apart and remove one without the other.
 
-- **Its name** is what the agent calls itself, such as `claude-code`. If it's not on the device knowr runs on, the device's name comes first, such as `laptop-codex-mcp-client`, and if it's [in a container](#in-a-container), its folder's does. Its ID, such as `c_4tq9m2x7h3wd`, never changes.
+- **Its name** is its device's name, then what the agent calls itself, such as `laptop-claude-code`. If it's [in a container](#in-a-container), its folder's name goes between them. Its ID, such as `c_4tq9m2x7h3wd`, never changes.
 - **Its token** is in `~/.config/knowr`, in a file that only you can read, where the hooks and Claude Code read it. Codex, agy, and Copilot CLI also keep a copy in their own settings, which only you can read either.
 - **To see your clients,** run `knowr client list`, or open **Configuration**, then **Clients**, in the web UI. **Health** shows what each one runs, its version, and when it was last used.
 - **To cut one off,** open it on the Clients tab and choose **Remove client**, or run `knowr client remove NAME`. Its token stops working at once. `knowr connect AGENT --apply` connects the agent again, with a new one.
@@ -138,7 +138,7 @@ Or mount the folder as the whole home folder, which also keeps the agent's sign-
 
 - **The folder holds a token.** Only you can read it, and git leaves it alone. Mount it, and don't build it into an image. If the container runs as another user, that user has to be able to read it.
 - **The copy replaces** settings files that the image has at the same paths. To add to those instead, put them in the folder before the second step.
-- **Give each container its own folder** if you want knowr to tell them apart. Each folder's token is a client of its own, named for the agent and the folder.
+- **Give each container its own folder** if you want knowr to tell them apart. Each folder's token is a client of its own, named for the device, the folder, and the agent.
 - **On the shared network,** other containers reach knowr's ports too, over plain HTTP that doesn't leave the computer. They still need a token, or a password for the web UI, so put only containers you trust there.
 
 ## Hooks
@@ -204,6 +204,8 @@ For any other MCP client, or a script, add a client. This prints its token, once
 knowr client add my-agent
 knowr client add nightly-report --type automation --expires 2027-06-30T00:00:00Z
 ```
+
+knowr puts the device's name in front, as in `desk-my-agent`. An automation isn't on a device, so its name stays as it is.
 
 - **Over HTTP:** connect to `http://127.0.0.1:8765/mcp`, and send the token as `Authorization: Bearer TOKEN`. A script can use [the API](../spec/12-interfaces.md#http) on the same port.
 - **Over stdio:** run `docker exec -i --env KNOWR_TOKEN knowr knowr mcp`, with the token in `KNOWR_TOKEN`. Claude Desktop connects this way.

@@ -201,7 +201,7 @@ def test_an_agent_whose_client_has_a_number_keeps_its_limits(knowr):
     sees = lambda asked: [(one["replaces"], one["several"]) for one in knowr.sees(asked)["clients"]]
     connect = lambda *wanted: (asked := knowr.asks("laptop23", *wanted), sees(asked), knowr.approves(asked), knowr.collects(asked))[1]
     usual, numbered = "laptop23-codex-mcp-client", [f"laptop23-codex-mcp-client-{number}" for number in (2, 3, 4)]
-    knowr.client(usual, device="laptop23")
+    knowr.client(usual.removeprefix("laptop23-"), device="laptop23")
     assert connect(CODEX) == [(None, [])] and set(listed()) == {usual, numbered[0]}
     assert knowr.cli("client", "set", numbered[0], "--every-space", "--allow", "ask").returncode == 0
     before = listed()
@@ -217,14 +217,13 @@ def test_an_agent_whose_client_has_a_number_keeps_its_limits(knowr):
 
 
 def test_a_device_isnt_renamed_if_a_client_cant_be(knowr):
-    knowr.client("laptop22-codex", device="laptop22")
-    knowr.client("mine", device="laptop22")
+    knowr.client("codex", device="laptop22")
     knowr.client("studio-codex")
     refused = knowr.cli("device", "rename", "laptop22", "studio")
     assert refused.returncode == 1 and "there's already a client named 'studio-codex'" in refused.stderr
     names = lambda: sorted(knowr.device(name)["clients"] if knowr.device(name) else [] for name in ("laptop22", "studio", "den"))
-    assert names() == [[], [], ["laptop22-codex", "mine"]]
-    assert knowr.cli("device", "rename", "laptop22", "den").returncode == 0 and names() == [[], [], ["den-codex", "mine"]]
+    assert names() == [[], [], ["laptop22-codex"]]
+    assert knowr.cli("device", "rename", "laptop22", "den").returncode == 0 and names() == [[], [], ["den-codex"]]
 
 
 def test_no_other_computer_connects_as_the_one_that_knowr_runs_on(knowr):

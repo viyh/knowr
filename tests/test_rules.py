@@ -102,9 +102,9 @@ def test_an_agents_memory_counts_by_what_that_agent_may_do_on_that_device(served
         return json.loads(repo.show(head, changes.envelope_path(result["receipt"]["source"])))["sets_rules"]
 
     desk, barn = ({"space": name, "token": served.client(f"{name}-vacuum", type="vacuum", device=name)} for name in ("desk", "barn"))
-    served.client("desk-codex", permissions=["ask", "tell", "rules"], agent="codex", device="desk")
-    served.client("desk-claude-code", agent="claude-code", device="desk")
-    served.client("agy-barn", permissions=["ask", "rules"], agent="agy", device="barn")
+    served.client("codex", permissions=["ask", "tell", "rules"], agent="codex", device="desk")
+    served.client("claude-code", agent="claude-code", device="desk")
+    served.client("agy", permissions=["ask", "rules"], agent="agy", device="barn")
     assert marked("codex", **desk) and not marked("claude-code", **desk) and not marked("agy", **desk)
     assert marked("agy", **barn) and not marked("codex", **barn), "that's another device's"
     assert not marked("codex"), "no client sent it"

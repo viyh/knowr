@@ -173,7 +173,7 @@ def serving(instance: Instance) -> Service:
     clients, devices = Clients(instance.clients_file), Devices(instance.devices_file)
     users = Users(instance.users_file, owned=devices.owned)
     make_owner(instance, users)
-    make_devices(instance, users, devices)
+    make_devices(instance, users, clients, devices)
     return Service(instance, users, clients, devices)
 
 
