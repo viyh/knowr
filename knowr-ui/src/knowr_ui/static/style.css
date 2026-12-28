@@ -157,8 +157,8 @@ input[type="search"]::-webkit-search-decoration, input[type="search"]::-webkit-s
 
 summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; border-radius: 7px; }
 summary::-webkit-details-marker { display: none; }
-summary .icon { width: 14px; height: 14px; color: var(--faint); transition: transform 0.14s; }
-details[open] > summary .icon { transform: rotate(90deg); }
+summary .icon, .overview .name .icon, .expander .icon { width: 14px; height: 14px; color: var(--faint); transition: transform 0.14s; }
+details[open] > summary .icon, [aria-expanded="true"] > .icon { transform: rotate(90deg); }
 .tree summary { padding: 5px 8px; font-weight: 600; }
 .tree summary span:nth-of-type(1) { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .tree summary .number { font-size: 12px; }
@@ -527,7 +527,7 @@ button.info .icon, summary button.info .icon { width: 15px; height: 15px; color:
 .activity-list :is(.mode, .user, .interface, .trigger, .duration_ms, .found, .input_chars, .output_chars, .status, .session, .id, .client_id) { white-space: nowrap; }
 .activity-list .opens { width: 30px; padding-right: 6px; }
 .activity-list thead .opens { border: 0; }
-button.expander { min-height: 24px; width: 24px; vertical-align: middle; color: var(--faint); }
+button.expander { min-height: 24px; width: 24px; vertical-align: middle; }
 .activity-list strong { font-weight: 550; }
 .does { color: var(--soft); }
 .activity-list tr.details { cursor: default; background: var(--sunk); }
@@ -798,8 +798,6 @@ input.code { width: 190px; text-transform: uppercase; }
 .overview .one { cursor: pointer; }
 .overview .one:hover { background: var(--sunk); }
 .overview .name { justify-content: flex-start; min-height: 0; padding: 0; border: 0; gap: 6px; background: none; font-weight: 580; text-align: left; overflow-wrap: anywhere; }
-.overview .name .icon { width: 14px; height: 14px; color: var(--faint); transition: transform 0.14s; }
-.overview .open .name .icon { transform: rotate(90deg); }
 .overview .one small { display: block; padding-left: 20px; font-size: 12.5px; font-weight: 400; color: var(--faint); }
 .overview .opened > td { padding: 4px 0 16px 20px; border-top: 0; }
 .grids { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(390px, 100%), 1fr)); align-items: start; gap: 14px 30px; }

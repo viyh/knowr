@@ -181,7 +181,7 @@ export async function devicesView() {
 
   const line = (key, name, note, cells, opened) => {
     const open = view.open === key;
-    return [h("tr", { class: `one${open ? " open" : ""}`, onclick: (event) => { if (!event.target.closest("button, a, input")) toggle(key, open); } },
+    return [h("tr", { class: "one", onclick: (event) => { if (!event.target.closest("button, a, input")) toggle(key, open); } },
       h("th", { scope: "row" }, h("button", { class: "name", "aria-expanded": String(open), onclick: () => toggle(key, open) }, icon("chevron"), name), note && h("small", null, note)), cells.map((cell) => h("td", null, cell))),
     open && h("tr", { class: "opened" }, h("td", { colspan: String(cells.length + 1) }, opened()))];
   };

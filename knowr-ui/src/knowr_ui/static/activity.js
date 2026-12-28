@@ -222,15 +222,14 @@ const columns = {
 /** The details that are open, by record, so a list that's drawn again keeps them. */
 const opened = new Map();
 
-/** The + that opens a record's details, and closes them. place puts them in the list, or takes them out. */
+/** The arrow that opens a record's details, and closes them. place puts them in the list, or takes them out. */
 function expander(record, place) {
   const button = h("button", { class: "quiet expander", "aria-label": `Details: ${record.action}, ${full(record.time)}`, onclick: () => {
     if (!opened.delete(record.id)) opened.set(record.id, detailsOf(record));
     update();
-  } });
+  } }, icon("chevron"));
   const update = () => {
     const details = opened.get(record.id);
-    fill(button, details ? icon("minus") : icon("plus"));
     button.setAttribute("aria-expanded", String(Boolean(details)));
     place(details);
   };
