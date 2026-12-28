@@ -170,26 +170,45 @@ def test_a_kept_token_is_printed_again_only_while_it_works(served):
     only = add("", "--space", "device")
     assert served.cli("device", "set", "desk", "--space", "garden", "--allow", "ask", "--allow", "tell").returncode == 0
     assert add(first.stdout, "--space", "garden").stdout == first.stdout, "it has every space that its device gets"
-    for held, more in (("knowr_made-up", []), (only.stdout, ["--space", "garden"])):
-        other = add(held, *more)
-        assert other.returncode == 0 and other.stdout not in ("", first.stdout, only.stdout) and "added knowr-vacuum-desk-" in other.stderr
+    other = add("knowr_made-up")
+    assert other.returncode == 0 and other.stdout not in ("", first.stdout, only.stdout) and "added knowr-vacuum-desk-3 (c_" in other.stderr
+    clients = served.local("GET", "/v0/admin/clients").body["clients"]
+    refused = add(only.stdout, "--space", "garden")
+    [client] = [client["id"] for client in clients if client["name"] == "knowr-vacuum-desk-2"]
+    assert (refused.returncode, refused.stdout) == (1, "") and f"({client}) can't use garden, so nothing changed. To let it: knowr client set {client} --space garden" in refused.stderr
+    assert add(only.stdout, "--space", "device").stdout == only.stdout
+    after = served.local("GET", "/v0/admin/clients").body["clients"]
+    assert [{**client, "last_used": None} for client in after] == [{**client, "last_used": None} for client in clients]
 
 
-def test_a_kept_token_for_every_space_gets_every_space(serve):
+def test_a_kept_token_never_gives_back_what_was_taken(serve):
+    """Starting the watcher again leaves its client as someone set it, whoever is signed in."""
     served = serve().start()
     add = lambda held="", *more: served.cli("client", "add", "knowr-distill", "--type", "distill", "--number", "--kept", *more, input=held)
     listed = lambda: [client["every_space"] for client in served.local("GET", "/v0/admin/clients").body["clients"]]
-    one = add("", "--space", "me").stdout
-    signed_in = served.env.pop("KNOWR_SIGN_IN")
-    kept = add(one, "--every-space")
-    assert kept.stdout == one and listed() == [[]] and add("", "--every-space").returncode == 1, "nobody is signed in"
-    served.env["KNOWR_SIGN_IN"] = signed_in
-    [client] = served.local("GET", "/v0/admin/clients").body["clients"]
-    assert f"knowr-distill ({client['id']}) still works only in me," in kept.stderr and f"knowr login, then knowr client set {client['id']} --every-space" in kept.stderr
+    distills = lambda space: served.local("POST", f"/v0/s/{space}/distill", {}, headers={"Authorization": f"Bearer {one.strip()}"}).status
+    for name in ("garden", "private"):
+        served.cli("space", "create", name)
+    one = add("", "--every-space").stdout
     again = add(one, "--every-space")
-    assert (again.stdout, again.stderr) == (one, "") and listed() == [["distill"]]
-    served.cli("space", "create", "garden")
-    assert add(one, "--every-space").stdout == add(one, "--space", "garden").stdout == one and listed() == [["distill"]]
+    assert (again.stdout, again.stderr) == (one, "") and listed() == [["distill"]] and distills("private") == 200
+    [client] = served.local("GET", "/v0/admin/clients").body["clients"]
+
+    assert served.cli("client", "set", "knowr-distill", "--no-space", "private").returncode == 0
+    again = add(one, "--every-space")
+    assert (again.stdout, again.stderr) == (one, "") and (distills("private"), distills("garden")) == (404, 200)
+    refused = add(one, "--space", "private")
+    assert (refused.returncode, refused.stdout) == (1, "") and f"knowr client set {client['id']} --space private" in refused.stderr
+
+    assert served.cli("client", "set", "knowr-distill", "--space", "me", "--no-every-space").returncode == 0
+    signed_in = served.env.pop("KNOWR_SIGN_IN")
+    assert add("", "--every-space").returncode == 1, "nobody is signed in"
+    for sign_in in ("", signed_in):
+        served.env["KNOWR_SIGN_IN"] = sign_in
+        again = add(one, "--every-space")
+        assert again.stdout == one and f"knowr-distill ({client['id']}) works only in me. To give it every space: knowr client set {client['id']} --every-space" in again.stderr
+        assert add(one, "--space", "me").stdout == one and add(one, "--space", "garden").returncode == 1
+    assert listed() == [[]] and [distills(space) for space in ("me", "garden", "private")] == [200, 404, 404]
 
 
 def test_client_set_changes_what_a_client_can_do(served):

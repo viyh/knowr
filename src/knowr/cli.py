@@ -637,7 +637,7 @@ def cmd_client(args: argparse.Namespace) -> int:
     client = Client()
     if args.action == "add":
         named = args.spaces or ([] if args.every_space or CLIENT_TYPES[args.type].on_device else [DEFAULT_SPACE])
-        if args.kept and (token := _still_works(sys.stdin.read(200).strip(), _space_ids(client, named), client if args.every_space else None, args.name)):
+        if args.kept and (token := _kept(sys.stdin.read(200).strip(), named, client, args)):
             print(token)
             return 0
         from knowr.connect import short_name
@@ -782,35 +782,37 @@ def _public_folders(client: Client, args: argparse.Namespace) -> list[str]:
     return [*kept.values(), *args.public]
 
 
-def _space_ids(client: Client, spaces: list[str]) -> list[str]:
-    """The IDs of these spaces for whoever is signed in, or the spaces as given when nobody is."""
-    try:
-        return [_known_space(client, space)["id"] for space in spaces]
-    except ServiceError:
-        return spaces
-
-
-def _still_works(token: str, spaces: list[str], widen: Client | None = None, name: str | None = None) -> str | None:
-    """The token, if knowr takes it in all of these spaces. With widen, who is signed in, its client gets every space
-    first, or if they can't do that, it says so."""
+def _kept(token: str, spaces: list[str], client: Client, args: argparse.Namespace) -> str | None:
+    """The token, if it still works, with what its client can do left as it is. Raises if the client can't use one of
+    these spaces, and says so if it was to have every space and doesn't get new ones."""
     held = Client()
     held.key = token
-    if not token:
-        return None
     try:
-        listed = held.get("spaces")
-        for space in spaces:
-            _known_space(held, space)
-    except (ServiceError, UsageError):
+        listed = held.get("spaces") if token else None
+    except ServiceError:
+        listed = None
+    if listed is None or listed["client"] is None:
         return None
-    found = listed["client"]
-    if widen and found and not found["every_space"]:
+    id = listed["client"]["id"]
+    called = f"{args.name or args.agent or 'the client'} ({id})"
+    for space in spaces:
         try:
-            widen.post("admin", "clients", found["id"], body={"every_space": CLIENT_TYPES[found["type"]].given})
-        except ServiceError:
-            names = ", ".join(space["name"] for space in listed["spaces"]) or "no space"
-            print(f"knowr: {name or 'the client'} ({found['id']}) still works only in {names}, since only an administrator who's signed in can give it every space. To do that: knowr login, then knowr client set {found['id']} --every-space", file=sys.stderr)
+            _known_space(held, _space_id(client, space))
+        except UsageError:
+            raise UsageError(f"{called} can't use {space}, so nothing changed. To let it: knowr client set {id} --space {space}") from None
+    if args.every_space and not listed["client"]["every_space"]:
+        print(f"knowr: {called} works only in {', '.join(space['name'] for space in listed['spaces']) or 'no space'}. To give it every space: knowr client set {id} --every-space", file=sys.stderr)
     return token
+
+
+def _space_id(client: Client, space: str) -> str:
+    """The ID of a space for whoever is signed in, or the space as given when nobody is, or if it's a device's or user's own."""
+    from knowr.instance import RESERVED
+
+    try:
+        return space if space in RESERVED else _known_space(client, space)["id"]
+    except ServiceError:
+        return space
 
 
 def _known_space(client: Client, which: str) -> dict:
