@@ -8,7 +8,7 @@ import shlex
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from knowr import __version__, hooks
 from knowr.agents import AGENTS, WITH_HOOKS
@@ -18,6 +18,9 @@ from knowr.permissions import ASK, CLIENT_TYPES, IN_SPACE, PERMISSIONS
 from knowr.projects import alike
 from knowr.screen import Look, op_counts, folded, render, source_lines, local_minute
 from knowr.words import plural
+
+if TYPE_CHECKING:
+    from knowr.vacuum import Folder, VacuumFile
 
 DEFAULT_SPACE = "_"
 """The space of whoever runs a command that names none, as knowr space default shows it."""
@@ -35,13 +38,51 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"knowr {__version__}")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     commands.add_parser("serve", help="run the service")
+    _install_options(commands)
+    commands.add_parser("mcp", help="MCP over stdio, for local clients")
+    _share_options(commands)
+    _connect_options(commands)
+    _ask_options(commands)
+    _tell_options(commands)
+    _setup_options(commands)
+    _login_options(commands)
+    commands.add_parser("logout", help="sign out")
+    commands.add_parser("password", help="change your password, which signs you out everywhere")
+    _client_options(commands)
+    _device_options(commands)
+    _link_options(commands)
+    _user_options(commands)
+    _space_options(commands)
+    _index_options(commands)
+    _vacuum_options(commands)
+    _hook_options(commands)
+    _distill_options(commands)
+    _model_options(commands)
+    _review_options(commands)
+    commands.add_parser("ui", help="print the web UI's address")
+    _recent_options(commands)
+    _show_options(commands)
+    _undo_options(commands)
+    _archive_options(commands)
+    _erase_options(commands)
+    _recheck_options(commands)
+    _pause_options(commands)
+    _lint_options(commands)
+    _defrag_options(commands)
+    _schema_options(commands)
+    return parser
+
+
+def _install_options(commands: Any) -> None:
     install = commands.add_parser("install", help="print a script that installs knowr on this computer, to pipe to sh")
     install.add_argument("--data", metavar="DIR", help="the folder for knowr's data (default: ~/knowr)")
     install.add_argument("--port", help="the web UI's port (default: 8767)")
     install.add_argument("--agent-port", help="the port agents connect to (default: 8765)")
     install.add_argument("--image", help="the image to run (default: viyh/knowr)")
     install.add_argument("--command-only", action="store_true", help="install only the knowr command, to use a knowr on another device")
-    commands.add_parser("mcp", help="MCP over stdio, for local clients")
+
+
+def _share_options(commands: Any) -> None:
     share = commands.add_parser("share", help="send chosen claims or text to another space, here or on another knowr (unstable)")
     share.add_argument("claims", nargs="*", metavar="CLAIM", help="claim IDs whose current text to send")
     share.add_argument("--text", help="text to send instead of claims; - reads standard input")
@@ -51,6 +92,8 @@ def build_parser() -> argparse.ArgumentParser:
     share.add_argument("--note", help="a note to send with it")
     share.add_argument("--yes", action="store_true", help="send it even if it looks like it holds personal data")
 
+
+def _connect_options(commands: Any) -> None:
     connect = commands.add_parser("connect", help="connect an agent to knowr: print the commands or config, or make the changes")
     connect.add_argument("client", choices=AGENTS, help="the agent to connect")
     connect.add_argument("--apply", action="store_true", help="show what changes in the agent's settings, ask, and then change them (claude-code, codex, agy, or copilot)")
@@ -60,6 +103,8 @@ def build_parser() -> argparse.ArgumentParser:
     connect.add_argument("--url", help="the address of a knowr on another device, such as https://knowr.example.com")
     connect.add_argument("--name", help="with --url, what the agent's settings call that knowr (default: knowr); one with another name gives its tools only, so it can go next to the agent's main knowr")
 
+
+def _ask_options(commands: Any) -> None:
     ask = commands.add_parser("ask", help="search a space, fetch a page, or show the standing rules and topic map")
     ask.add_argument("query", nargs="*", help="what to look for; leave it out for the standing rules and topic map")
     ask.add_argument("--space", default=DEFAULT_SPACE, help="the space to ask (default: your default space)")
@@ -69,19 +114,26 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--archived", action="store_true", help="with a query or --page, also show what's archived")
     ask.add_argument("--as-of", metavar="DATE", help="answer from the claims as they stood at the end of this day")
 
+
+def _tell_options(commands: Any) -> None:
     tell = commands.add_parser("tell", help="push text into a space and print a receipt")
     tell.add_argument("file", nargs="?", help="a file to read, or - for standard input")
     tell.add_argument("--space", default=DEFAULT_SPACE, help="the space to tell (default: your default space)")
     tell.add_argument("--note", help="a short note to keep with the source")
     tell.add_argument("--confirm-personal-data", action="store_true", help="keep personal data the space would otherwise ask about")
 
+
+def _setup_options(commands: Any) -> None:
     setup = commands.add_parser("setup", help="print a link to choose the owner's username and password, for whoever can read knowr's data")
     setup.add_argument("--reset", action="store_true", help="when the owner has a password already, let them choose another")
+
+
+def _login_options(commands: Any) -> None:
     login = commands.add_parser("login", help="sign in with your username and password, so commands can do what you may do")
     login.add_argument("--print", action="store_true", dest="printed", help="read a username and a password from standard input, a line each, and print its key")
-    commands.add_parser("logout", help="sign out")
-    commands.add_parser("password", help="change your password, which signs you out everywhere")
 
+
+def _client_options(commands: Any) -> None:
     client = commands.add_parser("client", help="manage the programs that connect to knowr, each with its own ID, token, and permissions")
     actions = client.add_subparsers(dest="action", metavar="ACTION", required=True)
     actions.add_parser("list", help="list clients, never their tokens")
@@ -108,6 +160,8 @@ def build_parser() -> argparse.ArgumentParser:
     gone.add_argument("client", help="its name or ID")
     actions.add_parser("generate", help="print a new random token without adding a client")
 
+
+def _device_options(commands: Any) -> None:
     device = commands.add_parser("device", help="manage your devices, and what each one can do in which spaces")
     device_actions = device.add_subparsers(dest="action", metavar="ACTION", required=True)
     device_actions.add_parser("list", help="list devices, with the spaces that each can ask and tell, and the clients on it")
@@ -128,6 +182,8 @@ def build_parser() -> argparse.ArgumentParser:
     gone = device_actions.add_parser("remove", help="remove a device and its clients, so their tokens stop working at their next request")
     gone.add_argument("device", help="its name or ID")
 
+
+def _link_options(commands: Any) -> None:
     link = commands.add_parser("link", help="get copies of the spaces that this device can ask on another device's knowr, or list where they come from")
     link.add_argument("url", nargs="?", metavar="URL", help="that knowr's address; leave it out to list the links and their copies")
     link.add_argument("--ca-file", metavar="FILE", help="trust the certificate authority in this file for it, as well as the usual ones")
@@ -135,6 +191,8 @@ def build_parser() -> argparse.ArgumentParser:
     link.add_argument("--rules", action="store_true", help="take rules in its copies as rules here too")
     link.add_argument("--remove", action="store_true", help="remove the link, with its token and copies")
 
+
+def _user_options(commands: Any) -> None:
     user = commands.add_parser("user", help="manage the users who can sign in (unstable)")
     user_actions = user.add_subparsers(dest="action", metavar="ACTION", required=True)
     user_actions.add_parser("list", help="list users, their roles, and their priority in disputes")
@@ -149,6 +207,8 @@ def build_parser() -> argparse.ArgumentParser:
     user_remove = user_actions.add_parser("remove", help="remove a user and their clients; what they added stays")
     user_remove.add_argument("name")
 
+
+def _space_options(commands: Any) -> None:
     space = commands.add_parser("space", help="list, create, or rename spaces, or choose your default")
     space_actions = space.add_subparsers(dest="action", metavar="ACTION", required=True)
     space_actions.add_parser("list", help="list spaces, their IDs, and their descriptions")
@@ -165,10 +225,14 @@ def build_parser() -> argparse.ArgumentParser:
     space_id = space_actions.add_parser("id", help="print a space's ID, which stays when it's renamed")
     space_id.add_argument("space", nargs="?", default=DEFAULT_SPACE, help="its name (default: your default space)")
 
+
+def _index_options(commands: Any) -> None:
     index = commands.add_parser("index", help="rebuild the index from git")
     index.add_argument("--rebuild", action="store_true", required=True, help="delete the index and build it again")
     index.add_argument("--space", help="only this space (default: every space)")
 
+
+def _vacuum_options(commands: Any) -> None:
     vacuum = commands.add_parser("vacuum", help="push new and changed memory files from mounted folders")
     vacuum.add_argument("preset", nargs="?", choices=preset_names(), help="a known tool's files, mounted at ROOT/<preset>")
     vacuum.add_argument("--folders", metavar="FILE", help="a vacuum file (vacuum.yaml), or - to read one from standard input")
@@ -184,6 +248,8 @@ def build_parser() -> argparse.ArgumentParser:
     vacuum.add_argument("--interval", help="with --watch, how often to check, such as 60s (default: 60s)")
     vacuum.add_argument("--settle", help="with --watch, how long a file stays unchanged before it's sent (default: 5m)")
 
+
+def _hook_options(commands: Any) -> None:
     hook = commands.add_parser("hook", help="print context from knowr for an agent's hook, given the hook's event on standard input")
     hook.add_argument("tool", choices=WITH_HOOKS)
     hook.add_argument("--space", default=DEFAULT_SPACE, help="the space to read (default: your default space)")
@@ -193,6 +259,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     hook.add_argument("--min-terms", type=int, default=hooks.MIN_TERMS, help=f"how many of a prompt's words a note must have, in its text, its headings, or its page's title or keywords, to be added (default: {hooks.MIN_TERMS})")
 
+
+def _distill_options(commands: Any) -> None:
     distill = commands.add_parser("distill", help="print a worksheet for a queued change, or submit operations for one")
     distill.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     distill.add_argument("--change", help="the queued change to distill (default: the oldest)")
@@ -207,6 +275,8 @@ def build_parser() -> argparse.ArgumentParser:
     distill.add_argument("--mounts", action="store_true", help="print the files knowr-distill mounts from the data folder")
     distill.add_argument("--check", action="store_true", help="say what's wrong if the model chosen with knowr model use can't distill")
 
+
+def _model_options(commands: Any) -> None:
     model = commands.add_parser("model", help="list the models in models.yaml, or choose the ones that distill and search")
     model_actions = model.add_subparsers(dest="action", metavar="ACTION", required=True)
     model_actions.add_parser("list", help="list models, never a key's value")
@@ -215,20 +285,26 @@ def build_parser() -> argparse.ArgumentParser:
     use.add_argument("--space", action="append", default=[], metavar="S", dest="spaces", help="a space to send a hosted model, and no other but the ones named; repeat for more")
     use.add_argument("--search", action="store_true", help="the model that searches by meaning: built-in, or a search model in models.yaml")
 
+
+def _review_options(commands: Any) -> None:
     review = commands.add_parser("review", help="approve or reject queued and waiting changes, in an interactive terminal")
     review.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
 
-    commands.add_parser("ui", help="print the web UI's address")
 
+def _recent_options(commands: Any) -> None:
     recent = commands.add_parser("recent", help="list the changes that applied lately, newest first")
     recent.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     recent.add_argument("--since", default="7d", help="how far back, in hours, days, or weeks, such as 12h, 7d, or 2w (default: 7d)")
 
+
+def _show_options(commands: Any) -> None:
     show = commands.add_parser("show", help="show one change, open or applied, as the review screen does")
     show.add_argument("change", help="the change's ID, such as c7c2m9q4h")
     show.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     show.add_argument("--source", action="store_true", help="show every line of its sources")
 
+
+def _undo_options(commands: Any) -> None:
     undo = commands.add_parser("undo", help="undo an applied change, or what one user's agents applied lately, in new commits on main")
     undo.add_argument("change", nargs="?", help="the change's ID, such as c7c2m9q4h")
     undo.add_argument("--user", help="instead, undo every change whose sources all came from this user, newest first (unstable)")
@@ -237,20 +313,28 @@ def build_parser() -> argparse.ArgumentParser:
     undo.add_argument("--redo", action="store_true", help="also send its sources back to be distilled again")
     undo.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
 
+
+def _archive_options(commands: Any) -> None:
     for command, text in (("archive", "set a claim, or a page and its subpages, aside: searches and agents leave it out"), ("unarchive", "bring back an archived claim, or a page and its subpages")):
         aside = commands.add_parser(command, help=text)
         aside.add_argument("target", help="a claim's ID, such as kq7m2xa, or a page, such as pages/reference/boat.md")
         aside.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
 
+
+def _erase_options(commands: Any) -> None:
     gone = commands.add_parser("erase", help="erase a source for good, with its claims and every trace in the space's history; this can't be undone")
     gone.add_argument("source", help="the source's path, such as raw/2026/12/2026-12-12-build-box-ssh-3f9a2c1d.md")
     gone.add_argument("--dry-run", action="store_true", help="only show what would go")
     gone.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
 
+
+def _recheck_options(commands: Any) -> None:
     recheck = commands.add_parser("recheck", help="decide each waiting change again under the current approval rules, applying what now passes")
     recheck.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     recheck.add_argument("--dry-run", action="store_true", help="show what would change, and change nothing")
 
+
+def _pause_options(commands: Any) -> None:
     for action, text in (("pause", "make the vacuum or distilling wait until it's resumed"), ("resume", "let the paused vacuum or distilling go on"), ("restart", "restart the vacuum or the distill watcher")):
         control = commands.add_parser(action, help=text)
         control.add_argument("part", choices=("vacuum", "distill"), help="the vacuum, or distill for the model that distills")
@@ -258,17 +342,22 @@ def build_parser() -> argparse.ArgumentParser:
             control.add_argument("--folder", metavar="NAME", help="with vacuum, only this folder of it (default: all of them)")
         control.add_argument("--client", metavar="NAME", help="with vacuum, only the one with this client, such as another device's (default: every one)")
 
+
+def _lint_options(commands: Any) -> None:
     lint = commands.add_parser("lint", help="check a space for stale claims, missing sources, duplicates, broken links, and old changes")
     lint.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     lint.add_argument("--worksheet", action="store_true", help="open a change for the findings that need judgment, for a distill run to resolve")
 
+
+def _defrag_options(commands: Any) -> None:
     defrag = commands.add_parser("defrag", help="merge claims that say the same, and move scattered ones to their subject's page")
     defrag.add_argument("--space", default=DEFAULT_SPACE, help="the space (default: your default space)")
     defrag.add_argument("--dry-run", action="store_true", help="only show how fragmented the space is and what there is to look at")
 
+
+def _schema_options(commands: Any) -> None:
     schema = commands.add_parser("schema", help="print one of knowr's JSON Schemas")
     schema.add_argument("name", choices=SCHEMAS, help="a JSON Schema, instructions for the interpretation guide, or defrag for the defrag guide")
-    return parser
 
 
 def run_mcp(args: list[str]) -> int:
@@ -833,72 +922,91 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
 
     if args.add:
         return _add_folder(args)
-    root = Path(args.root)
-    about, unmounted = None, []
     try:
-        if args.preset is not None and args.folders is not None:
-            raise UsageError("give a preset or --folders, not both")
-        if args.preset is None and args.folders is None:
-            if args.host_path is not None:
-                raise UsageError("--host-path goes with a preset; a vacuum file gives each folder's path")
-            listed = _listed_folders() if args.mounts else from_env().get("vacuum")
-            if listed["text"] is None and not (args.watch and args.mounted is not None):
-                raise UsageError("no folders are listed; add one under Vacuum on the web UI's Configuration page, or name a preset")
-            loaded = vacuum.VacuumFile(None, [], None, None) if listed["text"] is None else vacuum.parse_folders(listed["text"], root, "vacuum.yaml")
-            if args.mounts:
-                print(f"mounted\t{vacuum.mounted(loaded.folders)}\nspace\t{loaded.space or DEFAULT_SPACE}\n{vacuum.mounts(loaded.folders)}", end="")
-                return 0
-            made = set((args.mounted or "").split(","))
-            folders = [folder for folder in loaded.folders if vacuum.mounted([folder]) in made and folder.root.is_dir()]
-            unmounted = [folder.name for folder in loaded.folders if folder not in folders]
-            about = {"file": listed["version"]}
-            space, interval, settle = args.space or loaded.space or DEFAULT_SPACE, loaded.interval, loaded.settle
-        elif args.folders is not None:
-            if args.host_path is not None:
-                raise UsageError("--host-path goes with a preset; a vacuum file gives each folder's path")
-            if args.folders == "-":
-                loaded = vacuum.parse_folders(sys.stdin.read(), root)
-            else:
-                loaded = vacuum.load_folders(Path(args.folders), root)
-            if args.mounts:
-                print(f"space\t{loaded.space or DEFAULT_SPACE}\n{vacuum.mounts(loaded.folders)}", end="")
-                return 0
-            folders = [folder for folder in loaded.folders if folder.root.is_dir()]
-            unmounted = [folder.name for folder in loaded.folders if folder not in folders]
-            space, interval, settle = args.space or loaded.space or DEFAULT_SPACE, loaded.interval, loaded.settle
-        else:
-            folders = [vacuum.preset_folder(args.preset, root / args.preset, args.host_path)]
-            if args.mounts:
-                print(vacuum.mounts(folders, env=True), end="")
-                return 0
-            space, interval, settle = args.space or DEFAULT_SPACE, None, None
+        wanted, version = _wanted_folders(args)
+        if args.mounts:
+            _print_mounts(args, wanted)
+            return 0
         if not args.watch and (args.interval is not None or args.settle is not None):
             raise UsageError("--interval and --settle go with --watch")
-        interval = vacuum.duration(args.interval) if args.interval is not None else interval
-        settle = vacuum.duration(args.settle) if args.settle is not None else settle
-        interval = vacuum.DEFAULT_INTERVAL if interval is None else interval
-        settle = vacuum.DEFAULT_SETTLE if settle is None else settle
+        interval = _seconds(args.interval, wanted.interval, vacuum.DEFAULT_INTERVAL)
+        settle = _seconds(args.settle, wanted.settle, vacuum.DEFAULT_SETTLE)
         if interval <= 0:
             raise UsageError("the interval must be more than 0")
-        missing = [str(folder.root) for folder in folders if not folder.root.is_dir()]
-        if missing:
-            raise UsageError(f"nothing is mounted at {', '.join(missing)}")
+        folders = _mounted_folders(args, wanted)
         client = from_env()
     except OSError as error:
         raise UsageError(f"can't read {error.filename}: {error.strerror}") from None
     except (vacuum.VacuumError, FileError, ValueError) as error:
         raise UsageError(str(error)) from None
+    space = args.space or wanted.space or DEFAULT_SPACE
+    unmounted = [folder.name for folder in wanted.folders if folder not in folders]
     client.user_agent = user_agent("knowr-vacuum") if args.watch else user_agent("knowr-cli", "knowr-vacuum")
     _service_timezone(client)
     if args.watch:
         stop = stop_on_signals()
         with _reporter(client, "vacuum") as report:
-            return vacuum_watch.watch(client, space, folders, sys.stdout, interval=interval, settle=settle, stop=stop, held=lambda: report.folders, unmounted=unmounted, about=about, **_controls(report, stop))
+            return vacuum_watch.watch(client, space, folders, sys.stdout, interval=interval, settle=settle, stop=stop, held=lambda: report.folders, unmounted=unmounted, about=version, **_controls(report, stop))
     if unmounted and not folders:
         raise UsageError(f"{', '.join(unmounted)} isn't mounted; run knowr vacuum on your computer, outside the container")
     for name in unmounted:
         print(f"Skipped {name}: it isn't mounted", file=sys.stderr)
     return vacuum.run(client, space, folders, sys.stdout, dry_run=args.dry_run)
+
+
+def _wanted_folders(args: argparse.Namespace) -> tuple["VacuumFile", dict | None]:
+    """What the preset, --folders, or else vacuum.yaml says to collect, and for vacuum.yaml, its version for the Health page."""
+    from knowr import vacuum
+
+    root = Path(args.root)
+    if args.preset is not None:
+        if args.folders is not None:
+            raise UsageError("give a preset or --folders, not both")
+        return vacuum.VacuumFile(None, [vacuum.preset_folder(args.preset, root / args.preset, args.host_path)], None, None), None
+    if args.host_path is not None:
+        raise UsageError("--host-path goes with a preset; a vacuum file gives each folder's path")
+    if args.folders == "-":
+        return vacuum.parse_folders(sys.stdin.read(), root), None
+    if args.folders is not None:
+        return vacuum.load_folders(Path(args.folders), root), None
+    listed = _listed_folders() if args.mounts else from_env().get("vacuum")
+    if listed["text"] is not None:
+        return vacuum.parse_folders(listed["text"], root, "vacuum.yaml"), {"file": listed["version"]}
+    if args.watch and args.mounted is not None:
+        return vacuum.VacuumFile(None, [], None, None), {"file": listed["version"]}
+    raise UsageError("no folders are listed; add one under Vacuum on the web UI's Configuration page, or name a preset")
+
+
+def _print_mounts(args: argparse.Namespace, wanted: "VacuumFile") -> None:
+    from knowr import vacuum
+
+    if args.preset is None and args.folders is None:
+        print(f"mounted\t{vacuum.mounted(wanted.folders)}")
+    if args.preset is None:
+        print(f"space\t{wanted.space or DEFAULT_SPACE}")
+    print(vacuum.mounts(wanted.folders, env=args.preset is not None), end="")
+
+
+def _mounted_folders(args: argparse.Namespace, wanted: "VacuumFile") -> list["Folder"]:
+    """The folders that are mounted. A preset's has to be, and one in vacuum.yaml counts only as knowr-vacuum mounted it."""
+    from knowr import vacuum
+
+    there = [folder for folder in wanted.folders if folder.root.is_dir()]
+    if args.preset is not None and not there:
+        raise UsageError(f"nothing is mounted at {wanted.folders[0].root}")
+    if args.preset is not None or args.folders is not None:
+        return there
+    made = set((args.mounted or "").split(","))
+    return [folder for folder in there if vacuum.mounted([folder]) in made]
+
+
+def _seconds(option: str | None, listed: float | None, default: float) -> float:
+    """How long an option says, or else the vacuum file, or else the default."""
+    from knowr.vacuum import duration
+
+    if option is not None:
+        return duration(option)
+    return default if listed is None else listed
 
 
 def cmd_hook(args: argparse.Namespace) -> int:
