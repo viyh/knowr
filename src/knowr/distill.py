@@ -11,7 +11,7 @@ import hashlib
 import json
 import logging
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any
@@ -86,159 +86,225 @@ def submit(space: Space, index: Index, worksheets: Worksheets, worksheet_id: str
     sheet = worksheets.get(worksheet_id)
     if sheet is None or sheet.space != space.id:
         raise DistillError(404, f"there's no worksheet {worksheet_id} in space {space.name}; ask for a new one")
-    repo = space.repo
-    with repo.write_lock():
-        if repo.resolve(changes.QUEUED_PREFIX + sheet.change) != sheet.head:
+    with space.repo.write_lock():
+        if space.repo.resolve(changes.QUEUED_PREFIX + sheet.change) != sheet.head:
             raise DistillError(409, f"change {sheet.change} changed or closed since worksheet {sheet.id}; ask for a new worksheet")
+        attempt = Attempt(space, index, sheet, agent)
+        if problems := attempt.check(submission):
+            return attempt.sent_back(problems)
+        attempt.settle()
+        attempt.decide()
+        attempt.commit()
+        queued = changes.queued(space.repo)
+    log.info("distill: change %s %s by worksheet %s (%s)", sheet.change, attempt.status, sheet.id, _ops(attempt.submission["operations"]))
+    joined: list[str] = []
+    if sheet.group is not None and sheet.group.kind == "gather":
+        attempt.queue_joins()
+        joined = join_pages(space, index, worksheets, agent)
+    return attempt.answer(joined, queued)
+
+
+class Attempt:
+    """A try at a worksheet, from the checks of its operations to their commit, under the space's write lock."""
+
+    def __init__(self, space: Space, index: Index, sheet: Worksheet, agent: str | None):
+        self.space, self.index, self.sheet, self.agent = space, index, sheet, agent
+        self.defrag = sheet.group.kind if sheet.group is not None else None
+        """What kind of defrag the worksheet is for, if it's for one."""
         with index.reading() as snapshot:
-            config = snapshot.config
-            claims = claim_info(snapshot.con, space.approvals, space.senders)
-            rules = projects.rules(snapshot.con, approvals.your_files(space.approvals))
-            taken = {row[0] for row in snapshot.con.execute("SELECT DISTINCT claim_id FROM fact_claim_version").fetchall()}
-        tries = config["tell"]["max_submissions"]
-        if sheet.submissions >= tries:
-            raise DistillError(409, f"worksheet {sheet.id} has had its {tries} tries; change {sheet.change} waits for review")
+            self.config = snapshot.config
+            self.claims = claim_info(snapshot.con, space.approvals, space.senders)
+            self.rules = projects.rules(snapshot.con, approvals.your_files(space.approvals))
+            self.taken = {row[0] for row in snapshot.con.execute("SELECT DISTINCT claim_id FROM fact_claim_version").fetchall()}
+        self.tries = self.config["tell"]["max_submissions"]
+        if sheet.submissions >= self.tries:
+            raise DistillError(409, f"worksheet {sheet.id} has had its {self.tries} tries; change {sheet.change} waits for review")
         sheet.submissions += 1
-        base = Base.load(repo, sheet.base)
-        extra = space.secret_rules
-        scanner = secrets.scanner(space.cache, extra["rules"], extra["allow"])
-        ours, joins = sheet.group is not None, sheet.group is not None and sheet.group.kind == "join"
-        if joins:
+        self.base = Base.load(space.repo, sheet.base)
+        self.dropped: list[tuple[dict, list[Problem]]] = []
+        """The operations left out on the last try, with their problems."""
+        self.cleared = 0
+        """How many skip notes were cleared on the last try."""
+
+    def check(self, submission: Any) -> list[Problem]:
+        """Tidies and checks a submission, and returns its problems. On the last try, what has problems is left out
+        instead, unless nothing is left."""
+        sheet, base, config, ours = self.sheet, self.base, self.config, self.defrag is not None
+        scan = secrets.scanner(self.space.cache, self.space.secret_rules["rules"], self.space.secret_rules["allow"]).scan
+        if self.defrag == "join":
             submission = defrag.join_answer(sheet, base)
-        submission = defrag.tidy(submission, base, sheet) if ours else tidy(submission, base, sheet)
-        last = joins or sheet.submissions >= tries
-        problems = (defrag.check if ours else validate)(sheet, submission, base, config, scanner.scan)
-        dropped: list[tuple[dict, list[Problem]]] = []
-        cleared = 0
+        submission = (defrag.tidy if ours else tidy)(submission, base, sheet)
+        last = self.defrag == "join" or sheet.submissions >= self.tries
+        problems = (defrag.check if ours else validate)(sheet, submission, base, config, scan)
         if problems and last:
-            kept = (defrag.keep_passing if ours else keep_passing)(sheet, submission, problems, base, config, scanner.scan)
+            kept = (defrag.keep_passing if ours else keep_passing)(sheet, submission, problems, base, config, scan)
             if kept is not None:
-                (submission, dropped, cleared), problems = kept, []
+                (submission, self.dropped, self.cleared), problems = kept, []
                 log.info(
                     "distill: worksheet %s for change %s left out %d operation(s) and cleared %d skip note(s) on its last try",
-                    sheet.id,
-                    sheet.change,
-                    len(dropped),
-                    cleared,
-                )
-        unused = missed(submission, sheet, [operation for operation, _ in dropped])
+                    sheet.id, sheet.change, len(self.dropped), self.cleared,
+                )  # fmt: skip
+        self.unused = missed(submission, sheet, [operation for operation, _ in self.dropped])
         if not last:
-            problems += unused
-        if ours and not problems and sheet.submissions == 1 and not last:
-            problems = defrag.second_look(submission["operations"], base, sheet, config["defrag"]["page_size"])
-        if not ours and not problems and sheet.submissions == 1 and not last:
-            problems = second_look(submission["operations"], base, sheet)
-        if problems:
-            left = tries - sheet.submissions
-            kinds = Counter(problem.kind for problem in problems)
-            sheet.failed += kinds
-            log.info("distill: worksheet %s for change %s failed %d check(s), %d tries left: %s", sheet.id, sheet.change, len(problems), left, failures(kinds))
-            return {
-                "schema": "knowr.distill/0",
-                "status": "invalid",
-                "worksheet": sheet.id,
-                "change": sheet.change,
-                "problems": [problem.as_dict() for problem in problems],
-                "tries_left": left,
-                "failed": dict(sheet.failed),
-            }
-        if ours and sheet.group.kind == "organize":
-            submission = defrag.spread(submission, base, sheet, config["defrag"]["page_size"])
-        submission.setdefault("skipped", [])
-        taken |= set(base.claims) | _claims_on_open_branches(repo, sheet.change)
-        source_commit, refs, envelopes = _source_commit(repo, sheet, submission["skipped"])
-        origins = {ref: (envelope.get("origin") or {}).get("path") or refs[ref][0] for ref, envelope in envelopes.items()}
+            problems += self.unused
+        if not problems and sheet.submissions == 1 and not last:
+            operations = submission["operations"]
+            problems = defrag.second_look(operations, base, sheet, config["defrag"]["page_size"]) if ours else second_look(operations, base, sheet)
+        if not problems:
+            if self.defrag == "organize":
+                submission = defrag.spread(submission, base, sheet, config["defrag"]["page_size"])
+            submission.setdefault("skipped", [])
+        self.submission = submission
+        return problems
+
+    def sent_back(self, problems: list[Problem]) -> dict:
+        """The answer for a submission with problems."""
+        sheet, left = self.sheet, self.tries - self.sheet.submissions
+        kinds = Counter(problem.kind for problem in problems)
+        sheet.failed += kinds
+        log.info("distill: worksheet %s for change %s failed %d check(s), %d tries left: %s", sheet.id, sheet.change, len(problems), left, failures(kinds))
+        return {
+            "schema": "knowr.distill/0",
+            "status": "invalid",
+            "worksheet": sheet.id,
+            "change": sheet.change,
+            "problems": [problem.as_dict() for problem in problems],
+            "tries_left": left,
+            "failed": dict(sheet.failed),
+        }
+
+    def settle(self) -> None:
+        """Rewrites the operations as the approval rules and the claims' sources have it, and applies them to the pages."""
+        space, sheet, base = self.space, self.sheet, self.base
+        self.taken |= set(base.claims) | _claims_on_open_branches(space.repo, sheet.change)
+        self.source_commit, self.refs, self.envelopes = _source_commit(space.repo, sheet, self.submission["skipped"])
+        operations = self.submission["operations"]
+        if self.defrag is None:
+            operations = keep_sources(operations, sheet, base, space.repo)
+        allowed = self._refs(lambda envelope: approvals.sets_rules(envelope) or envelope.get("channel") in intake.OWN_CHANNELS)
+        files = self._refs(lambda envelope: _origin(envelope).get("label") in approvals.your_files(space.approvals))
+        permitted = resolve.permitted(operations, base, self.claims, allowed, files, lambda sources: cited_words(sheet, sources), approvals.waits(space.approvals)["conflict"])
+        resolved, self.applied = self._settle_defrag(permitted) if self.defrag else self._settle_sources(permitted)
+        self.notes = resolved.notes
+        self.submission = {**self.submission, "operations": resolved.operations}
+
+    def _settle_defrag(self, resolved: resolve.Resolved) -> tuple[resolve.Resolved, Applied]:
+        if self.defrag == "check":
+            resolved.operations, notes = follow.as_applied(resolved.operations, self.claims, lambda first, other: defrag.apart(self.rules, first, other))
+            resolved.notes += notes
+        return resolved, Applied() if self.defrag == "gather" else defrag.apply(self.base, resolved.operations, self._new_id)
+
+    def _settle_sources(self, permitted: resolve.Resolved) -> tuple[resolve.Resolved, Applied]:
+        """Settles the disputes that the approval rules decide. If that can't be applied, the agent's own operations are."""
+        space, base, envelopes = self.space, self.base, self.envelopes
+        origins = {ref: _origin(envelope).get("path") or self.refs[ref][0] for ref, envelope in envelopes.items()}
         senders = {ref: space.senders.who(sender(envelope)) for ref, envelope in envelopes.items()}
-        dates = {ref: approvals.newest([(envelope.get("origin") or {}).get("modified_at") or envelope.get("received_at")]) for ref, envelope in envelopes.items()}
-        allowed = {ref for ref, envelope in envelopes.items() if approvals.sets_rules(envelope) or envelope.get("channel") in intake.OWN_CHANNELS}
-        files = {ref for ref, envelope in envelopes.items() if (envelope.get("origin") or {}).get("label") in approvals.your_files(space.approvals)}
-        if not ours:
-            submission = {**submission, "operations": keep_sources(submission["operations"], sheet, base, repo)}
-        permitted = resolve.permitted(
-            submission["operations"], base, claims, allowed, files, lambda sources: cited_words(sheet, sources), approvals.waits(space.approvals)["conflict"]
-        )
-        if ours:
-            resolved = permitted
-            if sheet.group.kind == "check":
-                resolved.operations, notes = follow.as_applied(resolved.operations, claims, lambda first, other: defrag.apart(rules, first, other))
-                resolved.notes += notes
-            applied = Applied() if sheet.group.kind == "gather" else defrag.apply(base, resolved.operations, lambda: edits.new_claim_id(taken))
+        dates = {ref: approvals.newest([_origin(envelope).get("modified_at") or envelope.get("received_at")]) for ref, envelope in envelopes.items()}
+        yours = self._refs(lambda envelope: approvals.yours(space.approvals, envelope))
+        folders = {ref: envelope["origin"].get("project") for ref, envelope in envelopes.items() if _origin(envelope).get("tool") == approvals.PROJECTS}
+        resolved = resolve.resolve(permitted.operations, base, self.claims, space.approvals, space.senders.priorities, senders, origins, dates, yours, folders)
+        try:
+            applied = apply_operations(base, resolved.operations, self.refs, self._new_id)
+        except OperationError:
+            log.warning("distill: change %s: the settled operations didn't apply, so they're applied as the agent sent them", self.sheet.change)
+            return permitted, apply_operations(base, permitted.operations, self.refs, self._new_id)
+        resolved.notes = [*permitted.notes, *resolved.notes]
+        return resolved, applied
+
+    def _refs(self, wanted: Callable[[dict], bool]) -> set[str]:
+        """The worksheet refs of the sources whose envelopes are wanted."""
+        return {ref for ref, envelope in self.envelopes.items() if wanted(envelope)}
+
+    def _new_id(self) -> str:
+        return edits.new_claim_id(self.taken)
+
+    def decide(self) -> None:
+        """Works out whether the change applies on its own, with the reasons."""
+        own = self._refs(lambda envelope: approvals.own(self.space.approvals, envelope.get("origin")))
+        decision = _decide(self.space.approvals, self.submission, self.applied, self.base, self.claims, self.envelopes, self.config, own)
+        found = self._findings()
+        reasons = tuple(reason for _, reason in found)
+        wait = approvals.waits(self.space.approvals)
+        if decision.apply and any(wait[kind] for kind, _ in found):
+            decision = Decision(False, reasons)
         else:
-            yours = {ref for ref, envelope in envelopes.items() if approvals.yours(space.approvals, envelope)}
-            folders = {ref: envelope["origin"].get("project") for ref, envelope in envelopes.items() if (envelope.get("origin") or {}).get("tool") == approvals.PROJECTS}
-            resolved = resolve.resolve(permitted.operations, base, claims, space.approvals, space.senders.priorities, senders, origins, dates, yours, folders)
-            try:
-                applied = apply_operations(base, resolved.operations, refs, lambda: edits.new_claim_id(taken))
-            except OperationError:
-                log.warning("distill: change %s: the settled operations didn't apply, so they're applied as the agent sent them", sheet.change)
-                resolved = permitted
-                applied = apply_operations(base, resolved.operations, refs, lambda: edits.new_claim_id(taken))
-            else:
-                resolved.notes = [*permitted.notes, *resolved.notes]
-        submission = {**submission, "operations": resolved.operations}
-        own = {ref for ref, envelope in envelopes.items() if approvals.own(space.approvals, envelope.get("origin"))}
-        decision = _decide(space.approvals, submission, applied, base, claims, envelopes, config, own)
-        wait = approvals.waits(space.approvals)
-        extra = [("left_out", f"left out {_failed(len(dropped), 'operation')}")] if dropped and not ours else []
-        extra += [("merge", reason) for reason in defrag.losses(submission["operations"], base)] if ours else []
-        extra += [("left_out", f"cleared {_failed(cleared, 'skip note')}")] if cleared else []
-        extra += [("left_out", f"missed {plural(len(unused), 'passage')}, neither cited nor skipped")] if unused else []
-        extra += [("truncated", truncation(sheet.left_out))] if sheet.left_out else []
-        if any(envelope.get("channel") == "share" for envelope in envelopes.values()):
-            extra.append(("share", approvals.SHARE))
-        if decision.apply and any(wait[kind] for kind, _ in extra):
-            decision = Decision(False, tuple(reason for _, reason in extra))
-        elif extra:
-            decision = Decision(decision.apply, (*(reason for _, reason in extra), *decision.reasons))
-        if resolved.notes:
-            decision = Decision(decision.apply, (*resolved.notes, *decision.reasons))
-        message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped, unused)
-        files: dict[str, bytes | None] = {path: text.encode("utf-8") for path, text in applied.texts.items()} | dict.fromkeys(applied.gone)
+            decision = Decision(decision.apply, (*reasons, *decision.reasons))
+        self.decision = Decision(decision.apply, (*self.notes, *decision.reasons))
+
+    def _findings(self) -> list[tuple[str, str]]:
+        """What a reviewer should know of besides the operations: the approval rule that says whether each waits, and the reason."""
+        ours, found = self.defrag is not None, []
+        if self.dropped and not ours:
+            found.append(("left_out", f"left out {_failed(len(self.dropped), 'operation')}"))
+        if ours:
+            found += [("merge", reason) for reason in defrag.losses(self.submission["operations"], self.base)]
+        if self.cleared:
+            found.append(("left_out", f"cleared {_failed(self.cleared, 'skip note')}"))
+        if self.unused:
+            found.append(("left_out", f"missed {plural(len(self.unused), 'passage')}, neither cited nor skipped"))
+        if self.sheet.left_out:
+            found.append(("truncated", truncation(self.sheet.left_out)))
+        if any(envelope.get("channel") == "share" for envelope in self.envelopes.values()):
+            found.append(("share", approvals.SHARE))
+        return found
+
+    def commit(self) -> None:
+        """Commits the pages to the change's branch, and applies the change if that's the decision. A redacted source's
+        original is purged."""
+        repo, branch = self.space.repo, changes.QUEUED_PREFIX + self.sheet.change
         when = datetime.now().astimezone().replace(microsecond=0).isoformat()
-        commit = repo.make_commit(source_commit, files, message, when)
-        repo.update_ref(changes.QUEUED_PREFIX + sheet.change, commit, sheet.head)
-        status = "waiting"
-        if decision.apply:
+        self.status, self.made = "waiting", self._commit_pages(when)
+        repo.update_ref(branch, self.made, self.sheet.head)
+        if self.decision.apply:
             try:
-                commit, status = review.apply(space, sheet.change, commit, AUTO_DECISION).commit, "applied"
+                self.made, self.status = review.apply(self.space, self.sheet.change, self.made, AUTO_DECISION).commit, "applied"
             except review.ReviewError as error:
-                decision = Decision(False, (f"applying it automatically failed: {error.message}",))
-                message = _message(sheet, submission, applied, decision, envelopes, refs, agent, dropped, unused)
-                kept = repo.make_commit(source_commit, files, message, when)
-                repo.update_ref(changes.QUEUED_PREFIX + sheet.change, kept, commit)
-                commit = kept
-        if any(entry["reason"] == "secret" for entry in submission["skipped"]):
-            repo.purge(changes.QUEUED_PREFIX + sheet.change)
-            index.rebuild()
-            log.info("distill: purged the unredacted source of change %s from git and the index", sheet.change)
-        queued = changes.queued(repo)
-    log.info("distill: change %s %s by worksheet %s (%s)", sheet.change, status, sheet.id, _ops(submission["operations"]))
-    joined: list[str] = []
-    if ours and sheet.group.kind == "gather":
-        for operation in submission["operations"]:
+                self.decision = Decision(False, (f"applying it automatically failed: {error.message}",))
+                before, self.made = self.made, self._commit_pages(when)
+                repo.update_ref(branch, self.made, before)
+        if any(entry["reason"] == "secret" for entry in self.submission["skipped"]):
+            repo.purge(branch)
+            self.index.rebuild()
+            log.info("distill: purged the unredacted source of change %s from git and the index", self.sheet.change)
+
+    def _commit_pages(self, when: str) -> str:
+        files: dict[str, bytes | None] = {path: text.encode("utf-8") for path, text in self.applied.texts.items()} | dict.fromkeys(self.applied.gone)
+        message = _message(self.sheet, self.submission, self.applied, self.decision, self.envelopes, self.refs, self.agent, self.dropped, self.unused)
+        return self.space.repo.make_commit(self.source_commit, files, message, when)
+
+    def queue_joins(self) -> None:
+        """Queues a join for each subject that a gather put pages together for."""
+        for operation in self.submission["operations"]:
             if not operation["pages"]:
                 continue
-            title = "" if operation["page"] in base.texts else operation["title"]
+            title = "" if operation["page"] in self.base.texts else operation["title"]
             group = close.Group("join", into=operation["page"], pages=tuple(operation["pages"]), title=title)
-            intake.tell(space, group.text(), channel=defrag.CHANNEL, client=f"knowr defrag {__version__}")
-        joined = join_pages(space, index, worksheets, agent)
-    return {
-        "schema": "knowr.distill/0",
-        "status": status,
-        "worksheet": sheet.id,
-        "change": sheet.change,
-        "commit": commit,
-        "approvals": decision.trailer(),
-        "added": applied.added,
-        "replaced": applied.replaced,
-        "removed": sorted(applied.removed),
-        "pages": sorted({*applied.texts, *applied.gone}),
-        "joined": joined,
-        "dropped": [_dropped(operation, found) for operation, found in dropped],
-        "missed": [problem.field for problem in unused],
-        "failed": dict(sheet.failed),
-        "queued": queued,
-    }
+            intake.tell(self.space, group.text(), channel=defrag.CHANNEL, client=f"knowr defrag {__version__}")
+
+    def answer(self, joined: list[str], queued: int) -> dict:
+        """What was committed, for the agent."""
+        return {
+            "schema": "knowr.distill/0",
+            "status": self.status,
+            "worksheet": self.sheet.id,
+            "change": self.sheet.change,
+            "commit": self.made,
+            "approvals": self.decision.trailer(),
+            "added": self.applied.added,
+            "replaced": self.applied.replaced,
+            "removed": sorted(self.applied.removed),
+            "pages": sorted({*self.applied.texts, *self.applied.gone}),
+            "joined": joined,
+            "dropped": [_dropped(operation, found) for operation, found in self.dropped],
+            "missed": [problem.field for problem in self.unused],
+            "failed": dict(self.sheet.failed),
+            "queued": queued,
+        }
+
+
+def _origin(envelope: Mapping) -> Mapping:
+    """Where a source came from; empty for one that isn't from a file."""
+    return envelope.get("origin") or {}
 
 
 def _dropped(operation: Any, problems: list[Problem]) -> dict:
