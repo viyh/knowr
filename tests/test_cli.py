@@ -164,17 +164,17 @@ def test_a_kept_token_is_printed_again_only_while_it_works(served):
     served.cli("space", "create", "garden")
     add = lambda held="", *more: served.cli("client", "add", "knowr-vacuum", "--type", "vacuum", "--device", "Desk.example", "--number", "--kept", *more, input=held)
     first = add()
-    assert first.returncode == 0 and "added knowr-vacuum-desk (c_" in first.stderr
+    assert first.returncode == 0 and "added desk-knowr-vacuum (c_" in first.stderr
     again = add(first.stdout)
     assert (again.stdout, again.stderr) == (first.stdout, "")
     only = add("", "--space", "device")
     assert served.cli("device", "set", "desk", "--space", "garden", "--allow", "ask", "--allow", "tell").returncode == 0
     assert add(first.stdout, "--space", "garden").stdout == first.stdout, "it has every space that its device gets"
     other = add("knowr_made-up")
-    assert other.returncode == 0 and other.stdout not in ("", first.stdout, only.stdout) and "added knowr-vacuum-desk-3 (c_" in other.stderr
+    assert other.returncode == 0 and other.stdout not in ("", first.stdout, only.stdout) and "added desk-knowr-vacuum-3 (c_" in other.stderr
     clients = served.local("GET", "/v0/admin/clients").body["clients"]
     refused = add(only.stdout, "--space", "garden")
-    [client] = [client["id"] for client in clients if client["name"] == "knowr-vacuum-desk-2"]
+    [client] = [client["id"] for client in clients if client["name"] == "desk-knowr-vacuum-2"]
     assert (refused.returncode, refused.stdout) == (1, "") and f"({client}) can't use garden, so nothing changed. To let it: knowr client set {client} --space garden" in refused.stderr
     assert add(only.stdout, "--space", "device").stdout == only.stdout
     after = served.local("GET", "/v0/admin/clients").body["clients"]
@@ -228,12 +228,12 @@ def test_client_set_changes_what_a_client_can_do(served):
 
 
 def test_an_agents_client_is_named_after_it_and_its_device(served):
-    for name in ("claude-code-desk", "claude-code-desk-2"):
+    for name in ("desk-claude-code", "desk-claude-code-2"):
         assert f"added {name} (c_" in served.cli("client", "add", "--agent", "claude-code", "--device", "Desk.example", "--number").stderr
     assert "added antigravity-client (c_" in served.cli("client", "add", "--agent", "agy").stderr
-    assert "added mine-desk (c_" in served.cli("client", "add", "mine", "--agent", "my-agent", "--device", "desk").stderr
+    assert "added desk-mine (c_" in served.cli("client", "add", "mine", "--agent", "my-agent", "--device", "desk").stderr
     kept = {client["name"]: (client["agent"], client["device"]) for client in served.local("GET", "/v0/admin/clients").body["clients"]}
-    assert kept["claude-code-desk"] == kept["claude-code-desk-2"] == ("claude-code", "desk")
-    assert (kept["antigravity-client"], kept["mine-desk"]) == (("agy", "knowr's own device"), ("my-agent", "desk"))
+    assert kept["desk-claude-code"] == kept["desk-claude-code-2"] == ("claude-code", "desk")
+    assert (kept["antigravity-client"], kept["desk-mine"]) == (("agy", "knowr's own device"), ("my-agent", "desk"))
     assert "say which agent it is with --agent" in served.cli("client", "add").stderr
     assert "isn't a name knowr can use" in served.cli("client", "add", "odd", "--agent", "Not A Name").stderr

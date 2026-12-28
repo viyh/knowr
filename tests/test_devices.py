@@ -50,7 +50,7 @@ def test_the_device_that_knowr_runs_on_is_made_once_and_keeps_its_name(kept):
 def test_a_client_on_no_device_can_do_nothing(setup):
     """It's never put on one that it wasn't added for."""
     service, owner = setup
-    client, token = service.clients.add("codex-desk", "agent", owner.id, every_space=["ask", "tell"])
+    client, token = service.clients.add("desk-codex", "agent", owner.id, every_space=["ask", "tell"])
     again = serving(service.instance)
     assert again.devices.of(client.id) is None and not again.callers.find(token, False).may("ask", again.devices.here().space)
     with pytest.raises(ApiError, match="isn't on a device; remove it, and add it again"):
@@ -126,10 +126,10 @@ def test_public_folders_are_kept_by_their_place_under_home(kept):
 
 
 def test_devices_over_the_api(served):
-    token = served.client("codex-desk", agent="codex", device="desk")
+    token = served.client("desk-codex", agent="codex", device="desk")
     served.client("codex", agent="codex")
     listed = served.local("GET", "/v0/admin/devices").body["devices"]
-    assert [(device["name"], device["user"], device["here"], device["clients"]) for device in listed] == [(OWN, "owner", True, ["codex"]), ("desk", "owner", False, ["codex-desk"])]
+    assert [(device["name"], device["user"], device["here"], device["clients"]) for device in listed] == [(OWN, "owner", True, ["codex"]), ("desk", "owner", False, ["desk-codex"])]
     refused = served.local("POST", "/v0/admin/clients", {"name": "nightly", "type": "automation", "device": "desk", "expires": "2999-01-01T00:00:00Z"})
     assert refused.status == 400 and "isn't on a device" in refused.body["error"]
     odd = served.local("POST", "/v0/admin/clients", {"name": "odd", "device": "My Desk"})
@@ -145,7 +145,7 @@ def test_devices_over_the_api(served):
     assert served.cli("device", "rename", "desk", "shed").stdout == "desk is now named shed.\n"
     assert "shed" in served.cli("device", "list").stdout and served.cli("client", "list").stdout.count("  shed  ") == 1
     removed = served.cli("device", "remove", "shed")
-    assert removed.stdout == "Removed shed and its clients: codex-desk. Their tokens don't work any more. What was sent from it stays.\n"
+    assert removed.stdout == "Removed shed and its clients: desk-codex. Their tokens don't work any more. What was sent from it stays.\n"
     assert served.http("POST", "/v0/s/me/ask", {"query": "kiln"}, token=token).status == 401
     assert served.local("POST", "/v0/admin/devices/shed", {"name": "desk"}).status == 404
     text = (served.root / "data" / "devices.yaml").read_text()
@@ -155,7 +155,7 @@ def test_devices_over_the_api(served):
 def test_a_device_goes_after_its_clients(setup, monkeypatch):
     """If it's stopped halfway, their tokens don't work any more, and the device is still there to remove."""
     service, owner = setup
-    client, token = service.add_client("codex-desk", "agent", owner, {}, ["ask"], "desk")
+    client, token = service.add_client("desk-codex", "agent", owner, {}, ["ask"], "desk")
     desk, here = service.devices.of(client.id), service.devices.here()
     own, _ = service.add_client("codex", "agent", owner, {}, ["ask"])
 
@@ -176,7 +176,7 @@ def test_a_device_goes_after_its_clients(setup, monkeypatch):
 def test_a_new_device_gets_only_the_spaces_its_client_can_use(served):
     for name in ("bricks", "tiles"):
         assert served.cli("space", "create", name).returncode == 0
-    added = served.local("POST", "/v0/admin/clients", {"name": "codex-bench", "device": "bench", "spaces": {"bricks": [], "tiles": ["ask"]}, "every_space": ["ask", "tell"]})
+    added = served.local("POST", "/v0/admin/clients", {"name": "bench-codex", "device": "bench", "spaces": {"bricks": [], "tiles": ["ask"]}, "every_space": ["ask", "tell"]})
     assert added.status == 200 and added.body["client"]["spaces"] == {"tiles": ["ask"], "bricks": []}
     [bench] = [device for device in served.local("GET", "/v0/admin/devices").body["devices"] if device["name"] == "bench"]
     assert (bench["space"], bench["spaces"]) == ("bench", {"tiles": ["ask"]})

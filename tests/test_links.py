@@ -206,7 +206,7 @@ def asked(served, space: str, token: str | None = None, **body):
 
 
 def test_a_knowr_answers_from_its_copies(server, second):
-    agent = second.client("codex-laptop")
+    agent = second.client("laptop-codex")
     server.stop()
     listed = second.http("GET", "/v0/spaces", token=agent).body
     assert [(copy["name"], copy["kind"], copy["rules"]) for copy in listed["copies"]] == [("barn", "shared", True), ("everywhere", "user", True)]
@@ -224,7 +224,7 @@ def test_a_knowr_answers_from_its_copies(server, second):
 def test_a_question_to_a_copy_is_in_both_logs(server, second):
     folder = second.root / "data"
     (folder / "config.yaml").write_text((folder / "config.yaml").read_text() + "logs:\n  debug: true\n")
-    assert "cone 6" in asked(second, "barn", second.client("codex-laptop"), query="which cone is it").body["text"]
+    assert "cone 6" in asked(second, "barn", second.client("laptop-codex"), query="which cone is it").body["text"]
     kept = lambda name: [json.loads(line) for path in (folder / "logs" / name).glob("*/*/*.jsonl") for line in path.read_text().splitlines()]
     [text] = soon(lambda: [item for item in kept("debug") if item["query"] == "which cone is it"])
     [line] = [item for item in kept("access") if item["id"] == text["id"]]
@@ -232,7 +232,7 @@ def test_a_question_to_a_copy_is_in_both_logs(server, second):
 
 
 def test_a_copy_is_only_read(server, second):
-    agent = second.client("codex-laptop")
+    agent = second.client("laptop-codex")
     for path in ("tell", "distill"):
         refused = second.http("POST", f"/v0/s/barn/{path}", {"source": "The kiln is blue."}, token=agent)
         assert refused.status == 403 and "is kept on" in refused.body["error"], path

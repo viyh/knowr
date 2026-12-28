@@ -113,7 +113,7 @@ async def _answered(request: Request, service: Service, body: dict) -> dict:
     for name in ("folder", "budget", "min_terms", "as_of"):
         setattr(record.text, name, body.get(name))
     asked, client = _asked(request), request.state.caller.client
-    agent = body.get("agent") or hooks.named(record.client, client and client.name)
+    agent = body.get("agent") or hooks.named(record.client) or (client and client.agent)
     found = await run_in_threadpool(
         service.ask,
         asked,

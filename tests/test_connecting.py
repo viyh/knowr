@@ -148,7 +148,7 @@ def test_a_device_gets_the_name_its_approved_with(knowr):
     [codex] = knowr.collects(asked).body["tokens"]
     assert knowr.device("laptop3") is None and knowr.reads(codex["token"]) == {"desk", "everywhere"}
     [client] = [one for one in knowr.local("GET", "/v0/admin/clients").body["clients"] if one["device"] == "desk"]
-    assert client["name"] == "codex-mcp-client-desk" and client["every_space"] == ["ask", "tell"]
+    assert client["name"] == "desk-codex-mcp-client" and client["every_space"] == ["ask", "tell"]
 
 
 def test_an_agent_that_asks_again_keeps_its_id_and_gets_a_new_token(knowr):
@@ -159,11 +159,11 @@ def test_an_agent_that_asks_again_keeps_its_id_and_gets_a_new_token(knowr):
     before = ids()
     again = knowr.asks("laptop4", CODEX, {"agent": "codex", "name": "codex-box"})
     seen = knowr.local("POST", "/v0/admin/requests", {"code": again["code"]}).body
-    assert (seen["device"], seen["space"], seen["spaces"]) == (knowr.device("laptop4")["id"], "laptop4", {"everywhere": ["ask"]}) and [one["replaces"] for one in seen["clients"]] == ["codex-mcp-client-laptop4", None]
+    assert (seen["device"], seen["space"], seen["spaces"]) == (knowr.device("laptop4")["id"], "laptop4", {"everywhere": ["ask"]}) and [one["replaces"] for one in seen["clients"]] == ["laptop4-codex-mcp-client", None]
     assert knowr.approves(again).status == 200 and knowr.http("GET", "/v0/spaces", token=old["token"]).status == 200, "the old token works until the new one is picked up"
     new = [one["token"] for one in knowr.collects(again).body["tokens"]]
     assert knowr.http("GET", "/v0/spaces", token=old["token"]).status == 401 and all(knowr.http("GET", "/v0/spaces", token=token).status == 200 for token in new)
-    assert ids().items() >= before.items() and set(ids()) == {"codex-mcp-client-laptop4", "codex-box-laptop4"}
+    assert ids().items() >= before.items() and set(ids()) == {"laptop4-codex-mcp-client", "laptop4-codex-box"}
 
 
 def test_an_agent_that_asks_again_may_do_what_it_could_before(knowr):
@@ -171,7 +171,7 @@ def test_an_agent_that_asks_again_may_do_what_it_could_before(knowr):
     may = lambda: next(one["every_space"] for one in knowr.local("GET", "/v0/admin/clients").body["clients"] if one["device"] == "laptop12")
     connect()
     for permissions in (["ask"], ["ask", "tell", "rules"]):
-        assert knowr.cli("client", "set", "codex-mcp-client-laptop12", "--every-space", *(word for permission in permissions for word in ("--allow", permission))).returncode == 0
+        assert knowr.cli("client", "set", "laptop12-codex-mcp-client", "--every-space", *(word for permission in permissions for word in ("--allow", permission))).returncode == 0
         connect()
         assert may() == permissions
 
@@ -305,4 +305,4 @@ def test_a_device_is_approved_from_the_command_line(knowr):
     assert "no request has that device setup code" in knowr.cli("device", "approve", asked["code"], "--yes").stderr
     again = knowr.asks("laptop10", CODEX)
     said = knowr.cli("device", "approve", again["code"], "--yes").stdout
-    assert "a device you have already, asks to connect Codex.\nIt can ask, tell in laptop10; ask in everywhere.\nCodex: ask, tell. It's codex-mcp-client-laptop10, which gets a new token." in said
+    assert "a device you have already, asks to connect Codex.\nIt can ask, tell in laptop10; ask in everywhere.\nCodex: ask, tell. It's laptop10-codex-mcp-client, which gets a new token." in said

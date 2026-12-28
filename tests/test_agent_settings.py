@@ -407,7 +407,7 @@ def test_files_sets_up_a_folder_for_an_agent_in_a_container(computer, agent, arg
     (computer.bin / PROGRAMS[agent][0]).unlink()
     result = computer.connect(agent, *args, "--files", "./dev/agent/", NETWORK="agents", CODEX_HOME="/nowhere")
     assert result.returncode == 0, result.stderr
-    added = f'{{"agent": "{agent}", "name": "{AGENTS[agent].calls_itself}-agent"}}' if args else f"client add {AGENTS[agent].calls_itself}-agent --number --agent {agent} \n"
+    added = f'{{"agent": "{agent}", "name": "agent-{AGENTS[agent].calls_itself}"}}' if args else f"client add agent-{AGENTS[agent].calls_itself} --number --agent {agent} \n"
     assert added in (computer.sent if args else computer.calls).read_text()
     assert f"~/dev/agent is set up as the home folder of {agent}." in result.stdout and TOKEN not in result.stdout + result.stderr + computer.calls.read_text()
     files = {name.removeprefix("dev/agent/"): text for name, text in computer.files().items()}

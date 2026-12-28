@@ -101,15 +101,15 @@ def test_an_agents_memory_counts_by_what_that_agent_may_do_on_that_device(served
         head = repo.resolve(changes.QUEUED_PREFIX + answer.body["changes"][0])
         return json.loads(repo.show(head, changes.envelope_path(result["receipt"]["source"])))["sets_rules"]
 
-    desk, barn = ({"space": name, "token": served.client(f"vacuum-{name}", type="vacuum", device=name)} for name in ("desk", "barn"))
-    served.client("codex-desk", permissions=["ask", "tell", "rules"], agent="codex", device="desk")
-    served.client("claude-code-desk", agent="claude-code", device="desk")
+    desk, barn = ({"space": name, "token": served.client(f"{name}-vacuum", type="vacuum", device=name)} for name in ("desk", "barn"))
+    served.client("desk-codex", permissions=["ask", "tell", "rules"], agent="codex", device="desk")
+    served.client("desk-claude-code", agent="claude-code", device="desk")
     served.client("agy-barn", permissions=["ask", "rules"], agent="agy", device="barn")
     assert marked("codex", **desk) and not marked("claude-code", **desk) and not marked("agy", **desk)
     assert marked("agy", **barn) and not marked("codex", **barn), "that's another device's"
     assert not marked("codex"), "no client sent it"
     assert all(marked("claude-code", "user-instructions", **by) for by in (desk, barn, {})), "a person writes it"
-    changed = served.local("POST", "/v0/admin/clients/codex-desk", {"every_space": ["ask", "tell"], "reset": True})
+    changed = served.local("POST", "/v0/admin/clients/desk-codex", {"every_space": ["ask", "tell"], "reset": True})
     assert changed.status == 200 and not marked("codex", **desk)
 
 

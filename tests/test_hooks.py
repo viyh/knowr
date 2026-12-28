@@ -213,19 +213,20 @@ def test_the_sessions_folder_is_sent_only_when_it_can_be_looked_up(cwd, folder):
 
 
 @pytest.mark.parametrize(
-    "names, agent",
+    "program, agent",
     [
-        (("claude-code", None), "claude-code"),
-        (("codex-mcp-client", "press-desk"), "codex"),
-        (("curl", "antigravity-client-desk"), "agy"),
-        (("agy", None), "agy"),
-        (("Copilot-CLI", None), "copilot"),
-        (("claude-ai", "leaver"), None),
-        ((None, None), None),
+        ("claude-code", "claude-code"),
+        ("codex-mcp-client", "codex"),
+        ("antigravity-client", "agy"),
+        ("agy", "agy"),
+        ("Copilot-CLI", "copilot"),
+        ("claude-ai", None),
+        ("curl", None),
+        (None, None),
     ],
 )
-def test_an_agent_is_known_by_its_programs_name_or_its_clients(names, agent):
-    assert hooks.named(*names) == agent
+def test_an_agent_is_known_by_its_programs_name(program, agent):
+    assert hooks.named(program) == agent
 
 
 @pytest.mark.parametrize("agent", WITH_HOOKS)

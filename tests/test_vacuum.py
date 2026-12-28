@@ -1514,7 +1514,7 @@ def test_files_for_a_space_the_vacuum_doesnt_have_dont_stop_it_while_knowr_is_aw
 
 
 def test_a_file_that_another_device_sends_is_refused_and_named(spaces, tree):
-    token = Client().post("admin", "clients", body={"name": "vacuum-laptop2", "type": "vacuum", "device": "laptop2", "spaces": {"kiln-app": ["vacuum"]}})["token"]
+    token = Client().post("admin", "clients", body={"name": "laptop2-vacuum", "type": "vacuum", "device": "laptop2", "spaces": {"kiln-app": ["vacuum"]}})["token"]
     file = {"source": "- Label every jar.\n", "origin": {"preset": "claude-code", "label": "user-instructions", "path": "~/.claude/CLAUDE.md"}}
     sent = spaces.http("POST", "/v0/s/kiln-app/batch", {"sources": [file]}, token=token)
     assert sent.status == 200 and sent.body["results"][0]["status"] == "stored", sent.body
@@ -1525,7 +1525,7 @@ def test_a_file_that_another_device_sends_is_refused_and_named(spaces, tree):
 
 
 def test_files_for_a_space_the_device_can_only_read_wait_until_it_can_add(spaces, tree):
-    token = Client().post("admin", "clients", body={"name": "vacuum-laptop2", "type": "vacuum", "device": "laptop2"})["token"]
+    token = Client().post("admin", "clients", body={"name": "laptop2-vacuum", "type": "vacuum", "device": "laptop2"})["token"]
     laptop = lambda: RemoteClient(f"http://localhost:{spaces.port}/", token)
     out = Output()
 

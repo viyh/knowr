@@ -28,7 +28,7 @@ Agents connect to `http://127.0.0.1:8765`, which only this computer can reach. F
 
 Every program that connects is a **client**, with an ID, a token, and permissions of its own, and it belongs to one user. The same agent on two devices is two clients, so you can tell them apart and remove one without the other.
 
-- **Its name** is what the agent calls itself, such as `claude-code`, and then the device's name if that isn't the one knowr runs on, such as `codex-mcp-client-laptop`, or its folder's if it's [in a container](#in-a-container). Its ID, such as `c_4tq9m2x7h3wd`, never changes.
+- **Its name** is what the agent calls itself, such as `claude-code`. If it's not on the device knowr runs on, the device's name comes first, such as `laptop-codex-mcp-client`, and if it's [in a container](#in-a-container), its folder's does. Its ID, such as `c_4tq9m2x7h3wd`, never changes.
 - **Its token** is in `~/.config/knowr`, in a file that only you can read, where the hooks and Claude Code read it. Codex, agy, and Copilot CLI also keep a copy in their own settings, which only you can read either.
 - **To see your clients,** run `knowr client list`, or open **Configuration**, then **Clients**, in the web UI. **Health** shows what each one runs, its version, and when it was last used.
 - **To cut one off,** open it on the Clients tab and choose **Remove client**, or run `knowr client remove NAME`. Its token stops working at once. `knowr connect AGENT --apply` connects the agent again, with a new one.
@@ -41,9 +41,9 @@ A client that isn't used for 90 days stops working until it gets a new token.
 A new agent may `ask` and `tell` in every space its device gets, new ones too. To change that, open it on the Clients tab. It has a row for each space, with a check box for each permission, and one for new spaces. In a terminal, name everything it may do in a space, or in all of them:
 
 ```bash
-knowr client set claude-code-desk --space kiln-app --allow ask
-knowr client set claude-code-desk --every-space --allow ask --allow tell --allow distill
-knowr client set claude-code-desk --no-space kiln-app
+knowr client set desk-claude-code --space kiln-app --allow ask
+knowr client set desk-claude-code --every-space --allow ask --allow tell --allow distill
+knowr client set desk-claude-code --no-space kiln-app
 ```
 
 - **`--space`** changes only the spaces named, and the others stay as they are. Without `--allow`, the client gets what its type starts with there.
@@ -55,7 +55,7 @@ knowr client set claude-code-desk --no-space kiln-app
 Every agent starts its sessions with your standing rules, so an agent can't add one unless you let it, with `rules`:
 
 ```bash
-knowr client set claude-code-desk --every-space --allow ask --allow tell --allow rules
+knowr client set desk-claude-code --every-space --allow ask --allow tell --allow rules
 ```
 
 - **Without `rules`,** a rule that an agent tells knowr is kept as an ordinary claim. Agents can find it by asking, but no session starts with it, and it doesn't change or remove a rule you have.

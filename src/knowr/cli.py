@@ -147,7 +147,7 @@ def _client_options(commands: Any) -> None:
     create.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do in these spaces; repeat for more (default for an agent: ask and tell)")
     create.add_argument("--expires", metavar="TIME", help="when it stops working, such as 2026-03-04T08:00:00Z; automation needs one")
     create.add_argument("--agent", help="which agent it is, such as claude-code, so that rules covers its memory files too")
-    create.add_argument("--device", metavar="NAME", help="your device that it's on, which is added to its name (default: the one that knowr runs on)")
+    create.add_argument("--device", metavar="NAME", help="your device that it's on, which its name starts with (default: the one that knowr runs on)")
     create.add_argument("--number", action="store_true", help="if the name is taken, add a number to it")
     create.add_argument("--kept", action="store_true", help="if the token on standard input still works in these spaces, print it again and add nothing")
     create.add_argument("--user", help="whose client it is, if you administer knowr (default: yours)")
@@ -646,7 +646,7 @@ def cmd_client(args: argparse.Namespace) -> int:
             raise UsageError("give the client a name, or say which agent it is with --agent")
         device = short_name(args.device or "")
         name = args.name or (AGENTS[args.agent].calls_itself if args.agent in AGENTS else args.agent)
-        body = {"name": "-".join(filter(None, (name, device))), "agent": args.agent, "device": device, "type": args.type, **_wanted(args, args.type), "expires": args.expires, "number": args.number, "user": args.user}
+        body = {"name": "-".join(filter(None, (device, name))), "agent": args.agent, "device": device, "type": args.type, **_wanted(args, args.type), "expires": args.expires, "number": args.number, "user": args.user}
         added = client.post("admin", "clients", body={name: value for name, value in body.items() if value})
         print(added["token"])
         if added["note"]:

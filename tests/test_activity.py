@@ -299,9 +299,9 @@ def test_recent_use_adds_up_by_space_and_client(log, activity, clock):
 
 def test_a_check_of_a_token_is_not_a_use_of_its_client(log, activity, clock):
     clock.now = NOON - timedelta(hours=2)
-    log.write(record(clock, client="codex", client_version="1.2", client_id="c_laptop", client_name="codex-laptop"))
+    log.write(record(clock, client="codex", client_version="1.2", client_id="c_laptop", client_name="laptop-codex"))
     clock.now = NOON - timedelta(hours=1)
-    log.write(record(clock, action="connect", client="codex", client_version=None, client_id="c_laptop", client_name="codex-laptop"))
+    log.write(record(clock, action="connect", client="codex", client_version=None, client_id="c_laptop", client_name="laptop-codex"))
     clock.now = NOON
     for id in ("c_laptop", "c_desk"):
         log.write(record(clock, action="connect", client="curl", client_version="8.0", client_id=id, client_name=id, interface="api"))

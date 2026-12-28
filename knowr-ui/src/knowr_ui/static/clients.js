@@ -68,7 +68,7 @@ const removing = (client) => client.type === "vacuum" ? "Remove this client? Wha
 /** A form that adds a client in this space, of any type that works for one user, except one that copies for another
  *  knowr, which knowr link connects from there. added takes the client and its token. */
 function adding(types, added) {
-  const name = h("input", { required: true, maxlength: "64", placeholder: "such as codex-desk", ...typed });
+  const name = h("input", { required: true, maxlength: "64", placeholder: "such as desk-codex", ...typed });
   const kind = h("select", { onchange: () => show() }, Object.keys(types).filter((type) => !types[type].shared && type !== "copy").map((type) => h("option", { value: type }, type)));
   const expires = h("input", { type: "date", required: true });
   const more = h("div", { class: "given" });

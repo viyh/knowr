@@ -81,7 +81,7 @@ def two(serve):
     assert served.cli("space", "create", "everywhere", "--user").returncode == 0
     created = served.cli("space", "create", "kiln-app")
     assert created.stdout.splitlines()[1:] == ["No device gets it yet. To give it to one: knowr device set DEVICE --space kiln-app"], created.stderr
-    served.here, served.away = served.client("codex", agent="codex"), served.client("codex-laptop2", agent="codex", device="laptop2")
+    served.here, served.away = served.client("codex", agent="codex"), served.client("laptop2-codex", agent="codex", device="laptop2")
     return served
 
 
@@ -125,7 +125,7 @@ def test_each_device_reaches_only_its_spaces(two):
 
 def test_an_agent_distills_only_where_its_device_can_ask_and_tell(two):
     told(two, "user", two.here)
-    assert two.cli("client", "set", "codex-laptop2", "--every-space", "--allow", "ask", "--allow", "tell", "--allow", "distill").returncode == 0
+    assert two.cli("client", "set", "laptop2-codex", "--every-space", "--allow", "ask", "--allow", "tell", "--allow", "distill").returncode == 0
     reads = lambda: [two.http("GET", "/v0/s/user/queue", token=two.away), two.http("POST", "/v0/s/user/distill", {}, token=two.away)]
     for allowed, lacking in ((("tell",), "ask"), (("ask",), "tell")):
         two.cli("device", "set", "laptop2", "--space", "user", *(word for one in allowed for word in ("--allow", one)))
@@ -159,7 +159,7 @@ def test_the_vacuums_list_names_only_spaces_it_can_send_to(two):
 
 
 def test_a_client_changes_as_asked_or_not_at_all(two):
-    [client] = [one for one in two.local("GET", "/v0/admin/clients").body["clients"] if one["name"] == "codex-laptop2"]
+    [client] = [one for one in two.local("GET", "/v0/admin/clients").body["clients"] if one["name"] == "laptop2-codex"]
     change = lambda **body: two.local("POST", f"/v0/admin/clients/{client['id']}", body)
     for body, why in (
         ({"spaces": {}}, "say which permissions"), ({"every_space": [], "reset": True}, "at least one permission"), ({"spaces": {"user": "ask"}}, "a list of permissions"), ({"every_space": [["ask"]]}, "a list of permissions"),
@@ -179,15 +179,15 @@ def test_a_client_changes_as_asked_or_not_at_all(two):
 
 def test_a_client_can_do_other_things_in_each_space(two):
     """What it was given in a space counts there only, and never for more than its device can do."""
-    set_ = lambda *more: two.cli("client", "set", "codex-laptop2", *more)
+    set_ = lambda *more: two.cli("client", "set", "laptop2-codex", *more)
     asks = lambda space: two.http("POST", f"/v0/s/{space}/ask", {"query": "kiln"}, token=two.away).status
     tells = lambda space: tell(two, space, two.away).status
     distills = lambda space: two.http("POST", f"/v0/s/{space}/distill", {}, token=two.away).status
     can = lambda: {space: (asks(space), tells(space), distills(space)) for space in ("device", "user", "kiln-app")}
     assert two.cli("device", "set", "laptop2", "--space", "kiln-app", "--allow", "ask", "--allow", "tell").returncode == 0
-    assert set_("--every-space", "--allow", "ask", "--allow", "tell").stdout == "codex-laptop2 can ask, tell in every space.\n"
+    assert set_("--every-space", "--allow", "ask", "--allow", "tell").stdout == "laptop2-codex can ask, tell in every space.\n"
     assert can() == {"device": (200, 200, 403), "user": (200, 403, 403), "kiln-app": (200, 200, 403)}
-    assert set_("--space", "kiln-app", "--allow", "ask").stdout == "codex-laptop2 can ask in kiln-app; ask, tell in every other space.\n"
+    assert set_("--space", "kiln-app", "--allow", "ask").stdout == "laptop2-codex can ask in kiln-app; ask, tell in every other space.\n"
     assert can() == {"device": (200, 200, 403), "user": (200, 403, 403), "kiln-app": (200, 403, 403)}
     assert set_("--space", "user", "--allow", "ask", "--allow", "tell", "--allow", "distill").returncode == 0
     assert can()["user"] == (200, 403, 403), "its device can only ask there"
@@ -201,9 +201,9 @@ def test_a_client_can_do_other_things_in_each_space(two):
 def test_a_space_that_a_device_gets_later_is_a_new_one_to_its_clients(two):
     asks = lambda: two.http("POST", "/v0/s/kiln-app/ask", {"query": "kiln"}, token=two.away).status
     gets = lambda *more: two.cli("device", "set", "laptop2", *more).returncode
-    assert two.cli("client", "set", "codex-laptop2", "--space", "user", "--allow", "ask", "--no-every-space").stdout == "codex-laptop2 can ask in everywhere.\n"
+    assert two.cli("client", "set", "laptop2-codex", "--space", "user", "--allow", "ask", "--no-every-space").stdout == "laptop2-codex can ask in everywhere.\n"
     assert (asks(), gets("--space", "kiln-app"), asks()) == (404, 0, 404), "it has only the one it was given"
-    assert two.cli("client", "set", "codex-laptop2", "--every-space", "--allow", "ask").returncode == 0 and asks() == 200
+    assert two.cli("client", "set", "laptop2-codex", "--every-space", "--allow", "ask").returncode == 0 and asks() == 200
     assert gets("--no-space", "kiln-app") == 0 and asks() == 404
     assert gets("--space", "kiln-app") == 0 and asks() == 200
 
@@ -212,15 +212,15 @@ def test_what_a_client_gets_in_new_spaces_leaves_the_others(two):
     """A space it can't use stays that way, even one that its device doesn't have by then."""
     asks = lambda space: two.http("POST", f"/v0/s/{space}/ask", {"query": "kiln"}, token=two.away).status
     gets = lambda *more: two.cli("device", "set", "laptop2", *more).returncode
-    change = lambda **body: two.local("POST", "/v0/admin/clients/codex-laptop2", body).body["client"]
+    change = lambda **body: two.local("POST", "/v0/admin/clients/laptop2-codex", body).body["client"]
     assert two.cli("space", "create", "glazes").returncode == gets("--space", "kiln-app", "--space", "glazes") == 0
-    assert two.cli("client", "set", "codex-laptop2", "--no-space", "kiln-app").returncode == gets("--no-space", "kiln-app") == 0
+    assert two.cli("client", "set", "laptop2-codex", "--no-space", "kiln-app").returncode == gets("--no-space", "kiln-app") == 0
     changed, had = change(every_space=["ask", "rules"]), ["ask", "tell", "distill"]
     assert (changed["every_space"], changed["spaces"]) == (["ask", "rules"], {"kiln-app": [], "everywhere": had, "glazes": had, "laptop2": had})
     assert gets("--space", "kiln-app") == 0 and (asks("kiln-app"), asks("glazes")) == (404, 200)
     assert change(every_space=[])["every_space"] == [] and (asks("kiln-app"), asks("glazes"), asks("device")) == (404, 200, 200)
     assert two.cli("space", "create", "tiles").returncode == gets("--space", "tiles") == 0 and asks("tiles") == 404
-    assert two.cli("client", "set", "codex-laptop2", "--every-space").stdout == "codex-laptop2 can ask, tell in every space.\n"
+    assert two.cli("client", "set", "laptop2-codex", "--every-space").stdout == "laptop2-codex can ask, tell in every space.\n"
     assert (asks("kiln-app"), asks("tiles")) == (200, 200)
 
 
@@ -259,10 +259,10 @@ def test_a_client_with_every_space_of_its_device_says_so(two):
     every = lambda: {client["name"]: client["every_space"] for client in two.local("GET", "/v0/admin/clients").body["clients"]}
     own = lambda: two.http("GET", "/v0/spaces", token=two.away).body["client"]["every_space"]
     had = every()["codex"]
-    assert every() == {"codex": had, "codex-laptop2": had} and own() == had
-    assert two.cli("client", "set", "codex-laptop2", "--space", "user", "--no-every-space").stdout == "codex-laptop2 can ask, tell in everywhere.\n"
-    assert every() == {"codex": had, "codex-laptop2": []} and own() == []
-    assert two.cli("client", "set", "codex-laptop2", "--every-space").stdout == "codex-laptop2 can ask, tell in every space.\n"
+    assert every() == {"codex": had, "laptop2-codex": had} and own() == had
+    assert two.cli("client", "set", "laptop2-codex", "--space", "user", "--no-every-space").stdout == "laptop2-codex can ask, tell in everywhere.\n"
+    assert every() == {"codex": had, "laptop2-codex": []} and own() == []
+    assert two.cli("client", "set", "laptop2-codex", "--every-space").stdout == "laptop2-codex can ask, tell in every space.\n"
 
 
 def test_what_a_device_cant_be_given(two):
@@ -347,11 +347,11 @@ def test_a_hook_in_a_public_folder_brings_only_what_belongs_there(filled):
 def test_a_client_can_have_fewer_spaces_than_its_device(two):
     refused = two.cli("client", "add", "narrow", "--device", "laptop2", "--space", "kiln-app")
     assert "laptop2 doesn't get the space kiln-app; knowr device set laptop2 --space kiln-app gives it one" in refused.stderr
-    assert "narrow-laptop2" not in two.cli("client", "list").stdout
+    assert "laptop2-narrow" not in two.cli("client", "list").stdout
     two.gives("kiln-app", device="laptop2")
     token = two.cli("client", "add", "narrow", "--device", "laptop2", "--space", "kiln-app").stdout.strip()
     assert spaces(two, token) == ["kiln-app"] and told(two, "_", token) == "kiln-app"
-    assert two.cli("client", "set", "narrow-laptop2", "--space", "device", "--space", "user").stdout == "narrow-laptop2 can ask, tell in everywhere, kiln-app, laptop2.\n"
+    assert two.cli("client", "set", "laptop2-narrow", "--space", "device", "--space", "user").stdout == "laptop2-narrow can ask, tell in everywhere, kiln-app, laptop2.\n"
     assert two.cli("device", "set", "laptop2", "--no-space", "kiln-app").returncode == 0 and spaces(two, token) == ["everywhere", "laptop2"]
 
 

@@ -9,7 +9,7 @@ from knowr.client import Client, user_agent
 from knowr.projects import MAX_FOLDER
 
 STARTS = {"antigravity": "agy", **{agent: agent for agent in WITH_HOOKS}}
-"""How the names of each agent's programs and clients start."""
+"""How the names of each agent's programs start."""
 MAX_SOURCE = 1_000_000
 """Bytes of hook source read; a longer source gets no context."""
 MAX_QUERY = 1000
@@ -62,9 +62,9 @@ def answer(agent: str, text: str, client: Client, space: str, budget: int, min_t
     return printed(agent, event, client.post("s", space, "ask", body=body))
 
 
-def named(*names: str | None) -> str | None:
-    """The agent that the first name to start like one belongs to, such as codex for codex-mcp-client-desk."""
-    return next((agent for name in names if name for start, agent in STARTS.items() if name.lower().startswith(start)), None)
+def named(program: str | None) -> str | None:
+    """The agent that a program belongs to, by how its name starts, such as codex for codex-mcp-client."""
+    return next((agent for start, agent in STARTS.items() if (program or "").lower().startswith(start)), None)
 
 
 def asked(agent: str, text: str, budget: int = BUDGET, min_terms: int = MIN_TERMS, start_budget: int = MAX_BUDGET) -> tuple[Event, dict] | None:

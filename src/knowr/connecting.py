@@ -57,7 +57,7 @@ class Wanted:
 
     def called(self, device: str) -> str:
         """What its client on this device is named, unless that's taken."""
-        return f"{self.name or (self.known.calls_itself if self.known else self.type)}-{device}"
+        return f"{device}-{self.name or (self.known.calls_itself if self.known else self.type)}"
 
     @property
     def label(self) -> str:
@@ -110,7 +110,7 @@ class Requests:
         if not 1 <= len(found) <= MOST_CLIENTS or len(names) < len(found):
             raise ConnectingError(f"clients is a list of 1 to {MOST_CLIENTS}, each once")
         if not all(map(NAME.fullmatch, names)):
-            raise ConnectingError("a client's name has lowercase letters, digits, dots, and dashes, at most 64 with the device's name after it")
+            raise ConnectingError("a client's name has lowercase letters, digits, dots, and dashes, at most 64 with the device's name before it")
         secret = generate("")
         with self._lock:
             self._sweep()

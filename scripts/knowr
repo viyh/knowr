@@ -913,9 +913,11 @@ its_own() {
         *) die "this works with claude-code, codex, agy, and copilot; for another agent, leave out --apply to see the steps" ;;
     esac
     if [ -n "$folder" ]; then
-        # What the agent calls itself, then the folder.
-        called=$(printf %s "$itself-${folder##*/}" | tr A-Z a-z | tr -cs a-z0-9 - | cut -c1-50)
+        # The folder, then what the agent calls itself.
+        called=$(printf %s "${folder##*/}" | tr A-Z a-z | tr -cs a-z0-9 - | cut -c1-31)
+        called=${called#-}
         called=${called%-}
+        called=${called:+$called-}$itself
     fi
     kept=$private/$agent
     [ "$server" = knowr ] || kept=$private/$server-$agent

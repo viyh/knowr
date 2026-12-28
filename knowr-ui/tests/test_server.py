@@ -223,10 +223,10 @@ def test_a_device_can_be_connected_by_its_code_changed_and_removed(ui, key):
     assert ui.request("POST", "/api/requests/approve", {"code": asked["code"], "device": None}, key=key)[0] == 200
     assert [one["agent"] for one in port("/v0/connect/tokens", {"secret": asked["secret"]})["tokens"]] == ["codex"]
     [device] = [one for one in ui.request("GET", "/api/devices", key=key)[1]["devices"] if one["name"] == "laptop2"]
-    assert (device["space"], device["spaces"], device["clients"]) == ("laptop2", {}, ["codex-mcp-client-laptop2"])
-    assert [one["device"] for one in ui.request("GET", "/api/clients", key=key)[1]["clients"] if one["name"] == "codex-mcp-client-laptop2"] == ["laptop2"]
+    assert (device["space"], device["spaces"], device["clients"]) == ("laptop2", {}, ["laptop2-codex-mcp-client"])
+    assert [one["device"] for one in ui.request("GET", "/api/clients", key=key)[1]["clients"] if one["name"] == "laptop2-codex-mcp-client"] == ["laptop2"]
     assert ui.request("POST", f"/api/devices/{device['id']}", {"public_folders": ["~/src/kiln-app"]}, key=key)[1]["device"]["public_folders"] == ["~/src/kiln-app"]
-    assert ui.request("DELETE", f"/api/devices/{device['id']}", key=key)[1]["clients"] == ["codex-mcp-client-laptop2"]
+    assert ui.request("DELETE", f"/api/devices/{device['id']}", key=key)[1]["clients"] == ["laptop2-codex-mcp-client"]
     refused = port("/v0/connect", {"device": "laptop3", "clients": [{"type": "vacuum"}]})
     assert ui.request("POST", "/api/requests/refuse", {"code": refused["code"]}, key=key)[1] == {"refused": "laptop3"}
     assert ui.request("POST", "/api/requests/tokens", {"secret": refused["secret"]}, key=key)[0] == 404

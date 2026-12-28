@@ -292,9 +292,9 @@ def test_instructions_name_only_the_tools_a_client_may_use(served, allow, tools)
     assert found == {"instructions": " ".join([INSTRUCTIONS, *(text for name, text in MORE.items() if name in tools)]), "tools": tools}
 
 
-@pytest.mark.parametrize(("name", "program", "has"), [("claude-code-desk", "curl/8", True), ("desk", "claude-code/2.1 knowr-mcp/1", True), ("codex-mcp-client-desk", "curl/8", False)])
-def test_ask_puts_the_rules_an_agent_loads_itself_last(told, name, program, has):
-    found = told.http("POST", "/v0/s/me/ask", {}, token=told.client(name, "ask"), headers={"User-Agent": program})
+@pytest.mark.parametrize(("agent", "program", "has"), [("claude-code", "curl/8", True), (None, "claude-code/2.1 knowr-mcp/1", True), ("codex", "curl/8", False), (None, "curl/8", False)])
+def test_ask_puts_the_rules_an_agent_loads_itself_last(told, agent, program, has):
+    found = told.http("POST", "/v0/s/me/ask", {}, token=told.client(f"desk-{agent}-{has}".lower(), "ask", agent=agent), headers={"User-Agent": program})
     assert "Indent with tabs." in found.body["text"]
     assert ("the person's instructions that you already have" in found.body["text"]) == has
 
@@ -651,7 +651,7 @@ def test_a_deletion_record_applies_with_no_distill_and_a_file_that_comes_back_is
 def test_the_same_path_on_two_devices_is_two_files(served):
     path = "~/.claude/projects/api/memory/ferns.md"
     assert served.cli("space", "create", "ferns").returncode == 0
-    desk, laptop = (served.client(f"vacuum-{name}", "", type="vacuum", device=name) for name in ("desk", "laptop"))
+    desk, laptop = (served.client(f"{name}-vacuum", "", type="vacuum", device=name) for name in ("desk", "laptop"))
     assert all(served.cli("device", "set", name, "--space", "ferns", "--allow", "ask", "--allow", "tell").returncode == 0 for name in ("desk", "laptop"))
     ways = {None: served.local, desk: functools.partial(served.http, token=desk), laptop: functools.partial(served.http, token=laptop)}
     devices = {device["name"]: device["id"] for device in served.local("GET", "/v0/admin/devices").body["devices"]}
