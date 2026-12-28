@@ -68,6 +68,7 @@ const ICONS = {
   alert: "M12 4.5 21 19.5H3zM12 10v4.5M12 17v.01",
   key: "M14.5 13.5a4.5 4.5 0 1 0-4.2-3L4 16.8V20h3.2v-2.4h2.4v-2.4h1.8l1.1-1.1a4.5 4.5 0 0 0 2-.6zM15.5 8.5v.01",
   link: "M9.5 14.5l5-5M11 7l1.8-1.8a4 4 0 0 1 5.7 5.7L16.7 12.7M13 17l-1.8 1.8a4 4 0 0 1-5.7-5.7l1.8-1.8",
+  lock: "M6 10.5h12v9.5H6zM8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3",
   file: "M7 3.5h7l3.5 3.5v13.5H7zM14 3.5V7h3.5",
 };
 
@@ -89,9 +90,9 @@ export const box = (title, { beside, ...props }, ...content) => h("section", { c
 export const facts = (rows, look = "") => h("dl", { class: `facts-list ${look}` }, rows.filter(Boolean).map(([name, ...value]) => h("div", null, h("dt", null, name), h("dd", null, value))));
 
 /** A table's row that opens to more under it, by its arrow or anywhere on its line. The rest of props goes on the row. */
-export const opening = (open, toggle, { name, note, ...props }, cells, more) => [
+export const opening = (open, toggle, { name, ...props }, cells, more) => [
   h("tr", { class: "one", ...props, onclick: (event) => { if (!event.target.closest("button, a, input")) toggle(); } },
-    h("th", { scope: "row" }, h("button", { class: "name", "aria-expanded": String(open), onclick: toggle }, icon("chevron"), name), note && h("small", null, note)), cells.map((cell) => h("td", null, cell))),
+    h("th", { scope: "row" }, h("button", { class: "name", "aria-expanded": String(open), onclick: toggle }, icon("chevron"), name)), cells.map((cell) => h("td", null, cell))),
   open && h("tr", { class: "opened" }, h("td", { colspan: String(cells.length + 1) }, more()))];
 
 /** The name of knowr's container, for commands. */

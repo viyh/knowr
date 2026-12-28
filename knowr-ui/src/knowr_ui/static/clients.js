@@ -4,7 +4,7 @@ import * as api from "./api.js";
 import { press, state, toast } from "./app.js";
 import { asking } from "./configure.js";
 import { connecting, copyable, guide } from "./connect.js";
-import { box, date, fill, h, opening } from "./dom.js";
+import { box, date, fill, h, icon, opening } from "./dom.js";
 import { info } from "./help.js";
 
 export const IN_SPACE = ["ask", "tell"];
@@ -24,42 +24,72 @@ export const changing = (update) => async (send, message) => {
 
 export const table = (heads, rows, look = "") => h("table", { class: look }, h("thead", null, h("tr", null, heads.map((head) => h("th", { scope: "col", class: PERMISSIONS.includes(head) ? "permission" : null }, head)))), h("tbody", null, rows));
 
-/** A check box for a permission. note says more about it, and idle why it has no effect. The others in its table wait
- *  until a change is saved. */
-export const permitted = (permission, whose, { on, fixed, note, idle, change }) => h("input", {
-  type: "checkbox", checked: on, disabled: fixed, class: on && idle ? "idle" : null, title: (on && idle && `No effect: ${idle}`) || idle || note || null, "aria-label": `${permission} for ${whose}`,
-  onchange: (event) => {
-    for (const box of event.target.closest("table").querySelectorAll("input")) box.disabled = true;
-    change(event.target.checked);
-  },
-});
+/** A check box for a permission. note says more about it, and idle why it has no effect: a lock takes its place when it's
+ *  off. The others with it wait until a change is saved. */
+export const permitted = (permission, whose, { on, fixed, note, idle, change }) => idle && !on
+  ? h("span", { class: "lock", role: "img", title: idle, "aria-label": `${permission} for ${whose}: ${idle}` }, icon("lock"))
+  : h("input", {
+    type: "checkbox", checked: on, disabled: fixed, class: idle ? "idle" : null, title: (idle && `No effect: ${idle}`) || note || null, "aria-label": `${permission} for ${whose}`,
+    onchange: (event) => {
+      event.target.dataset.changed = "";
+      for (const box of event.target.closest(".permissions").querySelectorAll("input")) box.disabled = true;
+      change(event.target.checked);
+    },
+  });
+
+/** How many of a list's rows show at first, and the lists that are shown whole. */
+const LISTED = 8, whole = new Set();
+
+/** A list's first rows, with a button for the rest of its spaces, or whatever noun says it has. around puts them in their
+ *  table. */
+export function listing(key, items, row, noun, around = (rows) => rows) {
+  const place = h("div", { class: "listing" });
+  const show = () => {
+    const rows = (whole.has(key) || items.length <= LISTED + 1 ? items : items.slice(0, LISTED)).map(row), more = items.length - rows.length;
+    fill(place, around(rows), more > 0 && h("button", { class: "link", onclick: () => { whole.add(key); show()[LISTED].querySelector("input, button")?.focus(); } }, `Show ${more} more ${noun}`));
+    return rows;
+  };
+  show();
+  return place;
+}
+
+/** Draws a place again, and puts the focus back where it was, or on the next box in its row if that's gone. */
+export function redraw(place, draw) {
+  const at = place.contains(document.activeElement) ? document.activeElement : place.querySelector("[data-changed]");
+  const same = [at, ...at?.closest("tr, .fold-row")?.querySelectorAll("input") ?? []].map((one) => one?.dataset.key ? `[data-key="${CSS.escape(one.dataset.key)}"]` : one?.ariaLabel && `[aria-label="${CSS.escape(one.ariaLabel)}"]`).filter(Boolean);
+  draw();
+  same.map((one) => place.querySelector(one)).find(Boolean)?.focus();
+}
 
 /** What a device can do in each space it has, as far as its user's role lets it, its own first. */
 export const applying = (device) => new Map([...(device.space ? [[device.space, IN_SPACE]] : []),
   ...Object.entries(device.spaces).map(([space, permissions]) => [space, permissions.filter((permission) => device.can_have[space]?.includes(permission))])]);
 export const having = (device, permission) => [...applying(device)].filter(([, permissions]) => permissions.includes(permission)).map(([space]) => space);
 
-/** What a client was given in a space. */
-const givenIn = (client, space) => client.spaces[space] ?? client.every_space;
+/** What a permission needs that a device doesn't have in a space where it has these. */
+export const lacking = (has, permission, needs) => (needs[permission] ?? [permission]).filter((one) => !has.includes(one));
 
-/** A row for each space that a client could have, and one for new ones, each with a check box for each permission that its
- *  type can have. They change it at once. */
+/** What a client was given in a space. */
+export const givenIn = (client, space) => client.spaces[space] ?? client.every_space;
+
+/** What a client may do: a row for each space that it could have, and one for new ones, each with a check box for each
+ *  permission that its type can have. They change it at once. */
 export function permissionTable(client, device, { types, needs }, change) {
   const { most, on_device: placed, shared } = types[client.type], can = device && applying(device);
   const spaces = device ? [...can.keys()] : [...new Set([...(shared ? state.spaces.map((space) => space.name) : []), ...Object.keys(client.spaces)])];
-  const every = "New spaces";
   const boxes = (called, given, idle, send) => most.map((permission) => {
-    const on = given.includes(permission), next = most.filter((one) => one === permission ? !on : given.includes(one)), none = idle(permission), where = called === every ? every.toLowerCase() : called;
-    return h("td", { class: "permission", "data-label": permission }, permitted(permission, `${client.name} in ${called}`, { on, fixed: Boolean(none) && !on, idle: none,
-      change: () => change(() => api.changeClient(client.id, send(next)), next.length ? `${client.name} can ${next.join(", ")} in ${where}` : `${client.name} can't use ${where} now`) }));
+    const on = given.includes(permission), next = most.filter((one) => one === permission ? !on : given.includes(one));
+    return h("td", { class: "permission" }, permitted(permission, `${client.name} in ${called}`, { on, idle: idle(permission),
+      change: () => change(() => api.changeClient(client.id, send(next)), next.length ? `${client.name} can ${next.join(", ")} in ${called}` : `${client.name} can't use ${called} now`) }));
   });
-  const lacking = (space) => (permission) => {
-    const needed = needs[permission] ?? [permission], lacks = can ? needed.filter((one) => !can.get(space).includes(one)) : [];
-    return lacks.length ? `${device.name} can't ${lacks.join(" or ")} in ${space}` : null;
+  const row = (space) => {
+    const lacks = (permission) => can ? lacking(can.get(space), permission, needs) : [], missing = IN_SPACE.filter((one) => most.some((permission) => lacks(permission).includes(one)));
+    return h("tr", null, h("th", { scope: "row" }, space, missing.length > 0 && h("small", null, `${device.name} can't ${missing.join(" or ")} here`)),
+      boxes(space, givenIn(client, space), (permission) => lacks(permission).length > 0 && `${device.name} can't ${lacks(permission).join(" or ")} in ${space}`, (next) => ({ spaces: { [space]: next } })));
   };
-  const rows = spaces.map((space) => h("tr", null, h("th", { scope: "row" }, space), boxes(space, givenIn(client, space), lacking(space), (next) => ({ spaces: { [space]: next } }))));
-  if (placed || shared) rows.push(h("tr", { class: "every" }, h("th", { scope: "row" }, every), boxes(every, client.every_space, () => null, (next) => ({ every_space: next }))));
-  return table(["Space", ...most], rows, "client-permissions");
+  const fresh = (placed || shared) && h("tr", { class: "every" }, h("th", { scope: "row" }, "New spaces", h("small", null, `what it gets when ${device ? `${device.name} gets another space` : "there's another space"}`)),
+    boxes("new spaces", client.every_space, () => null, (next) => ({ every_space: next })));
+  return listing(`${client.id} spaces`, spaces, row, "spaces", (rows) => table([`What ${client.name} can do in each space`, ...most], [rows, fresh], "permissions"));
 }
 
 /** What to ask before a client is removed. */
@@ -122,16 +152,14 @@ export async function clientsTab(wanted) {
         asking("Remove client", "danger", removing(client), "Remove", async () => { await api.removeClient(client.id); toast(`Removed ${client.name}`); await update(); }),
         client.expires && h("span", { class: "faint" }, `Expires ${date(client.expires)}`)),
       made?.client.id === client.id && token(),
-      h("div", { class: "grids" }, permissionTable(client, device, data, change))];
+      permissionTable(client, device, data, change)];
   };
 
   const draw = () => {
-    const focused = place.contains(document.activeElement) && document.activeElement.getAttribute("aria-label");
     const several = new Set(data.clients.map((client) => client.user).filter(Boolean)).size > 1;
     const rows = data.clients.map((client) => opening(open === client.id, () => { open = open === client.id ? null : client.id; draw(); }, { name: client.name, "data-reveal": client.id === wanted ? "center" : null },
       [h("code", null, client.id), ...(several ? [client.user ?? "Everyone"] : []), client.device ?? "None", client.type, [date(client.created), client.expired && h("span", { class: "problem" }, " Expired")]], () => settings(client)));
-    fill(place, rows.length ? table(["Name", "Client ID", ...(several ? ["User"] : []), "Device", "Type", "Added"], rows, "overview clients") : h("p", { class: "none" }, "No clients yet."));
-    if (focused) place.querySelector(`[aria-label="${CSS.escape(focused)}"]`)?.focus();
+    redraw(place, () => fill(place, rows.length ? table(["Name", "Client ID", ...(several ? ["User"] : []), "Device", "Type", "Added"], rows, "overview clients") : h("p", { class: "none" }, "No clients yet.")));
   };
 
   const [agents] = await Promise.all([api.setups(), load()]);

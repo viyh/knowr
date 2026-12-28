@@ -29,7 +29,7 @@ knowr space create kiln-app
 
 ## Choose what a device can do
 
-A device has permissions in each space it gets: `ask`, to find what's there, and `tell`, to add to it. Open **Devices** in the user menu at the top right of the web UI to see and change them for all of your devices, or as an administrator, for everyone's. In a terminal:
+A device has permissions in each space it gets: `ask`, to find what's there, and `tell`, to add to it. Open **Devices** in the user menu at the top right of the web UI to see and change them for all of your devices, or as an administrator, for everyone's. A device opens to what it can do, the clients on it, and its settings. In a terminal:
 
 ```bash
 knowr device set laptop2 --space kiln-app
@@ -127,7 +127,7 @@ laptop1 keeps the knowledge. laptop2 has a knowr of its own, so it works on a tr
 
 ## If you lose a device
 
-**Remove** on the Devices page, or `knowr device remove laptop2`, stops the tokens of all its agents and its vacuum at once. What they sent stays, in the device's space too, and you can still ask it. A knowr on it can't fetch copies any more, and deletes the ones it has the next time it connects.
+**Remove device** in the device's settings on the Devices page, or `knowr device remove laptop2`, stops the tokens of all its agents and its vacuum at once. What they sent stays, in the device's space too, and you can still ask it. A knowr on it can't fetch copies any more, and deletes the ones it has the next time it connects.
 
 ## Where agents ask and tell
 

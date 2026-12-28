@@ -4,6 +4,8 @@
   --raised: light-dark(#ffffff, #142026);
   --sunk: light-dark(#edf1f0, #0d161a);
   --line: light-dark(#dde4e3, #22323a);
+  --outline: light-dark(#bccac7, #34484f);
+  --outline-open: light-dark(#7f9893, #5f7f89);
   --control: light-dark(#e9efee, #1f3039);
   --control-line: light-dark(#a9b9b6, #456069);
   --ink: light-dark(#15211f, #e6efee);
@@ -778,8 +780,8 @@ input.code { width: 190px; text-transform: uppercase; }
 .box > div > .controls, .joining .controls { margin-top: 10px; }
 .joining { display: grid; gap: 11px; font-size: 14px; }
 .joining > label { display: grid; gap: 4px; max-width: 250px; }
-.box .joining table { width: auto; margin: 0; font-size: 14px; }
-.box .joining tr :is(th, td) { padding: 3px 18px 3px 0; border: 0; font-size: 14px; color: var(--ink); }
+.joining table { width: auto; border-collapse: collapse; }
+.joining tr :is(th, td) { padding: 3px 18px 3px 0; text-align: left; vertical-align: top; }
 .joining .warn { padding: 9px 12px; border-radius: 9px; background: var(--change-wash); }
 .joining .controls { margin-top: 0; }
 .connecting .controls { flex-wrap: wrap; align-items: center; margin-top: 0; }
@@ -791,41 +793,73 @@ input.code { width: 190px; text-transform: uppercase; }
 .connecting input.code { width: 150px; }
 .connecting .controls { gap: 6px 10px; font-size: 14px; }
 .connecting .problem:not(:empty) { margin-top: 10px; }
-.devices-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
-.devices-bar input { max-width: 330px; min-height: 32px; margin-left: auto; padding: 4px 11px; font-size: 14px; }
-.devices .overview { margin-top: 8px; table-layout: fixed; }
+.devices-bar { display: flex; align-items: center; gap: 12px; margin-top: 20px; }
+.devices-bar input { max-width: 300px; min-height: 36px; margin-left: auto; padding: 4px 11px; font-size: 14px; }
+.devices-bar .segments button { min-height: 36px; padding: 0 14px; }
+.fold { min-width: 0; margin-top: 14px; border: 1px solid var(--outline); border-radius: 13px; background: var(--panel); }
+.fold .fold { margin-top: 12px; border-radius: 11px; background: var(--sunk); }
+.fold .fold .fold { margin-top: 8px; border-radius: 9px; background: var(--raised); }
+.fold-body > .fold:first-child, .fold .listing > .fold:first-child { margin-top: 0; }
+.fold:is(.device, .client, .space).open { border-color: var(--outline-open); }
+.fold-line { gap: 10px; width: 100%; min-height: 48px; padding: 9px 14px; border: 0; border-radius: inherit; background: none; font-weight: 400; text-align: left; }
+.fold-line:active { transform: none; }
+.fold-line strong { font-weight: 620; }
+.fold-line > .icon:first-child { color: var(--soft); transition: transform 0.14s; }
+.fold-line :is(.soft, .faint) { font-size: 13px; }
+.fold-line .soft { color: var(--soft); }
+.fold small { display: block; font-size: 12.5px; font-weight: 400; color: var(--faint); }
+.fold .who, .fold-cells > span { min-width: 0; overflow-wrap: anywhere; }
+.titled { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+.device > .fold-line { align-items: flex-start; padding: 13px 16px; }
+.device > .fold-line > .icon { margin-top: 4px; }
+.device > .fold-line > .icon + .icon { width: 20px; height: 20px; margin-top: 2px; color: var(--accent); transform: none; }
+.device > .fold-line strong, .space > .fold-line strong { font-size: 16px; font-weight: 650; }
+.fold-cells { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; }
+.fold-cells > .called { flex: 1 1 150px; }
+.fold-cells > .spaces { flex: 1 1 170px; }
+.fold-cells > .many { flex: 0 0 60px; }
+.fold-cells > .when { flex: 0 0 104px; white-space: nowrap; }
+.client > .fold-line { flex-wrap: wrap; gap: 4px 12px; min-height: 46px; padding: 8px 12px; font-size: 14px; }
+.client > .fold-line .who { flex: 1 1 210px; }
+.client > .fold-line .when { flex: 0 0 96px; white-space: nowrap; }
+.client-can { flex: 2 1 300px; display: flex; flex-wrap: wrap; gap: 5px; }
+.can { padding: 1px 9px; border-radius: 99px; background: var(--accent-wash); color: var(--accent); font-size: 12.5px; font-weight: 550; white-space: nowrap; }
+.can.none { background: var(--dispute-wash); color: var(--dispute); }
+.fold-body { padding: 0 14px 14px 40px; font-size: 14px; }
+.device > .fold-body { padding: 2px 16px 16px; }
+.client > .fold-body { padding: 0 12px 10px 38px; }
+.fold-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; margin-top: 8px; padding: 11px 14px; border: 1px solid var(--outline); border-radius: 11px; background: var(--sunk); }
+.fold-row:first-child { margin-top: 0; }
+.fold-row .who { flex: 1 1 240px; }
+.fold-row .who .faint { font-size: 12.5px; }
+.fold-row label { display: flex; align-items: center; gap: 7px; }
+.fold .adding { width: auto; max-width: 100%; margin-top: 10px; padding: 3px 34px 3px 11px; font-size: 13.5px; }
+.listing > .link { min-height: 34px; margin: 0; font-size: 13.5px; }
+.permissions .permission { width: 12%; padding: 6px 0; text-align: center; }
+table.permissions { width: 100%; margin: 0; border-collapse: collapse; font-size: 14px; }
+table.permissions th { padding: 4px 8px 4px 0; text-align: left; font-size: 12.5px; font-weight: 500; color: var(--faint); }
+table.permissions tbody :is(th, td) { padding-block: 6px; border-top: 1px solid var(--line); }
+table.permissions tbody th { font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+table.permissions th.permission { padding-inline: 0; text-align: center; }
+table.permissions th small { display: inline-block; margin-left: 10px; font-size: 12.5px; font-weight: 400; color: var(--faint); }
+table.permissions .every th { font-weight: 400; color: var(--soft); }
+.permissions input[type="checkbox"] { width: 17px; height: 17px; margin: 0; vertical-align: -3px; accent-color: var(--accent); cursor: pointer; }
+.permissions input[type="checkbox"]:disabled { cursor: default; }
+.permissions input.idle { opacity: 0.45; }
+.lock { display: inline-block; color: var(--faint); }
+.lock .icon { width: 17px; height: 17px; vertical-align: -3px; }
 .overview > * > tr > :is(th, td) { padding: 7px 12px 7px 0; vertical-align: top; }
 .overview > tbody > tr > th { border-top: 1px solid var(--line); font-size: 14px; }
 .overview > thead th:first-child { width: 23%; padding-left: 24px; }
-.by-device > thead th:nth-child(2) { width: 80px; }
-.by-device > thead th:last-child { width: 128px; }
-.by-space > thead th:nth-child(2) { width: 90px; }
-.overview .narrow { display: none; }
 .overview .one { cursor: pointer; }
 .overview .one:hover { background: var(--sunk); }
 .overview .name { justify-content: flex-start; min-height: 0; padding: 0; border: 0; gap: 6px; background: none; font-weight: 580; text-align: left; overflow-wrap: anywhere; }
-.overview .one small { display: block; padding-left: 20px; font-size: 12.5px; font-weight: 400; color: var(--faint); }
 .overview .opened > td { padding: 4px 0 16px 20px; border-top: 0; }
-.grids { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(390px, 100%), 1fr)); align-items: start; gap: 14px 30px; }
-.by-space .grids { max-width: 560px; }
-.grids table { margin-top: 0; }
-.grids tbody > tr > th { padding: 4px 8px 4px 0; border-top: 1px solid var(--line); font-size: 13.5px; font-weight: 500; color: var(--ink); overflow-wrap: anywhere; }
-.grids .permission { width: 46px; padding-right: 0; text-align: center; }
-.grids input[type="checkbox"] { width: 16px; height: 16px; margin: 0; vertical-align: -3px; accent-color: var(--accent); cursor: pointer; }
-.grids input[type="checkbox"]:disabled { cursor: default; }
-.grids input.idle { opacity: 0.45; outline: 1.5px dashed var(--change); outline-offset: 2px; }
-.grids .link { margin-top: 0; font-size: inherit; font-weight: 500; }
-.grids > div > .link { display: flex; margin-top: 7px; font-size: 13.5px; }
-.grids .adding { width: auto; max-width: 100%; margin-top: 9px; padding: 3px 34px 3px 11px; font-size: 13.5px; }
-.grids .client-permissions { max-width: 560px; }
-.client-permissions .permission { width: 64px; }
-.client-permissions .every th { font-weight: 400; color: var(--soft); }
 .clients .opened { font-size: 13.5px; }
 .clients .opened .made { margin: 6px 0 14px; }
 .client-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 6px 0 16px; }
 .clients > thead th:first-child { width: 26%; }
-.picking > td { border-top: 0; }
-.device-settings { display: flex; flex-wrap: wrap; gap: 14px 36px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13.5px; }
+.device-settings { display: flex; flex-wrap: wrap; gap: 14px 36px; font-size: 13.5px; }
 .device-settings h3 { margin-bottom: 5px; }
 .device-settings .controls { flex-wrap: wrap; align-items: center; }
 .device-settings .controls input { width: 180px; min-height: 30px; padding: 3px 10px; font-size: 13.5px; }
@@ -907,17 +941,19 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
   .overview > tbody > .one { display: grid; grid-template-columns: 1fr auto; gap: 1px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
   .overview > tbody > .one > :is(th, td) { padding: 0; border: 0; }
   .overview > tbody > .one > td:nth-child(n+3) { grid-column: 1 / -1; padding-left: 20px; }
-  .devices .overview > tbody > .one > td:nth-child(3)::before { content: "ask "; color: var(--faint); }
-  .devices .overview > tbody > .one > td:nth-child(4)::before { content: "tell "; color: var(--faint); }
+  .fold-body { padding: 0 10px 12px; }
+  .device > .fold-body { padding: 0 10px 12px; }
+  .client > .fold-body { padding: 0 10px 8px; }
+  table.permissions th small { display: block; margin-left: 0; }
+  .fold-cells > .spaces { flex-basis: 100%; }
   .overview > tbody > .opened, .overview > tbody > .opened > td { display: block; }
-  .overview .narrow { display: inline; color: var(--faint); }
   .devices-bar { flex-wrap: wrap; }
   .devices-bar input { order: 1; max-width: none; margin: 0; }
   .devices-bar .guide-link { margin-left: auto; }
 }
 
 @media (max-width: 520px) {
-  .client-permissions .permission { width: 46px; }
+  .permissions .permission { width: 42px; }
   .page-list :is(th, td).for { display: none; }
 }
 
