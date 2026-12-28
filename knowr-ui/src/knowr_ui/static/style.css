@@ -873,6 +873,12 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
 .saving li { color: var(--change); }
 .saving .controls { flex: none; }
 
+@media (max-width: 1190px) {
+  .resources, .resources tbody, .resources tr, .resources td, .resources tbody th { display: block; }
+  .resources thead { display: none; }
+  .box .resources td { padding-right: 0; }
+  .resources td::before { content: attr(data-label); display: block; color: var(--soft); font-size: 12.5px; }
+}
 @media (max-width: 1080px) {
   .split { grid-template-columns: minmax(0, 780px); gap: 8px; }
   .queue { position: static; max-height: 260px; }
@@ -910,10 +916,6 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
   .guide dl > div { grid-template-columns: minmax(0, 1fr); }
   .guide .keys > div { grid-template-columns: 60px minmax(0, 1fr); }
   .side-facts { flex-wrap: wrap; }
-  .resources, .resources tbody, .resources tr, .resources td, .resources tbody th { display: block; }
-  .resources thead { display: none; }
-  .box .resources td { padding-right: 0; }
-  .resources td::before { content: attr(data-label); display: block; color: var(--soft); font-size: 12.5px; }
   .stages :is(th, td):first-child { width: auto; }
   .connections, .connections tbody { display: block; }
   .connections thead { display: none; }

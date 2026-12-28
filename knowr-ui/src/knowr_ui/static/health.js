@@ -495,7 +495,7 @@ const shape = (tag, attributes) => {
   return node;
 };
 
-/** A line over the last span seconds, with the latest value next to it. Pointing at the line shows the value there. */
+/** A line over the last span seconds, with the latest value next to it. Pointing at the line shows the value there and when it was. */
 function plot(name, points, show, floor, span) {
   const end = Math.floor((Date.now() + offset) / 1000);
   points = points.filter(([moment]) => moment >= end - span);
@@ -532,7 +532,7 @@ function plot(name, points, show, floor, span) {
     const near = points.reduce((best, point) => (Math.abs(point[0] - moment) < Math.abs(best[0] - moment) ? point : best));
     cursor.setAttribute("d", `M${x(near[0]).toFixed(1)} 0V${HEIGHT}`);
     value.textContent = show(near[1]);
-    note.textContent = `at ${time(near[0] * 1000)}`;
+    note.textContent = `at ${full(near[0] * 1000)}`;
   });
   svg.addEventListener("pointerleave", () => {
     cursor.setAttribute("d", "");

@@ -43,7 +43,7 @@ def test_scripts_never_build_the_page_from_html_text():
         assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\b|new Function", script.read_text()), script.name
 
 
-def test_scripts_import_what_exists_and_declare_each_name_once():
+def test_scripts_import_what_they_use_and_declare_each_name_once():
     declared = {script.name: re.findall(r"^(export )?(?:async )?(?:const|let|class|function\*?) (\w+)", script.read_text(), re.MULTILINE) for script in STATIC.glob("*.js")}
     offered = {name: {word for exported, word in words if exported} for name, words in declared.items()}
     for script in STATIC.glob("*.js"):
@@ -52,6 +52,8 @@ def test_scripts_import_what_exists_and_declare_each_name_once():
             assert set(wanted.split(", ")) <= offered[source], (script.name, source)
             names += wanted.split(", ")
         assert len(names) == len(set(names)), (script.name, {name for name in names if names.count(name) > 1})
+        called = set(re.findall(r"(?<![\w.$])(\w+)\(", script.read_text()))
+        assert called & offered["dom.js"] <= set(names), script.name
 
 
 def test_the_configuration_page_shows_every_setting():
