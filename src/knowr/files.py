@@ -210,11 +210,14 @@ def _json_type(value: Any) -> str:
 
 
 def _convert(value: Any, node: dict, root: dict) -> Any:
-    """Converts strings to the types the schema declares, where they fit."""
+    """Converts strings to the types the schema declares, where they fit. A branch that only says which fields are
+    required declares none."""
     node = resolve(node, root)
     for key in ("anyOf", "oneOf"):
         if key in node:
             for branch in node[key]:
+                if branch.keys() == {"required"}:
+                    continue
                 converted = _convert(value, branch, root)
                 if jsonschema.Draft202012Validator(resolve(branch, root) | {"$defs": root.get("$defs", {})}).is_valid(converted):
                     return converted

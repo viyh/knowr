@@ -24,7 +24,7 @@ from knowr.projects import unread
 
 MARKER = "DECOY-" + secrets.token_hex(8)
 ALPHA = "-Users-alice-Code-alpha"
-CLAUDE_MOUNTS = "mount\tclaude\t.\t.\tfile\tCLAUDE.md\nmount\tclaude\t.\t.\tfolder\trules\nmount\tclaude\t.\t.\tfolder\tprojects/*/memory\n"
+CLAUDE_MOUNTS = "mount\tclaude\t.\t.\tfile-or-link\tCLAUDE.md\nmount\tclaude\t.\t.\tfolder\trules\nmount\tclaude\t.\t.\tfolder\tprojects/*/memory\n"
 WATCHED: list[tuple[str, str]] | None = None
 
 
@@ -826,8 +826,8 @@ def test_vacuum_command_mistakes(args, error, capsys):
 
 SUMMARY = "memories_v2/rollout_summaries/2026-01-02T03-04-05-abcd-orchard_deploys.md"
 CODEX_MOUNTS = (
-    "mount\tcodex\t.\t.\tfile\tAGENTS.md\n"
-    "mount\tcodex\t.\t.\tfile\tAGENTS.override.md\n"
+    "mount\tcodex\t.\t.\tfile-or-link\tAGENTS.md\n"
+    "mount\tcodex\t.\t.\tfile-or-link\tAGENTS.override.md\n"
     "mount\tcodex\t.\t.\tfile\tmemories_v2/MEMORY.md\n"
     "mount\tcodex\t.\t.\tfolder\tmemories_v2/extensions/ad_hoc\n"
     "mount\tcodex\t.\t.\tfile\tmemories/MEMORY.md\n"

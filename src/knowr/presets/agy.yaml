@@ -4,9 +4,13 @@ tool: agy
 path: ~/.gemini
 mount:
   - file: AGENTS.md
+    follow: true
   - file: GEMINI.md
+    follow: true
   - file: config/AGENTS.md
+    follow: true
   - file: config/GEMINI.md
+    follow: true
   - folder: config/rules
 read:
   - glob: AGENTS.md

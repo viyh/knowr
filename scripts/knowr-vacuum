@@ -200,7 +200,8 @@ EOF
 
 # Adds a mount for each file or folder ($3) that pattern $4 names in folder
 # $1, at the same path under $2, never through a link, less the folders in
-# $5, and counts them in $found.
+# $5, and counts them in $found. With file-or-link as $3, a file that's a link
+# itself is mounted from the file it leads to, if that's Markdown.
 mount_entry() {
     entry_base=$1
     entry_dst=$2
@@ -212,12 +213,23 @@ mount_entry() {
         path=$entry_base/$relative
         [ -e "$path" ] || [ -L "$path" ] || continue
         ! unmounted "$relative" "$entry_excluded" || continue
-        if linked "$entry_base" "$relative"; then
+        if [ "$entry_kind" = file-or-link ] && [ -L "$path" ] && ! linked "$entry_base" "$(dirname -- "$relative")"; then
+            target=$(readlink -f -- "$path" || true)
+            case $target in
+                *.md) ;;
+                *) target= ;;
+            esac
+            if [ ! -f "$target" ]; then
+                skip "$path" "a link that doesn't lead to a Markdown file"
+                continue
+            fi
+            path=$target
+        elif linked "$entry_base" "$relative"; then
             skip "$path" "symbolic link"
             continue
         fi
         case $entry_kind in
-            file) [ -f "$path" ] || continue ;;
+            file | file-or-link) [ -f "$path" ] || continue ;;
             *) [ -d "$path" ] || continue ;;
         esac
         mountable "$path" || continue

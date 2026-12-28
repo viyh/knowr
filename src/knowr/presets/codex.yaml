@@ -5,7 +5,9 @@ path: ~/.codex
 env: CODEX_HOME
 mount:
   - file: AGENTS.md
+    follow: true
   - file: AGENTS.override.md
+    follow: true
   - file: memories_v2/MEMORY.md
   - folder: memories_v2/extensions/ad_hoc
   - folder: memories_v2/rollout_summaries

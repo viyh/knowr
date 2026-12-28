@@ -468,13 +468,43 @@ def test_vacuum_refuses_a_mount_line_it_doesnt_know(gemini, monkeypatch, base, p
     assert "the image listed a mount knowr-vacuum doesn't know" in result.stderr
 
 
-def test_vacuum_skips_a_linked_claude_md(claude, tmp_path):
-    (claude / "CLAUDE.md").unlink()
-    (claude / "CLAUDE.md").symlink_to(tmp_path / "outside" / "memory" / "private.md")
+def test_vacuum_mounts_the_file_a_linked_claude_md_leads_to(claude, tmp_path):
+    dotfiles = tmp_path / "dotfiles"
+    dotfiles.mkdir()
+    (claude / "CLAUDE.md").rename(dotfiles / "claude.md")
+    (dotfiles / "again.md").symlink_to("claude.md")
+    (claude / "CLAUDE.md").symlink_to("../dotfiles/again.md")
     result = run("knowr-vacuum", "claude-code", "--print")
     assert result.returncode == 0, result.stderr
-    assert "CLAUDE.md (symbolic link)" in result.stderr
-    assert not any("CLAUDE.md" in spec for spec in mounts(parse_command(result.stdout)))
+    assert "CLAUDE.md" not in result.stderr
+    assert bind_mounts(parse_command(result.stdout))[f"{dotfiles.resolve()}/claude.md"] == "/folders/claude-code/CLAUDE.md"
+
+
+@pytest.mark.parametrize("target", [".credentials.json", "rules", "gone.md"])
+def test_vacuum_skips_a_claude_md_that_leads_to_no_markdown_file(claude, target):
+    (claude / "CLAUDE.md").unlink()
+    (claude / "CLAUDE.md").symlink_to(target)
+    result = run("knowr-vacuum", "claude-code", "--print")
+    assert result.returncode == 0, result.stderr
+    assert "CLAUDE.md (a link that doesn't lead to a Markdown file)" in result.stderr
+    assert not any("CLAUDE.md" in spec or "credentials" in spec for spec in mounts(parse_command(result.stdout)))
+
+
+def test_vacuum_follows_no_other_link(gemini, tmp_path):
+    outside = tmp_path / "outside"
+    (outside / "config").mkdir(parents=True)
+    for name in ("config/AGENTS.md", "MEMORY.md"):
+        (outside / name).write_text("Not for knowr.\n")
+    (gemini / ".gemini" / "config").rename(tmp_path / "config")
+    (gemini / ".gemini" / "config").symlink_to(outside / "config")
+    (gemini / ".codex" / "memories").mkdir(parents=True)
+    (gemini / ".codex" / "AGENTS.md").write_text("Use tabs.\n")
+    (gemini / ".codex" / "memories" / "MEMORY.md").symlink_to(outside / "MEMORY.md")
+    for preset, skipped in (("agy", "config/AGENTS.md"), ("codex", "memories/MEMORY.md")):
+        result = run("knowr-vacuum", preset, "--print")
+        assert result.returncode == 0, result.stderr
+        assert f"{skipped} (symbolic link)" in result.stderr
+        assert not any("outside" in spec for spec in mounts(parse_command(result.stdout)))
 
 
 def test_vacuum_passes_its_options_on(claude, docker):
@@ -484,7 +514,7 @@ def test_vacuum_passes_its_options_on(claude, docker):
     assert started[started.index("knowr") :] == ["knowr", "knowr", "vacuum", "claude-code", "--space", "s_ofwork", "--watch", "--interval", "30s", "--settle", "2m"]
 
 
-CLAUDE_LISTING = "mount\tclaude\t.\t.\tfile\tCLAUDE.md\nmount\tclaude\t.\t.\tfolder\trules\nmount\tclaude\t.\t.\tfolder\tprojects/*/memory\n"
+CLAUDE_LISTING = "mount\tclaude\t.\t.\tfile-or-link\tCLAUDE.md\nmount\tclaude\t.\t.\tfolder\trules\nmount\tclaude\t.\t.\tfolder\tprojects/*/memory\n"
 
 
 def vacuum_setup(tmp_path, claude, text=f"folder\tclaude\tclaude-code\t~/.claude\t-\n{CLAUDE_LISTING}folder\tnotes\t-\t~/notes\t-\n"):

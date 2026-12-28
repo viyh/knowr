@@ -63,12 +63,13 @@ class VacuumError(Exception):
 class Mount:
     """A file or folder knowr-vacuum may mount, relative to the folder; * stands for one name, and ** at the start for
     any number of folders. With the option in whole, the folder before the first * is mounted instead, so the vacuum sees
-    folders made later."""
+    folders made later. With follow, a file that's a link to a Markdown file is mounted from there."""
 
     kind: str
     pattern: str
     option: str | None = None
     whole: str | None = None
+    follow: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,7 +136,7 @@ def load_preset(name: str) -> Preset:
 
 
 def _mounts(entries: list[dict]) -> tuple[Mount, ...]:
-    return tuple(Mount("file" if "file" in entry else "folder", entry.get("file") or entry["folder"], entry.get("option"), entry.get("whole")) for entry in entries)
+    return tuple(Mount("file" if "file" in entry else "folder", entry.get("file") or entry["folder"], entry.get("option"), entry.get("whole"), entry.get("follow", False)) for entry in entries)
 
 
 def _rule(entry: dict, label: str) -> Rule:
@@ -655,8 +656,9 @@ def mounts(folders: Iterable[Folder], env: bool = False) -> str:
     variable that replaces the path when it's set (or -; only with env), and the folders not to mount, joined by the
     unit separator (0x1F). Then, for a preset folder, a line per mount its options allow: `mount`, the folder's name,
     the host folder the pattern is relative to (. for the folder's path, or a project's path), where it goes under the
-    folder's mount point (. for the mount point itself, or a project's number), file or folder, and the pattern, where
-    * matches one name, ** at the start any number of folders, and . is the folder itself."""
+    folder's mount point (. for the mount point itself, or a project's number), file, folder, or file-or-link for a file
+    to follow if it's a link, and the pattern, where * matches one name, ** at the start any number of folders, and . is
+    the folder itself."""
     lines = []
     for folder in folders:
         preset = load_preset(folder.preset) if folder.preset else None
@@ -668,7 +670,7 @@ def mounts(folders: Iterable[Folder], env: bool = False) -> str:
                 if display in folder.find:
                     lines.append(f"mount\t{folder.name}\t{where}\tfolder\t.\n")
                     continue
-                lines += [f"mount\t{folder.name}\t{where}\t{mount.kind}\t{mount.pattern.partition('/*')[0] if mount.whole in folder.enable else mount.pattern}\n" for mount in preset.mounts if folder.enabled(mount)]
+                lines += [f"mount\t{folder.name}\t{where}\t{'file-or-link' if mount.follow else mount.kind}\t{mount.pattern.partition('/*')[0] if mount.whole in folder.enable else mount.pattern}\n" for mount in preset.mounts if folder.enabled(mount)]
     return "".join(lines)
 
 

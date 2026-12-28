@@ -4,6 +4,7 @@ tool: claude-code
 path: ~/.claude
 mount:
   - file: CLAUDE.md
+    follow: true
   - folder: rules
   - folder: projects/*/memory
     whole: new_projects

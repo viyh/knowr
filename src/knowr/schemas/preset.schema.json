@@ -34,10 +34,12 @@
         "properties": {
           "file": {"$ref": "#/$defs/mount_path"},
           "folder": {"$ref": "#/$defs/mount_path"},
+          "follow": {"const": true, "description": "With file: if it's a symbolic link to a Markdown file, that file is mounted in its place."},
           "option": {"$ref": "#/$defs/name"},
           "whole": {"$ref": "#/$defs/name", "description": "The option that mounts the folder before the first * instead."}
         },
-        "oneOf": [{"required": ["file"]}, {"required": ["folder"]}]
+        "oneOf": [{"required": ["file"]}, {"required": ["folder"]}],
+        "dependentRequired": {"follow": ["file"]}
       }
     },
     "reads": {
