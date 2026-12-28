@@ -4,7 +4,7 @@ import * as api from "./api.js";
 import { press, state, toast } from "./app.js";
 import { asking } from "./configure.js";
 import { connecting, copyable, guide } from "./connect.js";
-import { box, date, fill, fold, h, icon, opening, titled } from "./dom.js";
+import { box, fill, fold, full, h, icon, opening, titled } from "./dom.js";
 import { info } from "./help.js";
 
 export const IN_SPACE = ["ask", "tell"];
@@ -157,7 +157,7 @@ export async function clientsTab(wanted) {
     return [h("div", { class: "client-actions" },
         asking("Regenerate token", "", "The current token will stop working. Regenerate it?", "Regenerate", async () => { await show(await api.regenerateToken(client.id)); toast(`${client.name} has a new token`); }),
         asking("Remove client", "danger", removing(client), "Remove", async () => { await api.removeClient(client.id); toast(`Removed ${client.name}`); await update(); }),
-        client.expires && h("span", { class: "faint" }, `Expires ${date(client.expires)}`)),
+        client.expires && h("span", { class: "faint" }, `Expires ${full(client.expires)}`)),
       made?.client.id === client.id && token(),
       permissionTable(client, device, data, change)];
   };
@@ -165,7 +165,7 @@ export async function clientsTab(wanted) {
   const draw = () => {
     const several = new Set(data.clients.map((client) => client.user).filter(Boolean)).size > 1;
     const rows = data.clients.map((client) => opening(open === client.id, () => { open = open === client.id ? null : client.id; draw(); }, { name: client.name, "data-reveal": client.id === wanted ? "center" : null },
-      [h("code", null, client.id), ...(several ? [client.user ?? "Everyone"] : []), client.device ?? "None", client.type, [date(client.created), client.expired && h("span", { class: "problem" }, " Expired")]], () => settings(client)));
+      [h("code", null, client.id), ...(several ? [client.user ?? "Everyone"] : []), client.device ?? "None", client.type, [full(client.created), client.expired && h("span", { class: "problem" }, " Expired")]], () => settings(client)));
     redraw(place, () => fill(place, rows.length ? table(["Name", "Client ID", ...(several ? ["User"] : []), "Device", "Type", "Added"], rows, "overview clients") : h("p", { class: "none" }, "No clients yet.")));
   };
 

@@ -454,7 +454,7 @@ main:has(.actions) .actions { bottom: 0; }
 .page-list .amount button { justify-content: flex-end; }
 .moment span { white-space: nowrap; }
 .page-list .when { width: 190px; text-align: right; white-space: nowrap; }
-.page-list .used { width: 120px; text-align: right; white-space: nowrap; }
+.page-list .used { width: 190px; text-align: right; white-space: nowrap; }
 .page-list .used button { justify-content: flex-end; }
 
 /* Explanations */
@@ -886,7 +886,7 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
   .page-list td, .page-list th { padding-right: 6px; }
   .page-list .amount { width: 58px; }
   .page-list .when { width: 98px; white-space: normal; }
-  .page-list .used { width: 76px; white-space: normal; }
+  .page-list .used { width: 98px; white-space: normal; }
   .activity-list thead { display: none; }
   .activity-list :is(table, tbody, td, th) { display: block; }
   .activity-list tr { display: grid; grid-template-columns: 30px 68px minmax(0, 1fr); padding: 7px 0; border-top: 1px solid var(--line); }

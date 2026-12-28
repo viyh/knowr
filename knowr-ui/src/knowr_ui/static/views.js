@@ -2,7 +2,7 @@
 
 import * as api from "./api.js";
 import { draw, go, link, refresh, state, titleOf, toast } from "./app.js";
-import { copier, count, date, day, difference, fill, full, h, icon, inline, marked, near, prose, short, time } from "./dom.js";
+import { copier, count, day, difference, fill, full, h, icon, inline, marked, near, prose, short, time } from "./dom.js";
 import { archiver, arrival, openClaim, openErase, origin, quote, strength } from "./drawer.js";
 import { info, KINDS, mainPage } from "./help.js";
 import { usage, usesOf } from "./used.js";
@@ -83,7 +83,7 @@ const origins = (items) => {
 export function applies(item) {
   if (item.held) return "Waits until you decide";
   const moment = new Date(item.updated).getTime() + state.overview.apply_after * 1000;
-  return moment > Date.now() ? `Applies automatically ${near(moment)}` : "Applies automatically soon";
+  return h("span", { title: full(moment) }, `Applies automatically ${moment > Date.now() ? near(moment) : "soon"}`);
 }
 
 export async function changeView(id) {
@@ -189,7 +189,7 @@ function changed(page, sources) {
           h("p", { class: "words" }, claim.was.length === 1 ? difference(was, claim.text) : inline(claim.text)),
           claim.change === "merged" && h("p", { class: "faint" }, "Merged from"),
           claim.was.length > 1 && claim.was.map((text) => h("p", { class: "words" }, h("del", null, text))),
-          claim.valid_from && h("p", { class: "faint" }, `True from ${date(claim.valid_from)}`, claim.valid_until && ` until ${date(claim.valid_until)}`),
+          claim.valid_from && h("p", { class: "faint" }, `True from ${full(claim.valid_from)}`, claim.valid_until && ` until ${full(claim.valid_until)}`),
           claim.reason && h("p", { class: "faint" }, plain(claim.reason)),
           claim.sources.map((item) => {
             const entry = sources.get(item.path);
@@ -376,14 +376,14 @@ function conflict(item, items) {
     const box = h("div", { class: "side" },
       h("div", { class: "evidence" },
         h("button", { class: "claim", onclick: (event) => openClaim(claim.id, event.currentTarget) }, h("span", { class: "words" }, inline(claim.text))),
-        h("p", { class: "facts" }, strength(claim), h("span", null, `Added ${date(claim.recorded)}`)),
+        h("p", { class: "facts" }, strength(claim), h("span", null, `Added ${full(claim.recorded)}`)),
         h("p", { class: "faint" }, h("a", { href: link("page", claim.page) }, titleOf(claim.page))),
         claim.sources.map((source) => quote(source, source.quote))),
       h("div", { class: "segments", role: "group", "aria-label": "Keep or remove this claim" }, keep, remove));
     return box;
   };
   const card = h("section", { class: "conflict" },
-    h("p", { class: "facts" }, h("span", null, `Open since ${date(item.since)}`), h("span", { title: full(item.settles) }, `Settles automatically ${new Date(item.settles) > Date.now() ? near(item.settles) : "soon"}`)),
+    h("p", { class: "facts" }, h("span", null, `Open since ${full(item.since)}`), h("span", { title: full(item.settles) }, `Settles automatically ${new Date(item.settles) > Date.now() ? near(item.settles) : "soon"}`)),
     h("div", { class: "sides" }, item.claims.map(side)),
     h("footer", { class: "decide" }, note, field, h("div", { class: "buttons" }, h("button", { class: "primary", onclick: submit }, icon("dispute"), "Settle"), total)));
   show();
@@ -409,7 +409,7 @@ export async function pageView(path, view) {
   return h("div", { class: "column" },
     h("header", { class: "heading page" }, h("div", null,
       h("p", { class: "path" }, page.path), h("h1", null, page.title),
-      h("p", { class: "facts" }, h("span", { class: "with-info" }, kind(page.kind), info(page.kind)), page.is_archived && h("span", { class: "with-info" }, h("span", { class: "tag" }, "Archived"), info("archive")), page.changed && h("span", { title: full(page.changed) }, `Changed ${date(page.changed)}`), h("span", { class: "with-info", title: often || null }, last, info("used"))),
+      h("p", { class: "facts" }, h("span", { class: "with-info" }, kind(page.kind), info(page.kind)), page.is_archived && h("span", { class: "with-info" }, h("span", { class: "tag" }, "Archived"), info("archive")), page.changed && h("span", null, `Changed ${full(page.changed)}`), h("span", { class: "with-info", title: often || null }, last, info("used"))),
       around(page.path),
       page.kind === "policy" && !page.is_archived && h("p", { class: "faint" }, "Agents get these rules at the start of every session."),
       !page.is_archived && keywordRow(page)),
@@ -477,7 +477,7 @@ function keywordRow(page) {
 function claimRow(item, text = inline(item.text)) {
   return h("button", { class: ["claim", item.disputes?.length && "disputed", item.archived && "set-aside"].filter(Boolean).join(" "), onclick: (event) => openClaim(item.id, event.currentTarget) },
     h("span", { class: "words" }, text),
-    h("span", { class: "side-facts" }, item.disputes?.length > 0 && h("span", { class: "chip dispute" }, "disputed"), item.archived && item.when && h("span", { class: "chip plain" }, "archived"), item.by_meaning && h("span", { class: "chip plain", title: "Says the same thing in other words" }, "by meaning"), item.strength && strength(item), item.valid_from && h("span", null, `from ${date(item.valid_from)}`), item.when ? h("span", null, full(item.when)) : !item.valid_from && item.recorded && h("span", null, date(item.recorded))));
+    h("span", { class: "side-facts" }, item.disputes?.length > 0 && h("span", { class: "chip dispute" }, "disputed"), item.archived && item.when && h("span", { class: "chip plain" }, "archived"), item.by_meaning && h("span", { class: "chip plain", title: "Says the same thing in other words" }, "by meaning"), item.strength && strength(item), item.valid_from && h("span", null, `from ${full(item.valid_from)}`), item.when ? h("span", null, full(item.when)) : !item.valid_from && item.recorded && h("span", null, full(item.recorded))));
 }
 
 export async function sourceView(path, from, to) {
@@ -486,7 +486,7 @@ export async function sourceView(path, from, to) {
   return h("div", { class: "column" },
     h("header", { class: "heading page" }, h("div", null,
       h("p", { class: "path" }, source.path), h("h1", null, origin(source)),
-      h("p", { class: "facts" }, h("span", null, facts), source.received && h("span", { title: full(source.received) }, `Added ${date(source.received)}`), h("span", null, source.claims.length ? `Cited by ${count(source.claims.length, "claim")}` : "No claim cites it"),
+      h("p", { class: "facts" }, h("span", null, facts), source.received && h("span", null, `Added ${full(source.received)}`), h("span", null, source.claims.length ? `Cited by ${count(source.claims.length, "claim")}` : "No claim cites it"),
         source.change && source.status === "waiting" && h("a", { href: link("review", source.change) }, "In Review"), source.change && source.status === "queued" && h("a", { href: link("change", source.change) }, "Queued")),
       source.origin && h("p", { class: "path" }, source.origin)),
       !["lint", "defrag", "check"].includes(source.channel) && h("button", { class: "small", onclick: () => openErase(source.path) }, icon("erase"), "Erase")),

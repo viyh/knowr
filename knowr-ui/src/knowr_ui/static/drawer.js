@@ -2,7 +2,7 @@
 
 import * as api from "./api.js";
 import { draw, go, link, refresh, state, titleOf, toast } from "./app.js";
-import { count, date, fill, full, h, icon, inline } from "./dom.js";
+import { count, fill, full, h, icon, inline } from "./dom.js";
 import { info } from "./help.js";
 import { usage, usesOf } from "./used.js";
 
@@ -225,10 +225,10 @@ function details(claim) {
     h("p", { class: "lead" }, inline(now.text)),
     h("p", { class: "facts" },
       h("span", { class: "with-info" }, strength(now), info("strength")),
-      now.valid_from && h("span", null, `True from ${date(now.valid_from)}`),
-      now.valid_until && h("span", null, `until ${date(now.valid_until)}`),
-      h("span", { title: full(now.recorded) }, `Added ${date(now.recorded)}`)),
-    now.status === "archived" && h("p", { class: "callout with-info" }, `Archived ${date(now.archived)}. Searches and agents leave it out.`, info("archive")),
+      now.valid_from && h("span", null, `True from ${full(now.valid_from)}`),
+      now.valid_until && h("span", null, `until ${full(now.valid_until)}`),
+      h("span", null, `Added ${full(now.recorded)}`)),
+    now.status === "archived" && h("p", { class: "callout with-info" }, `Archived ${full(now.archived)}. Searches and agents leave it out.`, info("archive")),
     !["current", "archived"].includes(now.status) && h("p", { class: "callout" }, `This claim was ${now.status === "replaced" ? "replaced" : "removed"}.`, now.reason && ` ${now.reason}`),
     h("p", null, "On ", h("a", { href: link("page", claim.page) }, titleOf(claim.page)), claim.section.length > 0 && `, under ${claim.section.join(" > ")}`),
     h("p", { class: "faint" }, `${usage(usesOf(claim.used.claims, claim.id), claim.used).filter(Boolean).join(": ")}. `, info("used")),
@@ -239,5 +239,5 @@ function details(claim) {
     earlier.length > 0 && h("section", null, h("h3", null, "Earlier versions ", info("history")),
       h("ol", { class: "history" }, earlier.map((version) => h("li", null,
         h("p", null, inline(version.text)),
-        h("p", { class: "faint" }, date(version.recorded), version.ended && ` to ${date(version.ended)}`, version.reason && `. ${version.reason}`)))))];
+        h("p", { class: "faint" }, full(version.recorded), version.ended && ` to ${full(version.ended)}`, version.reason && `. ${version.reason}`)))))];
 }

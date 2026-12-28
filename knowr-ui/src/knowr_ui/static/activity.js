@@ -2,7 +2,7 @@
 
 import * as api from "./api.js";
 import { link, may, state, titleOf } from "./app.js";
-import { copier, count, date, day, facts, fill, full, h, icon, seconds, time } from "./dom.js";
+import { copier, count, day, facts, fill, full, h, icon, seconds, time } from "./dom.js";
 import { openClaim } from "./drawer.js";
 import { info } from "./help.js";
 import { heading } from "./views.js";
@@ -371,7 +371,7 @@ export function activityView(narrowed) {
         left -= found.records.length;
         next = found.next;
         list.hidden = shown.length === 0;
-        fill(foot, left > 0 && next ? [h("span", null, `Looking further back than ${date(next.slice(0, 24))}...`), h("button", { class: "link", onclick: stop }, "Stop")] : ended());
+        fill(foot, left > 0 && next ? [h("span", null, `Looking further back than ${full(next.slice(0, 24))}...`), h("button", { class: "link", onclick: stop }, "Stop")] : ended());
       } while (next && left > 0 && list.isConnected);
     } catch (error) {
       if (mine !== turn) return;
@@ -387,7 +387,7 @@ export function activityView(narrowed) {
   const ended = () => {
     if (next) return h("button", { onclick: () => more() }, "Show more");
     const since = start(chosen.period);
-    const short = starts && (!since || new Date(`${starts}T00:00:00Z`) > since) && ` The log starts ${date(starts)}.`;
+    const short = starts && (!since || new Date(`${starts}T00:00:00Z`) > since) && ` The log starts ${full(starts)}.`;
     return h("span", null, shown.length ? "That's all of it." : starts ? "Nothing matches." : "Nothing is logged yet.", short);
   };
   const clearTable = () => {

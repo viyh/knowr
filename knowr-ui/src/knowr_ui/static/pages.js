@@ -3,7 +3,7 @@
 
 import * as api from "./api.js";
 import { go, link, state } from "./app.js";
-import { count, date, fill, h, icon, time } from "./dom.js";
+import { count, fill, h, icon, stacked } from "./dom.js";
 import { grouped, info, KINDS } from "./help.js";
 import { lately, leastUsed, usage, usesOf } from "./used.js";
 import { heading } from "./views.js";
@@ -117,7 +117,7 @@ export function pagesView(narrowed = "") {
       (kinds.size > 0 || keywords.size > 0) && h("p", { class: "narrowed", role: "status" }, `${found.length.toLocaleString()} of ${count(pages.length, "page")}`, h("button", { class: "link", onclick: clear }, "Clear filters")));
   };
 
-  const changed = (page) => (page.changed ? h("span", { class: "moment" }, h("span", null, `${date(page.changed)},`), " ", h("span", null, time(page.changed))) : "-");
+  const changed = (page) => (page.changed ? stacked(page.changed) : "-");
   const tile = (page) => h("div", { class: "card" },
     h("a", { href: link("page", page.path) }, page.title),
     h("span", { class: "faint" }, count(page.claims, "claim"), page.changed && [", changed ", changed(page)]),

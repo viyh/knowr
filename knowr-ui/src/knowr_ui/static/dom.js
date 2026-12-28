@@ -243,9 +243,14 @@ const TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-di
 const FULL = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const AGO = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 
-export const date = (iso) => DATE.format(new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T12:00:00` : iso));
 export const time = (iso) => TIME.format(new Date(iso));
-export const full = (iso) => FULL.format(new Date(iso));
+/** A date and its time, or only the date of what has no time. */
+export const full = (iso) => /^\d{4}-\d{2}-\d{2}$/.test(iso) ? DATE.format(new Date(`${iso}T12:00:00`)) : FULL.format(new Date(iso));
+/** The same for a narrow column, where the time can go on a line of its own. */
+export const stacked = (iso) => {
+  const [date, at] = [DATE, TIME].map((format) => format.format(new Date(iso)));
+  return h("span", { class: "moment" }, h("span", null, `${date},`), " ", h("span", null, at));
+};
 
 /** A day by its name, with the year if it isn't this one. */
 export function day(iso) {
