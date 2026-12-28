@@ -271,6 +271,15 @@ def test_start_starts_what_is_set_up_and_says_what_isnt(docker):
     assert docker.watched() == ["knowr-vacuum --watch", "knowr-distill "]
 
 
+def test_start_starts_distilling_even_if_the_vacuum_fails(docker):
+    docker.state["answers"] |= {"vacuum --mounts": ["", 0], "model use": ["llama", 0]}
+    docker.state["script"] = f'[ "$0" != knowr-vacuum ] || {{ echo "knowr: it has no folder to read" >&2; exit 1; }}\n{WATCHER}'
+    result = docker.knowr("start")
+    assert (result.returncode, result.stdout) == (1, "knowr is running\nDistilling is running\n")
+    assert result.stderr == "knowr: it has no folder to read\nknowr: the vacuum didn't start\n"
+    assert docker.watched() == ["knowr-distill "]
+
+
 def test_start_leaves_distilling_alone_if_it_matches(docker):
     docker.watchers()
     docker.state["answers"]["model use"] = ["llama", 0]

@@ -323,11 +323,15 @@ start() {
         return
     fi
 
-    # The vacuum starts again each time, since what it can read is fixed when it starts.
+    # The vacuum starts again each time, since what it can read is fixed when it starts. If it fails, distilling still starts.
+    failed=
     if [ -n "$(options_of "$vacuum")" ] ||
         why=$(docker exec "$container" knowr vacuum --mounts 2>&1 >/dev/null); then
-        watch "$vacuum" || die "the vacuum didn't start"
-        say "The vacuum is running"
+        if watch "$vacuum"; then
+            say "The vacuum is running"
+        else
+            failed="the vacuum didn't start"
+        fi
     else
         say "The vacuum isn't running: ${why#knowr: }"
     fi
@@ -337,6 +341,7 @@ start() {
     else
         say "Distilling isn't running: ${why#knowr: }"
     fi
+    [ -z "$failed" ] || die "$failed"
 }
 
 # Starts distilling with the model that's chosen. It goes on undisturbed if its container matches knowr's and has each
