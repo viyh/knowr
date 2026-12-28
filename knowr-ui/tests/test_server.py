@@ -164,7 +164,7 @@ def test_only_review_and_browsing_get_through(ui, key, method, path):
 
 def test_health_shows_the_sign_in_and_that_the_web_ui_runs(ui, key):
     status, found, _ = ui.request("GET", "/api/health", key=key)
-    assert status == 200 and {"name": "The web UI", "running": True} in found["services"]
+    assert status == 200 and {"name": "web UI", "running": True} in found["services"]
     [entered] = ui.request("GET", "/api/log?action=sign-in&outcome=ok&limit=1", key=key)[1]["records"]
     assert entered["mode"] in ("setup", "password") and entered["user"] == "sam" and ui.request("GET", f"/api/log/{entered['id']}", key=key)[1] == {"record": entered, "text": None}
     assert ui.request("GET", "/api/s/me/used", key=key)[1]["days"] == 90

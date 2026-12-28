@@ -82,7 +82,7 @@ def test_a_session_that_ends_or_goes_quiet_is_gone(kept, clock):
 def test_what_a_part_says_is_wrong_is_a_problem(kept):
     kept.report(report(1, state={"name": "qwen", "problem": "can't reach the model", "given_up": 1}))
     kept.report(report(2, "vacuum", {"problem": None}))
-    kept.children["The web UI"] = lambda: False
+    kept.children["web UI"] = lambda: False
     assert kept.snapshot()["problems"] == [
         "Distilling with qwen: can't reach the model",
         "1 change failed every try and stays queued",

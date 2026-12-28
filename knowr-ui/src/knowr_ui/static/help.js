@@ -27,7 +27,8 @@ export const TERMS = {
   notes: ["Notes cutoff", "The same for the notes that hooks add to prompts. It's higher, so that prompts about something else get no notes."],
   vacuum: ["Vacuum", "Watches your agents' memory files and sends knowr each one that's new or changed, once it has stayed the same for a few minutes. Pause makes it wait until you resume it, and it sends what changed in the meantime then. With several folders, each can also be paused on its own."],
   projects: ["Whose project is it?", "A project's own files have rules that agents follow, so knowr reads only projects that are yours. It found these in a folder you named, but their repositories belong to someone else. knowr asks once about each, and reads none of it until you answer."],
-  connections: ["Connections", "The programs that can use knowr. Each has its own token and its own limits, and most belong to a user. Regenerate token replaces the one it has, and Remove ends its access. Disconnect only ends a session, so its agent can connect again."],
+  connections: ["Connections", "What other programs connect to, and the clients that can. The API is what hooks, the vacuum, and scripts use, and the MCP server is what gives agents their tools. A client's software and version are what it calls itself. Disconnect only ends a session, so its agent can connect again."],
+  clients: ["Clients", "The programs that can use knowr. Each has its own token, permissions, and spaces, and most belong to a user. Regenerate token replaces the one it has, and Remove client ends its access."],
   defrag: ["Defrag", "Gathers the pages about one subject, merges claims that say the same, and organizes big pages into a main page and subpages. The model that distills decides what goes where. Sources, dates, and names are always kept, and each change can be undone in Recent. It runs on its own when nothing else waits to be distilled."],
   gather: ["Gather", "Joins the pages about one subject into one main page, with its rules, steps, and status, and moves over claims that ended up on another subject's page. A joined page becomes a section."],
   merge: ["Merge", "Makes one claim of the ones that say the same, with every source, name, number, and date they have. One that would lose other words can wait for you, and claims that disagree become a dispute."],
@@ -151,7 +152,7 @@ const JOBS = [
   ["pages", "Pages", "Read everything knowr holds, by what it's for, by keyword, or by what changed last. Sort by least used to find what's out of date."],
   ["activity", "Activity", "See what agents asked and got, who did what, and when."],
   ["health", "Health", "Check that every part of knowr is working, and what it's doing."],
-  ["configuration", "Configuration", "Change settings, models, and what the vacuum collects, or restart knowr."],
+  ["configuration", "Configuration", "Connect agents, and change clients, settings, models, and what the vacuum collects, or restart knowr."],
 ];
 const KEYS = [["/", "Search"], ["n", "Add something"], ["j", "Next in Review"], ["k", "Previous in Review"], ["a", "Approve"], ["r", "Reject"], ["Esc", "Close a panel"]];
 

@@ -10,7 +10,7 @@ This shows what it would change in the agent's settings, asks, and then changes 
 
 For Claude Code, Codex, and agy, it then lists the memory files that [the vacuum](vacuum.md) would collect, and asks whether to. It doesn't ask about an agent whose files are collected already, or when knowr is on another device.
 
-To do it by hand, or for another agent, leave out `--apply`. It prints what to run or paste, and changes nothing. **Connect an agent**, on the web UI's Health page, shows the same.
+To do it by hand, or for another agent, leave out `--apply`. It prints what to run or paste, and changes nothing. **Connect an agent**, on the Clients tab of the web UI's Configuration page, shows the same.
 
 | Agent | Connects | Tools | Hooks |
 |---|---|---|---|
@@ -30,15 +30,15 @@ Every program that connects is a **client**, with an ID, a token, and permission
 
 - **Its name** is what the agent calls itself, such as `claude-code`, and then the device's name if that isn't the one knowr runs on, such as `codex-mcp-client-laptop`, or its folder's if it's [in a container](#in-a-container). Its ID, such as `c_4tq9m2x7h3wd`, never changes.
 - **Its token** is in `~/.config/knowr`, in a file that only you can read, where the hooks and Claude Code read it. Codex, agy, and Copilot CLI also keep a copy in their own settings, which only you can read either.
-- **To see your clients,** run `knowr client list`, or open **Health** in the web UI. Each shows when it was last used.
-- **To cut one off,** choose **Edit**, then **Remove**, or run `knowr client remove NAME`. Its token stops working at once. `knowr connect AGENT --apply` connects the agent again, with a new one.
-- **To give a client you set up yourself a new token,** choose **Edit**, then **Regenerate token**, or run `knowr client regenerate NAME`.
+- **To see your clients,** run `knowr client list`, or open **Configuration**, then **Clients**, in the web UI. **Health** shows what each one runs, its version, and when it was last used.
+- **To cut one off,** open it on the Clients tab and choose **Remove client**, or run `knowr client remove NAME`. Its token stops working at once. `knowr connect AGENT --apply` connects the agent again, with a new one.
+- **To give a client you set up yourself a new token,** open it on the Clients tab and choose **Regenerate token**, or run `knowr client regenerate NAME`.
 
 A client that isn't used for 90 days stops working until it gets a new token.
 
 ## What a client may do
 
-A new agent may `ask` and `tell`. To let one [distill](distill.md) too, choose **Edit** next to it on the Health page, or name everything it may do:
+A new agent may `ask` and `tell`. To let one [distill](distill.md) too, open it on the Clients tab and check **distill**, or name everything it may do:
 
 ```bash
 knowr client set claude-code-desk --allow ask --allow tell --allow distill

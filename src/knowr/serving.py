@@ -247,10 +247,10 @@ async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts:
     service.logs.did("start", targets=["knowr"])
     if mcp:
         mcp.start()
-        service.health.children["MCP over HTTP"] = mcp.running
+        service.health.children["MCP server"] = mcp.running
     if ui:
         ui.start()
-        service.health.children["The web UI"] = ui.running
+        service.health.children["web UI"] = ui.running
         log.info("the web UI is on port %d; knowr ui prints its address", ui.port)
     try:
         await asyncio.gather(servers[0].serve([unix]), servers[1].serve([tcp]))

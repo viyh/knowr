@@ -2,7 +2,8 @@
 
 import * as api from "./api.js";
 import { link, may, press, refresh, state } from "./app.js";
-import { connecting, copyable, guide } from "./connect.js";
+import { removing } from "./clients.js";
+import { guide } from "./connect.js";
 import { box, count, facts, fill, full, h, hostCommand, icon, seconds } from "./dom.js";
 import { TERMS, info } from "./help.js";
 
@@ -20,7 +21,6 @@ const SVG = "http://www.w3.org/2000/svg";
 let offset = 0;
 const opened = new Set();
 let doing = null;
-let made = null;
 let switching = null;
 let picking = new Set();
 let finding = null;
@@ -453,7 +453,7 @@ function longList(name, limit, items, build, redraw) {
 
 const sessions = (health) => health.parts.filter((part) => part.part === "mcp");
 
-/** Who can connect, and what connects now. */
+/** What connects to knowr, and which clients can. */
 function connections(health, redraw, update) {
   const act = async (event, run, message) => {
     await press(event.currentTarget, run, message);
@@ -465,75 +465,41 @@ function connections(health, redraw, update) {
     doing = what;
     redraw();
   };
-  const button = (name, look, sign, key, onclick) => h("button", { class: look, "data-act": key, onclick }, icon(sign), name);
-  const actions = (client) => {
-    const sure = (question, yes, run, message) => [h("span", null, question), h("button", { class: "danger", "data-act": doing, onclick: (event) => act(event, run, message) }, yes), h("button", { onclick: () => ask(null) }, "Cancel")];
-    if (doing === `remove ${client.id}`) return sure(client.type === "vacuum" ? "Remove this client? What it sent stays, and a vacuum you add for the same device goes on from there. To only change its token, regenerate it." : "Remove this client?", "Remove", async () => { await api.removeClient(client.id); if (made?.client.id === client.id) made = null; }, `Removed ${client.name}`);
-    if (doing === `regenerate ${client.id}`) return sure("The current token will stop working. Regenerate it?", "Regenerate", async () => { made = await api.regenerateToken(client.id); }, `${client.name} has a new token`);
-    const edit = () => ask({ edit: client.id, given: new Set(client.permissions) });
-    if (doing?.edit !== client.id) return button("Edit", "", "sliders", `edit ${client.id}`, edit);
-    const pick = (one) => h("input", { type: "checkbox", value: one, checked: doing.given.has(one), onchange: (event) => doing.given[event.target.checked ? "add" : "delete"](one) });
-    const { most } = health.client_types[client.type];
-    return [most.length > 1 && most.map((one) => h("label", null, pick(one), h("span", null, one))),
-      most.length > 1 && h("button", { class: "primary", onclick: (event) => act(event, () => api.changeClient(client.id, { permissions: [...doing.given] }), `Changed ${client.name}`) }, "Save"),
-      h("button", { onclick: () => ask(null) }, "Cancel"),
-      button("Regenerate token", "", "key", `regenerate ${client.id}`, () => ask(`regenerate ${client.id}`)), button("Remove", "mark-remove", "close", `remove ${client.id}`, () => ask(`remove ${client.id}`))];
-  };
+  const actions = ({ id, name }) => [
+    h("a", { class: "icon-action", href: link("configuration", "clients", id), "aria-label": `Settings of ${name}`, title: "Settings" }, icon("gear")),
+    h("button", { class: "icon-action remove", "data-act": `remove ${id}`, "aria-label": `Remove ${name}`, title: "Remove", onclick: () => ask(`remove ${id}`) }, icon("erase"))];
+  const sure = (client) => doing === `remove ${client.id}` && h("div", { class: "controls", role: "group", "aria-label": `Remove ${client.name}` }, h("span", null, removing(client)),
+    h("button", { class: "danger", "data-act": doing, onclick: (event) => act(event, () => api.removeClient(client.id), `Removed ${client.name}`) }, "Remove"), h("button", { onclick: () => ask(null) }, "Cancel"));
   const leave = (part) => !state.user.admin ? null : part.leaving ? h("span", { class: "faint" }, "Disconnecting")
-    : button("Disconnect", "mark-hold", "out", `disconnect ${part.id}`, (event) => act(event, () => api.disconnect(part.id), "It ends within a few seconds. Its agent can connect again."));
+    : h("button", { class: "mark-hold", "data-act": `disconnect ${part.id}`, onclick: (event) => act(event, () => api.disconnect(part.id), "It ends within a few seconds. Its agent can connect again.") }, icon("out"), "Disconnect");
   const table = (titles, rows) => h("table", { class: "connections" },
     h("thead", null, h("tr", null, titles.map((title) => h("th", { scope: "col" }, title)), h("th", { scope: "col", "aria-label": "Actions" }))),
-    h("tbody", null, rows.map(([cells, doable]) => h("tr", null, cells.map((cell, at) => h("td", { "data-label": titles[at] }, cell)), h("td", null, h("div", { class: "controls" }, doable))))));
+    h("tbody", null, rows.map(([cells, doable, below]) => [
+      h("tr", null, cells.map((cell, at) => h("td", { "data-label": titles[at] }, cell)), h("td", null, h("div", { class: "controls" }, doable))),
+      below && h("tr", { class: "below" }, h("td", { colspan: String(titles.length + 1) }, below))])));
   const named = (name, note) => [h("strong", null, name), note && [" ", h("span", { class: "faint" }, note)]];
   const several = new Set(health.clients.map((client) => client.user).filter(Boolean)).size > 1;
   const clients = [...health.clients].sort((a, b) => (b.last_used ?? "").localeCompare(a.last_used ?? ""));
   const open = sessions(health);
+  const addresses = { "MCP server": `${health.address}/mcp`, "web UI": location.origin };
+  const service = (name, running, address) => [name[0].toUpperCase() + name.slice(1), running ? "Running" : h("span", { class: "problem" }, "Stopped"), h("div", { class: "faint" }, address)];
   return [
-    made && h("div", { class: "made" },
-      h("p", null, "Token for ", h("strong", null, made.client.name), ". Copy it now. You won't be able to see it again."), copyable(made.token),
-      h("button", { onclick: () => { made = null; redraw(); } }, "Done")),
-    clients.length === 0 ? none("No clients yet.") : longList("connections", MANY, clients, (shown) => table(["Client", ...(several ? ["User"] : []), "Device", "Permissions", "Spaces", "Last used", "Calls, last 7 days"], shown.map((client) => [[
-      named(client.name, `${client.id}${client.recent?.version ? `, version ${client.recent.version}` : ""}`), ...(several ? [client.user ?? "Everyone"] : []), client.device ?? "None", client.permissions.join(", "), client.every_space ? "Every space" : client.spaces.join(", "),
-      client.expired ? h("span", { class: "problem" }, "Expired") : client.last_used ? since(client.last_used, " ago") : "Never", (client.recent?.requests ?? 0).toLocaleString()], actions(client)])), redraw),
+    facts([
+      service("API", true, health.address), ...health.services.map(({ name, running }) => service(name, running, addresses[name])),
+      state.user.admin && [["Refused requests", info("refused")], health.refused.count.toLocaleString(), health.refused.count > 0 && h("div", { class: "faint" }, "last ", since(health.refused.last, " ago"))],
+    ], "services"),
+    h("h3", null, "Clients"),
+    clients.length === 0 ? none("No clients yet.") : longList("connections", MANY, clients, (shown) => table(["Client ID", "Name", "Software", "Version", ...(several ? ["User"] : []), "Device", "Last used", "Calls, 7 days"], shown.map((client) => [[
+      h("code", null, client.id), named(client.name), client.recent?.client ?? "-", client.recent?.version ?? "-", ...(several ? [client.user ?? "Everyone"] : []), client.device ?? "None",
+      client.expired ? h("span", { class: "problem" }, "Expired") : client.last_used ? since(client.last_used, " ago") : "Never", (client.recent?.requests ?? 0).toLocaleString()], actions(client), sure(client)])), redraw),
+    h("p", { class: "more" }, h("a", { href: link("configuration", "clients") }, "Connect an agent or add a client")),
     open.length > 0 && [h("h3", null, "Sessions"), longList("sessions", MANY, open, (shown) => table(["Client", "Connected for", "Calls"], shown.map((part) => [[
       named(part.client ?? part.state.client ?? "An MCP client", part.version), since(part.started), part.state.calls.toLocaleString()], leave(part)])), redraw)],
     health.links.length > 0 && [h("h3", null, "Copies ", info("copies")), longList("links", MANY, health.links, (shown) => table(["From", "Spaces", "Last answered"], shown.map((one) => [[
       named(one.url, one.rules && "its rules apply here"),
       one.copies.length ? one.copies.map((copy, at) => [at > 0 && ", ", h("span", { title: copy.checked && `Checked ${full(copy.checked)}` }, copy.name)]) : "None",
       [one.answered ? since(one.answered, " ago") : "Never", one.problem ? h("p", { class: "problem" }, sentence(one.problem)) : one.away && h("p", { class: "faint" }, "Not answering now")]], []])), redraw)],
-    facts([
-      ...health.services.map((service) => [service.name, service.running ? "Running" : h("span", { class: "problem" }, "Stopped")]),
-      health.refused.count > 0 && [["Refused requests", info("refused")], [health.refused.count.toLocaleString(), ", last ", since(health.refused.last, " ago")]],
-    ]),
   ];
-}
-
-/** A form that adds a client in this space, of any type that works for one user, except one that copies for another
-    knowr, which knowr link connects from there. */
-function adding(types, update) {
-  const name = h("input", { required: true, maxlength: "64", placeholder: "such as codex-desk", autocomplete: "off", autocapitalize: "none", spellcheck: "false" });
-  const kind = h("select", { onchange: () => show() }, Object.keys(types).filter((type) => !types[type].shared && type !== "copy").map((type) => h("option", { value: type }, type)));
-  const expires = h("input", { type: "date", required: true });
-  const more = h("div", { class: "given" });
-  let boxes = [];
-  const show = () => {
-    const { given, most, dated } = types[kind.value];
-    boxes = (most.length > 1 ? most : []).map((one) => h("input", { type: "checkbox", value: one, checked: given.includes(one) }));
-    fill(more, boxes.map((one) => h("label", null, one, h("span", null, one.value))), dated && h("label", null, h("span", null, "Expires"), expires));
-  };
-  show();
-  const submit = async (event) => {
-    event.preventDefault();
-    const body = { name: name.value.trim(), type: kind.value, spaces: [state.space] };
-    if (boxes.length) body.permissions = boxes.filter((one) => one.checked).map((one) => one.value);
-    if (types[kind.value].dated) body.expires = new Date(`${expires.value}T23:59:59`).toISOString();
-    if (!(await press(event.submitter, async () => { made = await api.addClient(body); }, `Added ${body.name}`))) return;
-    name.value = "";
-    await update();
-  };
-  return h("form", { class: "adding", onsubmit: submit },
-    h("div", { class: "chooser" }, h("label", null, h("span", null, "Name"), name), h("label", null, h("span", null, "Type"), kind)), more,
-    h("p", { class: "faint" }, `It can use the space ${state.space}. You'll see its token once.`), h("button", { class: "primary" }, "Add client"));
 }
 
 const shape = (tag, attributes) => {
@@ -685,7 +651,7 @@ export function follow(page, update, failed) {
 
 /** The page, scrolled to one of its boxes if the address names it. */
 export async function healthView(wanted) {
-  let [health, agents] = await Promise.all([read(), api.setups()]);
+  let health = await read();
   const live = h("p", { class: "live" });
   const boxes = {
     metrics: [h("div", { class: "metrics" }), metrics, (now) => [now.storage, now.searches, now.vacuumed, now.clients, now.parts.map((part) => [part.part, part.state.totals]), state.overview, state.open]],
@@ -695,7 +661,7 @@ export async function healthView(wanted) {
     searching: [h("div"), searching, (now) => now.search],
     defrag: [h("div"), defrag, (now) => [now.defrag, now.search.status, STATUS.distilling(now)]],
     vacuum: [h("div"), (now) => vacuum(now, update), vacuums],
-    connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.clients, now.services, now.refused, now.links, made]],
+    connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.clients, now.services, now.refused, now.links]],
     resources: [h("div"), resources, (now) => now.resources],
   };
   const heads = {
@@ -736,7 +702,7 @@ export async function healthView(wanted) {
     fill(live, h("span", { class: "dot" }), h("span", null, `Live. knowr ${health.version}, running for `, since(health.started)));
     live.classList.remove("stale");
   };
-  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), GUIDES[name] && guide(...GUIDES[name])] }, state.user.admin && name === "distilling" && boxes.model[0], state.user.admin && name === "searching" && boxes.finder[0], boxes[name][0], name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Connect an agent"), connecting(agents)), name === "connections" && h("details", { class: "connect" }, h("summary", null, icon("chevron"), "Add a client"), adding(health.client_types, update)));
+  const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), GUIDES[name] && guide(...GUIDES[name])] }, state.user.admin && name === "distilling" && boxes.model[0], state.user.admin && name === "searching" && boxes.finder[0], boxes[name][0]);
   draw();
   const page = h("div", { class: "column wide health" },
     h("header", { class: "heading" }, h("div", null, h("h1", null, "Health"), live)),

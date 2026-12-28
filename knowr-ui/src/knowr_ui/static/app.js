@@ -44,7 +44,7 @@ const ADMIN = [["activity", "Activity", "log"], ["health", "Health", "health"], 
 /** Who may open a page that isn't for everyone, or one of its tabs. */
 const ONLY = {
   activity: () => state.user.admin,
-  configuration: (space, tab) => state.user.spaces[space] === "manager" && (state.user.admin || !["vacuum", "models"].includes(tab)),
+  configuration: (space, tab = "clients") => tab === "clients" || (state.user.spaces[space] === "manager" && (state.user.admin || !["vacuum", "models"].includes(tab))),
 };
 
 export const state = { user: null, space: null, spaces: [], defaultSpace: null, overview: null, open: [], problems: 0, paused: false, view: null, args: [], keys: {} };
@@ -213,7 +213,7 @@ function drawBanner() {
     drawBanner();
   };
   fill(frame.banner,
-    h("p", null, h("strong", null, "The debug log is on."), " knowr is keeping the text of questions and answers. ", state.user.admin && may("configuration") && h("a", { href: link("configuration", "general") }, "Change")),
+    h("p", null, h("strong", null, "The debug log is on."), " knowr is keeping the text of questions and answers. ", state.user.admin && may("configuration", "general") && h("a", { href: link("configuration", "general") }, "Change")),
     h("button", { class: "quiet", "aria-label": "Dismiss", title: "Dismiss", onclick: dismiss }, icon("close")));
 }
 

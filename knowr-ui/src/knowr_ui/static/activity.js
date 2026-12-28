@@ -287,7 +287,7 @@ async function showText(record, place) {
     const { text } = await api.logged(record.id);
     const part = (name, words, tag = "p") => words && h("section", null, h("h3", null, name), h(tag, { class: "kept-text" }, words));
     fill(place, text ? [part("Question", text.query), part("Error", text.error), part("Answer", text.answer, "pre"), text.redacted && h("p", { class: "callout" }, "The text had something that looks like a secret, so it wasn't kept.")]
-      : record.action === "ask" && h("p", { class: "faint" }, "What was asked and answered wasn't kept. The debug log keeps it while it's on", may("configuration") && [", in ", h("a", { href: link("configuration", "general") }, "Configuration")], "."));
+      : record.action === "ask" && h("p", { class: "faint" }, "What was asked and answered wasn't kept. The debug log keeps it while it's on", may("configuration", "general") && [", in ", h("a", { href: link("configuration", "general") }, "Configuration")], "."));
   } catch (error) {
     fill(place, h("p", { class: "problem", role: "alert" }, error.message));
   }

@@ -27,7 +27,7 @@ The user icon at the top right opens a menu that shows who is signed in, turns d
 | **Pages** | Every page, by kind, keyword, when it changed, or how little it's used |
 | **Activity** | What agents asked and got, and everything else that was done |
 | **Health** | Whether each part of knowr is working, and what it's doing right now |
-| **Configuration** | Settings, models, and the folders the vacuum collects |
+| **Configuration** | Clients and what each may do, settings, models, and the folders the vacuum collects |
 
 The (i) buttons explain each term in place, and the (?) at the top explains the rest.
 

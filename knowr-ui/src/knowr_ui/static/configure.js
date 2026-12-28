@@ -3,13 +3,14 @@
 
 import * as api from "./api.js";
 import { link, may, refresh, renamed, state, toast } from "./app.js";
+import { clientsTab } from "./clients.js";
 import { copyable, guide } from "./connect.js";
 import { box, count, fill, h, hostCommand, icon } from "./dom.js";
 import { chooser, follow, GUIDES, distillStatus, read, searchChooser, searchProblem, searchStatus, since, starting } from "./health.js";
 import { info, KINDS } from "./help.js";
 import { heading, sentence } from "./views.js";
 
-const TABS = { general: "General", vacuum: "Vacuum", distilling: "Distill", defrag: "Defrag", search: "Search", approvals: "Approvals", privacy: "Privacy", models: "Models" };
+const TABS = { general: "General", clients: "Clients", vacuum: "Vacuum", distilling: "Distill", defrag: "Defrag", search: "Search", approvals: "Approvals", privacy: "Privacy", models: "Models" };
 
 const TRUST = { imported: "Imported (least)", agent: "Agent", user: "User (most)" };
 const MODES = { allow: "Keep it", approve: "Ask the sender first", redact: "Remove it" };
@@ -769,8 +770,9 @@ const groups = (tab) => SETTINGS[tab].map(([title, list]) => [title, list.filter
 
 const zones = () => h("datalist", { id: "zones" }, Intl.supportedValuesOf("timeZone").map((zone) => h("option", { value: zone })));
 
-export async function configurationView(tab = "general") {
-  if (!(tab in TABS)) tab = "general";
+/** The page, at a tab, or else the first that who is signed in may open. item is what the tab shows first, such as a client's ID. */
+export async function configurationView(tab, item) {
+  if (!(tab in TABS)) tab = Object.keys(TABS).find((name) => may("configuration", name));
   if (drafted !== state.space) {
     drafts = new Map();
     drafted = state.space;
@@ -780,17 +782,17 @@ export async function configurationView(tab = "general") {
   const reload = () => dispatchEvent(new HashChangeEvent("hashchange"));
   let changed = () => {};
   const [found, health, [content, update, timing]] = await Promise.all([
-    api.settings(state.space), admin && (tab === "general" || tab === "search") ? read() : null, tab === "models" ? modelsTab() : tab === "vacuum" ? vacuumTab(() => changed()) : [[], null],
+    may("configuration", "general") ? api.settings(state.space) : null, admin && (tab === "general" || tab === "search") ? read() : null, tab === "clients" ? clientsTab(item).then((boxes) => [boxes, null]) : tab === "models" ? modelsTab() : tab === "vacuum" ? vacuumTab(() => changed()) : [[], null],
   ]);
-  const [bar, tally] = saving(found, reload);
+  const [bar, tally] = found ? saving(found, reload) : [];
   const settings = shown ? Object.fromEntries(shown.flatMap(([, list]) => list.map(([key]) => [key, found.settings[key]]))) : null;
   const [reset, check] = shown || timing ? resetting(timing ?? (() => settings), reload) : [];
   if (reset) changed = () => { tally(); check(); };
   const guides = { distilling: GUIDES.distilling, defrag: GUIDES.defrag, search: GUIDES.searching };
   const page = h("div", { class: "column wide configuration" },
-    heading("Configuration", state.spaces.length > 1 ? `Settings for the ${state.space} space${admin ? ", and for knowr itself" : ""}.` : null),
+    heading("Configuration", tab !== "clients" && state.spaces.length > 1 ? `Settings for the ${state.space} space${admin ? ", and for knowr itself" : ""}.` : null),
     h("div", { class: "tabs-row" }, h("nav", { class: "tabs", "aria-label": "Settings" }, Object.entries(TABS).filter(([name]) => may("configuration", name)).map(([name, title]) => h("a", { href: link("configuration", name), class: name === tab ? "here" : null, "aria-current": name === tab ? "page" : null }, title))), reset),
-    shown && shown.map(([title, list], index) => box(title, { beside: index === 0 && guides[tab] && guide(...guides[tab]) }, title === "This space" && thisSpace(), list.map((item) => row(settings, typeof item[2] === "function" ? item.with(2, item[2](health)) : item, changed)))),
+    shown && shown.map(([title, list], index) => box(title, { beside: index === 0 && guides[tab] && guide(...guides[tab]) }, title === "This space" && thisSpace(), list.map((one) => row(settings, typeof one[2] === "function" ? one.with(2, one[2](health)) : one, changed)))),
     admin && tab === "general" && [server(health), zones()], content, bar);
   follow(page, update ?? (() => {}));
   return page;

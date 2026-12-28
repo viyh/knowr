@@ -468,7 +468,7 @@ class Health:
             if part.status == "running" and part.state.get("given_up"):
                 count = part.state["given_up"]
                 found.append(f"{count} {'change' if count == 1 else 'changes'} failed every try and {'stays' if count == 1 else 'stay'} queued")
-        found += [_sentence(f"{name} isn't running") for name, running in self.children.items() if not running()]
+        found += [f"The {name} isn't running" for name, running in self.children.items() if not running()]
         if free < LOW_DISK:
             found.append(f"Less than {LOW_DISK // 1024**3} GB of disk space is free for knowr's data")
         return found

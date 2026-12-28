@@ -2,18 +2,16 @@
 
 import * as api from "./api.js";
 import { press, state, toast } from "./app.js";
+import { applying, changing, having, IN_SPACE, ON_CLIENT, permissionBoxes, permitted, spaceBoxes, table, typed } from "./clients.js";
 import { asking } from "./configure.js";
 import { copyable, docs, guide } from "./connect.js";
-import { count, fill, h, icon } from "./dom.js";
+import { count, fill, h, opening } from "./dom.js";
 import { since } from "./health.js";
 import { heading, sentence } from "./views.js";
 
-const IN_SPACE = ["ask", "tell"];
-const ON_CLIENT = ["ask", "tell", "distill", "rules"];
 /** How many spaces, or devices, a row names before it only counts the rest, and how many an opened one lists at first. */
 const NAMED = 3, LISTED = 8;
 const joined = (names) => names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
-const typed = { autocomplete: "off", autocapitalize: "none", spellcheck: "false" };
 
 /** What the page shows: by device or by space, the words it's filtered by, the row that's open, the lists shown whole,
  *  the client whose spaces are being picked, the device setup code of the request that's being looked at, and the name
@@ -82,19 +80,6 @@ function connecting(waiting, update) {
   return h("section", { class: "box connecting" }, place, problem);
 }
 
-/** A check box for a permission. note says more about it, and idle why it has no effect. */
-const permitted = (permission, whose, { on, fixed, note, idle, change }) => h("td", { class: "permission" }, h("input", {
-  type: "checkbox", checked: on, disabled: fixed, class: on && idle ? "idle" : null, title: (on && idle && `No effect: ${idle}`) || idle || note || null, "aria-label": `${permission} for ${whose}`,
-  onchange: (event) => { event.target.disabled = true; change(event.target.checked); },
-}));
-
-/** What a device can do in each space it has, as far as its user's role lets it, its own first. */
-const applying = (device) => new Map([...(device.space ? [[device.space, IN_SPACE]] : []),
-  ...Object.entries(device.spaces).map(([space, permissions]) => [space, permissions.filter((permission) => device.can_have[space]?.includes(permission))])]);
-const having = (device, permission) => [...applying(device)].filter(([, permissions]) => permissions.includes(permission)).map(([space]) => space);
-/** The spaces of a client's that it can do something in, by what that needs of its device. */
-const working = (client, device, permission, needs) => (needs[permission] ?? [permission]).map((needed) => having(device, needed)).reduce((all, some) => all.filter((space) => some.includes(space))).filter((space) => client.every_space || client.spaces.includes(space));
-
 const matching = (text) => !view.words || text.toLowerCase().includes(view.words);
 /** Names in the order given, with those that the filter finds first. */
 const found = (names) => view.words ? [...names].sort((one, other) => matching(other) - matching(one)) : names;
@@ -102,7 +87,6 @@ const found = (names) => view.words ? [...names].sort((one, other) => matching(o
 const few = (names) => names.length === 0 ? h("span", { class: "faint" }, "-") : [found(names).slice(0, NAMED).map((name, place) => [place > 0 && ", ", view.words && matching(name) ? h("mark", null, name) : name]),
   names.length > NAMED && h("span", { class: "faint", title: names.join(", ") }, ` +${names.length - NAMED}`)];
 
-const table = (heads, rows, look = "") => h("table", { class: look }, h("thead", null, h("tr", null, heads.map((head) => h("th", { scope: "col", class: ON_CLIENT.includes(head) ? "permission" : null }, head)))), h("tbody", null, rows));
 /** A list's first rows, and a button for the rest. */
 function some(key, rows, draw) {
   if (view.whole.has(key) || rows.length <= LISTED + 1) return [rows];
@@ -124,16 +108,7 @@ export async function devicesView() {
     if (arrived) [view.open, view.by, view.arriving] = [arrived.id, "device", null];
   };
   const update = async () => { await load(); draw(); };
-  /** Sends a change, says what changed, and shows how things are now. */
-  const change = async (send, message) => {
-    try {
-      await send();
-      toast(message);
-    } catch (error) {
-      toast(error.message, { bad: true });
-    }
-    await update();
-  };
+  const change = changing(update);
   const kinds = () => new Map(state.spaces.map((space) => [space.name, space.kind]));
   const called = (device) => data.several ? `${device.name} (${device.user})` : device.name;
 
@@ -142,30 +117,19 @@ export async function devicesView() {
     const own = space === device.space, has = own ? IN_SPACE : device.spaces[space] ?? [], could = own ? IN_SPACE : device.can_have[space] ?? [];
     return IN_SPACE.map((permission) => {
       const on = has.includes(permission), next = IN_SPACE.filter((one) => one === permission ? !on : has.includes(one));
-      return permitted(permission, `${called(device)} in ${space}`, { on, fixed: own || (!on && !could.includes(permission)), note: own && "A device can always ask and tell its own space", idle: !could.includes(permission) && `${device.user}'s role in ${space} can't ${permission}`,
-        change: () => change(() => api.changeDevice(device.id, { spaces: { [space]: next } }), next.length ? `${device.name} can ${next.join(", ")} in ${space}` : `${device.name} doesn't have ${space} now`) });
+      return h("td", { class: "permission" }, permitted(permission, `${called(device)} in ${space}`, { on, fixed: own || (!on && !could.includes(permission)), note: own && "A device can always ask and tell its own space", idle: !could.includes(permission) && `${device.user}'s role in ${space} can't ${permission}`,
+        change: () => change(() => api.changeDevice(device.id, { spaces: { [space]: next } }), next.length ? `${device.name} can ${next.join(", ")} in ${space}` : `${device.name} doesn't have ${space} now`) }));
     });
   };
   const give = (device, space) => change(() => api.changeDevice(device.id, { spaces: { [space]: ["ask"] } }), `${device.name} can ask in ${space}`);
 
   /** A client on a device: its spaces, and what it can do in them. */
   const onDevice = (client, device) => {
-    const most = data.types[client.type].most, own = most.filter((permission) => !ON_CLIENT.includes(permission));
-    const all = [...applying(device).keys()], has = client.every_space ? all : client.spaces.filter((space) => all.includes(space));
-    const set = (body, message) => change(() => api.changeClient(client.id, body), message);
-    const boxes = ON_CLIENT.map((permission) => {
-      if (!most.includes(permission)) return h("td", { class: "permission" });
-      const on = client.permissions.includes(permission), next = most.filter((one) => one === permission ? !on : client.permissions.includes(one));
-      const works = working(client, device, permission, data.needs), needed = data.needs[permission] ?? [permission];
-      return permitted(permission, client.name, { on, note: `In ${works.join(", ")}`, idle: !works.length && `${device.name} can't ${needed.length > 1 ? "both " : ""}${needed.join(" and ")} in ${has.length === 1 ? has[0] : `any space that ${client.name} has`}`, change: () => set({ permissions: next }, `${client.name} has ${next.join(", ")}`) });
-    });
-    const picking = view.picking === client.id;
+    const boxes = permissionBoxes(client, device, data, change), own = data.types[client.type].most.filter((permission) => !ON_CLIENT.includes(permission));
+    const all = [...applying(device).keys()], has = client.every_space ? all : client.spaces.filter((space) => all.includes(space)), picking = view.picking === client.id;
     const pick = h("button", { class: "link", "aria-expanded": String(picking), "aria-label": `Spaces of ${client.name}`, title: has.join(", "), onclick: () => { view.picking = picking ? null : client.id; draw(); } }, client.every_space ? "every space" : has.length === 1 ? has[0] : count(has.length, "space"));
-    const only = (space, on) => all.filter((one) => one === space ? on : has.includes(one));
-    return [h("tr", null, h("th", { scope: "row" }, h("span", { title: client.last_used ? "" : "Never used" }, client.name), " ", own.length > 0 && h("span", { class: "faint" }, own.join(", "))), h("td", null, pick), boxes),
-      picking && h("tr", { class: "picking" }, h("td", { colspan: "6" }, h("fieldset", null, h("legend", null, `Spaces of ${client.name}`),
-        h("label", null, h("input", { type: "checkbox", checked: client.every_space, "aria-label": `every space for ${client.name}`, onchange: (event) => set(event.target.checked ? { every_space: true } : { spaces: all }, `${client.name} has ${event.target.checked ? "every space, and new ones too" : `${count(all.length, "space")}, and no new ones`}`) }), "every space, new ones too"),
-        all.map((space) => h("label", null, h("input", { type: "checkbox", checked: has.includes(space), disabled: client.every_space || (has.length === 1 && has[0] === space), "aria-label": `${space} for ${client.name}`, onchange: (event) => set({ spaces: only(space, event.target.checked) }, `${client.name} ${event.target.checked ? "has" : "doesn't have"} ${space}${event.target.checked ? "" : " now"}`) }), space)))))];
+    return [h("tr", null, h("th", { scope: "row" }, h("span", { title: client.last_used ? "" : "Never used" }, client.name), " ", own.length > 0 && h("span", { class: "faint" }, own.join(", "))), h("td", null, pick), ON_CLIENT.map((permission) => h("td", { class: "permission" }, boxes.get(permission)))),
+      picking && h("tr", { class: "picking" }, h("td", { colspan: "6" }, spaceBoxes(client, device, change)))];
   };
 
   const settings = (device) => {
@@ -182,12 +146,7 @@ export async function devicesView() {
         asking("Remove device", "danger", `Remove ${device.name} and its ${count(data.on(device).length, "client")}?`, "Remove", async () => { await api.removeDevice(device.id); toast(`${device.name} is removed`); await update(); })));
   };
 
-  const line = (key, name, note, cells, opened) => {
-    const open = view.open === key;
-    return [h("tr", { class: "one", onclick: (event) => { if (!event.target.closest("button, a, input")) toggle(key, open); } },
-      h("th", { scope: "row" }, h("button", { class: "name", "aria-expanded": String(open), onclick: () => toggle(key, open) }, icon("chevron"), name), note && h("small", null, note)), cells.map((cell) => h("td", null, cell))),
-    open && h("tr", { class: "opened" }, h("td", { colspan: String(cells.length + 1) }, opened()))];
-  };
+  const line = (key, name, note, cells, more) => opening(view.open === key, () => toggle(key, view.open === key), { name, note }, cells, more);
   const toggle = (key, open) => { view.open = open ? null : key; view.picking = null; draw(); };
 
   const byDevice = () => {

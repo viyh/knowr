@@ -1135,7 +1135,7 @@ async def show_health(request: Request) -> JSONResponse:
             part["state"] = {**part["state"], "queue": await run_in_threadpool(service.queued, part["state"], None if whole else _user(caller).spaces)}
         part["state"] = await run_in_threadpool(service.named, part["state"])
         part["retry"] = [[names.get(space, space), change] for space, change in part["retry"]]
-    found["container"] = service.container
+    found["container"], found["address"] = service.container, f"http://127.0.0.1:{service.agent_port}"
     found["client_types"] = {name: asdict(kind) for name, kind in CLIENT_TYPES.items()}
     found |= await run_in_threadpool(service.used)
     found["debugging"] = service.logs.debugging if service.logs.debug() else None

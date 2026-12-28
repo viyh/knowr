@@ -58,6 +58,7 @@ const ICONS = {
   out: "M14 4h5v16h-5M4 12h10M10.5 8.5 14 12l-3.5 3.5",
   undo: "M4 9h10a5.5 5.5 0 0 1 0 11H8M4 9l4-4M4 9l4 4",
   redo: "M19.5 9A8 8 0 1 0 20 13M20 4v5h-5",
+  gear: "M10.5 5.9L10.7 3.5L13.3 3.5L13.5 5.9L15.2 6.6L17.1 5L19 6.9L17.4 8.8L18.1 10.5L20.5 10.7L20.5 13.3L18.1 13.5L17.4 15.2L19 17.1L17.1 19L15.2 17.4L13.5 18.1L13.3 20.5L10.7 20.5L10.5 18.1L8.8 17.4L6.9 19L5 17.1L6.6 15.2L5.9 13.5L3.5 13.3L3.5 10.7L5.9 10.5L6.6 8.8L5 6.9L6.9 5L8.8 6.6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
   sliders: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8v4.4M9 14.8v4.4",
   health: "M3 12.5h4.2l2.6-6.5 4.4 12 2.6-5.5H21",
   pause: "M9 6v12M15 6v12",
@@ -81,13 +82,19 @@ export function icon(name) {
   return svg;
 }
 
-/** The name of knowr's container, for commands. */
 /** A section with its title in a bar, and what goes beside the title, such as a status and its buttons. */
 export const box = (title, { beside, ...props }, ...content) => h("section", { class: "box", ...props }, h("header", { class: "box-head" }, h("h2", null, title), beside), content);
 
 /** Names with their values, in columns. */
 export const facts = (rows, look = "") => h("dl", { class: `facts-list ${look}` }, rows.filter(Boolean).map(([name, ...value]) => h("div", null, h("dt", null, name), h("dd", null, value))));
 
+/** A table's row that opens to more under it, by its arrow or anywhere on its line. The rest of props goes on the row. */
+export const opening = (open, toggle, { name, note, ...props }, cells, more) => [
+  h("tr", { class: "one", ...props, onclick: (event) => { if (!event.target.closest("button, a, input")) toggle(); } },
+    h("th", { scope: "row" }, h("button", { class: "name", "aria-expanded": String(open), onclick: toggle }, icon("chevron"), name), note && h("small", null, note)), cells.map((cell) => h("td", null, cell))),
+  open && h("tr", { class: "opened" }, h("td", { colspan: String(cells.length + 1) }, more()))];
+
+/** The name of knowr's container, for commands. */
 export const CONTAINER = document.querySelector('meta[name="knowr-container"]').content;
 
 /** A command for the knowr command on the host. */
