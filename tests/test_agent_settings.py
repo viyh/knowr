@@ -11,7 +11,8 @@ import pytest
 
 from knowr.agent_settings import PLACE, PROGRAMS, SettingsError, hooks, insert, old, tools
 from knowr.cli import main
-from knowr.connect import CALLED, FOLDERS, HOOKS, TOOLS, command_line, hooks_config, old_hook, server_entry, toml_table
+from knowr.agents import AGENTS, WITH_HOOKS
+from knowr.connect import FOLDERS, command_line, hooks_config, old_hook, server_entry, toml_table
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "knowr"
 SECRET = "sk-made-up-value"
@@ -46,7 +47,7 @@ def there(agent: str, server: dict) -> str:
     return json.dumps({"mcpServers": {"knowr": server}})
 
 
-@pytest.mark.parametrize("agent", list(HOOKS))
+@pytest.mark.parametrize("agent", WITH_HOOKS)
 @pytest.mark.parametrize("text", ["", "\n", "{}", "{ }\n"])
 def test_hooks_go_in_an_empty_file(agent, text):
     new, say = hooks(agent, "knowr", HERE, False, text, "a file")
@@ -65,7 +66,7 @@ def test_hooks_go_after_the_ones_that_are_there():
     assert SECRET not in say and "date" not in say
 
 
-@pytest.mark.parametrize("agent", list(HOOKS))
+@pytest.mark.parametrize("agent", WITH_HOOKS)
 def test_hooks_that_are_there_are_left_alone(agent):
     new, _ = hooks(agent, "knowr", HERE, False, "", "a file")
     assert hooks(agent, "knowr", HERE, False, new, "a file") == (None, "knowr's hooks are in a file already.\n")
@@ -74,7 +75,7 @@ def test_hooks_that_are_there_are_left_alone(agent):
     assert unchanged is None and "set up another way" in say
 
 
-@pytest.mark.parametrize("agent", list(HOOKS))
+@pytest.mark.parametrize("agent", WITH_HOOKS)
 def test_hooks_from_before_tokens_get_the_new_command_in_place(agent):
     before = hooks_config(agent, HERE).replace(json.dumps(ours_command(agent)), json.dumps(old_hook(agent, "knowr")))
     text = before.replace("{", '{\n  "note": "' + SECRET + '",', 1)
@@ -119,7 +120,7 @@ def test_a_file_it_cant_read_is_refused(text, error):
         hooks("claude-code", "knowr", HERE, False, text, "a file")
 
 
-@pytest.mark.parametrize("agent", list(HOOKS))
+@pytest.mark.parametrize("agent", WITH_HOOKS)
 def test_tools_go_in_and_are_left_alone_once_theyre_there(agent):
     new, say = tools(agent, "knowr", HERE, True, "", "a file")
     entry = server_entry(agent, HERE, token=PLACE)
@@ -136,7 +137,7 @@ def test_tools_go_in_and_are_left_alone_once_theyre_there(agent):
         tools(agent, "knowr", HERE, True, "{", "a file")
 
 
-@pytest.mark.parametrize("agent", list(HOOKS))
+@pytest.mark.parametrize("agent", WITH_HOOKS)
 def test_tools_from_before_tokens_or_with_an_old_token_are_taken_out_first(agent):
     remove = command_line(*PROGRAMS[agent], "knowr")
     before = there(agent, STDIO)
@@ -234,11 +235,11 @@ def computer(tmp_path):
     return Computer(tmp_path)
 
 
-@pytest.mark.parametrize("agent", list(HOOKS))
+@pytest.mark.parametrize("agent", WITH_HOOKS)
 def test_apply_connects_an_agent(computer, agent):
     result = computer.connect(agent, "--apply")
     assert result.returncode == 0, result.stderr
-    path, kept = HOOKS[agent][0], f"~/.config/knowr/{agent}"
+    path, kept = AGENTS[agent].hooks, f"~/.config/knowr/{agent}"
     assert path in result.stderr and TOKEN not in result.stdout + result.stderr + computer.calls.read_text()
     last = "Start Codex, run /hooks, and trust knowr's hooks. Codex skips them until you do." if agent == "codex" else "Start a new session to use it."
     assert result.stdout == f"{agent} gets a token of its own, which goes in {kept}.\nMake these changes? [y/N] knowr's tools are added\nknowr's hooks are in {path}\n{last}\n"
@@ -248,7 +249,7 @@ def test_apply_connects_an_agent(computer, agent):
     assert (computer.home / kept.removeprefix("~/")).stat().st_mode & 0o777 == 0o600
     assert json.loads(files.pop(path.removeprefix("~/"))) == ours(agent)
     if agent != "claude-code":
-        settings = TOOLS[agent].removeprefix("~/")
+        settings = AGENTS[agent].settings.removeprefix("~/")
         assert files.pop(settings) == there_whole(agent) and (computer.home / settings).stat().st_mode & 0o077 == 0
     assert files == {}
     assert f"client add --number --tool {agent} \n" in computer.calls.read_text()
@@ -264,7 +265,7 @@ def there_whole(agent: str) -> str:
 AWAY = "https://knowr.example.com"
 
 
-@pytest.mark.parametrize("agent", list(HOOKS))
+@pytest.mark.parametrize("agent", WITH_HOOKS)
 def test_apply_connects_an_agent_to_a_knowr_on_another_computer(computer, agent):
     result = computer.connect(agent, "--url", f"{AWAY}/", "--apply", IMAGE="")
     assert result.returncode == 0, result.stderr
@@ -274,9 +275,9 @@ def test_apply_connects_an_agent_to_a_knowr_on_another_computer(computer, agent)
     assert not [one for one in (TOKEN, "a-secret") if one in result.stdout + result.stderr + computer.calls.read_text()]
     files = computer.files()
     assert files.pop(f".config/knowr/{agent}") == f"Authorization: Bearer {TOKEN}\n"
-    assert json.loads(files.pop(HOOKS[agent][0].removeprefix("~/"))) == json.loads(hooks_config(agent, AWAY))
+    assert json.loads(files.pop(AGENTS[agent].hooks.removeprefix("~/"))) == json.loads(hooks_config(agent, AWAY))
     if agent != "claude-code":
-        assert files.pop(TOOLS[agent].removeprefix("~/")) == tools(agent, "knowr", AWAY, True, "", "")[0].replace(PLACE, TOKEN)
+        assert files.pop(AGENTS[agent].settings.removeprefix("~/")) == tools(agent, "knowr", AWAY, True, "", "")[0].replace(PLACE, TOKEN)
     assert files == {} and "docker exec" not in computer.calls.read_text()
     if agent != "claude-code":
         again = computer.connect(agent, "--url", AWAY, "--apply", answer="", IMAGE="", WORKS="1")
@@ -382,7 +383,7 @@ def test_the_vacuum_gets_a_token_with_a_code_and_keeps_it(computer):
         assert computer.knowr("vacuum", "claude-code", "--remote", AWAY, *args, IMAGE="").stdout == f"knowr-vacuum claude-code --remote {AWAY} {' '.join(args)}\n" and computer.sent.read_text() == ""
 
 
-@pytest.mark.parametrize("agent", list(HOOKS))
+@pytest.mark.parametrize("agent", WITH_HOOKS)
 def test_a_new_address_replaces_the_one_before(agent):
     held = there(agent, server_entry(agent, HERE, token=TOKEN))
     assert old(agent, "knowr", AWAY, True, held, "")[0] == command_line(*PROGRAMS[agent], "knowr")
@@ -390,7 +391,7 @@ def test_a_new_address_replaces_the_one_before(agent):
     assert json.loads(new) == json.loads(hooks_config(agent, AWAY)) and "becomes their command" in say
 
 
-@pytest.mark.parametrize("agent", list(HOOKS))
+@pytest.mark.parametrize("agent", WITH_HOOKS)
 def test_a_hook_that_doesnt_say_its_folder_gets_the_new_command(agent):
     before = hooks_config(agent, HERE).replace(json.dumps(FOLDERS)[1:-1], "")
     assert before != hooks_config(agent, HERE)
@@ -400,20 +401,20 @@ def test_a_hook_that_doesnt_say_its_folder_gets_the_new_command(agent):
     assert hooks(agent, "knowr", HERE, True, hooks_config(agent, HERE), "a file")[0] is None
 
 
-@pytest.mark.parametrize("agent", list(HOOKS))
+@pytest.mark.parametrize("agent", WITH_HOOKS)
 @pytest.mark.parametrize(("args", "url"), [([], "http://knowr:8765"), (["--url", AWAY], AWAY)])
 def test_files_sets_up_a_folder_for_an_agent_in_a_container(computer, agent, args, url):
     (computer.bin / PROGRAMS[agent][0]).unlink()
     result = computer.connect(agent, *args, "--files", "./dev/agent/", NETWORK="agents", CODEX_HOME="/nowhere")
     assert result.returncode == 0, result.stderr
-    added = f'{{"tool": "{agent}", "name": "{CALLED[agent]}-agent"}}' if args else f"client add {CALLED[agent]}-agent --number --tool {agent} \n"
+    added = f'{{"tool": "{agent}", "name": "{AGENTS[agent].calls_itself}-agent"}}' if args else f"client add {AGENTS[agent].calls_itself}-agent --number --tool {agent} \n"
     assert added in (computer.sent if args else computer.calls).read_text()
     assert f"~/dev/agent is set up as the home folder of {agent}." in result.stdout and TOKEN not in result.stdout + result.stderr + computer.calls.read_text()
     files = {name.removeprefix("dev/agent/"): text for name, text in computer.files().items()}
     assert files.pop(".gitignore") == "*\n" and (computer.home / "dev" / "agent").stat().st_mode & 0o777 == 0o700
     assert files.pop(f".config/knowr/{agent}") == f"Authorization: Bearer {TOKEN}\n"
-    assert json.loads(files.pop(HOOKS[agent][0].removeprefix("~/"))) == json.loads(hooks_config(agent, url))
-    held = files.pop(TOOLS[agent].removeprefix("~/"))
+    assert json.loads(files.pop(AGENTS[agent].hooks.removeprefix("~/"))) == json.loads(hooks_config(agent, url))
+    held = files.pop(AGENTS[agent].settings.removeprefix("~/"))
     assert (tomllib.loads(held)["mcp_servers"] if agent == "codex" else json.loads(held)["mcpServers"]) == {"knowr": server_entry(agent, url, token=TOKEN)}
     assert files == {} and computer.ran() == []
     again = computer.connect(agent, *args, "--files", "dev/agent", answer="", NETWORK="agents", WORKS="1")
@@ -494,7 +495,7 @@ def test_one_yes_never_starts_the_vacuum(computer, env, asks):
 
 @pytest.mark.parametrize("agent", ["codex", "agy", "copilot"])
 def test_apply_moves_an_agent_from_the_container_to_its_own_token(computer, agent):
-    settings, hooked = (computer.home / path.removeprefix("~/") for path in (TOOLS[agent], HOOKS[agent][0]))
+    settings, hooked = (computer.home / path.removeprefix("~/") for path in (AGENTS[agent].settings, AGENTS[agent].hooks))
     for path in (settings, hooked):
         path.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text(there(agent, STDIO))

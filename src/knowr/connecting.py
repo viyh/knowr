@@ -10,8 +10,8 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+from knowr.agents import AGENTS, Agent
 from knowr.clients import NAME, digest, generate
-from knowr.connect import CALLED, NAMES
 from knowr.instance import SPACE_NAME
 from knowr.passwords import Tries
 
@@ -51,14 +51,18 @@ class Wanted:
     tool: str | None = None
     name: str | None = None
 
+    @property
+    def agent(self) -> Agent | None:
+        return AGENTS.get(self.tool or "")
+
     def called(self, device: str) -> str:
         """What its client on this device is named, unless that's taken."""
-        return f"{self.name or CALLED.get(self.tool or '') or self.type}-{device}"
+        return f"{self.name or (self.agent.calls_itself if self.agent else self.type)}-{device}"
 
     @property
     def label(self) -> str:
         """What to call it: the agent, such as Claude Code, or its type, with its name if it has one."""
-        return (NAMES.get(self.tool or "") or self.type) + (f" ({self.name})" if self.name else "")
+        return (self.agent.title if self.agent else self.type) + (f" ({self.name})" if self.name else "")
 
 
 @dataclass(frozen=True)
@@ -175,6 +179,6 @@ def _wanted(given: Mapping) -> Wanted:
     found = Wanted(given.get("type") or "agent", given.get("tool"), given.get("name"))
     if found.type not in TYPES:
         raise ConnectingError(f"a client's type is one of {', '.join(TYPES)}")
-    if (found.type == "agent") != (found.tool in CALLED):
-        raise ConnectingError(f"an agent's tool is one of {', '.join(CALLED)}, and nothing else has one")
+    if (found.type == "agent") != (found.tool in AGENTS):
+        raise ConnectingError(f"an agent's tool is one of {', '.join(AGENTS)}, and nothing else has one")
     return found

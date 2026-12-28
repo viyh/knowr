@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from knowr import hooks
+from knowr.agents import AGENTS, WITH_HOOKS
 from knowr.instance import create_space
 
 KNOWR = str(Path(sys.executable).with_name("knowr"))
@@ -227,7 +228,7 @@ def test_an_agent_is_known_by_its_programs_name_or_its_clients(names, tool):
     assert hooks.named(*names) == tool
 
 
-@pytest.mark.parametrize("tool", list(hooks.TOOLS))
+@pytest.mark.parametrize("tool", WITH_HOOKS)
 def test_a_hook_gets_the_same_over_http_as_from_the_command(notes, tool):
     token = notes.client(f"{tool}-hooks", "ask")
     for event in (prompt("When does the NAS scrub its pool?"), prompt("Nothing here matches at all"), {"session_id": "s2", "hook_event_name": "SessionStart", "cwd": "/work"}):
@@ -247,7 +248,7 @@ SAID = {
 }
 
 
-@pytest.mark.parametrize("tool", list(hooks.TOOLS))
+@pytest.mark.parametrize("tool", WITH_HOOKS)
 def test_an_agent_without_a_valid_token_tells_the_person_once_a_session(notes, tool, monkeypatch):
     monkeypatch.delitem(notes.env, "KNOWR_SIGN_IN")
     said = SAID[tool](f"knowr: this agent has no valid token; knowr connect {tool} --apply gives it one")
@@ -261,7 +262,7 @@ def test_an_agent_without_a_valid_token_tells_the_person_once_a_session(notes, t
     assert (ran.returncode, json.loads(ran.stdout)) == (0, said)
     ran = notes.cli("hook", tool, input=asks)
     assert (ran.returncode, json.loads(ran.stdout or "{}")) == (0, {})
-    logged = lambda: [row for row in notes.local("GET", "/v0/admin/log?action=sign-in").body["records"] if row["client"] == hooks.TOOLS[tool] and row["outcome"] == "refused"]
+    logged = lambda: [row for row in notes.local("GET", "/v0/admin/log?action=sign-in").body["records"] if row["client"] == AGENTS[tool].calls_itself and row["outcome"] == "refused"]
     deadline = time.monotonic() + 10
     while len(refused := logged()) < 6 and time.monotonic() < deadline:
         time.sleep(0.05)

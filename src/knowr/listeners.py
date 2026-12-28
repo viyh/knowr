@@ -23,6 +23,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from knowr import access, api, browse, choice, connect, distill, files, hooks, intake, models, users, review, settings
 from knowr.activity import LogError
+from knowr.agents import AGENTS, WITH_HOOKS
 from knowr.allowance import TooMuch
 from knowr.ask import AskError
 from knowr.callers import ADMIN, ANYONE, NOTHING, USER, Caller
@@ -188,9 +189,9 @@ class Guard:
         """The answer to a request with no valid token or sign-in."""
         record: access.Record = scope["state"]["record"]
         hook = HOOK.fullmatch(scope["path"])
-        tool = hook[1] if hook and hook[1] in hooks.TOOLS else None
+        tool = hook[1] if hook and hook[1] in WITH_HOOKS else None
         if tool:
-            record.client, record.client_version, record.interface = hooks.TOOLS[tool], None, "hook"
+            record.client, record.client_version, record.interface = AGENTS[tool].calls_itself, None, "hook"
         why = self._why(record)
         if tool and scope["method"] == "POST" and (event := await _event(receive)) and (said := hooks.refused(tool, event, why)):
             record.action, record.mode, record.outcome, record.reason = "sign-in", "token", "refused", access.REASONS[401]

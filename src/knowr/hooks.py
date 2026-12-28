@@ -4,12 +4,11 @@ import json
 import re
 from dataclasses import dataclass
 
+from knowr.agents import AGENTS, WITH_HOOKS
 from knowr.client import Client, sender
 from knowr.projects import MAX_FOLDER
 
-TOOLS = {"claude-code": "claude-code", "codex": "codex-mcp-client", "agy": "antigravity-client", "copilot": "copilot-cli"}
-"""The agents with hooks, each with the name it gives itself as an MCP client, since a hook's event has no name."""
-STARTS = {"antigravity": "agy", **{tool: tool for tool in TOOLS}}
+STARTS = {"antigravity": "agy", **{agent: agent for agent in WITH_HOOKS}}
 """How the names of each agent's programs and clients start."""
 MAX_SOURCE = 1_000_000
 """Bytes of hook source read; a longer source gets no context."""
@@ -59,7 +58,7 @@ def answer(tool: str, text: str, client: Client, space: str, budget: int, min_te
     if asks is None:
         return None
     event, body = asks
-    client.agent, client.session = sender("knowr-hook", TOOLS[tool]), event.session
+    client.agent, client.session = sender("knowr-hook", AGENTS[tool].calls_itself), event.session
     return printed(tool, event, client.post("s", space, "ask", body=body))
 
 

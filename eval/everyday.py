@@ -33,7 +33,7 @@ from knowr.tokens import TokenStore
 ROOT = Path(__file__).resolve().parent.parent
 CASES = ROOT / "eval" / "everyday"
 RESULTS = ROOT / "eval" / "results"
-TOOLS = {"claude-code": ".claude", "codex": ".codex", "agy": ".gemini"}
+FOLDERS = {"claude-code": ".claude", "codex": ".codex", "agy": ".gemini"}
 NIGHT = timedelta(days=2)
 """How much later the next day's upkeep runs, so anything that settles with time has."""
 ROUNDS = 12
@@ -135,7 +135,7 @@ class Person:
     def folders(self) -> list[vacuum.Folder]:
         """What knowr-vacuum would mount: each tool's folder there is, and the projects the case lists, copied where the
         vacuum looks for them."""
-        found = [vacuum.preset_folder(tool, self.home / name, f"~/{name}") for tool, name in TOOLS.items() if (self.home / name).is_dir()]
+        found = [vacuum.preset_folder(preset, self.home / name, f"~/{name}") for preset, name in FOLDERS.items() if (self.home / name).is_dir()]
         mounts = self.root / "mounts" / "projects"
         shutil.rmtree(mounts, ignore_errors=True)
         listing = {key: self.case[key] for key in ("projects", "find", "owners") if key in self.case}

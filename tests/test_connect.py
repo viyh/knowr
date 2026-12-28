@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from knowr.cli import main
-from knowr.connect import CLIENTS, FALLBACK, HOOKS, ConnectError, hooks_config, setups, short_name, snippet, steps
+from knowr.agents import AGENTS, WITH_HOOKS
+from knowr.connect import FALLBACK, ConnectError, hooks_config, setups, short_name, snippet, steps
 
 TOKEN = "knowr_" + "a" * 52
 HERE = "http://127.0.0.1:8765"
@@ -40,7 +41,7 @@ def shell(tmp_path):
     return run
 
 
-@pytest.mark.parametrize("client", list(HOOKS))
+@pytest.mark.parametrize("client", WITH_HOOKS)
 def test_the_first_step_keeps_the_token_in_a_file_only_its_owner_can_read(shell, client):
     first = steps(client, HERE, "knowr")[0]["copy"]
     assert shell(first) == ""
@@ -68,7 +69,7 @@ def test_the_others_keep_the_token_in_their_settings():
     assert json.loads(tools["copilot"]) == {"mcpServers": {"knowr": {"type": "http", "url": f"{HERE}/mcp", "headers": headers, "tools": ["*"]}}}
 
 
-@pytest.mark.parametrize("client", list(HOOKS))
+@pytest.mark.parametrize("client", WITH_HOOKS)
 def test_the_hooks_send_what_the_agent_says_with_its_token(shell, client):
     shell(steps(client, HERE, "knowr")[0]["copy"])
     found = json.loads(hooks_config(client, HERE))
@@ -111,13 +112,13 @@ def steps_of(client: str) -> list[str]:
 
 def test_the_web_ui_offers_the_same_steps_as_the_cli():
     agents = {agent["client"]: agent for agent in setups("knowr")}
-    assert set(agents) == {*CLIENTS, "ollama"}
-    for client in CLIENTS:
+    assert set(agents) == {*AGENTS, "ollama"}
+    for client in AGENTS:
         assert all(copy in snippet(client) for copy in steps_of(client))
-    for client, (path, _) in HOOKS.items():
+    for client in WITH_HOOKS:
         assert steps_of(client)[0] == f"knowr connect {client} --apply" and hooks_config(client, HERE) in steps_of(client)
-        assert any(path in step["say"] for step in agents[client]["steps"])
-    assert steps_of("claude-code")[-1] == FALLBACK and all(FALLBACK not in snippet(client) for client in CLIENTS if client != "claude-code")
+        assert any(AGENTS[client].hooks in step["say"] for step in agents[client]["steps"])
+    assert steps_of("claude-code")[-1] == FALLBACK and all(FALLBACK not in snippet(client) for client in AGENTS if client != "claude-code")
     for agent in agents.values():
         page, _, heading = agent["docs"].partition("#")
         titles = [line.strip("# ").lower().replace(" ", "-") for line in (Path(__file__).parents[1] / "docs" / page).read_text().splitlines() if line.startswith("#")]
@@ -140,7 +141,7 @@ def test_agents_connect_to_the_port_in_KNOWR_AGENT_PORT(monkeypatch):
     assert "http://127.0.0.1:9765/mcp" in snippet("codex") and "http://127.0.0.1:9000/mcp" in snippet("codex", port=9000)
     for agent in setups("knowr", 9765):
         text = " ".join(step["copy"] for step in agent["steps"])
-        assert ("127.0.0.1:9765/mcp" in text) == (agent["client"] in HOOKS) and ":8765" not in text
+        assert ("127.0.0.1:9765/mcp" in text) == (agent["client"] in WITH_HOOKS) and ":8765" not in text
     for wrong in ("0", "70000", "http"):
         monkeypatch.setenv("KNOWR_AGENT_PORT", wrong)
         with pytest.raises(ConnectError, match="KNOWR_AGENT_PORT must be"):
@@ -156,7 +157,7 @@ def test_a_device_goes_by_its_short_host_name(host, name):
 
 
 def test_the_command_prints_the_steps_and_refuses_a_bad_port(capsys):
-    assert set(CLIENTS) == {"claude-code", "claude-desktop", "codex", "agy", "copilot"}
+    assert set(AGENTS) == {"claude-code", "claude-desktop", "codex", "agy", "copilot"}
     assert main(["connect", "agy"]) == 0
     assert capsys.readouterr().out == snippet("agy")
     assert main(["connect", "codex", "--agent-port", "9000"]) == 0
@@ -183,7 +184,7 @@ def test_a_knowr_on_another_computer_is_the_main_one_unless_its_named():
         ("agy", "ftp://knowr.example.com", "isn't a plain http or https URL"),
         ("codex", "https://sam:x@knowr.example.com", "isn't a plain http or https URL"),
         ("claude-desktop", "https://knowr.example.com", "can't reach another knowr"),
-        ("emacs", None, "there's no client named 'emacs'"),
+        ("emacs", None, "there's no agent named 'emacs'"),
     ],
 )
 def test_it_refuses_what_wouldnt_work(client, url, message):

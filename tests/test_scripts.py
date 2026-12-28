@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from knowr.cli import build_parser
-from knowr.connect import HOOKS, hooks_config, server_entry
+from knowr.agents import WITH_HOOKS
+from knowr.connect import hooks_config, server_entry
 from knowr.vacuum import FOLDERS_ROOT
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -161,12 +162,12 @@ def test_the_claude_code_hooks_file_runs_the_hook_and_never_blocks():
 
 
 def test_the_agents_files_match_knowr_connect():
-    for agent in HOOKS:
+    for agent in WITH_HOOKS:
         assert (SCRIPTS / f"{agent}-hooks.json").read_text() == hooks_config(agent, HERE) + "\n"
     settings = json.loads((SCRIPTS / "claude-code-mcp.json").read_text())
     assert settings == {"mcpServers": {"knowr": server_entry("claude-code", HERE)}}
     readme = (SCRIPTS.parent / "README.md").read_text()
-    assert [agent for agent in HOOKS if f"knowr connect {agent} --apply" not in readme] == []
+    assert [agent for agent in WITH_HOOKS if f"knowr connect {agent} --apply" not in readme] == []
     hooks = (SCRIPTS.parent / "docs" / "connecting-agents.md").read_text()
     assert "--settings ~/knowr-repo/scripts/claude-code-hooks.json --mcp-config ~/knowr-repo/scripts/claude-code-mcp.json" in hooks
 

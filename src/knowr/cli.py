@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from knowr import __version__, hooks
+from knowr.agents import AGENTS, WITH_HOOKS
 from knowr.client import Client, ServiceError, Unreachable, from_env, sender, sign_in_file
 from knowr.files import preset_names
 from knowr.permissions import ASK, CLIENT_TYPES, IN_SPACE, PERMISSIONS
@@ -51,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     share.add_argument("--yes", action="store_true", help="send it even if it looks like it holds personal data")
 
     connect = commands.add_parser("connect", help="connect an agent to knowr: print the commands or config, or make the changes")
-    connect.add_argument("client", choices=["claude-code", "claude-desktop", "codex", "agy", "copilot"], help="the agent to connect")
+    connect.add_argument("client", choices=AGENTS, help="the agent to connect")
     connect.add_argument("--apply", action="store_true", help="show what changes in the agent's settings, ask, and then change them (claude-code, codex, agy, or copilot)")
     connect.add_argument("--files", metavar="FOLDER", help="put the agent's settings in this folder, laid out as its home folder, for an agent in a container")
     connect.add_argument("--container", help="the knowr container's name (default: KNOWR_CONTAINER, or knowr)")
@@ -184,7 +185,7 @@ def build_parser() -> argparse.ArgumentParser:
     vacuum.add_argument("--settle", help="with --watch, how long a file stays unchanged before it's sent (default: 5m)")
 
     hook = commands.add_parser("hook", help="print context from knowr for an agent's hook, given the hook's event on standard input")
-    hook.add_argument("tool", choices=hooks.TOOLS)
+    hook.add_argument("tool", choices=WITH_HOOKS)
     hook.add_argument("--space", default=DEFAULT_SPACE, help="the space to read (default: your default space)")
     hook.add_argument("--budget", type=int, default=hooks.BUDGET, help=f"the most tokens of notes added to a prompt (default: {hooks.BUDGET})")
     hook.add_argument(
@@ -542,12 +543,13 @@ def cmd_client(args: argparse.Namespace) -> int:
         if args.kept and (token := _still_works(sys.stdin.read(200).strip(), _space_ids(client, named), client if args.every_space else None, args.name)):
             print(token)
             return 0
-        from knowr.connect import CALLED, short_name
+        from knowr.connect import short_name
 
         if not (args.name or args.tool):
             raise UsageError("give the client a name, or say which agent it is with --tool")
         device = short_name(args.device or "")
-        body = {"name": "-".join(filter(None, (args.name or CALLED.get(args.tool, args.tool), device))), "tool": args.tool, "device": device, "type": args.type, "spaces": args.spaces, "every_space": args.every_space, "permissions": args.allow, "expires": args.expires, "number": args.number, "user": args.user}
+        name = args.name or (AGENTS[args.tool].calls_itself if args.tool in AGENTS else args.tool)
+        body = {"name": "-".join(filter(None, (name, device))), "tool": args.tool, "device": device, "type": args.type, "spaces": args.spaces, "every_space": args.every_space, "permissions": args.allow, "expires": args.expires, "number": args.number, "user": args.user}
         added = client.post("admin", "clients", body={name: value for name, value in body.items() if value})
         print(added["token"])
         if added["note"]:

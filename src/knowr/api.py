@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse, Response
 from knowr import archive, browse, choice, connect, connecting, copies, distill, erase, files, hooks, intake, keywords, lint, passwords, review, settings, settle, setup, waiting
 from knowr.access import TYPES, Record, records, sent_by
 from knowr.activity import MOST, PAGE, USED_DAYS, Filter
+from knowr.agents import AGENTS, WITH_HOOKS
 from knowr.ask import Narrow
 from knowr.callers import ADMIN, NOTHING, Caller
 from knowr.children import Adapter
@@ -138,7 +139,7 @@ async def hook_endpoint(request: Request) -> Response:
     recorded."""
     service, _ = _context(request)
     tool, record = request.path_params["tool"], _record(request)
-    if tool not in hooks.TOOLS:
+    if tool not in WITH_HOOKS:
         raise ApiError(404, f"{tool} has no hooks here")
     given = {name: request.query_params.get(name, "") for name in ("budget", "start_budget", "min_terms")}
     if not all(value == "" or (value.isdecimal() and len(value) < 7) for value in given.values()):
@@ -148,7 +149,7 @@ async def hook_endpoint(request: Request) -> Response:
         record.recorded = False
         return Response(hooks.nothing(tool), media_type="application/json")
     event, body = asked
-    record.client, record.client_version, record.interface = hooks.TOOLS[tool], None, "hook"
+    record.client, record.client_version, record.interface = AGENTS[tool].calls_itself, None, "hook"
     record.session = event.session
     if (device := request.state.caller.device) and (public := next(filter(device.public, _folders(request, body.get("folder"))), None)):
         body["folder"] = public

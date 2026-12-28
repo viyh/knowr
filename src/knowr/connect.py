@@ -6,10 +6,8 @@ import os
 import re
 import shlex
 
-NAMES = {"claude-code": "Claude Code", "claude-desktop": "Claude Desktop", "codex": "Codex", "agy": "agy", "copilot": "Copilot"}
-CLIENTS = tuple(NAMES)
-CALLED = {"claude-code": "claude-code", "claude-desktop": "claude-ai", "codex": "codex-mcp-client", "agy": "antigravity-client", "copilot": "copilot-cli"}
-"""What each agent calls itself, which its client in knowr is named after."""
+from knowr.agents import AGENTS, WITH_HOOKS
+
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
 PORT = 8765
 NAME = "knowr"
@@ -26,20 +24,10 @@ FALLBACK = (
     "knowr's vacuum reads memory files."
 )
 CONTAINER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
-DESKTOP_CONFIG = "~/Library/Application Support/Claude/claude_desktop_config.json"
-TOOLS = {"claude-code": "~/.claude.json", "codex": "~/.codex/config.toml", "agy": "~/.gemini/config/mcp_config.json", "copilot": "~/.copilot/mcp-config.json"}
-"""Where each agent lists its MCP servers."""
-HOOKS = {
-    "claude-code": ("~/.claude/settings.json", ""),
-    "codex": ("~/.codex/hooks.json", " Then run /hooks in Codex and trust them."),
-    "agy": ("~/.gemini/config/hooks.json", ""),
-    "copilot": ("~/.copilot/hooks/knowr.json", ""),
-}
-"""Where each agent's hooks go, and what else it needs."""
 
 
 class ConnectError(Exception):
-    """A client that `knowr connect` can't connect as asked."""
+    """An agent that `knowr connect` can't connect as asked."""
 
 
 def own_container() -> str:
@@ -152,21 +140,20 @@ def steps(agent: str, url: str, container: str | None, server: str = NAME) -> li
     file = token_file(agent, server)
     if container is not None:
         made = f"$({_added(agent, container)})"
-        first = {"say": f"Give {NAMES[agent]} an ID and a token of its own. This keeps the token in a file that only you can read.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Authorization: Bearer %s\\n' \"{made}\" >~/{file})"}
+        first = {"say": f"Give {AGENTS[agent].title} an ID and a token of its own. This keeps the token in a file that only you can read.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Authorization: Bearer %s\\n' \"{made}\" >~/{file})"}
     else:
-        first = {"say": f"Get a token for {NAMES[agent]}: on that knowr's device, run knowr client add --number --tool {agent} --device NAME, with a name for this computer, or ask whoever runs it. Then run this here, and paste the token.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Token: ' && stty -echo && read -r token; stty echo; printf 'Authorization: Bearer %s\\n' \"$token\" >~/{file})"}
+        first = {"say": f"Get a token for {AGENTS[agent].title}: on that knowr's device, run knowr client add --number --tool {agent} --device NAME, with a name for this computer, or ask whoever runs it. Then run this here, and paste the token.", "copy": f"(umask 077 && mkdir -p ~/{FOLDER} && printf 'Token: ' && stty -echo && read -r token; stty echo; printf 'Authorization: Bearer %s\\n' \"$token\" >~/{file})"}
     entry = server_entry(agent, url, server)
     copy = f"Put the token from ~/{file} where it says {TOKEN}."
     if agent == "claude-code":
         tools = {"say": "Add knowr's tools to every project.", "copy": add_command(entry, server)}
     elif agent == "codex":
-        tools = {"say": f"Add knowr's tools: put this at the end of {TOOLS[agent]}. {copy}", "copy": toml_table(server, entry).rstrip()}
+        tools = {"say": f"Add knowr's tools: put this at the end of {AGENTS[agent].settings}. {copy}", "copy": toml_table(server, entry).rstrip()}
     else:
-        tools = {"say": f"Add knowr's tools: put this in {TOOLS[agent]}. {copy}", "copy": layout({"mcpServers": {server: entry}})}
+        tools = {"say": f"Add knowr's tools: put this in {AGENTS[agent].settings}. {copy}", "copy": layout({"mcpServers": {server: entry}})}
     found = [first, tools]
     if server == NAME:
-        path, then = HOOKS[agent]
-        found.append({"say": f"Optional: to start each session with your standing rules and add matching notes to each prompt, put this in {path}. If the file has hooks already, add these to them.{then}", "copy": hooks_config(agent, url)})
+        found.append({"say": f"Optional: to start each session with your standing rules and add matching notes to each prompt, put this in {AGENTS[agent].hooks}. If the file has hooks already, add these to them.{AGENTS[agent].then}", "copy": hooks_config(agent, url)})
     if agent == "claude-code":
         found.append({"say": "Optional: add this line to ~/.claude/CLAUDE.md, so it keeps what it learns while knowr is down.", "copy": FALLBACK})
     return found
@@ -177,18 +164,18 @@ def desktop_steps(container: str) -> list[dict]:
     entry = {"command": "docker", "args": ["exec", "-i", "--env", "KNOWR_TOKEN", container, "knowr", "mcp"], "env": {"KNOWR_TOKEN": TOKEN}}
     return [
         {"say": "Give Claude Desktop an ID and a token of its own. knowr shows the token once.", "copy": _added("claude-desktop", container)},
-        {"say": f"Add this to {DESKTOP_CONFIG}, with the token where it says {TOKEN}, then quit and reopen it. If it can't find docker, use its full path, from `command -v docker`.", "copy": layout({"mcpServers": {"knowr": entry}})},
+        {"say": f"Add this to {AGENTS['claude-desktop'].settings}, with the token where it says {TOKEN}, then quit and reopen it. If it can't find docker, use its full path, from `command -v docker`.", "copy": layout({"mcpServers": {"knowr": entry}})},
     ]
 
 
 def setups(container: str, port: int = PORT) -> list[dict]:
     """How to connect each agent on this computer, for the web UI: its name, its page in docs/, and its steps."""
     docs = "connecting-agents.md"
-    agents = [{"client": agent, "name": NAMES[agent], "docs": docs, "steps": [_apply_step(agent, container), *_by_hand(steps(agent, f"http://127.0.0.1:{port}", container))]} for agent in HOOKS]
+    agents = [{"client": agent, "name": AGENTS[agent].title, "docs": docs, "steps": [_apply_step(agent, container), *_by_hand(steps(agent, f"http://127.0.0.1:{port}", container))]} for agent in WITH_HOOKS]
     chat = {"say": "Chat with a local model that uses knowr. Run this in a copy of knowr's repository.", "copy": f"{_named(container)}./scripts/knowr-chat muse-glimmer-1.5:30b"}
     return [
         *agents,
-        {"client": "claude-desktop", "name": NAMES["claude-desktop"], "docs": docs, "steps": desktop_steps(container)},
+        {"client": "claude-desktop", "name": AGENTS["claude-desktop"].title, "docs": docs, "steps": desktop_steps(container)},
         {"client": "ollama", "name": "Ollama", "docs": f"{docs}#chat-with-a-local-model", "steps": [chat]},
     ]
 
@@ -198,15 +185,15 @@ def _by_hand(found: list[dict]) -> list[dict]:
 
 
 def _apply_step(agent: str, container: str) -> dict:
-    also = "" if agent == "copilot" else f" Then it asks whether to collect {NAMES[agent]}'s memory files."
-    return {"say": f"Run this in a terminal. It shows what it adds to {NAMES[agent]}'s settings, asks, and then adds it.{also}", "copy": apply_command(agent, container)}
+    also = "" if agent == "copilot" else f" Then it asks whether to collect {AGENTS[agent].title}'s memory files."
+    return {"say": f"Run this in a terminal. It shows what it adds to {AGENTS[agent].title}'s settings, asks, and then adds it.{also}", "copy": apply_command(agent, container)}
 
 
 def snippet(agent: str, *, url: str | None = None, name: str | None = None, container: str | None = None, port: int | None = None) -> str:
     """The steps for one agent, to follow in a terminal. url is a knowr's on another device, and name is what the
     agent's settings call it."""
-    if agent not in CLIENTS:
-        raise ConnectError(f"there's no client named {agent!r}; there are {', '.join(CLIENTS)}")
+    if agent not in AGENTS:
+        raise ConnectError(f"there's no agent named {agent!r}; there are {', '.join(AGENTS)}")
     port = own_port() if port is None else port
     if not 0 < port < 65536:
         raise ConnectError("the port must be from 1 to 65535")
