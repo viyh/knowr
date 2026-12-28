@@ -117,7 +117,7 @@ export async function homeView(at) {
   all = false;
   const parts = [
     [h("div"), needs, () => [waiting(), failed(health), state.overview.disputes, health.problems, troubles(health), Math.floor(Date.now() / 60000)]],
-    [h("div", { class: "happening" }), () => [vacuum(health), distilling(health)], () => [state.open, health.distilling.model, health.parts.filter((part) => part.part !== "mcp").map(({ id, status, paused, restarting, again, state: { working, folders, problem } }) => [id, status, paused, restarting, again, working, problem, folders?.map((folder) => [folder.files, folder.last_sent])])]],
+    [h("div", { class: "happening" }), () => [vacuum(health), distilling(health)], () => [state.open, health.distilling.model, health.parts.filter((part) => part.part !== "mcp").map((part) => [part.id, part.status, part.paused, part.restarting, part.retry, part.state.working, part.state.problem, part.state.folders?.map((folder) => [folder.files, folder.last_sent])])]],
     [h("div"), () => (changes.length ? changes.map((item) => event(item, true, went(health, item.change))) : h("p", { class: "none" }, "No changes in the last week.")), () => changes.map((item) => [item, went(health, item.change)])],
     [h("div"), (now) => welcome(now, agents), () => [health.distilling.model, health.parts.map((part) => [part.part, part.status])]],
     [h("div", at === "queue" ? { "data-reveal": "start" } : null), () => queued(health, () => draw(true)), () => [queue(health), all, running(health, "distill").length]],
@@ -125,11 +125,11 @@ export async function homeView(at) {
     [h("div", { class: "metrics week" }), week, () => health.week[state.space]],
   ];
   const drawn = [];
-  const draw = (force) => parts.forEach(([part, build, uses], index) => {
+  const draw = (force) => parts.forEach(([place, build, uses], index) => {
     const key = JSON.stringify(uses());
-    if (!force && (drawn[index] === key || part.querySelector(":focus-visible, a:active, button:active, button.info[aria-describedby]"))) return;
+    if (!force && (drawn[index] === key || place.querySelector(":focus-visible, a:active, button:active, button.info[aria-describedby]"))) return;
+    fill(place, build(health));
     drawn[index] = key;
-    fill(part, build(health));
   });
   draw();
   const [need, doing, last, first, rest, status, used] = parts.map(([part]) => part);

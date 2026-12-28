@@ -446,6 +446,38 @@ def test_the_vacuums_folders_are_listed_for_it(own):
     assert "notes isn't mounted" in own.cli("vacuum").stderr
 
 
+def test_the_pages_read_only_fields_that_the_server_sends(own):
+    key = own.set_up()
+    running = subprocess.Popen([KNOWR, "vacuum", "--watch", "--mounted", "notes=0"], env=own.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 30
+        while not (health := own.request("GET", "/api/health", key=key)[1])["parts"]:
+            assert time.monotonic() < deadline and running.poll() is None
+            time.sleep(0.05)
+    finally:
+        running.terminate()
+        running.wait(timeout=20)
+    health["defrag"] = own.request("GET", "/api/s/me/defrag", key=key)[1]
+    sent = {"health": health, "part": {**health["parts"][0], "state": None}, "state.overview": own.request("GET", "/api/s/me/browse", key=key)[1]}
+    unknown, read = [], 0
+    for name, answers in (("health", sent | {"now": health}), ("home", sent), ("views", sent), ("pages", sent), ("app", sent), ("configure", sent)):
+        script = own.request("GET", f"/static/{name}.js")[1]
+        for root, answer in answers.items():
+            found = [(chain, "") for chain in re.findall(rf"(?<![\w./]){re.escape(root)}((?:\??\.\w+)+)", script)]
+            found += [(chain, names) for names, chain in re.findall(rf"const {{([^}}]*)}} = {re.escape(root)}((?:\.\w+)*);", script)]
+            for chain, names in found:
+                here = answer
+                for field in filter(None, chain.replace("?", "").split(".")):
+                    if isinstance(here, dict):
+                        read += 1
+                        if field not in here:
+                            unknown.append(f"{name}.js: {root}{chain}")
+                        here = here.get(field)
+                taken = [field.partition(":")[0].strip() for field in names.split(",") if field]
+                unknown += [f"{name}.js: {root}{chain}.{field}" for field in taken if isinstance(here, dict) and field not in here]
+    assert read > 100 and not unknown
+
+
 def test_a_vacuum_whose_folders_are_all_removed_waits_for_new_ones(own):
     own.set_up()
     log = own.root / "vacuum.log"

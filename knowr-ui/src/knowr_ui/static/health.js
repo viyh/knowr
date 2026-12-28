@@ -364,20 +364,20 @@ const defragStatus = (health) => {
 };
 
 /** Starts a defrag, unless one is under way or there's nothing to look at. */
-function defragging({ defrag: now }, update) {
+function defragging(health, update) {
   if (!["reviewer", "manager"].includes(state.user.spaces[state.space])) return null;
   const start = async (event) => {
     if (await press(event.currentTarget, () => api.defrag(state.space), ({ started }) => started ? `Defragging: ${count(started, "change")} to distill` : "There's nothing to defrag")) await refresh();
     await update();
   };
-  return h("button", { "data-act": "defrag", class: "mark-again", disabled: now.open > 0 || left(now) === 0, onclick: start }, icon("restart"), "Defrag now");
+  return h("button", { "data-act": "defrag", class: "mark-again", disabled: health.defrag.open > 0 || left(health.defrag) === 0, onclick: start }, icon("restart"), "Defrag now");
 }
 
 function defrag(health) {
   if (!health.defrag) return h("p", { class: "faint" }, "Comparing claims...");
-  const { fragmentation, claims, gather, strays, similar, organize, gathered, merged, subpages, open, done, running, last, enabled, every } = health.defrag;
+  const { fragmentation, claims, gather, strays, similar, organize, gathered, merged, subpages, open, done, running, last, enabled, interval } = health.defrag;
   const reading = fragmentation === null && claims > 1 && !["off", "missing", "problem"].includes(health.search.status);
-  const [, number, unit] = every.match(/^(\d+)(\w)$/);
+  const [, number, unit] = interval.match(/^(\d+)(\w)$/);
   const stage = (term, wanted, done) => h("tr", null, h("td", null, h("strong", null, TERMS[term][0]), " ", info(term)), h("td", null, wanted.filter(Boolean).join(", ") || "-"), h("td", null, done));
   return h("div", { class: "part-now" },
     h("p", { class: "now" }, open ? [done > 0 && `${done} of ${done + open} done in this stage, `, h("a", { href: link("home", "queue") }, `${open.toLocaleString()} left`), done > 0 ? "." : " in this stage.", waits(health) && ` Distill is ${STATUS.distilling(health)[2].toLowerCase()}, so they wait.`]
@@ -547,7 +547,7 @@ const percent = (value) => `${value < 10 ? value.toFixed(1) : Math.round(value)}
 /** A row for each of knowr's containers and one for the model: how hard each works, and its memory and disk. */
 function resources(health) {
   const { parts, model } = health.resources;
-  const lines = [...parts.map((part) => part.points), model?.busy ?? [], model?.memory ?? []].filter((points) => points.length);
+  const lines = [...parts.map(({ points }) => points), model?.busy ?? [], model?.memory ?? []].filter((points) => points.length);
   if (!lines.length) return none("Nothing to show yet. The first numbers take about 20 seconds.");
   const now = Math.floor((Date.now() + offset) / 1000);
   const span = Math.min(HOUR, Math.max(SHORTEST, now - Math.min(...lines.map((points) => points[0][0]))));
@@ -679,11 +679,18 @@ export async function healthView(wanted) {
   const update = () => Promise.all([reread(), measure()]);
   const draw = (only) => {
     for (const [name, [box, build, uses]] of Object.entries(boxes)) {
-      const key = JSON.stringify(uses(health));
-      if (only ? only !== name : drawn[name] === key || box.querySelector("svg:hover, button:active, button.info[aria-describedby]")) continue;
-      drawn[name] = key;
+      if (only && only !== name) continue;
       const focused = box.contains(document.activeElement) && document.activeElement.dataset.act;
-      fill(box, build(health));
+      try {
+        const key = JSON.stringify(uses(health));
+        if (!only && (drawn[name] === key || box.querySelector("svg:hover, button:active, button.info[aria-describedby]"))) continue;
+        fill(box, build(health));
+        drawn[name] = key;
+      } catch (error) {
+        delete drawn[name];
+        console.error(error);
+        fill(box, h("p", { class: "problem" }, `This can't be shown: ${error.message}`));
+      }
       if (focused) (box.querySelector(`[data-act="${CSS.escape(focused)}"]`) ?? box.querySelector("[data-act]"))?.focus();
     }
     fill(live, h("span", { class: "dot" }), h("span", null, `Live. knowr ${health.version}, running for `, since(health.started)));

@@ -531,21 +531,21 @@ async function modelsTab() {
   const drawChoice = (force) => {
     const key = JSON.stringify([health.distilling, health.parts.filter((item) => item.part === "distill").map((item) => [item.status, item.paused, item.restarting, Boolean(item.state.working)])]);
     if (!force && key === drawn) return;
-    drawn = key;
     fill(distills, distillStatus(health, update));
     fill(choosing, health.distilling.models.length ? chooser(health, () => drawChoice(true), update, { reasons: false }) : h("p", { class: "none" }, "No model distills yet, so agents do. To have a model do it without them, add one below."), starting(health));
+    drawn = key;
   };
   const finding = h("div");
   let shown = null;
   const drawFinder = (force) => {
     const key = JSON.stringify([health.search.model, health.search.models, health.search.enabled, health.search.status, health.search.problem]);
     if (!force && key === shown) return;
-    shown = key;
     const { status } = health.search;
     fill(searches, searchStatus(health));
     fill(finding, searchChooser(health, () => drawFinder(true), update),
       status === "off" && h("p", { class: "now" }, "Search doesn't use a model now, so this choice waits until you turn on ", h("a", { href: link("configuration", "search") }, "Use a search model"), "."),
       searchProblem(health.search));
+    shown = key;
   };
   const update = async () => {
     const used = ({ distilling, search }) => [distilling.model, search.model].join();
