@@ -715,7 +715,7 @@ def test_the_health_page_says_what_is_being_distilled_and_the_stage(instance, mo
     assert service.submit(space, {"schema": "knowr.operations/0", "worksheet": sheet["worksheet"], "summary": "Filed", "operations": operations}, None)["status"] == "applied"
     service.defrag(space, wait=True)
     assert doing() == (True, "similar", 0, 1)
-    service._opened[space.id] = 3
+    service.runs(space).opened = 3
     assert doing() == (True, "similar", 2, 1)
     service.close()
 

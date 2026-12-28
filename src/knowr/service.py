@@ -87,17 +87,14 @@ class Service:
         self._lock = threading.Lock()
         self._collecting = threading.Lock()
         self.worksheets = Worksheets()
-        self._fragmentation: dict[str, tuple[tuple, defrag.State]] = {}
-        self._defragged: dict[str, datetime] = {}
-        self._stage: dict[str, int | None] = {}
-        """The stage each space's defrag goes on with once its changes are distilled; None when no run is under way."""
+        self._runs: dict[str, defrag.Runs] = {}
+        """How each space's defrag runs stand."""
         self._defragging = threading.Lock()
+        """Held while a run starts or goes on, so its changes open once."""
         self._followed: dict[str, tuple] = {}
         """What each space had when there was last nothing left to follow in it."""
         self._following = threading.Lock()
-        """Held while a run starts or goes on, so its changes open once."""
-        self._opened: dict[str, int] = {}
-        """How many changes the stage under way in each space started with."""
+        """Held while a space is followed up, so its checks open once."""
         self.container, self.agent_port = connect.own_container(), connect.own_port()
         self.restarting = False
         self.stop: Any = None
@@ -795,7 +792,7 @@ class Service:
         if not isinstance(worksheet_id, str):
             raise ApiError(400, "worksheet is required, as the worksheet's ID")
         result = distill.submit(space, self.index(space), self.worksheets, worksheet_id, submission, agent)
-        if self._stage.get(space.id) is not None and result["status"] != "invalid":
+        if self.runs(space).stage is not None and result["status"] != "invalid":
             try:
                 self.defrag(space, wait=True)
             except Exception:
@@ -971,21 +968,24 @@ class Service:
         rejected = space.repo.run("for-each-ref", "--format=%(objectname)", changes.REJECTED_PREFIX)
         return (main, tuple(open_changes), index.progress, rejected), open_changes
 
+    def runs(self, space: Space) -> defrag.Runs:
+        return self._runs.setdefault(space.id, defrag.Runs())
+
     def fragmentation(self, space: Space) -> defrag.State:
         """The space's fragmentation and what a run would look at, worked out again when its index or settings change."""
         index = self.index(space)
         aside = self.health.set_aside(space.id)
         key = (self._stands(space)[0], aside)
-        kept = self._fragmentation.get(space.id)
-        if kept is None or kept[0] != key:
-            kept = self._fragmentation[space.id] = (key, defrag.look(space, index, aside))
-        return kept[1]
+        runs = self.runs(space)
+        looked = runs.looked
+        if looked is None or looked[0] != key:
+            looked = runs.looked = (key, defrag.look(space, index, aside))
+        return looked[1]
 
     def defragging(self, space: Space) -> dict:
         """The space's state, whether a run is under way, between stages included, and how many of the stage's changes are done."""
-        state = self.fragmentation(space)
-        opened = self._opened.get(space.id, 0)
-        return {**state.as_dict(), "running": state.open > 0 or self._stage.get(space.id) is not None, "done": max(0, opened - state.open) if state.open else 0}
+        state, runs = self.fragmentation(space), self.runs(space)
+        return {**state.as_dict(), "running": state.open > 0 or runs.stage is not None, "done": max(0, runs.opened - state.open) if state.open else 0}
 
     def defrag(self, space: Space, wait: bool = False) -> list[dict]:
         """Opens changes for the next stage of a run that has any, and returns their receipts; with wait, a new run only
@@ -995,19 +995,18 @@ class Service:
             if joined := distill.join_pages(space, self.index(space), self.worksheets):
                 self.logs.did("distill", "submit", space=space, changes=joined)
                 self.refresh(space)
-            stage = self._stage.get(space.id)
+            runs = self.runs(space)
             if wait:
                 if not self.distills(space.id):
                     return []
                 state = self.fragmentation(space)
                 unread = state.fragmentation is None and state.claims > 1 and self.index(space).model() is not None
-                if unread or state.open or (stage is None and not defrag.due(state, self._defragged.get(space.id), now)):
+                if unread or state.open or (runs.stage is None and not defrag.due(state, runs.ran, now)):
                     return []
-            receipts, following = defrag.run(space, self.index(space), stage or 0, aside=self.health.set_aside(space.id))
-            self._defragged[space.id] = now
-            self._stage[space.id] = following
+            receipts, runs.stage = defrag.run(space, self.index(space), runs.stage or 0, aside=self.health.set_aside(space.id))
+            runs.ran = now
             if receipts:
-                self._opened[space.id] = len(receipts)
+                runs.opened = len(receipts)
                 if wait:
                     self.logs.did("defrag", "open", space=space, changes=[receipt["change"] for receipt in receipts])
                 self.refresh(space)

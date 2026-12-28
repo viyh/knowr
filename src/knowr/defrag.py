@@ -254,6 +254,20 @@ def apart(rules: Mapping[str, str], first: str, other: str) -> bool:
     return first in rules and other in rules and rules[first] != rules[other]
 
 
+@dataclass
+class Runs:
+    """How a space's runs stand, for as long as the service is up."""
+
+    looked: tuple[tuple, State] | None = None
+    """What the space had when its state was last worked out, and the state, set together since requests share them."""
+    ran: datetime | None = None
+    """When the last one started or went on."""
+    stage: int | None = None
+    """The stage that the run goes on with once its changes are distilled; None when none is under way."""
+    opened: int = 0
+    """How many changes the stage under way started with."""
+
+
 def look(space: Space, index: Index, aside: Collection[str] = ()) -> State:
     """Works out a space's state from its index, which is only held while its rows are read. The queued changes in aside,
     which no model works on, don't count as open or queued."""
