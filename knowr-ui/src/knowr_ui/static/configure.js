@@ -5,7 +5,7 @@ import * as api from "./api.js";
 import { link, may, refresh, renamed, state, toast } from "./app.js";
 import { copyable, guide } from "./connect.js";
 import { box, count, fill, h, hostCommand, icon } from "./dom.js";
-import { chooser, follow, GUIDES, distillStatus, read, searchChooser, searchProblem, searchStatus, since } from "./health.js";
+import { chooser, follow, GUIDES, distillStatus, read, searchChooser, searchProblem, searchStatus, since, starting } from "./health.js";
 import { info, KINDS } from "./help.js";
 import { heading, sentence } from "./views.js";
 
@@ -532,7 +532,7 @@ async function modelsTab() {
     if (!force && key === drawn) return;
     drawn = key;
     fill(distills, distillStatus(health, update));
-    fill(choosing, health.distilling.models.length ? chooser(health, () => drawChoice(true), update, { reasons: false }) : h("p", { class: "none" }, "No model distills yet, so agents do. To have a model do it without them, add one below."));
+    fill(choosing, health.distilling.models.length ? chooser(health, () => drawChoice(true), update, { reasons: false }) : h("p", { class: "none" }, "No model distills yet, so agents do. To have a model do it without them, add one below."), starting(health));
   };
   const finding = h("div");
   let shown = null;
@@ -672,10 +672,12 @@ async function vacuumTab(changed) {
     const now = running();
     const missing = now?.state.folders.filter((folder) => folder.problem?.endsWith("isn't mounted yet")).map((folder) => folder.name) ?? [];
     const settling = now && now.state.file !== found.version;
-    const key = JSON.stringify([Boolean(now), missing, settling, found.folders.length]);
+    // One that was started for other files starts with those again, unless it's told to use the list.
+    const other = !now && health.parts.some((item) => item.part === "vacuum" && item.status === "running");
+    const key = JSON.stringify([Boolean(now), other, missing, settling, found.folders.length]);
     if (key === told) return;
     told = key;
-    fill(command, found.folders.length === 0 ? null : !now ? [h("p", null, "The vacuum isn't running from this list. Start it in a terminal:"), copyable(hostCommand("vacuum --watch"))]
+    fill(command, found.folders.length === 0 ? null : !now ? [h("p", null, "The vacuum isn't running from this list. Start it in a terminal:"), copyable(hostCommand(other ? "vacuum --watch" : "start"))]
       : settling ? h("p", { role: "status" }, "The vacuum is restarting with these changes.")
       : missing.length ? [h("p", null, `The vacuum can't see ${missing.join(" and ")} yet. Docker lets it read a new folder only when it starts, so run this in a terminal:`), copyable(hostCommand("start"))]
       : h("p", { class: "good" }, icon("check"), "The vacuum is running with these settings."));

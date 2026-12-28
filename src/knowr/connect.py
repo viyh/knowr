@@ -198,7 +198,8 @@ def _by_hand(found: list[dict]) -> list[dict]:
 
 
 def _apply_step(agent: str, container: str) -> dict:
-    return {"say": f"Run this in a terminal. It shows what it adds to {NAMES[agent]}'s settings, asks, and then adds it.", "copy": apply_command(agent, container)}
+    also = "" if agent == "copilot" else f" Then it asks whether to collect {NAMES[agent]}'s memory files."
+    return {"say": f"Run this in a terminal. It shows what it adds to {NAMES[agent]}'s settings, asks, and then adds it.{also}", "copy": apply_command(agent, container)}
 
 
 def snippet(agent: str, *, url: str | None = None, name: str | None = None, container: str | None = None, port: int | None = None) -> str:

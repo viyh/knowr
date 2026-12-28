@@ -1,11 +1,11 @@
 // The first page: what needs a decision, what knowr is doing now, and what changed last.
 
 import * as api from "./api.js";
-import { link, refresh, state } from "./app.js";
+import { link, may, refresh, state } from "./app.js";
 import { connecting, copyable, docs } from "./connect.js";
 import { box, count, fill, h, hostCommand, icon } from "./dom.js";
 import { openAdd } from "./drawer.js";
-import { follow, read, since, statuses, tiles, troubles, went, whose } from "./health.js";
+import { follow, read, since, starting, statuses, tiles, troubles, went, whose } from "./health.js";
 import { info } from "./help.js";
 import { applies, arrived, event, heading, title } from "./views.js";
 
@@ -105,8 +105,9 @@ const step = (done, number, name, text, ...rest) => h("li", { class: done ? "don
 /** What to do first in a space that holds nothing yet. */
 const welcome = (health, agents) => h("ol", { class: "steps" },
   step(health.parts.some((part) => part.part === "mcp") || health.clients.length > 0, 1, "Connect an agent", "It then starts each session with what knowr holds, and adds what it learns.", connecting(agents)),
-  step(running(health, "vacuum").length > 0, 2, "Start the vacuum", "It collects what your agents already saved in their memory files, and keeps watching them.", copyable(hostCommand("vacuum claude-code --watch")), docs("vacuum.md", "More about the vacuum")),
-  step(false, 3, "Add something yourself", "A fact, a decision, a preference, or how something is done.", h("button", { class: "primary", onclick: openAdd }, icon("plus"), "Add")));
+  step(running(health, "vacuum").length > 0, 2, "Start the vacuum", "It collects what your agents already saved in their memory files, and keeps watching them. Connecting an agent asks about it. To start it later, run this, with codex or agy in place of claude-code for their files.", copyable(hostCommand("vacuum claude-code --watch")), docs("vacuum.md", "More about the vacuum")),
+  step(running(health, "distill").length > 0, 3, "Choose a model that distills", "It puts what knowr is told on pages, as claims. It can run on your computer. Without one, you can still search everything.", starting(health) || (may("configuration", "models") && h("a", { href: link("configuration", "models") }, "Choose a model"))),
+  step(false, 4, "Add something yourself", "A fact, a decision, a preference, or how something is done.", h("button", { class: "primary", onclick: openAdd }, icon("plus"), "Add")));
 
 const isNew = () => state.overview.pages.length === 0 && state.open.length === 0;
 
@@ -118,7 +119,7 @@ export async function homeView(at) {
     [h("div"), needs, () => [waiting(), failed(health), state.overview.disputes, health.problems, troubles(health), Math.floor(Date.now() / 60000)]],
     [h("div", { class: "happening" }), () => [vacuum(health), distilling(health)], () => [state.open, health.distilling.model, health.parts.filter((part) => part.part !== "mcp").map(({ id, status, paused, restarting, again, state: { working, folders, problem } }) => [id, status, paused, restarting, again, working, problem, folders?.map((folder) => [folder.files, folder.last_sent])])]],
     [h("div"), () => (changes.length ? changes.map((item) => event(item, true, went(health, item.change))) : h("p", { class: "none" }, "No changes in the last week.")), () => changes.map((item) => [item, went(health, item.change)])],
-    [h("div"), (now) => welcome(now, agents), () => health.parts.map((part) => [part.part, part.status])],
+    [h("div"), (now) => welcome(now, agents), () => [health.distilling.model, health.parts.map((part) => [part.part, part.status])]],
     [h("div", at === "queue" ? { "data-reveal": "start" } : null), () => queued(health, () => draw(true)), () => [queue(health), all, running(health, "distill").length]],
     [h("div", { class: "tiles", role: "group", "aria-label": "Status" }), tiles, () => statuses(health)],
     [h("div", { class: "metrics week" }), week, () => health.week[state.space]],

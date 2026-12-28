@@ -240,10 +240,14 @@ export const went = (health, change) => {
   return run ? `${count(run.tries, "try", "tries")}${why ? ` (${why})` : ""}, ${seconds(run.seconds)}` : "";
 };
 
+/** The command that starts distilling, if a model is chosen and nothing runs it. */
+export const starting = (health) => health.distilling.model !== null && !watchers(health).length && [
+  h("p", null, `${health.distilling.model} is chosen, but distilling isn't running. Start it in a terminal:`), copyable(hostCommand("start"))];
+
 function distilling(health) {
   const { model: chosen, models } = health.distilling;
   const parts = watchers(health);
-  if (!parts.length) return none("No model is running. New sources are searchable right away, and an agent that may distill can turn them into claims. To do that automatically, choose a model on the Configuration page, then run ", h("code", null, hostCommand("start")), " in a terminal.");
+  if (!parts.length) return starting(health) || none("No model is running. New sources are searchable right away, and an agent that may distill can turn them into claims. To do that automatically, choose a model on the Configuration page.");
   return parts.map((part) => {
     const { name, model, working, queue, checked, interval, totals, limit, used, problem, given_up: failed } = part.state;
     const next = replaced(health, part);
@@ -395,7 +399,7 @@ function defrag(health) {
 
 function vacuum(health, update) {
   const parts = vacuums(health);
-  if (!parts.length) return none("No vacuum is reporting. Start one with ", h("code", null, hostCommand("vacuum claude-code --watch")), " to collect your agents' memory files.");
+  if (!parts.length) return none("No vacuum is reporting. To collect your agents' memory files, choose them on the Configuration page, then run ", h("code", null, hostCommand("start")), " in a terminal.");
   return parts.map((part) => {
     const { folders, checked, interval, settle, problem, unread } = part.state;
     const sum = (key) => folders.reduce((all, folder) => all + folder[key], 0);
