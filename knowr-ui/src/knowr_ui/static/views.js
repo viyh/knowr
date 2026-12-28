@@ -214,7 +214,7 @@ function numbered(text, from = 0, to = from, claims = []) {
     const number = index + 1;
     const cited = claims.filter((claim) => claim.from <= number && number <= claim.to);
     const lit = from && from <= number && number <= to;
-    return h("div", { class: lit ? "line lit" : cited.length ? "line cited" : "line", "data-reveal": lit && number === from ? "1" : null },
+    return h("div", { class: lit ? "line lit" : cited.length ? "line cited" : "line", "data-reveal": lit && number === from ? "center" : null },
       h("span", { class: "at" }, number), h("span", { class: "said" }, line || " "),
       cited.filter((claim) => claim.from === number).map((claim) => h("button", { class: "link", title: claim.text, onclick: (event) => openClaim(claim.id, event.currentTarget) }, claim.id)));
   }));
