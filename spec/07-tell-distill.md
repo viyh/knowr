@@ -56,7 +56,7 @@ Any agent can distill at any time: the one that pushed, a stronger model later, 
   "schema": "knowr.worksheet/0",
   "worksheet": "w3k9d2m7q",
   "space": "me: Personal knowledge: home systems, projects, and how I work.",
-  "instructions": "interpret/0.11",
+  "prompt": "distill/0.11",
   "today": "2026-12-12",
   "sources": [
     {
@@ -84,7 +84,7 @@ Any agent can distill at any time: the one that pushed, a stronger model later, 
 - **A new version of a file already distilled** also has `earlier`, the newest earlier version on main; `changed`, the line ranges that are new or different; and `removed`, the earlier version's lines that are gone, numbered as they were. Blank lines don't count. The agent writes operations only for the changed lines, so an edit to a long file costs a few operations, not the whole file again. An earlier version still waiting in a change is passed over, since its claims aren't in the space yet, and a source that records a deletion gets none of these, since the claims of a deleted file are dealt with once everything is distilled ([09-review.md](09-review.md#what-a-person-takes-out)).
 - **`pages`** list each page's sections as heading paths (`Keys > Rotation`), the form `add_claim` takes.
 - **`other_pages`** lists the space's other pages, each as its path and title, up to 500, so a claim can go on its subject's page even when nothing on that page matches the source. It doesn't count against the budget.
-- **`instructions`** names the version of the interpretation guide ([08-operations.md](08-operations.md)). The guide's text is in the `distill` tool's description, and `knowr schema instructions` prints it, so worksheets don't repeat it.
+- **`prompt`** names the version of the distill prompt ([08-operations.md](08-operations.md)). Its text is in the `distill` tool's description, and `knowr prompt distill` prints it, so worksheets don't repeat it.
 - **The operations schema** is the `distill` tool's input schema over MCP; `knowr schema operations` prints it.
 - A vacuum change's worksheet holds several sources (`s1`, `s2`, ...).
 - **`parts`** appears when the lines to write operations for (a source's `changed` lines, or all of it) come to more than `worksheet_budget` tokens. Each part is a list of line ranges (`{"source": "s1", "from": 1, "to": 40}`) of at most the budget and at least half of it, ending before a new source, a heading, or after a blank line where it can; a single line larger than the budget is a part of its own. The submission may then have `max_operations` for each part. An agent can answer the whole worksheet at once, or a part at a time and submit the parts' operations together.

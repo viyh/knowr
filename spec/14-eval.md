@@ -71,7 +71,7 @@ Cases are run through the worksheet by whichever agent is in use. Scores are rep
 | Long document | 1 | covered or skipped, grounded |
 
 
-**Runner:** `scripts/eval` builds each case's space in a throwaway folder, sends the source, and has a model from `models.yaml` answer each worksheet, then grades the result. A CLI on the host, such as Claude Code, answers through `scripts/knowr-runner` like any other model. Every model gets the same prompt: the interpretation guide, the operations schema, and the worksheet. Results go in a gitignored `eval/results/`, with the model, its settings, tries, and time per case.
+**Runner:** `scripts/eval` builds each case's space in a throwaway folder, sends the source, and has a model from `models.yaml` answer each worksheet, then grades the result. A CLI on the host, such as Claude Code, answers through `scripts/knowr-runner` like any other model. Every model is sent the same: the distill prompt, the operations schema, and the worksheet. Results go in a gitignored `eval/results/`, with the model, its settings, tries, and time per case.
 
 ## Ask eval
 

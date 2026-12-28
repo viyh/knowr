@@ -55,7 +55,7 @@ Runs start:
 
 Each later stage of a run also waits for a chosen model that isn't paused, and for the search model to have read every claim.
 
-The watcher distills them after every other change. A worksheet has the claims to look at in full, the sections of their subjects' pages, and the paths of the other pages. A gather's has an outline of each page instead: its title, sections, and number of claims, the 3 claims most like the rest of the page, the 3 files most of its claims come from, up to 3 subjects its claims are near, and in `apart`, the pairs of pages that a person kept apart by rejecting or undoing a join. The instructions are the defrag guide (`src/knowr/schemas/defrag.md`, `knowr schema defrag`), version `defrag/0.4`, and `answer_with` names the operations an answer can have. `distill` over MCP, and `knowr distill` without `--model`, pass over a run's changes unless one is named. `knowr distill --model` takes them in turn. The operations are in [`defrag-operations.schema.json`](../src/knowr/schemas/defrag-operations.schema.json):
+The watcher distills them after every other change. A worksheet has the claims to look at in full, the sections of their subjects' pages, and the paths of the other pages. A gather's has an outline of each page instead: its title, sections, and number of claims, the 3 claims most like the rest of the page, the 3 files most of its claims come from, up to 3 subjects its claims are near, and in `apart`, the pairs of pages that a person kept apart by rejecting or undoing a join. The prompt is the defrag prompt (`src/knowr/prompts/defrag.md`, `knowr prompt defrag`), version `defrag/0.4`, and `answer_with` names the operations an answer can have. `distill` over MCP, and `knowr distill` without `--model`, pass over a run's changes unless one is named. `knowr distill --model` takes them in turn. The operations are in [`defrag-operations.schema.json`](../src/knowr/schemas/defrag-operations.schema.json):
 
 | Operation | Stage | Fields | Effect |
 |---|---|---|---|
@@ -102,7 +102,7 @@ A check compares claims that are close in meaning, so an outdated one doesn't st
 
 Without a search model, only the second kind is checked.
 
-**The worksheet** has each claim in full, with what it said before its last two changes (`was`, without what a check trimmed), the date it was `written`, `by` whom (`person` or `agent`), its files, and the date it gives itself (`from`), if any. The guide is the defrag guide, and the operations are:
+**The worksheet** has each claim in full, with what it said before its last two changes (`was`, without what a check trimmed), the date it was `written`, `by` whom (`person` or `agent`), its files, and the date it gives itself (`from`), if any. The prompt is the defrag prompt, and the operations are:
 
 | Operation | Fields | Effect |
 |---|---|---|

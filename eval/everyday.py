@@ -46,8 +46,10 @@ class Direct(Client):
         self.service = service
 
     def get(self, *parts: str, query=None):
+        if parts[0] == "prompts":
+            return {"text": files.prompt(parts[1])}
         if parts[0] == "schema":
-            return {"text": files.prompt("defrag")} if parts[1] == "defrag" else files.schema(parts[1])
+            return files.schema(parts[1])
         assert parts[2] == "origins"
         return {"origins": list(self.service.origins(self.space(parts[1]), parts[3]).values())}
 

@@ -63,4 +63,4 @@ Logs and commit messages name a source by its hash and change, never by its path
   ```
 
   `rules` use Kingfisher's rule format. knowr rejects any rule with a `validation` field, writes the rest to a file in `/var/cache/knowr`, and passes that file to Kingfisher, which compiles and caches the rules there. `allow` holds regexes for values that aren't secrets: knowr checks each finding's matched text against them in memory, then drops the value.
-- Scanners can't recognize most secrets written in prose ("the password is ..."). The interpretation guide asks agents to skip those lines as `secret`, and knowr redacts them ([08-operations.md](08-operations.md)).
+- Scanners can't recognize most secrets written in prose ("the password is ..."). The distill prompt asks agents to skip those lines as `secret`, and knowr redacts them ([08-operations.md](08-operations.md)).

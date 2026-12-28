@@ -1,4 +1,4 @@
-"""knowr's command line. Everything but serve, mcp, setup, ui, schema, and client generate goes through the service's socket; the vacuum can also use HTTP with a token."""
+"""knowr's command line. Everything but serve, mcp, setup, ui, schema, prompt, and client generate goes through the service's socket; the vacuum can also use HTTP with a token."""
 
 import argparse
 import contextlib
@@ -26,7 +26,8 @@ DEFAULT_SPACE = "_"
 """The space of whoever runs a command that names none, as knowr space default shows it."""
 HOST_SCRIPTS = Path("/opt/knowr/share/scripts")
 """Where the image keeps the scripts that run on the host."""
-SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet", "defrag-operations", "instructions", "defrag", "access", "debug")
+SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet", "defrag-operations", "access", "debug")
+PROMPTS = ("distill", "defrag")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -70,6 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     _lint_options(commands)
     _defrag_options(commands)
     _schema_options(commands)
+    _prompt_options(commands)
     return parser
 
 
@@ -357,7 +359,12 @@ def _defrag_options(commands: Any) -> None:
 
 def _schema_options(commands: Any) -> None:
     schema = commands.add_parser("schema", help="print one of knowr's JSON Schemas")
-    schema.add_argument("name", choices=SCHEMAS, help="a JSON Schema, instructions for the interpretation guide, or defrag for the defrag guide")
+    schema.add_argument("name", choices=SCHEMAS, help="what it describes")
+
+
+def _prompt_options(commands: Any) -> None:
+    prompt = commands.add_parser("prompt", help="print what a model that distills or defrags is told to do")
+    prompt.add_argument("name", choices=PROMPTS, help="distill, for turning sources into claims, or defrag")
 
 
 def run_mcp(args: list[str]) -> int:
@@ -1027,12 +1034,16 @@ def cmd_hook(args: argparse.Namespace) -> int:
 
 
 def cmd_schema(args: argparse.Namespace) -> int:
-    from knowr.files import prompt, schema
+    from knowr.files import schema
 
-    if name := {"instructions": "distill", "defrag": "defrag"}.get(args.name):
-        print(prompt(name), end="")
-        return 0
     print(json.dumps(schema(args.name), indent=2))
+    return 0
+
+
+def cmd_prompt(args: argparse.Namespace) -> int:
+    from knowr.files import prompt
+
+    print(prompt(args.name), end="")
     return 0
 
 
@@ -1327,12 +1338,12 @@ def _distill_with_model(args: argparse.Namespace, client: Client) -> int:
     if not chosen:
         print(f"Nothing is queued in space {found['space']}.")
         return 0
-    guide = client.get("schema", "instructions")["text"]
+    prompt = client.get("prompts", "distill")["text"]
     schema = client.get("schema", "operations")
     failed = 0
     for change in chosen:
         try:
-            outcome = distill(client, args.space, args.model, entry, change, guide, schema)
+            outcome = distill(client, args.space, args.model, entry, change, prompt, schema)
         except ModelError as error:
             print(f"{change}: still queued: {error}", flush=True)
             failed += 1
@@ -1666,6 +1677,7 @@ COMMANDS = {
     "vacuum": cmd_vacuum,
     "hook": cmd_hook,
     "schema": cmd_schema,
+    "prompt": cmd_prompt,
     "distill": cmd_distill,
     "review": cmd_review,
     "ui": cmd_ui,

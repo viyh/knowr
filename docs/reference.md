@@ -100,7 +100,8 @@
 | `knowr space default [SPACE]` | Show your default space, or choose another |
 | `knowr space id [SPACE]` | Print a space's ID, which stays when it's renamed |
 | `knowr index --rebuild` | Rebuild the index from git |
-| `knowr schema NAME` | Print a JSON Schema (`envelope`, `operations`, `defrag-operations`, `receipt`, `vacuum`, `preset`, `worksheet`, `access`, or `debug`), or a guide for the agent that distills: `instructions`, or `defrag` |
+| `knowr schema NAME` | Print a JSON Schema (`envelope`, `operations`, `defrag-operations`, `receipt`, `vacuum`, `preset`, `worksheet`, `access`, or `debug`) |
+| `knowr prompt distill\|defrag` | Print what a model that distills or defrags is told to do |
 
 ### Teams
 

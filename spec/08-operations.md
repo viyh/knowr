@@ -2,7 +2,7 @@
 
 ## Operations
 
-These turn sources into claims. Defrags and checks have their own operations and guide ([13-index-lint.md](13-index-lint.md#defrag)).
+These turn sources into claims. Defrags and checks have their own operations and prompt ([13-index-lint.md](13-index-lint.md#defrag)).
 
 The JSON Schema is `src/knowr/schemas/operations.schema.json`. It uses only a common subset of JSON Schema: every field required, `null` for "not set", no extra fields, `anyOf` rather than `oneOf`, no recursion, and no length or pattern keywords. knowr enforces lengths and patterns itself (see Validation, below).
 
@@ -42,7 +42,7 @@ Example:
 }
 ```
 
-## Interpretation guide (interpret/0.11)
+## Distill prompt (distill/0.11)
 
 This is the text agents get with every worksheet but a defrag's or a check's, and the main thing the eval set tests.
 
@@ -157,7 +157,7 @@ Knowr-Base: 9f1c2ab
 Knowr-Channel: mcp (claude-code 2.1.345)
 Knowr-Trust: agent
 Knowr-Agent: muse-glimmer-1.5:30b
-Knowr-Instructions: interpret/0.11
+Knowr-Prompt: distill/0.11
 Knowr-Ops: replace_claim=1
 Knowr-Approvals: waiting (replaces a reviewed claim)
 Knowr-Remove: kxxxxxx: <reason>

@@ -324,6 +324,7 @@ def _refused(record: access.Record, status: int, body: bytes) -> None:
 ROUTES: list[tuple[str, str, Callable, str]] = [
     ("GET", "/v0/health", api.health, NOTHING),
     ("GET", "/v0/schema/{name}", api.schema, ANYONE),
+    ("GET", "/v0/prompts/{name}", api.prompt, ANYONE),
     ("GET", "/v0/instructions", api.instructions, ANYONE),
     ("GET", "/v0/spaces", api.list_spaces, ANYONE),
     ("GET", "/v0/timezone", api.timezone, ANYONE),

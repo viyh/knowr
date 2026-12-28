@@ -521,7 +521,7 @@ def _message(
     if agent:
         trailers.append(f"Knowr-Agent: {one_line(agent)}")
     trailers += [
-        f"Knowr-Instructions: {sheet.document['instructions']}",
+        f"Knowr-Prompt: {sheet.document['prompt']}",
         f"Knowr-Ops: {_ops(submission['operations'])}",
         f"Knowr-Approvals: {decision.trailer()}",
     ]

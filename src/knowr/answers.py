@@ -15,11 +15,11 @@ SAFETY_CALLS = 10
 LOCAL_TRIES = 3
 
 
-def prompt(guide: str, schema: dict, worksheet: dict, note: str | None = None) -> list[dict]:
-    """The same prompt for every model: the guide, then the operations schema, then the worksheet, and for one part
+def messages(prompt: str, schema: dict, worksheet: dict, note: str | None = None) -> list[dict]:
+    """What every model is sent: the prompt, then the operations schema, then the worksheet, and for one part
     of a worksheet, a note that says which."""
     system = (
-        guide.rstrip("\n")
+        prompt.rstrip("\n")
         + "\n\nAnswer with one JSON object: an operations document that follows this JSON Schema. Copy the worksheet's ID into "
         "it. Write nothing outside the JSON object.\n\n"
         + json.dumps(schema, separators=(",", ":"))
@@ -98,7 +98,7 @@ class Outcome:
 
 
 def distill(
-    client, space: str, name: str, entry: dict, change: str, guide: str, schema: dict, before_call: Callable[[], None] | None = None
+    client, space: str, name: str, entry: dict, change: str, prompt: str, schema: dict, before_call: Callable[[], None] | None = None
 ) -> Outcome:
     """Distills a queued change with a model. A model whose answers keep failing leaves the change queued.
 
@@ -111,8 +111,8 @@ def distill(
     again as it was, so the last try can still keep what passes. The outcome carries every reply and each submission's problems.
     before_call runs before each request to the model, and may raise to stop."""
     sheet = client.post("s", space, "distill", body={"change": change})
-    if str(sheet.get("instructions")).startswith("defrag/"):
-        guide, schema = client.get("schema", "defrag")["text"], client.get("schema", "defrag-operations")
+    if str(sheet.get("prompt")).startswith("defrag/"):
+        prompt, schema = client.get("prompts", "defrag")["text"], client.get("schema", "defrag-operations")
         items = schema["properties"]["operations"]["items"]
         items["anyOf"] = [item for item in items["anyOf"] if item["$ref"].rpartition("/")[2] in sheet["answer_with"]]
     parts: list[list[dict] | None] = list(sheet.get("parts") or [None])
@@ -130,7 +130,7 @@ def distill(
     shown: list[str] = []
     while len(answers) < len(parts):
         number = len(answers)
-        base = prompt(guide, schema, sheet) if parts == [None] else prompt(guide, schema, *part_view(sheet, parts, number, answers))
+        base = messages(prompt, schema, sheet) if parts == [None] else messages(prompt, schema, *part_view(sheet, parts, number, answers))
         halves = halve(work_lines(sheet, parts[number]))
         answer, text = asking.ask(number, base, None, split=bool(halves))
         if answer is None and asking.capped:
@@ -165,8 +165,8 @@ def distill(
         grouped = {0: result.get("problems", [])} if len(parts) == 1 else _by_part(result.get("problems", []), answers, parts)
         for number, problems in grouped.items():
             feedback = _feedback(problems, last_try=result.get("tries_left") == 1)
-            messages = [*bases[number], {"role": "assistant", "content": shown[number]}, {"role": "user", "content": feedback}]
-            answer, text = asking.ask(number, messages, answers[number])
+            retry = [*bases[number], {"role": "assistant", "content": shown[number]}, {"role": "user", "content": feedback}]
+            answer, text = asking.ask(number, retry, answers[number])
             if answer is not None:
                 answers[number], shown[number] = answer, text
 

@@ -31,13 +31,13 @@ from knowr.projects import MAX_FOLDER
 from knowr.service import DEFAULT_PATH_SPACE, LOCKED, ApiError, Service, StartError, check_files, has_every, log
 from knowr.sign_ins import KINDS as SIGN_IN_KINDS
 from knowr.users import User, UserError
-from knowr.worksheets import DEFRAG_INSTRUCTIONS, INSTRUCTIONS as INTERPRET
+from knowr.worksheets import PROMPTS
 
 SINCE = re.compile(r"([1-9][0-9]{0,4})([hdw])")
 MAX_BODY = 8 * 1024 * 1024
 MAX_SMALL, SMALL_WAIT = 4096, 5
 """The bytes, and the seconds to arrive, of a request that anyone can send."""
-SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet", "defrag-operations", "instructions", "defrag", "access", "debug")
+SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet", "defrag-operations", "access", "debug")
 HOOKS = ("session", "prompt")
 """What a hook asks for: context for a session's start, or for a prompt."""
 USER_CHANNELS = ("cli", "share", "mcp")
@@ -69,11 +69,14 @@ async def schema(request: Request) -> JSONResponse:
     name = request.path_params["name"]
     if name not in SCHEMAS:
         raise ApiError(404, f"there's no schema named {name!r}; there are {', '.join(SCHEMAS)}")
-    if name == "instructions":
-        return JSONResponse({"instructions": INTERPRET, "text": files.prompt("distill")})
-    if name == "defrag":
-        return JSONResponse({"instructions": DEFRAG_INSTRUCTIONS, "text": files.prompt("defrag")})
     return JSONResponse(files.schema(name))
+
+
+async def prompt(request: Request) -> JSONResponse:
+    name = request.path_params["name"]
+    if name not in PROMPTS:
+        raise ApiError(404, f"there's no prompt named {name!r}; there are {', '.join(PROMPTS)}")
+    return JSONResponse({"prompt": PROMPTS[name], "text": files.prompt(name)})
 
 
 async def instructions(request: Request) -> JSONResponse:

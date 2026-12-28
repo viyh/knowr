@@ -228,7 +228,7 @@ class Watcher:
             if self.only is not None and space not in self.only():
                 return True
             if self.prompt is None:
-                self.prompt = self.client.get("schema", "instructions")["text"], self.client.get("schema", "operations")
+                self.prompt = self.client.get("prompts", "distill")["text"], self.client.get("schema", "operations")
             self.working = {"space": space, "change": change, "since": stamp(), "requests": 0}
             self.report(working=dict(self.working))
             outcome = distill(self.client, space, self.name, self.entry, change, *self.prompt, before_call=lambda: self._spend(key))

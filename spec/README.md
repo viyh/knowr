@@ -13,7 +13,7 @@ Each file stands on its own and links to the others, so read only the one you ne
 | [05-claims.md](05-claims.md) | Claim syntax, IDs, footnotes, and valid time |
 | [06-sources.md](06-sources.md) | Raw sources, envelopes, intake, and secret scanning |
 | [07-tell-distill.md](07-tell-distill.md) | Pushing sources (`tell`), turning them into changes (`distill`), worksheets, and context selection |
-| [08-operations.md](08-operations.md) | Operations, the interpretation guide, validation, applying changes, and commits |
+| [08-operations.md](08-operations.md) | Operations, the distill prompt, validation, applying changes, and commits |
 | [09-review.md](09-review.md) | Approval rules, claim strength, disputes, undo, and review |
 | [10-ask.md](10-ask.md) | Retrieval |
 | [11-vacuum.md](11-vacuum.md) | Pulling in existing memories and docs |

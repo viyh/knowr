@@ -20,7 +20,7 @@ from knowr import answers, choice, distill_watch
 from knowr import models as backends
 from knowr.client import Client, ServiceError
 from knowr.files import FileError
-from knowr.answers import _parse, prompt
+from knowr.answers import _parse, messages
 from knowr.models import Reply
 
 KNOWR = str(Path(sys.executable).with_name("knowr"))
@@ -223,7 +223,7 @@ def test_an_answer_cut_off_at_the_limit_has_its_lines_split_in_two(served, fake,
 
 def test_a_single_line_cut_off_at_the_limit_is_asked_for_again_more_tersely(monkeypatch):
     sheet = {
-        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.11", "today": "2026-12-14",
+        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "prompt": "distill/0.11", "today": "2026-12-14",
         "sources": [{"ref": "s1", "raw": "raw/x.md", "origin": "tell via cli", "note": None, "text": "1: The pool is tank.\n"}],
         "pages": [], "claims": [], "truncated": False,
     }  # fmt: skip
@@ -756,8 +756,8 @@ def test_parsing_answers():
     assert _parse(Reply('```json\n{"a": 1}\n```', False, None), entry) == ({"a": 1}, "")
     assert _parse(Reply("[1]", False, None), entry)[1] == "That answer was JSON but not an object."
     assert _parse(Reply('{"a": 1}', True, None), entry)[1].startswith("That answer stopped at the output limit (100 tokens)")
-    messages = prompt("Guide.\n", {"type": "object"}, {"worksheet": "w1"})
-    assert messages[0]["content"].startswith("Guide.\n\nAnswer with one JSON object") and messages[0]["content"].endswith('{"type":"object"}')
+    sent = messages("Prompt.\n", {"type": "object"}, {"worksheet": "w1"})
+    assert sent[0]["content"].startswith("Prompt.\n\nAnswer with one JSON object") and sent[0]["content"].endswith('{"type":"object"}')
 
 
 def test_work_lines_are_a_parts_lines_or_each_sources_changed_lines():
@@ -771,7 +771,7 @@ def test_work_lines_are_a_parts_lines_or_each_sources_changed_lines():
 def test_a_split_worksheet_is_asked_for_a_part_at_a_time(monkeypatch):
     text = "1: # Storage\n2: The pool is tank.\n3: ## Scrubs\n4: It scrubs on Sundays.\n"
     sheet = {
-        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "instructions": "interpret/0.11", "today": "2026-12-14",
+        "schema": "knowr.worksheet/0", "worksheet": "w00000000", "space": "me: Home.", "prompt": "distill/0.11", "today": "2026-12-14",
         "sources": [{"ref": "s1", "raw": "raw/x.md", "origin": "tell via cli", "note": None, "text": text}],
         "pages": [], "claims": [], "truncated": False,
         "parts": [[{"source": "s1", "from": 1, "to": 2}], [{"source": "s1", "from": 3, "to": 4}]],

@@ -32,7 +32,8 @@ A space is named by its name or its ID, in a path and in a body, and `_` in a pa
 - `DELETE /v0/client`: removes the client that asks, which has to be of type `copy`, for a link that's removed ([15-copies.md](15-copies.md#links)). It takes no name, so it can't remove another.
 - **For the watchers:** `GET /v0/timezone`, the time zone the service uses; `GET /v0/vacuum`, the text of `vacuum.yaml`; `GET /v0/model`, the model that distills, and the IDs of the only spaces it's sent, if it's hosted; `GET /v0/s/{space}/queue`, the changes that wait to be distilled; and `POST /v0/reports`, how the watcher is doing ([above](#local-socket)).
 - `GET /v0/instructions`: the MCP server instructions, with a summary line for each space the caller can read, and `tools`, the MCP tools it may use; `?spaces=none` leaves the lines out.
-- `GET /v0/schema/{envelope|operations|defrag-operations|receipt|vacuum|preset|worksheet|access|debug}`, and `GET /v0/schema/instructions` for the interpretation guide: `{"instructions": "interpret/0.11", "text": ...}`, and `defrag` for the defrag guide.
+- `GET /v0/schema/{envelope|operations|defrag-operations|receipt|vacuum|preset|worksheet|access|debug}`: a JSON Schema.
+- `GET /v0/prompts/{distill|defrag}`: what a model is told to do: `{"prompt": "distill/0.11", "text": ...}`.
 - **For a device that asks to connect** ([03-security.md](03-security.md#connecting-a-device)), only on the port, and with no token: `POST /v0/connect` with `device`, its name, and `clients`, a list with `tool` for an agent or `type` for another client, and maybe a `name`; returns the `code` to show, a `secret`, the `seconds` they last, and `every`, how many seconds to wait between questions. `POST /v0/connect/tokens` with `secret` returns `status`: `waiting`, `refused`, or `connected` with the `device`'s name and `tokens`, each client with its `token`. After either of the last two, or when the request has ended, it answers 404.
 - `GET /v0/health`: returns only status and version.
 
@@ -46,7 +47,7 @@ MCP runs over stdio or HTTP. `knowr mcp` starts the MCP server, `knowr-mcp`, ove
 
 - `ask(space, query, page, map, budget, as_of, archived)`: with no query, it returns the space's standing rules and a map of the space ([10-ask.md](10-ask.md)).
 - `tell(space, source, note, confirm_personal_data)`: returns a receipt ([07-tell-distill.md](07-tell-distill.md)).
-- `distill(space, change, worksheet, summary, operations, skipped)`: with no `worksheet`, it returns a worksheet; with `worksheet` and the rest of an operations document, it submits them, recording the MCP client as the agent. Its description carries the interpretation guide ([08-operations.md](08-operations.md)), and its input schema inlines the operations schema's definitions, so a client can check each operation. Each tool's description is at most 4,096 characters, since some clients cut longer ones. The MCP server fetches both from the service when it starts.
+- `distill(space, change, worksheet, summary, operations, skipped)`: with no `worksheet`, it returns a worksheet; with `worksheet` and the rest of an operations document, it submits them, recording the MCP client as the agent. Its description carries the distill prompt ([08-operations.md](08-operations.md)), and its input schema inlines the operations schema's definitions, so a client can check each operation. Each tool's description is at most 4,096 characters, since some clients cut longer ones. The MCP server fetches both from the service when it starts.
 
 The server instructions, loaded at session start:
 
@@ -93,7 +94,8 @@ The CLI runs inside the container. On the host, `scripts/knowr`, which `knowr in
 - `knowr lint [--space S] [--worksheet]`: prints each finding as `path:line: code: message`, then the count; exits 1 when there are findings. `--worksheet` instead opens changes for the findings that need judgment ([13-index-lint.md](13-index-lint.md)).
 - `knowr defrag [--space S] [--dry-run]`: starts a defrag, and prints the space's fragmentation and what there is to look at; `--dry-run` only prints ([13-index-lint.md](13-index-lint.md#defrag)).
 - `knowr index --rebuild [--space S]`: every space, unless one is named.
-- `knowr schema NAME`: a JSON Schema, `instructions` for the interpretation guide, or `defrag` for the defrag guide.
+- `knowr schema NAME`: a JSON Schema.
+- `knowr prompt distill|defrag`: what a model that distills or defrags is told to do.
 
 ## Web UI
 

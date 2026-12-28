@@ -19,12 +19,12 @@ from knowr.lines import carry, kept, split, touched
 from knowr.pages import CLAIM_ID, main_page
 from knowr.changes import ALPHABET
 
-INSTRUCTIONS = "interpret/0.11"
+PROMPTS = {"distill": "distill/0.11", "defrag": "defrag/0.4"}
+"""The version of each prompt."""
 DEFRAG = "defrag"
 """The channel of sources that name claims and pages to defrag, instead of text to interpret."""
 CHECK = "check"
 """The channel of sources that name claims to check against each other."""
-DEFRAG_INSTRUCTIONS = "defrag/0.4"
 DEFRAG_OPS = {
     "gather": ("join_pages",),
     "join": ("create_page", "move_claims"),
@@ -174,7 +174,7 @@ def build(
         "schema": "knowr.worksheet/0",
         "worksheet": worksheet_id,
         "space": f"{snapshot.space.name}: {snapshot.config['description']}",
-        "instructions": INSTRUCTIONS,
+        "prompt": PROMPTS["distill"],
         "today": max(row[2] for row in rows)[:10],
         "sources": sources.entries,
         "pages": pages,
@@ -294,7 +294,7 @@ def _defrag(snapshot: Snapshot, worksheet_id: str, change_id: str, base: str, he
         "schema": "knowr.worksheet/0",
         "worksheet": worksheet_id,
         "space": f"{snapshot.space.name}: {snapshot.config['description']}",
-        "instructions": DEFRAG_INSTRUCTIONS,
+        "prompt": PROMPTS["defrag"],
         "today": today,
         "answer_with": list(DEFRAG_OPS[group.kind]),
         "sources": [{"ref": "s1", "raw": path, "origin": "knowr", "note": None, "text": "".join(f"{number}: {line}\n" for number, line in enumerate(text.strip().split("\n"), start=1))}],

@@ -164,7 +164,7 @@ class LocalClient:
 
 
 def run_model(name: str, entry: dict, cases: list[dict], label: str) -> int:
-    guide, schema = files.prompt("distill"), files.schema("operations")
+    prompt, schema = files.prompt("distill"), files.schema("operations")
     results = []
     with tempfile.TemporaryDirectory() as scratch:
         for case in cases:
@@ -176,7 +176,7 @@ def run_model(name: str, entry: dict, cases: list[dict], label: str) -> int:
                 outcomes, error = [], None
                 for change in built.changes:
                     try:
-                        outcomes.append(answers.distill(client, built.space.name, name, entry, change, guide, schema))
+                        outcomes.append(answers.distill(client, built.space.name, name, entry, change, prompt, schema))
                     except models.ModelError as failure:
                         error = str(failure)
                     except Exception as failure:

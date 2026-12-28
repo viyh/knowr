@@ -48,7 +48,7 @@ class Setup:
     """What the server fetches from the service when it starts."""
 
     instructions: str
-    guide: str
+    prompt: str
     operations: dict
     tools: tuple[str, ...]
 
@@ -106,7 +106,7 @@ def build(client: Client, setup: Setup, session: str | None = None) -> MCPServer
         return json.dumps(await _call(client, ("s", space, "tell"), body, ctx, session, fallback=FALLBACK), indent=2)
 
     @server.tool(
-        description=DISTILL + setup.guide,
+        description=DISTILL + setup.prompt,
         annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False),
         structured_output=False,
     )
@@ -322,7 +322,7 @@ def client_info(params: dict) -> dict:
 
 
 def connect(client: Client, wait: float, own: bool = True) -> Setup:
-    """Fetches the server instructions, the interpretation guide, and the operations schema, waiting up to `wait` seconds
+    """Fetches the server instructions, the distill prompt, and the operations schema, waiting up to `wait` seconds
     for the service to start. own gives the client its own instructions and tools; without it, the server is for every
     client, with each one's own added later."""
     deadline = time.monotonic() + wait
@@ -330,7 +330,7 @@ def connect(client: Client, wait: float, own: bool = True) -> Setup:
         try:
             found = client.get("instructions", query="" if own else "spaces=none")
             tools = tuple(found["tools"]) if own else TOOLS
-            return Setup(found["instructions"], client.get("schema", "instructions")["text"], client.get("schema", "operations"), tools)
+            return Setup(found["instructions"], client.get("prompts", "distill")["text"], client.get("schema", "operations"), tools)
         except Unreachable:
             if time.monotonic() >= deadline:
                 raise

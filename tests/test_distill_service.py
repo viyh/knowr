@@ -170,7 +170,7 @@ def test_the_cli_prints_a_worksheet_and_submits_operations(served, tmp_path):
         result = served.cli("distill", *args, input="{}")
         assert result.returncode == 1 and error in result.stderr, (args, result.stderr)
     assert "aren't JSON" in served.cli("distill", "--worksheet", "w1", "--ops", "-", input="nope").stderr
-    assert served.cli("schema", "instructions").stdout.startswith("You turn a source into changes")
+    assert served.cli("prompt", "distill").stdout.startswith("You turn a source into changes")
     assert json.loads(served.cli("schema", "worksheet").stdout)["title"] == "knowr worksheet"
 
 

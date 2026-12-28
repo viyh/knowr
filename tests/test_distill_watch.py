@@ -26,8 +26,8 @@ class FakeClient:
         self.down = False
 
     def get(self, *parts):
-        if parts[0] == "schema":
-            return {"text": "the guide"} if parts[1] == "instructions" else {"type": "object"}
+        if parts[0] in ("schema", "prompts"):
+            return {"text": "the prompt"} if parts[0] == "prompts" else {"type": "object"}
         if self.down:
             raise Unreachable("can't reach knowr at /run/knowr/knowr.sock")
         return {"changes": [{"change": change, "head": head, "status": "queued"} for change, head in self.queued.items()]}
@@ -38,7 +38,7 @@ def distills(monkeypatch):
     """Replaces the distill run of one change: each change's answer comes from a table, and every call is recorded."""
     calls, table = [], {}
 
-    def distill(client, space, name, entry, change, guide, schema, before_call=None):
+    def distill(client, space, name, entry, change, prompt, schema, before_call=None):
         calls.append(change)
         answer = table.get(change, {})
         for _ in range(answer.get("requests", 1)):
@@ -365,11 +365,11 @@ def test_with_spaces_each_round_covers_every_space(monkeypatch):
 
     class SpacesClient:
         def get(self, *parts):
-            if parts[0] == "schema":
-                return {"text": "the guide"} if parts[1] == "instructions" else {"type": "object"}
+            if parts[0] in ("schema", "prompts"):
+                return {"text": "the prompt"} if parts[0] == "prompts" else {"type": "object"}
             return {"changes": [{"change": change, "head": head, "status": "queued"} for change, head in queued[parts[1]].items()]}
 
-    def distill(client, space, name, entry, change, guide, schema, before_call=None):
+    def distill(client, space, name, entry, change, prompt, schema, before_call=None):
         calls.append(f"{space}/{change}")
         queued[space].pop(change)
         return Outcome(change, "applied", 1, 1, 0.5, "applied (auto)", [], [])
@@ -389,12 +389,12 @@ def test_a_hosted_model_gets_only_the_spaces_picked_for_it(monkeypatch):
 
     class SpacesClient:
         def get(self, *parts):
-            if parts[0] == "schema":
-                return {"text": "the guide"} if parts[1] == "instructions" else {"type": "object"}
+            if parts[0] in ("schema", "prompts"):
+                return {"text": "the prompt"} if parts[0] == "prompts" else {"type": "object"}
             listed.append(parts[1])
             return {"changes": [{"change": change, "head": head, "status": "queued"} for change, head in queued[parts[1]].items()]}
 
-    def distill(client, space, name, entry, change, guide, schema, before_call=None):
+    def distill(client, space, name, entry, change, prompt, schema, before_call=None):
         calls.append(f"{space}/{change}")
         queued[space].pop(change)
         picked.clear()
