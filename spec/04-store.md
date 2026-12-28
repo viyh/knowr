@@ -98,9 +98,9 @@ channels:
 - `lint.old_after` is how long a change can stay open before lint lists it ([13-index-lint.md](13-index-lint.md)).
 - `channels` sets the trust each channel's sources get ([06-sources.md](06-sources.md)).
 
-## Model backends
+## Models
 
-`/data/models.yaml`, next to `config.yaml`, names the model backends that `knowr distill --model NAME` can use, and the search models. knowr knows no model ecosystem: a backend is an OpenAI-compatible API, a program, or a command-line tool that the host runner runs.
+`/data/models.yaml`, next to `config.yaml`, names the models that `knowr distill --model NAME` can use, and the search models. knowr knows no model ecosystem: a model is an OpenAI-compatible API, a program, or a command-line tool that the host runner runs.
 
 ```yaml
 version: 0
@@ -142,17 +142,17 @@ runner:                      # optional: where the runner answers
 - **`command`:** runs the program in the container with `{"messages": [...], "max_tokens": N}` on standard input, and takes its standard output as the answer. A program that exits with an error or runs past `timeout` fails the distill run.
 - **`embeddings`:** a search model ([10-ask.md](10-ask.md#searching-by-meaning)). knowr posts to `<url>/embeddings` with the model, a list of texts as `input`, and `settings`. The entry also takes the key fields, `timeout` (default 30), the prefixes, and the cutoffs. It can't distill.
 - **`built-in`:** the search model in the image. It's the adapter of the entry named `built-in`, which is there without being written, and takes only `description` and the cutoffs.
-- **Any other name** is a tool the host runner knows ([02-deploy.md](02-deploy.md#host-backends-opt-in)). knowr posts to `/v1/chat/completions` at `runner.url` with the adapter, the model, and the messages, and the key in `runner.key`, next to `models.yaml`. The entry takes only `model`, `description`, `timeout` (default 900), and `daily_limit`. `POST /v1/check` with an adapter and a model says whether the runner allows them, and runs nothing.
-- **The prompt** is the same for every backend: the interpretation guide, then the operations schema, then the worksheet as JSON. For a defrag, it's the defrag guide and the operations its worksheet can be answered with ([13-index-lint.md](13-index-lint.md#defrag)).
+- **Any other name** is a command-line tool the host runner knows ([02-deploy.md](02-deploy.md#models-that-run-on-the-host-opt-in)). knowr posts to `/v1/chat/completions` at `runner.url` with the adapter, the model, and the messages, and the key in `runner.key`, next to `models.yaml`. The entry takes only `model`, `description`, `timeout` (default 900), and `daily_limit`. `POST /v1/check` with an adapter and a model says whether the runner allows them, and runs nothing.
+- **The prompt** is the same for every model: the interpretation guide, then the operations schema, then the worksheet as JSON. For a defrag, it's the defrag guide and the operations its worksheet can be answered with ([13-index-lint.md](13-index-lint.md#defrag)).
 - **Tries:** knowr submits each answer and sends problems back until one passes or `max_submissions` is used up. An answer that isn't a JSON object is sent back without a submission, up to 3 times. One that stops at the cap has its lines split in two, each asked for on its own; only a single line is asked for again, more tersely. A change whose answers keep failing stays queued. Each retry sends the prompt with only the last answer and its problems, so the conversation stays within the model's context.
-- **One at a time:** the CLI uses one backend per run and distills changes one after another.
+- **One at a time:** the CLI uses one model per run and distills changes one after another.
 - **Size:** the default cap is 16384 tokens, enough for most batches of several sources. A local model's context must hold the prompt, the last answer on a retry, and the new answer: about 32K tokens with the default worksheet budget.
 - **Keys:** `api_key_env` or `api_key_file`, not both. A relative `api_key_file` is from the folder `models.yaml` is in, so `api.key` is `/data/api.key` in the container. The file is read for each request, so a new key takes effect at once, and must hold one key on one line.
-- **Daily limit:** `daily_limit` caps the requests `knowr distill --watch` sends a backend in a day, for backends that cost money or quota ([07-tell-distill.md](07-tell-distill.md#unattended-distilling)). Distilling by hand doesn't count against it.
+- **Daily limit:** `daily_limit` caps the requests `knowr distill --watch` sends a model in a day, for models that cost money or quota ([07-tell-distill.md](07-tell-distill.md#unattended-distilling)). Distilling by hand doesn't count against it.
 - **The one that distills unattended** is `distill.model` in `/data/config.yaml`, not in `models.yaml`, which only lists what can be used. `knowr model use NAME` and the web UI set it: knowr replaces only that value, or adds the section at the end, and refuses if the rest of the file would change. A name `models.yaml` doesn't have, or a model the watcher can't use, is refused.
-- **What a hosted one is sent** is `distill.spaces` in the same file: the IDs of the only spaces it distills. `knowr model use NAME --space S` and the web UI set it with the model, and choosing a hosted one with none is refused. A switch to another model removes it. A model is hosted when a tool on the host runs it, or its server isn't on this computer or its network: a private address, a name with no dot, or one that ends in `.local`, `.lan`, or `.home.arpa`. A new space isn't added, and whoever makes it is told. With none picked, nothing is distilled, and Health says so.
+- **What a hosted one is sent** is `distill.spaces` in the same file: the IDs of the only spaces it distills. `knowr model use NAME --space S` and the web UI set it with the model, and choosing a hosted one with none is refused. A switch to another model removes it. A model is hosted when a command-line tool on the host runs it, or its server isn't on this computer or its network: a private address, a name with no dot, or one that ends in `.local`, `.lan`, or `.home.arpa`. A new space isn't added, and whoever makes it is told. With none picked, nothing is distilled, and Health says so.
 - **The one that searches** is `search.model` in `/data/config.yaml`, `built-in` by default, for every space. `search.enabled: false` turns searching by meaning off. `knowr model use --search NAME` and the web UI set the model after it has answered; one that can't is refused.
-- `knowr model list` shows each backend, which one distills, and whether its key's environment variable is set or its key file is there, never the key.
+- `knowr model list` shows each model, which one distills, and whether its key's environment variable is set or its key file is there, never the key.
 
 ## Changing settings
 

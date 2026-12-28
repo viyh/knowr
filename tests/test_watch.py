@@ -249,7 +249,7 @@ def test_a_problem_with_a_change_ends_when_the_change_is_gone(distills):
     assert "not now" in problems[0] and problems[-1] is None
 
 
-def test_a_failing_backend_ends_the_round_and_is_logged_once(distills):
+def test_a_failing_model_ends_the_round_and_is_logged_once(distills):
     calls, table = distills
     client = FakeClient(p1="h1")
     table["p1"] = {"error": "m: can't reach http://host.docker.internal:8766/v1: Connection refused"}
@@ -258,7 +258,7 @@ def test_a_failing_backend_ends_the_round_and_is_logged_once(distills):
     assert out.count("p1: still queued: m: can't reach") == 1
 
 
-def test_a_change_the_backend_failed_on_goes_last(distills):
+def test_a_change_the_model_failed_on_goes_last(distills):
     calls, table = distills
     client = FakeClient(p1="h1", p2="h2")
     table["p1"] = {"error": "m: the command exited with 1"}

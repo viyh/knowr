@@ -37,7 +37,7 @@ More: pages/reference/hosts.md (2 matches)
 
 A query also finds claims that say the same thing in other words. A search model turns each claim and query into a vector, and close vectors have close meanings.
 
-- **The model:** by default the one in the image, MongoDB's mdbr-leaf-ir, which runs on the CPU, never uses the network, and reads English. An `embeddings` model in `models.yaml` can be chosen instead, for every space ([04-store.md](04-store.md#model-backends)).
+- **The model:** by default the one in the image, MongoDB's mdbr-leaf-ir, which runs on the CPU, never uses the network, and reads English. An `embeddings` model in `models.yaml` can be chosen instead, for every space ([04-store.md](04-store.md#models)).
 - **What it finds:** the 20 claims closest to the query, down to the model's cutoff, or its `notes_cutoff` when `min_terms` is above 1, as for notes on a prompt. Those claims don't need `min_terms` words.
 - **Cutoffs:** 0.25 and 0.40 for the model in the image. For another, knowr compares sample questions with sample passages, and puts the cutoffs 25% and 70% of the way from the average score of those that don't belong together to that of those that do. `cutoff` and `notes_cutoff` in the model's entry replace them.
 - **Order:** claims and text with every word of the query come first, ranked by words. The rest are merged by their rank in each list, with meaning counting 8 times as much as words.

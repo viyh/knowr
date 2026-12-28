@@ -234,7 +234,7 @@ def run_case(case: dict, model: tuple[str, dict], root: Path) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="scripts/everyday", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--model", required=True, help="a backend named in the models file")
+    parser.add_argument("--model", required=True, help="a model named in the models file")
     parser.add_argument("--models", default=str(ROOT / "tmp" / "models.yaml"), help="the models file (default: tmp/models.yaml)")
     parser.add_argument("--times", type=int, default=1, help="how many times to run each case (default: 1)")
     parser.add_argument("--jobs", type=int, default=1, help="how many cases to run at once (default: 1)")

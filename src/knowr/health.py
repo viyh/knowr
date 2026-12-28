@@ -169,14 +169,14 @@ class Part:
     leaving: bool = False
     again: set[tuple[str, str]] = field(default_factory=set)
     samples: Samples = field(default_factory=Samples)
-    sender: dict = field(default_factory=dict)
+    caller: dict = field(default_factory=dict)
     away: bool = False
-    """Whether it's on another computer than knowr."""
+    """Whether it's on another device than knowr."""
 
     @property
     def client(self) -> str | None:
         """The ID of the client it reports as."""
-        return self.sender.get("client_id")
+        return self.caller.get("client_id")
 
     @property
     def failures(self) -> set[tuple[str, str]]:
@@ -304,12 +304,12 @@ class Health:
                 save_paused(self.paused_file, changed)
                 self.paused = changed
 
-    def report(self, body: dict, sender: dict | None = None, away: bool = False) -> dict:
+    def report(self, body: dict, caller: dict | None = None, away: bool = False) -> dict:
         """Takes a part's report, and answers a watcher with whether it should wait or restart and which changes to try
         again, distilling with how often to check, and an MCP session with whether it should disconnect. A watcher whose model is no longer the chosen one,
         or whose vacuum.yaml has changed, restarts. One that starts takes the place of the one that's gone, for a vacuum
-        the one with the same client. A running one with the same client is hidden, unless it reports again. sender is who sent the report, as the access log names it, and away whether they're
-        on another computer."""
+        the one with the same client. A running one with the same client is hidden, unless it reports again. caller is who sent the report, as the access log names it, and away whether they're
+        on another device."""
         name, kind, every = body.get("id"), body.get("part"), body.get("every")
         state, used, loaded, busy = body.get("state"), body.get("usage"), body.get("loaded"), body.get("busy")
         if not isinstance(name, str) or not REPORT_ID.fullmatch(name) or kind not in PARTS:
@@ -337,7 +337,7 @@ class Health:
             if part is None:
                 if len(self._parts) >= MAX_PARTS:
                     raise HealthError(f"knowr keeps reports from at most {MAX_PARTS} parts")
-                part = self._parts[name] = Part(name, kind, stamp(), state, now, stamp(), float(every), sender=sender or {}, away=away)
+                part = self._parts[name] = Part(name, kind, stamp(), state, now, stamp(), float(every), caller=caller or {}, away=away)
                 for other in [other for other in self._parts.values() if other.status != "running" and other.kind == part.kind and (kind != "vacuum" or other.client == part.client)]:
                     del self._parts[other.id]
                 for other in self._parts.values():
@@ -378,14 +378,14 @@ class Health:
     def _named(self, part: Part) -> str:
         """What a part is called: a vacuum also by its client, if there's more than one."""
         several = part.kind == "vacuum" and len({other.client for other in self._parts.values() if other.kind == "vacuum" and other.status != "replaced"}) > 1
-        return _vacuum(part.sender.get("client_name")) if several else part.name
+        return _vacuum(part.caller.get("client_name")) if several else part.name
 
     def _began(self, part: Part) -> None:
         self._log(part, "connect" if part.kind == "mcp" else "start")
 
     def _log(self, part: Part, action: str, **values: Any) -> None:
         """Adds a part that began or ended to the access log."""
-        self.record(action, **{**part.sender, "trigger": "session" if part.kind == "mcp" else "auto"}, targets=[] if part.kind == "mcp" else [part.kind], **values)
+        self.record(action, **{**part.caller, "trigger": "session" if part.kind == "mcp" else "auto"}, targets=[] if part.kind == "mcp" else [part.kind], **values)
 
     def _end(self, part: Part, status: str) -> None:
         if part.kind == "mcp" or part.status == "running":
@@ -423,7 +423,7 @@ class Health:
         free = shutil.disk_usage(self.data).free
         with self._lock:
             parts = [
-                {"id": part.id, "part": part.kind, "status": part.status, "started": part.started, "seen": part.seen_at, "state": part.state, "paused": self._waits(part), "held": self._held(part), "away": part.away, "restarting": part.restarting, "overdue": _overdue(part, now), "leaving": part.leaving, "client": part.client, "client_name": part.sender.get("client_name"), "version": part.sender.get("client_version"), "again": [list(key) for key in sorted(part.again)]}
+                {"id": part.id, "part": part.kind, "status": part.status, "started": part.started, "seen": part.seen_at, "state": part.state, "paused": self._waits(part), "held": self._held(part), "away": part.away, "restarting": part.restarting, "overdue": _overdue(part, now), "leaving": part.leaving, "client": part.client, "client_name": part.caller.get("client_name"), "version": part.caller.get("client_version"), "again": [list(key) for key in sorted(part.again)]}
                 for part in self._parts.values()
                 if part.status != "replaced"
             ]
@@ -449,7 +449,7 @@ class Health:
 
     def _used(self) -> list[dict]:
         """The CPU and memory of each of knowr's containers that has been measured."""
-        containers = [("knowr", None, self.samples)] + [(part.kind, part.sender.get("client_name"), part.samples) for part in self._parts.values() if part.kind != "mcp" and part.status == "running"]
+        containers = [("knowr", None, self.samples)] + [(part.kind, part.caller.get("client_name"), part.samples) for part in self._parts.values() if part.kind != "mcp" and part.status == "running"]
         return [{"part": name, "client_name": client, "points": [list(point) for point in samples.points]} for name, client, samples in containers if samples.points]
 
     def _problems(self, free: int, now: float) -> list[str]:

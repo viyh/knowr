@@ -3,8 +3,8 @@
 Run it through scripts/eval, which runs it in the development image:
   scripts/eval --model NAME [--models FILE] [--private] [CASE ...]
 
-A backend from models.yaml answers each case. A CLI on the host, such as claude, answers through
-scripts/knowr-runner, like any other backend.
+A model from models.yaml answers each case. A CLI on the host, such as claude, answers through
+scripts/knowr-runner, like any other model.
 
 Grading follows spec/14-eval.md. Results go in eval/results/, which git ignores.
 """
@@ -42,7 +42,7 @@ TEXT_FIELDS = ("text", "title", "reason", "note")
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="scripts/eval", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--model", required=True, help="a backend named in the models file")
+    parser.add_argument("--model", required=True, help="a model named in the models file")
     parser.add_argument("--models", default=str(ROOT / "tmp" / "models.yaml"), help="the models file (default: tmp/models.yaml)")
     parser.add_argument("--private", action="store_true", help="include the cases in eval/private")
     parser.add_argument("--label", help="a name for the results (default: the model)")

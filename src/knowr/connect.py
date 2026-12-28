@@ -51,9 +51,9 @@ def own_device() -> str | None:
     return short_name(os.environ.get("KNOWR_DEVICE") or "") or None
 
 
-def short_name(computer: str) -> str:
+def short_name(host: str) -> str:
     """A device's name as knowr has it, from its host name, without its domain; nothing if no letter or digit is left."""
-    return re.sub(r"[^a-z0-9]+", "-", computer.partition(".")[0].lower()).strip("-")[:30].rstrip("-")
+    return re.sub(r"[^a-z0-9]+", "-", host.partition(".")[0].lower()).strip("-")[:30].rstrip("-")
 
 
 def _added(agent: str, container: str) -> str:
@@ -160,7 +160,7 @@ def steps(agent: str, url: str, container: str | None, server: str = NAME) -> li
 
 
 def desktop_steps(container: str) -> list[dict]:
-    """How to connect Claude Desktop, which only starts programs, so the adapter in knowr's container gets the token."""
+    """How to connect Claude Desktop, which only starts programs, so the MCP server in knowr's container gets the token."""
     entry = {"command": "docker", "args": ["exec", "-i", "--env", "KNOWR_TOKEN", container, "knowr", "mcp"], "env": {"KNOWR_TOKEN": TOKEN}}
     return [
         {"say": "Give Claude Desktop an ID and a token of its own. knowr shows the token once.", "copy": _added("claude-desktop", container)},

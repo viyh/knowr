@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:knowr:schema:access:1",
+  "$id": "urn:knowr:schema:access:2",
   "title": "knowr access record",
   "description": "One operation, as a line in logs/access. Every field is always there; one that doesn't apply is null, or an empty list. It never holds the text of a question, an answer, a source, or a claim.",
   "type": "object",

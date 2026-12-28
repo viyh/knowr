@@ -1,5 +1,5 @@
-"""The adapter end to end: an MCP client talks to knowr-mcp over stdio, and knowr-mcp to a real `knowr serve`; or
-over HTTP to the adapter that `knowr serve` hosts on its port.
+"""The MCP server end to end: an MCP client talks to knowr-mcp over stdio, and knowr-mcp to a real `knowr serve`; or
+over HTTP to the one that `knowr serve` hosts on its port.
 
 These tests use only knowr's public interface: its executable and its API.
 """
@@ -32,7 +32,7 @@ AGENT: dict[Path, str] = {}
 @pytest.fixture(scope="module")
 def service(tmp_path_factory):
     """A running `knowr serve`: its socket and its port."""
-    root = tmp_path_factory.mktemp("adapter")
+    root = tmp_path_factory.mktemp("mcp")
     path = root / "run" / "knowr.sock"
     if rules := os.environ.get("KNOWR_COMPILED_RULES"):
         shutil.copytree(rules, root / "cache" / "kingfisher")

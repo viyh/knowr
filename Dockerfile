@@ -1,4 +1,4 @@
-# knowr: one image for the service, the CLI, the MCP adapter, and the vacuum.
+# knowr: one image for the service, the CLI, the MCP server, and the vacuum.
 # The last stage is the image; the dev stage is for scripts/dev.
 
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:python3.14-trixie-slim@sha256:7e6ab7c586d3c3f04c87402afbd6ff91173fc7b127f4ee76e89c57e95a7cfca6

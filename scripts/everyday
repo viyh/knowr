@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs the everyday runner (eval/everyday.py) as you in the development image. The container
-# can reach model servers on this machine at host.docker.internal, and gets
+# can reach model servers on this computer at host.docker.internal, and gets
 # KNOWR_RUNNER_KEY, the host runner's key, when it's set.
 # Example: scripts/everyday --model gemma rule-changed
 set -eu

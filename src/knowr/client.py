@@ -18,7 +18,7 @@ TIMEOUT = 600
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
 
 
-def sender(carrier: str, name: str | None = None) -> str:
+def user_agent(carrier: str, name: str | None = None) -> str:
     """The User-Agent of a request: the program that asks, KNOWR_CLIENT or else name, then the part of knowr that
     carries it, such as knowr-cli."""
     asks = re.sub(r"[^A-Za-z0-9._-]+", "-", os.environ.get("KNOWR_CLIENT") or name or "")
@@ -66,7 +66,7 @@ class Client:
         self.path = path or os.environ.get("KNOWR_SOCKET", SOCKET)
         self.timeout = timeout
         self.where = self.path
-        self.agent = sender("knowr-cli")
+        self.user_agent = user_agent("knowr-cli")
         self.session: str | None = None
         self.key = credential()
 
@@ -124,7 +124,7 @@ class Client:
 
     def _headers(self) -> dict[str, str]:
         """Who asks: the token or sign-in, and for the access log, the program and the agent's session if there's one."""
-        return {"User-Agent": self.agent, **({"Authorization": f"Bearer {self.key}"} if self.key else {}), **({"Knowr-Session": self.session} if self.session else {})}
+        return {"User-Agent": self.user_agent, **({"Authorization": f"Bearer {self.key}"} if self.key else {}), **({"Knowr-Session": self.session} if self.session else {})}
 
     def _prefix(self) -> str:
         return ""
@@ -160,7 +160,7 @@ class RemoteClient(Client):
         self.key = token
         self.timeout = timeout
         self.where = url
-        self.agent = sender("knowr-cli")
+        self.user_agent = user_agent("knowr-cli")
         self.session = None
         self.trust = _trust(ca_file) if parts.scheme == "https" else None
 

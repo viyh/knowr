@@ -197,4 +197,4 @@ A person can erase a source for good. Everything else keeps its text in git; era
 - The web UI ([12-interfaces.md](12-interfaces.md#web-ui)) shows the same things and does the same actions: approve, reject, redo, and undo, recorded as done by `owner`. It also archives and brings back claims and pages, and erases sources. It settles disputes, which the CLI doesn't.
 - Review, recent, show, undo, archive, unarchive, erase, and recheck aren't offered over MCP or the network API. The CLI does them all, where review and erase require an interactive terminal, and the web UI does all but recheck, for a browser that signed in.
 
-That's friction against an agent approving its own changes by accident, not a security boundary. An agent with a shell on the same machine could still run the CLI or edit git directly. There's no review by separate identities over the network.
+That's friction against an agent approving its own changes by accident, not a security boundary. An agent with a shell on the same computer could still run the CLI or edit git directly. There's no review by separate identities over the network.

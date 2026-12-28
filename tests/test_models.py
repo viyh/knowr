@@ -1,4 +1,4 @@
-"""Model backends: knowr distill --model against a fake OpenAI-compatible server and a fake command."""
+"""Models: knowr distill --model against a fake OpenAI-compatible server and a fake command."""
 
 import http.client
 import io
@@ -73,7 +73,7 @@ def fake():
 
 @pytest.fixture
 def models(served, fake, tmp_path):
-    """Writes models.yaml with a fake openai backend and fake commands."""
+    """Writes models.yaml with a fake openai model and fake commands."""
     script = tmp_path / "answer.sh"
     script.write_text('#!/bin/sh\ncat > "$(dirname "$0")/stdin.json"\ncat "$(dirname "$0")/answer.json"\n')
     script.chmod(0o755)
@@ -239,7 +239,7 @@ def test_a_single_line_cut_off_at_the_limit_is_asked_for_again_more_tersely(monk
         def post(self, *path, body):
             return sheet if "change" in body else {"status": "waiting", "approvals": "waiting (review)"}
 
-    monkeypatch.setattr(answers, "backend", lambda name, entry: complete)
+    monkeypatch.setattr(answers, "asker", lambda name, entry: complete)
     outcome = answers.distill(Service(), "me", "fake", {"adapter": "command", "max_tokens": 16384}, "p1", "Guide.", {"type": "object"})
     assert (outcome.status, outcome.tries) == ("waiting", 1)
     assert [len(messages) for messages in sent] == [2, 4] and sent[1][3]["content"].startswith("That answer stopped at the output limit")
@@ -389,7 +389,7 @@ def test_unusable_fixes_send_the_last_answer_again_so_the_last_try_keeps_what_pa
     assert fake.answers == [] and len(fake.requests) == 5
 
 
-def test_a_command_backend_gets_the_messages_on_standard_input(served, models):
+def test_a_command_model_gets_the_messages_on_standard_input(served, models):
     change = tell(served, STORAGE + "Model case 4.\n")
     (models / "answer.json").write_text(ops("pages/reference/model-four.md"))
     result = distill(served, "script")
@@ -401,7 +401,7 @@ def test_a_command_backend_gets_the_messages_on_standard_input(served, models):
     assert "Knowr-Agent: script\n" in shown["message"]
 
 
-def test_backends_that_fail_say_why_and_leave_the_change_queued(served, fake, models):
+def test_models_that_fail_say_why_and_leave_the_change_queued(served, fake, models):
     first = tell(served, STORAGE + "Model case 5.\n")
     second = tell(served, STORAGE + "Model case 6.\n")
     for name, message in (
@@ -424,7 +424,7 @@ def test_backends_that_fail_say_why_and_leave_the_change_queued(served, fake, mo
 
 
 def keyed(served, fake, **fields):
-    """Adds a backend named keyed, which reaches the fake server with a key from a file, to models.yaml."""
+    """Adds a model named keyed, which reaches the fake server with a key from a file, to models.yaml."""
     lines = "".join(f"    {name}: {value}\n" for name, value in fields.items())
     path = served.root / "data" / "models.yaml"
     path.write_text(path.read_text() + f"  keyed:\n    adapter: openai\n    url: {fake.url}\n    model: fake-1\n    max_tokens: 1000\n{lines}")
@@ -471,7 +471,7 @@ def test_a_bad_key_file_fails_without_showing_it(served, fake, models):
     assert fake.requests == [] and [item["status"] for item in served.local("GET", "/v0/admin/s/me/changes").body["changes"]] == ["queued"]
 
 
-def test_a_backend_takes_a_key_from_one_place(served, fake, models):
+def test_a_model_takes_a_key_from_one_place(served, fake, models):
     keyed(served, fake, api_key_env="FAKE_MODEL_KEY", api_key_file="fake.key")
     result = served.cli("model", "list")
     assert result.returncode == 1 and "keyed in models.yaml: set api_key_env or api_key_file, not both" in result.stderr
@@ -500,7 +500,7 @@ def test_distill_with_a_model_checks_its_arguments(served, models):
     assert distill(served, "fake").stdout == "Nothing is queued in space me.\n"
 
 
-def test_the_watcher_distills_with_a_backend_and_logs_no_content(served, fake, models, monkeypatch):
+def test_the_watcher_distills_with_a_model_and_logs_no_content(served, fake, models, monkeypatch):
     monkeypatch.setenv("FAKE_MODEL_KEY", "k")
     change = tell(served, STORAGE + "Model case 12.\n")
     fake.answers.append(ops("pages/reference/model-twelve.md"))
@@ -807,7 +807,7 @@ def test_a_split_worksheet_is_asked_for_a_part_at_a_time(monkeypatch):
                 return {"status": "invalid", "problems": problems, "tries_left": 2}
             return {"status": "waiting", "approvals": "waiting (review)"}
 
-    monkeypatch.setattr(answers, "backend", lambda name, entry: complete)
+    monkeypatch.setattr(answers, "asker", lambda name, entry: complete)
     service = Service()
     outcome = answers.distill(service, "me", "fake", {"adapter": "command"}, "p1", "Guide.", {"type": "object"})
     assert (outcome.status, outcome.tries, outcome.operations) == ("waiting", 2, 3)
@@ -825,7 +825,7 @@ def test_a_split_worksheet_is_asked_for_a_part_at_a_time(monkeypatch):
     assert fixed["operations"][2]["text"] == "The pool scrubs on Sundays." and fixed["skipped"] == []
 
 
-def test_a_backend_on_this_computer_that_cant_be_found_says_how_to_reach_it(tmp_path, monkeypatch):
+def test_a_model_on_this_computer_that_cant_be_found_says_how_to_reach_it(tmp_path, monkeypatch):
     (tmp_path / "models.yaml").write_text(
         "version: 0\nmodels:\n  local:\n    adapter: openai\n    url: http://host.docker.internal:11434/v1\n    model: m\n"
         "  remote:\n    adapter: openai\n    url: http://models.example:11434/v1\n    model: m\n"

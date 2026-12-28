@@ -44,9 +44,9 @@
 | Command | Does |
 |---|---|
 | `knowr distill [--change ID]` | Print a worksheet, or submit operations with `--worksheet ID --ops FILE` |
-| `knowr distill --model NAME [--change ID \| --all]` | Distill queued changes with a model backend from `models.yaml` |
+| `knowr distill --model NAME [--change ID \| --all]` | Distill queued changes with a model from `models.yaml` |
 | `knowr distill --watch [--every-space]` | Keep distilling as changes arrive, with the model chosen with `knowr model use`, in one space or every space |
-| `knowr model list` | List the model backends in `models.yaml`, and which one distills |
+| `knowr model list` | List the models in `models.yaml`, and which one distills |
 | `knowr model use [NAME] [--space S]` | Choose the model that distills unattended, and start it, or show which one does. A hosted one needs the [spaces it's sent](distill.md#pick-what-a-hosted-model-is-sent), with `--space` once for each |
 | `knowr model use --search [NAME]` | Choose the [model that searches](search.md) by meaning, or show it |
 | `knowr defrag [--dry-run]` | Gather what's about one subject, merge claims that say the same, and organize big pages, or only show how fragmented the space is |

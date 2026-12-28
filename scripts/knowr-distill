@@ -1,6 +1,6 @@
 #!/bin/sh
 # Starts knowr's distill watcher in a detached container that restarts with
-# Docker. It reaches knowr through the socket and the model backend through
+# Docker. It reaches knowr through the socket and the model through
 # the network, and sees only models.yaml and the models' key files, each
 # mounted read-only, and the folder failed-runs, where it saves the replies
 # of runs that fail. It has a token of its own, kept for the next time in

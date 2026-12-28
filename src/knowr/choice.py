@@ -44,7 +44,7 @@ def unusable(entry: dict, root: Path) -> str | None:
 
 
 def leaves(entry: dict) -> bool:
-    """Whether what a model distills may leave this computer: a tool on the host may send it on, and so does any
+    """Whether what a model distills may leave this computer: a command-line tool on the host may send it on, and so does any
     address but this computer's."""
     if entry["adapter"] == "command":
         return False
@@ -118,7 +118,7 @@ def sent_to(instance: Instance, space: str | None) -> tuple[str, str] | None:
 
 
 def _to(entry: dict) -> str | None:
-    """Where a model that isn't on this computer gets its text: a server, or a tool on the host."""
+    """Where a model that isn't on this computer gets its text: a server, or a command-line tool on the host."""
     if not leaves(entry):
         return None
     return entry["adapter"] if models.on_runner(entry) else urllib.parse.urlsplit(entry["url"]).netloc

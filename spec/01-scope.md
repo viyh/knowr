@@ -3,7 +3,7 @@
 **What knowr has:**
 - one container with one or more spaces, each a git repo;
 - users who sign in, and clients with a token and permissions of their own, over MCP (HTTP and stdio) and HTTP;
-- `tell`, `ask`, and `distill`, with worksheets that the calling agent or a model backend fills in, by hand or unattended;
+- `tell`, `ask`, and `distill`, with worksheets that the calling agent or a model fills in, by hand or unattended;
 - search by words and by meaning, and a topic map of each space, with automatic keywords;
 - defrags, which gather each subject's claims on one main page and its subpages;
 - validation, approval rules, disputes that settle on their own, review, and undo;
@@ -26,7 +26,7 @@
 **Principles:**
 - **Secure by default.** There's no anonymous network access and no default password, and nothing secret is logged ([03-security.md](03-security.md)).
 - **Non-destructive.** knowr writes only to its own data directory. It mounts sources read-only and copies them in. Removing knowr leaves every source as it was ([02-deploy.md](02-deploy.md)).
-- **Pluggable at process boundaries.** Clients, the MCP adapter, and the web UI use the API, and a model backend is a URL or a program. There's no in-process plugin API.
+- **Pluggable at process boundaries.** Clients, the MCP server, and the web UI use the API, and a model is a URL or a program. There's no in-process plugin API.
 - knowr never edits prose that people wrote. It only adds, replaces, or removes claims, and adds pages and sections.
 - Claims change only through operations submitted to `distill`, the joins a defrag's answer names, a dispute being settled, files the vacuum no longer collects, an undo, and people's direct git edits.
 - Code decides. The agent proposes operations; knowr validates them, applies them, and decides by approval rules what applies. A person can undo any change, and a space can make changes wait for review.

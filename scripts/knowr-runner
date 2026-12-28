@@ -3,7 +3,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["pyyaml>=6.0.2"]
 # ///
-"""knowr's host runner: answers knowr's chat requests with model CLIs on this machine.
+"""knowr's host runner: answers knowr's chat requests with model CLIs on this computer.
 
 It speaks the OpenAI chat-completions route that knowr's openai adapter uses, listens on loopback only, and needs
 its key. A request names an adapter and a model. The runner runs only the commands built in below or named in its own
@@ -276,7 +276,7 @@ def handler(config: dict, key: str) -> type[BaseHTTPRequestHandler]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Answers knowr's chat requests with model CLIs on this machine.")
+    parser = argparse.ArgumentParser(description="Answers knowr's chat requests with model CLIs on this computer.")
     parser.add_argument("--config", help=f"the runner's config (default: {DEFAULT_CONFIG}, if it exists)")
     args = parser.parse_args()
     try:

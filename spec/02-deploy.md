@@ -6,7 +6,7 @@
 docker run -d --name knowr viyh/knowr
 ```
 
-- One image, one container, and one data directory. The service starts the MCP adapter and, unless it's turned off, the web UI as child processes. The command above is a complete, working instance: every option below is a choice, not a requirement.
+- One image, one container, and one data directory. The service starts the MCP server and, unless it's turned off, the web UI as child processes. The command above is a complete, working instance: every option below is a choice, not a requirement.
 - The time zone for the dates and times knowr records and shows, such as when a source was received, the date in its file name, and when a commit or claim was made, comes from the first of these: `TZ` (`-e TZ=America/Los_Angeles`), `timezone` in `/data/config.yaml`, the host's `/etc/localtime` if it's mounted (`-v /etc/localtime:/etc/localtime:ro`), and UTC. A container can't see the host's time zone on its own. The service logs the zone it uses at start, and the vacuum and distill watchers take it from the service.
 - The image publishes no port. `knowr install` publishes two on loopback: the web UI's, and the one agents connect to ([below](#installing)).
 - `/data` holds everything that can't be rebuilt:
@@ -40,33 +40,33 @@ docker run -d --name knowr viyh/knowr
 - Copies of other devices' spaces are in `/var/cache/knowr/copies`, in a named volume, so they outlive the container ([15-copies.md](15-copies.md)). `knowr install` names it after the container, `knowr-copies`, and `knowr update` adds it to a container without one.
 - The search model is in the image, at `KNOWR_SEARCH_MODEL` ([10-ask.md](10-ask.md#searching-by-meaning)). It loads the first time a space needs it and stays in memory. A new index has it read every claim, in the background when there are many.
 - The local socket is `/run/knowr/knowr.sock`. The image declares `/run/knowr` as a volume so the vacuum container can reach the socket. The socket belongs to the user knowr runs as, with mode 0600, so only containers running as that user can connect. `knowr-vacuum` and `knowr-distill` run as the same user as the knowr container.
-- A model backend on the host, such as Ollama, is reached at `host.docker.internal` (see [04-store.md](04-store.md#model-backends)). Docker Desktop and Colima name it already. Docker Engine on Linux needs `--add-host=host.docker.internal:host-gateway`, which `knowr install` and `knowr-distill` add.
+- A model on the host, such as Ollama, is reached at `host.docker.internal` (see [04-store.md](04-store.md#models)). Docker Desktop and Colima name it already. Docker Engine on Linux needs `--add-host=host.docker.internal:host-gateway`, which `knowr install` and `knowr-distill` add.
 
 ## First start
 
 - With no space there yet, creates `/data/spaces/me` with `git init`, default `config.yaml` and `approvals.yaml`, `users.yaml` with an owner who has no password yet, `clients.yaml` with no clients, and `/data/config.yaml` with no time zone set. `me` is the owner's default space, and the own space of the device that knowr runs on.
 - Creates no password and no token, and prints or logs nothing secret. `knowr setup` makes the code for choosing the owner's password ([03-security.md](03-security.md#users)).
 
-## Host backends (opt in)
+## Models that run on the host (opt in)
 
 - `scripts/knowr-runner` runs on the host, outside any container, as a uv script. It answers the OpenAI chat route on `127.0.0.1:8766` with the commands built into it (`claude-code`) or named in `~/.config/knowr/runner.yaml`, which is optional, so a CLI such as `claude -p` can distill. The container reaches it at `host.docker.internal`, like Ollama.
 - It runs while you keep it running, in a terminal. Starting it on its own at login is left to the host.
-- Its key is `runner.key` in the data folder, which it finds from the knowr container's mounts (`KNOWR_CONTAINER`, default `knowr`) unless `key_file` names another file. knowr reads the key there, so `models.yaml` names no key. See [03-security.md](03-security.md#model-backends).
+- Its key is `runner.key` in the data folder, which it finds from the knowr container's mounts (`KNOWR_CONTAINER`, default `knowr`) unless `key_file` names another file. knowr reads the key there, so `models.yaml` names no key. See [03-security.md](03-security.md#models).
 
 ## Unattended distilling (opt in)
 
-`scripts/knowr-distill [NAME]` starts `knowr distill --watch` in its own container, `knowr-distill`, which restarts with Docker and replaces one already running ([07-tell-distill.md](07-tell-distill.md#unattended-distilling)). It distills every space, new ones too, or with a hosted model, those picked for it ([04-store.md](04-store.md#model-backends)), or only the one `--space` names, and its token works only there. A token kept from before that covers fewer spaces gets every one when an administrator is signed in. `knowr-distill` and `knowr-vacuum` pass on and record a space's ID, so they go on when it's renamed.
+`scripts/knowr-distill [NAME]` starts `knowr distill --watch` in its own container, `knowr-distill`, which restarts with Docker and replaces one already running ([07-tell-distill.md](07-tell-distill.md#unattended-distilling)). It distills every space, new ones too, or with a hosted model, those picked for it ([04-store.md](04-store.md#models)), or only the one `--space` names, and its token works only there. A token kept from before that covers fewer spaces gets every one when an administrator is signed in. `knowr-distill` and `knowr-vacuum` pass on and record a space's ID, so they go on when it's renamed.
 
 `knowr start` runs the script from the image ([below](#starting-stopping-and-updating)).
 
-- **The model** is `distill.model` in `/data/config.yaml` ([04-store.md](04-store.md#model-backends)). With NAME, the script chooses it first with `knowr model use`; without, it uses the one chosen before. The watcher asks the service for it when it starts, and doesn't see `config.yaml`.
+- **The model** is `distill.model` in `/data/config.yaml` ([04-store.md](04-store.md#models)). With NAME, the script chooses it first with `knowr model use`; without, it uses the one chosen before. The watcher asks the service for it when it starts, and doesn't see `config.yaml`.
 - **Isolated:** a read-only filesystem, no Linux capabilities, and no new privileges.
 - **Its token:** the script keeps it in `~/.config/knowr`, and has knowr add a client of type `distill` when there's none that works, which takes an administrator who has signed in.
 - **Narrow mounts:** knowr's socket folder and the token's file, read-only, and from the data folder only `models.yaml` and the key file of each model in it, each read-only, in a `/data` that only root can write. The one writable mount is the data folder's `failed-runs`, which the script creates for its owner only, where the watcher saves failed runs. The image lists those files from `models.yaml` in a container with no network.
-- **Keys only from a file:** a backend with `api_key_env` can't be chosen, since a container's environment shows in `docker inspect`. A key file must be in the data folder. The script names a key file that's missing and leaves it out; once it's there, or a model with another key is added, `knowr start` or running the script again mounts it.
-- **Network:** the default bridge, with `host.docker.internal`, to reach the backend.
+- **Keys only from a file:** a model with `api_key_env` can't be chosen, since a container's environment shows in `docker inspect`. A key file must be in the data folder. The script names a key file that's missing and leaves it out; once it's there, or a model with another key is added, `knowr start` or running the script again mounts it.
+- **Network:** the default bridge, with `host.docker.internal`, to reach the model.
 - **The data folder** must be a folder on the host, mounted at `/data` (`-v ~/knowr:/data`).
-- **The check:** the script asks whether the chosen model can be used (`knowr distill --check`): its key can be read, and the host runner, for a backend that uses it, allows the model. It says what's wrong, and starts the watcher anyway, which distills nothing until the same check passes.
+- **The check:** the script asks whether the chosen model can be used (`knowr distill --check`): its key can be read, and the host runner, for a model that uses it, allows it. It says what's wrong, and starts the watcher anyway, which distills nothing until the same check passes.
 - `knowr pause distill` makes it wait, and `knowr restart distill` restarts it ([12-interfaces.md](12-interfaces.md)). `docker stop knowr-distill` stops it; `docker logs knowr-distill` shows what it did.
 
 ## Installing
@@ -111,7 +111,7 @@ The host script `scripts/knowr` runs `start`, `stop`, `update`, and `vacuum` its
 6. **Memory files:** for Claude Code, Codex, and agy, on the device knowr runs on, it then says which files the vacuum would collect, and where they're sent if a hosted model distills the space they go to. It asks whether to, once for each agent, and a yes does what `knowr vacuum <preset> --watch` does ([11-vacuum.md](11-vacuum.md#watching)). Anything else collects nothing, and it gives that command for later. It doesn't ask about one that `vacuum.yaml` lists, or when the vacuum was started with `--space`, `--folders`, or `--remote`.
 
 - **The files:** `~/.claude.json` and `~/.claude/settings.json`, `~/.codex/config.toml` and `hooks.json`, `~/.gemini/config/mcp_config.json` and `hooks.json`, and `~/.copilot/mcp-config.json` and `hooks/knowr.json`. `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `COPILOT_HOME` move their agent's, as they do for the agent.
-- **What knowr set up before is replaced:** a server named `knowr` that starts the adapter with `docker exec`, or has an older token or another address, and a hook that runs `knowr hook` in the container or has another address. Anything else named `knowr` stays as it is, and it says so.
+- **What knowr set up before is replaced:** a server named `knowr` that starts knowr's MCP server with `docker exec`, or has an older token or another address, and a hook that runs `knowr hook` in the container or has another address. Anything else named `knowr` stays as it is, and it says so.
 - **With `--url URL`,** the knowr is on another device, and this one needs only an image (`KNOWR_IMAGE`, or `viyh/knowr`). It takes HTTPS, or HTTP to loopback, and an address with nothing in it that a shell reads specially. It stops if that knowr doesn't answer or its certificate isn't trusted. Once you agree to the changes, it asks that knowr for a token for each agent that needs one, all with one code ([03-security.md](03-security.md#connecting-a-device)), under this computer's name. It shows the code, waits until someone there types it, and changes nothing if they refuse or the code runs out. What it sends goes to `curl` on standard input. `--token-file FILE` has the token of one agent instead, which that knowr has to take.
 - **With `--name NAME` too,** the settings call that knowr NAME, its token is in `~/.config/knowr/<name>-<agent>`, and it gives its tools only, since one knowr's hooks are enough. If this computer has a knowr of its own, `--url` needs another name than `knowr`.
 - **With `--files FOLDER`,** it does the same to a folder that stands for the home folder of an agent in a container, and needs no `--apply`. The token's file is in it, and Claude Code's tools go in its `.claude.json`. A new folder is readable only by its owner, and has a `.gitignore` for everything in it. The client is named for the agent and the folder. Without `--url`, the address is `http://<container>:8765`, so the service has to be on a Docker network of the user's own, and its container's name has to be letters, digits, and `-`. A server named `knowr` with another address or an older token isn't replaced there.

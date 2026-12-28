@@ -17,7 +17,7 @@ What one agent learns, every other agent knows:
 
 ![On Monday Claude Code learns to install Python packages with uv; on Thursday Ollama, in another project, recalls it from knowr and runs uv sync](docs/images/global-context.svg)
 
-- **Self-hosted.** Runs on your machine or your server, with no cloud service or account. Your data is Markdown in git.
+- **Self-hosted.** Runs on your computer or your server, with no cloud service or account. Your data is Markdown in git.
 - **Cited and reversible.** Every claim links to its source, and any change can be undone.
 - **Automatic.** Changes apply on their own. Look them over whenever you like, or have some wait for your approval.
 - **Keeps itself tidy.** Notes about one subject are gathered on one page, repeated ones are merged, and big pages are split.

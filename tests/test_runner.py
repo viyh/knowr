@@ -233,7 +233,7 @@ def named(folder: Path, url: str, adapter: str = "model") -> dict:
 def test_a_tool_in_models_yaml_reaches_the_runner(runner, tmp_path):
     entry = named(tmp_path, runner.url)
     models.check("host", entry)
-    assert models.backend("host", entry)([{"role": "user", "content": "from knowr"}]).text == "small-1"
+    assert models.asker("host", entry)([{"role": "user", "content": "from knowr"}]).text == "small-1"
     with pytest.raises(models.ModelError, match="the runner has no adapter named 'other'"):
         models.check("host", named(tmp_path, runner.url, "other"))
 
@@ -241,7 +241,7 @@ def test_a_tool_in_models_yaml_reaches_the_runner(runner, tmp_path):
 def test_a_runner_that_isnt_running_says_how_to_start_it(runner, tmp_path):
     entry = named(tmp_path, runner.url)
     runner.stop()
-    for ask in (lambda: models.check("host", entry), lambda: models.backend("host", entry)([{"role": "user", "content": "hi"}])):
+    for ask in (lambda: models.check("host", entry), lambda: models.asker("host", entry)([{"role": "user", "content": "hi"}])):
         with pytest.raises(models.ModelError, match="can't reach .*; start the runner with scripts/knowr-runner"):
             ask()
 

@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 
 from knowr.agents import AGENTS, WITH_HOOKS
-from knowr.client import Client, sender
+from knowr.client import Client, user_agent
 from knowr.projects import MAX_FOLDER
 
 STARTS = {"antigravity": "agy", **{agent: agent for agent in WITH_HOOKS}}
@@ -58,7 +58,7 @@ def answer(tool: str, text: str, client: Client, space: str, budget: int, min_te
     if asks is None:
         return None
     event, body = asks
-    client.agent, client.session = sender("knowr-hook", AGENTS[tool].calls_itself), event.session
+    client.user_agent, client.session = user_agent("knowr-hook", AGENTS[tool].calls_itself), event.session
     return printed(tool, event, client.post("s", space, "ask", body=body))
 
 

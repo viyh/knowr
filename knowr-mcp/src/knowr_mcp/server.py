@@ -45,7 +45,7 @@ Space = Annotated[str, Field(description="the name of a space; leave it out to a
 
 @dataclass(frozen=True)
 class Setup:
-    """What the adapter fetches from the service when it starts."""
+    """What the server fetches from the service when it starts."""
 
     instructions: str
     guide: str
@@ -159,7 +159,7 @@ class Presence:
     def __init__(self, client: Client):
         self.client = client
         self.id = secrets.token_hex(8)
-        self.agent = sender(None)
+        self.user_agent = user_agent(None)
         self.state: dict[str, Any] = {"calls": 0}
         self.changed = threading.Event()
         self.ended = False
@@ -170,7 +170,7 @@ class Presence:
         """Middleware that sees each message: it takes the client's name as the client connects, and counts its calls."""
         if ctx.method in HELLO:
             info = client_info(ctx.params or {})
-            self.agent = sender(info.get("name"), info.get("version"))
+            self.user_agent = user_agent(info.get("name"), info.get("version"))
             self.state = {**self.state, "client": " ".join(str(info[key]) for key in ("name", "version") if info.get(key))[:200] or None}
         elif ctx.method == "tools/call":
             tool = str((ctx.params or {}).get("name"))[:50]
@@ -205,7 +205,7 @@ class Presence:
     def _send(self, **extra: Any) -> dict:
         with contextlib.suppress(Exception):
             body = {"id": self.id, "part": "mcp", "every": self.EVERY, "state": self.state, **extra}
-            return self.client.request("POST", ("reports",), body, {"User-Agent": self.agent, "Knowr-Session": self.id}) or {}
+            return self.client.request("POST", ("reports",), body, {"User-Agent": self.user_agent, "Knowr-Session": self.id}) or {}
         return {}
 
 
@@ -276,20 +276,20 @@ class ForItsToken:
             sent = {name.lower(): value.decode("latin-1") for name, value in scope["headers"]}
             if message["method"] in HELLO:
                 info = client_info(message.get("params") or {})
-                data = await anyio.to_thread.run_sync(lambda: self._instruct(data, sent.get(b"authorization"), sender(info.get("name"), info.get("version"))))
+                data = await anyio.to_thread.run_sync(lambda: self._instruct(data, sent.get(b"authorization"), user_agent(info.get("name"), info.get("version"))))
             elif b"knowr-tools" in sent:
                 data = _only(data, sent[b"knowr-tools"].split())
         headers = [(name, value) for name, value in start.get("headers", []) if name.lower() != b"content-length"]
         await send({**start, "headers": headers + [(b"content-length", str(len(data)).encode())]})
         await send({"type": "http.response.body", "body": data, "more_body": False})
 
-    def _instruct(self, data: bytes, authorization: str | None, agent: str) -> bytes:
+    def _instruct(self, data: bytes, authorization: str | None, asks_as: str) -> bytes:
         try:
             answer = json.loads(data)
             result = answer["result"]
             if authorization is None or not isinstance(result, dict):
                 return data
-            result["instructions"] = self.client.request("GET", ("instructions",), headers={"Authorization": authorization, "User-Agent": agent})["instructions"]
+            result["instructions"] = self.client.request("GET", ("instructions",), headers={"Authorization": authorization, "User-Agent": asks_as})["instructions"]
         except (ValueError, KeyError, TypeError, ServiceError, Unreachable, OSError):
             return data
         return _encoded(answer)
@@ -358,7 +358,7 @@ def _inline(schema: Any, defs: dict) -> Any:
     return schema
 
 
-def sender(name: Any, version: Any = None) -> str:
+def user_agent(name: Any, version: Any = None) -> str:
     """The User-Agent of a request to the API: the MCP client and its version, then knowr-mcp, which carries it."""
     client, number = (re.sub(r"[^A-Za-z0-9._+-]+", "-", str(part or ""))[:64] for part in (name, version))
     return " ".join(part for part in (client and (f"{client}/{number}" if number else client), f"knowr-mcp/{__version__}") if part)
@@ -377,10 +377,10 @@ def forwarded(ctx: Context, session: str | None = None) -> dict[str, str]:
     HTTP (over stdio, the client adds its own). There, a client that gives no name is named by its own User-Agent."""
     try:
         info = ctx.session.client_params.client_info
-        agent = sender(info.name, info.version)
+        asks_as = user_agent(info.name, info.version)
     except AttributeError:
-        agent = " ".join(part for part in (_header(ctx, "user-agent"), sender(None)) if part)
-    kept = {"Authorization": _header(ctx, "authorization"), "User-Agent": agent, "Knowr-Session": session}
+        asks_as = " ".join(part for part in (_header(ctx, "user-agent"), user_agent(None)) if part)
+    kept = {"Authorization": _header(ctx, "authorization"), "User-Agent": asks_as, "Knowr-Session": session}
     return {name: value for name, value in kept.items() if value}
 
 

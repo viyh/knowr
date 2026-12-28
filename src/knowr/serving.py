@@ -15,7 +15,7 @@ from typing import Any
 import uvicorn
 
 from knowr import __version__, connect, moving, setup
-from knowr.children import Adapter, WebUI
+from knowr.children import MCPServer, WebUI
 from knowr.client import SOCKET
 from knowr.clients import TOKEN, ClientError, Clients
 from knowr.devices import DeviceError, Devices
@@ -222,10 +222,10 @@ async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts:
         "ws": "none",
         "timeout_graceful_shutdown": 10,
     }
-    adapter = Adapter.find(Path(unix.getsockname()).parent / "mcp.sock", Path(unix.getsockname()), tcp.getsockname()[1], service.callers.own_part)
+    mcp = MCPServer.find(Path(unix.getsockname()).parent / "mcp.sock", Path(unix.getsockname()), tcp.getsockname()[1], service.callers.own_part)
     servers = [
         _Server(uvicorn.Config(build_app(service, local=True, ui=ui), **options)),
-        _Server(uvicorn.Config(build_app(service, local=False, hosts=hosts, adapter=adapter), **options)),
+        _Server(uvicorn.Config(build_app(service, local=False, hosts=hosts, mcp=mcp), **options)),
     ]
 
     def stop() -> None:
@@ -245,9 +245,9 @@ async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts:
     threading.Thread(target=service.links.keep_up, args=(stopping,), name="links", daemon=True).start()
     log.info("knowr %s serving on %s and port %d", __version__, unix.getsockname(), tcp.getsockname()[1])
     service.logs.did("start", targets=["knowr"])
-    if adapter:
-        adapter.start()
-        service.health.children["MCP over HTTP"] = adapter.running
+    if mcp:
+        mcp.start()
+        service.health.children["MCP over HTTP"] = mcp.running
     if ui:
         ui.start()
         service.health.children["The web UI"] = ui.running
@@ -256,8 +256,8 @@ async def _run(service: Service, unix: socket.socket, tcp: socket.socket, hosts:
         await asyncio.gather(servers[0].serve([unix]), servers[1].serve([tcp]))
     finally:
         stopping.set()
-        if adapter:
-            adapter.stop()
+        if mcp:
+            mcp.stop()
         if ui:
             ui.stop()
         service.logs.did("stop", targets=["knowr"])

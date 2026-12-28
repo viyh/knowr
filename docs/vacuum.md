@@ -26,7 +26,7 @@ config:
     titleColor: "#7b8598"
 ---
 flowchart LR
-  subgraph home["~/.claude on your machine"]
+  subgraph home["~/.claude on your computer"]
     claudemd("CLAUDE.md")
     rules("rules/")
     mem("projects/*/memory/")

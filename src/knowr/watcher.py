@@ -21,7 +21,7 @@ from knowr.operations import failures as kinds
 
 
 class LimitReached(ModelError):
-    """A backend has had its daily_limit of requests for today."""
+    """A model has had its daily_limit of requests for today."""
 
 
 class Replaced(Exception):
@@ -61,15 +61,15 @@ def watch(
     again: Callable[[], set[tuple[str, str]]] = set,
     pace: Callable[[], float | None] = lambda: None,
 ) -> int:
-    """Distills each queued change in turn with a backend, every interval, until stop is set. When pace() gives a
+    """Distills each queued change in turn with a model, every interval, until stop is set. When pace() gives a
     number of seconds, that's the interval from then on. space is a space's ID, or without one, spaces gives the name of
     each space by its ID, and each round covers them all. Then a change is named with its space. With only, for a hosted
     model, it leaves every space whose ID that doesn't give, and asks again before each change.
 
     A change whose tries run out isn't tried again until it changes, or until again() names its space and ID, which
-    puts it first. That's kept in memory, so after a restart it gets one more go. A backend that fails ends the
+    puts it first. That's kept in memory, so after a restart it gets one more go. A model that fails ends the
     round, and the change it failed on goes last in the next, so one that always fails can't hold up the rest.
-    With daily_limit, the backend gets at most that many requests a day, by the local date, counted from when the
+    With daily_limit, the model gets at most that many requests a day, by the local date, counted from when the
     watcher started. With keep, each failed run's replies and
     problems are saved there for a person to read (see save_failed), and removed once the change distills.
     report is told what the Health page shows, as it changes, with the models in locked, whose keys it doesn't have.
@@ -100,7 +100,7 @@ def watch(
     unready: str | None = ""
 
     def problem(message: str, key: tuple[str, str] | None = None) -> None:
-        """Logs a problem, with the change it's about, once, until something else happens, so a backend that stays down isn't logged each round."""
+        """Logs a problem, with the change it's about, once, until something else happens, so a model that stays down isn't logged each round."""
         nonlocal said, about
         about = key
         if message != said:

@@ -27,7 +27,7 @@ from knowr.agents import AGENTS, WITH_HOOKS
 from knowr.allowance import TooMuch
 from knowr.ask import AskError
 from knowr.callers import ADMIN, ANYONE, NOTHING, USER, Caller
-from knowr.children import Adapter, WebUI
+from knowr.children import MCPServer, WebUI
 from knowr.clients import ClientError
 from knowr.connecting import ConnectingError, Full, Gone
 from knowr.devices import DeviceError
@@ -444,13 +444,13 @@ def _needing(endpoint: Callable, need: str, user: bool) -> Callable:
     return checked
 
 
-def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_HOSTS, adapter: "Adapter | None" = None, ui: "WebUI | None" = None) -> ASGIApp:
+def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_HOSTS, mcp: "MCPServer | None" = None, ui: "WebUI | None" = None) -> ASGIApp:
     """The API for one listener."""
     routes = [Route(path, _needing(endpoint, need, False), methods=[method]) for method, path, endpoint, need in ROUTES + (SIGN_IN_ROUTES if local else PORT_ROUTES)]
     if local:
         routes += [Route(path, _needing(endpoint, need, True), methods=[method]) for method, path, endpoint, need in ADMIN_ROUTES]
     app = Starlette(routes=routes, exception_handlers=EXCEPTION_HANDLERS)
     app.state.service = service
-    app.state.adapter = adapter
+    app.state.mcp = mcp
     app.state.ui = ui
     return AccessLog(Guard(app, service, local=local, hosts=hosts), "socket" if local else "port", service)

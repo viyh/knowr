@@ -1,4 +1,4 @@
-"""The adapter uses only knowr's public API, never its code, so it can move to its own repo."""
+"""The server uses only knowr's public API, never its code, so it can move to its own repo."""
 
 import ast
 import re
@@ -19,11 +19,11 @@ def top_level_imports(package: Path) -> set[str]:
     return names
 
 
-def test_adapter_source_imports_no_core():
+def test_server_source_imports_no_core():
     assert "knowr" not in top_level_imports(ROOT / "src" / "knowr_mcp")
 
 
-def test_adapter_declares_no_core_dependency():
+def test_server_declares_no_core_dependency():
     dependencies = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
     names = {re.split(r"[<>=!~;\[ ]", d, maxsplit=1)[0].lower() for d in dependencies}
     assert "knowr" not in names

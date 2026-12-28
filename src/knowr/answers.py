@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from knowr.models import Reply, backend, key
+from knowr.models import Reply, asker, key
 from knowr.pages import KINDS, page_path
 from knowr.worksheets import halve
 
@@ -100,7 +100,7 @@ class Outcome:
 def distill(
     client, space: str, name: str, entry: dict, change: str, guide: str, schema: dict, before_call: Callable[[], None] | None = None
 ) -> Outcome:
-    """Distills a queued change with a backend. A backend whose answers keep failing leaves the change queued.
+    """Distills a queued change with a model. A model whose answers keep failing leaves the change queued.
 
     Each retry sends the prompt with only the last answer and what was wrong with it, so the conversation doesn't
     grow past the model's context on a large worksheet, and asks for only the fixes, which are worked into the last
@@ -109,14 +109,14 @@ def distill(
     part's answer and its problems. An answer that stops at the output limit has its lines split in two, each asked
     for on its own, until a part is a single line. When a part's fixes stay unusable, its last answer is submitted
     again as it was, so the last try can still keep what passes. The outcome carries every reply and each submission's problems.
-    before_call runs before each request to the backend, and may raise to stop."""
+    before_call runs before each request to the model, and may raise to stop."""
     sheet = client.post("s", space, "distill", body={"change": change})
     if str(sheet.get("instructions")).startswith("defrag/"):
         guide, schema = client.get("schema", "defrag")["text"], client.get("schema", "defrag-operations")
         items = schema["properties"]["operations"]["items"]
         items["anyOf"] = [item for item in items["anyOf"] if item["$ref"].rpartition("/")[2] in sheet["answer_with"]]
     parts: list[list[dict] | None] = list(sheet.get("parts") or [None])
-    asking = _Asking(backend(name, entry), entry, before_call, SAFETY_CALLS * len(parts), whole=len(parts) > 1)
+    asking = _Asking(asker(name, entry), entry, before_call, SAFETY_CALLS * len(parts), whole=len(parts) > 1)
     agent = name if entry["adapter"] == "command" else f"{name} ({entry['model']})"
     started = time.monotonic()
     submitted: list[dict] = []
@@ -179,7 +179,7 @@ def distill(
 
 
 class _Asking:
-    """Asks a backend for usable answers: JSON objects, with fixes worked into the answer they fix. An unusable answer
+    """Asks a model for usable answers: JSON objects, with fixes worked into the answer they fix. An unusable answer
     is sent back with why, up to LOCAL_TRIES for each part, and the requests stop at a safety limit. For a part of a
     split worksheet (whole), an answer also needs an operations list, since the parts' lists are joined."""
 

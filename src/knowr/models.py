@@ -32,11 +32,11 @@ KEY_FILE_LIMIT = 4096
 
 
 class ModelError(Exception):
-    """A backend that can't be used or didn't answer."""
+    """A model that can't be used or didn't answer."""
 
 
 class NoAnswer(ModelError):
-    """A backend took the request but didn't answer in time."""
+    """A model took the request but didn't answer in time."""
 
 
 @dataclass(frozen=True)
@@ -71,15 +71,15 @@ WAITED = Waited()
 
 
 def load(data: Path) -> dict[str, dict]:
-    """The backends named in models.yaml, by name."""
+    """The models named in models.yaml, by name."""
     path = data / FILE
     if not path.exists():
-        raise ModelError(f"there's no {FILE} in the data folder; add one to name model backends (see docs/distill.md)")
+        raise ModelError(f"there's no {FILE} in the data folder; add one to name models (see docs/distill.md)")
     return load_file(path)
 
 
 def load_file(path: Path) -> dict[str, dict]:
-    """The backends named in a models file, by name, with defaults filled in. One that names a tool gets the runner's
+    """The models named in a models file, by name, with defaults filled in. One that names a tool gets the runner's
     address and key file."""
     loaded = files.load_yaml(path, "models", path.name)
     entries, runner = loaded["models"], loaded.get("runner", {}).get("url", RUNNER)
@@ -112,11 +112,11 @@ def load_file(path: Path) -> dict[str, dict]:
 
 
 def on_runner(entry: dict) -> bool:
-    """Whether the host runner answers for this backend: its adapter names a tool."""
+    """Whether the host runner answers for this model: its adapter names a tool."""
     return entry["adapter"] not in ("openai", "command", *SEARCH)
 
 
-def backend(name: str, entry: dict) -> Callable[[list[dict]], Reply]:
+def asker(name: str, entry: dict) -> Callable[[list[dict]], Reply]:
     ask = _command if entry["adapter"] == "command" else _openai
 
     def complete(messages: list[dict]) -> Reply:
@@ -127,7 +127,7 @@ def backend(name: str, entry: dict) -> Callable[[list[dict]], Reply]:
 
 
 def check(name: str, entry: dict) -> None:
-    """Raises ModelError if a backend's key can't be read, or if it needs the runner and that isn't running or doesn't
+    """Raises ModelError if a model's key can't be read, or if it needs the runner and that isn't running or doesn't
     allow its adapter and model. A runner that's busy with another request passes."""
     if entry["adapter"] == "command":
         return
@@ -139,7 +139,7 @@ def check(name: str, entry: dict) -> None:
 
 
 def memory(entry: dict) -> dict | None:
-    """The bytes Ollama uses for a backend's model: in memory, how much of that is on the GPU, and on disk. The first two
+    """The bytes Ollama uses for a model: in memory, how much of that is on the GPU, and on disk. The first two
     are 0 when it isn't loaded. None when Ollama doesn't answer. Raises ModelError if the server isn't Ollama."""
     url = urllib.parse.urlsplit(entry["url"])
 
@@ -197,7 +197,7 @@ def _openai(name: str, entry: dict, messages: list[dict]) -> Reply:
 
 
 def post(name: str, entry: dict, route: str, body: dict, timeout: int) -> Any:
-    """The JSON answer to a POST to one of the backend's routes, with its key."""
+    """The JSON answer to a POST to one of the model's routes, with its key."""
     headers = {"Content-Type": "application/json"}
     held = key(name, entry)
     if held:

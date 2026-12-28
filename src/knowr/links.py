@@ -182,7 +182,7 @@ class Links:
     def _client(self, link: Link, token: str | None = None) -> RemoteClient:
         authority = self._authority(link.id)
         client = RemoteClient(link.url, token_in(self._token(link.id)) if token is None else token, TIMEOUT, authority if authority.exists() else None)
-        client.agent = client.agent.replace("knowr-cli", "knowr-link")
+        client.user_agent = client.user_agent.replace("knowr-cli", "knowr-link")
         return client
 
     def copies(self) -> list[Copy]:

@@ -12,7 +12,7 @@ from typing import Any
 
 from knowr import __version__, hooks
 from knowr.agents import AGENTS, WITH_HOOKS
-from knowr.client import Client, ServiceError, Unreachable, from_env, sender, sign_in_file
+from knowr.client import Client, ServiceError, Unreachable, from_env, sign_in_file, user_agent
 from knowr.files import preset_names
 from knowr.permissions import ASK, CLIENT_TYPES, IN_SPACE, PERMISSIONS
 from knowr.projects import alike
@@ -198,7 +198,7 @@ def build_parser() -> argparse.ArgumentParser:
     distill.add_argument("--change", help="the queued change to distill (default: the oldest)")
     distill.add_argument("--worksheet", help="submit operations for this worksheet")
     distill.add_argument("--ops", metavar="FILE", help="the operations to submit, as JSON, or - for standard input")
-    distill.add_argument("--model", metavar="NAME", help="distill with a model backend named in models.yaml")
+    distill.add_argument("--model", metavar="NAME", help="distill with a model named in models.yaml")
     distill.add_argument("--all", action="store_true", help="with --model, distill every queued change, one at a time")
     distill.add_argument("--watch", action="store_true", help="keep distilling queued changes as they arrive, with the model chosen with knowr model use")
     distill.add_argument("--every-space", action="store_true", help="with --watch, distill queued changes in every space, not only --space")
@@ -207,9 +207,9 @@ def build_parser() -> argparse.ArgumentParser:
     distill.add_argument("--mounts", action="store_true", help="print the files knowr-distill mounts from the data folder")
     distill.add_argument("--check", action="store_true", help="say what's wrong if the model chosen with knowr model use can't distill")
 
-    model = commands.add_parser("model", help="list the model backends in models.yaml, or choose the ones that distill and search")
+    model = commands.add_parser("model", help="list the models in models.yaml, or choose the ones that distill and search")
     model_actions = model.add_subparsers(dest="action", metavar="ACTION", required=True)
-    model_actions.add_parser("list", help="list model backends, never a key's value")
+    model_actions.add_parser("list", help="list models, never a key's value")
     use = model_actions.add_parser("use", help="choose the model that distills, or searches, or show it")
     use.add_argument("name", nargs="?", help="a model named in models.yaml (default: show the chosen one)")
     use.add_argument("--space", action="append", default=[], metavar="S", dest="spaces", help="a space to send a hosted model, and no other but the ones named; repeat for more")
@@ -272,7 +272,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def run_mcp(args: list[str]) -> int:
-    """Replaces this process with the knowr-mcp adapter."""
+    """Replaces this process with the knowr-mcp server."""
     try:
         os.execvp("knowr-mcp", ["knowr-mcp", *args])
     except FileNotFoundError:
@@ -282,7 +282,7 @@ def run_mcp(args: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    # Everything after "mcp" belongs to the adapter.
+    # Everything after "mcp" belongs to knowr-mcp.
     if argv[:1] == ["mcp"]:
         return run_mcp(argv[1:])
     parser = build_parser()
@@ -887,7 +887,7 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
         raise UsageError(f"can't read {error.filename}: {error.strerror}") from None
     except (vacuum.VacuumError, FileError, ValueError) as error:
         raise UsageError(str(error)) from None
-    client.agent = sender("knowr-vacuum") if args.watch else sender("knowr-cli", "knowr-vacuum")
+    client.user_agent = user_agent("knowr-vacuum") if args.watch else user_agent("knowr-cli", "knowr-vacuum")
     _service_timezone(client)
     if args.watch:
         stop = vacuum.stop_on_signals()
@@ -1113,7 +1113,7 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
     keep = Path(args.keep_failed) if args.keep_failed is not None else None
     if keep is not None and not keep.is_dir():
         raise UsageError(f"--keep-failed needs a folder that exists: {keep}")
-    client.agent = sender("knowr-distill")
+    client.user_agent = user_agent("knowr-distill")
     root = Instance.from_env().root
     path = root / FILE
     started = _signature(path)
@@ -1200,7 +1200,7 @@ def _distill_with_model(args: argparse.Namespace, client: Client) -> int:
     from knowr.choice import hosted
     from knowr.models import ModelError
 
-    client.agent = sender("knowr-cli", "knowr-distill")
+    client.user_agent = user_agent("knowr-cli", "knowr-distill")
     entry = _entry(args.model)
     if hosted(entry):
         space, picked = _known_space(client, args.space), client.get("model")

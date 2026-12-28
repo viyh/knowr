@@ -19,7 +19,7 @@ def test_no_command_prints_help(capsys):
     assert "usage: knowr" in capsys.readouterr().err
 
 
-def test_mcp_runs_the_adapter_with_its_arguments(monkeypatch):
+def test_mcp_runs_the_server_with_its_arguments(monkeypatch):
     calls = []
 
     def fake_execvp(file, args):
@@ -32,7 +32,7 @@ def test_mcp_runs_the_adapter_with_its_arguments(monkeypatch):
     assert calls == [("knowr-mcp", ["knowr-mcp", "--version"])]
 
 
-def test_mcp_without_the_adapter(monkeypatch, capsys):
+def test_mcp_without_the_server(monkeypatch, capsys):
     def missing(file, args):
         raise FileNotFoundError(file)
 

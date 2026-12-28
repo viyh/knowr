@@ -37,7 +37,7 @@ class SettingsError(Exception):
 
 
 def old(agent: str, container: str, url: str, fresh: bool, text: str, path: str, name: str = NAME) -> tuple[str | None, str]:
-    """The command that takes out knowr's tools, if knowr set them up to start its adapter in the container or for
+    """The command that takes out knowr's tools, if knowr set them up to start its MCP server in the container or for
     another address, or if they hold a token that a fresh one replaces."""
     server = _servers(agent, text, path).get(name)
     before = ["docker", "exec", "-i", container, "knowr", "mcp"]

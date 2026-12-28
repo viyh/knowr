@@ -63,12 +63,12 @@ flowchart LR
 
 ```
 
-- **One container, one data folder.** No database server and no queue. The service starts the MCP adapter, and the web UI when it's on, as child processes.
+- **One container, one data folder.** No database server and no queue. The service starts the MCP server, and the web UI when it's on, as child processes.
 - **Local by default.** The installer opens both ports on this computer only: one for agents and scripts, and one for the [web UI](using-knowr.md#the-web-ui).
 - **Everything says who it is.** A person signs in with a username and password. Each program is a [client](connecting-agents.md#each-agents-id-and-token) with a token of its own, belongs to a user, and may do only what it was given. knowr checks both on every request.
 - **Every part reports in.** The vacuum, the models that distill, and MCP sessions tell knowr how they're doing through the same socket, and the web UI's Health page shows it live. Nothing needs access to Docker.
 - **Git is the source of truth.** Each space is a git repo of Markdown pages and raw sources. The DuckDB index is a cache: delete it, and knowr rebuilds it from git.
-- **Search runs inside, and interpreting doesn't.** Search is full-text (BM25), plus a small model in the image that finds claims [by meaning](search.md), on the CPU and with no network, unless you choose one that a server runs. Interpreting sources is done by the calling agent, or by a model backend you name, guided by a worksheet, and knowr checks and applies the answer.
+- **Search runs inside, and interpreting doesn't.** Search is full-text (BM25), plus a small model in the image that finds claims [by meaning](search.md), on the CPU and with no network, unless you choose one that a server runs. Interpreting sources is done by the calling agent, or by a model you name, guided by a worksheet, and knowr checks and applies the answer.
 
 ## What happens to a source
 

@@ -73,7 +73,7 @@ knowr model use sonnet --space me --space kiln-app
 - **A new space isn't sent to it.** When you make one, knowr says so, and how to add it. What a space that isn't picked is told waits in its queue, and can still be searched.
 - **Switching to another model** forgets them, so you pick again.
 
-A model counts as hosted when its server is outside your own network, or when a tool on your computer runs it, since that may send text on. knowr can't tell where a program set with `adapter: command` sends what it's given, so it treats one as local.
+A model counts as hosted when its server is outside your own network, or when a command-line tool on your computer runs it, since that may send text on. knowr can't tell where a program set with `adapter: command` sends what it's given, so it treats one as local.
 
 ## Other models
 
@@ -82,11 +82,11 @@ A model counts as hosted when its server is outside your own network, or when a 
 - **Any program** that reads the prompt on standard input and prints the answer works with `adapter: command`, which can only be set in `models.yaml`.
 - **[Search models](search.md)** are in the same list, but can't distill.
 
-[The spec](../spec/04-store.md#model-backends) has every field.
+[The spec](../spec/04-store.md#models) has every field.
 
 ## A command-line model on your computer
 
-A model CLI installed on your computer, such as Claude Code, can distill too. Add it on the Configuration page, or name it in `models.yaml` with the tool as its adapter; it needs no URL and no key:
+A model CLI installed on your computer, such as Claude Code, can distill too. Add it on the Configuration page, or name it in `models.yaml` with `claude-code` as its adapter; it needs no URL and no key:
 
 ```yaml
   sonnet:
@@ -104,7 +104,7 @@ git clone https://github.com/viyh/knowr.git ~/knowr-repo
 
 The runner is a [uv](https://docs.astral.sh/uv/) script that answers knowr on loopback and runs the tool. It needs no setup: it knows `claude-code`, and makes its key, `runner.key`, in knowr's data folder. What Claude Code distills goes to Anthropic and counts against your plan or API account, so set `daily_limit` for unattended distilling.
 
-To add a tool, or change a setting, write `~/.config/knowr/runner.yaml`, which no container can see or change. Every field but `version` is optional:
+To add a command-line tool, or change a setting, write `~/.config/knowr/runner.yaml`, which no container can see or change. Every field but `version` is optional:
 
 ```yaml
 version: 0

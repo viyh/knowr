@@ -1,4 +1,4 @@
-"""The programs the service runs as child processes: the web UI on a port of its own, and the MCP adapter on a socket."""
+"""The programs the service runs as child processes: the web UI on a port of its own, and the MCP server on a socket."""
 
 import contextlib
 import http.client
@@ -73,20 +73,20 @@ class WebUI(Child):
         return cls(command, api_socket, int(text))
 
 
-class Adapter(Child):
+class MCPServer(Child):
     """knowr-mcp serving MCP over HTTP on its own socket, as a child process. The port passes /mcp to it after its
-    checks, and the adapter's tools call the port with the caller's token. A request that finds it stopped starts it
+    checks, and the server's tools call the port with the caller's token. A request that finds it stopped starts it
     again."""
 
     WAIT = 15.0
     TIMEOUT = 600.0
 
     def __init__(self, command: str, path: Path, api_socket: Path, port: int, token: str):
-        super().__init__("the MCP adapter", [command, "--http", str(path)], {"KNOWR_SOCKET": str(api_socket), "KNOWR_PORT": str(port), "KNOWR_TOKEN": token})
+        super().__init__("the MCP server", [command, "--http", str(path)], {"KNOWR_SOCKET": str(api_socket), "KNOWR_PORT": str(port), "KNOWR_TOKEN": token})
         self.path = path
 
     @classmethod
-    def find(cls, path: Path, api_socket: Path, port: int, token: str) -> "Adapter | None":
+    def find(cls, path: Path, api_socket: Path, port: int, token: str) -> "MCPServer | None":
         command = shutil.which("knowr-mcp")
         if command is None:
             log.info("MCP over HTTP is off: the knowr-mcp package isn't installed")
@@ -98,12 +98,12 @@ class Adapter(Child):
             self.path.unlink()
 
     def forward(self, method: str, headers: dict[str, str], body: bytes) -> tuple[int, list[tuple[str, str]], bytes]:
-        """Passes one request to the adapter and returns its status, headers, and body."""
+        """Passes one request to the server and returns its status, headers, and body."""
         self.start()
         deadline = time.monotonic() + self.WAIT
         while not self.path.exists():
             if time.monotonic() >= deadline or (self.process is not None and self.process.poll() is not None):
-                raise ConnectionRefusedError(f"the MCP adapter didn't open {self.path}")
+                raise ConnectionRefusedError(f"the MCP server didn't open {self.path}")
             time.sleep(0.05)
         connection = UnixConnection(str(self.path), self.TIMEOUT)
         try:

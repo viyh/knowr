@@ -20,7 +20,7 @@ from knowr.activity import MOST, PAGE, USED_DAYS, Filter
 from knowr.agents import AGENTS, WITH_HOOKS
 from knowr.ask import Narrow
 from knowr.callers import ADMIN, NOTHING, Caller
-from knowr.children import Adapter
+from knowr.children import MCPServer
 from knowr.clients import Client, ClientError
 from knowr.devices import Device, DeviceError
 from knowr.instance import Space, SpaceError, SpaceTaken, current_timezone, is_page_path
@@ -1281,10 +1281,10 @@ async def health_report(request: Request) -> JSONResponse:
     if not caller.may(ADMIN) and not (caller.client and body.get("part") == CLIENT_TYPES[caller.client.type].part):
         raise ApiError(403, f"this caller can't report on {body.get('part')}")
     sent_by(record, caller)
-    sender = {name: getattr(record, name) for name in ("client", "client_version", "client_id", "client_name", "interface", "session", "user", "user_id")}
+    reported_by = {name: getattr(record, name) for name in ("client", "client_version", "client_id", "client_name", "interface", "session", "user", "user_id")}
     if isinstance(body.get("state"), dict):
         body["state"] = await run_in_threadpool(service.by_id, body["state"], caller)
-    return JSONResponse(service.health.report(body, sender, caller.device is not None and not caller.device.here))
+    return JSONResponse(service.health.report(body, reported_by, caller.device is not None and not caller.device.here))
 
 
 @records("disconnect")
@@ -1416,17 +1416,17 @@ MCP_RESPONSE_HEADERS = ("content-type", "mcp-session-id", "mcp-protocol-version"
 
 
 async def mcp_endpoint(request: Request) -> Response:
-    adapter: Adapter | None = request.app.state.adapter
-    if adapter is None:
+    mcp: MCPServer | None = request.app.state.mcp
+    if mcp is None:
         raise ApiError(404, "MCP over HTTP is off: the knowr-mcp package isn't installed")
     body = await _raw_body(request)
     headers = {name: value for name in MCP_REQUEST_HEADERS if (value := request.headers.get(name)) is not None}
     headers["Knowr-Tools"] = " ".join(_tools(request.state.caller))
     try:
-        status, answer_headers, data = await run_in_threadpool(adapter.forward, request.method, headers, body)
+        status, answer_headers, data = await run_in_threadpool(mcp.forward, request.method, headers, body)
     except OSError:
-        log.exception("passing a request to the MCP adapter failed")
-        raise ApiError(502, "the MCP adapter isn't answering; the service log has the details") from None
+        log.exception("passing a request to the MCP server failed")
+        raise ApiError(502, "the MCP server isn't answering; the service log has the details") from None
     kept = {name: value for name, value in answer_headers if name.lower() in MCP_RESPONSE_HEADERS}
     return Response(data, status, headers=kept)
 

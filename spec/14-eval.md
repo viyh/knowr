@@ -71,7 +71,7 @@ Cases are run through the worksheet by whichever agent is in use. Scores are rep
 | Long document | 1 | covered or skipped, grounded |
 
 
-**Runner:** `scripts/eval` builds each case's space in a throwaway folder, sends the source, and has a backend from `models.yaml` answer each worksheet, then grades the result. A CLI on the host, such as Claude Code, answers through `scripts/knowr-runner` like any other backend. Every model gets the same prompt: the interpretation guide, the operations schema, and the worksheet. Results go in a gitignored `eval/results/`, with the model, its settings, tries, and time per case.
+**Runner:** `scripts/eval` builds each case's space in a throwaway folder, sends the source, and has a model from `models.yaml` answer each worksheet, then grades the result. A CLI on the host, such as Claude Code, answers through `scripts/knowr-runner` like any other model. Every model gets the same prompt: the interpretation guide, the operations schema, and the worksheet. Results go in a gitignored `eval/results/`, with the model, its settings, tries, and time per case.
 
 ## Ask eval
 
@@ -133,5 +133,5 @@ expect:
 These cases test the whole path, from a person's files to what a session gets: files change over several days, the vacuum collects them, a model distills them, and upkeep runs, with nobody approving anything.
 
 - `eval/everyday/<id>.yaml`: one case per file. Each has the files at the start and, for each day, the files written, changed, or deleted, and what knowr must and must not say afterward, in all its claims and in a session in a given folder.
-- **Runner:** `scripts/everyday --model NAME [CASE ...]` lays out each case's files in a throwaway home folder, and runs the vacuum, distilling, and upkeep on them with a backend from `models.yaml`. `--jobs` runs several at once.
+- **Runner:** `scripts/everyday --model NAME [CASE ...]` lays out each case's files in a throwaway home folder, and runs the vacuum, distilling, and upkeep on them with a model from `models.yaml`. `--jobs` runs several at once.
 - **Grading is deterministic,** from words that must or must not appear. Results go in `eval/results/`.

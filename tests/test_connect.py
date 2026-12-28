@@ -99,7 +99,7 @@ def walk(value):
         yield from walk(item)
 
 
-def test_claude_desktop_starts_the_adapter_with_a_token():
+def test_claude_desktop_starts_the_mcp_server_with_a_token():
     first, second = steps_of("claude-desktop")
     assert first == 'knowr client add --number --tool claude-desktop'
     assert json.loads(second) == {"mcpServers": {"knowr": {"command": "docker", "args": ["exec", "-i", "--env", "KNOWR_TOKEN", "knowr", "knowr", "mcp"], "env": {"KNOWR_TOKEN": "TOKEN"}}}}

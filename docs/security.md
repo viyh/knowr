@@ -54,7 +54,7 @@ config:
 flowchart LR
   admin("You, in a browser<br/>or a terminal") -->|"username and password"| api("knowr API")
   local("Agents on<br/>this computer") -->|"127.0.0.1:8765, token"| api
-  remote("Other machines") -->|"TLS 1.3"| proxy("TLS proxy")
+  remote("Other devices") -->|"TLS 1.3"| proxy("TLS proxy")
   proxy -->|"token"| api
 
   classDef client fill:#4a5568,stroke:#4a5568,color:#f8fafc

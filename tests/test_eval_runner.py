@@ -1,4 +1,4 @@
-"""The eval runner: a case run end to end with a stand-in backend, and the grading rules."""
+"""The eval runner: a case run end to end with a stand-in model, and the grading rules."""
 
 import importlib.util
 import json
