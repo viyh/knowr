@@ -15,13 +15,13 @@ MAX_FOLDER = 4096
 
 RULES = """
 SELECT v.claim_id, v.page, v.section, list(DISTINCT r.origin_project) FILTER (WHERE r.origin_tool = 'projects' AND r.origin_project IS NOT NULL),
-    coalesce(bool_or((r.trust = 'owner' OR list_contains(?, r.origin_label)) AND r.origin_tool IS DISTINCT FROM 'projects'), false),
+    coalesce(bool_or((r.trust = 'user' OR list_contains(?, r.origin_label)) AND r.origin_tool IS DISTINCT FROM 'projects'), false),
     list(DISTINCT [r.origin_path, coalesce(r.origin_project, '')]) FILTER (WHERE r.origin_path IS NOT NULL AND list_contains(?, r.origin_label))
 FROM current_claim v LEFT JOIN claim_source s ON s.claim_id = v.claim_id LEFT JOIN raw_source r ON r.path = s.raw_path GROUP BY ALL
 """
 WROTE = """
 SELECT s.claim_id, s.raw_path, r.origin_tool, r.origin_device, coalesce(list_contains(?, r.origin_label), false) FROM claim_source s JOIN raw_source r ON r.path = s.raw_path
-WHERE NOT s.kept AND (list_contains(?, r.origin_label) OR r.trust = 'owner')
+WHERE NOT s.kept AND (list_contains(?, r.origin_label) OR r.trust = 'user')
 """
 LOADED, INSTRUCTED, TOLD = 0, 1, 2
 """Where a person wrote a claim: in instructions that the session's own tool loads on its own device, in others that

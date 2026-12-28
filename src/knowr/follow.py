@@ -114,7 +114,7 @@ def _within(line: str, text: str) -> bool:
 
 def look(space: Space, index: Index) -> Standing:
     """What claims cite, and what the files they cite say now."""
-    labels = set(approvals.your_files(space.approvals))
+    labels = set(approvals.user_files(space.approvals))
     found = Standing()
     with index.reading() as snapshot:
         con = snapshot.con
@@ -129,7 +129,7 @@ def look(space: Space, index: Index) -> Standing:
         newest: dict[File, tuple] = {}
         for path, blob, trust, tool, origin, label, _, deleted, uncollected, received, status, project, device in rows:
             file = (tool or "", origin, device or "") if origin else None
-            of[path] = (file, trust == "owner" or label in labels, project if tool == approvals.PROJECTS else None)
+            of[path] = (file, trust == "user" or label in labels, project if tool == approvals.PROJECTS else None)
             if file is None:
                 continue
             if label in labels:
@@ -303,7 +303,7 @@ def to_check(space: Space, index: Index) -> list[Group]:
         facts = claim_info(snapshot.con, space.approvals, space.senders)
         yours, dates = {claim_id for claim_id, info in facts.items() if info.yours}, {claim_id: info.since for claim_id, info in facts.items() if not info.yours}
         rows, skip, looked = close.claims(snapshot.con) + close.reworded(snapshot.con, yours), disputed(snapshot.con), before(space, snapshot.con)
-        settings, rules = snapshot.config, projects.rules(snapshot.con, approvals.your_files(space.approvals))
+        settings, rules = snapshot.config, projects.rules(snapshot.con, approvals.user_files(space.approvals))
     _, partly = taken_out(standing)
     found = [
         Group("check", (claim_id,), gone=new, still=still)

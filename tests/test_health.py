@@ -227,7 +227,7 @@ def test_a_part_that_starts_or_ends_is_recorded(tmp_path, clock):
 def test_a_pause_reaches_its_watcher_and_outlives_a_restart_and_a_switch(kept, tmp_path):
     kept.report(report(1))
     assert kept.control("pause", "distill") == "distilling"
-    assert kept.report(report(1)) == {"paused": True, "restart": False, "again": []}
+    assert kept.report(report(1)) == {"paused": True, "restart": False, "retry": []}
     assert kept.snapshot()["problems"] == [] and [part["paused"] for part in kept.snapshot()["parts"]] == [True]
     again = Health(tmp_path, tmp_path / "paused.yaml")
     assert again.report(report(3, state={"name": "claude"}))["paused"] is True
@@ -280,7 +280,7 @@ def test_pausing_one_folder_of_the_vacuum(kept, tmp_path):
     state = {"folders": [{"name": "notes"}, {"name": "codex"}]}
     kept.report(report(1, "vacuum", state))
     assert kept.control("pause", "vacuum", "notes") == "vacuuming notes"
-    assert kept.report(report(1, "vacuum", state)) == {"folders": ["notes"], "paused": False, "restart": False, "again": []}
+    assert kept.report(report(1, "vacuum", state)) == {"folders": ["notes"], "paused": False, "restart": False, "retry": []}
     [part] = kept.snapshot()["parts"]
     assert part["paused"] is False and part["held"] == ["notes"]
     kept.control("pause", "vacuum")
@@ -368,7 +368,7 @@ def test_a_removed_client_leaves_no_vacuum_behind(kept):
 
 
 def test_a_reporter_hears_which_folders_wait():
-    with Reporter(lambda body: {"folders": ["notes"], "paused": False, "restart": False, "again": []}, "vacuum", every=30) as tell:
+    with Reporter(lambda body: {"folders": ["notes"], "paused": False, "restart": False, "retry": []}, "vacuum", every=30) as tell:
         tell(files=1)
         assert tell.hold() is False and tell.folders == {"notes"}
 
@@ -385,13 +385,13 @@ def test_pausing_distilling_and_the_vacuum(kept):
 def test_a_restart_is_a_problem_only_if_the_watcher_doesnt_come_back(kept, clock):
     kept.report(report(1))
     kept.control("restart", "distill")
-    assert kept.report(report(1)) == {"paused": False, "restart": True, "again": []}
+    assert kept.report(report(1)) == {"paused": False, "restart": True, "retry": []}
     kept.report(report(1, ending=True))
     assert kept.snapshot()["problems"] == [] and kept.snapshot()["parts"][0]["overdue"] is False
     clock.now += health.RESTART_TIME + 1
     assert kept.snapshot()["parts"][0]["overdue"] is True
     assert kept.snapshot()["problems"] == ["Distilling with qwen stopped to restart, and hasn't started again"]
-    assert kept.report(report(2)) == {"paused": False, "restart": False, "again": []}
+    assert kept.report(report(2)) == {"paused": False, "restart": False, "retry": []}
     assert kept.snapshot()["problems"] == []
 
 
@@ -423,7 +423,7 @@ def test_a_change_is_set_aside_once_every_model_there_gave_up_on_it(kept):
     kept.report(report(2, state=gave_up("c0000000b")))
     kept.report(report(3, state=gave_up(space="other")))
     assert kept.set_aside("me") == {"c0000000b"}
-    kept.try_again("me", "c0000000b")
+    kept.retry_change("me", "c0000000b")
     assert kept.set_aside("me") == set()
 
 
@@ -431,23 +431,23 @@ def test_trying_a_change_again_reaches_the_model_that_gave_up_on_it(kept):
     stuck = {"name": "qwen", "failures": [{"space": "me", "change": "c0000000a"}, {"space": "me", "change": "c0000000b"}]}
     kept.report(report(1, state=stuck))
     kept.report(report(2, state={"name": "claude", "failures": []}))
-    assert kept.try_again("me", "c0000000a") == ["qwen"]
-    assert kept.report(report(1, state=stuck))["again"] == [["me", "c0000000a"]]
-    assert kept.report(report(2, state={"name": "claude"}))["again"] == []
-    assert [part["again"] for part in kept.snapshot()["parts"]] == [[["me", "c0000000a"]], []]
-    assert kept.report(report(1, state={"name": "qwen", "failures": stuck["failures"][1:]}))["again"] == []
+    assert kept.retry_change("me", "c0000000a") == ["qwen"]
+    assert kept.report(report(1, state=stuck))["retry"] == [["me", "c0000000a"]]
+    assert kept.report(report(2, state={"name": "claude"}))["retry"] == []
+    assert [part["retry"] for part in kept.snapshot()["parts"]] == [[["me", "c0000000a"]], []]
+    assert kept.report(report(1, state={"name": "qwen", "failures": stuck["failures"][1:]}))["retry"] == []
     for space, change in (("me", "c0000000a"), ("other", "c0000000b")):
         with pytest.raises(HealthError, match="no running model gave up on that change"):
-            kept.try_again(space, change)
+            kept.retry_change(space, change)
 
 
 def test_a_reporter_hands_over_changes_to_try_again_once_and_they_end_its_wait():
-    answer = {"again": [["me", "c0000000a"]]}
+    answer = {"retry": [["me", "c0000000a"]]}
     with Reporter(lambda body: answer, "distill", every=30) as tell:
         tell(name="qwen")
         tell.wait(30, threading.Event())
-        answer["again"] = []
-        assert tell.take_again() == {("me", "c0000000a")} and tell.take_again() == set()
+        answer["retry"] = []
+        assert tell.take_retries() == {("me", "c0000000a")} and tell.take_retries() == set()
 
 
 def test_a_reporter_takes_its_answers_and_a_pause_or_restart_ends_its_wait():

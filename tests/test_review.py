@@ -540,7 +540,7 @@ def test_instructions_skipped_from_your_own_files_apply_with_a_note(fixture_spac
     assert f"Knowr-Approvals: applied ({OWN_INSTRUCTION}; pages/reference/hosts.md (reference) is auto)\n" in message
     assert submitted(space, index, theirs, "nuc3 runs AdGuard", [{**ZIGBEE, "text": "nuc3 runs AdGuard."}], [STEER])["status"] == "waiting"
 
-    space = with_approvals(space, WAIT_INSTRUCTIONS.replace("own_instructions: [user-instructions, user-rules, auto-memory]", "own_instructions: []"))
+    space = with_approvals(space, WAIT_INSTRUCTIONS.replace("instruction_files: [user-instructions, user-rules, auto-memory]", "instruction_files: []"))
     [again] = intake.tell_batch(space, [own_memory("pi.md", STEERED.replace("nuc2", "nuc1"))], channel="vacuum", budget=6000, now=NOW.replace(minute=31))["changes"]
     held = {**ZIGBEE, "text": "nuc1 runs Zigbee2MQTT."}
     assert submitted(space, index, again, "nuc1 runs Zigbee2MQTT", [held], [STEER])["status"] == "waiting"

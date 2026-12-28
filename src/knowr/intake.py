@@ -186,7 +186,7 @@ class _Batch:
         self.seen = {item.path: item for item in everything}
         """The sources that were stored by then, by path."""
         stored = [item for item in everything if item.path not in gone]
-        labels = approvals.your_files(self.space.approvals)
+        labels = approvals.user_files(self.space.approvals)
         for position, item in enumerate(self.items):
             origin = item.origin or {}
             place = (origin.get("tool"), origin.get("path"))

@@ -1031,7 +1031,7 @@ def _space_rules(read: Read, tool: str | None, device: str | None) -> list[tuple
         WHERE d.kind = 'claim' AND d.claim_id IN (SELECT claim_id FROM can_rule) ORDER BY d.page, d.section, d.line_from
         """
     ).fetchall()
-    wrote = projects.wrote(snapshot.con, snapshot.your_files, project, tool, device)
+    wrote = projects.wrote(snapshot.con, snapshot.user_files, project, tool, device)
 
     def rank(row: tuple) -> int | None:
         where, policy = wrote.get(row[2]), row[5] == "policy"

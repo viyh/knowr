@@ -1131,7 +1131,7 @@ async def show_health(request: Request) -> JSONResponse:
         if part["part"] == "distill":
             part["state"] = {**part["state"], "queue": await run_in_threadpool(service.queued, part["state"], None if whole else _user(caller).spaces)}
         part["state"] = await run_in_threadpool(service.named, part["state"])
-        part["again"] = [[names.get(space, space), change] for space, change in part["again"]]
+        part["retry"] = [[names.get(space, space), change] for space, change in part["retry"]]
     found["container"] = service.container
     found["client_types"] = {name: asdict(kind) for name, kind in CLIENT_TYPES.items()}
     found |= await run_in_threadpool(service.used)
@@ -1167,7 +1167,7 @@ def _own_parts(parts: list[dict], user: User, clients: list[Client]) -> list[dic
     for part in parts:
         if part["part"] == "distill" and part["client"] not in elsewhere:
             state = {name: [item for item in value if sees(item)] if name in ("failures", "runs") else value for name, value in part["state"].items() if name != "problem" and (name != "working" or sees(value))}
-            own.append({**part, "state": {**state, "given_up": len(state.get("failures") or [])}, "again": [key for key in part["again"] if user.may(VIEW, key[0])]})
+            own.append({**part, "state": {**state, "given_up": len(state.get("failures") or [])}, "retry": [key for key in part["retry"] if user.may(VIEW, key[0])]})
     return own
 
 
@@ -1297,11 +1297,11 @@ async def disconnect_session(request: Request) -> JSONResponse:
 
 
 @records("retry")
-async def try_again(request: Request) -> JSONResponse:
+async def retry_change(request: Request) -> JSONResponse:
     service, _ = _context(request)
     body = _fields(await _body(request), {"space": (str,), "change": (str,)})
     space = await run_in_threadpool(service.instance.space, body.get("space") or "")
-    names = service.health.try_again(space.id, body.get("change") or "")
+    names = service.health.retry_change(space.id, body.get("change") or "")
     _about(request, space)
     record = _record(request)
     record.changes, record.targets = [body["change"]], names

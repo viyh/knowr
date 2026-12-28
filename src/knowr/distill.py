@@ -114,7 +114,7 @@ class Attempt:
         with index.reading() as snapshot:
             self.config = snapshot.config
             self.claims = claim_info(snapshot.con, space.approvals, space.senders)
-            self.rules = projects.rules(snapshot.con, approvals.your_files(space.approvals))
+            self.rules = projects.rules(snapshot.con, approvals.user_files(space.approvals))
             self.taken = {row[0] for row in snapshot.con.execute("SELECT DISTINCT claim_id FROM fact_claim_version").fetchall()}
         self.tries = self.config["tell"]["max_submissions"]
         if sheet.submissions >= self.tries:
@@ -182,7 +182,7 @@ class Attempt:
         if self.defrag is None:
             operations = keep_sources(operations, sheet, base, space.repo)
         allowed = self._refs(lambda envelope: approvals.sets_rules(envelope) or envelope.get("channel") in intake.OWN_CHANNELS)
-        files = self._refs(lambda envelope: _origin(envelope).get("label") in approvals.your_files(space.approvals))
+        files = self._refs(lambda envelope: _origin(envelope).get("label") in approvals.user_files(space.approvals))
         permitted = resolve.permitted(operations, base, self.claims, allowed, files, lambda sources: cited_words(sheet, sources), approvals.waits(space.approvals)["conflict"])
         resolved, self.applied = self._settle_defrag(permitted) if self.defrag else self._settle_sources(permitted)
         self.notes = resolved.notes

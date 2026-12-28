@@ -78,7 +78,7 @@ A map shows what a space covers, so an agent that knows nothing about it can fin
 
 - **No query:** `ask` starts with the space's standing rules, grouped by page and section and tagged as passages are, under a line that says where they're from, such as "Standing rules, from this project's own page and the space's policy pages:". From several spaces, it also says which hold where two disagree ([below](#several-spaces)). Only claims that can be rules are among them ([09-review.md](09-review.md#who-sets-rules)). They come in this order, each kind in page order:
   1. In a session whose folder belongs to a project ([12-interfaces.md](12-interfaces.md)), the project's own rules: the claims in `Rules` sections that are on the page whose file is named for the project's folder, or that came from the project's files.
-  2. What a person wrote: claims on any page that cite a file they write for every project or one of this project's own (a label in `your_files`), and those on `policy` pages that they told knowr themselves (trust `owner`).
+  2. What a person wrote: claims on any page that cite a file they write for every project or one of this project's own (a label in `user_files`), and those on `policy` pages that they told knowr themselves (trust `user`).
   3. The other claims on `policy` pages.
   4. The claims that cite instructions the session's agent loads itself, such as `~/.claude/CLAUDE.md` in Claude Code, from the device the session is on. The same file from another device is among those in 2.
 

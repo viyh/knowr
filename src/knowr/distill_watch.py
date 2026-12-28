@@ -84,7 +84,7 @@ class Watcher:
     """Whether models.yaml has changed."""
     paused: Callable[[], bool] = lambda: False
     restart: Callable[[], bool] = lambda: False
-    again: Callable[[], set[Key]] = set
+    retry: Callable[[], set[Key]] = set
     """The changes that someone asked to have tried again."""
     report: Callable[..., None] = lambda **values: None
     """Is told what the Health page shows, as it changes."""
@@ -172,7 +172,7 @@ class Watcher:
             self._solved()
         self.given_up = {key: head for key, head in self.given_up.items() if self.heads.get(key) == head}
         self.failures = {key: self.failures[key] for key in self.given_up}
-        self._take_again()
+        self._take_retries()
         self.failed &= set(self.heads)
         self.wanted &= set(self.heads)
         if not self.names and self.only is not None:
@@ -207,7 +207,7 @@ class Watcher:
     def _round(self, queue: deque[Key]) -> None:
         self.prompt = None
         while queue and not self.stop.is_set() and not self.restart():
-            queue.extendleft(self._take_again())
+            queue.extendleft(self._take_retries())
             if self.paused() != self.holding:
                 self.holding = not self.holding
                 self._say("paused" if self.holding else "resumed")
@@ -311,9 +311,9 @@ class Watcher:
             except OSError as error:
                 self._problem(f"{label}: can't save or remove its failed replies in {self.keep}: {error.strerror}")
 
-    def _take_again(self) -> list[Key]:
+    def _take_retries(self) -> list[Key]:
         """The given-up changes to try again, no longer given up."""
-        found = [key for key in self.again() if self.given_up.pop(key, None) is not None]
+        found = [key for key in self.retry() if self.given_up.pop(key, None) is not None]
         if found:
             self.wanted.update(found)
             self._report_failures()

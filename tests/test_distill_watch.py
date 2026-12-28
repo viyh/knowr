@@ -151,7 +151,7 @@ def test_a_change_it_gave_up_on_is_tried_again_first_when_asked(distills):
         asked.clear()
         return found
 
-    run(client, sleep=sleep, cycles=2, again=again, report=lambda **values: state.update(values))
+    run(client, sleep=sleep, cycles=2, retry=again, report=lambda **values: state.update(values))
     assert calls == ["p1", "p1", "p0", "p2"]
     assert (state["given_up"], state["failures"]) == (0, [])
 
@@ -174,7 +174,7 @@ def test_a_change_asked_for_during_a_round_goes_next_and_waits_out_a_pause(disti
         asked.clear()
         return found
 
-    run(client, sleep=lambda seconds: state.update(paused=False), cycles=2, again=again, paused=lambda: state["paused"])
+    run(client, sleep=lambda seconds: state.update(paused=False), cycles=2, retry=again, paused=lambda: state["paused"])
     assert calls == ["p1", "p2", "p1", "p3"]
 
 

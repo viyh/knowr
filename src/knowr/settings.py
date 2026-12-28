@@ -54,7 +54,7 @@ FILES = {
             "tell.worksheet_budget", "tell.max_operations", "tell.max_submissions", "tell.max_claim_length",
             "tell.vacuum_action", "tell.uncollected", "tell.deleted", "lint.old_after",
             "check.enabled", "check.limit", "check.similar", "check.same_page",
-            "defrag.enabled", "defrag.every", "defrag.limit", "defrag.similar", "defrag.page_size",
+            "defrag.enabled", "defrag.interval", "defrag.limit", "defrag.similar", "defrag.page_size",
             "channels.ui", "channels.mcp", "channels.http", "channels.cli", "channels.vacuum", "channels.lint", "channels.share",
         ),
     ),
@@ -64,7 +64,7 @@ FILES = {
         (
             "defaults.action", "defaults.stale_after", "wait.conflict", "wait.stronger_claim", "wait.removal", "wait.late_fact",
             "wait.instruction", "wait.secret", "wait.left_out", "wait.truncated", "wait.share", "wait.merge", "wait.project_rules", "apply_after", "disputes.lead",
-            "disputes.settle_after", "disputes.lower_priority", "late_facts", "undated_since", "own_instructions", "your_files", "personal_data.mode",
+            "disputes.settle_after", "disputes.lower_priority", "late_facts", "undated_since", "instruction_files", "user_files", "personal_data.mode",
             "personal_data.kinds.email", "personal_data.kinds.phone", "personal_data.kinds.ip", "personal_data.kinds.home_path",
             "personal_data.kinds.local_name", "personal_data.allow", "rules",
         ),
@@ -78,7 +78,7 @@ OPTIONAL = {"instance.timezone"} | {name for name in SETTINGS if ".kinds." in na
 
 ACTIONS = ("review", "auto-if-additive", "auto")
 PERSONAL = ("redact", "approve", "allow")
-TRUST = ("imported", "agent", "owner")
+TRUST = ("imported", "agent", "user")
 
 
 # Settings
@@ -242,8 +242,8 @@ def _loosened(name: str, before: dict, after: dict) -> list[str]:
             found.append("A rule that made some changes wait for you is changed or gone.")
         if _overrides(before, after):
             found.append("A new or moved rule can let through changes that waited for you.")
-        if added("own_instructions"):
-            found.append(f"Instructions in {', '.join(added('own_instructions'))} are treated as your own.")
+        if added("instruction_files"):
+            found.append(f"Instructions in {', '.join(added('instruction_files'))} are treated as your own.")
         modes = {kind: (_mode(before, kind), _mode(after, kind)) for kind in PERSONAL_KINDS}
         looser = [PERSONAL_KINDS[kind] for kind, (old, new) in modes.items() if PERSONAL.index(new) > PERSONAL.index(old)]
         if looser:

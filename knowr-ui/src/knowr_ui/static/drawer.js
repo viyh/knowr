@@ -71,9 +71,9 @@ window.addEventListener("click", (event) => {
   closeDrawer();
 }, true);
 
-/** How a claim got here: reviewed by whom, added by the owner, or from an agent or a file. */
+/** How a claim got here: reviewed by whom, added by a user, or from an agent or a file. */
 export const strength = (claim) => h("span", { class: `strength ${claim.strength}` },
-  claim.strength !== "reviewed" ? claim.strength : claim.reviewer ? `reviewed by ${claim.reviewer}` : "added by owner");
+  claim.strength !== "reviewed" ? claim.strength : claim.reviewer ? `reviewed by ${claim.reviewer}` : "added by a user");
 
 /** How a source reached knowr, in plain words. */
 export const arrival = (channel) => CHANNELS[channel] ?? channel;

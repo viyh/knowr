@@ -57,7 +57,7 @@
       "default": {},
       "properties": {
         "enabled": {"type": "boolean", "default": true},
-        "every": {"type": "string", "title": "a duration such as 12h, 1d, or 1w", "pattern": "^[1-9][0-9]{0,4}[hdw]$", "default": "1d"},
+        "interval": {"type": "string", "title": "a duration such as 12h, 1d, or 1w", "pattern": "^[1-9][0-9]{0,4}[hdw]$", "default": "1d"},
         "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 20, "description": "The most changes each stage of a run can start."},
         "similar": {"type": "number", "minimum": 0.5, "maximum": 1, "default": 0.85, "description": "How close in meaning two claims must be to look at them together."},
         "page_size": {"type": "integer", "minimum": 20, "maximum": 1000, "default": 50, "description": "A page with more claims than this is organized into a main page and subpages. Policy pages stay whole."}
@@ -83,7 +83,7 @@
         "mcp": {"$ref": "#/$defs/trust", "default": "agent"},
         "http": {"$ref": "#/$defs/trust", "default": "agent"},
         "cli": {"$ref": "#/$defs/trust", "default": "agent"},
-        "ui": {"enum": ["owner", "agent", "imported"], "default": "owner"},
+        "ui": {"enum": ["user", "agent", "imported"], "default": "user"},
         "vacuum": {"$ref": "#/$defs/trust", "default": "imported"},
         "lint": {"$ref": "#/$defs/trust", "default": "agent"},
         "share": {"$ref": "#/$defs/trust", "default": "agent"}

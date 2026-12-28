@@ -21,8 +21,8 @@ SELECT v.claim_id, v.strength, v.valid_from, v.recorded_from,
     list(DISTINCT coalesce(r.sender, '')) FILTER (WHERE NOT s.kept),
     list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE NOT s.kept),
     list(DISTINCT coalesce(r.origin_project, '')) FILTER (WHERE r.origin_tool = 'projects' AND NOT s.kept),
-    list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE r.trust = 'owner' OR list_contains(?, r.origin_label)),
-    coalesce(bool_or((r.trust = 'owner' OR list_contains(?, r.origin_label)) AND r.origin_tool IS DISTINCT FROM 'projects'), false), v.edited, v.claim_id IN (SELECT claim_id FROM can_rule)
+    list(DISTINCT coalesce(r.origin_modified_at, r.received_at)) FILTER (WHERE r.trust = 'user' OR list_contains(?, r.origin_label)),
+    coalesce(bool_or((r.trust = 'user' OR list_contains(?, r.origin_label)) AND r.origin_tool IS DISTINCT FROM 'projects'), false), v.edited, v.claim_id IN (SELECT claim_id FROM can_rule)
 FROM current_claim v
 LEFT JOIN claim_source s ON s.claim_id = v.claim_id
 LEFT JOIN raw_source r ON r.path = s.raw_path
@@ -33,7 +33,7 @@ GROUP BY ALL
 def claim_info(con, rules: Mapping, senders: Senders) -> dict[str, ClaimInfo]:
     """What the approval rules, and settling what claims contradict, need to know about each current claim. One that a
     person wrote on its page is theirs, whatever it cites."""
-    labels = approvals.your_files(rules)
+    labels = approvals.user_files(rules)
     return {
         claim_id: ClaimInfo(
             strength, valid_from, local_time(recorded).date().isoformat(), sourced, frozenset(files or ()), frozenset(origins or ()), frozenset(projects or ()),

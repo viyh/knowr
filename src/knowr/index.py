@@ -23,12 +23,12 @@ from knowr.users import sender
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "18"
+SCHEMA_VERSION = "19"
 FILE_MODES = ("100644", "100755")
 VECTOR_BATCH = 64
 QUICK = 256
 """The most passages a quick model reads while a search waits. More are read in the background."""
-TRUST_STRENGTH = {"owner": "reviewed", "agent": "agent", "imported": "imported"}
+TRUST_STRENGTH = {"user": "reviewed", "agent": "agent", "imported": "imported"}
 FTS = (
     "PRAGMA create_fts_index('every_doc', 'id', 'text', stemmer = 'porter', stopwords = 'english', "
     "ignore = '[^a-z0-9]+', strip_accents = 1, lower = 1, overwrite = 1)"
@@ -290,7 +290,7 @@ class Snapshot:
     """The space's git repo, or None for a copy."""
     vectors: str = ""
     """The name of the search model the index's vectors come from; empty without one."""
-    your_files: tuple[str, ...] = ()
+    user_files: tuple[str, ...] = ()
     """The origin labels of the files a person writes, by the approval rules on main."""
 
 
@@ -328,7 +328,7 @@ class Index:
         self._lock = OwnLock()
         self._con: duckdb.DuckDBPyConnection | None = None
         self._config: dict = {}
-        self._your_files: tuple[str, ...] = ()
+        self._user_files: tuple[str, ...] = ()
         self.model = model
         """The search model to use now, or None."""
         self._reading = False
@@ -346,7 +346,7 @@ class Index:
             yield self._snapshot()
 
     def _snapshot(self) -> Snapshot:
-        return Snapshot(self._con, self.space, self._config, self.repo, _indexed(self._con), self._your_files)
+        return Snapshot(self._con, self.space, self._config, self.repo, _indexed(self._con), self._user_files)
 
     def refresh(self) -> None:
         with self._lock:
@@ -417,7 +417,7 @@ class Index:
         if model and model.dimensions and _size(con) not in (None, model.dimensions):
             meta["model"] = None
         if meta.get("main") == main:
-            self._config, self._your_files = json.loads(meta["config"]), tuple(json.loads(meta["your_files"]))
+            self._config, self._user_files = json.loads(meta["config"]), tuple(json.loads(meta["user_files"]))
             if meta.get("changes") == changes_key and meta["model"] == _model_name(model):
                 if self._unread is None:
                     self._count(con, model)
@@ -433,12 +433,12 @@ class Index:
             con.execute(FTS)
             if meta.get("main") != main:
                 self._update_keywords(con, self._config["map"])
-            con.execute("DELETE FROM meta WHERE key IN ('main', 'changes', 'config', 'your_files', 'model')")
+            con.execute("DELETE FROM meta WHERE key IN ('main', 'changes', 'config', 'user_files', 'model')")
             con.executemany(
                 "INSERT INTO meta VALUES (?, ?)",
                 [
                     ("main", main), ("changes", changes_key), ("config", json.dumps(self._config, sort_keys=True)),
-                    ("your_files", json.dumps(self._your_files)), ("model", _model_name(model)),
+                    ("user_files", json.dumps(self._user_files)), ("model", _model_name(model)),
                 ],
             )
             con.commit()
@@ -451,7 +451,7 @@ class Index:
     def _update_main(self, con: duckdb.DuckDBPyConnection, old: str | None, new: str) -> dict:
         tree = self.repo.tree(new)
         config = self._read_file(tree, "config")
-        self._your_files = tuple(approvals.your_files(self._read_file(tree, "approvals")))
+        self._user_files = tuple(approvals.user_files(self._read_file(tree, "approvals")))
         history = None
         if old and self.repo.is_ancestor(old, new):
             commits = self._log([f"{old}..{new}"])

@@ -69,7 +69,7 @@ check:
 
 defrag:
   enabled: true
-  every: 1d
+  interval: 1d
   limit: 20
   similar: 0.85
   page_size: 50
@@ -81,7 +81,7 @@ channels:
   mcp: agent
   http: agent
   cli: agent
-  ui: owner
+  ui: user
   vacuum: imported
   lint: agent
   share: agent

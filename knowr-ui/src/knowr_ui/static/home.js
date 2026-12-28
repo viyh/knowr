@@ -22,7 +22,7 @@ const waiting = () => state.open.filter((item) => item.status === "waiting");
 /** This space's changes that a model gave up on and won't try again by itself. */
 function failed(health) {
   const given = new Set(running(health, "distill").flatMap((part) => (part.state.failures ?? [])
-    .filter((item) => item.space === state.space && !part.again.some(([space, change]) => space === item.space && change === item.change)).map((item) => item.change)));
+    .filter((item) => item.space === state.space && !part.retry.some(([space, change]) => space === item.space && change === item.change)).map((item) => item.change)));
   return state.open.filter((item) => item.status !== "waiting" && given.has(item.change));
 }
 

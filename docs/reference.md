@@ -164,7 +164,7 @@ In `.knowr/config.yaml` in the space's folder, such as `~/knowr/spaces/me`. If y
 | `check.same_page` | `0.65` | The same, for two claims on one page |
 | `lint.old_after` | `14d` | How long a change can stay open before lint lists it |
 | `defrag` | on | See [Defrag](defrag.md#settings) |
-| `channels` | `agent`, but `owner` for the web UI and `imported` for the vacuum | How far each way in is trusted: `mcp`, `http`, `cli`, `ui`, `vacuum`, `lint`, and `share` |
+| `channels` | `agent`, but `user` for the web UI and `imported` for the vacuum | How far each way in is trusted: `mcp`, `http`, `cli`, `ui`, `vacuum`, `lint`, and `share` |
 
 ### Approvals
 
@@ -176,14 +176,14 @@ In `.knowr/approvals.yaml`, next to the space's `config.yaml`:
 | `defaults.stale_after` | `180d` | How long a claim goes without a new source before lint lists it |
 | `apply_after` | `1d` | How long a change waits for you before it applies on its own |
 | `rules` | none | An action or `stale_after` for some pages, by `kind` or `path`. The last rule that matches wins. |
-| `your_files` | your instruction files and rules, and those of your projects | Which collected files you write yourself. What they say wins over what agents noted. |
+| `user_files` | your instruction files and rules, and those of your projects | Which collected files you write yourself. What they say wins over what agents noted. |
 | `disputes.lead` | `1` | On a [team](teams.md#when-people-disagree), how much more support one side needs to win a dispute at once |
 | `disputes.settle_after` | `1d` | How long a dispute stays open before knowr settles it |
 | `disputes.lower_priority` | `dispute` | On a [team](teams.md#when-people-disagree), what a lower-priority user's change to a higher-priority user's claim does: `dispute`, `replace`, or `note` |
 | `late_facts` | `history` | What to do with a fact older than the claim it would replace: keep it as `history`, or make it a `dispute` |
 | `undated_since` | `source` | The date of a claim without one: its newest source's, or the day it was `recorded` |
 | `personal_data` | `allow` | What happens to text that looks like personal data. See [Teams](teams.md#making-the-teams-space). |
-| `own_instructions` | your agents' instruction files, rules, and memories | Which collected files you wrote for your agents |
+| `instruction_files` | your agents' instruction files, rules, and memories | Which collected files you wrote for your agents |
 
 `wait` holds some changes for you whatever the rules say. Each is `true` or `false`:
 

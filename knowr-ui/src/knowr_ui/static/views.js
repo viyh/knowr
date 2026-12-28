@@ -98,13 +98,13 @@ export async function changeView(id) {
 async function standing(id) {
   const { parts } = await api.health();
   const models = parts.filter((part) => part.part === "distill" && part.status === "running");
-  const failed = models.flatMap((part) => (part.state.failures ?? []).filter((item) => item.space === state.space && item.change === id).map((item) => ({ ...item, name: part.state.name, again: part.again.some(([space, change]) => space === state.space && change === id) })));
+  const failed = models.flatMap((part) => (part.state.failures ?? []).filter((item) => item.space === state.space && item.change === id).map((item) => ({ ...item, name: part.state.name, retry: part.retry.some(([space, change]) => space === state.space && change === id) })));
   return { failed, running: models.length > 0, paused: models.length > 0 && models.every((part) => part.paused), working: models.some((part) => part.state.working?.space === state.space && part.state.working.change === id) };
 }
 
 function unfinished({ failed, running, paused, working }) {
   const waits = "It's paused now, so that happens once you resume distilling on the Health page.";
-  const stuck = failed.filter((item) => !item.again);
+  const stuck = failed.filter((item) => !item.retry);
   if (stuck.length) {
     return h("div", { class: "callout bad" }, stuck.map((item) => [
       h("strong", null, `${item.name} couldn't finish this`),
@@ -162,7 +162,7 @@ function plain(reason) {
   return sentence(reason).split(/(\bk[0-9a-hjkmnp-tv-z]{6}\b)/).map((part, index) => (index % 2 ? claimLink(part) : part));
 }
 
-const BACKING = { owner: "added by owner", agent: "from an agent" };
+const BACKING = { user: "added by a user", agent: "from an agent" };
 const claimLink = (id) => h("button", { class: "link", onclick: (event) => { event.preventDefault(); openClaim(id, event.currentTarget); } }, h("code", null, id));
 
 function skipped(note, sources) {
@@ -257,11 +257,11 @@ function actions(shown, done, after, models, keys) {
   const reject = () => ask("Reject", "Why reject it?", (reason) => run("reject", { reason, head: shown.head }, "Rejected."), true);
   const undo = () => ask("Undo", "Why undo it?", (reason) => run("undo", { reason }, !shown.settled ? "Undone. What it replaced is back." : ["kept", "removed"].every((change) => shown.pages.some((page) => page.claims.some((claim) => claim.change === change))) ? "Undone. What it removed is back." : "Undone. The dispute is open again."), true);
   const redo = () => run("redo", { head: shown.head }, "Sent back to be distilled again.");
-  const again = () => act(() => api.tryAgain(state.space, shown.change), "It'll be tried again.");
+  const retry = () => act(() => api.retry(state.space, shown.change), "It'll be tried again.");
   const button = (name, sign, act, look, key) => h("button", { class: look, onclick: act }, icon(sign), name, key && h("kbd", null, key));
   const choice = (control, text) => h("div", null, control, h("p", { class: "faint" }, text));
   const choices = () => h("div", { class: "choices" },
-    models.failed.some((item) => !item.again) && choice(button("Try again", "redo", again, "primary"), "Has the model start over on these sources."),
+    models.failed.some((item) => !item.retry) && choice(button("Try again", "redo", retry, "primary"), "Has the model start over on these sources."),
     choice(button("Keep without claims", "check", approve, "tinted"), "Files the sources as finished. You can search them, but no page changes."),
     choice(button("Reject", "close", reject, "danger", "r"), `The sources won't reach a page or a search, but git history keeps them. ${shown.sources.some((entry) => entry.channel === "vacuum") ? "Your own files aren't touched, and the vacuum can send them again." : "Nothing else changes."}`));
   const plainBar = () => {

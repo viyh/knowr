@@ -171,7 +171,7 @@ def test_health_shows_the_sign_in_and_that_the_web_ui_runs(ui, key):
     assert found["problems"] == []
     status, answer, _ = ui.request("POST", "/api/health/pause", {"part": "vacuum"}, key=key)
     assert (status, answer["error"]) == (400, "the vacuum isn't running")
-    status, answer, _ = ui.request("POST", "/api/health/again", {"space": "me", "change": "c0000000z"}, key=key)
+    status, answer, _ = ui.request("POST", "/api/health/retry", {"space": "me", "change": "c0000000z"}, key=key)
     assert (status, answer["error"]) == (400, "no running model gave up on that change")
 
 
@@ -294,7 +294,7 @@ def test_adding_something_new(ui, key):
     status, receipt, _ = add("The well pump is on circuit 9.\n", note="From the panel label")
     assert (status, receipt["status"]) == (200, "queued")
     shown = ui.request("GET", f"/api/s/me/changes/{receipt['change']}", key=key)[1]
-    assert (shown["sources"][0]["channel"], shown["sources"][0]["trust"]) == ("ui", "owner")
+    assert (shown["sources"][0]["channel"], shown["sources"][0]["trust"]) == ("ui", "user")
     assert ui.request("GET", "/api/s/me/browse/search?q=well+pump", key=key)[1]["found"] == 1
     assert add("  ")[0] == 422
     assert add("x", channel="mcp")[0] == 400

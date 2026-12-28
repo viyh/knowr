@@ -450,7 +450,7 @@ def test_instructions_skipped_only_from_the_users_own_files_apply_with_a_note():
     assert approvals_reasons([], pages, skipped=[mine, theirs]) == (False, ("skipped lines that read as instructions to an agent",))
     assert own({}, {"tool": "claude-code", "label": "auto-memory"}) and own({}, {"label": "user-instructions"})
     assert not own({}, {"tool": "files", "label": "files"}) and not own({}, None)
-    assert not own({"own_instructions": []}, {"label": "auto-memory"}) and own({"own_instructions": ["notes"]}, {"label": "notes"})
+    assert not own({"instruction_files": []}, {"label": "auto-memory"}) and own({"instruction_files": ["notes"]}, {"label": "notes"})
 
 
 def test_the_strictest_page_wins_wherever_it_sorts():

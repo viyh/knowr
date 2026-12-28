@@ -244,7 +244,7 @@ class State:
             "stage": self.stage,
             "last": self.last,
             "enabled": self.settings["enabled"],
-            "every": self.settings["every"],
+            "interval": self.settings["interval"],
         }
 
 
@@ -274,7 +274,7 @@ def look(space: Space, index: Index, aside: Collection[str] = ()) -> State:
     with index.reading() as snapshot:
         con, settings = snapshot.con, snapshot.config["defrag"]
         claims, sources, disputes = close.claims(con), earlier(con), disputed(con)
-        rules = projects.rules(con, approvals.your_files(space.approvals))
+        rules = projects.rules(con, approvals.user_files(space.approvals))
         rows = con.execute("SELECT status, channel = ?, change FROM raw_source WHERE change IS NOT NULL", [CHANNEL]).fetchall()
         (last,) = con.execute("SELECT max(received_at) FROM raw_source WHERE channel = ?", [CHANNEL]).fetchone()
         (merged,) = con.execute("SELECT count(DISTINCT claim_id) FROM fact_claim_version WHERE status = 'replaced' AND recorded_to IS NULL AND (reason = ? OR ends_with(reason, ?))", [close.MERGED, f"; {close.MERGED}"]).fetchone()
@@ -313,7 +313,7 @@ def due(state: State, ran: datetime | None, now: datetime) -> bool:
     times = [ran] if ran else []
     if state.last:
         times.append(datetime.fromisoformat(state.last))
-    text = state.settings["every"]
+    text = state.settings["interval"]
     return not times or now - max(times) >= timedelta(hours=int(text[:-1]) * {"h": 1, "d": 24, "w": 168}[text[-1]])
 
 

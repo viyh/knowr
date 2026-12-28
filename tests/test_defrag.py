@@ -15,7 +15,7 @@ from tests.conftest import serving
 
 BOAT, CREW, RULES = "pages/reference/boat.md", "pages/reference/crew.md", "pages/policy/safety.md"
 RAW = "raw/2026/12/notes-00000000.md"
-SETTINGS = {"enabled": True, "every": "1d", "limit": 20, "similar": 0.85, "page_size": 50}
+SETTINGS = {"enabled": True, "interval": "1d", "limit": 20, "similar": 0.85, "page_size": 50}
 
 
 @pytest.fixture
@@ -552,7 +552,7 @@ def test_the_service_runs_it_when_its_time_and_on_request(instance, monkeypatch)
     [receipt] = service.defrag(space, wait=True)
     assert service.fragmentation(space).as_dict() | {"last": None} == {
         "fragmentation": None, "gather": 0, "strays": 0, "similar": 1, "organize": 0, "gathered": 0, "merged": 0, "subpages": 0,
-        "claims": 2, "pages": 2, "open": 1, "ahead": 1, "stage": "gather", "last": None, "enabled": True, "every": "1d",
+        "claims": 2, "pages": 2, "open": 1, "ahead": 1, "stage": "gather", "last": None, "enabled": True, "interval": "1d",
     }  # fmt: skip
     assert service.defrag(space) == []
     assert distill.worksheet(service.index(space), service.worksheets) is None

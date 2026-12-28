@@ -102,7 +102,7 @@ def test_claims_keep_their_history_through_edits(space):
     commit(space, {"pages/reference/imported.md": page(("A", "k888888", "Imported memory.", None))},
            message="ops\n\nKnowr-Decision: auto\nKnowr-Trust: imported", day="2026-12-05")  # fmt: skip
     commit(space, {"pages/reference/owner.md": page(("A", "k999999", "Sent by the owner.", None))},
-           message="ops\n\nKnowr-Decision: auto\nKnowr-Trust: owner", day="2026-12-06")  # fmt: skip
+           message="ops\n\nKnowr-Decision: auto\nKnowr-Trust: user", day="2026-12-06")  # fmt: skip
     commit(space, {"pages/reference/odd.md": page(("A", "kaaaaaa", "Unknown trust.", None))},
            message="ops\n\nKnowr-Decision: auto\nKnowr-Trust: friend", day="2026-12-07")  # fmt: skip
     commit(space, {"pages/reference/odder.md": page(("A", "kbbbbbb", "Unknown decision.", None))},

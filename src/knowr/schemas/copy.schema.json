@@ -5,7 +5,7 @@
   "description": "What GET /v0/s/{space}/copy returns: a space's current claims, for another knowr to answer from.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "space", "device", "ask", "map", "your_files", "sources", "pages"],
+  "required": ["schema", "space", "device", "ask", "map", "user_files", "sources", "pages"],
   "properties": {
     "schema": {"const": "knowr.copy/0"},
     "space": {
@@ -45,7 +45,7 @@
         "summary": {"type": "boolean"}
       }
     },
-    "your_files": {"type": "array", "items": {"$ref": "#/$defs/line"}, "description": "The labels of the files a person writes."},
+    "user_files": {"type": "array", "items": {"$ref": "#/$defs/line"}, "description": "The labels of the files a person writes."},
     "sources": {
       "type": "array",
       "description": "Where claims came from, without the text or the path. Claims name them by their place in this list, from 0.",
@@ -59,7 +59,7 @@
           "device": {"$ref": "#/$defs/line"},
           "label": {"$ref": "#/$defs/line"},
           "project": {"$ref": "#/$defs/line", "description": "The name of the project's folder, without the folders it's in."},
-          "trust": {"enum": ["owner", "agent", "imported"]},
+          "trust": {"enum": ["user", "agent", "imported"]},
           "sets_rules": {"type": "boolean"},
           "received": {"$ref": "#/$defs/line"},
           "modified": {"$ref": "#/$defs/line"}

@@ -81,7 +81,7 @@ def contents(snapshot: Snapshot, kind: str, name: Callable[[str | None], str], h
         "device": {"id": here.id, "name": here.name},
         "ask": {"default_budget": config["ask"]["default_budget"]},
         "map": {key: config["map"][key] for key in ("enabled", "keywords", "summary")},
-        "your_files": sorted(snapshot.your_files),
+        "user_files": sorted(snapshot.user_files),
         "sources": sources,
         "pages": list(pages.values()),
     }
@@ -217,7 +217,7 @@ class CopyIndex(Index):
             self._update_vectors(con, model, _model_name(model))
             con.execute(FTS)
             self._update_keywords(con, config["map"])
-            meta = {"copy": json.dumps(copy, ensure_ascii=False), "main": etag or "", "name": copy["space"]["name"], "kind": copy["space"]["kind"], "kept_on": copy["device"]["name"] or "another device", "config": json.dumps(config, sort_keys=True), "your_files": json.dumps(copy["your_files"]), "model": _model_name(model), "checked": when.astimezone(UTC).isoformat()}
+            meta = {"copy": json.dumps(copy, ensure_ascii=False), "main": etag or "", "name": copy["space"]["name"], "kind": copy["space"]["kind"], "kept_on": copy["device"]["name"] or "another device", "config": json.dumps(config, sort_keys=True), "user_files": json.dumps(copy["user_files"]), "model": _model_name(model), "checked": when.astimezone(UTC).isoformat()}
             con.executemany("INSERT INTO meta VALUES (?, ?)", list(meta.items()))
             con.commit()
             con.close()
@@ -238,7 +238,7 @@ class CopyIndex(Index):
             self._dropped += 1
             self._close()
             _remove(self.path)
-            self._config, self._your_files, self._unread, self.progress = {}, (), None, (0, 0)
+            self._config, self._user_files, self._unread, self.progress = {}, (), None, (0, 0)
 
     def rebuild(self) -> None:
         """Has the search model read the copy again. Its claims come only from the knowr that keeps the space."""
@@ -275,7 +275,7 @@ class CopyIndex(Index):
         if "main" not in meta:
             raise NoCopy(f"there's no copy of space {self.space.name} yet")
         con, model = self._open(), self.model()
-        self._config, self._your_files = json.loads(meta["config"]), tuple(json.loads(meta["your_files"]))
+        self._config, self._user_files = json.loads(meta["config"]), tuple(json.loads(meta["user_files"]))
         if model and model.dimensions and _size(con) not in (None, model.dimensions):
             meta["model"] = ""
         if meta["model"] != _model_name(model):

@@ -167,7 +167,7 @@ class Part:
     status: str = "running"
     restarting: bool = False
     leaving: bool = False
-    again: set[tuple[str, str]] = field(default_factory=set)
+    retry: set[tuple[str, str]] = field(default_factory=set)
     samples: Samples = field(default_factory=Samples)
     caller: dict = field(default_factory=dict)
     away: bool = False
@@ -256,14 +256,14 @@ class Health:
                     self.paused = changed
             return name
 
-    def try_again(self, space: str, change: str) -> list[str]:
+    def retry_change(self, space: str, change: str) -> list[str]:
         """Has each running model that gave up on a change try it again, and returns their names."""
         with self._lock:
             parts = [part for part in self._parts.values() if part.status == "running" and (space, change) in part.failures]
             if not parts:
                 raise HealthError("no running model gave up on that change")
             for part in parts:
-                part.again.add((space, change))
+                part.retry.add((space, change))
             names = sorted(str(part.state.get("name")) for part in parts)
             return names
 
@@ -271,7 +271,7 @@ class Health:
         """The changes in a space that every running model there gave up on and wasn't told to try again."""
         with self._lock:
             parts = [part for part in self._parts.values() if part.kind == "distill" and part.status == "running" and part.state.get("space") in (None, space)]
-            found = [{change for name, change in part.failures - part.again if name == space} for part in parts]
+            found = [{change for name, change in part.failures - part.retry if name == space} for part in parts]
         return frozenset(set.intersection(*found)) if found else frozenset()
 
     def distilling(self, space: str) -> bool:
@@ -363,9 +363,9 @@ class Health:
                 return {"disconnect": part.leaving}
             if (chosen is not None and state.get("name") != chosen) or (listed is not None and state["file"] != listed):
                 part.restarting = True
-            part.again &= part.failures
+            part.retry &= part.failures
             held = {"folders": self._held(part)} if kind == "vacuum" else {"interval": interval} if interval else {}
-            return {**held, "paused": self._waits(part), "restart": part.restarting, "again": [list(key) for key in sorted(part.again)]}
+            return {**held, "paused": self._waits(part), "restart": part.restarting, "retry": [list(key) for key in sorted(part.retry)]}
 
     def _waits(self, part: Part) -> bool:
         """Whether a part is paused as a whole."""
@@ -423,7 +423,7 @@ class Health:
         free = shutil.disk_usage(self.data).free
         with self._lock:
             parts = [
-                {"id": part.id, "part": part.kind, "status": part.status, "started": part.started, "seen": part.seen_at, "state": part.state, "paused": self._waits(part), "held": self._held(part), "away": part.away, "restarting": part.restarting, "overdue": _overdue(part, now), "leaving": part.leaving, "client": part.client, "client_name": part.caller.get("client_name"), "version": part.caller.get("client_version"), "again": [list(key) for key in sorted(part.again)]}
+                {"id": part.id, "part": part.kind, "status": part.status, "started": part.started, "seen": part.seen_at, "state": part.state, "paused": self._waits(part), "held": self._held(part), "away": part.away, "restarting": part.restarting, "overdue": _overdue(part, now), "leaving": part.leaving, "client": part.client, "client_name": part.caller.get("client_name"), "version": part.caller.get("client_version"), "retry": [list(key) for key in sorted(part.retry)]}
                 for part in self._parts.values()
                 if part.status != "replaced"
             ]
@@ -530,7 +530,7 @@ class Reporter:
         self.folders: set[str] = set()
         self.restart = False
         self.interval: float | None = None
-        self.again: set[tuple[str, str]] = set()
+        self.retry: set[tuple[str, str]] = set()
         self._lock = threading.Lock()
         self._sending = threading.Lock()
         self._changed = threading.Event()
@@ -548,15 +548,15 @@ class Reporter:
         self._post()
         return self.paused
 
-    def take_again(self) -> set[tuple[str, str]]:
+    def take_retries(self) -> set[tuple[str, str]]:
         """The changes the service said to try again since the last call."""
-        found, self.again = self.again, set()
+        found, self.retry = self.retry, set()
         return found
 
     def wait(self, seconds: float, stop: threading.Event) -> None:
         """Waits, but not past stop, a pause or a resume, a restart, a new interval, or a change to try again."""
         paused, folders, interval, end = self.paused, self.folders, self.interval, time.monotonic() + seconds
-        while (left := end - time.monotonic()) > 0 and not self.restart and not self.again and self.paused == paused and self.folders == folders and self.interval == interval:
+        while (left := end - time.monotonic()) > 0 and not self.restart and not self.retry and self.paused == paused and self.folders == folders and self.interval == interval:
             if stop.wait(min(1.0, left)):
                 return
 
@@ -592,4 +592,4 @@ class Reporter:
                 self.paused, self.restart = bool(answer.get("paused")), bool(answer.get("restart"))
                 self.folders = set(answer.get("folders") or [])
                 self.interval = answer.get("interval")
-                self.again = {(space, change) for space, change in answer.get("again") or []}
+                self.retry = {(space, change) for space, change in answer.get("retry") or []}

@@ -149,7 +149,7 @@ Edit your files as you always do. knowr picks up the change, and what you write 
 - **Delete a line or a file,** and its claims go, unless another of your own files still says it. An agent's note that repeats it doesn't keep it. To keep such claims, set **When you delete a line** under Approvals.
 - **When an agent's file loses a line,** its claims stay, since agents trim their notes to save space.
 
-Each of these is a change in Recent, so you can undo it. Your files are your instructions, your rules, and your project files; `your_files` in the [approval rules](reference.md#approvals) lists them.
+Each of these is a change in Recent, so you can undo it. Your files are your instructions, your rules, and your project files; `user_files` in the [approval rules](reference.md#approvals) lists them.
 
 ## How it works
 

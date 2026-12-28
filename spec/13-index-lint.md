@@ -50,7 +50,7 @@ Closeness comes from the vectors of every current claim's text, page and heading
 
 Runs start:
 
-- on their own, with upkeep, when `defrag.enabled` is on, at least `defrag.every` after the last one, a model that distills is chosen and isn't paused, no other source waits to be distilled, and the search model, when there is one, has read every claim;
+- on their own, with upkeep, when `defrag.enabled` is on, at least `defrag.interval` after the last one, a model that distills is chosen and isn't paused, no other source waits to be distilled, and the search model, when there is one, has read every claim;
 - with `knowr defrag`, or **Defrag now** on the web UI's Health page.
 
 Each later stage of a run also waits for a chosen model that isn't paused, and for the search model to have read every claim.

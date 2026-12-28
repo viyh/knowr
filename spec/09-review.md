@@ -42,9 +42,9 @@ personal_data:
   kinds: {}
   allow: []
 
-own_instructions: [user-instructions, user-rules, auto-memory]
+instruction_files: [user-instructions, user-rules, auto-memory]
 
-your_files: [user-instructions, user-rules, project-instructions, project-rules]
+user_files: [user-instructions, user-rules, project-instructions, project-rules]
 
 undated_since: source
 
@@ -78,11 +78,11 @@ rules:
 
 - **Unstable:** the team surface may change or go without notice: `disputes.lead` and `disputes.lower_priority`, `late_facts`, `personal_data.kinds` and `personal_data.allow`, the `wait.share` setting, and the team features in [03-security.md](03-security.md#teams) (users, roles, and priorities, sharing, team spaces, `undo --user`, `connect --name`). The behavior they tune stays; their defaults are what every space gets. The `wait` settings, `apply_after`, `disputes.settle_after`, and `personal_data.mode` are stable.
 
-- **Your own instructions:** files you write as instructions to agents, such as a CLAUDE.md or an agent's memories, read as instructions by design. When lines are skipped as instructions only from sources whose origin label `own_instructions` lists (as the vacuum names them, [11-vacuum.md](11-vacuum.md)), the change applies with a note, whatever `instruction` says; no claim may cite the lines either way. The default lists `user-instructions`, `user-rules`, and `auto-memory`; an empty list treats them like any other source.
-- **Your files:** `your_files` lists the origin labels of the files a person writes. A claim is a person's when one of its sources is such a file or has trust `owner`, or when a person last wrote its text on the page and committed it; every other claim is an agent's. [Resolving on its own](#resolving-on-its-own) and [What a person takes out](#what-a-person-takes-out) depend on it.
+- **Your own instructions:** files you write as instructions to agents, such as a CLAUDE.md or an agent's memories, read as instructions by design. When lines are skipped as instructions only from sources whose origin label `instruction_files` lists (as the vacuum names them, [11-vacuum.md](11-vacuum.md)), the change applies with a note, whatever `instruction` says; no claim may cite the lines either way. The default lists `user-instructions`, `user-rules`, and `auto-memory`; an empty list treats them like any other source.
+- **Your files:** `user_files` lists the origin labels of the files a person writes. A claim is a person's when one of its sources is such a file or has trust `user`, or when a person last wrote its text on the page and committed it; every other claim is an agent's. [Resolving on its own](#resolving-on-its-own) and [What a person takes out](#what-a-person-takes-out) depend on it.
 - **Vacuum:** what the vacuum sends waits while `tell.vacuum_action` is `review`; with `rules`, the default, the rules decide ([04-store.md](04-store.md)).
 - **No operations:** a submission with no operations touches no pages, so it applies (recording the raw source on main) unless a `wait` setting applies.
-- **Strength:** a claim applied after a person approves it is `reviewed`. A claim applied automatically takes its source's trust (`agent` or `imported`; `owner` gives `reviewed`), so a person's reviewed claims always outrank it. A claim a person adds by editing main directly is `reviewed`. Later changes to a claim, such as an edit or a new source, keep its strength, and so does a claim an undo puts back.
+- **Strength:** a claim applied after a person approves it is `reviewed`. A claim applied automatically takes its source's trust (`agent` or `imported`; `user` gives `reviewed`), so a person's reviewed claims always outrank it. A claim a person adds by editing main directly is `reviewed`. Later changes to a claim, such as an edit or a new source, keep its strength, and so does a claim an undo puts back.
 
 ## Resolving on its own
 
@@ -108,7 +108,7 @@ Each rewrite adds a note to the change's reasons, such as `a new claim disputes 
 
 A claim can be a standing rule ([10-ask.md](10-ask.md)) when one of its sources, other than those in its `keeps`, can set rules, or when a person approved it or wrote its text on the page. These sources can:
 
-- a file a person writes (`your_files`), and anything with trust `owner`;
+- a file a person writes (`user_files`), and anything with trust `user`;
 - what a person who signed in tells knowr, but not over MCP, where it's an agent that tells it;
 - what a client with the `rules` permission tells knowr ([03-security.md](03-security.md#clients)), from when it has it (`sets_rules` in the envelope, [06-sources.md](06-sources.md));
 - any other file the vacuum collects, such as an agent's memory, when that agent may set rules as the file arrives. That's a client of the vacuum's user with the `rules` permission in the space, whose `tool` is the file's, on the vacuum's device. When there's none, the file can't. knowr goes by whose file it is, not by which program wrote it.

@@ -108,7 +108,7 @@ def test_how_often_distilling_checks_keeps_the_chosen_model(instance):
 @pytest.mark.parametrize("values,message", [
     ({"config.ask.default_budget": 5}, "at least 100"),
     ({"config.ask.default_budget": None}, "needs a value"),
-    ({"config.channels.mcp": "owner"}, "expected one of"),
+    ({"config.channels.mcp": "user"}, "expected one of"),
     ({"approvals.apply_after": "soon"}, "a wait such as"),
     ({"approvals.personal_data.allow": ["("]}, "isn't a regular expression"),
     ({"secrets.rules": [{"id": "x", "name": "x", "pattern": "("}]}, "compile"),
@@ -139,7 +139,7 @@ def test_a_wrong_value_changes_nothing(instance, values, message):
     ({"instance.web_ui.sign_in_lasts": "12h"}, {"instance.web_ui.sign_in_lasts": "1d"}, "signed in longer"),
     ({"instance.logs.keep_debug": "3d"}, {"instance.logs.debug": True}, "every question, prompt, and answer for 3d"),
     ({"config.map.keywords": 3}, {"secrets.allow": ["x+"]}, "no longer kept out as a secret"),
-    ({"config.map.keywords": 3}, {"approvals.own_instructions": ["user-instructions", "user-rules", "auto-memory", "team"]}, "team are treated as your own"),
+    ({"config.map.keywords": 3}, {"approvals.instruction_files": ["user-instructions", "user-rules", "auto-memory", "team"]}, "team are treated as your own"),
 ])  # fmt: skip
 def test_loosening_a_check_needs_confirming_and_tightening_doesnt(instance, first, values, words):
     save(instance, first)

@@ -393,10 +393,10 @@ def test_a_change_a_model_gave_up_on_can_be_tried_again(served):
     state = {"name": "qwen", "failures": [{"space": "me", "change": "c0000000a"}]}
     body = {"id": "00000000000000aa", "part": "distill", "every": 5, "state": state, "usage": None}
     assert served.local("POST", "/v0/reports", body).status == 200
-    asked = served.local("POST", "/v0/admin/health/again", {"space": "me", "change": "c0000000a"})
+    asked = served.local("POST", "/v0/admin/health/retry", {"space": "me", "change": "c0000000a"})
     assert (asked.status, asked.body) == (200, {"names": ["qwen"]})
-    assert served.local("POST", "/v0/reports", body).body["again"] == [[served.space_id("me"), "c0000000a"]]
-    assert served.local("POST", "/v0/admin/health/again", {"space": "me", "change": "c0000000b"}).status == 400
+    assert served.local("POST", "/v0/reports", body).body["retry"] == [[served.space_id("me"), "c0000000a"]]
+    assert served.local("POST", "/v0/admin/health/retry", {"space": "me", "change": "c0000000b"}).status == 400
     served.local("POST", "/v0/reports", body | {"ending": True})
 
 
@@ -415,7 +415,7 @@ def test_the_cli_pauses_one_folder_of_the_vacuum(served):
     body = {"id": "fedcba9876543211", "part": "vacuum", "every": 5, "state": {"folders": [{"name": "notes"}]}}
     served.local("POST", "/v0/reports", body)
     assert served.cli("pause", "vacuum", "--folder", "notes").stdout.startswith("Paused vacuuming notes.")
-    assert served.local("POST", "/v0/reports", body).body == {"folders": ["notes"], "paused": False, "restart": False, "again": []}
+    assert served.local("POST", "/v0/reports", body).body == {"folders": ["notes"], "paused": False, "restart": False, "retry": []}
     assert served.cli("resume", "vacuum", "--folder", "notes").stdout == "Resumed vacuuming notes.\n"
     assert "unrecognized arguments: --folder" in served.cli("restart", "vacuum", "--folder", "notes").stderr
     served.local("POST", "/v0/reports", body | {"ending": True})
@@ -439,10 +439,10 @@ def test_the_cli_pauses_resumes_and_restarts(served):
     served.local("POST", "/v0/reports", body)
     paused = served.cli("pause", "distill")
     assert paused.returncode == 0 and paused.stdout.startswith("Paused distilling.")
-    assert served.local("POST", "/v0/reports", body).body == {"paused": True, "restart": False, "again": [], "interval": 60}
+    assert served.local("POST", "/v0/reports", body).body == {"paused": True, "restart": False, "retry": [], "interval": 60}
     assert served.cli("resume", "distill").stdout == "Resumed distilling.\n"
     assert served.cli("restart", "distill").returncode == 0
-    assert served.local("POST", "/v0/reports", body).body == {"paused": False, "restart": True, "again": [], "interval": 60}
+    assert served.local("POST", "/v0/reports", body).body == {"paused": False, "restart": True, "retry": [], "interval": 60}
     refused = served.cli("resume", "vacuum")
     assert refused.returncode != 0 and "the vacuum isn't paused" in refused.stderr
     served.local("POST", "/v0/reports", body | {"ending": True})

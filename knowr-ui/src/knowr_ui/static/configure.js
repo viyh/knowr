@@ -11,7 +11,7 @@ import { heading, sentence } from "./views.js";
 
 const TABS = { general: "General", vacuum: "Vacuum", distilling: "Distill", defrag: "Defrag", search: "Search", approvals: "Approvals", privacy: "Privacy", models: "Models" };
 
-const TRUST = { imported: "Imported (least)", agent: "Agent", owner: "Owner (most)" };
+const TRUST = { imported: "Imported (least)", agent: "Agent", user: "User (most)" };
 const MODES = { allow: "Keep it", approve: "Ask the sender first", redact: "Remove it" };
 const RULE_ACTIONS = { "": "As set above", auto: "Apply", "auto-if-additive": "Apply if it only adds", review: "Wait for me" };
 const WAIT_UNITS = { m: "minutes", h: "hours", d: "days" };
@@ -73,7 +73,7 @@ const SETTINGS = {
   defrag: [
     ["When it runs", [
       ["config.defrag.enabled", "Run on its own", "Gathers what's about one subject, merges claims that say the same, and organizes big pages, when nothing else waits to be distilled. The model that distills does it, within its daily limit. You can also start it on the Health page."],
-      ["config.defrag.every", "Run every", "The least time between two runs.", { units: RUN_UNITS }],
+      ["config.defrag.interval", "Run every", "The least time between two runs.", { units: RUN_UNITS }],
     ]],
     ["What it looks at", [
       ["config.defrag.limit", "Most changes", "The most changes each stage of a run can start. The rest are left for the next run.", { unit: "changes" }],
@@ -94,7 +94,7 @@ const SETTINGS = {
       ["config.check.similar", "How similar", "How close in meaning two claims must be to compare them, up to 1. Lower finds more, and takes longer.", { step: 0.01 }],
       ["config.check.same_page", "How similar on one page", "The same, for two claims on the same page, which are more often about one thing.", { step: 0.01 }],
       ["config.check.limit", "Most checks", "The most checks to start at a time. The rest follow.", { unit: "checks" }],
-      ["approvals.your_files", "Files you write", "Labels of collected files that you write yourself. They win over what agents note. One on each line.", { lines: true }],
+      ["approvals.user_files", "Files you write", "Labels of collected files that you write yourself. They win over what agents note. One on each line.", { lines: true }],
     ]],
     ["Always wait for me", [
       ["approvals.wait.conflict", "Claims that contradict another", "Otherwise the two become a dispute."],
@@ -129,7 +129,7 @@ const SETTINGS = {
       ["config.channels.vacuum", "The vacuum", "Files it collects.", { choices: TRUST }],
       ["config.channels.lint", "Lint", "Fixes from knowr lint.", { choices: TRUST }],
       ["config.channels.share", "Other spaces", "Text sent with knowr share.", { choices: TRUST }],
-      ["approvals.own_instructions", "Your own instruction files", "Labels of collected files that you wrote for your agents. One on each line.", { lines: true }],
+      ["approvals.instruction_files", "Your own instruction files", "Labels of collected files that you wrote for your agents. One on each line.", { lines: true }],
     ]],
   ],
   privacy: [

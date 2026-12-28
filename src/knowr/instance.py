@@ -100,7 +100,7 @@ defrag:
   # when no source waits to be distilled. The model that distills does it.
   enabled: true
   # How often, and the most changes in each stage.
-  every: 1d
+  interval: 1d
   limit: 20
   # How close in meaning two claims must be to look at them together, from 0.5 to 1.
   similar: 0.85
@@ -112,12 +112,12 @@ lint:
   # How long a change can stay queued or waiting before knowr lint lists it.
   old_after: 14d
 
-# The trust each channel's sources get: agent or imported, or owner for ui, what a person adds in the web UI.
+# The trust each channel's sources get: agent or imported, or user for ui, what a person adds in the web UI.
 channels:
   mcp: agent
   http: agent
   cli: agent
-  ui: owner
+  ui: user
   vacuum: imported
   lint: agent
   share: agent
@@ -172,7 +172,7 @@ apply_after: 1d
 # A claim that contradicts another is kept next to it, marked as disputing it,
 # until one side's support is far enough ahead. A side's support is the
 # priority plus 1 of each user behind it, each counted once. In a space with
-# one user, what a person wrote (your_files) wins over what agents noted, and
+# one user, what a person wrote (user_files) wins over what agents noted, and
 # the newer of two things a person wrote wins.
 disputes:
   # How far ahead a side's support must be to win, in a space with several users.
@@ -202,11 +202,11 @@ personal_data:
 
 # Your own files, written as instructions to agents, by the source the vacuum
 # names: CLAUDE.md, rules, and agent memories.
-own_instructions: [user-instructions, user-rules, auto-memory]
+instruction_files: [user-instructions, user-rules, auto-memory]
 
 # The files a person writes, by the source the vacuum names. What they say wins
 # over what agents noted, and when a line goes from them, so do its claims.
-your_files: [user-instructions, user-rules, project-instructions, project-rules]
+user_files: [user-instructions, user-rules, project-instructions, project-rules]
 
 # The date of a claim with no date of its own, for late_fact: source, its
 # newest source's (when the file was last modified, or else when it arrived),

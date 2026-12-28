@@ -1252,7 +1252,7 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
     with _reporter(client, "distill", gauge, WAITED) as report:
         return watch(
             client, space and space["id"], name, entry, sys.stdout, interval=interval, space_name=space and space["name"], changed=lambda: _signature(path) != started, stop=stop, keep=keep, spaces=every, only=only if hosted(entry) else None, ready=ready, locked=locked,
-            again=report.take_again, pace=lambda: None if args.interval else report.interval, **_controls(report, stop),
+            retry=report.take_retries, pace=lambda: None if args.interval else report.interval, **_controls(report, stop),
         )
 
 

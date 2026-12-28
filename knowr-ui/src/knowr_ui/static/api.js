@@ -59,7 +59,7 @@ export const control = (action, body) => send("POST", path("health", action), bo
 export const useModel = (name, spaces) => send("POST", path("model"), { model: name, ...(spaces && { spaces }) });
 export const useSearchModel = (name) => send("POST", path("search-model"), { model: name });
 export const reindex = () => send("POST", path("search-model", "reindex"));
-export const tryAgain = (space, change) => send("POST", path("health", "again"), { space, change });
+export const retry = (space, change) => send("POST", path("health", "retry"), { space, change });
 export const disconnect = (id) => send("POST", path("health", "disconnect"), { id });
 export const setups = async () => (await send("GET", path("connect"))).agents;
 export const restart = () => send("POST", path("restart"), {});

@@ -15,10 +15,10 @@ from knowr.projects import named_for
 
 STRICTNESS = {"auto": 0, "auto-if-additive": 1, "review": 2}
 ADDITIVE = ("create_page", "add_claim", "add_source")
-RANK = {"imported": 0, "agent": 1, "reviewed": 2, "owner": 2}
+RANK = {"imported": 0, "agent": 1, "reviewed": 2, "user": 2}
 WAITS = {"conflict": False, "stronger_claim": False, "removal": False, "late_fact": False, "instruction": False, "secret": False, "left_out": False, "truncated": False, "share": False, "merge": True, "project_rules": True}
-OWN_INSTRUCTIONS = ("user-instructions", "user-rules", "auto-memory")
-YOUR_FILES = ("user-instructions", "user-rules", "project-instructions", "project-rules")
+INSTRUCTION_FILES = ("user-instructions", "user-rules", "auto-memory")
+USER_FILES = ("user-instructions", "user-rules", "project-instructions", "project-rules")
 """The labels of files a person writes themself, not an agent."""
 UNDATED_SINCE = "source"
 CONFLICT = "flags a conflict for a person to decide"
@@ -186,24 +186,24 @@ def held(approvals: Mapping, reasons: Iterable[str]) -> bool:
 
 def own(approvals: Mapping, origin: Mapping | None) -> bool:
     """Whether a source with this origin is one of the user's own files, written as instructions to agents: its
-    origin's label is one the approval rules' own_instructions lists."""
-    return bool(origin) and origin.get("label") in approvals.get("own_instructions", OWN_INSTRUCTIONS)
+    origin's label is one the approval rules' instruction_files lists."""
+    return bool(origin) and origin.get("label") in approvals.get("instruction_files", INSTRUCTION_FILES)
 
 
-def your_files(approvals: Mapping) -> list[str]:
+def user_files(approvals: Mapping) -> list[str]:
     """The origin labels of files a person writes themself."""
-    return list(approvals.get("your_files", YOUR_FILES))
+    return list(approvals.get("user_files", USER_FILES))
 
 
 def yours(approvals: Mapping, envelope: Mapping) -> bool:
-    """Whether a person wrote this source: in one of their own files, or as the space's owner."""
-    return envelope.get("trust") == "owner" or (envelope.get("origin") or {}).get("label") in your_files(approvals)
+    """Whether a person wrote this source: in one of their own files, or by adding it in the web UI."""
+    return envelope.get("trust") == "user" or (envelope.get("origin") or {}).get("label") in user_files(approvals)
 
 
 def sets_rules(envelope: Mapping) -> bool:
     """Whether what a source says can be a standing rule: a person wrote or added it, or it's from an agent that may set
     rules. A file from the vacuum with no mark can too."""
-    return envelope.get("trust") == "owner" or envelope.get("sets_rules", envelope.get("channel") == "vacuum")
+    return envelope.get("trust") == "user" or envelope.get("sets_rules", envelope.get("channel") == "vacuum")
 
 
 def conclude(
