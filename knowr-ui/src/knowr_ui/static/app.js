@@ -196,7 +196,7 @@ function userMenu() {
     h("p", null, "Signed in as ", h("strong", null, state.user.name)),
     h("label", null, icon("moon"), h("span", null, "Dark mode"), theme),
     h("button", { onclick: () => { menu.hidePopover(); go("devices"); } }, icon("laptop"), "Devices"),
-    h("button", { onclick: () => { menu.hidePopover(); go("account"); } }, icon("user"), "Account"),
+    h("button", { onclick: () => { menu.hidePopover(); go("account"); } }, icon("gear"), "Account"),
     h("button", { onclick: async () => { await api.signOut(); location.reload(); } }, icon("out"), "Sign out"));
   const name = `Signed in as ${state.user.name}`;
   return [h("button", { class: "quiet", popovertarget: "user-menu", "aria-label": name, title: name }, icon("user")), menu];
