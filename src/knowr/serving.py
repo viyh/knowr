@@ -14,17 +14,16 @@ from typing import Any
 
 import uvicorn
 
-from knowr import __version__, connect, moving, setup
+from knowr import __version__, connect, setup, starting
 from knowr.children import MCPServer, WebUI
 from knowr.client import SOCKET
-from knowr.clients import TOKEN, ClientError, Clients
+from knowr.clients import TOKEN, Clients
 from knowr.devices import DeviceError, Devices
-from knowr.files import FileError
 from knowr.instance import Instance, use_timezone
 from knowr.listeners import LOCAL_HOSTS, build_app
 from knowr.permissions import CLIENT_TYPES
 from knowr.service import Service, StartError, check_files, log
-from knowr.users import Users, UserError
+from knowr.users import Users
 
 PORT = 8765
 UPKEEP_INTERVAL = 300.0
@@ -80,10 +79,7 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
     clients, devices = Clients(instance.clients_file), Devices(instance.devices_file)
     users = Users(instance.users_file, owned=devices.owned)
     check_files(instance, users, clients, devices)
-    try:
-        moving.start(instance, users, clients)
-    except (FileError, UserError, ClientError) as error:
-        raise StartError(f"can't bring over tokens.yaml and members.yaml: {error}") from None
+    starting.make_owner(instance, users)
     zone = use_timezone(instance)
     for item in created:
         log.info("created %s", item)
@@ -92,11 +88,11 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
     else:
         log.info("time zone %s", zone)
     setup_code(instance, users)
-    bootstrap(users, clients, devices)
     try:
-        moving.place(instance, users, clients, devices, connect.own_device())
+        starting.make_devices(instance, users, devices, connect.own_device())
     except DeviceError as error:
         raise StartError(f"can't name the device that knowr runs on: {error}") from None
+    bootstrap(users, clients, devices)
     port_text = os.environ.get("KNOWR_PORT", str(PORT))
     if not port_text.isdigit() or not 0 < int(port_text) < 65536:
         raise StartError("KNOWR_PORT must be a port number")
@@ -158,7 +154,7 @@ def setup_code(instance: Instance, users: Users) -> None:
 
 
 def bootstrap(users: Users, clients: Clients, devices: Devices) -> None:
-    """Gives the owner an agent with the token in KNOWR_BOOTSTRAP_TOKEN_FILE."""
+    """Gives the owner an agent with the token in KNOWR_BOOTSTRAP_TOKEN_FILE, on the device that knowr runs on."""
     value, owner = _mounted("KNOWR_BOOTSTRAP_TOKEN_FILE"), users.owner()
     if value is None or owner is None:
         return
@@ -166,13 +162,11 @@ def bootstrap(users: Users, clients: Clients, devices: Devices) -> None:
         raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE doesn't hold a knowr token; make one with knowr client generate")
     held = next((client for client in clients.all() if (client.name, client.user) == (BOOTSTRAP, owner.id)), None)
     if held is None:
-        here = devices.here()
-        space = (here and here.space) or owner.default_space or next(iter(owner.spaces), None)
-        if space is None:
-            raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE needs a space that the owner can use")
-        clients.add(BOOTSTRAP, "agent", owner.id, {space: CLIENT_TYPES["agent"].given}, token=value)
+        held, _ = clients.add(BOOTSTRAP, "agent", owner.id, every_space=CLIENT_TYPES["agent"].given, token=value)
     elif not clients.has(held.id, value):
         clients.regenerate(held.id, value)
+    if devices.of(held.id) is None:
+        devices.put(held.id, devices.here().id)
 
 
 def bind_unix(path: Path) -> socket.socket:

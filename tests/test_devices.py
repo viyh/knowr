@@ -1,4 +1,4 @@
-"""Devices: which one each client is on, and what becomes of their clients from before."""
+"""Devices: which one each client is on, and what becomes of their clients."""
 
 import json
 import stat
@@ -10,8 +10,8 @@ from knowr.clients import Clients
 from knowr.devices import DeviceError, Devices
 from knowr.git import Repo
 from knowr.instance import Instance
-from knowr.moving import place
-from knowr.permissions import CLIENT_TYPES
+from knowr.service import ApiError
+from knowr.starting import make_devices
 from knowr.users import Users
 from tests.conftest import serving
 
@@ -26,7 +26,7 @@ def kept(tmp_path):
     clients, devices = Clients(instance.clients_file), Devices(instance.devices_file)
     users = Users(instance.users_file, owned=devices.owned)
     users.add("sam", admin=True, member="local")
-    return users, clients, devices, lambda name=None: place(instance, users, clients, devices, name)
+    return users, clients, devices, lambda name=None: make_devices(instance, users, devices, name)
 
 
 @pytest.fixture
@@ -36,47 +36,25 @@ def setup(kept, tmp_path):
     return service, service.users.owner()
 
 
-def held(clients, devices, **more) -> dict[str, list[str]]:
-    """Each device's clients, by its name."""
-    names = {client.id: client.name for client in clients.all()}
-    return {device.label: [names[client] for client in device.clients] for device in devices.all(**more)}
-
-
-def before(clients, user, name: str, computer: str | None = None, type: str = "agent") -> None:
-    """Adds a client as it was before devices."""
-    client, _ = clients.add(name, type, user.id, {"s_mmmmmmmmmmmm": CLIENT_TYPES[type].given}, expires="2999-01-01T00:00:00Z")
-    if computer:
-        with clients._file.changing() as entries:
-            next(entry for entry in entries if entry["id"] == client.id)["computer"] = computer
-
-
-def test_clients_go_on_the_device_they_were_on_and_the_rest_on_knowrs_own(kept):
+def test_the_device_that_knowr_runs_on_is_made_once_and_keeps_its_name(kept):
     users, clients, devices, starts = kept
-    sam, alex = users.owner(), users.add("alex")
-    for name, computer in (("codex-desk", "desk"), ("knowr-vacuum", "desk"), ("agy-barn", "barn"), ("old", None)):
-        before(clients, sam, name, computer)
-    before(clients, sam, "nightly", "desk", "automation")
-    before(clients, alex, "codex", "barn")
-    before(clients, alex, "copilot")
-    starts("desk")
-    everything = [(device.name, device.user, device.here) for device in devices.all()]
-    assert everything == [("desk", sam.id, True), ("barn", sam.id, False), ("barn", alex.id, False), ("alex", alex.id, False)]
-    assert held(clients, devices) == {"desk": ["codex-desk", "knowr-vacuum", "old"], "barn": ["codex"], "alex": ["copilot"]}
-    written = devices._file.path.read_text()
-    starts("desk")
-    assert devices._file.path.read_text() == written and stat.S_IMODE(devices._file.path.stat().st_mode) == 0o600
-    before(clients, sam, "newer")
-    starts("another-name")
-    assert held(clients, devices)["desk"][-1] == "newer", "it has a name already"
-
-
-@pytest.mark.parametrize(("computers", "expected"), [(["desk", None], {"desk": ["a0", "a1"]}), (["desk", "barn"], {OWN: [], "desk": ["a0"], "barn": ["a1"]}), ([], {OWN: []})])
-def test_the_only_computer_from_before_is_knowrs_own_if_nothing_names_it(kept, computers, expected):
-    users, clients, devices, starts = kept
-    for number, computer in enumerate(computers):
-        before(clients, users.owner(), f"a{number}", computer)
     starts()
-    assert held(clients, devices) == expected
+    assert [(device.label, device.user, device.here) for device in devices.all()] == [(OWN, users.owner().id, True)]
+    starts("desk")
+    written = devices._file.path.read_text()
+    starts("another-name")
+    assert [device.name for device in devices.all()] == ["desk"], "it has a name already"
+    assert devices._file.path.read_text() == written and stat.S_IMODE(devices._file.path.stat().st_mode) == 0o600
+
+
+def test_a_client_on_no_device_can_do_nothing(setup):
+    """It's never put on one that it wasn't added for."""
+    service, owner = setup
+    client, token = service.clients.add("codex-desk", "agent", owner.id, every_space=["ask", "tell"])
+    again = serving(service.instance)
+    assert again.devices.of(client.id) is None and not again.callers.find(token, False).may("ask", again.devices.here().space)
+    with pytest.raises(ApiError, match="isn't on a device; remove it, and add it again"):
+        again.change_client(client, owner, {}, ["ask"])
 
 
 def on(devices, client: str, user, name: str):
@@ -196,15 +174,15 @@ def test_a_device_goes_after_its_clients(setup, monkeypatch):
 
 
 def test_a_new_device_gets_only_the_spaces_its_client_can_use(served):
-    for name in ("kiln-app", "glazes"):
+    for name in ("bricks", "tiles"):
         assert served.cli("space", "create", name).returncode == 0
-    added = served.local("POST", "/v0/admin/clients", {"name": "codex-desk", "device": "desk", "spaces": {"kiln-app": [], "glazes": ["ask"]}, "every_space": ["ask", "tell"]})
-    assert added.status == 200 and added.body["client"]["spaces"] == {"glazes": ["ask"], "kiln-app": []}
-    [desk] = [device for device in served.local("GET", "/v0/admin/devices").body["devices"] if device["name"] == "desk"]
-    assert (desk["space"], desk["spaces"]) == ("desk", {"glazes": ["ask"]})
-    asks = lambda: [served.http("POST", f"/v0/s/{space}/ask", {"query": "kiln"}, token=added.body["token"]).status for space in ("desk", "glazes", "kiln-app")]
+    added = served.local("POST", "/v0/admin/clients", {"name": "codex-bench", "device": "bench", "spaces": {"bricks": [], "tiles": ["ask"]}, "every_space": ["ask", "tell"]})
+    assert added.status == 200 and added.body["client"]["spaces"] == {"tiles": ["ask"], "bricks": []}
+    [bench] = [device for device in served.local("GET", "/v0/admin/devices").body["devices"] if device["name"] == "bench"]
+    assert (bench["space"], bench["spaces"]) == ("bench", {"tiles": ["ask"]})
+    asks = lambda: [served.http("POST", f"/v0/s/{space}/ask", {"query": "kiln"}, token=added.body["token"]).status for space in ("bench", "tiles", "bricks")]
     assert asks() == [200, 200, 404]
-    assert served.cli("device", "set", "desk", "--space", "kiln-app").returncode == 0 and asks() == [200, 200, 404]
+    assert served.cli("device", "set", "bench", "--space", "bricks").returncode == 0 and asks() == [200, 200, 404]
 
 
 def test_a_vacuum_with_no_device_named_can_only_send_from_knowrs_own(served):

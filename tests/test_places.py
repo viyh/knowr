@@ -1,168 +1,74 @@
-"""The spaces that each device gets: moving over to them, picking them, and what a request can reach."""
+"""The spaces that each device gets: its own, picking others, and what a request can reach."""
 
 import json
 import re
-from itertools import product
 
 import pytest
 
-from knowr import changes, files
-from knowr.callers import Caller
-from knowr.clients import Clients
+from knowr import changes
 from knowr.devices import Devices
 from knowr.git import Repo
 from knowr.instance import RESERVED, Instance, SpaceError, free_name
-from knowr.moving import place, start
-from knowr.permissions import PERMISSIONS
+from knowr.starting import make_devices, make_owner
 from knowr.users import Users
 from tests.test_activity import soon
 
 BOTH = ("ask", "tell")
 
 
-class Kept:
-    """An instance's data, with the owner, and clients as they were before devices."""
-
-    def __init__(self, root):
-        self.instance = Instance(root / "data", root / "cache")
-        self.instance.init()
-        self.clients, self.devices = Clients(self.instance.clients_file), Devices(self.instance.devices_file)
-        self.users = Users(self.instance.users_file, owned=self.devices.owned)
-        start(self.instance, self.users, self.clients)
-        self.owner = self.users.owner()
-
-    def space(self, name: str) -> str:
-        space = self.instance.create_space(name).id
-        self.users.give(self.owner.id, space, "manager")
-        return space
-
-    def client(self, name: str, *spaces: str, computer: str | None = None, permissions=("ask", "tell"), user=None, type: str = "agent") -> str:
-        client, _ = self.clients.add(name, type, (user or self.owner).id, {self.instance.find(space)[0]: permissions for space in spaces}, expires="2999-01-01T00:00:00Z")
-        if computer:
-            with self.clients._file.changing() as entries:
-                next(entry for entry in entries if entry["id"] == client.id)["computer"] = computer
-        return client.id
-
-    def move(self, name: str | None = "laptop1") -> dict[str, dict]:
-        """What each device gets once knowr starts, by their names, its own space first, with its permissions there."""
-        place(self.instance, self.users, self.clients, self.devices, name)
-        names = self.instance.spaces()
-        return {device.label: {names[space]: permissions for space, permissions in device.gets().items()} for device in self.devices.all()}
-
-    def listed(self, client: str) -> list[str] | None:
-        names = self.instance.spaces()
-        found = self.clients.get(client)
-        return None if found.every_space else [names[space] for space in found.spaces]
-
-
 @pytest.fixture
-def kept(tmp_path) -> Kept:
-    return Kept(tmp_path)
+def kept(tmp_path):
+    """An instance with its owner, its users and devices, and how knowr starts, which returns what each device gets."""
+    instance = Instance(tmp_path / "data", tmp_path / "cache")
+    instance.init()
+    devices = Devices(instance.devices_file)
+    users = Users(instance.users_file, owned=devices.owned)
+    make_owner(instance, users)
+
+    def starts(name: str | None = "laptop1") -> dict[str, dict]:
+        make_devices(instance, users, devices, name)
+        names = instance.spaces()
+        return {device.label: {names[space]: permissions for space, permissions in device.gets().items()} for device in devices.all()}
+
+    return instance, users, devices, starts
 
 
-def test_one_computer_keeps_its_space_as_its_own(kept):
-    kept.space("garden")
-    codex, reader = kept.client("codex", "me", "garden"), kept.client("reader", "garden", permissions=["ask"])
-    nightly = kept.client("nightly", "me", type="automation", permissions=["ask"])
-    before = kept.instance.spaces()
-    assert kept.move() == {"laptop1": {"me": BOTH, "garden": BOTH}}
-    assert kept.instance.spaces() == before and kept.devices.of(nightly) is None
-    assert kept.listed(codex) is None and kept.listed(reader) == ["garden"]
-    assert kept.users.owner().spaces == dict.fromkeys(before, "manager")
-    written = kept.instance.devices_file.read_text(), kept.instance.clients_file.read_text()
-    assert kept.move("laptop1") and (kept.instance.devices_file.read_text(), kept.instance.clients_file.read_text()) == written
+def test_the_first_space_is_the_own_one_of_the_device_that_knowr_runs_on(kept):
+    instance, users, devices, starts = kept
+    garden = instance.create_space("garden").id
+    users.give(users.owner().id, garden, "manager")
+    before = instance.spaces()
+    assert starts() == {"laptop1": {"me": BOTH}} and instance.spaces() == before, "it gets others when they're given to it"
+    assert users.owner().spaces == dict.fromkeys(before, "manager") and devices.kind(garden) == "shared"
+    written = instance.devices_file.read_text()
+    assert starts() and instance.devices_file.read_text() == written
 
 
-def test_a_client_without_the_devices_own_space_keeps_its_list(kept):
-    kept.space("garden")
-    agent = kept.client("codex", "garden")
-    assert kept.move() == {"laptop1": {"me": BOTH, "garden": BOTH}} and kept.listed(agent) == ["garden"]
+def test_a_space_that_someone_else_has_a_role_in_stays_shared(kept):
+    instance, users, devices, starts = kept
+    me = instance.find("me")[0]
+    users.add("alex", spaces={me: "reader"})
+    assert starts() == {"laptop1": {"laptop1": BOTH}} and devices.kind(me) == "shared"
 
 
-@pytest.mark.parametrize("computers", [(None, None), (None, "laptop2"), ("laptop2", "laptop3")])
-@pytest.mark.parametrize("theirs", [(), ("me",), ("garden",)])
-def test_no_client_can_do_more_or_less_than_before(tmp_path, computers, theirs):
-    choices, permissions = (("me",), ("garden",), ("me", "garden")), (("ask",), ("tell",), ("ask", "tell"), ("distill",))
-    for number, (one, other) in enumerate(product(choices, choices)):
-        kept = Kept(tmp_path / str(number))
-        kept.space("garden")
-        alex = kept.users.add("alex", spaces={kept.instance.find(space)[0]: "contributor" for space in theirs}) if theirs else None
-        added = [kept.client(f"a{at}", *spaces, computer=computer, permissions=permissions[(number + at) % 4]) for at, (spaces, computer) in enumerate(zip((one, other), computers, strict=True))]
-        added += [kept.client("b", *theirs, user=alex)] if alex else []
-        spaces, users = tuple(kept.instance.spaces()), {user.id: user for user in kept.users.all()}
-        could = {(client.id, space, need) for client in kept.clients.all() for space in spaces for need in PERMISSIONS if need in client.given(space) and users[client.user].may(need, space)}
-        kept.move()
-        users = {user.id: user for user in kept.users.all()}
-        callers = [Caller(users[client.user], client, device=device) for client in kept.clients.all() if (device := kept.devices.of(client.id))]
-        assert {(caller.client.id, space, need) for caller in callers for space in spaces for need in PERMISSIONS if caller.may(need, space)} == could, (one, other)
-        assert could and len(callers) == len(added)
-
-
-def test_a_move_that_was_stopped_goes_on_as_it_began(kept, monkeypatch):
-    kept.client("codex", "me"), kept.client("codex-laptop2", "me", computer="laptop2")
-    set_up = kept.devices.set_up
-
-    def stopped(device: str, *more):
-        if kept.devices.get(device).here:
-            raise OSError("stopped")
-        return set_up(device, *more)
-
-    monkeypatch.setattr(kept.devices, "set_up", stopped)
-    with pytest.raises(OSError, match="stopped"):
-        kept.move()
-    monkeypatch.undo()
-    kept.move()
-    me = kept.instance.find("me")[0]
-    assert kept.devices.kind(me) == "user" and [device.gets()[me] for device in kept.devices.all()] == [BOTH, BOTH]
-
-
-def test_a_space_that_the_owners_other_devices_have_too_becomes_their_own(kept):
-    here, away, glaze = kept.client("codex", "me"), kept.client("codex-laptop2", "me", computer="laptop2"), kept.space("glazes")
-    kept.client("codex-laptop3", "glazes", computer="laptop3", permissions=["ask"])
-    found = kept.move()
-    assert found == {"laptop1": {"laptop1": BOTH, "me": BOTH}, "laptop2": {"laptop2": BOTH, "me": BOTH}, "laptop3": {"laptop3": BOTH, "glazes": ("ask",)}}
-    me = kept.instance.find("me")[0]
-    assert (kept.devices.kind(me), kept.devices.kind(glaze), kept.devices.user_space(kept.owner.id)) == ("user", "shared", me)
-    assert kept.listed(here) is None and kept.listed(away) is None
-    assert set(kept.devices.of(away).gets()) == {me, kept.devices.of(away).space}
-
-
-def test_a_space_that_someone_else_has_a_role_in_is_shared(kept):
-    alex = kept.users.add("alex", spaces={kept.instance.find("me")[0]: "reader"})
-    codex = kept.client("codex", "me")
-    theirs = kept.client("codex", "me", user=alex, permissions=["ask"])
-    assert kept.move() == {"laptop1": {"laptop1": BOTH, "me": BOTH}, "alex": {"alex": BOTH, "me": ("ask",)}}
-    me = kept.instance.find("me")[0]
-    assert kept.devices.kind(me) == "shared" and kept.listed(codex) is None and kept.listed(theirs) is None
-    [owner, alex] = kept.users.all()
-    assert me in owner.spaces and alex.spaces == {me: "reader", kept.devices.of(theirs).space: "manager"}
-
-
-def test_the_vacuum_goes_on_with_the_space_it_had(kept):
-    (kept.instance.root / "vacuum.yaml").write_text("version: 0\nfolders:\n  - {name: notes, path: ~/notes}\n")
-    kept.client("vacuum", "me", type="vacuum", permissions=["vacuum"])
-    kept.client("codex", "me", computer="laptop2")
-    assert kept.move()["laptop1"] == {"laptop1": BOTH, "me": BOTH}
-    assert files.parse_yaml((kept.instance.root / "vacuum.yaml").read_text(), "vacuum", "vacuum.yaml")["space"] == kept.instance.find("me")[0]
-
-
-def test_a_new_devices_space_is_named_after_it(kept):
-    kept.move()
-    kept.space("laptop2")
-    kept.client("codex", "me", "laptop2", computer="laptop2")
-    assert kept.move()["laptop2"] == {f"{kept.owner.name}-laptop2": BOTH, "laptop2": BOTH}, "what's only laptop1's by then stays there"
+def test_a_device_whose_space_wasnt_made_gets_it_at_the_next_start(kept):
+    instance, users, devices, starts = kept
+    starts()
+    instance.create_space("laptop2")
+    devices.made(users.owner(), "laptop2")
+    assert starts()["laptop2"] == {f"{users.owner().name}-laptop2": BOTH}
     assert free_name(["a", "b-a", "b-a-2"], "a", "b-a") == "b-a-3" and free_name([], "device") == "device-2"
 
 
 def test_a_space_with_a_name_that_means_another_is_renamed(kept):
+    instance, _, _, starts = kept
     for word in RESERVED:
         with pytest.raises(SpaceError, match="always means your own"):
-            kept.instance.create_space(word)
-    space = kept.space("garden")
-    (kept.instance.spaces_dir / "garden").rename(kept.instance.spaces_dir / "user")
-    kept.client("codex", "me")
-    kept.move()
-    assert kept.instance.spaces()[space] == "user-2"
+            instance.create_space(word)
+    space = instance.create_space("garden").id
+    (instance.spaces_dir / "garden").rename(instance.spaces_dir / "user")
+    starts()
+    assert instance.spaces()[space] == "user-2"
 
 
 # Requests

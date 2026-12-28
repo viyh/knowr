@@ -145,9 +145,9 @@ class Devices:
             for at, held in enumerate(map(_device, entries)):
                 entries[at] = _entry(replace(held, clients=tuple(one for one in held.clients if one not in clients)))
 
-    def set_up(self, device: str, space: str, spaces: Mapping[str, tuple[str, ...]] | None = None) -> Device:
-        """Gives a device its own space, and the others it gets, unless they stay."""
-        return self._change(device, lambda held: replace(held, space=space, spaces=held.spaces if spaces is None else spaces))
+    def set_up(self, device: str, space: str) -> Device:
+        """Gives a device its own space."""
+        return self._change(device, lambda held: replace(held, space=space))
 
     def give(self, device: str, spaces: Mapping[str, tuple[str, ...]]) -> Device:
         """Gives a device spaces, with its permissions in each."""

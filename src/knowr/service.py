@@ -291,7 +291,7 @@ class Service:
         does. If any of it can't be, nothing changes."""
         device, given = self.devices.of(client.id), dict(zip(self._named(user, spaces), spaces.values(), strict=True))
         if device is None:
-            raise ApiError(409, f"{client.name} isn't on a device yet; restart knowr")
+            raise ApiError(409, f"{client.name} isn't on a device; remove it, and add it again")
         self._gotten(device, [space for space in given if space])
         return self.clients.change(client.id, {space or device.space: permissions for space, permissions in given.items()}, every_space, device.gets(), reset)
 

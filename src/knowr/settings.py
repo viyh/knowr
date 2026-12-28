@@ -532,8 +532,8 @@ def _afresh(text: str, folders: list[dict]) -> list:
     return [(("folders", at, "spaces"), edit.REMOVE) for at, folder in enumerate(now) if "spaces" in folder and list(folder["spaces"].items()) != list((wanted.get(folder["name"]) or {}).items())]
 
 
-def vacuum_by_id(instance: Instance, space: Space, unnamed: bool = False) -> None:
-    """Has vacuum.yaml name this space by its ID wherever it names it by its name, or with unnamed, if it names none."""
+def vacuum_by_id(instance: Instance, space: Space) -> None:
+    """Has vacuum.yaml name this space by its ID wherever it names it by its name."""
     with edit.LOCK:
         for name in (VACUUM, COLLECTED):
             try:
@@ -542,7 +542,7 @@ def vacuum_by_id(instance: Instance, space: Space, unnamed: bool = False) -> Non
             except (OSError, ValueError, files.FileError):
                 continue
             named = data.get("space")
-            steps = [(("space",), space.id)] if named == space.name or (named is None and unnamed) else []
+            steps = [(("space",), space.id)] if named == space.name else []
             for at, folder in enumerate(data["folders"]):
                 if space.name in (spaces := folder.get("spaces", {})) and space.id not in spaces:
                     [called] = _calling([folder], lambda which: space.id if which == space.name else which)

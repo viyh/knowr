@@ -26,11 +26,11 @@ from knowr.clients import Clients
 from knowr.devices import Devices
 from knowr.git import Repo
 from knowr.instance import Instance, Space, identity, is_page_path
-from knowr.moving import place, start
 from knowr.pages import CLAIM, DEFINITION
 from knowr.permissions import CLIENT_TYPES
 from knowr.secrets import scanner
 from knowr.service import Service
+from knowr.starting import make_devices, make_owner
 from knowr.users import Users
 
 FIXTURES = Path(__file__).resolve().parent.parent / "eval" / "fixtures"
@@ -172,8 +172,8 @@ def serving(instance: Instance) -> Service:
     """A service on an instance's data, without its listeners."""
     clients, devices = Clients(instance.clients_file), Devices(instance.devices_file)
     users = Users(instance.users_file, owned=devices.owned)
-    start(instance, users, clients)
-    place(instance, users, clients, devices)
+    make_owner(instance, users)
+    make_devices(instance, users, devices)
     return Service(instance, users, clients, devices)
 
 

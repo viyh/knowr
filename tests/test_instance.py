@@ -44,12 +44,12 @@ def test_first_start_is_idempotent_and_never_overwrites(instance):
     space = instance.space("me")
     config = space.root / ".knowr" / "config.yaml"
     config.write_text(config.read_text().replace("default_budget: 2000", "default_budget: 3000"))
-    instance.tokens_file.write_text("version: 0\ntokens: []\n# edited\n")
+    instance.clients_file.write_text("version: 0\nclients: []\n# edited\n")
     instance.config_file.write_text("version: 0\n# edited\n")
     head = space.repo.head()
     assert instance.init() == []
     assert "default_budget: 3000" in config.read_text()
-    assert instance.tokens_file.read_text().endswith("# edited\n")
+    assert instance.clients_file.read_text().endswith("# edited\n")
     assert instance.config_file.read_text() == "version: 0\n# edited\n"
     assert space.repo.head() == head
 

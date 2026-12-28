@@ -30,9 +30,8 @@ class ClientError(Exception):
 @dataclass(frozen=True)
 class Client:
     """A program with a token: its user, and what it was given in each space, by its ID. every_space is what it was given
-    in the spaces that aren't in spaces, new ones too. sender is what its sources were recorded under before clients had
-    IDs. agent is which agent it is, by its preset's name, when it's known, and computer the name of the device it was on
-    before devices had IDs."""
+    in the spaces that aren't in spaces, new ones too. agent is which agent it is, by its preset's
+    name, when it's known."""
 
     id: str
     name: str
@@ -44,9 +43,7 @@ class Client:
     every_space: tuple[str, ...] = ()
     expires: str | None = None
     last_used: str | None = None
-    sender: str | None = None
     agent: str | None = None
-    computer: str | None = None
 
     @property
     def shared(self) -> bool:
@@ -132,7 +129,6 @@ class Clients:
         *,
         expires: str | None = None,
         token: str | None = None,
-        sender: str | None = None,
         agent: str | None = None,
     ) -> tuple[Client, str]:
         """Adds a client, and returns it with its token, which knowr never shows again. token gives one made before."""
@@ -141,7 +137,7 @@ class Clients:
             raise ClientError("that isn't a knowr token; make one with knowr client generate")
         client = Client(
             new_id("c"), name, type, _stamp(self._now()), digest(token), user,
-            _each(spaces or {}), _in_order(every_space), expires, sender=sender, agent=agent,
+            _each(spaces or {}), _in_order(every_space), expires, agent=agent,
         )  # fmt: skip
         self._check(client)
         with self._file.changing() as entries:
@@ -165,13 +161,6 @@ class Clients:
             client.agent for client in self.all()
             if client.agent and client.id in beside and client.user == user.id and RULES in client.given(space) and not client.expired(now)
         )  # fmt: skip
-
-    def bring(self, name: str, user: str, sha256: str, spaces: Mapping[str, Iterable[str]], sender: str) -> None:
-        """Adds an agent from its token's hash, and what its sources were recorded under."""
-        client = Client(new_id("c"), self.free_name(name, user), "agent", _stamp(self._now()), sha256, user, _each(spaces), sender=sender)
-        self._check(client)
-        with self._file.changing() as entries:
-            entries.append(_entry(client))
 
     def free_name(self, name: str, user: str | None) -> str:
         """The name, or with a number after it if a client of this user has it already."""

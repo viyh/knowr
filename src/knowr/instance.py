@@ -269,14 +269,6 @@ class Instance:
         return self.root / "devices.yaml"
 
     @property
-    def tokens_file(self) -> Path:
-        return self.root / "tokens.yaml"
-
-    @property
-    def members_file(self) -> Path:
-        return self.root / "members.yaml"
-
-    @property
     def paused_file(self) -> Path:
         return self.root / "paused.yaml"
 

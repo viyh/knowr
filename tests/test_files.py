@@ -5,8 +5,6 @@ import pytest
 from knowr.files import FileError, load_json, load_yaml, parse_yaml, schema
 from knowr.instance import DEFAULT_CONFIG, DEFAULT_APPROVALS
 
-SHA = "0" * 64
-
 
 def config(text: str) -> dict:
     return parse_yaml(text, "config", "config.yaml")
@@ -44,10 +42,9 @@ def test_only_true_and_false_are_booleans(value):
 
 
 def test_nulls_are_read_where_the_schema_allows_them():
-    text = f"version: 0\ntokens:\n  - name: laptop\n    sha256: {SHA}\n    spaces: [me]\n    scope: read\n    created: 2026-12-12T10:00:00Z\n    last_used: ~\n"
-    token = parse_yaml(text, "tokens", "tokens.yaml")["tokens"][0]
-    assert token["last_used"] is None
-    assert token["created"] == "2026-12-12T10:00:00Z"
+    text = "version: 0\nmodels:\n  small:\n    adapter: openai\n    url: http://localhost:11434/v1\n    model: small\n    daily_limit: ~\n"
+    model = parse_yaml(text, "models", "models.yaml")["models"]["small"]
+    assert model["daily_limit"] is None and model["model"] == "small"
 
 
 @pytest.mark.parametrize(

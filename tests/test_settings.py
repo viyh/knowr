@@ -264,10 +264,10 @@ def test_the_vacuums_space_is_kept_by_its_id_and_shown_by_its_name(instance):
     path, me, folders = instance.root / "vacuum.yaml", instance.space("me"), [{"name": "codex", "preset": "codex"}]
     assert collect(instance, folders=folders)["space"] == "me" and "space" not in path.read_text()
     assert collect(instance, space="me")["space"] == "me" and f"space: {me.id}\n" in path.read_text()
-    for before, unnamed, after in (("me", False, me.id), ("work", False, "work"), (None, False, None), (None, True, me.id), ("work", True, "work")):
+    for before, after in (("me", me.id), ("work", "work"), (None, None)):
         for name in ("vacuum.yaml", "collected.yaml"):
             (instance.root / name).write_text("# Mine.\nversion: 0\n" + (f"space: {before}\n" if before else "") + "folders: [{name: codex, preset: codex}]\n")
-        settings.vacuum_by_id(instance, me, unnamed)
+        settings.vacuum_by_id(instance, me)
         for name in ("vacuum.yaml", "collected.yaml"):
             text = (instance.root / name).read_text()
             assert vacuum.parse_folders(text).space == after and text.startswith("# Mine.\n")

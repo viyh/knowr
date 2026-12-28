@@ -5,8 +5,7 @@ import time
 import pytest
 
 from knowr import passwords, setup
-from knowr.clients import Clients, digest, generate
-from knowr.moving import start
+from knowr.clients import digest, generate
 from knowr.passwords import FREE_TRIES, SHORTEST, Checker, PasswordError, Wait
 from knowr.permissions import ROLES
 from knowr.sign_ins import SignIns
@@ -164,38 +163,7 @@ def test_a_setup_code_works_once_and_for_an_hour(tmp_path):
     assert not setup.valid(path, setup.create(path, lasts=-1))
 
 
-# From before users and clients
-
-
-def test_tokens_and_members_from_before_become_clients_and_users(instance):
-    tokens = {name: generate() for name in ("laptop", "alice.codex", "alice.desk.codex", "bob.reader", "old")}
-    kept = [
-        {"name": name, "sha256": digest(token), "spaces": ["gone"] if name == "old" else ["me", "gone"], "scope": "read" if name == "bob.reader" else "write", "created": "2026-01-02T03:04:05+00:00"}
-        for name, token in tokens.items()
-    ]
-    instance.tokens_file.write_text(json.dumps({"version": 0, "tokens": kept}))
-    instance.members_file.write_text(json.dumps({"version": 0, "members": {"alice": {"priority": 10}, "carol": {"priority": 5}}}))
-    before = instance.tokens_file.read_text()
-    users, clients = Users(instance.users_file), Clients(instance.clients_file)
-    start(instance, users, clients)
-
-    found = {user.name: (user.admin, user.spaces, user.priority, user.password) for user in users.all()}
-    me = instance.space("me").id
-    assert found == {"local": (True, {me: "manager"}, 0, None), "alice": (False, {me: "contributor"}, 10, None), "bob": (False, {me: "reader"}, 0, None), "carol": (False, {}, 5, None)}
-    assert {user.name: user.default_space for user in users.all()} == {"local": me, "alice": None, "bob": None, "carol": None}
-    assert clients.verify(tokens.pop("old")) is None
-    held = {name: clients.verify(token) for name, token in tokens.items()}
-    assert all(list(client.spaces) == [me] for client in held.values())
-    names = {user.id: user.name for user in users.all()}
-    assert {name: (client.name, names[client.user], client.type) for name, client in held.items()} == {
-        "laptop": ("laptop", "local", "agent"), "alice.codex": ("codex", "alice", "agent"), "alice.desk.codex": ("desk.codex", "alice", "agent"), "bob.reader": ("reader", "bob", "agent"),
-    }  # fmt: skip
-    assert held["bob.reader"].permissions == ("ask",) and held["laptop"].permissions == ("ask", "tell", "distill")
-    assert instance.tokens_file.read_text() == before
-
-    clients.remove(held["laptop"].id)
-    start(instance, users, clients)
-    assert clients.verify(tokens["laptop"]) is None and len(users.all()) == 4
+# From before users had IDs
 
 
 def test_what_a_user_sent_before_they_had_an_id_is_still_theirs(users):
