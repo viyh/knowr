@@ -5,12 +5,13 @@ import contextlib
 import json
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from typing import Any
 
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import QueryParams
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
@@ -47,6 +48,8 @@ SIGN_INS = {"browser": "web_ui", "terminal": "cli"}
 """The section of config.yaml that says how long each kind of sign-in lasts."""
 RESTART_WAIT = 0.2
 MAX_BATCH = 500
+MOST_EDGES = 400
+"""The most moments that the log's records can be counted between."""
 MAX_NAME = 64
 ORIGIN_FIELDS = {
     "preset": (str,),
@@ -1184,18 +1187,10 @@ async def show_log(request: Request) -> JSONResponse:
     from, and the day the log starts."""
     service, _ = _context(request)
     asked = request.query_params
-    known = files.schema("access")["properties"]
-    chosen = {name: asked.getlist(name) for name in ("type", "action", "trigger", "outcome", "client", "space") if name in asked}
-    for name, values in chosen.items():
-        if wrong := [value for value in values if value not in known[name].get("enum", values)]:
-            raise ApiError(400, f"there's no {name} {wrong[0]!r}; there are {', '.join(known[name]['enum'])}")
-    if "space" in chosen:
-        ids = {name: space for space, name in (await run_in_threadpool(service.instance.spaces)).items()}
-        chosen["space"] = [ids.get(which, which) for which in chosen["space"]]
     limit = asked.get("limit") or str(PAGE)
     if not (limit.isascii() and limit.isdigit() and 0 < int(limit) <= MOST):
         raise ApiError(400, f"limit is a number of records, from 1 to {MOST}")
-    wanted = Filter(_moment(asked, "since"), _moment(asked, "until"), chosen, asked.get("search") or "")
+    wanted = replace(await _wanted(service, asked), since=_moment(asked, "since"), until=_moment(asked, "until"))
     try:
         found = await run_in_threadpool(service.activity.find, wanted, asked.get("after"), int(limit))
     except ValueError as error:
@@ -1205,11 +1200,39 @@ async def show_log(request: Request) -> JSONResponse:
     return JSONResponse(found)
 
 
-def _moment(asked: Mapping[str, str], name: str) -> datetime | None:
-    if not asked.get(name):
-        return None
+async def count_log(request: Request) -> JSONResponse:
+    """How many of the access log's records match, from each edge up to the next."""
+    service, _ = _context(request)
+    asked = request.query_params
+    edges = [_time("edge", value) for value in asked.getlist("edge")]
+    if len(edges) > MOST_EDGES:
+        raise ApiError(400, f"there can be {MOST_EDGES} edges at most")
     try:
-        moment = datetime.fromisoformat(asked[name])
+        return JSONResponse(await run_in_threadpool(service.activity.count, await _wanted(service, asked), edges, asked.get("after")))
+    except ValueError as error:
+        raise ApiError(400, str(error)) from None
+
+
+async def _wanted(service: Service, asked: QueryParams) -> Filter:
+    """Which of the log's records a request asks for, whenever they were."""
+    known = files.schema("access")["properties"]
+    chosen = {name: asked.getlist(name) for name in ("type", "action", "trigger", "outcome", "client", "space") if name in asked}
+    for name, values in chosen.items():
+        if wrong := [value for value in values if value not in known[name].get("enum", values)]:
+            raise ApiError(400, f"there's no {name} {wrong[0]!r}; there are {', '.join(known[name]['enum'])}")
+    if "space" in chosen:
+        ids = {name: space for space, name in (await run_in_threadpool(service.instance.spaces)).items()}
+        chosen["space"] = [ids.get(which, which) for which in chosen["space"]]
+    return Filter(fields=chosen, search=asked.get("search") or "")
+
+
+def _moment(asked: Mapping[str, str], name: str) -> datetime | None:
+    return _time(name, asked[name]) if asked.get(name) else None
+
+
+def _time(name: str, value: str) -> datetime:
+    try:
+        moment = datetime.fromisoformat(value)
     except ValueError:
         moment = None
     if moment is None or moment.tzinfo is None:

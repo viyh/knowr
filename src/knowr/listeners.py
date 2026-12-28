@@ -379,6 +379,7 @@ ADMIN_ROUTES: list[tuple[str, str, Callable, str]] = [
     ("POST", "/v0/admin/default-space", api.choose_default_space, USER),
     ("GET", "/v0/admin/health", api.show_health, USER),
     ("GET", "/v0/admin/log", api.show_log, ADMIN),
+    ("GET", "/v0/admin/log/counts", api.count_log, ADMIN),
     ("GET", "/v0/admin/log/{record}", api.show_logged, ADMIN),
     ("POST", "/v0/admin/health/disconnect", api.disconnect_session, ADMIN),
     ("POST", "/v0/admin/health/retry", api.retry_change, ADMIN),

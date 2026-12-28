@@ -126,6 +126,28 @@ def test_records_are_filtered_by_time_and_field(log, activity, clock):
         activity.find(Filter(fields={"colour": ["red"]}))
 
 
+def test_matching_records_are_counted_between_moments(log, activity, clock, monkeypatch):
+    days = [NOON - timedelta(days=days) for days in range(9, -1, -1)]
+    written(log, clock, days)
+    written(log, clock, [days[3], days[3] + timedelta(hours=1), days[9]], client="agy", client_id="agy@local")
+    edges = [days[1], days[3], days[4], days[9]]
+    agy = Filter(fields={"client": ["agy"]})
+    assert activity.count(Filter(), edges) == {"counts": [2, 3, 5], "next": None}
+    assert activity.count(agy, edges) == {"counts": [0, 2, 0], "next": None}
+    assert activity.count(Filter(search="agy"), [*edges, NOON + timedelta(seconds=1)])["counts"] == [0, 2, 0, 1]
+    monkeypatch.setattr(reading, "READ_AT_ONCE", 1)
+    monkeypatch.setattr(reading, "MOST_READ", 1)
+    parts, after = [], None
+    while not parts or after:
+        found = activity.count(Filter(), edges, after)
+        parts.append(found["counts"])
+        after = found["next"]
+    assert len(parts) == 9 and [sum(part) for part in zip(*parts, strict=True)] == [2, 3, 5]
+    for wrong in ([], [NOON], [NOON, NOON], [NOON, days[0]]):
+        with pytest.raises(ValueError, match="oldest to the newest"):
+            activity.count(Filter(), wrong)
+
+
 def test_a_client_is_found_by_its_name_or_its_id(log, activity, clock):
     [first] = written(log, clock, [NOON], token="sam.codex-barn")
     [second] = written(log, clock, [NOON + timedelta(minutes=1)], token="sam.codex-boat")
@@ -351,6 +373,18 @@ def test_the_log_is_served_a_page_at_a_time(served):
     assert served.http("GET", "/v0/admin/log").status in (401, 404)
 
 
+def test_the_log_is_counted_as_it_is_filtered(served):
+    served.cli("ask", "mooring")
+    newest(served, "type=read")
+    edges = "edge=2020-01-01T00:00:00Z&edge=2020-02-01T00:00:00%2B01:00&edge=2100-01-01T00:00:00Z"
+    asked = served.local("GET", "/v0/admin/log?action=ask&space=me&limit=200").body["records"]
+    assert served.local("GET", f"/v0/admin/log/counts?{edges}&action=ask&space=me").body == {"counts": [0, len(asked)], "next": None}
+    for query, said in (("", "two moments"), ("edge=2020-01-01", "with its zone"), (f"{edges}&type=none", "there's no type"), (f"{edges}&after=x", "earlier answer"), ("&".join([edges] * 200), "at most")):
+        answer = served.local("GET", f"/v0/admin/log/counts?{query}")
+        assert answer.status == 400 and said in answer.body["error"], query[:80]
+    assert served.http("GET", "/v0/admin/log/counts").status in (401, 404)
+
+
 def test_looking_at_text_is_recorded_and_looking_at_the_log_isnt(served):
     served.cli("ask", "--page", "pages/none.md")
     asked = newest(served, "action=ask&outcome=refused")
@@ -364,7 +398,7 @@ def test_looking_at_text_is_recorded_and_looking_at_the_log_isnt(served):
     assert served.local("GET", f"/v0/admin/log/{anchor['id']}").body["text"]["query"] == "anchor"
     seen = newest(served, "action=view")
     assert (seen["mode"], seen["targets"]) == ("log", [anchor["id"]])
-    assert len(served.local("GET", "/v0/admin/log?action=view").body["records"]) == 1
+    assert [item["mode"] for item in served.local("GET", "/v0/admin/log?action=view").body["records"]].count("log") == 1
 
 
 def test_a_page_and_a_claim_say_when_they_were_last_used(served):

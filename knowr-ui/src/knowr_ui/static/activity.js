@@ -5,6 +5,7 @@ import { link, may, state, titleOf } from "./app.js";
 import { copier, count, day, facts, fill, full, h, icon, seconds, time } from "./dom.js";
 import { openClaim } from "./drawer.js";
 import { info } from "./help.js";
+import { PERIODS, timeline } from "./timeline.js";
 import { heading } from "./views.js";
 
 const PAGE = 50;
@@ -75,7 +76,7 @@ const ACTIONS = Object.assign({}, ...Object.values(TYPES));
 const CHANGES = Object.keys(TYPES).filter((type) => type !== "read").map((type) => ["type", type]);
 
 /** What each filter offers, and what it asks for. The first is chosen until another is. */
-const PERIODS = { "7d": ["Last 7 days", 7], "1d": ["Today", 1], "30d": ["Last 30 days", 30], "90d": ["Last 90 days", 90], "365d": ["Last year", 365], all: ["All time", null] };
+const SPANS = Object.assign({}, ...Object.values(PERIODS));
 const TRIGGERS = { used: ["call or prompt", ["call", "prompt"]], call: ["call", ["call"]], prompt: ["prompt", ["prompt"]], session: ["session", ["session"]], auto: ["auto", ["auto"]], any: ["Any trigger", []] };
 const OUTCOMES = { any: ["Any outcome", []], ok: ["ok", ["ok"]], problems: ["refused or failed", ["refused", "failed"]] };
 
@@ -310,23 +311,18 @@ function choices(narrowed) {
   const asked = new URLSearchParams(narrowed);
   const among = (name, offered) => (asked.get(name) in offered ? asked.get(name) : Object.keys(offered)[0]);
   return {
-    period: among("period", PERIODS), trigger: among("trigger", TRIGGERS), outcome: among("outcome", OUTCOMES), client: asked.get("client") ?? "", space: asked.get("space") ?? "", search: asked.get("search") ?? "",
+    period: among("period", SPANS), trigger: among("trigger", TRIGGERS), outcome: among("outcome", OUTCOMES), client: asked.get("client") ?? "", space: asked.get("space") ?? "", search: asked.get("search") ?? "",
     action: ["changes", ...Object.keys(TYPES), ...Object.keys(ACTIONS)].includes(asked.get("action")) ? asked.get("action") : "",
   };
 }
 
-/** The start of a period: midnight here, as many days back as it covers, today included. */
-function start(period) {
-  const days = PERIODS[period][1];
-  const now = new Date();
-  return days && new Date(now.getFullYear(), now.getMonth(), now.getDate() - days + 1);
-}
+/** When a period starts and ends. */
+const span = (period) => SPANS[period][1]();
 
-/** What to ask the server for. */
-function asks({ period, trigger, action, client, space, outcome, search }) {
-  const since = start(period);
+/** What to ask the server for, besides when. */
+function asks({ trigger, action, client, space, outcome, search }) {
   return [
-    ...(since ? [["since", since.toISOString()]] : []), ...TRIGGERS[trigger][1].map((one) => ["trigger", one]), ...OUTCOMES[outcome][1].map((one) => ["outcome", one]),
+    ...TRIGGERS[trigger][1].map((one) => ["trigger", one]), ...OUTCOMES[outcome][1].map((one) => ["outcome", one]),
     ...(action === "changes" ? CHANGES : action ? [[action in TYPES ? "type" : "action", action]] : []),
     ...(client ? [["client", client]] : []), ...(space ? [["space", space]] : []), ...(search ? [["search", search]] : []),
   ];
@@ -345,13 +341,15 @@ export function activityView(narrowed) {
   const table = h("table");
   const list = h("div", { class: "box page-list activity-list", hidden: true }, table);
   const foot = h("div", { class: "list-foot", role: "status" });
+  const chart = timeline();
 
   /** Adds the next page of records. What's found shows as it arrives, with how far back the search is. */
   const more = async (fresh = false) => {
     const mine = ++turn;
     let left = PAGE;
     if (fresh) {
-      wanted = asks(chosen);
+      const [since, until] = span(chosen.period);
+      wanted = [...asks(chosen), ...(since ? [["since", since.toISOString()]] : []), ...(until ? [["until", until.toISOString()]] : [])];
       next = null;
       list.setAttribute("aria-busy", "true");
     }
@@ -366,6 +364,7 @@ export function activityView(narrowed) {
           clearTable();
           list.removeAttribute("aria-busy");
           offer(found.clients);
+          chart.show(asks(chosen), span(chosen.period), starts);
         }
         add(found.records);
         left -= found.records.length;
@@ -386,7 +385,7 @@ export function activityView(narrowed) {
   };
   const ended = () => {
     if (next) return h("button", { onclick: () => more() }, "Show more");
-    const since = start(chosen.period);
+    const [since] = span(chosen.period);
     const short = starts && (!since || new Date(`${starts}T00:00:00Z`) > since) && ` The log starts ${full(starts)}.`;
     return h("span", null, shown.length ? "That's all of it." : starts ? "Nothing matches." : "Nothing is logged yet.", short);
   };
@@ -439,7 +438,7 @@ export function activityView(narrowed) {
   const option = (name) => ([value, words]) => h("option", { value, selected: value === chosen[name] }, Array.isArray(words) ? words[0] : words);
   const offered = (name, label, choices) => pick(name, label, Object.entries(choices).map(option(name)));
   const selects = {
-    period: offered("period", "Time", PERIODS),
+    period: pick("period", "Time", Object.entries(PERIODS).map(([label, periods]) => h("optgroup", { label }, Object.entries(periods).map(option("period"))))),
     trigger: offered("trigger", "Trigger", TRIGGERS),
     action: pick("action", "Action", [["", "Any action"], ["changes", "All except read"]].map(option("action")),
       Object.entries(TYPES).map(([type, actions]) => h("optgroup", { label: type }, option("action")([type, `Any ${type}`]), Object.keys(actions).map((name) => option("action")([name, name]))))),
@@ -475,5 +474,5 @@ export function activityView(narrowed) {
   return h("div", { class: "column wide activity" },
     heading(["Activity ", info("activity")], "What agents, people, and knowr itself did.", h("div", { class: "controls" }, chooser, menu, h("button", { onclick: () => more(true) }, icon("restart"), "Refresh"))),
     h("div", { class: "filter-chips search-filters", role: "group", "aria-label": "Filters" }, h("span", { class: "with-info" }, field, info("searching_log")), Object.values(selects), clear),
-    list, foot);
+    chart.node, list, foot);
 }

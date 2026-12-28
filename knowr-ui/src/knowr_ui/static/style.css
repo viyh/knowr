@@ -512,6 +512,14 @@ button.info .icon, summary button.info .icon { width: 15px; height: 15px; color:
 
 .activity .search-filters select { max-width: 172px; }
 .activity .picker { width: 148px; }
+.box.timeline { margin: 0 0 12px; padding: 12px 18px 8px; }
+.timeline .bars { display: flex; height: 64px; border-bottom: 1px solid var(--line); }
+.timeline .bars span { flex: 1; display: flex; align-items: flex-end; min-width: 0; padding: 0 1px; border-radius: 3px 3px 0 0; }
+.timeline .bars span:hover { background: var(--accent-wash); }
+.timeline .bars i { flex: 1; min-height: 2px; border-radius: 3px 3px 0 0; background: var(--accent); opacity: 0.8; }
+.timeline .bars:hover span:not(:hover) i { opacity: 0.4; }
+.timeline .ends { display: flex; justify-content: space-between; min-height: 22px; margin-top: 4px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--faint); }
+.timeline .plot-text { min-height: 20px; }
 .activity-list td { padding: 6px 14px 6px 0; }
 .activity-list td:last-child { padding-right: 0; }
 .activity-list .day-row { cursor: default; background: none; }
@@ -560,7 +568,7 @@ button.expander { min-height: 24px; width: 24px; vertical-align: middle; }
 .column-menu label { display: flex; align-items: center; gap: 9px; padding: 5px 9px; border-radius: 7px; cursor: pointer; }
 .column-menu label:hover { background: var(--sunk); }
 .column-menu input { width: auto; }
-.activity-list[aria-busy] { opacity: 0.55; transition: opacity 0.1s 0.15s; }
+:is(.activity-list, .timeline)[aria-busy] { opacity: 0.55; transition: opacity 0.1s 0.15s; }
 .activity-list td .link { margin: 0; color: var(--ink); font-size: 14px; font-weight: 550; text-align: left; }
 .activity-list td .link:hover { color: var(--accent); }
 .touched { color: var(--soft); overflow-wrap: anywhere; }
@@ -956,6 +964,8 @@ main:has(.saving:not([hidden])) { padding-bottom: 0; scroll-padding-bottom: 100p
 }
 
 @media (max-width: 520px) {
+  .timeline .plot-text { display: grid; gap: 0; }
+  .timeline .plot-text .faint { margin-left: 0; }
   .permissions .permission { width: 42px; }
   .page-list :is(th, td).for { display: none; }
 }

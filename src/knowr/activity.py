@@ -1,5 +1,5 @@
-"""Reads the access log: what matches a filter, newest first and a page at a time, when each claim, page, and client was
-last used, and what Home and Health add up.
+"""Reads the access log: what matches a filter, newest first and a page at a time, or counted over time, when each claim,
+page, and client was last used, and what Home and Health add up.
 
 A day's file only grows on its day, so each day is added up once and kept. A search reads the newest files first, and
 stops at a full page or after MOST_READ, wherever it is."""
@@ -9,8 +9,9 @@ import logging
 import re
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -30,7 +31,7 @@ MOST = 200
 """How many records find() returns, and the most it can be asked for."""
 READ_AT_ONCE = 4 * 1024 * 1024
 MOST_READ = 32 * 1024 * 1024
-"""About how many bytes find() reads in one query, and in all."""
+"""About how many bytes find() and count() read in one query, and in all."""
 MAX_WORDS = 10
 GROWING = 2
 """How many of the newest days can still get records: an operation is written on the day it began."""
@@ -92,11 +93,39 @@ class Activity:
         """What keeps recent use from being added up."""
         return next(iter(list(self._problems.values())), None)
 
-    # Finding records
+    # Finding and counting records
 
     def find(self, wanted: Filter, after: str | None = None, limit: int = PAGE) -> dict:
         """The newest records that match, at most limit, and next, where to go on from: after the last of them, or where
         reading stopped, or None at the end. after is the next of an earlier answer."""
+        found: list[dict] = []
+        for matching, values, stop in self._matching(wanted, after):
+            rows = self._run(f"SELECT a.* {matching} ORDER BY a.time DESC, a.id DESC LIMIT ?", [*values, limit + 1 - len(found)])
+            found += [_record(ACCESS, row) for row in rows]
+            if len(found) > limit:
+                return {"records": found[:limit], "next": f"{found[limit - 1]['time']}_{found[limit - 1]['id']}"}
+            if stop:
+                return {"records": found, "next": stop}
+        return {"records": found, "next": None}
+
+    def count(self, wanted: Filter, edges: Sequence[datetime], after: str | None = None) -> dict:
+        """How many records match from each of some moments up to the next, and next, as find() has it. The moments go from
+        the oldest to the newest, and take the place of since and until."""
+        if len(edges) < 2 or any(later <= sooner for sooner, later in pairwise(edges)):
+            raise ValueError("counting takes two moments or more, from the oldest to the newest")
+        plain = [_plain(edge) for edge in edges]
+        counts = dict.fromkeys(plain[:-1], 0)
+        for matching, values, stop in self._matching(replace(wanted, since=edges[0], until=edges[-1]), after):
+            rows = self._run(f"SELECT edge, count(*) FROM (SELECT a.time {matching}) r ASOF JOIN (SELECT unnest(?::TIMESTAMP[]) AS edge) e ON r.time >= e.edge GROUP BY edge", [*values, plain])
+            for edge, number in rows:
+                counts[edge] += number
+            if stop:
+                return {"counts": list(counts.values()), "next": stop}
+        return {"counts": list(counts.values()), "next": None}
+
+    def _matching(self, wanted: Filter, after: str | None) -> Iterator[tuple[str, list[Any], str | None]]:
+        """SQL for the records that match in a few files at a time, newest first, and its values, and where to go on from
+        when reading stops after them, or None."""
         start = _start(after)
         words = wanted.search.lower().split()[:MAX_WORDS]
         access, debug = self.logs.files("access"), self.logs.files("debug") if words else {}
@@ -104,18 +133,14 @@ class Activity:
         ends += [start[0]] if start else []
         first, last = _day(wanted.since) if wanted.since else date.min, min(map(_day, ends), default=date.max)
         days = [day for day in reversed(access) if first <= day <= last]
-        found: list[dict] = []
         read = 0
         for batch in _batches(days, access, debug):
             read += sum(_size(files[day]) for files in (access, debug) for day in batch if day in files)
-            found += self._matching([access[day] for day in batch], [debug[day] for day in batch if day in debug], wanted, words, start, limit + 1 - len(found))
-            if len(found) > limit:
-                return {"records": found[:limit], "next": f"{found[limit - 1]['time']}_{found[limit - 1]['id']}"}
-            if read >= MOST_READ and batch[-1] != days[-1]:
-                return {"records": found, "next": stamp(datetime.combine(batch[-1], time(), UTC))}
-        return {"records": found, "next": None}
+            stops = read >= MOST_READ and batch[-1] != days[-1]
+            yield *self._where([access[day] for day in batch], [debug[day] for day in batch if day in debug], wanted, words, start), stamp(datetime.combine(batch[-1], time(), UTC)) if stops else None
 
-    def _matching(self, access: list[Path], debug: list[Path], wanted: Filter, words: list[str], start: tuple[datetime, str] | None, limit: int) -> list[dict]:
+    def _where(self, access: list[Path], debug: list[Path], wanted: Filter, words: list[str], start: tuple[datetime, str] | None) -> tuple[str, list[Any]]:
+        """SQL for the records that match in some files, as a, and its values."""
         clauses, values = [], []
         for clause, moment in (("a.time >= ?", wanted.since), ("a.time < ?", wanted.until)):
             if moment:
@@ -138,8 +163,7 @@ class Activity:
             text, more = _source(DEBUG, debug)
             joined = f"LEFT JOIN ({text}) d ON d.id = a.id"
             paths += more
-        rows = self._run(f"SELECT a.* FROM ({records}) a {joined} WHERE {' AND '.join(clauses) or 'true'} ORDER BY a.time DESC, a.id DESC LIMIT ?", [*paths, *values, *words, limit])
-        return [_record(ACCESS, row) for row in rows]
+        return f"FROM ({records}) a {joined} WHERE {' AND '.join(clauses) or 'true'}", [*paths, *values, *words]
 
     def one(self, record: str) -> dict | None:
         """A record by its ID, and its text if the debug log has it, or None if there's no such record."""
