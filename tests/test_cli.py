@@ -182,26 +182,30 @@ def test_a_kept_token_for_every_space_gets_every_space(serve):
     one = add("", "--space", "me").stdout
     signed_in = served.env.pop("KNOWR_SIGN_IN")
     kept = add(one, "--every-space")
-    assert kept.stdout == one and listed() == [False] and add("", "--every-space").returncode == 1, "nobody is signed in"
+    assert kept.stdout == one and listed() == [[]] and add("", "--every-space").returncode == 1, "nobody is signed in"
     served.env["KNOWR_SIGN_IN"] = signed_in
     [client] = served.local("GET", "/v0/admin/clients").body["clients"]
     assert f"knowr-distill ({client['id']}) still works only in me," in kept.stderr and f"knowr login, then knowr client set {client['id']} --every-space" in kept.stderr
     again = add(one, "--every-space")
-    assert (again.stdout, again.stderr) == (one, "") and listed() == [True]
+    assert (again.stdout, again.stderr) == (one, "") and listed() == [["distill"]]
     served.cli("space", "create", "garden")
-    assert add(one, "--every-space").stdout == add(one, "--space", "garden").stdout == one and listed() == [True]
+    assert add(one, "--every-space").stdout == add(one, "--space", "garden").stdout == one and listed() == [["distill"]]
 
 
 def test_client_set_changes_what_a_client_can_do(served):
     served.cli("client", "add", "changes")
-    changed = served.cli("client", "set", "changes", "--allow", "ask", "--allow", "distill")
-    assert (changed.returncode, changed.stdout) == (0, "changes can ask, distill in every space that knowr's own device has.\n")
-    assert "--allow, --space, or --every-space" in served.cli("client", "set", "changes").stderr
+    changed = served.cli("client", "set", "changes", "--every-space", "--allow", "ask", "--allow", "distill")
+    assert (changed.returncode, changed.stdout) == (0, "changes can ask, distill in every space.\n")
+    assert all("say where: --space, --no-space, or --every-space" in served.cli("client", "set", "changes", *more).stderr for more in ((), ("--allow", "ask")))
+    before = served.local("GET", "/v0/admin/clients").body["clients"]
+    for more in (("--no-space", "me"), ("--no-every-space",)):
+        assert "--allow goes with --space or --every-space" in served.cli("client", "set", "changes", *more, "--allow", "tell").stderr
+    assert served.local("GET", "/v0/admin/clients").body["clients"] == before
     served.cli("client", "add", "distills", "--type", "distill", "--every-space")
-    assert next(line for line in served.cli("client", "list").stdout.splitlines() if " distills " in line).split()[4:8] == ["-", "distill", "every", "space"]
-    assert served.cli("client", "set", "distills", "--space", "me").stdout == "distills can distill in me.\n"
+    assert next(line for line in served.cli("client", "list").stdout.splitlines() if " distills " in line).split()[4:9] == ["-", "distill", "in", "every", "space"]
+    assert served.cli("client", "set", "distills", "--space", "me", "--no-every-space").stdout == "distills can distill in me.\n"
     assert served.cli("client", "set", "distills", "--every-space").stdout == "distills can distill in every space.\n"
-    assert "can't have" in served.cli("client", "set", served.local("POST", "/v0/admin/clients", {"name": "fixed", "type": "vacuum"}).body["client"]["id"], "--allow", "ask").stderr
+    assert "can't have" in served.cli("client", "set", served.local("POST", "/v0/admin/clients", {"name": "fixed", "type": "vacuum"}).body["client"]["id"], "--every-space", "--allow", "ask").stderr
 
 
 def test_an_agents_client_is_named_after_it_and_its_device(served):

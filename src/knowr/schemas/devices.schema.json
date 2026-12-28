@@ -37,17 +37,9 @@
           },
           "clients": {
             "type": "array",
-            "description": "The clients on it, each with every space that it gets, or a list of them. One with neither has none.",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["id"],
-              "properties": {
-                "id": {"type": "string", "title": "a client's ID", "pattern": "^c_[a-z0-9]{12}$"},
-                "every_space": {"const": true},
-                "spaces": {"type": "array", "items": {"$ref": "#/$defs/space"}}
-              }
-            }
+            "description": "The clients on it.",
+            "uniqueItems": true,
+            "items": {"type": "string", "title": "a client's ID", "pattern": "^c_[a-z0-9]{12}$"}
           },
           "public_folders": {
             "type": "array",

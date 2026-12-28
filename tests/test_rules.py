@@ -109,7 +109,7 @@ def test_an_agents_memory_counts_by_what_that_agent_may_do_on_that_device(served
     assert marked("agy", **barn) and not marked("codex", **barn), "that's another device's"
     assert not marked("codex"), "no client sent it"
     assert all(marked("claude-code", "user-instructions", **by) for by in (desk, barn, {})), "a person writes it"
-    changed = served.local("POST", "/v0/admin/clients/codex-desk", {"permissions": ["ask", "tell"]})
+    changed = served.local("POST", "/v0/admin/clients/codex-desk", {"every_space": ["ask", "tell"]})
     assert changed.status == 200 and not marked("codex", **desk)
 
 

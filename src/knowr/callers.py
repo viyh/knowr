@@ -1,7 +1,7 @@
 """Who sent a request, worked out from its token or sign-in, and whether they may do what it asks."""
 
 import hmac
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from knowr.clients import Client, Clients, generate
 from knowr.devices import Device, Devices
@@ -26,9 +26,15 @@ class Caller:
 
     def reaches(self, space: str) -> bool:
         """Whether the space exists as far as the caller can tell."""
-        if self.client and not self.client.covers(space):
+        if self.client and not self.given(space):
             return False
         return bool(self.client and self.client.shared) or (self.user is not None and space in self.user.spaces)
+
+    def given(self, space: str) -> tuple[str, ...]:
+        """What a client was given in a space. One whose type is on a device has only the spaces that its device gets."""
+        if CLIENT_TYPES[self.client.type].on_device and (self.device is None or space not in self.device.gets()):
+            return ()
+        return self.client.given(space)
 
     def may(self, need: str, space: str | None = None) -> bool:
         """Whether the caller has what a route needs, in a space if it's about one. What isn't, such as the folders to
@@ -39,7 +45,7 @@ class Caller:
             return self.client is None and self.user is not None
         if need == ADMIN:
             return self.client is None and self.user is not None and self.user.admin
-        if self.client and not (self.client.given(need, space) and (space is not None or self.client.type == need)):
+        if self.client and not (need in self.given(space) if space is not None else self.client.type == need):
             return False
         if space and not self.device_may(need, space):
             return False
@@ -51,19 +57,11 @@ class Caller:
         """Whether the device it's on, if it's on one, has what this needs in a space."""
         return self.device is None or set(needed(need)).issubset(self.device.gets().get(space, ()))
 
-    @property
-    def spaces(self) -> tuple[str, ...]:
-        """The spaces it can reach, for one that doesn't have every space."""
-        if self.client and self.client.shared:
-            return self.client.spaces
-        roles = tuple(self.user.spaces) if self.user else ()
-        return tuple(space for space in self.client.spaces if space in roles) if self.client else roles
-
     def may_somewhere(self, need: str) -> bool:
         """Whether it may do something in any space it can reach."""
         if self.client and self.client.shared:
-            return self.client.given(need)
-        return any(self.may(need, space) for space in self.spaces)
+            return need in CLIENT_TYPES[self.client.type].most and need in self.client.permissions
+        return self.user is not None and any(self.may(need, space) for space in self.user.spaces)
 
     @property
     def name(self) -> str:
@@ -91,9 +89,6 @@ class Callers:
         if client is None:
             return None
         user = self.users.get(client.user) if client.user else None
-        device = self.devices.of(client.id)
-        if CLIENT_TYPES[client.type].on_device:
-            client = replace(client, spaces=tuple(device.gets(client.id)) if device else ())
-        return Caller(user, client, local, device) if user or client.shared else None
+        return Caller(user, client, local, self.devices.of(client.id)) if user or client.shared else None
 
 

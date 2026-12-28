@@ -22,6 +22,7 @@ from knowr.devices import DeviceError, Devices
 from knowr.files import FileError
 from knowr.instance import Instance, use_timezone
 from knowr.listeners import LOCAL_HOSTS, build_app
+from knowr.permissions import CLIENT_TYPES
 from knowr.service import Service, StartError, check_files, log
 from knowr.users import Users, UserError
 
@@ -169,7 +170,7 @@ def bootstrap(users: Users, clients: Clients, devices: Devices) -> None:
         space = (here and here.space) or owner.default_space or next(iter(owner.spaces), None)
         if space is None:
             raise StartError("KNOWR_BOOTSTRAP_TOKEN_FILE needs a space that the owner can use")
-        clients.add(BOOTSTRAP, "agent", owner.id, [space], token=value)
+        clients.add(BOOTSTRAP, "agent", owner.id, {space: CLIENT_TYPES["agent"].given}, token=value)
     elif not clients.has(held.id, value):
         clients.regenerate(held.id, value)
 

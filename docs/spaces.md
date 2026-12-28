@@ -40,7 +40,7 @@ knowr device list
 
 - **`--allow` says what it can do** in the spaces named, in place of what it could before. Without it, that's `ask`.
 - **It applies at once,** to every client on the device. What one can do is what both have: a client that can `tell` does it only where its device can. `rules` and the vacuum need a device that can `tell`, and `distill` one that can both `ask` and `tell`.
-- **A client can have fewer spaces** than its device: `knowr client set codex-mcp-client-laptop2 --space kiln-app`.
+- **A client can do less** than its device, [in each space](connecting-agents.md#what-a-client-may-do): `knowr client set codex-mcp-client-laptop2 --space kiln-app --allow ask`.
 - **A device's own space** stays with it. It can always ask it and tell it, and no other device can.
 - **A new device** gets its own space, and can `ask` your `user` space.
 

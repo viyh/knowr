@@ -143,19 +143,20 @@ def _client_options(commands: Any) -> None:
     create.add_argument("name", nargs="?", help="lowercase letters, digits, dots, and dashes (default: what the agent that --agent names calls itself)")
     create.add_argument("--type", choices=CLIENT_TYPES, default="agent", help="what it is, which limits what it can be allowed (default: agent)")
     create.add_argument("--space", action="append", dest="spaces", help="a space it can use; repeat for more (default: every one its device gets, or for automation and distill, your default space)")
-    create.add_argument("--every-space", action="store_true", help="every space there is with --type distill, or that its device gets, new ones too")
-    create.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do; repeat for more (default for an agent: ask and tell)")
+    create.add_argument("--every-space", action="store_true", default=None, help="every space there is with --type distill, or that its device gets, new ones too")
+    create.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do in these spaces; repeat for more (default for an agent: ask and tell)")
     create.add_argument("--expires", metavar="TIME", help="when it stops working, such as 2026-03-04T08:00:00Z; automation needs one")
     create.add_argument("--agent", help="which agent it is, such as claude-code, so that rules covers its memory files too")
     create.add_argument("--device", metavar="NAME", help="your device that it's on, which is added to its name (default: the one that knowr runs on)")
     create.add_argument("--number", action="store_true", help="if the name is taken, add a number to it")
     create.add_argument("--kept", action="store_true", help="if the token on standard input still works in these spaces, print it again and add nothing")
     create.add_argument("--user", help="whose client it is, if you administer knowr (default: yours)")
-    changed = actions.add_parser("set", help="change what a client can do, or its spaces, from its next request; its token stays")
+    changed = actions.add_parser("set", help="change what a client can do in a space, from its next request; its token stays")
     changed.add_argument("client", help="its name or ID")
-    changed.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do, in place of what it could; repeat for more")
-    changed.add_argument("--space", action="append", dest="spaces", help="a space it can use, in place of the ones it has; repeat for more")
-    changed.add_argument("--every-space", action="store_true", help="let it use every space its device gets, or with type distill, every one there is, new ones too")
+    changed.add_argument("--allow", action="append", choices=PERMISSIONS, help="what it can do in these spaces, in place of what it could; repeat for more (default: what its type starts with)")
+    changed.add_argument("--space", action="append", dest="spaces", help="a space it can use, or user for your own; repeat for more")
+    changed.add_argument("--no-space", action="append", default=[], metavar="SPACE", dest="taken", help="a space it can't use any more; repeat for more")
+    changed.add_argument("--every-space", action=argparse.BooleanOptionalAction, help="every space its device gets, or with type distill, every one there is, new ones too, in place of what you set for each; with --no-every-space, only the ones that --space names")
     regenerate = actions.add_parser("regenerate", help="give a client a new token in place of its old one, and print it, once")
     regenerate.add_argument("client", help="its name or ID")
     gone = actions.add_parser("remove", help="remove a client, so its token stops working at its next request")
@@ -645,18 +646,22 @@ def cmd_client(args: argparse.Namespace) -> int:
             raise UsageError("give the client a name, or say which agent it is with --agent")
         device = short_name(args.device or "")
         name = args.name or (AGENTS[args.agent].calls_itself if args.agent in AGENTS else args.agent)
-        body = {"name": "-".join(filter(None, (name, device))), "agent": args.agent, "device": device, "type": args.type, "spaces": args.spaces, "every_space": args.every_space, "permissions": args.allow, "expires": args.expires, "number": args.number, "user": args.user}
+        body = {"name": "-".join(filter(None, (name, device))), "agent": args.agent, "device": device, "type": args.type, **_wanted(args, args.type), "expires": args.expires, "number": args.number, "user": args.user}
         added = client.post("admin", "clients", body={name: value for name, value in body.items() if value})
         print(added["token"])
         if added["note"]:
             print(f"knowr: {added['note']}", file=sys.stderr)
         print(f"knowr: added {added['client']['name']} ({added['client']['id']}){"; keep its token now, since knowr can't show it again" if sys.stdout.isatty() else ''}", file=sys.stderr)
     elif args.action == "set":
-        body = {name: value for name, value in (("permissions", args.allow), ("spaces", args.spaces), ("every_space", args.every_space)) if value}
-        if not body:
-            raise UsageError("say what to change: --allow, --space, or --every-space")
+        if not (args.spaces or args.taken) and args.every_space is None:
+            raise UsageError("say where: --space, --no-space, or --every-space")
+        if args.allow and not (args.spaces or args.every_space):
+            raise UsageError("--allow goes with --space or --every-space")
+        held = next((one for one in client.get("admin", "clients")["clients"] if args.client in (one["id"], one["name"])), None)
+        body = _wanted(args, held["type"] if held else "agent")
+        body["spaces"] = body.get("spaces", {}) | dict.fromkeys(args.taken, [])
         changed = client.post("admin", "clients", args.client, body=body)["client"]
-        print(f"{changed['name']} can {', '.join(changed['permissions'])} in {_every(changed) if changed['every_space'] else ', '.join(changed['spaces'])}.")
+        print(f"{changed['name']} can {_does(changed)}.")
     elif args.action == "regenerate":
         regenerated = client.post("admin", "clients", args.client, "token")
         print(regenerated["token"])
@@ -671,8 +676,8 @@ def cmd_client(args: argparse.Namespace) -> int:
         if not found:
             print("No clients.")
             return 0
-        rows = [("ID", "NAME", "TYPE", "USER", "DEVICE", "PERMISSIONS", "SPACES", "LAST USED")]
-        _table(rows + [(c["id"], c["name"], c["type"], c["user"] or "-", c["device"] or "-", ",".join(c["permissions"]), "every space" if c["every_space"] else ",".join(c["spaces"]), f"{c['last_used'] or 'never'}{' (expired)' if c['expired'] else ''}") for c in found])
+        rows = [("ID", "NAME", "TYPE", "USER", "DEVICE", "PERMISSIONS", "LAST USED")]
+        _table(rows + [(c["id"], c["name"], c["type"], c["user"] or "-", c["device"] or "-", _does(c), f"{c['last_used'] or 'never'}{' (expired)' if c['expired'] else ''}") for c in found])
     return 0
 
 
@@ -703,9 +708,22 @@ def cmd_device(args: argparse.Namespace) -> int:
     return 0
 
 
-def _every(client: dict) -> str:
-    """Which spaces a client with every space has."""
-    return f"every space that {client['device']} has" if client["device"] else "every space"
+def _wanted(args: argparse.Namespace, type: str) -> dict:
+    """The permissions that a command gives a client of this type in each space it names, and in every space."""
+    given = args.allow or list(CLIENT_TYPES[type].given)
+    if args.allow and not (args.spaces or args.every_space or args.action == "set"):
+        return {"every_space": given} if CLIENT_TYPES[type].on_device else {"spaces": {DEFAULT_SPACE: given}}
+    return ({"spaces": dict.fromkeys(args.spaces, given)} if args.spaces else {}) | ({"every_space": given if args.every_space else []} if args.every_space is not None else {})
+
+
+def _does(client: dict) -> str:
+    """What a client can do in which spaces."""
+    by: dict[tuple[str, ...], list[str]] = {}
+    for space, permissions in client["spaces"].items():
+        by.setdefault(tuple(permissions), []).append(space)
+    if client["every_space"]:
+        by.setdefault(tuple(client["every_space"]), []).append(f"every {'other ' if client['spaces'] else ''}space")
+    return "; ".join(f"{', '.join(permissions) or 'nothing'} in {', '.join(spaces)}" for permissions, spaces in sorted(by.items(), key=lambda one: not one[0])) or "nothing"
 
 
 def _approve_device(client: Client, args: argparse.Namespace) -> int:
@@ -788,7 +806,7 @@ def _still_works(token: str, spaces: list[str], widen: Client | None = None, nam
     found = listed["client"]
     if widen and found and not found["every_space"]:
         try:
-            widen.post("admin", "clients", found["id"], body={"every_space": True})
+            widen.post("admin", "clients", found["id"], body={"every_space": CLIENT_TYPES[found["type"]].given})
         except ServiceError:
             names = ", ".join(space["name"] for space in listed["spaces"]) or "no space"
             print(f"knowr: {name or 'the client'} ({found['id']}) still works only in {names}, since only an administrator who's signed in can give it every space. To do that: knowr login, then knowr client set {found['id']} --every-space", file=sys.stderr)

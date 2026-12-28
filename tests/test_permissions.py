@@ -9,11 +9,11 @@ from starlette.responses import JSONResponse
 from knowr import listeners, passwords
 from knowr.instance import Instance, create_space
 from knowr.listeners import ADMIN_ROUTES, PORT_ROUTES, ROUTES, SIGN_IN_ROUTES, build_app
-from knowr.permissions import ASK, IN_SPACE
+from knowr.permissions import ASK, CLIENT_TYPES, IN_SPACE
 from tests.conftest import serving
 
 SIGNED_IN = {"owner", "reviewer", "reader", "elsewhere"}
-CLIENTS = {"agent", "distilling agent", "automation", "vacuum", "distill", "distill here", "distill elsewhere", "agent elsewhere", "reader's agent", "agent on a reading device", "vacuum on a reading device", "agent on another device", "copies", "copies on a reading device", "copies elsewhere"}
+CLIENTS = {"agent", "distilling agent", "automation", "vacuum", "distill", "distill here", "distill elsewhere", "agent elsewhere", "reader's agent", "agent on a reading device", "vacuum on a reading device", "agent on another device", "agent with every space", "agent that only asks here", "agent with every other space", "copies", "copies on a reading device", "copies elsewhere"}
 STRANGERS = {"nobody", "made up", "removed", "signed out"}
 OWN_PART = "knowr's own part"
 WHO = {
@@ -21,10 +21,10 @@ WHO = {
     "anyone": SIGNED_IN | CLIENTS | {OWN_PART},
     "user": SIGNED_IN,
     "admin": {"owner"},
-    "ask": {"owner", "reviewer", "reader", "agent", "distilling agent", "automation", "reader's agent", "agent on a reading device"},
+    "ask": {"owner", "reviewer", "reader", "agent", "distilling agent", "automation", "reader's agent", "agent on a reading device", "agent with every space", "agent that only asks here"},
     "view": {"owner", "reviewer", "reader"},
-    "tell": {"owner", "reviewer", "agent", "distilling agent"},
-    "distill": {"owner", "reviewer", "distilling agent", "distill", "distill here"},
+    "tell": {"owner", "reviewer", "agent", "distilling agent", "agent with every space"},
+    "distill": {"owner", "reviewer", "distilling agent", "distill", "distill here", "agent with every space"},
     "vacuum": {"owner", "reviewer", "vacuum"},
     "copy": {"owner", "reviewer", "reader", "copies", "copies on a reading device"},
     "decide": {"owner", "reviewer"},
@@ -69,16 +69,20 @@ def knowr(tmp_path_factory):
         ("agent on a reading device", "agent", owner, [CREW], ["ask", "tell", "distill"]),
         ("vacuum on a reading device", "vacuum", owner, [CREW], None),
         ("agent on another device", "agent", owner, [CREW], ["ask", "tell", "distill"]),
+        ("agent with every space", "agent", owner, [], ["ask", "tell", "distill"]),
+        ("agent that only asks here", "agent", owner, {CREW: ["ask"]}, ["ask", "tell", "distill"]),
+        ("agent with every other space", "agent", owner, {CREW: []}, ["ask", "tell", "distill"]),
         ("copies", "copy", reader, [CREW, TEAM], None),
         ("copies on a reading device", "copy", owner, [CREW], None),
         ("copies elsewhere", "copy", owner, [TEAM], None),
         ("removed", "agent", owner, [CREW], ["ask", "tell", "distill"]),
     ):
-        client, keys[name] = clients.add(name.replace(" ", "-").replace("'", ""), type, user and user.id, spaces, permissions, every_space=not spaces, expires="2999-01-01T00:00:00Z")
+        given = permissions or CLIENT_TYPES[type].given
+        client, keys[name] = clients.add(name.replace(" ", "-").replace("'", ""), type, user and user.id, spaces if isinstance(spaces, dict) else dict.fromkeys(spaces, given), given if not spaces or isinstance(spaces, dict) else (), expires="2999-01-01T00:00:00Z")
         if type in ("agent", "vacuum", "copy"):
             device = service.devices.made(user, {"agent on a reading device": "laptop2", "vacuum on a reading device": "laptop2", "copies on a reading device": "laptop2", "agent on another device": "laptop3"}.get(name))
             service.devices.give(device.id, {TEAM: IN_SPACE} if name == "agent on another device" else {CREW: (ASK,) if "device" in name else IN_SPACE, TEAM: IN_SPACE})
-            service.devices.put(client.id, device.id, spaces)
+            service.devices.put(client.id, device.id)
     clients.remove(client.id)
     keys["signed out"] = sign_ins.create(owner.id, "browser", 600)
     sign_ins.end(keys["signed out"])
@@ -171,62 +175,62 @@ def team(served):
 
 
 def test_a_user_cant_give_a_client_more_than_they_have(team):
-    add = lambda headers, **body: team.local("POST", "/v0/admin/clients", {"name": "codex", "spaces": ["crew"], **body}, headers=headers)
-    assert add(team.alex, spaces=["me"]).body == {"error": "alex has no space named 'me'"}
-    assert add(team.alex, permissions=["decide"]).status == 403
+    add = lambda headers, **body: team.local("POST", "/v0/admin/clients", {"name": "codex", "spaces": {"crew": ["ask", "tell"]}, **body}, headers=headers)
+    assert add(team.alex, spaces={"me": ["ask"]}).body == {"error": "alex has no space named 'me'"}
+    assert add(team.alex, spaces={"crew": ["decide"]}).status == 403
     for type, status in (("distill", 403), ("person", 400)):
         assert add(team.alex, type=type).status == status
     refused = add(team.alex, user="owner")
     assert (refused.status, refused.body) == (403, {"error": "only an administrator can add a client for someone else"})
     added = add(team.alex)
-    assert added.status == 200 and added.body["client"]["permissions"] == ["ask", "tell"]
+    assert added.status == 200 and added.body["client"]["spaces"] == {"crew": ["ask", "tell"]}
     assert add(team.owner, name="for-alex", user="alex").body["client"]["user"] == added.body["client"]["user"]
 
 
 def test_a_clients_permissions_change_at_once_and_its_token_stays(team):
-    added = team.local("POST", "/v0/admin/clients", {"name": "changed", "spaces": ["crew"]}, headers=team.alex).body
+    added = team.local("POST", "/v0/admin/clients", {"name": "changed", "spaces": {"crew": ["ask", "tell"]}}, headers=team.alex).body
     change = lambda headers, **body: team.local("POST", f"/v0/admin/clients/{added['client']['id']}", body, headers=headers)
     distill = lambda: team.http("POST", "/v0/s/crew/distill", {}, token=added["token"]).status
     assert distill() == 403
-    assert change(team.alex, permissions=["ask", "distill"]).body["client"]["permissions"] == ["ask", "distill"] and distill() == 200
+    assert change(team.alex, spaces={"crew": ["ask", "distill"]}).body["client"]["spaces"] == {"crew": ["ask", "distill"]} and distill() == 200
     assert team.http("POST", "/v0/s/crew/tell", {"source": "The crew meets on Mondays.\n"}, token=added["token"]).status == 403
-    for body, status in (({"permissions": ["decide"]}, 400), ({"permissions": ["vacuum"]}, 400), ({"permissions": []}, 400), ({"spaces": ["me"]}, 404), ({}, 400)):
+    for body, status in (({"spaces": {"crew": ["decide"]}}, 403), ({"every_space": ["decide"]}, 400), ({"spaces": {"crew": ["vacuum"]}}, 400), ({"spaces": {"crew": []}}, 400), ({"spaces": {"me": ["ask"]}}, 404), ({}, 400)):
         assert change(team.alex, **body).status == status, body
-    assert change(team.owner, spaces=["me"]).status == 404
+    assert change(team.owner, spaces={"me": ["ask"]}).status == 404
 
 
 def test_a_distill_client_works_only_in_its_spaces(team):
     team.client("beside", "write", "crew", device="laptop2")
-    added = team.local("POST", "/v0/admin/clients", {"name": "crews", "type": "distill", "spaces": ["crew"]}, headers=team.owner).body
+    added = team.local("POST", "/v0/admin/clients", {"name": "crews", "type": "distill", "spaces": {"crew": ["distill"]}}, headers=team.owner).body
     change = lambda **body: team.local("POST", f"/v0/admin/clients/{added['client']['id']}", body, headers=team.owner)
     distill = lambda space: team.http("POST", f"/v0/s/{space}/distill", {}, token=added["token"]).status
     listed = lambda: [space["name"] for space in team.http("GET", "/v0/spaces", token=added["token"]).body["spaces"]]
-    assert (added["client"]["spaces"], added["client"]["every_space"], added["client"]["user"]) == (["crew"], False, None)
+    assert (added["client"]["spaces"], added["client"]["every_space"], added["client"]["user"]) == ({"crew": ["distill"]}, [], None)
     assert (distill("crew"), distill("me"), distill("_"), listed()) == (200, 404, 200, ["crew"])
-    assert (every := change(every_space=True).body["client"])["every_space"] and every["spaces"] == []
+    assert (every := change(every_space=["distill"]).body["client"])["every_space"] and every["spaces"] == {}
     assert (distill("crew"), distill("me")) == (200, 200) and {"crew", "me", "laptop2"} <= set(listed()), "each device's own too"
-    assert change(spaces=["me"]).body["client"]["spaces"] == ["me"] and (distill("crew"), distill("me")) == (404, 200)
-    for body, status in (({"spaces": []}, 400), ({"spaces": ["nowhere"]}, 404), ({"spaces": ["me"], "every_space": True}, 400), ({"every_space": False}, 400), ({"permissions": ["ask"]}, 400)):
+    assert change(spaces={"crew": []}).body["client"]["spaces"] == {"crew": []} and (distill("crew"), distill("me")) == (404, 200)
+    for body, status in (({"spaces": {}}, 400), ({"spaces": {"nowhere": ["distill"]}}, 404), ({"spaces": ["me"]}, 400), ({"every_space": True}, 400), ({"every_space": []}, 400), ({"spaces": {"me": ["ask"]}}, 400)):
         assert change(**body).status == status, body
     assert (distill("crew"), distill("me")) == (404, 200)
-    assert team.local("POST", "/v0/admin/clients", {"name": "greedy", "type": "automation", "every_space": True, "expires": "2999-01-01T00:00:00Z"}, headers=team.owner).status == 400
-    assert team.local("POST", "/v0/admin/clients", {"name": "plain", "type": "distill"}, headers=team.owner).body["client"]["spaces"] == ["me"]
+    assert team.local("POST", "/v0/admin/clients", {"name": "greedy", "type": "automation", "every_space": ["ask"], "expires": "2999-01-01T00:00:00Z"}, headers=team.owner).status == 400
+    assert team.local("POST", "/v0/admin/clients", {"name": "plain", "type": "distill"}, headers=team.owner).body["client"]["spaces"] == {"me": ["distill"]}
 
 
 def test_a_user_sees_and_changes_only_their_own_clients(team):
-    mine = team.local("POST", "/v0/admin/clients", {"name": "mine", "spaces": ["me"]}, headers=team.owner).body["client"]
-    theirs = team.local("POST", "/v0/admin/clients", {"name": "theirs", "spaces": ["crew"]}, headers=team.alex).body["client"]
+    mine = team.local("POST", "/v0/admin/clients", {"name": "mine", "spaces": {"me": ["ask"]}}, headers=team.owner).body["client"]
+    theirs = team.local("POST", "/v0/admin/clients", {"name": "theirs", "spaces": {"crew": ["ask"]}}, headers=team.alex).body["client"]
     listed = lambda headers: {client["name"] for client in team.local("GET", "/v0/admin/clients", headers=headers).body["clients"]}
     assert "mine" not in listed(team.alex) and {"mine", "theirs"} <= listed(team.owner)
-    for method, end, body in (("POST", "", {"permissions": ["ask"]}), ("POST", "/token", None), ("DELETE", "", None)):
+    for method, end, body in (("POST", "", {"every_space": ["ask"]}), ("POST", "/token", None), ("DELETE", "", None)):
         assert team.local(method, f"/v0/admin/clients/{mine['id']}{end}", body, headers=team.alex).status == 404
     assert team.local("DELETE", f"/v0/admin/clients/{theirs['id']}", headers=team.owner).status == 200 and "theirs" not in listed(team.alex)
 
 
 def test_health_shows_a_user_only_whats_theirs(team):
     report = lambda token, id, part, **state: team.local("POST", "/v0/reports", {"id": id, "part": part, "every": 5, "state": state}, headers={"Authorization": f"Bearer {token}"}).status
-    tokens = {name: team.local("POST", "/v0/admin/clients", {"name": name, "spaces": [space]}, headers=headers).body["token"] for name, space, headers in (("owners-codex", "me", team.owner), ("alexs-codex", "crew", team.alex))}
-    distill = team.local("POST", "/v0/admin/clients", {"name": "distiller", "type": "distill", "every_space": True}, headers=team.owner).body["token"]
+    tokens = {name: team.local("POST", "/v0/admin/clients", {"name": name, "spaces": {space: ["ask", "tell"]}}, headers=headers).body["token"] for name, space, headers in (("owners-codex", "me", team.owner), ("alexs-codex", "crew", team.alex))}
+    distill = team.local("POST", "/v0/admin/clients", {"name": "distiller", "type": "distill", "every_space": ["distill"]}, headers=team.owner).body["token"]
     elsewhere = team.local("POST", "/v0/admin/clients", {"name": "distills-me", "type": "distill"}, headers=team.owner).body["token"]
     secret = team.local("POST", "/v0/s/me/tell", {"source": "The safe is behind the clock.\n"}, headers=team.owner).body["change"]
     failures = [{"space": space, "change": "c0000000b", "when": "2026-03-04T08:00:00+00:00", "tries": 3} for space in ("me", "crew")]
@@ -248,11 +252,15 @@ def test_health_shows_a_user_only_whats_theirs(team):
 
 
 def test_taking_a_role_away_takes_it_from_their_clients_at_once(team):
-    token = team.local("POST", "/v0/admin/clients", {"name": "demoted", "spaces": ["crew"]}, headers=team.alex).body["token"]
+    token = team.local("POST", "/v0/admin/clients", {"name": "demoted", "spaces": {"crew": ["ask", "tell"]}}, headers=team.alex).body["token"]
+    [demoted] = [client["id"] for client in team.local("GET", "/v0/admin/clients", headers=team.alex).body["clients"] if client["name"] == "demoted"]
     tell = lambda: team.http("POST", "/v0/s/crew/tell", {"source": "The crew meets on Tuesdays.\n"}, token=token).status
     assert tell() == 200
     alex = lambda role: team.local("POST", "/v0/admin/users/alex", {"spaces": role}, headers=team.owner).status
     assert alex({"crew": "reader"}) == 200 and tell() == 403
+    change = lambda *given: team.local("POST", f"/v0/admin/clients/{demoted}", {"spaces": {"crew": list(given)}}, headers=team.alex).status
+    assert (change("ask", "tell"), tell(), change("ask", "tell", "rules"), change("ask"), change("ask", "tell")) == (200, 403, 403, 200, 403), "it can keep what it had, but not get more"
+    assert team.local("POST", f"/v0/admin/clients/{demoted}", {"every_space": ["ask", "tell"]}, headers=team.alex).status == 200 and tell() == 403
     assert alex({}) == 200 and tell() == 404
     assert alex({"crew": "contributor"}) == 200 and tell() == 200
 
@@ -261,7 +269,7 @@ def test_removing_a_user_ends_their_clients_and_sign_ins(team):
     team.local("POST", "/v0/admin/users", {"name": "kim", "password": "yet another long password", "spaces": {"crew": "reader"}}, headers=team.owner)
     key = team.local("POST", "/v0/sign-in", {"name": "kim", "password": "yet another long password"}).body["key"]
     kim = {"Authorization": f"Bearer {key}"}
-    token = team.local("POST", "/v0/admin/clients", {"name": "codex", "spaces": ["crew"], "permissions": ["ask"]}, headers=kim).body["token"]
+    token = team.local("POST", "/v0/admin/clients", {"name": "codex", "spaces": {"crew": ["ask"]}}, headers=kim).body["token"]
     assert team.http("POST", "/v0/s/crew/ask", {}, token=token).status == 200
     assert team.local("DELETE", "/v0/admin/users/kim", headers=team.owner).body["clients"] == ["codex"]
     assert team.http("POST", "/v0/s/crew/ask", {}, token=token).status == 401 and team.local("GET", "/v0/admin/me", headers=kim).status == 401

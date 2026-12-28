@@ -4,11 +4,11 @@ import * as api from "./api.js";
 import { press, state, toast } from "./app.js";
 import { asking } from "./configure.js";
 import { connecting, copyable, guide } from "./connect.js";
-import { box, count, date, fill, h, opening } from "./dom.js";
+import { box, date, fill, h, opening } from "./dom.js";
 import { info } from "./help.js";
 
 export const IN_SPACE = ["ask", "tell"];
-export const ON_CLIENT = ["ask", "tell", "distill", "rules"];
+const PERMISSIONS = ["ask", "tell", "distill", "rules", "vacuum", "copy"];
 export const typed = { autocomplete: "off", autocapitalize: "none", spellcheck: "false" };
 
 /** Sends a change, says what changed, and runs update to show how things are now. */
@@ -22,44 +22,44 @@ export const changing = (update) => async (send, message) => {
   await update();
 };
 
-export const table = (heads, rows, look = "") => h("table", { class: look }, h("thead", null, h("tr", null, heads.map((head) => h("th", { scope: "col", class: ON_CLIENT.includes(head) ? "permission" : null }, head)))), h("tbody", null, rows));
+export const table = (heads, rows, look = "") => h("table", { class: look }, h("thead", null, h("tr", null, heads.map((head) => h("th", { scope: "col", class: PERMISSIONS.includes(head) ? "permission" : null }, head)))), h("tbody", null, rows));
 
-/** A check box for a permission. note says more about it, and idle why it has no effect. */
+/** A check box for a permission. note says more about it, and idle why it has no effect. The others in its table wait
+ *  until a change is saved. */
 export const permitted = (permission, whose, { on, fixed, note, idle, change }) => h("input", {
   type: "checkbox", checked: on, disabled: fixed, class: on && idle ? "idle" : null, title: (on && idle && `No effect: ${idle}`) || idle || note || null, "aria-label": `${permission} for ${whose}`,
-  onchange: (event) => { event.target.disabled = true; change(event.target.checked); },
+  onchange: (event) => {
+    for (const box of event.target.closest("table").querySelectorAll("input")) box.disabled = true;
+    change(event.target.checked);
+  },
 });
 
 /** What a device can do in each space it has, as far as its user's role lets it, its own first. */
 export const applying = (device) => new Map([...(device.space ? [[device.space, IN_SPACE]] : []),
   ...Object.entries(device.spaces).map(([space, permissions]) => [space, permissions.filter((permission) => device.can_have[space]?.includes(permission))])]);
 export const having = (device, permission) => [...applying(device)].filter(([, permissions]) => permissions.includes(permission)).map(([space]) => space);
-/** The spaces of a client's that it can do something in, by what that needs of its device. */
-const working = (client, device, permission, needs) => (needs[permission] ?? [permission]).map((needed) => having(device, needed)).reduce((all, some) => all.filter((space) => some.includes(space))).filter((space) => client.every_space || client.spaces.includes(space));
 
-/** The spaces a client could have: its device's, or for one that's on no device, those of who is signed in. */
-const possible = (device) => device ? [...applying(device).keys()] : state.spaces.map((space) => space.name);
-const spacesOf = (client, device) => client.every_space ? possible(device) : client.spaces.filter((space) => possible(device).includes(space));
+/** What a client was given in a space. */
+const givenIn = (client, space) => client.spaces[space] ?? client.every_space;
 
-/** A check box for each permission that a client can have, by its name. They change it at once. */
-export function permissionBoxes(client, device, { types, needs }, change) {
-  const { most } = types[client.type], has = spacesOf(client, device);
-  return new Map(most.filter((permission) => ON_CLIENT.includes(permission)).map((permission) => {
-    const on = client.permissions.includes(permission), next = most.filter((one) => one === permission ? !on : client.permissions.includes(one));
-    const works = device ? working(client, device, permission, needs) : has, needed = needs[permission] ?? [permission];
-    return [permission, permitted(permission, client.name, { on, fixed: most.length === 1, note: `In ${works.join(", ")}`, idle: device && !works.length && `${device.name} can't ${needed.length > 1 ? "both " : ""}${needed.join(" and ")} in ${has.length === 1 ? has[0] : `any space that ${client.name} has`}`,
-      change: () => change(() => api.changeClient(client.id, { permissions: next }), `${client.name} has ${next.join(", ")}`) })];
-  }));
-}
-
-/** A check box for each space that a client could have, and one for every space. They change it at once. */
-export function spaceBoxes(client, device, change) {
-  const all = possible(device), has = spacesOf(client, device);
-  const set = (body, message) => change(() => api.changeClient(client.id, body), message);
-  const only = (space, on) => all.filter((one) => one === space ? on : has.includes(one));
-  return h("fieldset", { class: "client-spaces" }, h("legend", null, `Spaces of ${client.name}`),
-    h("label", null, h("input", { type: "checkbox", checked: client.every_space, "aria-label": `every space for ${client.name}`, onchange: (event) => set(event.target.checked ? { every_space: true } : { spaces: all }, `${client.name} has ${event.target.checked ? "every space, and new ones too" : `${count(all.length, "space")}, and no new ones`}`) }), "every space, new ones too"),
-    all.map((space) => h("label", null, h("input", { type: "checkbox", checked: has.includes(space), disabled: client.every_space || (has.length === 1 && has[0] === space), "aria-label": `${space} for ${client.name}`, onchange: (event) => set({ spaces: only(space, event.target.checked) }, `${client.name} ${event.target.checked ? "has" : "doesn't have"} ${space}${event.target.checked ? "" : " now"}`) }), space)));
+/** A row for each space that a client could have, and one for new ones, each with a check box for each permission that its
+ *  type can have. They change it at once. */
+export function permissionTable(client, device, { types, needs }, change) {
+  const { most, on_device: placed, shared } = types[client.type], can = device && applying(device);
+  const spaces = device ? [...can.keys()] : [...new Set([...(shared ? state.spaces.map((space) => space.name) : []), ...Object.keys(client.spaces)])];
+  const every = device ? "New spaces" : "Every other space";
+  const boxes = (called, given, idle, send) => most.map((permission) => {
+    const on = given.includes(permission), next = most.filter((one) => one === permission ? !on : given.includes(one)), none = idle(permission), where = called === every ? every.toLowerCase() : called;
+    return h("td", { class: "permission", "data-label": permission }, permitted(permission, `${client.name} in ${called}`, { on, fixed: Boolean(none) && !on, idle: none,
+      change: () => change(() => api.changeClient(client.id, send(next)), next.length ? `${client.name} can ${next.join(", ")} in ${where}` : `${client.name} can't use ${where} now`) }));
+  });
+  const lacking = (space) => (permission) => {
+    const needed = needs[permission] ?? [permission], lacks = can ? needed.filter((one) => !can.get(space).includes(one)) : [];
+    return lacks.length ? `${device.name} can't ${lacks.join(" or ")} in ${space}` : null;
+  };
+  const rows = spaces.map((space) => h("tr", null, h("th", { scope: "row" }, space), boxes(space, givenIn(client, space), lacking(space), (next) => ({ spaces: { [space]: next } }))));
+  if (placed || shared) rows.push(h("tr", { class: "every" }, h("th", { scope: "row" }, every), boxes(every, client.every_space, () => null, (next) => ({ spaces: Object.fromEntries(spaces.map((space) => [space, givenIn(client, space)])), every_space: next }))));
+  return table(["Space", ...most], rows, "client-permissions");
 }
 
 /** What to ask before a client is removed. */
@@ -81,8 +81,7 @@ function adding(types, added) {
   show();
   const submit = async (event) => {
     event.preventDefault();
-    const body = { name: name.value.trim(), type: kind.value, spaces: [state.space] };
-    if (boxes.length) body.permissions = boxes.filter((one) => one.checked).map((one) => one.value);
+    const body = { name: name.value.trim(), type: kind.value, spaces: { [state.space]: boxes.length ? boxes.filter((one) => one.checked).map((one) => one.value) : types[kind.value].given } };
     if (types[kind.value].dated) body.expires = new Date(`${expires.value}T23:59:59`).toISOString();
     let made;
     if (!(await press(event.submitter, async () => { made = await api.addClient(body); }, `Added ${body.name}`))) return;
@@ -115,15 +114,13 @@ export async function clientsTab(wanted) {
   };
 
   const settings = (client) => {
-    const device = data.devices.find((one) => one.user === client.user && one.name === client.device), boxes = [...permissionBoxes(client, device, data, change)];
+    const device = data.devices.find((one) => one.user === client.user && one.name === client.device);
     return [h("div", { class: "client-actions" },
         asking("Regenerate token", "", "The current token will stop working. Regenerate it?", "Regenerate", async () => { await show(await api.regenerateToken(client.id)); toast(`${client.name} has a new token`); }),
         asking("Remove client", "danger", removing(client), "Remove", async () => { await api.removeClient(client.id); toast(`Removed ${client.name}`); await update(); }),
         client.expires && h("span", { class: "faint" }, `Expires ${date(client.expires)}`)),
       made?.client.id === client.id && token(),
-      h("div", { class: "grids" },
-        h("div", null, h("h3", null, "Permissions"), boxes.length ? h("div", { class: "client-permissions" }, boxes.map(([permission, input]) => h("label", null, input, permission))) : h("p", null, client.permissions.join(", "))),
-        h("div", null, h("h3", null, "Spaces"), spaceBoxes(client, device, change)))];
+      h("div", { class: "grids" }, permissionTable(client, device, data, change))];
   };
 
   const draw = () => {

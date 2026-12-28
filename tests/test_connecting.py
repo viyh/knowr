@@ -148,7 +148,7 @@ def test_a_device_gets_the_name_its_approved_with(knowr):
     [codex] = knowr.collects(asked).body["tokens"]
     assert knowr.device("laptop3") is None and knowr.reads(codex["token"]) == {"desk", "everywhere"}
     [client] = [one for one in knowr.local("GET", "/v0/admin/clients").body["clients"] if one["device"] == "desk"]
-    assert client["name"] == "codex-mcp-client-desk" and client["permissions"] == ["ask", "tell"]
+    assert client["name"] == "codex-mcp-client-desk" and client["every_space"] == ["ask", "tell"]
 
 
 def test_an_agent_that_asks_again_keeps_its_id_and_gets_a_new_token(knowr):
@@ -168,10 +168,10 @@ def test_an_agent_that_asks_again_keeps_its_id_and_gets_a_new_token(knowr):
 
 def test_an_agent_that_asks_again_may_do_what_it_could_before(knowr):
     connect = lambda: (asked := knowr.asks("laptop12", CODEX), knowr.approves(asked), knowr.collects(asked))
-    may = lambda: next(one["permissions"] for one in knowr.local("GET", "/v0/admin/clients").body["clients"] if one["device"] == "laptop12")
+    may = lambda: next(one["every_space"] for one in knowr.local("GET", "/v0/admin/clients").body["clients"] if one["device"] == "laptop12")
     connect()
     for permissions in (["ask"], ["ask", "tell", "rules"]):
-        assert knowr.cli("client", "set", "codex-mcp-client-laptop12", *(word for permission in permissions for word in ("--allow", permission))).returncode == 0
+        assert knowr.cli("client", "set", "codex-mcp-client-laptop12", "--every-space", *(word for permission in permissions for word in ("--allow", permission))).returncode == 0
         connect()
         assert may() == permissions
 

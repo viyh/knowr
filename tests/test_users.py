@@ -185,7 +185,7 @@ def test_tokens_and_members_from_before_become_clients_and_users(instance):
     assert {user.name: user.default_space for user in users.all()} == {"local": me, "alice": None, "bob": None, "carol": None}
     assert clients.verify(tokens.pop("old")) is None
     held = {name: clients.verify(token) for name, token in tokens.items()}
-    assert {client.spaces for client in held.values()} == {(me,)}
+    assert all(list(client.spaces) == [me] for client in held.values())
     names = {user.id: user.name for user in users.all()}
     assert {name: (client.name, names[client.user], client.type) for name, client in held.items()} == {
         "laptop": ("laptop", "local", "agent"), "alice.codex": ("codex", "alice", "agent"), "alice.desk.codex": ("desk.codex", "alice", "agent"), "bob.reader": ("reader", "bob", "agent"),

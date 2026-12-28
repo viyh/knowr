@@ -195,12 +195,12 @@ def test_the_model_that_distills_can_be_chosen_but_not_changed(ui, key):
 
 def test_a_client_can_be_added_given_a_new_token_and_removed(ui, key):
     assert ui.request("POST", "/api/clients", {"name": "ui-try"})[0] == 401
-    status, added, _ = ui.request("POST", "/api/clients", {"name": "ui-try", "permissions": ["ask"]}, key=key)
-    assert status == 200 and (added["client"]["user"], added["client"]["permissions"]) == (ui.request("GET", "/api/me", key=key)[1]["user"]["id"], ["ask"])
+    status, added, _ = ui.request("POST", "/api/clients", {"name": "ui-try", "every_space": ["ask"]}, key=key)
+    assert status == 200 and (added["client"]["user"], added["client"]["every_space"]) == (ui.request("GET", "/api/me", key=key)[1]["user"]["id"], ["ask"])
     shown = ui.request("GET", "/api/health", key=key)[1]["clients"]
     assert [client["name"] for client in shown if client["id"] == added["client"]["id"]] == ["ui-try"] and added["token"] not in json.dumps(shown)
-    changed = ui.request("POST", f"/api/clients/{added['client']['id']}", {"permissions": ["ask", "distill"]}, key=key)[1]["client"]
-    assert changed["permissions"] == ["ask", "distill"]
+    changed = ui.request("POST", f"/api/clients/{added['client']['id']}", {"every_space": ["ask", "distill"]}, key=key)[1]["client"]
+    assert changed["every_space"] == ["ask", "distill"]
     status, regenerated, _ = ui.request("POST", f"/api/clients/{added['client']['id']}/token", {}, key=key)
     assert status == 200 and regenerated["token"] != added["token"]
     assert ui.request("GET", "/api/me", key=regenerated["token"])[0] == 403

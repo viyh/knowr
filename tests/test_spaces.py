@@ -58,7 +58,7 @@ def test_a_renamed_space_keeps_its_id_and_who_can_use_it(knowr):
     assert finds(knowr, "work", "kiln", token) == -404 and names(knowr, knowr.alex) == ["alex", "pottery"]
     [alex] = [user for user in knowr.local("GET", "/v0/admin/users").body["users"] if user["name"] == "alex"]
     [codex] = knowr.local("GET", "/v0/admin/clients", headers=knowr.alex).body["clients"]
-    assert (alex["spaces"], codex["spaces"]) == ({"pottery": "contributor", "alex": "manager"}, ["pottery"])
+    assert (alex["spaces"], codex["spaces"]) == ({"pottery": "contributor", "alex": "manager"}, {"pottery": ["ask", "tell", "distill"]})
     shown = knowr.cli("space", "list").stdout.splitlines()
     assert [re.split(r"\s{2,}", line)[:5] for line in shown] == [["NAME", "ID", "KIND", "DEVICE", "DEFAULT"], ["me", knowr.space_id("me"), "device", "knowr's own device", "yes"], ["pottery", work, "shared", "-", "-"]]
     assert knowr.cli("space", "id", "pottery").stdout == knowr.cli("space", "id", work).stdout == f"{work}\n"

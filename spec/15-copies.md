@@ -45,7 +45,7 @@ Each copy is one DuckDB file in `copies/<link>/` in the cache folder, so it isn'
 
 ## Asking a copy
 
-Copies are for the device that knowr runs on. Its user can ask them, and so can each client on it that has every space the device gets and can `ask`. A client with spaces of its own gets none, and neither does another device or another user.
+Copies are for the device that knowr runs on. Its user can ask them, and so can each client on it that can `ask` in new spaces (`every_space`), since a copy is one of those to it. A client without that gets none, and neither does another device or another user.
 
 - **With no space named,** a client's questions and hooks are answered from its copies too, each in its place among the spaces it gets ([10-ask.md](10-ask.md)).
 - **By name or ID,** as with any space. A space kept here with the same name comes first, and the ID always works. `user` is the copy of the user's own space, unless there's one here.

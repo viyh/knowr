@@ -11,6 +11,7 @@ from knowr.devices import DeviceError, Devices
 from knowr.git import Repo
 from knowr.instance import Instance
 from knowr.moving import place
+from knowr.permissions import CLIENT_TYPES
 from knowr.users import Users
 
 OWN = "knowr's own device"
@@ -35,7 +36,7 @@ def held(clients, devices, **more) -> dict[str, list[str]]:
 
 def before(clients, user, name: str, computer: str | None = None, type: str = "agent") -> None:
     """Adds a client as it was before devices."""
-    client, _ = clients.add(name, type, user.id, ["s_mmmmmmmmmmmm"], expires="2999-01-01T00:00:00Z")
+    client, _ = clients.add(name, type, user.id, {"s_mmmmmmmmmmmm": CLIENT_TYPES[type].given}, expires="2999-01-01T00:00:00Z")
     if computer:
         with clients._file.changing() as entries:
             next(entry for entry in entries if entry["id"] == client.id)["computer"] = computer

@@ -2,7 +2,7 @@
 
 import * as api from "./api.js";
 import { press, state, toast } from "./app.js";
-import { applying, changing, having, IN_SPACE, ON_CLIENT, permissionBoxes, permitted, spaceBoxes, table, typed } from "./clients.js";
+import { applying, changing, having, IN_SPACE, permissionTable, permitted, table, typed } from "./clients.js";
 import { asking } from "./configure.js";
 import { copyable, docs, guide } from "./connect.js";
 import { count, fill, h, opening } from "./dom.js";
@@ -123,13 +123,12 @@ export async function devicesView() {
   };
   const give = (device, space) => change(() => api.changeDevice(device.id, { spaces: { [space]: ["ask"] } }), `${device.name} can ask in ${space}`);
 
-  /** A client on a device: its spaces, and what it can do in them. */
+  /** A client on a device: what it was given anywhere, which opens to its permissions in each space. */
   const onDevice = (client, device) => {
-    const boxes = permissionBoxes(client, device, data, change), own = data.types[client.type].most.filter((permission) => !ON_CLIENT.includes(permission));
-    const all = [...applying(device).keys()], has = client.every_space ? all : client.spaces.filter((space) => all.includes(space)), picking = view.picking === client.id;
-    const pick = h("button", { class: "link", "aria-expanded": String(picking), "aria-label": `Spaces of ${client.name}`, title: has.join(", "), onclick: () => { view.picking = picking ? null : client.id; draw(); } }, client.every_space ? "every space" : has.length === 1 ? has[0] : count(has.length, "space"));
-    return [h("tr", null, h("th", { scope: "row" }, h("span", { title: client.last_used ? "" : "Never used" }, client.name), " ", own.length > 0 && h("span", { class: "faint" }, own.join(", "))), h("td", null, pick), ON_CLIENT.map((permission) => h("td", { class: "permission" }, boxes.get(permission)))),
-      picking && h("tr", { class: "picking" }, h("td", { colspan: "6" }, spaceBoxes(client, device, change)))];
+    const all = data.types[client.type].most.filter((one) => [...Object.values(client.spaces), client.every_space].some((given) => given.includes(one))), picking = view.picking === client.id;
+    const pick = h("button", { class: "link", "aria-expanded": String(picking), "aria-label": `Permissions of ${client.name}`, onclick: () => { view.picking = picking ? null : client.id; draw(); } }, all.join(", "));
+    return [h("tr", null, h("th", { scope: "row" }, h("span", { title: client.last_used ? "" : "Never used" }, client.name)), h("td", null, pick)),
+      picking && h("tr", { class: "picking" }, h("td", { colspan: "2" }, permissionTable(client, device, data, change)))];
   };
 
   const settings = (device) => {
@@ -159,7 +158,7 @@ export async function devicesView() {
         const [shown, others] = some(`${device.id} clients`, clients.map((client) => onDevice(client, device)), draw);
         return [h("div", { class: "grids" },
           h("div", null, table(["Space", "Kind", ...IN_SPACE], spaces), more, adding("Add space", Object.keys(device.can_have).filter((space) => !(space in device.spaces)), (space) => give(device, space))),
-          h("div", null, clients.length ? table(["Client", "Spaces", ...ON_CLIENT], shown) : h("p", { class: "faint" }, "No clients"), others)), settings(device)];
+          h("div", null, clients.length ? table(["Client", "Permissions"], shown) : h("p", { class: "faint" }, "No clients"), others)), settings(device)];
       });
     });
     return [table(["Device", "Clients", "ask", "tell", "Last used"], rows, "overview by-device"), rows];

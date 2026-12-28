@@ -120,7 +120,7 @@ def test_copies_stay_while_the_other_knowr_is_away(server, links):
 
 def test_a_lost_space_goes_and_the_others_stay(server, links):
     linked(server, links)
-    assert server.cli("client", "set", "copies", "--space", "ferns").returncode == 0
+    assert server.cli("client", "set", "copies", "--no-space", "barn").returncode == 0
     links.update()
     assert held(links) == ["ferns"] and not any(KILN.encode() in path.read_bytes() for path in on_disk(links))
     assert {path.name.partition(".")[0] for path in on_disk(links)} == {server.space_id("ferns")}
@@ -243,7 +243,9 @@ def test_a_copy_is_only_read(server, second):
 def test_an_agent_with_spaces_of_its_own_gets_no_copy(server, second):
     listed = second.client("narrow", "read", "me")
     elsewhere = second.client("codex-shed", "read", device="shed")
-    for token in (listed, elsewhere):
+    tells = second.client("tells", "tell")
+    assert second.cli("client", "set", "tells", "--space", "me", "--allow", "ask").returncode == 0
+    for token in (listed, elsewhere, tells):
         assert asked(second, "barn", token).status == 404
         assert second.http("GET", "/v0/spaces", token=token).body["copies"] == []
 

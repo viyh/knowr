@@ -28,6 +28,7 @@ from knowr.git import Repo
 from knowr.instance import Instance, Space, identity, is_page_path
 from knowr.moving import place, start
 from knowr.pages import CLAIM, DEFINITION
+from knowr.permissions import CLIENT_TYPES
 from knowr.secrets import scanner
 from knowr.service import Service
 from knowr.users import Users
@@ -278,8 +279,10 @@ class Served:
         it's the one that the service runs on. Another gets those of its first client."""
         if spaces and more.get("type") != "distill" and not (more.get("device") or more.get("user")):
             self.gives(*spaces)
-        given = {} if more.get("type") in ("vacuum", "distill") else {"permissions": list(ALLOW.get(allow, (allow,)))}
-        added = self.local("POST", "/v0/admin/clients", {"name": name, "spaces": list(spaces) or None, **given, **more})
+        kind = CLIENT_TYPES[more.get("type", "agent")]
+        given = list(more.pop("permissions", None) or (kind.given if len(kind.most) == 1 else ALLOW.get(allow, (allow,))))
+        wanted = {"spaces": dict.fromkeys(spaces, given)} if spaces else {"every_space": given} if kind.on_device else {"spaces": {"_": given}}
+        added = self.local("POST", "/v0/admin/clients", {"name": name, **wanted, **more})
         assert added.status == 200, added.body
         return added.body["token"]
 

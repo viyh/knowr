@@ -22,10 +22,9 @@ class DeviceError(Exception):
 
 @dataclass(frozen=True)
 class Device:
-    """A user's device: its own space, the others it gets and its permissions in each, and the clients on it, each with
-    the spaces it has of those, or None for every one, all by their IDs. public_folders are those whose
-    files other people can read. here says that knowr runs on it. That one has no name until something on it connects. A
-    removed one keeps its name and its space."""
+    """A user's device: its own space, the others it gets and its permissions in each, and the clients on it, all by their
+    IDs. public_folders are those whose files other people can read. here says that knowr runs on it. That one has no name
+    until something on it connects. A removed one keeps its name and its space."""
 
     id: str
     user: str
@@ -34,7 +33,7 @@ class Device:
     here: bool = False
     space: str | None = None
     spaces: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
-    clients: Mapping[str, tuple[str, ...] | None] = field(default_factory=dict)
+    clients: tuple[str, ...] = ()
     public_folders: tuple[str, ...] = ()
     removed: str | None = None
 
@@ -43,11 +42,9 @@ class Device:
         """What to call it."""
         return (self.name or "knowr's own device") + (" (removed)" if self.removed else "")
 
-    def gets(self, client: str | None = None) -> dict[str, tuple[str, ...]]:
-        """The spaces it has, its own first, or those that a client on it has, with its permissions in each."""
-        found = {**({self.space: IN_SPACE} if self.space else {}), **self.spaces}
-        listed = None if client is None else self.clients.get(client, ())
-        return found if listed is None else {space: permissions for space, permissions in found.items() if space in listed}
+    def gets(self) -> dict[str, tuple[str, ...]]:
+        """The spaces it has, its own first, with its permissions in each."""
+        return {**({self.space: IN_SPACE} if self.space else {}), **self.spaces}
 
     def public(self, folder: str) -> str | None:
         """The public folder that a folder is or is in, however it's typed, the outermost if several hold it, or None."""
@@ -133,36 +130,27 @@ class Devices:
                 entries.append(_entry(found))
         return found
 
-    def put(self, client: str, device: str, spaces: Iterable[str] | None = None) -> None:
-        """Puts a client on a device, with these of its spaces, or every one it has or will have."""
-        listed = None if spaces is None else tuple(spaces)
-        self._change(device, lambda held: replace(held, clients={**held.clients, client: listed}))
+    def put(self, client: str, device: str) -> None:
+        """Puts a client on a device."""
+        self._change(device, lambda held: replace(held, clients=(*held.clients, client)))
 
     def forget(self, *clients: str) -> None:
         """Takes clients that are gone off their devices."""
         with self._file.changing() as entries:
             for at, held in enumerate(map(_device, entries)):
-                entries[at] = _entry(replace(held, clients={one: spaces for one, spaces in held.clients.items() if one not in clients}))
+                entries[at] = _entry(replace(held, clients=tuple(one for one in held.clients if one not in clients)))
 
-    def set_up(self, device: str, space: str, spaces: Mapping[str, tuple[str, ...]] | None = None, clients: Mapping[str, tuple[str, ...] | None] | None = None) -> Device:
-        """Gives a device its own space, and the others it gets and what each client has of them, unless they stay."""
-        more = {name: value for name, value in (("spaces", spaces), ("clients", clients)) if value is not None}
-        return self._change(device, lambda held: replace(held, space=space, **more))
+    def set_up(self, device: str, space: str, spaces: Mapping[str, tuple[str, ...]] | None = None) -> Device:
+        """Gives a device its own space, and the others it gets, unless they stay."""
+        return self._change(device, lambda held: replace(held, space=space, spaces=held.spaces if spaces is None else spaces))
 
     def give(self, device: str, spaces: Mapping[str, tuple[str, ...]]) -> Device:
         """Gives a device spaces, with its permissions in each."""
         return self._change(device, lambda held: replace(held, spaces={**held.spaces, **spaces}))
 
     def take(self, device: str, spaces: Collection[str]) -> Device:
-        """Takes spaces from a device and what's on it. A client needs one that's left."""
-
-        def without(held: Device) -> Device:
-            if only := [client for client, listed in held.clients.items() if listed and set(listed) <= set(spaces)]:
-                raise DeviceError(f"{', '.join(only)} would have no space left; give it another with knowr client set, or remove it, first")
-            clients = {client: listed and tuple(space for space in listed if space not in spaces) for client, listed in held.clients.items()}
-            return replace(held, spaces={space: permissions for space, permissions in held.spaces.items() if space not in spaces}, clients=clients)
-
-        return self._change(device, without)
+        """Takes spaces from a device."""
+        return self._change(device, lambda held: replace(held, spaces={space: permissions for space, permissions in held.spaces.items() if space not in spaces}))
 
     def publish(self, device: str, folders: Iterable[str]) -> Device:
         """Has these folders on a device be its public ones, in place of those it had."""
@@ -216,7 +204,7 @@ class Devices:
             for at in [_find(devices, device) for device in ids]:
                 if devices[at].here:
                     raise DeviceError("knowr runs on this device, so it can't be removed")
-                entries[at] = _entry(replace(devices[at], spaces={}, clients={}, removed=self._stamp()))
+                entries[at] = _entry(replace(devices[at], spaces={}, clients=(), removed=self._stamp()))
 
     def _change(self, device: str, change: Callable[[Device], Device]) -> Device:
         with self._file.changing() as entries:
@@ -231,10 +219,8 @@ class Devices:
 
 
 def _device(entry: dict) -> Device:
-    """A device from its entry. A client that has neither a list nor every space has none."""
-    clients = {client["id"]: None if client.get("every_space") else tuple(client.get("spaces") or ()) for client in entry.get("clients") or ()}
     spaces = {space["id"]: tuple(space["permissions"]) for space in entry.get("spaces") or ()}
-    return Device(**{**entry, "spaces": spaces, "clients": clients, "public_folders": tuple(entry.get("public_folders") or ())})
+    return Device(**{**entry, "spaces": spaces, "clients": tuple(entry.get("clients") or ()), "public_folders": tuple(entry.get("public_folders") or ())})
 
 
 def _entry(device: Device) -> dict:
@@ -242,7 +228,7 @@ def _entry(device: Device) -> dict:
     if device.spaces:
         kept["spaces"] = [{"id": space, "permissions": list(permissions)} for space, permissions in device.spaces.items()]
     if device.clients:
-        kept["clients"] = [{"id": client, **({"every_space": True} if spaces is None else {"spaces": list(spaces)})} for client, spaces in device.clients.items()]
+        kept["clients"] = list(device.clients)
     if device.public_folders:
         kept["public_folders"] = list(device.public_folders)
     return kept

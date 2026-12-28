@@ -9,7 +9,7 @@ from knowr.connect import short_name
 from knowr.devices import Devices
 from knowr.instance import FIRST_SPACE, RESERVED, Instance, free_name
 from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, TELL, in_space
-from knowr.places import own_space, write_down
+from knowr.places import own_space
 from knowr.users import OWNER, Users
 
 log = logging.getLogger("knowr.moving")
@@ -35,7 +35,7 @@ def start(instance: Instance, users: Users, clients: Clients) -> None:
     for token in tokens:
         member, name = named[token["name"]], token["name"]
         if given := [spaces[space] for space in token["spaces"] if space in spaces]:
-            clients.bring(name if member == OWNER else name.split(".", 1)[1] or name, ids[member], token["sha256"], given, GIVEN[token["scope"]], name)
+            clients.bring(name if member == OWNER else name.split(".", 1)[1] or name, ids[member], token["sha256"], dict.fromkeys(given, GIVEN[token["scope"]]), name)
             brought += 1
         else:
             log.warning("left out the token %s, since its spaces are gone", name)
@@ -63,9 +63,8 @@ def place(instance: Instance, users: Users, clients: Clients, devices: Devices, 
         [name] = computers
     devices.own(owner.id, name)
     for client in waiting:
-        devices.put(client.id, devices.made(everyone[client.user], short_name(client.computer or "") or None).id, client.spaces)
+        devices.put(client.id, devices.made(everyone[client.user], short_name(client.computer or "") or None).id)
     _share(instance, users, clients, devices)
-    write_down(clients, devices)
 
 
 def _share(instance: Instance, users: Users, clients: Clients, devices: Devices) -> None:
@@ -92,8 +91,9 @@ def _share(instance: Instance, users: Users, clients: Clients, devices: Devices)
         for client, spaces in had[device.id].items():
             for space in spaces:
                 if space == own or devices.of_space(space) is None:
-                    gets[space] = max(gets.get(space, ()), in_space(held[client].permissions), key=len)
+                    gets[space] = max(gets.get(space, ()), in_space(held[client].spaces[space]), key=len)
         space = own if device.here and own else own_space(instance, users.needed(device.user), device).id
         everything = {*gets, own} if space == own else set(gets)
-        lists = {client: None if everything <= set(spaces) else tuple(spaces) for client, spaces in had[device.id].items()}
-        devices.set_up(device.id, space, {given: permissions for given, permissions in gets.items() if given != space}, lists)
+        devices.set_up(device.id, space, {given: permissions for given, permissions in gets.items() if given != space})
+        for client in [client for client, spaces in had[device.id].items() if everything <= set(spaces)]:
+            clients.change(client, {}, held[client].permissions)

@@ -38,18 +38,24 @@ A client that isn't used for 90 days stops working until it gets a new token.
 
 ## What a client may do
 
-A new agent may `ask` and `tell`. To let one [distill](distill.md) too, open it on the Clients tab and check **distill**, or name everything it may do:
+A new agent may `ask` and `tell` in every space its device gets, new ones too. To change that, open it on the Clients tab. It has a row for each space, with a check box for each permission, and one for new spaces. In a terminal, name everything it may do in a space, or in all of them:
 
 ```bash
-knowr client set claude-code-desk --allow ask --allow tell --allow distill
+knowr client set claude-code-desk --space kiln-app --allow ask
+knowr client set claude-code-desk --every-space --allow ask --allow tell --allow distill
+knowr client set claude-code-desk --no-space kiln-app
 ```
 
-An agent sees only the tools it may use, so start a new session after a change.
+- **`--space`** changes only the spaces named, and the others stay as they are. Without `--allow`, the client gets what its type starts with there.
+- **`--every-space`** changes all of them, in place of what you set for each, and new ones get the same. `--no-every-space` leaves only the ones that `--space` names, and no new ones.
+- **`--no-space`** takes a space away. To the client, it doesn't exist.
+
+`distill` lets an agent [distill](distill.md). An agent sees only the tools it may use, so start a new session after a change.
 
 Every agent starts its sessions with your standing rules, so an agent can't add one unless you let it, with `rules`:
 
 ```bash
-knowr client set claude-code-desk --allow ask --allow tell --allow rules
+knowr client set claude-code-desk --every-space --allow ask --allow tell --allow rules
 ```
 
 - **Without `rules`,** a rule that an agent tells knowr is kept as an ordinary claim. Agents can find it by asking, but no session starts with it, and it doesn't change or remove a rule you have.

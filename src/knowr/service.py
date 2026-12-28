@@ -192,29 +192,28 @@ class Service:
         return self._shown(client, self.devices.of(client.id), self.instance.spaces())
 
     def _shown(self, client: Client, device: Device | None, spaces: Mapping[str, str]) -> dict:
-        """What others can see of a client, with its device's name. every_space is true for one that has every space of its
-        device too."""
-        return client.shown(spaces) | {"device": device.label if device else None, "every_space": has_every(client, device)}
+        """What others can see of a client, with its device's name."""
+        return client.shown(spaces) | {"device": device.label if device else None}
 
-    def add_client(self, name: str, kind: str, user: User, permissions: Collection[str], spaces: Iterable[str] | None = None, device: str | None = None, **more: Any) -> tuple[Client, str]:
-        """Adds a client to the user's device with this name, with these of the device's spaces, or every one it gets, and
-        returns it with its token. A device that there isn't yet is made, and gets the spaces named."""
-        self.clients.check(name, kind, user.id, permissions, **more)
+    def add_client(self, name: str, kind: str, user: User, spaces: Mapping[str, Sequence[str]], every_space: Sequence[str] = (), device: str | None = None, **more: Any) -> tuple[Client, str]:
+        """Adds a client to the user's device with this name, with these permissions in each of these spaces of the
+        device's, and in every other it gets, and returns it with its token. A device that there isn't yet is made, and
+        gets the spaces named."""
+        self.clients.check(name, kind, user.id, spaces, every_space, **more)
         with self._lock:
             found = self.devices.find(user, device)
-            named = None if spaces is None else self._named(user, spaces)
-            others = [space for space in named or () if space]
+            given = dict(zip(self._named(user, spaces), spaces.values(), strict=True))
+            others = {space: permissions for space, permissions in given.items() if space}
             if found:
                 self._gotten(found, others)
             else:
                 self._shareable(None, others)
                 found = self.devices.made(user, device)
-                self.devices.give(found.id, {space: in_space(permissions) for space in others if space not in found.spaces})
+                self.devices.give(found.id, {space: in_space(permissions) for space, permissions in others.items() if space not in found.spaces})
             places.make_own(self.instance, self.users, self.devices)
             found = self.devices.get(found.id)
-            listed = None if named is None else [space or found.space for space in named]
-            client, token = self.clients.add(name, kind, user.id, found.gets() if listed is None else listed, permissions, **more)
-            self.devices.put(client.id, found.id, listed)
+            client, token = self.clients.add(name, kind, user.id, {space or found.space: permissions for space, permissions in given.items()}, every_space, **more)
+            self.devices.put(client.id, found.id)
         return client, token
 
     def asked_for(self, request: Request, user: User, name: str | None = None) -> dict:
@@ -247,7 +246,7 @@ class Service:
         check_name(name)
         for wanted in request.wanted:
             if self._replaced(device, wanted, name) is None:
-                self.clients.check(self.clients.free_name(wanted.called(name), user.id), wanted.type, user.id, CLIENT_TYPES[wanted.type].given, agent=wanted.agent)
+                self.clients.check(self.clients.free_name(wanted.called(name), user.id), wanted.type, user.id, every_space=CLIENT_TYPES[wanted.type].given, agent=wanted.agent)
         request.approval = Approved(user.id, name, device.id if device else None)
         return device
 
@@ -268,7 +267,7 @@ class Service:
                 if client := self._replaced(device, wanted, approval.name):
                     token = self.clients.regenerate(client.id)
                 else:
-                    client, token = self.clients.add(self.clients.free_name(wanted.called(approval.name), user.id), wanted.type, user.id, device.gets(), CLIENT_TYPES[wanted.type].given, agent=wanted.agent)
+                    client, token = self.clients.add(self.clients.free_name(wanted.called(approval.name), user.id), wanted.type, user.id, every_space=CLIENT_TYPES[wanted.type].given, agent=wanted.agent)
                     self.devices.put(client.id, device.id)
                 tokens.append((wanted, token))
         return device, tokens
@@ -287,19 +286,14 @@ class Service:
         tokens = [{"type": wanted.type, "agent": wanted.agent, "name": wanted.name, "token": token} for wanted, token in made]
         return {"status": "connected", "device": device.label, "tokens": tokens}, device
 
-    def change_client(self, client: Client, user: User, permissions: Sequence[str] | None, spaces: Sequence[str] | None, every_space: bool = False) -> Client:
-        """Gives a client that's on a device these permissions, and these of the device's spaces or every one it gets, and
-        leaves what isn't named. If any of it can't be, nothing changes."""
-        device, named = self.devices.of(client.id), self._named(user, spaces or ())
+    def change_client(self, client: Client, user: User, spaces: Mapping[str, Sequence[str]], every_space: Sequence[str] | None = None) -> Client:
+        """Gives a client that's on a device these permissions in each of these spaces of the device's, as Clients.change
+        does. If any of it can't be, nothing changes."""
+        device, given = self.devices.of(client.id), dict(zip(self._named(user, spaces), spaces.values(), strict=True))
         if device is None:
             raise ApiError(409, f"{client.name} isn't on a device yet; restart knowr")
-        self._gotten(device, [space for space in named if space])
-        if permissions is not None:
-            self.clients.change(client.id, permissions)
-        if named or every_space:
-            self.devices.put(client.id, device.id, None if every_space else [space or device.space for space in named])
-            places.write_down(self.clients, self.devices)
-        return self.clients.get(client.id)
+        self._gotten(device, [space for space in given if space])
+        return self.clients.change(client.id, {space or device.space: permissions for space, permissions in given.items()}, every_space)
 
     def change_device(self, device: Device, spaces: Mapping[str, Sequence[str]], public_folders: Sequence[str] | None = None) -> Device:
         """Gives a device these permissions in each of these spaces that its user can use, or with none, takes the space
@@ -316,7 +310,6 @@ class Service:
             self.devices.take(device.id, taken)
         if given:
             self.devices.give(device.id, given)
-        places.write_down(self.clients, self.devices)
         return self.devices.get(device.id)
 
     def _named(self, user: User, spaces: Iterable[str]) -> list[str | None]:
@@ -440,7 +433,7 @@ class Service:
             raise SpaceError(f"there's no space named {which!r}")
         if caller.may(need, space.id):
             return space
-        if caller.device and not caller.device_may(need, space.id) and caller.client.given(need, space.id):
+        if caller.device and not caller.device_may(need, space.id) and need in caller.given(space.id):
             raise ApiError(403, _lacking(caller.device, space, need))
         raise ApiError(403, f"{'this client' if caller.client else 'you'} can't do this in space {space.name}: it needs {need}")
 
@@ -510,7 +503,6 @@ class Service:
             space = self.instance.create_space(name, description, team)
         if own:
             self.devices.give_user(caller.user.id, space.id)
-            places.write_down(self.clients, self.devices)
         elif caller.user:
             self.users.give(caller.user.id, space.id, "manager")
         return space
@@ -536,11 +528,11 @@ class Service:
 
     def copies(self, caller: Caller) -> list[Copy]:
         """The copies of other knowrs' spaces that a caller can ask. They're for the device that knowr runs on: its user,
-        when signed in, and each client on it that has every space the device gets."""
+        when signed in, and each client on it that can ask spaces that aren't set for it."""
         here = self.devices.here()
         if here is None or caller.user is None or caller.user.id != here.user:
             return []
-        if caller.client and not (caller.device and caller.device.id == here.id and here.clients.get(caller.client.id, ()) is None and caller.client.given(ASK)):
+        if caller.client and not (caller.device and caller.device.id == here.id and ASK in caller.client.every_space):
             return []
         return self.links.copies()
 
@@ -741,8 +733,8 @@ class Service:
         if here is None:
             return True
         user = self.users.get(here.user)
-        clients = [client.id for client in self.clients.all() if client.type == VACUUM and client.id in here.clients] or [None]
-        return user is not None and user.may(VACUUM, space) and any(TELL in here.gets(client).get(space, ()) for client in clients)
+        clients = [client for client in self.clients.all() if client.type == VACUUM and client.id in here.clients]
+        return user is not None and user.may(VACUUM, space) and TELL in here.gets().get(space, ()) and (not clients or any(VACUUM in client.given(space) for client in clients))
 
     def unsendable(self, listed: vacuum.VacuumFile) -> str | None:
         """Why the vacuum can't send to one of the spaces that its list names, or None if it can send to all of them."""
@@ -1045,11 +1037,6 @@ def _lacking(device: Device, space: Space, permission: str) -> str:
 def _taken(device: Device | None) -> str | None:
     """Why no other device can connect as this one, if it's the one that knowr runs on."""
     return f"{device.name} is the device that knowr runs on, so this one needs another name" if device and device.here else None
-
-
-def has_every(client: Client, device: Device | None) -> bool:
-    """Whether a client has every space there is, or if it's on a device, every one the device has, new ones too."""
-    return client.every_space if device is None else device.clients[client.id] is None
 
 
 def check_files(instance: Instance, users: Users, clients: Clients, devices: Devices) -> None:

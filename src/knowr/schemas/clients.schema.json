@@ -14,7 +14,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "type", "created", "sha256", "permissions"],
+        "required": ["id", "name", "type", "created", "sha256"],
         "properties": {
           "id": {"type": "string", "title": "c_ and 12 letters and digits", "pattern": "^c_[a-z0-9]{12}$"},
           "name": {"type": "string", "title": "lowercase letters, digits, dots, and dashes", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
@@ -22,9 +22,20 @@
           "created": {"$ref": "#/$defs/timestamp"},
           "sha256": {"type": "string", "title": "64 lowercase hex characters", "pattern": "^[0-9a-f]{64}$"},
           "user": {"type": "string", "title": "a user's ID", "description": "Whose client it is. A distill has none.", "pattern": "^u_[a-z0-9]{12}$"},
-          "spaces": {"type": "array", "items": {"type": "string", "title": "a space's ID", "pattern": "^s_[a-z0-9]{12}$"}},
-          "every_space": {"const": true, "description": "It can use every space, new ones too, in place of spaces. Only a distill can."},
-          "permissions": {"type": "array", "minItems": 1, "items": {"enum": ["ask", "tell", "distill", "rules", "vacuum", "copy"]}},
+          "spaces": {
+            "type": "array",
+            "description": "What it can do in each of these spaces, as far as its device and its user can. With no permissions, it can't use the space.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "permissions"],
+              "properties": {
+                "id": {"type": "string", "title": "a space's ID", "pattern": "^s_[a-z0-9]{12}$"},
+                "permissions": {"$ref": "#/$defs/permissions"}
+              }
+            }
+          },
+          "every_space": {"$ref": "#/$defs/permissions", "description": "What it can do in every space that isn't in spaces, new ones too. An automation can't have this."},
           "expires": {"$ref": "#/$defs/timestamp"},
           "last_used": {"$ref": "#/$defs/timestamp"},
           "sender": {"type": "string", "description": "What its sources were recorded under before clients had IDs.", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
@@ -35,6 +46,7 @@
     }
   },
   "$defs": {
+    "permissions": {"type": "array", "uniqueItems": true, "items": {"enum": ["ask", "tell", "distill", "rules", "vacuum", "copy"]}},
     "timestamp": {"type": "string", "title": "a timestamp such as 2026-01-02T03:04:05+00:00", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"}
   }
 }

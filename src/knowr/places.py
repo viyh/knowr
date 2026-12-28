@@ -6,7 +6,6 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from knowr.callers import Caller
-from knowr.clients import Clients
 from knowr.devices import Device, Devices
 from knowr.index import Index
 from knowr.instance import Instance, Space, free_name
@@ -72,8 +71,3 @@ def own_name(instance: Instance, user: User, device: str | None) -> str:
 def own_space(instance: Instance, user: User, device: Device) -> Space:
     """A new space for a device."""
     return instance.create_space(own_name(instance, user, device.name), f"What's only for {device.label}: facts, decisions, procedures, and status.")
-
-
-def write_down(clients: Clients, devices: Devices) -> None:
-    """Has clients.yaml say which spaces each client on a device has, as devices.yaml gives them."""
-    clients.match({client: device.gets(client) for device in devices.all() for client in device.clients})

@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Any
@@ -28,7 +28,7 @@ from knowr.pages import KINDS
 from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, IN_SPACE, NEEDS, RULES, TELL, VIEW, role_allows
 from knowr.places import Place, own_name
 from knowr.projects import MAX_FOLDER
-from knowr.service import DEFAULT_PATH_SPACE, LOCKED, ApiError, Service, StartError, check_files, has_every, log
+from knowr.service import DEFAULT_PATH_SPACE, LOCKED, ApiError, Service, StartError, check_files, log
 from knowr.sign_ins import KINDS as SIGN_IN_KINDS
 from knowr.users import User, UserError
 from knowr.worksheets import PROMPTS
@@ -301,7 +301,7 @@ async def list_spaces(request: Request) -> JSONResponse:
         default = None
     names = {space["id"]: space["name"] for space in spaces}
     own = {word: names.get(space or "") for word, space in (await run_in_threadpool(service.own_spaces, caller)).items()}
-    client = caller.client and {"id": caller.client.id, "type": caller.client.type, "every_space": has_every(caller.client, caller.device)}
+    client = caller.client and {"id": caller.client.id, "type": caller.client.type, "every_space": list(caller.client.every_space)}
     copied = [copy.shown() for copy in await run_in_threadpool(service.copies, caller)]
     return JSONResponse({"spaces": spaces, "default_space": names.get(default or ""), "own": own, "client": client, "copies": copied})
 
@@ -760,9 +760,10 @@ async def list_clients(request: Request) -> JSONResponse:
 async def add_client(request: Request) -> JSONResponse:
     """Adds a client for the user, or for someone else if they administer knowr, with no more than that user may do,
     and returns its token, once. With number, a name that's taken gets a number after it. device names the user's device
-    it's on, whose spaces are the ones it can have; without spaces, it has every one the device gets."""
+    it's on. Without spaces or every_space, it gets what its type starts with, in every space its device gets, or for one
+    that isn't on a device, in the user's default space."""
     service, caller = _context(request)
-    body = _fields(await _body(request), {"name": (str,), "type": (str,), "spaces": (list,), "every_space": (bool,), "permissions": (list,), "expires": (str,), "number": (bool,), "user": (str,), "agent": (str,), "device": (str,)})
+    body = _fields(await _body(request), {"name": (str,), "type": (str,), "spaces": (dict,), "every_space": (list,), "expires": (str,), "number": (bool,), "user": (str,), "agent": (str,), "device": (str,)})
     kind, user = body.get("type") or "agent", _user(caller)
     if body.get("user") and body["user"] not in (user.id, user.name):
         if not caller.may(ADMIN):
@@ -773,75 +774,75 @@ async def add_client(request: Request) -> JSONResponse:
     shared = CLIENT_TYPES[kind].shared
     if shared and not caller.may(ADMIN):
         raise ApiError(403, f"only an administrator can add a client of type {kind}")
-    every_space = bool(body.get("every_space"))
-    if every_space and body.get("spaces"):
-        raise ApiError(400, "give a client some spaces or every space, not both")
-    permissions = CLIENT_TYPES[kind].given if body.get("permissions") is None else body["permissions"]
+    spaces, every_space = _given(body)
+    if not spaces and every_space is None:
+        spaces, every_space = ({}, CLIENT_TYPES[kind].given) if CLIENT_TYPES[kind].on_device else ({DEFAULT_PATH_SPACE: CLIENT_TYPES[kind].given}, ())
     more = {"expires": body.get("expires"), "agent": body.get("agent")}
     owner = None if shared else user.id
     name = body.get("name") or kind
     if body.get("number"):
         name = await run_in_threadpool(service.clients.free_name, name, owner)
     if CLIENT_TYPES[kind].on_device:
-        named = [which for which in body.get("spaces") or () if which not in (DEFAULT_PATH_SPACE, "device")]
-        await run_in_threadpool(_within, service, user, shared, named, permissions)
-        client, token = await run_in_threadpool(lambda: service.add_client(name, kind, user, permissions, body.get("spaces") or None, body.get("device"), **more))
+        await run_in_threadpool(_within, service, user, _others(spaces))
+        client, token = await run_in_threadpool(lambda: service.add_client(name, kind, user, spaces, every_space or (), body.get("device"), **more))
     elif body.get("device"):
         raise ApiError(400, f"a client of type {kind} isn't on a device")
     else:
-        spaces = await run_in_threadpool(_within, service, user, shared, body.get("spaces") or ([] if every_space else [DEFAULT_PATH_SPACE]), permissions)
-        client, token = await run_in_threadpool(lambda: service.clients.add(name, kind, owner, spaces, permissions, every_space=every_space, **more))
+        found = await run_in_threadpool(_within, service, user, spaces, shared)
+        client, token = await run_in_threadpool(lambda: service.clients.add(name, kind, owner, found, every_space or (), **more))
     _record(request).targets = [client.id, client.name]
     device = service.devices.of(client.id)
     note = await run_in_threadpool(service.left_out, device.space, caller) if device and device.space else None
     return JSONResponse({"client": await run_in_threadpool(service.shown, client), "token": token, "note": note})
 
 
-def _within(service: Service, user: User | None, shared: bool, spaces: Iterable[str], permissions: Iterable[str]) -> list[str]:
-    """The IDs of these spaces, which can be given by name, or as user for the user's own. _ is the user's default.
-    Raises unless the user may do all of this in each of them, or for a shared client, they all exist."""
-    if not all(isinstance(value, str) for value in (*spaces, *permissions)):
-        raise ApiError(400, "spaces and permissions are lists of names")
-    names, found = service.instance.spaces(), []
-    for which in spaces:
+def _given(body: dict) -> tuple[dict[str, list[str]], list[str] | None]:
+    """A client's permissions in each space, and in every other, from a request."""
+    spaces, every_space = body.get("spaces") or {}, body.get("every_space")
+    if not all(isinstance(given, list) and all(isinstance(one, str) for one in given) for given in (*spaces.values(), every_space or [])):
+        raise ApiError(400, "spaces has a list of permissions for each space, and every_space is one")
+    return spaces, every_space
+
+
+def _others(spaces: dict[str, list[str]]) -> dict[str, list[str]]:
+    """These spaces without a device's own, where its user can do everything."""
+    return {which: given for which, given in spaces.items() if which not in (DEFAULT_PATH_SPACE, "device")}
+
+
+def _within(service: Service, user: User | None, spaces: dict[str, list[str]], shared: bool = False, held: Client | None = None) -> dict[str, list[str]]:
+    """These permissions by the ID of each space, which can be given by name, or as user for the user's own. _ is the
+    user's default. Raises unless the user may do all of it, or what the client held has there already, or for a shared
+    client, unless they all exist."""
+    names, found = service.instance.spaces(), {}
+    for which, given in spaces.items():
         space = service.default_space(Caller(user)) if which == DEFAULT_PATH_SPACE else service.devices.user_space(user.id) if which == "user" else next((space for space, name in names.items() if which in (space, name)), None)
         if shared or user is None:
             if space is None:
                 raise SpaceError(f"there's no space named {which!r}")
         elif space not in user.spaces:
             raise SpaceError(f"{user.name} has no space named {which!r}")
-        elif missing := [need for need in permissions if not role_allows(user.spaces[space], need)]:
+        elif missing := [need for need in given if not role_allows(user.spaces[space], need) and not (held and need in held.given(space))]:
             raise ApiError(403, f"{user.name} can't do this in space {names[space]}, so their client can't: {', '.join(missing)}")
-        found.append(space)
+        found[space] = given
     return found
 
 
 @records("client", "save")
 async def change_client(request: Request) -> JSONResponse:
-    """Changes what a client may do, or its spaces, to no more than its user may do. It applies from its next request."""
+    """Changes what a client may do in each of these spaces, to no more than its user may do. With every_space, what it may
+    do in all the others changes too, new ones included. It applies from its next request."""
     service, client = await _own_client(request)
-    body = _fields(await _body(request), {"permissions": (list,), "spaces": (list,), "every_space": (bool,)})
-    permissions, spaces, every_space = body.get("permissions"), body.get("spaces"), bool(body.get("every_space"))
-    if permissions is None and spaces is None and not every_space:
-        raise ApiError(400, "say which permissions or spaces it gets")
-    if every_space and spaces:
-        raise ApiError(400, "give a client some spaces or every space, not both")
-    if spaces == [] and not every_space:
-        raise ApiError(400, "a client needs at least one space")
+    spaces, every_space = _given(_fields(await _body(request), {"spaces": (dict,), "every_space": (list,)}))
+    if not spaces and every_space is None:
+        raise ApiError(400, "say which permissions it gets in which spaces")
     user = await run_in_threadpool(service.users.needed, client.user) if client.user else None
     if CLIENT_TYPES[client.type].on_device:
-        named = [which for which in spaces or () if which not in (DEFAULT_PATH_SPACE, "device")]
-        await run_in_threadpool(_within, service, user, False, named, permissions or client.permissions)
-        changed = await run_in_threadpool(service.change_client, client, user, permissions, spaces, every_space)
+        await run_in_threadpool(_within, service, user, _others(spaces), False, client)
+        changed = await run_in_threadpool(service.change_client, client, user, spaces, every_space)
     else:
-        found = await run_in_threadpool(_within, service, user, client.shared, spaces or _still_there(service, client, user), permissions or client.permissions)
-        changed = await run_in_threadpool(service.clients.change, client.id, permissions, None if spaces is None else found if spaces else [], every_space)
+        found = await run_in_threadpool(_within, service, user, spaces, client.shared, client)
+        changed = await run_in_threadpool(service.clients.change, client.id, found, every_space)
     return JSONResponse({"client": await run_in_threadpool(service.shown, changed)})
-
-
-def _still_there(service: Service, client: Client, user: User | None) -> list[str]:
-    """The client's spaces that there still are, and that its user can still use."""
-    return [space for space in client.spaces if space in service.instance.spaces() and (user is None or space in user.spaces)]
 
 
 @records("client", "regenerate")
@@ -1164,7 +1165,7 @@ async def show_health(request: Request) -> JSONResponse:
 def _own_parts(parts: list[dict], user: User, clients: list[Client]) -> list[dict]:
     """The user's own watchers and sessions, and what distills their spaces, with what it did in them."""
     ids = {client.id for client in clients if client.user == user.id}
-    elsewhere = {client.id for client in clients if client.shared and not any(map(client.covers, user.spaces))}
+    elsewhere = {client.id for client in clients if client.shared and not any(map(client.given, user.spaces))}
     sees = lambda item: isinstance(item, dict) and user.may(VIEW, str(item.get("space")))
     own = [part for part in parts if part["client"] in ids]
     for part in parts:

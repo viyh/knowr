@@ -116,7 +116,7 @@ def test_a_client_that_can_ask_asks_and_can_be_removed(served):
 
     listed = served.cli("client", "list")
     row = next(re.split(r"\s{2,}", line) for line in listed.stdout.splitlines() if " laptop " in line)
-    assert row[0].startswith("c_") and row[1:7] == ["laptop", "agent", "owner", "knowr's own device", "ask", "every space"] and row[7] != "never"
+    assert row[0].startswith("c_") and row[1:6] == ["laptop", "agent", "owner", "knowr's own device", "ask in every space"] and row[6] != "never"
 
     assert served.cli("client", "remove", "laptop").stdout == "Removed laptop. Its token doesn't work any more.\n"
     assert served.http("POST", "/v0/s/me/ask", {"query": "anything"}, token=token).status == 401
@@ -494,7 +494,7 @@ def test_the_bootstrap_token_is_registered_and_rotated(serve, tmp_path):
     secret_file.write_text(first + "\n")
     service = serve(KNOWR_BOOTSTRAP_TOKEN_FILE=str(secret_file)).start()
     assert service.http("POST", "/v0/s/me/ask", {"query": "x"}, token=first).status == 200
-    assert re.split(r"\s{2,}", service.cli("client", "list").stdout.splitlines()[1])[1:7] == ["bootstrap", "agent", "owner", "knowr's own device", "ask,tell", "every space"]
+    assert re.split(r"\s{2,}", service.cli("client", "list").stdout.splitlines()[1])[1:6] == ["bootstrap", "agent", "owner", "knowr's own device", "ask, tell in every space"]
     assert service.stop() == 0
 
     second = generate()

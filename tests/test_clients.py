@@ -33,7 +33,8 @@ def clients(tmp_path, clock):
 
 
 def add(clients, name="codex", user=SAM, spaces=(ME,), type="agent", permissions=None, **more):
-    return clients.add(name, type, user, spaces, permissions, **more)
+    given = CLIENT_TYPES[type].given if permissions is None and type in CLIENT_TYPES else permissions or ()
+    return clients.add(name, type, user, dict.fromkeys(spaces, given), **more)
 
 
 def test_generated_tokens_are_random_and_caught_by_the_scanner():
@@ -51,7 +52,7 @@ def test_only_a_hash_of_the_token_is_kept(clients, tmp_path):
     assert token not in text and digest(token) in text and text.startswith("# Programs that connect")
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     [kept] = files.load_yaml(path, "clients")["clients"]
-    assert kept == {"id": client.id, "name": "codex", "type": "agent", "created": "2026-03-04T15:00:00+00:00", "sha256": digest(token), "user": SAM, "spaces": [ME], "permissions": ["ask", "tell"]}
+    assert kept == {"id": client.id, "name": "codex", "type": "agent", "created": "2026-03-04T15:00:00+00:00", "sha256": digest(token), "user": SAM, "spaces": [{"id": ME, "permissions": ["ask", "tell"]}]}
     assert digest(token) not in str(client.shown({}))
 
 
@@ -121,8 +122,8 @@ def test_the_day_of_the_last_use_is_kept_and_no_more(clients, clock, tmp_path):
 
 
 def test_the_file_takes_every_type_and_permission():
-    fields = files.schema("clients")["properties"]["clients"]["items"]["properties"]
-    assert fields["type"]["enum"] == list(CLIENT_TYPES) and fields["permissions"]["items"]["enum"] == list(PERMISSIONS)
+    schema = files.schema("clients")
+    assert schema["properties"]["clients"]["items"]["properties"]["type"]["enum"] == list(CLIENT_TYPES) and schema["$defs"]["permissions"]["items"]["enum"] == list(PERMISSIONS)
 
 
 def test_automation_always_ends(clients, clock):
@@ -149,12 +150,24 @@ def test_what_the_file_gives_beyond_a_type_counts_for_nothing(clients, tmp_path)
     path = tmp_path / "clients.yaml"
     path.write_text(path.read_text().replace("type: agent", "type: automation"))
     changed = clients.verify(token)
-    assert changed.given("tell", ME) and not changed.given("distill", ME)
-    path.write_text(path.read_text().replace("type: automation", "every_space: true\n  type: automation"))
-    assert clients.verify(token).given("tell", ME) and not clients.verify(token).given("tell", WORK)
+    assert changed.given(ME) == ("ask", "tell") and changed.given(WORK) == ()
+    path.write_text(path.read_text().replace("type: automation", "every_space: [ask, distill]\n  type: automation"))
+    assert clients.verify(token).given(ME) == ("ask", "tell") and clients.verify(token).given(WORK) == ("ask",)
     path.write_text(path.read_text().replace("type: automation", "type: vacuum"))
-    changed = clients.verify(token)
-    assert not any(changed.given(permission, ME) for permission in ("ask", "tell", "vacuum"))
+    assert clients.verify(token).given(ME) == clients.verify(token).given(WORK) == ()
+
+
+def test_each_space_has_permissions_of_its_own(clients):
+    client, token = clients.add("codex", "agent", SAM, {ME: ["tell", "ask"], WORK: []}, ["ask"])
+    given = lambda: [clients.verify(token).given(space) for space in (ME, WORK, "s_nnnnnnnnnnnn")]
+    assert given() == [("ask", "tell"), (), ("ask",)] and client.permissions == ("ask", "tell")
+    clients.change(client.id, {WORK: ["ask", "distill"]})
+    assert given() == [("ask", "tell"), ("ask", "distill"), ("ask",)], "the others stay"
+    clients.change(client.id, {ME: ["ask"]}, ["ask", "tell"])
+    assert given() == [("ask",), ("ask", "tell"), ("ask", "tell")], "every other space changes"
+    with pytest.raises(ClientError, match="at least one permission"):
+        clients.change(client.id, {ME: []}, [])
+    assert given() == [("ask",), ("ask", "tell"), ("ask", "tell")]
 
 
 @pytest.mark.parametrize(
@@ -164,13 +177,12 @@ def test_what_the_file_gives_beyond_a_type_counts_for_nothing(clients, tmp_path)
         ({"name": "-x"}, "isn't a name knowr can use"),
         ({"type": "person"}, "a client's type is one of"),
         ({"permissions": []}, "at least one permission"),
-        ({"spaces": ()}, "at least one space"),
-        ({"spaces": ("me",)}, "'me' isn't a space's ID"),
+        ({"spaces": ()}, "at least one permission"),
         ({"user": None}, "needs a user"),
         ({"type": "distill"}, "belongs to no user"),
-        ({"type": "distill", "user": None, "spaces": ()}, "at least one space"),
-        ({"type": "distill", "user": None, "every_space": True}, "some spaces or every space, not both"),
-        ({"spaces": (), "every_space": True}, "can't have every space"),
+        ({"type": "distill", "user": None, "spaces": ()}, "at least one permission"),
+        ({"every_space": ["erase"]}, "can't have erase"),
+        ({"type": "automation", "every_space": ["ask"], "expires": "2026-04-01T00:00:00Z"}, "can't have every space"),
         ({"expires": "2026-03-05"}, "isn't a time with its zone"),
         ({"expires": "soon"}, "isn't a time with its zone"),
         ({"expires": "2026-03-04T15:00:00Z"}, "the end date has passed"),

@@ -34,17 +34,17 @@ A user is a person, in `/data/users.yaml`: an ID (`u_` and 12 random letters and
 
 ### Clients
 
-A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12 random letters and digits) that never changes, a name, a type, the agent it is (`agent`, by its preset's name), when that's known, the user it belongs to, its spaces and permissions, its token's SHA-256, when it was added and last used, and when it expires, if it does.
+A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12 random letters and digits) that never changes, a name, a type, the agent it is (`agent`, by its preset's name), when that's known, the user it belongs to, its permissions in each space, its token's SHA-256, when it was added and last used, and when it expires, if it does.
 
 - **What a request may do** is what its client was given, what the client's type can ever have, what its device gets, and what its user may do in that space. All of these are checked on each request, so a change to any of them applies at once.
-- **Its spaces:** for a client on a device, `devices.yaml` decides, and `clients.yaml` is written to match. An `automation` or a `distill` has the ones it was given, or for a `distill`, every one if it was given that. To a client, a space it doesn't have is one that doesn't exist, in every answer, error, and count.
+- **Its permissions in each space:** `spaces` has the `permissions` it was given in each space that's set, and `every_space` those in every other, new ones too. A client on a device has only the spaces that the device gets (`devices.yaml`), and an `automation` only the ones in `spaces`. One with no permissions in a space doesn't have it. To a client, a space it doesn't have is one that doesn't exist, in every answer, error, and count.
 
 | Type | Can have | Given by default | |
 |---|---|---|---|
 | `agent` | ask, tell, distill, rules | ask, tell | `rules` lets what it tells knowr, and what its memory files say, be a standing rule ([09-review.md](09-review.md#who-sets-rules)). Its user needs to be able to tell |
 | `automation` | ask, tell | ask | Always expires |
 | `vacuum` | vacuum | vacuum | Its user needs to be able to tell |
-| `distill` | distill | distill | Belongs to no user, so only an administrator can add it. Its spaces are named, like any client's, or it has every space (`every_space`), new ones too |
+| `distill` | distill | distill | Belongs to no user, so only an administrator can add it. It can have every space there is, or those it's given |
 | `copy` | copy | copy | For a knowr on another device, which fetches copies of the client's spaces ([15-copies.md](15-copies.md)). Its user needs to be able to ask |
 
 - **No client administers.** The routes under `/v0/admin/` answer only a user who signed in, and only over the socket.
@@ -64,7 +64,7 @@ A device is a laptop, a server, or anything else that a user's agents and vacuum
 
 - **What it can do:** `permissions` in each space it gets: `ask`, `tell`, or both (`knowr device set DEVICE --space S [--allow PERMISSION]...`, `ask` without one, and `--no-space S`). In its own space, it always has both. Its user picks from the spaces they have a role in. Another device's own space can't be one of them.
 - **What a client on it can do** in a space is what both have there. `view` and `copy` need the device's `ask`, `rules` and `vacuum` need its `tell`, and `distill`, which also shows what was told there, needs both. A user's role is needed for the same ones.
-- **A client on it** has every space it gets, or those it lists of them (`knowr client set`). It can't be left with none.
+- **A client on it** has the spaces it gets, with the permissions the client was given in each (`knowr client set`). A space that the device gets later is a new one to the client, unless it was set for it before.
 - **Its public folders** (`public_folders`) are those whose files other people can read (`knowr device set DEVICE --public-folder FOLDER`, `--no-public-folder FOLDER`), such as a public repository's. Each is a whole path, with `~` for a home folder. Paths are compared without regard to capitals or to how an accent is written, since not every system tells those apart. In a session in one, or in a folder inside it, the hooks bring only what belongs there ([10-ask.md](10-ask.md#the-sessions-project)).
 - **A new device** gets `ask` in its user's space, and what its first client can do in the spaces named with it. A device that's there already has to have a space before a client on it can.
 
@@ -74,7 +74,7 @@ A device is a laptop, a server, or anything else that a user's agents and vacuum
 - **On a source:** the envelope's `device_id` is the device of the client that sent it ([06-sources.md](06-sources.md)). A collected file belongs to the device it's on ([11-vacuum.md](11-vacuum.md)).
 - **Removing:** `knowr device remove` removes the device's clients too. Its entry stays, with `removed` and its own space, so what it sent still has a name, shown as `NAME (removed)`, and another device can take the name. Removing a user removes their devices.
 - **From before devices:** at the start, a client that's on no device goes on its user's device with the name of the computer it was added for (`computer` in `clients.yaml`, which isn't used otherwise), or with none, on the one above. The first time, if knowr's own has no name and all of the owner's clients were on one computer, that's the one.
-- **From before devices had spaces:** the owner's default space becomes the own space of the device that knowr runs on. If a client on another of the owner's devices has it too, it becomes the owner's own space instead, and if anyone else has a role in it, it's shared. Every other space is shared, for the devices whose clients had it, with what those could do there. A client that had fewer than its device keeps its list. So no device gets a space that nothing on it had.
+- **From before devices had spaces:** the owner's default space becomes the own space of the device that knowr runs on. If a client on another of the owner's devices has it too, it becomes the owner's own space instead, and if anyone else has a role in it, it's shared. Every other space is shared, for the devices whose clients had it, with what those could do there. A client that had fewer than its device keeps only those. So no device gets a space that nothing on it had.
 
 ### Connecting a device
 
@@ -84,7 +84,7 @@ A device can ask for its tokens, in place of someone copying them. It shows a de
 - **The device setup code** has 8 letters that spell no word, works once, and lasts 10 minutes. After 5 wrong ones, that user waits, as after wrong passwords.
 - **Only someone signed in can approve,** and the device is theirs. They see the name it gives itself, which they can change, what it asks to connect, and what it could do. An approval says which device they saw, so if another has the name by then, it's refused. The name of the device that knowr runs on is refused, since nothing else can be that one. Nothing lists the requests that wait: `GET requests` only counts them.
 - **A new device** gets its own space, and `ask` in its user's. **One they have already,** by its name, keeps what it has. A new client has what its type gets when it's added. More is given afterwards.
-- **A client that's there already,** with the same agent and name on that device, keeps its ID, its spaces, and its permissions, and gets a new token.
+- **A client that's there already,** with the same agent and name on that device, keeps its ID and its permissions in each space, and gets a new token.
 - **Nothing is made until the device picks up its tokens** (`POST /v0/connect/tokens` with its secret), once: the device, its space, its clients, and their tokens. One that never does leaves nothing, and until then, a client that's replaced keeps its old token.
 - **Limits:** 20 requests wait at once. A request is at most 4 KiB, and has 5 seconds to arrive. They're kept only in memory, so a restart ends them.
 - **The access log** has each request, approval, refusal, and pickup, with the device's name, and never a device setup code, a secret, or a token.

@@ -7,11 +7,11 @@ import hmac
 import re
 import secrets
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from knowr.ids import SPACE_ID, new_id
+from knowr.ids import new_id
 from knowr.list_file import ListFile
 from knowr.permissions import CLIENT_TYPES, PERMISSIONS, RULES
 from knowr.users import User
@@ -29,9 +29,10 @@ class ClientError(Exception):
 
 @dataclass(frozen=True)
 class Client:
-    """A program with a token: its user, and what it was given in which spaces, by their IDs, or in every space there is
-    or will be. sender is what its sources were recorded under before clients had IDs. agent is which agent it is, by its
-    preset's name, when it's known, and computer the name of the device it was on before devices had IDs."""
+    """A program with a token: its user, and what it was given in each space, by its ID. every_space is what it was given
+    in the spaces that aren't in spaces, new ones too. sender is what its sources were recorded under before clients had
+    IDs. agent is which agent it is, by its preset's name, when it's known, and computer the name of the device it was on
+    before devices had IDs."""
 
     id: str
     name: str
@@ -39,9 +40,8 @@ class Client:
     created: str
     sha256: str
     user: str | None = None
-    spaces: tuple[str, ...] = ()
-    every_space: bool = False
-    permissions: tuple[str, ...] = ()
+    spaces: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    every_space: tuple[str, ...] = ()
     expires: str | None = None
     last_used: str | None = None
     sender: str | None = None
@@ -53,13 +53,14 @@ class Client:
         """Whether it belongs to no user."""
         return CLIENT_TYPES[self.type].shared
 
-    def covers(self, space: str) -> bool:
-        """Whether this is one of the client's spaces. Only a shared client can have every one."""
-        return space in self.spaces or (self.every_space and self.shared)
+    @property
+    def permissions(self) -> tuple[str, ...]:
+        """All that it was given in any space."""
+        return _in_order(one for given in (*self.spaces.values(), self.every_space) for one in given)
 
-    def given(self, permission: str, space: str | None = None) -> bool:
-        """Whether the client was given this, in this space if one is named, and its type can have it."""
-        return permission in self.permissions and permission in CLIENT_TYPES[self.type].most and (space is None or self.covers(space))
+    def given(self, space: str) -> tuple[str, ...]:
+        """What the client was given in a space, as far as its type can have it."""
+        return tuple(one for one in self.spaces.get(space, self.every_space) if one in CLIENT_TYPES[self.type].most)
 
     def expired(self, now: datetime) -> bool:
         """Whether the client's token has stopped working: its end date passed, or it went unused for too long."""
@@ -67,7 +68,7 @@ class Client:
 
     def shown(self, names: Mapping[str, str]) -> dict:
         """What others can see of a client; never its token's hash. names has each space's name by its ID."""
-        return {"id": self.id, "name": self.name, "type": self.type, "user": self.user, "spaces": sorted(names.get(space, space) for space in self.spaces), "every_space": self.every_space, "permissions": list(self.permissions), "agent": self.agent, "created": self.created, "expires": self.expires, "last_used": self.last_used}
+        return {"id": self.id, "name": self.name, "type": self.type, "user": self.user, "spaces": {names[space]: list(given) for space, given in sorted(self.spaces.items(), key=lambda one: names.get(one[0], "")) if space in names}, "every_space": list(self.every_space), "agent": self.agent, "created": self.created, "expires": self.expires, "last_used": self.last_used}
 
 
 def generate(prefix: str = "knowr_") -> str:
@@ -126,10 +127,9 @@ class Clients:
         name: str,
         type: str,
         user: str | None,
-        spaces: Iterable[str] = (),
-        permissions: Iterable[str] | None = None,
+        spaces: Mapping[str, Iterable[str]] | None = None,
+        every_space: Iterable[str] = (),
         *,
-        every_space: bool = False,
         expires: str | None = None,
         token: str | None = None,
         sender: str | None = None,
@@ -140,31 +140,20 @@ class Clients:
         if not TOKEN.fullmatch(token):
             raise ClientError("that isn't a knowr token; make one with knowr client generate")
         client = Client(
-            new_id("c"), name, type, _stamp(self._now()), digest(token), user, tuple(sorted(set(spaces))), every_space,
-            _in_order(CLIENT_TYPES[type].given if permissions is None and type in CLIENT_TYPES else permissions or ()), expires, sender=sender, agent=agent,
+            new_id("c"), name, type, _stamp(self._now()), digest(token), user,
+            _each(spaces or {}), _in_order(every_space), expires, sender=sender, agent=agent,
         )  # fmt: skip
         self._check(client)
-        self._check_spaces(client)
         with self._file.changing() as entries:
             self._check_free(client, entries)
             entries.append(_entry(client))
         return client, token
 
-    def check(self, name: str, type: str, user: str | None, permissions: Iterable[str], *, expires: str | None = None, agent: str | None = None, **_: object) -> None:
-        """Raises if add() would for this client, whatever its spaces are."""
-        client = Client("", name, type, _stamp(self._now()), "", user, permissions=_in_order(permissions), expires=expires, agent=agent)
+    def check(self, name: str, type: str, user: str | None, spaces: Mapping[str, Iterable[str]] | None = None, every_space: Iterable[str] = (), *, expires: str | None = None, agent: str | None = None, **_: object) -> None:
+        """Raises if add() would for this client. Its spaces can be named in any way."""
+        client = Client("", name, type, _stamp(self._now()), "", user, _each(spaces or {}), _in_order(every_space), expires=expires, agent=agent)
         self._check(client)
         self._check_free(client, self._file.read())
-
-    def match(self, spaces: Mapping[str, Collection[str]]) -> None:
-        """Gives clients these spaces, by their IDs, in place of the ones they have. One that would have none stays."""
-        held = {client.id: client.spaces for client in self.all()}
-        changed = {client: sorted(found) for client, found in spaces.items() if found and client in held and tuple(sorted(found)) != held[client]}
-        if changed:
-            with self._file.changing() as entries:
-                for entry in entries:
-                    entry["spaces"] = changed.get(entry["id"], entry.get("spaces"))
-                entries[:] = [_entry(_client(entry)) for entry in entries]
 
     def rule_presets(self, beside: Collection[str], user: User | None, space: str) -> frozenset[str]:
         """The presets whose files can set rules in a space, when a vacuum of the user's sends them: those of the
@@ -174,14 +163,13 @@ class Clients:
         now = self._now()
         return frozenset(
             client.agent for client in self.all()
-            if client.agent and client.id in beside and client.user == user.id and client.given(RULES, space) and not client.expired(now)
+            if client.agent and client.id in beside and client.user == user.id and RULES in client.given(space) and not client.expired(now)
         )  # fmt: skip
 
-    def bring(self, name: str, user: str, sha256: str, spaces: Iterable[str], permissions: Iterable[str], sender: str) -> None:
+    def bring(self, name: str, user: str, sha256: str, spaces: Mapping[str, Iterable[str]], sender: str) -> None:
         """Adds an agent from its token's hash, and what its sources were recorded under."""
-        client = Client(new_id("c"), self.free_name(name, user), "agent", _stamp(self._now()), sha256, user, tuple(spaces), permissions=_in_order(permissions), sender=sender)
+        client = Client(new_id("c"), self.free_name(name, user), "agent", _stamp(self._now()), sha256, user, _each(spaces), sender=sender)
         self._check(client)
-        self._check_spaces(client)
         with self._file.changing() as entries:
             entries.append(_entry(client))
 
@@ -204,19 +192,16 @@ class Clients:
             entry.update(sha256=digest(token), last_used=_stamp(self._now()))
         return token
 
-    def change(self, client: str, permissions: Iterable[str] | None = None, spaces: Iterable[str] | None = None, every_space: bool = False) -> Client:
-        """Gives a client these permissions, or these spaces or every space, in place of the ones it has. Its token stays."""
+    def change(self, client: str, spaces: Mapping[str, Iterable[str]], every_space: Iterable[str] | None = None) -> Client:
+        """Gives a client these permissions in each of these spaces, and leaves the others. With every_space, it has those
+        in all the others instead, new ones too. Its token stays."""
         with self._file.changing() as entries:
             at = next((at for at, entry in enumerate(entries) if entry["id"] == client), None)
             if at is None:
                 raise ClientError(f"there's no client {client!r}")
-            changed = _client(entries[at])
-            if permissions is not None:
-                changed = replace(changed, permissions=_in_order(permissions))
-            if spaces is not None or every_space:
-                changed = replace(changed, spaces=tuple(sorted(set(spaces or ()))), every_space=every_space)
+            held = _client(entries[at])
+            changed = replace(held, spaces={**held.spaces, **_each(spaces)}) if every_space is None else replace(held, spaces=_each(spaces), every_space=_in_order(every_space))
             self._check(changed)
-            self._check_spaces(changed)
             entries[at] = _entry(changed)
         return changed
 
@@ -236,7 +221,9 @@ class Clients:
         if extra := [one for one in client.permissions if one not in kind.most]:
             raise ClientError(f"a client of type {client.type} can't have {', '.join(extra)}; it can have {', '.join(kind.most)}")
         if not client.permissions:
-            raise ClientError("a client needs at least one permission")
+            raise ClientError("a client needs at least one permission in a space")
+        if client.every_space and not (kind.shared or kind.on_device):
+            raise ClientError(f"a client of type {client.type} can't have every space; name the ones it can use")
         if kind.shared != (client.user is None):
             raise ClientError(f"a client of type {client.type} {'belongs to no user' if kind.shared else 'needs a user'}")
         if kind.dated and not client.expires:
@@ -251,24 +238,18 @@ class Clients:
             if end <= self._now():
                 raise ClientError("the end date has passed")
 
-    def _check_spaces(self, client: Client) -> None:
-        if client.every_space and not client.shared:
-            raise ClientError(f"a client of type {client.type} can't have every space; name the ones it can use")
-        if client.every_space and client.spaces:
-            raise ClientError("give a client some spaces or every space, not both")
-        if not client.every_space and not client.spaces:
-            raise ClientError("a client needs at least one space")
-        for space in client.spaces:
-            if not SPACE_ID.fullmatch(space):
-                raise ClientError(f"{space!r} isn't a space's ID")
-
     def _check_free(self, client: Client, entries: list[dict]) -> None:
         if any((entry["name"], entry.get("user")) == (client.name, client.user) for entry in entries):
             raise ClientError(f"there's already a client named {client.name!r}")
 
 
 def _client(entry: dict) -> Client:
-    return Client(**{**entry, "spaces": tuple(entry.get("spaces") or ()), "permissions": tuple(entry["permissions"])})
+    spaces = {space["id"]: tuple(space["permissions"]) for space in entry.get("spaces") or ()}
+    return Client(**{**entry, "spaces": spaces, "every_space": tuple(entry.get("every_space") or ())})
+
+
+def _each(spaces: Mapping[str, Iterable[str]]) -> dict[str, tuple[str, ...]]:
+    return {space: _in_order(permissions) for space, permissions in spaces.items()}
 
 
 def _in_order(permissions: Iterable[str]) -> tuple[str, ...]:
@@ -278,7 +259,10 @@ def _in_order(permissions: Iterable[str]) -> tuple[str, ...]:
 
 
 def _entry(client: Client) -> dict:
-    return {name: list(value) if isinstance(value, tuple) else value for name, value in vars(client).items() if value not in (None, (), False)}
+    kept = {name: list(value) if isinstance(value, tuple) else value for name, value in vars(client).items() if value not in (None, (), {})}
+    if client.spaces:
+        kept["spaces"] = [{"id": space, "permissions": list(permissions)} for space, permissions in client.spaces.items()]
+    return kept
 
 
 def _stamp(moment: datetime) -> str:
