@@ -146,25 +146,11 @@ def build(
     records deleted files applies without distilling, so it gets none, and a defrag gets one only when it's named. With vectors, those of its passages, claims at
     least cutoff close to one of them count as matches too."""
     con = snapshot.con
-    if change is None:
-        row = con.execute(
-            f"SELECT id, head FROM change WHERE status = 'queued' AND id NOT IN ({DELETIONS_ONLY}) "
-            "AND id NOT IN (SELECT change FROM raw_source WHERE change IS NOT NULL AND channel IN (?, ?)) ORDER BY updated, id LIMIT 1",
-            [DEFRAG, CHECK],
-        ).fetchone()
-        if row is None:
-            return None
-    else:
-        row = con.execute("SELECT id, head, status FROM change WHERE id = ?", [change]).fetchone()
-        if row is None:
-            raise WorksheetError(f"space {snapshot.space.name} has no open change {change}")
-        if row[2] != "queued":
-            raise WorksheetError(f"change {change} is {row[2]}: it waits for review, not for a distill run")
-        if con.execute(f"SELECT count(*) FROM ({DELETIONS_ONLY}) WHERE change = ?", [change]).fetchone()[0]:
-            raise WorksheetError(f"change {change} only records deleted files: it applies without distilling")
-    change_id, head = row[0], row[1]
+    found = _queued(snapshot, change)
+    if found is None:
+        return None
+    change_id, head = found
     base = con.execute("SELECT value FROM meta WHERE key = 'main'").fetchone()[0]
-
     rows = con.execute(
         """
         SELECT path, blob, received_at, channel, origin_tool, origin_label, origin_path, origin_project, origin_deleted, origin_previous
@@ -176,70 +162,12 @@ def build(
         raise WorksheetError(f"change {change_id} has no sources")
     if rows[0][3] in (DEFRAG, CHECK):
         return _defrag(snapshot, worksheet_id, change_id, base, head, rows[0][0], rows[0][1], rows[0][2][:10], facts or {})
-    earlier = _earlier_versions(con, rows)
-    blobs = snapshot.repo.read_blobs([row[1] for row in rows] + [blob for _, blob in earlier.values()])
-    listed = snapshot.repo.tree(head, [changes.envelope_path(row[0]) for row in rows])
-    data = snapshot.repo.read_blobs(blob for _, blob in listed.values())
-    envelopes = {path: json.loads(data[blob]) for path, (_, blob) in listed.items()}
-
-    sources, refs, texts, queries, work = [], {}, [], [], []
-    names: dict[str, str] = {}
-    versions: dict[str, tuple[str, list[str], list[str]]] = {}
-    for number, (path, blob, received_at, channel, tool, source, origin_path, project, deleted, _) in enumerate(rows, start=1):
-        ref = f"s{number}"
-        lines = split(blobs[blob].decode("utf-8", "replace"))
-        envelope = envelopes.get(changes.envelope_path(path), {})
-        entry = {
-            "ref": ref,
-            "raw": path,
-            "origin": _origin(channel, envelope.get("client"), tool, source, origin_path, project, deleted),
-            "note": "\n".join(filter(None, [envelope.get("note"), _limited(origin_path, project)])) or None,
-            "text": "".join(f"{line_number}: {line}\n" for line_number, line in enumerate(lines, start=1)),
-        }
-        query = lines
-        if path in earlier:
-            earlier_path, earlier_blob = earlier[path]
-            old = split(blobs[earlier_blob].decode("utf-8", "replace"))
-            entry.update(_changes(earlier_path, old, lines))
-            versions[path] = (earlier_path, old, lines)
-            changed = [lines[number - 1] for start, end in entry["changed"] for number in range(start, end + 1)]
-            gone = [old[number - 1] for number in sorted(touched(old, lines))]
-            query = (changed + gone) or lines
-        sources.append(entry)
-        refs[ref] = (path, len(lines))
-        names[ref] = limits.names(origin_path, project)
-        texts.append("\n".join(lines))
-        queries.append("\n".join(query))
-        wanted = {number for start, end in entry["changed"] for number in range(start, end + 1)} if "changed" in entry else None
-        work += [(ref, line_number, line) for line_number, line in enumerate(lines, start=1) if wanted is None or line_number in wanted]
-    referred = set()
-    for path in dict.fromkeys(item for envelope in envelopes.values() for item in envelope.get("refers", [])):
-        if path in {entry["raw"] for entry in sources}:
-            continue
-        found = con.execute(
-            "SELECT blob, channel, origin_tool, origin_label, origin_path, origin_project, origin_deleted FROM raw_source WHERE path = ? AND status = 'applied'",
-            [path],
-        ).fetchone()
-        if found is None:
-            raise WorksheetError(f"change {change_id} refers to {path}, which isn't on main")
-        blob, channel, tool, source, origin_path, project, deleted = found
-        lines = split(snapshot.repo.read_blobs([blob])[blob].decode("utf-8", "replace"))
-        ref = f"s{len(sources) + 1}"
-        sources.append({
-            "ref": ref,
-            "raw": path,
-            "origin": _origin(channel, None, tool, source, origin_path, project, deleted),
-            "note": REFERRED,
-            "text": "".join(f"{line_number}: {line}\n" for line_number, line in enumerate(lines, start=1)),
-        })  # fmt: skip
-        refs[ref] = (path, len(lines))
-        names[ref] = limits.names(origin_path, project)
-        referred.add(ref)
-    today = max(row[2] for row in rows)[:10]
+    sources = _sources(snapshot, head, rows)
+    referred = _add_referred(snapshot, change_id, sources)
 
     named_pages = any(row[3] != "lint" for row in rows)
     meant = close.to_texts(con, vectors or [], cutoff)
-    pages, claims, truncated, left_out = _context(snapshot, [row[0] for row in rows], "\n".join(texts), "\n".join(queries), versions, named_pages, meant)
+    pages, claims, truncated, left_out = _context(snapshot, [row[0] for row in rows], "\n".join(sources.texts), "\n".join(sources.queries), sources.versions, named_pages, meant)
     shown = {page["path"] for page in pages}
     others = [f"{path}: {title}" for path, title in con.execute("SELECT path, title FROM page ORDER BY path").fetchall() if path not in shown]
     document = {
@@ -247,18 +175,111 @@ def build(
         "worksheet": worksheet_id,
         "space": f"{snapshot.space.name}: {snapshot.config['description']}",
         "instructions": INSTRUCTIONS,
-        "today": today,
-        "sources": sources,
+        "today": max(row[2] for row in rows)[:10],
+        "sources": sources.entries,
         "pages": pages,
         "other_pages": others[:OTHER_PAGES],
         "claims": claims,
         "truncated": truncated,
     }
-    parts = _parts(work, snapshot.config["tell"]["worksheet_budget"])
+    parts = _parts(sources.work, snapshot.config["tell"]["worksheet_budget"])
     if parts:
         document["parts"] = parts
     lint = frozenset(f"s{number}" for number, row in enumerate(rows, start=1) if row[3] == "lint")
-    return Worksheet(worksheet_id, snapshot.space.id, change_id, base, head, refs, document, left_out=left_out, referred=frozenset(referred), lint=lint, names=names)
+    return Worksheet(worksheet_id, snapshot.space.id, change_id, base, head, sources.refs, document, left_out=left_out, referred=referred, lint=lint, names=sources.names)
+
+
+def _queued(snapshot: Snapshot, change: str | None) -> tuple[str, str] | None:
+    """The ID and head of a queued change to distill, or of the oldest one; None when nothing is queued."""
+    con = snapshot.con
+    if change is None:
+        return con.execute(
+            f"SELECT id, head FROM change WHERE status = 'queued' AND id NOT IN ({DELETIONS_ONLY}) "
+            "AND id NOT IN (SELECT change FROM raw_source WHERE change IS NOT NULL AND channel IN (?, ?)) ORDER BY updated, id LIMIT 1",
+            [DEFRAG, CHECK],
+        ).fetchone()
+    row = con.execute("SELECT id, head, status FROM change WHERE id = ?", [change]).fetchone()
+    if row is None:
+        raise WorksheetError(f"space {snapshot.space.name} has no open change {change}")
+    if row[2] != "queued":
+        raise WorksheetError(f"change {change} is {row[2]}: it waits for review, not for a distill run")
+    if con.execute(f"SELECT count(*) FROM ({DELETIONS_ONLY}) WHERE change = ?", [change]).fetchone()[0]:
+        raise WorksheetError(f"change {change} only records deleted files: it applies without distilling")
+    return row[0], row[1]
+
+
+@dataclass
+class Sources:
+    """A change's sources, as its worksheet shows them, and what's looked up by them."""
+
+    entries: list[dict] = field(default_factory=list)
+    refs: dict[str, tuple[str, int]] = field(default_factory=dict)
+    """Each source's path and how many lines it has, by its ref."""
+    names: dict[str, str] = field(default_factory=dict)
+    texts: list[str] = field(default_factory=list)
+    queries: list[str] = field(default_factory=list)
+    """The lines of each to look for in claims and pages: for a new version of a file, only those that changed or are gone."""
+    versions: dict[str, tuple[str, list[str], list[str]]] = field(default_factory=dict)
+    """For each new version of a file, the earlier one's path and lines, and its own lines."""
+    work: list[tuple[str, int, str]] = field(default_factory=list)
+    """The lines that operations are for, each with its source's ref and its number."""
+    refers: list[str] = field(default_factory=list)
+    """The sources on main that these say to show beside them."""
+
+    def add(self, path: str, lines: list[str], origin: str, note: str | None, name: str) -> dict:
+        ref = f"s{len(self.entries) + 1}"
+        entry = {"ref": ref, "raw": path, "origin": origin, "note": note, "text": "".join(f"{number}: {line}\n" for number, line in enumerate(lines, start=1))}
+        self.entries.append(entry)
+        self.refs[ref] = (path, len(lines))
+        self.names[ref] = name
+        return entry
+
+
+def _sources(snapshot: Snapshot, head: str, rows: list[tuple]) -> Sources:
+    """A change's own sources, each compared with the earlier version of its file if there's one."""
+    repo = snapshot.repo
+    earlier = _earlier_versions(snapshot.con, rows)
+    blobs = repo.read_blobs([row[1] for row in rows] + [blob for _, blob in earlier.values()])
+    listed = repo.tree(head, [changes.envelope_path(row[0]) for row in rows])
+    data = repo.read_blobs(blob for _, blob in listed.values())
+    envelopes = {path: json.loads(data[blob]) for path, (_, blob) in listed.items()}
+    sources = Sources(refers=list(dict.fromkeys(item for envelope in envelopes.values() for item in envelope.get("refers", []))))
+    for path, blob, _, channel, tool, label, origin_path, project, deleted, _ in rows:
+        lines = split(blobs[blob].decode("utf-8", "replace"))
+        envelope = envelopes.get(changes.envelope_path(path), {})
+        note = "\n".join(filter(None, [envelope.get("note"), _limited(origin_path, project)])) or None
+        entry = sources.add(path, lines, _origin(channel, envelope.get("client"), tool, label, origin_path, project, deleted), note, limits.names(origin_path, project))
+        query, wanted = lines, range(1, len(lines) + 1)
+        if path in earlier:
+            earlier_path, earlier_blob = earlier[path]
+            old = split(blobs[earlier_blob].decode("utf-8", "replace"))
+            entry.update(_changes(earlier_path, old, lines))
+            sources.versions[path] = (earlier_path, old, lines)
+            wanted = [number for start, end in entry["changed"] for number in range(start, end + 1)]
+            query = [lines[number - 1] for number in wanted] + [old[number - 1] for number in sorted(touched(old, lines))] or lines
+        sources.texts.append("\n".join(lines))
+        sources.queries.append("\n".join(query))
+        sources.work += [(entry["ref"], number, lines[number - 1]) for number in wanted]
+    return sources
+
+
+def _add_referred(snapshot: Snapshot, change_id: str, sources: Sources) -> frozenset[str]:
+    """Adds the sources on main that a change's own refer to, and returns their refs."""
+    own, referred = {entry["raw"] for entry in sources.entries}, set()
+    for path in sources.refers:
+        if path in own:
+            continue
+        found = snapshot.con.execute(
+            "SELECT blob, channel, origin_tool, origin_label, origin_path, origin_project, origin_deleted FROM raw_source WHERE path = ? AND status = 'applied'",
+            [path],
+        ).fetchone()
+        if found is None:
+            raise WorksheetError(f"change {change_id} refers to {path}, which isn't on main")
+        blob, channel, tool, label, origin_path, project, deleted = found
+        lines = split(snapshot.repo.read_blobs([blob])[blob].decode("utf-8", "replace"))
+        entry = sources.add(path, lines, _origin(channel, None, tool, label, origin_path, project, deleted), REFERRED, limits.names(origin_path, project))
+        referred.add(entry["ref"])
+    return frozenset(referred)
 
 
 def _defrag(snapshot: Snapshot, worksheet_id: str, change_id: str, base: str, head: str, path: str, blob: str, today: str, facts: Mapping[str, ClaimInfo]) -> Worksheet:
