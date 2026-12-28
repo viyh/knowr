@@ -12,6 +12,7 @@ import logging
 import math
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -79,9 +80,7 @@ def tell(
     _scan(space, text, note)
 
     checksum = hashlib.sha256(data).hexdigest()
-    received = (now or datetime.now().astimezone()).replace(microsecond=0)
-    if received.tzinfo is None:
-        raise ValueError("now must include a time zone")
+    received = _received(now)
     repo = space.repo
     with repo.write_lock():
         stored = changes.stored_sources(repo)
@@ -138,91 +137,11 @@ def tell_batch(
     """
     if channel not in CHANNELS:
         raise ValueError(f"unknown channel {channel!r}")
-    received = (now or datetime.now().astimezone()).replace(microsecond=0)
-    if received.tzinfo is None:
-        raise ValueError("now must include a time zone")
-    items = list(items)
-    results: list[dict | None] = [None] * len(items)
-    repeats: dict[int, int] = {}
-    first: dict[tuple[str, bool], int] = {}
-    fresh: list[tuple[int, bytes, str, dict]] = []
-    repo = space.repo
-    everything = changes.stored_sources(repo)
-    stored = [item for item in everything if item.path not in gone]
-    places = {item.path: item for item in everything}
-    labels = approvals.your_files(space.approvals)
-
-    def rivals(origin: Mapping | None) -> list[changes.StoredSource] | None:
-        """The stored sources that a file can be a duplicate of; None for all of them, and those in this batch."""
-        key = (origin.get("tool"), origin.get("path")) if origin else None
-        if newest is not None and key in newest:
-            return [places[newest[key]]] if newest[key] in places else []
-        return [] if origin and origin.get("label") in labels else None
-
-    for position, item in enumerate(items):
-        try:
-            text, note, marks = _personal(space, item.text, item.note, False, can_ask=False)
-            item = items[position] = Item(text, item.media_type, note, item.origin)
-            data = _check(item.text, item.media_type, item.note)
-            checksum = hashlib.sha256(data).hexdigest()
-            among = rivals(item.origin)
-            able = bool(item.origin) and (item.origin.get("label") in labels or item.origin.get("tool") in rule_tools)
-            if among is None:
-                if (checksum, able) in first:
-                    repeats[position] = first[checksum, able]
-                    continue
-                first[checksum, able] = position
-            with contextlib.suppress(GitError, StopIteration):  # a change that closed meanwhile; it's checked again under the lock
-                if (earlier := _find(repo, stored, checksum, able) if among is None else _find(repo, among, checksum)) is not None:
-                    results[position] = {"status": "duplicate", "receipt": _receipt(repo, earlier)}
-                    continue
-            envelope = _envelope(space, checksum, item.media_type, received, channel, client, sent_by, item.note, item.origin, marks=marks, sets_rules=able)
-            _scan(space, item.text, item.note)
-        except SourceRejected as error:
-            results[position] = _rejection(error)
-            continue
-        fresh.append((position, data, checksum, envelope))
-
-    created = []
-    with repo.write_lock():
-        stored = changes.stored_sources(repo)
-        taken = {item.path for item in stored}
-        stored = [item for item in stored if item.path not in places]
-        writing = []
-        for position, data, checksum, envelope in fresh:
-            earlier = _find(repo, stored, checksum, approvals.sets_rules(envelope))
-            if earlier is not None:
-                results[position] = {"status": "duplicate", "receipt": _receipt(repo, earlier)}
-                continue
-            item = items[position]
-            path = source_path(item.text, checksum, received, item.origin, EXTENSIONS[item.media_type], taken)
-            taken.add(path)
-            writing.append((position, path, data, checksum, envelope))
-        base = repo.resolve(changes.MAIN) if writing else None
-        if writing and base is None:
-            raise RuntimeError(f"space {space.name} has no main branch")
-        deletions = [entry for entry in writing if (entry[4].get("origin") or {}).get("deleted") is True]
-        others = [entry for entry in writing if entry not in deletions]
-        for group in _groups(others, budget) + _groups(deletions, budget):
-            change = changes.new_id(repo)
-            files = {}
-            trailers = ""
-            for position, path, data, checksum, envelope in group:
-                files[path] = data
-                files[changes.envelope_path(path)] = (json.dumps(envelope, indent=2, ensure_ascii=False) + "\n").encode()
-                trailers += f"Knowr-Source: sha256:{checksum}\n"
-                results[position] = {"status": "stored", "receipt": {"schema": "knowr.receipt/0", "source": path, "change": change, "status": "queued"}}
-            message = f"knowr: add {plural(len(group), 'source')}\n\nKnowr-Change: {change}\n{trailers}"
-            changes.start(repo, change, base, files, message, received.isoformat())
-            created.append(change)
-        queued = changes.queued(repo)
-    for position, original in repeats.items():
-        result = results[original]
-        results[position] = {"status": "duplicate", "receipt": result["receipt"]} if result and "receipt" in result else result
-    for result in results:
-        if result and "receipt" in result:
-            result["receipt"]["queued"] = queued
-    counts = {status: sum(1 for result in results if result and result["status"] == status) for status in ("stored", "duplicate", "rejected")}
+    batch = _Batch(space, list(items), _received(now), channel, client, sent_by)
+    batch.check(gone, newest or {}, rule_tools)
+    created, queued = batch.store(budget)
+    results = batch.answers(queued)
+    counts = Counter(result["status"] for result in results)
     log.info(
         "tell_batch: space %s, %d stored in changes %s, %d duplicates, %d rejected",
         space.name, counts["stored"], ", ".join(created) or "none", counts["duplicate"], counts["rejected"],
@@ -230,17 +149,141 @@ def tell_batch(
     return {"schema": "knowr.batch/0", "changes": created, "results": results, "queued": queued}
 
 
-def _groups(writing: list[tuple], budget: int) -> list[list[tuple]]:
+def _received(now: datetime | None) -> datetime:
+    received = (now or datetime.now().astimezone()).replace(microsecond=0)
+    if received.tzinfo is None:
+        raise ValueError("now must include a time zone")
+    return received
+
+
+@dataclass
+class _New:
+    """A source of a batch that passed its checks, to store."""
+
+    position: int
+    data: bytes
+    checksum: str
+    envelope: dict
+    path: str = ""
+
+
+class _Batch:
+    """The sources of a batch, and what becomes of each, by its place among them."""
+
+    def __init__(self, space: Space, items: list[Item], received: datetime, channel: str, client: str | None, sent_by: Mapping[str, str] | None):
+        self.space, self.repo, self.items, self.received = space, space.repo, items, received
+        self.channel, self.client, self.sent_by = channel, client, sent_by
+        self.results: list[dict | None] = [None] * len(items)
+        self.repeats: dict[int, int] = {}
+        """The items that say the same as an earlier one of the batch, with that one."""
+        self.first: dict[tuple[str, bool], int] = {}
+        """The first item with each text, by its hash and whether it can set rules."""
+        self.new: list[_New] = []
+
+    def check(self, gone: Collection[str], newest: Mapping[tuple[str, str], str], rule_tools: Collection[str]) -> None:
+        """Checks each item, without the space's lock. The options are tell_batch's."""
+        everything = changes.stored_sources(self.repo)
+        self.seen = {item.path: item for item in everything}
+        """The sources that were stored by then, by path."""
+        stored = [item for item in everything if item.path not in gone]
+        labels = approvals.your_files(self.space.approvals)
+        for position, item in enumerate(self.items):
+            origin = item.origin or {}
+            place = (origin.get("tool"), origin.get("path"))
+            own = None
+            if place in newest:
+                own = [self.seen[newest[place]]] if newest[place] in self.seen else []
+            elif origin.get("label") in labels:
+                own = []
+            sets_rules = bool(origin) and (origin.get("label") in labels or origin.get("tool") in rule_tools)
+            try:
+                self._check(position, stored, own, sets_rules)
+            except SourceRejected as error:
+                self.results[position] = _rejection(error)
+
+    def _check(self, position: int, stored: list[changes.StoredSource], own: list[changes.StoredSource] | None, sets_rules: bool) -> None:
+        """Checks an item. It can be a duplicate of any stored source or of an earlier item, or with own, of only those."""
+        item = self.items[position]
+        text, note, marks = _personal(self.space, item.text, item.note, False, can_ask=False)
+        item = self.items[position] = Item(text, item.media_type, note, item.origin)
+        data = _check(item.text, item.media_type, item.note)
+        checksum = hashlib.sha256(data).hexdigest()
+        if own is None:
+            first = self.first.setdefault((checksum, sets_rules), position)
+            if first != position:
+                self.repeats[position] = first
+                return
+        with contextlib.suppress(GitError, StopIteration):  # a change that closed meanwhile; it's checked again under the lock
+            if (earlier := _find(self.repo, stored, checksum, sets_rules) if own is None else _find(self.repo, own, checksum)) is not None:
+                self.results[position] = {"status": "duplicate", "receipt": _receipt(self.repo, earlier)}
+                return
+        envelope = _envelope(self.space, checksum, item.media_type, self.received, self.channel, self.client, self.sent_by, item.note, item.origin, marks=marks, sets_rules=sets_rules)
+        _scan(self.space, item.text, item.note)
+        self.new.append(_New(position, data, checksum, envelope))
+
+    def store(self, budget: int) -> tuple[list[str], int]:
+        """Stores what passed, in changes of at most budget tokens each. Returns the changes, and how many are queued."""
+        with self.repo.write_lock():
+            writing = self._to_write()
+            base = self.repo.resolve(changes.MAIN) if writing else None
+            if writing and base is None:
+                raise RuntimeError(f"space {self.space.name} has no main branch")
+            deletions = [new for new in writing if (new.envelope.get("origin") or {}).get("deleted") is True]
+            others = [new for new in writing if new not in deletions]
+            created = [self._start(base, group) for group in _groups(others, budget) + _groups(deletions, budget)]
+            return created, changes.queued(self.repo)
+
+    def _to_write(self) -> list[_New]:
+        """What passed, each with its path, less what was stored since it was checked."""
+        stored = changes.stored_sources(self.repo)
+        taken = {item.path for item in stored}
+        since = [item for item in stored if item.path not in self.seen]
+        writing = []
+        for new in self.new:
+            if (earlier := _find(self.repo, since, new.checksum, approvals.sets_rules(new.envelope))) is not None:
+                self.results[new.position] = {"status": "duplicate", "receipt": _receipt(self.repo, earlier)}
+                continue
+            item = self.items[new.position]
+            new.path = source_path(item.text, new.checksum, self.received, item.origin, EXTENSIONS[item.media_type], taken)
+            taken.add(new.path)
+            writing.append(new)
+        return writing
+
+    def _start(self, base: str, group: list[_New]) -> str:
+        """Starts a change with a group of sources, and returns its ID."""
+        change = changes.new_id(self.repo)
+        files, trailers = {}, ""
+        for new in group:
+            files[new.path] = new.data
+            files[changes.envelope_path(new.path)] = (json.dumps(new.envelope, indent=2, ensure_ascii=False) + "\n").encode()
+            trailers += f"Knowr-Source: sha256:{new.checksum}\n"
+            self.results[new.position] = {"status": "stored", "receipt": {"schema": "knowr.receipt/0", "source": new.path, "change": change, "status": "queued"}}
+        message = f"knowr: add {plural(len(group), 'source')}\n\nKnowr-Change: {change}\n{trailers}"
+        changes.start(self.repo, change, base, files, message, self.received.isoformat())
+        return change
+
+    def answers(self, queued: int) -> list[dict]:
+        """What became of each item, with how many changes are queued now in each receipt."""
+        for position, first in self.repeats.items():
+            result = self.results[first]
+            self.results[position] = {"status": "duplicate", "receipt": result["receipt"]} if "receipt" in result else result
+        for result in self.results:
+            if "receipt" in result:
+                result["receipt"]["queued"] = queued
+        return self.results
+
+
+def _groups(writing: list[_New], budget: int) -> list[list[_New]]:
     """Splits sources, in order, into groups of at most `budget` tokens; a source larger than that goes alone."""
-    groups: list[list[tuple]] = []
+    groups: list[list[_New]] = []
     size = 0
-    for entry in writing:
-        tokens = math.ceil(len(entry[2]) / 4)
+    for new in writing:
+        tokens = math.ceil(len(new.data) / 4)
         if groups and size + tokens <= budget:
-            groups[-1].append(entry)
+            groups[-1].append(new)
             size += tokens
         else:
-            groups.append([entry])
+            groups.append([new])
             size = tokens
     return groups
 
