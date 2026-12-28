@@ -96,4 +96,4 @@ def _share(instance: Instance, users: Users, clients: Clients, devices: Devices)
         everything = {*gets, own} if space == own else set(gets)
         devices.set_up(device.id, space, {given: permissions for given, permissions in gets.items() if given != space})
         for client in [client for client, spaces in had[device.id].items() if everything <= set(spaces)]:
-            clients.change(client, {}, held[client].permissions)
+            clients.change(client, {}, held[client].permissions, reset=True)

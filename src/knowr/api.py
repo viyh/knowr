@@ -829,19 +829,22 @@ def _within(service: Service, user: User | None, spaces: dict[str, list[str]], s
 
 @records("client", "save")
 async def change_client(request: Request) -> JSONResponse:
-    """Changes what a client may do in each of these spaces, to no more than its user may do. With every_space, what it may
-    do in all the others changes too, new ones included. It applies from its next request."""
+    """Changes what a client may do in each of these spaces, to no more than its user may do. every_space changes what it
+    may do in new ones, and with reset, in all that spaces doesn't name. It applies from its next request."""
     service, client = await _own_client(request)
-    spaces, every_space = _given(_fields(await _body(request), {"spaces": (dict,), "every_space": (list,)}))
+    body = _fields(await _body(request), {"spaces": (dict,), "every_space": (list,), "reset": (bool,)})
+    (spaces, every_space), reset = _given(body), bool(body.get("reset"))
     if not spaces and every_space is None:
         raise ApiError(400, "say which permissions it gets in which spaces")
+    if reset and every_space is None:
+        raise ApiError(400, "reset goes with every_space")
     user = await run_in_threadpool(service.users.needed, client.user) if client.user else None
     if CLIENT_TYPES[client.type].on_device:
         await run_in_threadpool(_within, service, user, _others(spaces), False, client)
-        changed = await run_in_threadpool(service.change_client, client, user, spaces, every_space)
+        changed = await run_in_threadpool(service.change_client, client, user, spaces, every_space, reset)
     else:
         found = await run_in_threadpool(_within, service, user, spaces, client.shared, client)
-        changed = await run_in_threadpool(service.clients.change, client.id, found, every_space)
+        changed = await run_in_threadpool(service.clients.change, client.id, found, every_space, service.instance.spaces() if client.shared else (), reset)
     return JSONResponse({"client": await run_in_threadpool(service.shown, changed)})
 
 

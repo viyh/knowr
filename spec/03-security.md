@@ -37,7 +37,7 @@ A user is a person, in `/data/users.yaml`: an ID (`u_` and 12 random letters and
 A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12 random letters and digits) that never changes, a name, a type, the agent it is (`agent`, by its preset's name), when that's known, the user it belongs to, its permissions in each space, its token's SHA-256, when it was added and last used, and when it expires, if it does.
 
 - **What a request may do** is what its client was given, what the client's type can ever have, what its device gets, and what its user may do in that space. All of these are checked on each request, so a change to any of them applies at once.
-- **Its permissions in each space:** `spaces` has the `permissions` it was given in each space that's set, and `every_space` those in every other, new ones too. A client on a device has only the spaces that the device gets (`devices.yaml`), and an `automation` only the ones in `spaces`. One with no permissions in a space doesn't have it. To a client, a space it doesn't have is one that doesn't exist, in every answer, error, and count.
+- **Its permissions in each space:** `spaces` has the `permissions` it was given in each space that's set, and `every_space` those in every other, new ones too. When `every_space` changes, each space the client could have by then is set to what it has there, so only new ones change. A client on a device has only the spaces that the device gets (`devices.yaml`), and an `automation` only the ones in `spaces`. One with no permissions in a space doesn't have it. To a client, a space it doesn't have is one that doesn't exist, in every answer, error, and count.
 
 | Type | Can have | Given by default | |
 |---|---|---|---|

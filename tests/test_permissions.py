@@ -207,10 +207,10 @@ def test_a_distill_client_works_only_in_its_spaces(team):
     listed = lambda: [space["name"] for space in team.http("GET", "/v0/spaces", token=added["token"]).body["spaces"]]
     assert (added["client"]["spaces"], added["client"]["every_space"], added["client"]["user"]) == ({"crew": ["distill"]}, [], None)
     assert (distill("crew"), distill("me"), distill("_"), listed()) == (200, 404, 200, ["crew"])
-    assert (every := change(every_space=["distill"]).body["client"])["every_space"] and every["spaces"] == {}
+    assert (every := change(every_space=["distill"], reset=True).body["client"])["every_space"] and every["spaces"] == {}
     assert (distill("crew"), distill("me")) == (200, 200) and {"crew", "me", "laptop2"} <= set(listed()), "each device's own too"
     assert change(spaces={"crew": []}).body["client"]["spaces"] == {"crew": []} and (distill("crew"), distill("me")) == (404, 200)
-    for body, status in (({"spaces": {}}, 400), ({"spaces": {"nowhere": ["distill"]}}, 404), ({"spaces": ["me"]}, 400), ({"every_space": True}, 400), ({"every_space": []}, 400), ({"spaces": {"me": ["ask"]}}, 400)):
+    for body, status in (({"spaces": {}}, 400), ({"spaces": {"nowhere": ["distill"]}}, 404), ({"spaces": ["me"]}, 400), ({"every_space": True}, 400), ({"every_space": [], "reset": True}, 400), ({"spaces": {"me": ["ask"]}}, 400)):
         assert change(**body).status == status, body
     assert (distill("crew"), distill("me")) == (404, 200)
     assert team.local("POST", "/v0/admin/clients", {"name": "greedy", "type": "automation", "every_space": ["ask"], "expires": "2999-01-01T00:00:00Z"}, headers=team.owner).status == 400
@@ -260,7 +260,7 @@ def test_taking_a_role_away_takes_it_from_their_clients_at_once(team):
     assert alex({"crew": "reader"}) == 200 and tell() == 403
     change = lambda *given: team.local("POST", f"/v0/admin/clients/{demoted}", {"spaces": {"crew": list(given)}}, headers=team.alex).status
     assert (change("ask", "tell"), tell(), change("ask", "tell", "rules"), change("ask"), change("ask", "tell")) == (200, 403, 403, 200, 403), "it can keep what it had, but not get more"
-    assert team.local("POST", f"/v0/admin/clients/{demoted}", {"every_space": ["ask", "tell"]}, headers=team.alex).status == 200 and tell() == 403
+    assert team.local("POST", f"/v0/admin/clients/{demoted}", {"every_space": ["ask", "tell"], "reset": True}, headers=team.alex).status == 200 and tell() == 403
     assert alex({}) == 200 and tell() == 404
     assert alex({"crew": "contributor"}) == 200 and tell() == 200
 

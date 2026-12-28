@@ -660,6 +660,7 @@ def cmd_client(args: argparse.Namespace) -> int:
         held = next((one for one in client.get("admin", "clients")["clients"] if args.client in (one["id"], one["name"])), None)
         body = _wanted(args, held["type"] if held else "agent")
         body["spaces"] = body.get("spaces", {}) | dict.fromkeys(args.taken, [])
+        body["reset"] = args.every_space is not None
         changed = client.post("admin", "clients", args.client, body=body)["client"]
         print(f"{changed['name']} can {_does(changed)}.")
     elif args.action == "regenerate":

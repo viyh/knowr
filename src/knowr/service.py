@@ -286,14 +286,14 @@ class Service:
         tokens = [{"type": wanted.type, "agent": wanted.agent, "name": wanted.name, "token": token} for wanted, token in made]
         return {"status": "connected", "device": device.label, "tokens": tokens}, device
 
-    def change_client(self, client: Client, user: User, spaces: Mapping[str, Sequence[str]], every_space: Sequence[str] | None = None) -> Client:
+    def change_client(self, client: Client, user: User, spaces: Mapping[str, Sequence[str]], every_space: Sequence[str] | None = None, reset: bool = False) -> Client:
         """Gives a client that's on a device these permissions in each of these spaces of the device's, as Clients.change
         does. If any of it can't be, nothing changes."""
         device, given = self.devices.of(client.id), dict(zip(self._named(user, spaces), spaces.values(), strict=True))
         if device is None:
             raise ApiError(409, f"{client.name} isn't on a device yet; restart knowr")
         self._gotten(device, [space for space in given if space])
-        return self.clients.change(client.id, {space or device.space: permissions for space, permissions in given.items()}, every_space)
+        return self.clients.change(client.id, {space or device.space: permissions for space, permissions in given.items()}, every_space, device.gets(), reset)
 
     def change_device(self, device: Device, spaces: Mapping[str, Sequence[str]], public_folders: Sequence[str] | None = None) -> Device:
         """Gives a device these permissions in each of these spaces that its user can use, or with none, takes the space

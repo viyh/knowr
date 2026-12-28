@@ -256,7 +256,7 @@ def test_a_client_changes_as_asked_or_not_at_all(two):
     [client] = [one for one in two.local("GET", "/v0/admin/clients").body["clients"] if one["name"] == "codex-laptop2"]
     change = lambda **body: two.local("POST", f"/v0/admin/clients/{client['id']}", body)
     for body, why in (
-        ({"spaces": {}}, "say which permissions"), ({"every_space": []}, "at least one permission"), ({"spaces": {"user": "ask"}}, "a list of permissions"), ({"every_space": [["ask"]]}, "a list of permissions"),
+        ({"spaces": {}}, "say which permissions"), ({"every_space": [], "reset": True}, "at least one permission"), ({"spaces": {"user": "ask"}}, "a list of permissions"), ({"every_space": [["ask"]]}, "a list of permissions"),
         ({"spaces": {"user": ["ask"], "kiln-app": ["ask"]}}, "doesn't get the space kiln-app"), ({"spaces": {"user": ["ask"], "nowhere": ["ask"]}}, "no space named 'nowhere'"),
         ({"every_space": ["ask", "copy"]}, "can't have copy"),
     ):  # fmt: skip
@@ -264,9 +264,10 @@ def test_a_client_changes_as_asked_or_not_at_all(two):
         assert refused.status in (400, 404, 409) and why in refused.body["error"], (body, refused)
         assert two.local("GET", "/v0/admin/clients").body["clients"] and next(one for one in two.local("GET", "/v0/admin/clients").body["clients"] if one["id"] == client["id"])["every_space"] == client["every_space"]
         assert spaces(two, two.away) == ["everywhere", "laptop2"]
-    changed = change(spaces={"user": ["ask"]}, every_space=[]).body["client"]
+    changed = change(spaces={"user": ["ask"]}, every_space=[], reset=True).body["client"]
     assert (changed["spaces"], changed["every_space"], spaces(two, two.away)) == ({"everywhere": ["ask"]}, [], ["everywhere"])
-    changed = change(every_space=["tell", "ask"]).body["client"]
+    assert change(spaces={"user": ["ask"]}, reset=True).status == 400
+    changed = change(every_space=["tell", "ask"], reset=True).body["client"]
     assert (changed["spaces"], changed["every_space"], spaces(two, two.away)) == ({}, ["ask", "tell"], ["everywhere", "laptop2"])
 
 
@@ -299,6 +300,22 @@ def test_a_space_that_a_device_gets_later_is_a_new_one_to_its_clients(two):
     assert two.cli("client", "set", "codex-laptop2", "--every-space", "--allow", "ask").returncode == 0 and asks() == 200
     assert gets("--no-space", "kiln-app") == 0 and asks() == 404
     assert gets("--space", "kiln-app") == 0 and asks() == 200
+
+
+def test_what_a_client_gets_in_new_spaces_leaves_the_others(two):
+    """A space it can't use stays that way, even one that its device doesn't have by then."""
+    asks = lambda space: two.http("POST", f"/v0/s/{space}/ask", {"query": "kiln"}, token=two.away).status
+    gets = lambda *more: two.cli("device", "set", "laptop2", *more).returncode
+    change = lambda **body: two.local("POST", "/v0/admin/clients/codex-laptop2", body).body["client"]
+    assert two.cli("space", "create", "glazes").returncode == gets("--space", "kiln-app", "--space", "glazes") == 0
+    assert two.cli("client", "set", "codex-laptop2", "--no-space", "kiln-app").returncode == gets("--no-space", "kiln-app") == 0
+    changed, had = change(every_space=["ask", "rules"]), ["ask", "tell", "distill"]
+    assert (changed["every_space"], changed["spaces"]) == (["ask", "rules"], {"kiln-app": [], "everywhere": had, "glazes": had, "laptop2": had})
+    assert gets("--space", "kiln-app") == 0 and (asks("kiln-app"), asks("glazes")) == (404, 200)
+    assert change(every_space=[])["every_space"] == [] and (asks("kiln-app"), asks("glazes"), asks("device")) == (404, 200, 200)
+    assert two.cli("space", "create", "tiles").returncode == gets("--space", "tiles") == 0 and asks("tiles") == 404
+    assert two.cli("client", "set", "codex-laptop2", "--every-space").stdout == "codex-laptop2 can ask, tell in every space.\n"
+    assert (asks("kiln-app"), asks("tiles")) == (200, 200)
 
 
 def test_a_device_adds_only_where_it_can(two):

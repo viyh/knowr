@@ -192,15 +192,17 @@ class Clients:
             entry.update(sha256=digest(token), last_used=_stamp(self._now()))
         return token
 
-    def change(self, client: str, spaces: Mapping[str, Iterable[str]], every_space: Iterable[str] | None = None) -> Client:
-        """Gives a client these permissions in each of these spaces, and leaves the others. With every_space, it has those
-        in all the others instead, new ones too. Its token stays."""
+    def change(self, client: str, spaces: Mapping[str, Iterable[str]], every_space: Iterable[str] | None = None, now: Iterable[str] = (), reset: bool = False) -> Client:
+        """Gives a client these permissions in each of these spaces, and leaves the others. every_space is what it gets in
+        the spaces that aren't set. The ones there are now keep what it has there. With reset, it loses what was set for
+        each first. Its token stays."""
         with self._file.changing() as entries:
             at = next((at for at, entry in enumerate(entries) if entry["id"] == client), None)
             if at is None:
                 raise ClientError(f"there's no client {client!r}")
             held = _client(entries[at])
-            changed = replace(held, spaces={**held.spaces, **_each(spaces)}) if every_space is None else replace(held, spaces=_each(spaces), every_space=_in_order(every_space))
+            kept = {} if reset else held.spaces if every_space is None else {**dict.fromkeys(now, held.every_space), **held.spaces}
+            changed = replace(held, spaces={**kept, **_each(spaces)}, every_space=held.every_space if every_space is None else _in_order(every_space))
             self._check(changed)
             entries[at] = _entry(changed)
         return changed

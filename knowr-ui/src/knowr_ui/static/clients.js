@@ -47,7 +47,7 @@ const givenIn = (client, space) => client.spaces[space] ?? client.every_space;
 export function permissionTable(client, device, { types, needs }, change) {
   const { most, on_device: placed, shared } = types[client.type], can = device && applying(device);
   const spaces = device ? [...can.keys()] : [...new Set([...(shared ? state.spaces.map((space) => space.name) : []), ...Object.keys(client.spaces)])];
-  const every = device ? "New spaces" : "Every other space";
+  const every = "New spaces";
   const boxes = (called, given, idle, send) => most.map((permission) => {
     const on = given.includes(permission), next = most.filter((one) => one === permission ? !on : given.includes(one)), none = idle(permission), where = called === every ? every.toLowerCase() : called;
     return h("td", { class: "permission", "data-label": permission }, permitted(permission, `${client.name} in ${called}`, { on, fixed: Boolean(none) && !on, idle: none,
@@ -58,7 +58,7 @@ export function permissionTable(client, device, { types, needs }, change) {
     return lacks.length ? `${device.name} can't ${lacks.join(" or ")} in ${space}` : null;
   };
   const rows = spaces.map((space) => h("tr", null, h("th", { scope: "row" }, space), boxes(space, givenIn(client, space), lacking(space), (next) => ({ spaces: { [space]: next } }))));
-  if (placed || shared) rows.push(h("tr", { class: "every" }, h("th", { scope: "row" }, every), boxes(every, client.every_space, () => null, (next) => ({ spaces: Object.fromEntries(spaces.map((space) => [space, givenIn(client, space)])), every_space: next }))));
+  if (placed || shared) rows.push(h("tr", { class: "every" }, h("th", { scope: "row" }, every), boxes(every, client.every_space, () => null, (next) => ({ every_space: next }))));
   return table(["Space", ...most], rows, "client-permissions");
 }
 

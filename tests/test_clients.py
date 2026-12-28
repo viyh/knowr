@@ -163,7 +163,9 @@ def test_each_space_has_permissions_of_its_own(clients):
     assert given() == [("ask", "tell"), (), ("ask",)] and client.permissions == ("ask", "tell")
     clients.change(client.id, {WORK: ["ask", "distill"]})
     assert given() == [("ask", "tell"), ("ask", "distill"), ("ask",)], "the others stay"
-    clients.change(client.id, {ME: ["ask"]}, ["ask", "tell"])
+    clients.change(client.id, {}, ["tell"], now=[ME, WORK, "s_pppppppppppp"])
+    assert [*given(), clients.get(client.id).given("s_pppppppppppp")] == [("ask", "tell"), ("ask", "distill"), ("tell",), ("ask",)], "only new ones change"
+    clients.change(client.id, {ME: ["ask"]}, ["ask", "tell"], reset=True)
     assert given() == [("ask",), ("ask", "tell"), ("ask", "tell")], "every other space changes"
     with pytest.raises(ClientError, match="at least one permission"):
         clients.change(client.id, {ME: []}, [])
