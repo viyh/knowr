@@ -827,8 +827,9 @@ def _add_folder(args: argparse.Namespace) -> int:
 
 
 def cmd_vacuum(args: argparse.Namespace) -> int:
-    from knowr import vacuum
+    from knowr import vacuum, vacuum_watch
     from knowr.files import FileError
+    from knowr.watching import stop_on_signals
 
     if args.add:
         return _add_folder(args)
@@ -890,9 +891,9 @@ def cmd_vacuum(args: argparse.Namespace) -> int:
     client.user_agent = user_agent("knowr-vacuum") if args.watch else user_agent("knowr-cli", "knowr-vacuum")
     _service_timezone(client)
     if args.watch:
-        stop = vacuum.stop_on_signals()
+        stop = stop_on_signals()
         with _reporter(client, "vacuum") as report:
-            return vacuum.watch(client, space, folders, sys.stdout, interval=interval, settle=settle, stop=stop, held=lambda: report.folders, unmounted=unmounted, about=about, **_controls(report, stop))
+            return vacuum_watch.watch(client, space, folders, sys.stdout, interval=interval, settle=settle, stop=stop, held=lambda: report.folders, unmounted=unmounted, about=about, **_controls(report, stop))
     if unmounted and not folders:
         raise UsageError(f"{', '.join(unmounted)} isn't mounted; run knowr vacuum on your computer, outside the container")
     for name in unmounted:
@@ -1102,7 +1103,8 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
     from knowr.health import Gauge
     from knowr.instance import Instance
     from knowr.models import FILE, SEARCH, WAITED, ModelError, check, memory
-    from knowr.vacuum import VacuumError, duration, stop_on_signals
+    from knowr.vacuum import VacuumError, duration
+    from knowr.watching import stop_on_signals
 
     try:
         interval = duration(args.interval) if args.interval else 60.0

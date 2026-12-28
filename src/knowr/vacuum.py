@@ -7,9 +7,7 @@ include globs allow. It reaches knowr through the API, like any other client.
 import hashlib
 import os
 import re
-import signal
 import stat
-import threading
 import time
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
@@ -21,8 +19,7 @@ from typing import IO
 import yaml
 
 from knowr import __version__, files, projects
-from knowr.client import Client, ServiceError, Unreachable
-from knowr.health import stamp
+from knowr.client import Client, ServiceError
 from knowr.intake import MAX_SOURCE_BYTES
 from knowr.words import plural
 
@@ -31,7 +28,6 @@ BATCH_BYTES = 4_000_000
 BATCH_SOURCES = 200
 DEFAULT_INTERVAL = 60.0
 DEFAULT_SETTLE = 300.0
-STALE_EXIT = 75
 RACY = 2.0
 DURATION = re.compile(r"(\d+(?:\.\d+)?)([smh]?)")
 USER_FILES = "user files"
@@ -40,8 +36,6 @@ SKIPPED_FOLDERS = ("node_modules", "vendor")
 CLIENT = f"knowr vacuum {__version__}"
 OTHER_DEVICE = "other-device"
 """Why the service refuses a file that another device sends to the same space."""
-REFUSALS = 3
-"""The most refused files that a problem names."""
 DEFAULT_SPACE = "_"
 
 
@@ -771,7 +765,7 @@ def plan(client: Client, space: str, folders: Iterable[Folder]) -> Plan:
     result = Plan([], [], [], [], [], [], spaces)
     seen: dict[str, str | None] = {}
     for folder in folders:
-        for candidate in candidates(folder, found_projects(folder, _collected(row for tools in known.values() for row in tools[folder.tool].values()))):
+        for candidate in candidates(folder, found_projects(folder, collected(row for tools in known.values() for row in tools[folder.tool].values()))):
             if candidate.display in seen:
                 continue
             found = read(candidate)
@@ -804,7 +798,7 @@ def unread_projects(folders: Iterable[Folder], origins: Iterable[dict]) -> int:
     return projects.unread(noted, [project for folder in folders for project in (*folder.projects, *folder.not_mine)], [parent for folder in folders for parent in folder.find])
 
 
-def _collected(origins: Iterable[dict]) -> set[str]:
+def collected(origins: Iterable[dict]) -> set[str]:
     """The projects that files come from, less those that are gone."""
     return {row["project"] for row in origins if row.get("project") and not row.get("deleted")}
 
@@ -824,6 +818,11 @@ def shown(known: Known, folder: Folder) -> dict[tuple[str, str], dict]:
         for path, row in tools[folder.tool].items()
         if path.startswith(prefixes) and not row.get("deleted")
     }
+
+
+def empty_parents(folder: Folder) -> list[str]:
+    """The folders of projects that have no folder in them now, as when a disk is gone."""
+    return [parent for number, parent in enumerate(folder.find, start=len(folder.projects)) if not _holds_folders(folder.root / str(number))]
 
 
 def _holds_folders(path: Path) -> bool:
@@ -878,14 +877,14 @@ def send(client: Client, space: str, found: list[Found], named: bool = False) ->
     """Pushes files to a space as one batch per project or folder, in requests the service accepts; named puts the
     folder's name in each batch's label, for a run with more than one folder."""
     sent = []
-    for batch, items in _by_batch(found, named):
+    for batch, items in by_batch(found, named):
         for chunk in _chunks(items):
             answer = client.post("s", space, "batch", body={"sources": [item.request() for item in chunk], "client": CLIENT})
             sent.append(Sent(batch, answer["changes"], list(zip(chunk, answer["results"]))))
     return sent
 
 
-def _by_space(found: Iterable[Found], spaces: Spaces) -> list[tuple[str, str, list[Found]]]:
+def by_space(found: Iterable[Found], spaces: Spaces) -> list[tuple[str, str, list[Found]]]:
     """Files grouped by the space they go to, each group with the space, and with how a report says so when there's more
     than one. The space that most go to comes first."""
     groups: dict[str, list[Found]] = {space: [] for space in dict.fromkeys(spaces.ids.values())}
@@ -894,7 +893,7 @@ def _by_space(found: Iterable[Found], spaces: Spaces) -> list[tuple[str, str, li
     return [(space, f" to {spaces.names[space]}" if len(groups) > 1 else "", items) for space, items in groups.items() if items]
 
 
-def _by_batch(found: list[Found], named: bool = False) -> list[tuple[str, list[Found]]]:
+def by_batch(found: list[Found], named: bool = False) -> list[tuple[str, list[Found]]]:
     """Files grouped by folder and batch, each group with its label."""
     groups: dict[tuple[str, str], list[Found]] = {}
     for item in sorted(found, key=_order):
@@ -932,16 +931,16 @@ def run(client: Client, space: str, folders: list[Folder], out: IO[str], *, dry_
     print(f"vacuum{' (dry run)' if dry_run else ''}: {total} files in {names}: {counts}", file=out)
     if dry_run:
         new = {id(item) for item in result.new}
-        for _, where, found in _by_space(result.to_send, result.spaces):
-            for batch, items in _by_batch(found, len(folders) > 1):
+        for _, where, found in by_space(result.to_send, result.spaces):
+            for batch, items in by_batch(found, len(folders) > 1):
                 files = ", ".join(f"{item.candidate.display} ({'new' if id(item) in new else 'changed'}, {len(item.text.encode()):,} bytes)" for item in items)
                 print(f"Would send {batch}{where}: {files}", file=out)
     else:
         refused = set()
-        for into, where, found in _by_space(result.to_send, result.spaces):
+        for into, where, found in by_space(result.to_send, result.spaces):
             sent = send(client, into, found, len(folders) > 1)
             refused |= {item.candidate.display for batch in sent for item, answer in batch.results if answer["status"] == "rejected"}
-            for line in _report(sent, where):
+            for line in summary(sent, where):
                 print(line, file=out)
         result.moved = [row for row in result.moved if row["path"] not in refused]
     for skipped in result.skipped:
@@ -958,7 +957,7 @@ def run(client: Client, space: str, folders: list[Folder], out: IO[str], *, dry_
     return 0
 
 
-def _report(sent: list[Sent], where: str = "") -> list[str]:
+def summary(sent: list[Sent], where: str = "") -> list[str]:
     lines = []
     for batch in sent:
         stored = [found for found, result in batch.results if result["status"] == "stored"]
@@ -972,278 +971,3 @@ def _report(sent: list[Sent], where: str = "") -> list[str]:
             lines.append(f"Sent {batch.batch}{where}: {'; '.join(parts)}")
         lines += [f"Rejected {found.candidate.display}: {result['error']}" for found, result in batch.results if result["status"] == "rejected"]
     return lines
-
-
-@dataclass
-class Tracked:
-    signature: tuple[int, int, int]
-    sha256: str
-    stable_since: float
-    sent: str | None
-
-
-def watch(
-    client: Client,
-    space: str,
-    folders: list[Folder],
-    out: IO[str],
-    *,
-    interval: float = DEFAULT_INTERVAL,
-    settle: float = DEFAULT_SETTLE,
-    clock: Callable[[], float] = time.time,
-    sleep: Callable[[float], object] | None = None,
-    cycles: int | None = None,
-    stop: threading.Event | None = None,
-    report: Callable[..., None] | None = None,
-    paused: Callable[[], bool] = lambda: False,
-    held: Callable[[], Collection[str]] = set,
-    restart: Callable[[], bool] = lambda: False,
-    unmounted: Collection[str] = (),
-    about: dict | None = None,
-) -> int:
-    """Checks the folders every interval and sends each changed file once it has stayed unchanged for settle.
-
-    A file knowr shows that has been gone from its folder for settle is recorded as deleted, at once for one
-    that was already gone at the start. One that goes to another space than it's in is recorded as no longer collected
-    in that one, once the other has it.
-
-    While paused() says so, it keeps checking but sends and records nothing; it asks before it does either. The same
-    goes for each folder held() names.
-
-    Returns STALE_EXIT when a file mounted on its own was replaced or removed, a space that files wait for can be used,
-    or restart() says to, so Docker restarts the container with the new file mounted. Returns 0 once stop is set, after the check in progress.
-    report is told what the Health page shows, as it changes, with about. unmounted names folders that are listed but
-    not mounted, which it only reports.
-    """
-    stop = threading.Event() if stop is None else stop
-    tell = report or (lambda **values: None)
-    everything = {folder.name for folder in folders}
-    seen = {folder.name: {"name": folder.name, "files": 0, "settling": 0, "skipped": 0, "sent": 0, "last_sent": None, "problem": None} for folder in folders}
-    idle = [{"name": name, "files": 0, "settling": 0, "skipped": 0, "sent": 0, "last_sent": None, "problem": f"{name} isn't mounted yet"} for name in unmounted]
-    folder_of = {folder.name: folder for folder in folders}
-    holding: set[str] = set()
-    sleep = stop.wait if sleep is None else sleep
-    spaces, known = find_spaces(client, space, folders)
-    singles = [path for folder in folders for path in single_files(folder)]
-    tracked: dict[str, Tracked] = {}
-    reported: dict[str, str] = {}
-    stored = {place: origin for folder in folders for place, origin in shown(known, folder).items()}
-    owner = {path: folder.name for folder in folders for _, path in shown(known, folder)}
-    missing: dict[tuple[str, str], float] = {}
-    goes: dict[str, str | None] = {}
-    refused: dict[str, str] = {}
-    for name in unmounted:
-        _log(out, f"{name} isn't mounted; run knowr start, so the vacuum can see it")
-    _log(out, f"watching {', '.join(folder.name for folder in folders) or 'nothing'} every {interval:g}s, sending changes after {settle:g}s")
-
-    def tell_folders(**values: object) -> None:
-        rows = [dict(row) for row in seen.values()] + idle
-        tell(folders=rows, problem="; ".join(row["problem"] for row in rows if row["problem"]) or None, **values)
-
-    tell_folders(space=space, interval=interval, settle=settle, **(about or {}))
-    cycle = 0
-    while (cycles is None or cycle < cycles) and not stop.is_set():
-        if restart():
-            _log(out, "told to restart; stopping so Docker starts the vacuum again")
-            return STALE_EXIT
-        if cycle and spaces.problems and _spaces_changed(client, space, folders, spaces):
-            _log(out, "the spaces it can use have changed; stopping so Docker starts the vacuum again")
-            return STALE_EXIT
-        for path in singles:
-            if _stale(path):
-                _log(out, f"{path.name} was replaced or removed; stopping so Docker mounts it again")
-                return STALE_EXIT
-        now = clock()
-        ready, present = [], set()
-        for folder in folders:
-            projects = found_projects(folder, _collected(stored.values()))
-            if folder.find:
-                seen[folder.name]["asking"] = [{"project": project.path, "owner": project.owner} for project in projects if not project.mine]
-            for candidate in candidates(folder, projects):
-                key = candidate.display
-                if key in present:
-                    continue
-                owner[key], goes[key] = folder.name, spaces.ids.get(candidate.space)
-                try:
-                    status = candidate.path.lstat()
-                except FileNotFoundError:
-                    continue
-                present.add(key)
-                signature = (status.st_ino, status.st_size, status.st_mtime_ns)
-                entry = tracked.get(key)
-                if entry is None or entry.signature != signature:
-                    found = read(candidate)
-                    if not isinstance(found, Found):
-                        if isinstance(found, Skipped) and reported.get(key) != found.reason:
-                            reported[key] = found.reason
-                            _log(out, f"Skipped {key}: {found.reason}")
-                        continue
-                    reported.pop(key, None)
-                    if entry is None:
-                        latest = known[goes[key]][folder.tool].get(key) if goes[key] else None
-                        sent = latest["sha256"] if latest and not latest.get("deleted") else None
-                        entry = tracked[key] = Tracked(found.signature, found.sha256, found.modified, sent)
-                    elif found.sha256 != entry.sha256:
-                        entry.signature, entry.sha256, entry.stable_since = found.signature, found.sha256, now
-                    else:
-                        entry.signature = found.signature
-                if goes[key] and entry.sha256 != entry.sent and now - entry.stable_since >= settle:
-                    ready.append(candidate)
-        for key in sorted(set(tracked) - present - {path for _, path in stored}):
-            _log(out, f"Gone before it was sent: {key}")
-            del tracked[key]
-        gone = []
-        away = tuple(f"{parent}/" for folder in folders for number, parent in enumerate(folder.find, start=len(folder.projects)) if not _holds_folders(folder.root / str(number)))
-        for place in sorted(stored):
-            if place[1] in present or place[1].startswith(away):
-                missing.pop(place, None)
-            elif now - missing.setdefault(place, now if cycle else now - settle) >= settle:
-                gone.append(place)
-        if ready or gone or _left(stored, goes, present):
-            before, holding = holding, everything if paused() else everything & set(held())
-            for word, names in (("paused", holding - before), ("resumed", before - holding)):
-                if names:
-                    _log(out, word if names == everything else f"{word} {', '.join(sorted(names))}")
-        for name, row in seen.items():
-            row["problem"] = None
-            sending = [candidate for candidate in ready if candidate.folder.name == name and name not in holding]
-            going = [place for place in gone if owner[place[1]] == name and name not in holding]
-            problem = None
-            if sending:
-                count, problem = _send_ready(client, spaces, sending, tracked, stored, refused, now, out, len(folders) > 1)
-                if count:
-                    row["sent"] += count
-                    row["last_sent"] = {"when": stamp(), "files": count}
-                    tell_folders()
-            if going:
-                _record_gone(client, spaces, going, stored, missing, now, out)
-                for place in going:
-                    if place not in stored:
-                        tracked.pop(place[1], None)
-                        refused.pop(place[1], None)
-            if name not in holding and (left := [place for place in _left(stored, goes, present) if owner[place[1]] == name]):
-                _record_gone(client, spaces, left, stored, missing, now, out, moved=True)
-            others = [spaces.problems[given] for given, _ in folder_of[name].spaces if given in spaces.problems]
-            row["problem"] = "; ".join(filter(None, [problem, *others, _refusals([refused[key] for key in sorted(present & refused.keys()) if owner[key] == name])])) or None
-            row["files"] = sum(1 for key in present & tracked.keys() if owner[key] == name)
-            row["settling"] = sum(1 for key, entry in tracked.items() if owner[key] == name and entry.sha256 != entry.sent)
-            row["skipped"] = sum(1 for key in present & reported.keys() if owner[key] == name)
-        tell_folders(checked=stamp(), unread=unread_projects(folders, stored.values()))
-        cycle += 1
-        if cycles is None or cycle < cycles:
-            sleep(interval)
-    if stop.is_set():
-        _log(out, "stopping on request")
-    return 0
-
-
-def _spaces_changed(client: Client, space: str, folders: Collection[Folder], spaces: Spaces) -> bool:
-    """Whether the spaces that the vacuum can't use have changed. While knowr doesn't answer, they haven't."""
-    try:
-        return find_spaces(client, space, folders)[0].problems != spaces.problems
-    except Unreachable:
-        return False
-    except ServiceError as error:
-        if not error.passes:
-            raise
-        return False
-
-
-def stop_on_signals() -> threading.Event:
-    """An event that SIGTERM or SIGINT sets, so a watcher running as its container's first process, which
-    ignores signals it doesn't handle, stops when Docker asks."""
-    stop = threading.Event()
-    for number in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(number, lambda *_: stop.set())
-    return stop
-
-
-def _left(stored: Collection[tuple[str, str]], goes: dict[str, str | None], present: Collection[str]) -> list[tuple[str, str]]:
-    """The files that are still in a space they no longer go to, and in the one they do, by space and path."""
-    return sorted((space, path) for space, path in stored if path in present and goes[path] not in (None, space) and (goes[path], path) in stored)
-
-
-def _refusals(errors: list[str]) -> str | None:
-    """What to say about files that another device sends, naming the first few."""
-    more = len(errors) - REFUSALS
-    return "; ".join(errors[:REFUSALS] + ([f"{plural(more, 'other file')} refused the same way"] if more > 0 else [])) or None
-
-
-def _send_ready(
-    client: Client,
-    spaces: Spaces,
-    ready: list[Candidate],
-    tracked: dict[str, Tracked],
-    stored: dict[tuple[str, str], dict],
-    refused: dict[str, str],
-    now: float,
-    out: IO[str],
-    named: bool = False,
-) -> tuple[int, str | None]:
-    """Sends the files that are ready, and returns how many got through and what kept the rest from it. refused keeps why
-    a file that another device sends wasn't taken. A space that turns the vacuum down keeps only its own files waiting,
-    unless it's the one that the rest go to."""
-    found = []
-    for candidate in ready:
-        item = read(candidate)
-        entry = tracked[candidate.display]
-        if isinstance(item, Found) and item.sha256 == entry.sha256:
-            found.append(item)
-        elif isinstance(item, Found):
-            entry.signature, entry.sha256, entry.stable_since = item.signature, item.sha256, now
-    count, problems = 0, []
-    for space, where, files in _by_space(found, spaces):
-        sent: list[Sent] = []
-        try:
-            for _, items in _by_batch(files):
-                for batch in send(client, space, items, named):
-                    sent.append(batch)
-                    for item, result in batch.results:
-                        candidate = item.candidate
-                        tracked[candidate.display].sent = item.sha256
-                        refused.pop(candidate.display, None)
-                        if result["status"] != "rejected":
-                            raw = result.get("receipt", {}).get("source")
-                            origin = {"tool": candidate.folder.tool, "path": candidate.display, "label": candidate.origin_label, "project": candidate.project}
-                            stored[space, candidate.display] = origin | {"source": raw, "space": space}
-                        elif result.get("reason") == OTHER_DEVICE:
-                            refused[candidate.display] = result["error"]
-        except (Unreachable, ServiceError) as error:
-            if isinstance(error, ServiceError) and not error.passes and space == spaces.ids[""]:
-                raise
-            unsent = len(files) - sum(len(batch.results) for batch in sent)
-            problems.append(f"couldn't send {plural(unsent, 'file')}{where}, will try again: {error}")
-            _log(out, problems[-1])
-        for line in _report(sent, where):
-            _log(out, line)
-        count += sum(len(batch.results) for batch in sent)
-    return count, "; ".join(problems) or None
-
-
-def _record_gone(
-    client: Client, spaces: Spaces, places: list[tuple[str, str]], stored: dict[tuple[str, str], dict], missing: dict[tuple[str, str], float], now: float, out: IO[str], moved: bool = False
-) -> None:
-    try:
-        lines = record_deletions(client, [stored[place] for place in places], datetime.fromtimestamp(now), spaces, moved)
-    except (Unreachable, ServiceError) as error:
-        if isinstance(error, ServiceError) and not error.passes:
-            raise
-        _log(out, f"couldn't record {plural(len(places), 'deletion')}, will try again: {error}")
-        return
-    for place in places:
-        stored.pop(place, None)
-        missing.pop(place, None)
-    for line in lines:
-        _log(out, line)
-
-
-def _stale(path: Path) -> bool:
-    """Whether a file mounted on its own is gone, or was unlinked on the host (replaced by rename)."""
-    try:
-        return os.stat(path).st_nlink == 0
-    except FileNotFoundError:
-        return True
-
-
-def _log(out: IO[str], message: str) -> None:
-    print(f"{datetime.now().astimezone().replace(microsecond=0).isoformat()} {message}", file=out, flush=True)

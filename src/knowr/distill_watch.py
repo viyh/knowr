@@ -19,6 +19,7 @@ from knowr.client import Client, ServiceError, Unreachable
 from knowr.health import stamp
 from knowr.models import FILE, ModelError, key
 from knowr.operations import failures as kinds
+from knowr.watching import STALE_EXIT, say
 
 
 class LimitReached(ModelError):
@@ -29,7 +30,6 @@ class Replaced(Exception):
     """A change changed or closed while it was distilled."""
 
 
-STALE_EXIT = 75
 KEEP_FAILED = 20
 KEEP_RUNS = 20
 KEEP_FAILURES = 50
@@ -335,7 +335,7 @@ class Watcher:
         self.report(problem=None)
 
     def _say(self, message: str) -> None:
-        print(f"{datetime.now().astimezone().replace(microsecond=0).isoformat()} {message}", file=self.out, flush=True)
+        say(self.out, message)
 
 
 def failing(outcome: Outcome) -> dict:

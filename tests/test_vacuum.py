@@ -17,10 +17,11 @@ from pathlib import Path
 
 import pytest
 
-from knowr import vacuum
+from knowr import vacuum, vacuum_watch
 from knowr.cli import main
 from knowr.client import Client, RemoteClient, ServiceError, Unreachable, from_env
 from knowr.projects import unread
+from knowr.watching import STALE_EXIT, stop_on_signals
 
 MARKER = "DECOY-" + secrets.token_hex(8)
 ALPHA = "-Users-alice-Code-alpha"
@@ -352,7 +353,7 @@ def watch(service, tree, steps, cycles, client=None, **options):
     out = Output()
     folder = vacuum.preset_folder("claude-code", tree.root, None)
     client = client or Recorder()
-    code = vacuum.watch(client, "me", [folder], out, interval=60, settle=300, clock=clock.time, sleep=clock.sleep, cycles=cycles, **options)
+    code = vacuum_watch.watch(client, "me", [folder], out, interval=60, settle=300, clock=clock.time, sleep=clock.sleep, cycles=cycles, **options)
     return code, client, out
 
 
@@ -485,7 +486,7 @@ def test_one_folder_waits_while_the_rest_are_sent(service, tree, tmp_path):
 
     state = {}
     clock = Clock(steps)
-    code = vacuum.watch(client, "me", folders, out, clock=clock.time, sleep=clock.sleep, cycles=20, held=lambda: held, report=lambda **values: state.update(values))
+    code = vacuum_watch.watch(client, "me", folders, out, clock=clock.time, sleep=clock.sleep, cycles=20, held=lambda: held, report=lambda **values: state.update(values))
     assert code == 0 and seen["paused"] == {"claude-code": (7, 0, 7), "notes": (2, 2, 0)} and "wells.md" not in seen["sent"]
     assert [line for line in out.lines if line.startswith(("paused", "resumed"))] == ["paused notes", "resumed notes", "paused notes", "resumed notes"]
     assert {row["name"]: (row["files"], row["settling"], row["sent"]) for row in state["folders"]} == {"claude-code": (7, 0, 7), "notes": (1, 0, 2)}
@@ -494,7 +495,7 @@ def test_one_folder_waits_while_the_rest_are_sent(service, tree, tmp_path):
 
 def test_a_vacuum_told_to_restart_stops_for_docker(service, tree):
     code, client, _ = watch(service, tree, lambda cycle, now: None, cycles=5, client=Recorder(), restart=lambda: True)
-    assert code == vacuum.STALE_EXIT and client.sent == []
+    assert code == STALE_EXIT and client.sent == []
 
 
 class Refusing(Recorder):
@@ -527,14 +528,14 @@ def test_watching_goes_on_after_sending_all_it_could_for_now(service, tree):
 
 def test_watching_stops_when_a_file_mounted_alone_goes_stale(service, tree):
     code, _, out = watch(service, tree, lambda cycle, now: cycle == 2 and (tree.root / "CLAUDE.md").unlink(), cycles=10)
-    assert code == vacuum.STALE_EXIT
+    assert code == STALE_EXIT
     assert out.lines[-1] == "CLAUDE.md was replaced or removed; stopping so Docker mounts it again"
 
 
 def test_watching_stops_after_the_check_in_progress_when_asked(service, tree):
     stop = threading.Event()
     clock = Clock(lambda cycle, now: cycle == 3 and stop.set())
-    code = vacuum.watch(Recorder(), "me", [vacuum.preset_folder("claude-code", tree.root, None)], Output(), clock=clock.time, sleep=clock.sleep, cycles=50, stop=stop)
+    code = vacuum_watch.watch(Recorder(), "me", [vacuum.preset_folder("claude-code", tree.root, None)], Output(), clock=clock.time, sleep=clock.sleep, cycles=50, stop=stop)
     assert code == 0 and clock.cycle == 3
 
 
@@ -542,7 +543,7 @@ def test_watching_stops_after_the_check_in_progress_when_asked(service, tree):
 def test_a_stop_signal_sets_the_watchers_stop_event(number):
     previous = {each: signal.getsignal(each) for each in (signal.SIGTERM, signal.SIGINT)}
     try:
-        stop = vacuum.stop_on_signals()
+        stop = stop_on_signals()
         assert not stop.is_set()
         signal.raise_signal(number)
         assert stop.wait(1)
@@ -1196,13 +1197,13 @@ def test_a_deleted_project_is_recorded_but_an_empty_folder_of_projects_isnt(serv
     assert vacuum.run(Client(), "me", [folder], sys.stdout, dry_run=True) == 0
     assert "deleted" not in capsys.readouterr().out
     out = io.StringIO()
-    vacuum.watch(Client(), "me", [folder], out, cycles=2, settle=0, sleep=lambda _: None)
+    vacuum_watch.watch(Client(), "me", [folder], out, cycles=2, settle=0, sleep=lambda _: None)
     assert "deleted" not in out.getvalue()
 
 
 def test_the_health_page_hears_which_projects_wait_for_an_answer(service, code):
     told = []
-    vacuum.watch(Client(), "me", [finding(code)], io.StringIO(), cycles=1, sleep=lambda _: None, report=lambda **values: told.append(values))
+    vacuum_watch.watch(Client(), "me", [finding(code)], io.StringIO(), cycles=1, sleep=lambda _: None, report=lambda **values: told.append(values))
     assert told[-1]["folders"][0]["asking"] == [{"project": "~/Code/widgets", "owner": "git.example.org/widget-foundation"}]
 
 
@@ -1290,7 +1291,7 @@ def test_watching_several_folders_names_each_batch(service, codex, projects):
     loaded = vacuum.parse_folders(f"{PROJECTS}  - name: codex\n    preset: codex\n", projects.mounts)
     clock = Clock(lambda cycle, now: None)
     out = Output()
-    assert vacuum.watch(Recorder(), "me", loaded.folders, out, interval=60, settle=300, clock=clock.time, sleep=clock.sleep, cycles=8) == 0
+    assert vacuum_watch.watch(Recorder(), "me", loaded.folders, out, interval=60, settle=300, clock=clock.time, sleep=clock.sleep, cycles=8) == 0
     assert sorted(line.split(":")[0] for line in out.lines if line.startswith("Sent ")) == [
         "Sent codex user files",
         f"Sent projects project {PRESS}",
@@ -1433,7 +1434,7 @@ def held(served, space: str) -> set[str]:
 def watching(tree, folder, cycles: int = 1, steps=lambda cycle, now: None, client=None):
     """Watches a folder, and returns what it wrote and the last problem it reported for the folder."""
     clock, out, told = Clock(steps), Output(), []
-    vacuum.watch(client or Recorder(), "me", [folder], out, interval=60, settle=0, clock=clock.time, sleep=clock.sleep, cycles=cycles, report=lambda **values: told.append(values))
+    vacuum_watch.watch(client or Recorder(), "me", [folder], out, interval=60, settle=0, clock=clock.time, sleep=clock.sleep, cycles=cycles, report=lambda **values: told.append(values))
     return out.lines, told[-1]["folders"][0]["problem"]
 
 
@@ -1535,11 +1536,11 @@ def test_files_for_a_space_the_device_can_only_read_wait_until_it_can_add(spaces
     def watched(cycles):
         told = []
         clock = Clock(steps)
-        code = vacuum.watch(laptop(), "_", [claude(tree, *GIVEN)], out, settle=0, clock=clock.time, sleep=clock.sleep, cycles=cycles, report=lambda **values: told.append(values))
+        code = vacuum_watch.watch(laptop(), "_", [claude(tree, *GIVEN)], out, settle=0, clock=clock.time, sleep=clock.sleep, cycles=cycles, report=lambda **values: told.append(values))
         return code, told[-1]["folders"][0]["problem"]
 
     code, problem = watched(9)
-    assert code == vacuum.STALE_EXIT and problem == "this device can't tell in alice; to let it, run knowr device set DEVICE --space alice --allow ask --allow tell"
+    assert code == STALE_EXIT and problem == "this device can't tell in alice; to let it, run knowr device set DEVICE --space alice --allow ask --allow tell"
     known = laptop().get("s", "laptop2", "origins", "claude-code")["origins"]
     assert known and not {row["path"] for row in known} & OWN_FILES
     assert watched(1) == (0, None)
