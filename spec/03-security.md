@@ -68,7 +68,7 @@ A device is a laptop, a server, or anything else that a user's agents and vacuum
 - **A new device** gets `ask` in its user's space, and what its first client can do in the spaces named with it. A device that's there already has to have a space before a client on it can.
 
 - **Which one a client is on:** each `agent` and `vacuum` is on one of its user's devices, named when the client is added (`--device`), which adds the device if it's new. With no name, it's the one that knowr runs on (`here`), which belongs to the owner, or for anyone else, one with their username. An `automation` or a `distill` isn't on any.
-- **Names** are unique among a user's devices, and are written as a space's name is. `knowr device rename` changes one, and nothing else.
+- **Names** are unique among a user's devices, and are written as a space's name is. `knowr device rename` changes one, and the names of its clients that start with it, so that connecting the device again finds them. Their IDs and tokens stay.
 - **knowr's own device** gets its name from `KNOWR_DEVICE` when it has none yet. When its user makes a `user` space, it has `ask` and `tell` there from the start. It can't be removed.
 - **On a source:** the envelope's `device_id` is the device of the client that sent it ([06-sources.md](06-sources.md)). A collected file belongs to the device it's on ([11-vacuum.md](11-vacuum.md)).
 - **Removing:** `knowr device remove` removes the device's clients too. Its entry stays, with `removed` and its own space, so what it sent still has a name, shown as `NAME (removed)`, and another device can take the name. Removing a user removes their devices.

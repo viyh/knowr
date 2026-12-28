@@ -145,7 +145,7 @@ def test_devices_over_the_api(served):
     assert served.cli("device", "rename", "desk", "shed").stdout == "desk is now named shed.\n"
     assert "shed" in served.cli("device", "list").stdout and served.cli("client", "list").stdout.count("  shed  ") == 1
     removed = served.cli("device", "remove", "shed")
-    assert removed.stdout == "Removed shed and its clients: desk-codex. Their tokens don't work any more. What was sent from it stays.\n"
+    assert removed.stdout == "Removed shed and its clients: shed-codex. Their tokens don't work any more. What was sent from it stays.\n"
     assert served.http("POST", "/v0/s/me/ask", {"query": "kiln"}, token=token).status == 401
     assert served.local("POST", "/v0/admin/devices/shed", {"name": "desk"}).status == 404
     text = (served.root / "data" / "devices.yaml").read_text()

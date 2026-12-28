@@ -44,7 +44,7 @@ knowr device list
 - **A device's own space** stays with it. It can always ask it and tell it, and no other device can.
 - **A new device** gets its own space, and can `ask` your `user` space.
 
-`knowr device rename laptop2 travel-laptop` gives a device another name, and its agents stay connected.
+`knowr device rename laptop2 travel-laptop` gives a device another name. Its clients' names change with it, such as `laptop2-claude-code` to `travel-laptop-claude-code`, and they stay connected.
 
 ## Folders that other people can read
 

@@ -312,6 +312,22 @@ class Service:
             self.devices.give(device.id, given)
         return self.devices.get(device.id)
 
+    def check_rename(self, device: Device, name: str) -> None:
+        """Raises unless a device can have this name, and its clients too."""
+        self.devices.check_rename(device, name)
+        if device.name:
+            self.clients.check_rename(device.clients, device.name, name)
+
+    def rename_device(self, device: Device, name: str) -> Device:
+        """Gives a device another name, after its clients whose names start with it, so that connecting it again finds
+        them."""
+        with self._lock:
+            device = self.devices.get(device.id)
+            self.check_rename(device, name)
+            if device.name:
+                self.clients.rename(device.clients, device.name, name)
+            return self.devices.rename(device.id, name)
+
     def _named(self, user: User, spaces: Iterable[str]) -> list[str | None]:
         """The IDs of spaces that a user can use, from their names or IDs, or user for their own. None stands for a
         device's own, which is device, or _."""

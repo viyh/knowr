@@ -82,7 +82,7 @@
 | `knowr device list` | List your [devices](spaces.md), with the spaces each one can ask and tell, the clients on it, and its public folders |
 | `knowr device set DEVICE [--space S] [--allow PERMISSION] [--no-space S] [--public-folder FOLDER] [--no-public-folder FOLDER]` | Choose [what a device can do](spaces.md#choose-what-a-device-can-do) in a space, `ask` unless `--allow` says otherwise, or take a space from it; or mark a [folder that other people can read](spaces.md#folders-that-other-people-can-read) |
 | `knowr device approve CODE [--name NAME]` | Approve a device's [request to connect](connecting-agents.md#from-another-device), by the device setup code on its screen, or refuse it |
-| `knowr device rename DEVICE NAME` | Give a device another name |
+| `knowr device rename DEVICE NAME` | Give a device another name, and its clients, whose names start with it |
 | `knowr device remove DEVICE` | Remove a device and its clients, so their tokens stop working |
 | `knowr link` | List the knowrs on other devices that this one gets [copies](spaces.md#keep-copies-for-when-the-other-knowr-is-off) from |
 | `knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` | Get copies of the spaces that this device can ask on another device's knowr. It shows a device setup code to enter there, unless a file has the token. `--rules` takes their rules as rules here too |

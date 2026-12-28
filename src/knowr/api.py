@@ -910,11 +910,11 @@ async def change_device(request: Request) -> JSONResponse:
         raise ApiError(400, "public_folders is a list of folders")
     changed = device
     if body.get("name"):
-        await run_in_threadpool(service.devices.check_rename, device, body["name"])
+        await run_in_threadpool(service.check_rename, device, body["name"])
     if spaces or folders is not None:
         changed = await run_in_threadpool(service.change_device, device, spaces, folders)
     if body.get("name"):
-        changed = await run_in_threadpool(service.devices.rename, device.id, body["name"])
+        changed = await run_in_threadpool(service.rename_device, device, body["name"])
         _record(request).mode = "rename"
     return JSONResponse({"device": await run_in_threadpool(service.shown_device, changed), "before": device.label})
 

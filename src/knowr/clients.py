@@ -196,6 +196,16 @@ class Clients:
             entries[at] = _entry(changed)
         return changed
 
+    def rename(self, ids: Collection[str], before: str, after: str) -> None:
+        """Changes the device's name that these clients' names start with."""
+        with self._file.changing() as entries:
+            for entry, name in _renamed(entries, ids, before, after):
+                entry["name"] = name
+
+    def check_rename(self, ids: Collection[str], before: str, after: str) -> None:
+        """Raises if rename() would."""
+        _renamed(self._file.read(), ids, before, after)
+
     def remove(self, *ids: str) -> None:
         """Takes clients out, so their tokens stop working at the next request."""
         with self._file.changing() as entries:
@@ -205,8 +215,7 @@ class Clients:
         if client.type not in CLIENT_TYPES:
             raise ClientError(f"a client's type is one of {', '.join(CLIENT_TYPES)}")
         kind = CLIENT_TYPES[client.type]
-        if not NAME.fullmatch(client.name):
-            raise ClientError(f"{client.name!r} isn't a name knowr can use: lowercase letters, digits, dots, and dashes, at most 64")
+        _check_name(client.name)
         if client.agent and not NAME.fullmatch(client.agent):
             raise ClientError(f"{client.agent!r} isn't a name knowr can use for an agent: lowercase letters, digits, dots, and dashes, at most 64")
         if extra := [one for one in client.permissions if one not in kind.most]:
@@ -232,6 +241,22 @@ class Clients:
     def _check_free(self, client: Client, entries: list[dict]) -> None:
         if any((entry["name"], entry.get("user")) == (client.name, client.user) for entry in entries):
             raise ClientError(f"there's already a client named {client.name!r}")
+
+
+def _check_name(name: str) -> None:
+    if not NAME.fullmatch(name):
+        raise ClientError(f"{name!r} isn't a name knowr can use: lowercase letters, digits, dots, and dashes, at most 64")
+
+
+def _renamed(entries: list[dict], ids: Collection[str], before: str, after: str) -> list[tuple[dict, str]]:
+    """The entries of these clients whose names start with before, each with its name with after instead."""
+    found = [(entry, after + entry["name"].removeprefix(before)) for entry in entries if entry["id"] in ids and entry["name"].startswith(f"{before}-")]
+    others = {(entry["name"], entry.get("user")) for entry in entries if all(entry is not one for one, _ in found)}
+    for entry, name in found:
+        _check_name(name)
+        if (name, entry.get("user")) in others:
+            raise ClientError(f"there's already a client named {name!r}")
+    return found
 
 
 def _client(entry: dict) -> Client:

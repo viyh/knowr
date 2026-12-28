@@ -176,6 +176,37 @@ def test_an_agent_that_asks_again_may_do_what_it_could_before(knowr):
         assert may() == permissions
 
 
+def test_an_agent_keeps_its_limits_when_its_device_was_renamed(knowr):
+    clients = lambda name: {one["name"]: (one["id"], one["every_space"]) for one in knowr.local("GET", "/v0/admin/clients").body["clients"] if one["device"] == name}
+    wanted = CODEX, {"agent": "codex", "name": "box-codex"}
+    first = knowr.asks("laptop21", *wanted)
+    knowr.approves(first)
+    old = [one["token"] for one in knowr.collects(first).body["tokens"]]
+    assert knowr.cli("client", "set", "laptop21-codex-mcp-client", "--every-space", "--allow", "ask").returncode == 0
+    before = clients("laptop21")
+    assert knowr.cli("device", "rename", "laptop21", "travel").returncode == 0
+    assert clients("travel") == {name.replace("laptop21", "travel"): held for name, held in before.items()}
+    assert all(knowr.http("GET", "/v0/spaces", token=token).status == 200 for token in old)
+    again = knowr.asks("travel", *wanted)
+    seen = knowr.local("POST", "/v0/admin/requests", {"code": again["code"]}).body["clients"]
+    assert [one["replaces"] for one in seen] == ["travel-codex-mcp-client", "travel-box-codex"]
+    knowr.approves(again)
+    new = [one["token"] for one in knowr.collects(again).body["tokens"]]
+    assert [knowr.http("GET", "/v0/spaces", token=token).status for token in old + new] == [401, 401, 200, 200]
+    assert clients("travel") == {"travel-codex-mcp-client": (before["laptop21-codex-mcp-client"][0], ["ask"]), "travel-box-codex": (before["laptop21-box-codex"][0], ["ask", "tell"])}
+
+
+def test_a_device_isnt_renamed_if_a_client_cant_be(knowr):
+    knowr.client("laptop22-codex", device="laptop22")
+    knowr.client("mine", device="laptop22")
+    knowr.client("studio-codex")
+    refused = knowr.cli("device", "rename", "laptop22", "studio")
+    assert refused.returncode == 1 and "there's already a client named 'studio-codex'" in refused.stderr
+    names = lambda: sorted(knowr.device(name)["clients"] if knowr.device(name) else [] for name in ("laptop22", "studio", "den"))
+    assert names() == [[], [], ["laptop22-codex", "mine"]]
+    assert knowr.cli("device", "rename", "laptop22", "den").returncode == 0 and names() == [[], [], ["den-codex", "mine"]]
+
+
 def test_no_other_computer_connects_as_the_one_that_knowr_runs_on(knowr):
     [own] = [device for device in knowr.local("GET", "/v0/admin/devices").body["devices"] if device["here"]]
     assert knowr.local("POST", f"/v0/admin/devices/{own['id']}", {"name": "laptop1"}).status == 200
