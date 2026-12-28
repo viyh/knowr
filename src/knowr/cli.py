@@ -1032,9 +1032,9 @@ def _use_model(name: str | None, spaces: list[str]) -> int:
     print(f"Distilling uses {used['name']}" + (f" ({used['model']})" if used["model"] != used["name"] else "") + ".")
     if used["spaces"]:
         print(f"It's sent what's in {', '.join(used['spaces'])}, and in no other space, new ones included.")
-    if used["note"]:
-        print(f"To finish the switch, {used['note']}.")
-    elif used["before"] not in (None, name):
+        if used["limit"] is None:
+            print("It has no limit on requests a day; set daily_limit in models.yaml to give it one.")
+    if used["before"] not in (None, name) and not used["note"]:
         print(f"If {used['before']} is working on a change, it finishes that first.")
     return 0
 

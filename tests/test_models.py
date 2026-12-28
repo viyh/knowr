@@ -570,7 +570,7 @@ def test_the_health_page_lists_the_models_and_whats_wrong_with_the_choice(served
         assert (shown["sonnet"]["leaves"], shown["sonnet"]["limit"], shown["down"]["leaves"], shown["script"]["leaves"]) == (True, 20, False, False)
         report = {"id": "00000000000000bb", "part": "distill", "every": 5, "state": {"name": "down", "locked": ["sonnet"]}, "usage": None}
         assert served.local("POST", "/v0/reports", report).body["restart"] is True
-        assert "run knowr start" in served.cli("model", "use", "sonnet").stdout
+        assert "run knowr start" in served.local("POST", "/v0/admin/model", {"model": "sonnet"}).body["note"]
         served.local("POST", "/v0/reports", report | {"ending": True})
         key.unlink()
         assert "Distilling can't use sonnet: start the runner with scripts/knowr-runner, which makes its key" in served.local("GET", "/v0/admin/health").body["problems"]
@@ -614,7 +614,7 @@ def test_a_hosted_model_is_sent_only_the_spaces_picked_for_it(served, hosted):
     assert hosted.read_text() == before
 
     used = served.cli("model", "use", "far", "--space", "crew").stdout
-    assert "It's sent what's in crew, and in no other space, new ones included." in used
+    assert "It's sent what's in crew, and in no other space, new ones included.\nIt has no limit on requests a day; " in used
     assert yaml.safe_load(hosted.read_text())["distill"] == {"model": "far", "spaces": [ids["crew"]]}
     assert served.local("GET", "/v0/model").body == {"model": "far", "spaces": [ids["crew"]]}
     shown = served.local("GET", "/v0/admin/health").body["distilling"]

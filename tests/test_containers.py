@@ -308,6 +308,21 @@ def test_start_needs_an_image_with_the_scripts(docker):
     assert result.returncode == 1 and "run knowr update" in result.stderr
 
 
+def test_choosing_a_model_starts_distilling(docker):
+    docker.state["answers"]["model use"] = ["Distilling uses llama.", 0]
+    result = docker.knowr("model", "use", "far", "--space", "me")
+    assert (result.returncode, result.stdout) == (0, "Distilling uses llama.\nDistilling is running\n"), result.stderr
+    assert docker.watched() == ["knowr-distill "] and ["exec", "--env", "KNOWR_SIGN_IN", "knowr", "knowr", "model", "use", "far", "--space", "me"] in docker.state["calls"]
+    docker.add("knowr-distill", cmd=PLAIN["distill"])
+    assert docker.knowr("model", "use", "llama").returncode == 0 and len(docker.watched()) == 1, "it goes on undisturbed"
+    del docker.state["containers"]["knowr-distill"]
+    for args in (["use"], ["use", "--search", "small"], ["use", "--help"], ["list"]):
+        docker.knowr("model", *args)
+        assert docker.state["calls"][-1][-len(args) - 1 :] == ["model", *args]
+    docker.state["answers"]["model use"] = ["knowr: models.yaml has no model named 'far'", 1]
+    assert docker.knowr("model", "use", "far").returncode == 1 and len(docker.watched()) == 1
+
+
 def test_start_restarts_distilling_for_a_new_key(docker):
     docker.add("knowr-distill", cmd=PLAIN["distill"])
     docker.state["containers"]["knowr-distill"]["sees"] = ["/run/knowr", "/data/models.yaml"]

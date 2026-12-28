@@ -1244,7 +1244,7 @@ async def use_model(request: Request) -> JSONResponse:
     name, before = used["name"], used["before"]
     _record(request).targets = ["distill.model", name]
     note = LOCKED if name in service.health.locked() else None
-    return JSONResponse({"name": name, "model": used["model"], "spaces": used["spaces"], "before": before, "note": note})
+    return JSONResponse({"name": name, "model": used["model"], "spaces": used["spaces"], "limit": used["limit"], "before": before, "note": note})
 
 
 async def show_search_model(request: Request) -> JSONResponse:

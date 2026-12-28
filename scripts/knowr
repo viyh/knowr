@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the knowr CLI inside the knowr container. install, start, stop, update,
 # and vacuum run here instead, since they work on the containers: the service,
-# and the vacuum and distill watchers. So do login and logout, which keep your
+# and the vacuum and distill watchers. model use starts distilling here too. So do login and logout, which keep your
 # sign-in for the other commands, connect --apply and --files, which change
 # an agent's settings, and link, which reads files that the container can't see.
 # KNOWR_CONTAINER names the container (default: knowr). KNOWR_IMAGE names the
@@ -168,6 +168,8 @@ put_command() {
 watch() {
     name=knowr${1#"$container"}
     script=$(script "$name") || die "this version of knowr can't start its watchers from here; run knowr update"
+    # The first time, it gets a token of its own.
+    [ -e "$private/$1" ] || [ ! -t 0 ] || sign_in "to start $name"
     eval "set -- $(options_of "$1")"
     [ "$name" != knowr-vacuum ] || set -- --watch "$@"
     KNOWR_QUIET=1 sh -c "$script" "$name" "$@" >/dev/null
@@ -328,16 +330,27 @@ start() {
         say "The vacuum isn't running: ${why#knowr: }"
     fi
 
-    # Distilling goes on undisturbed if its container matches knowr's and has each model's key.
-    uses='{{.Image}} {{range .Mounts}}{{if eq .Destination "/run/knowr"}}{{.Source}}{{end}}{{end}}'
-    if ! why=$(docker exec "$container" knowr model use 2>&1 >/dev/null); then
-        say "Distilling isn't running: ${why#knowr: }"
-    elif running "$distill" && [ "$(about "$distill" "$uses")" = "$(about "$container" "$uses")" ] && ! new_key; then
-        say "Distilling is running"
+    if why=$(docker exec "$container" knowr model use 2>&1 >/dev/null); then
+        start_distilling
     else
-        watch "$distill" || die "distilling didn't start"
-        say "Distilling is running"
+        say "Distilling isn't running: ${why#knowr: }"
     fi
+}
+
+# Starts distilling with the model that's chosen. It goes on undisturbed if its container matches knowr's and has each
+# model's key.
+start_distilling() {
+    uses='{{.Image}} {{range .Mounts}}{{if eq .Destination "/run/knowr"}}{{.Source}}{{end}}{{end}}'
+    if ! running "$distill" || [ "$(about "$distill" "$uses")" != "$(about "$container" "$uses")" ] || new_key; then
+        watch "$distill" || die "distilling didn't start"
+    fi
+    say "Distilling is running"
+}
+
+# Chooses the model that distills, and has it start.
+use_model() {
+    docker exec --env KNOWR_SIGN_IN "$container" knowr model use "$@" || exit
+    start_distilling
 }
 
 # Starts the watchers that are there, with the folders, models, and keys they had.
@@ -1164,6 +1177,14 @@ case ${1:-} in
         shift
         vacuum "$@"
         exit ;;
+    model)
+        case "${2:-} ${3:-} $* " in
+            'use  '* | *' --search '* | *' -h '* | *' --help '*) ;;
+            'use '*)
+                shift 2
+                use_model "$@"
+                exit ;;
+        esac ;;
     connect)
         case " $* " in
             *' --apply '* | *' --files '*)
