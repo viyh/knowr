@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from knowr import answers, choice, watcher
+from knowr import answers, choice, distill_watch
 from knowr import models as backends
 from knowr.client import Client, ServiceError
 from knowr.files import FileError
@@ -151,7 +151,7 @@ def test_the_watcher_says_why_tries_failed(served, fake, models, monkeypatch):
     entry = backends.load(served.root / "data")["fake"]
     monkeypatch.setenv("KNOWR_SIGN_IN", served.key)
     out, state = io.StringIO(), {}
-    assert watcher.watch(Client(str(served.socket)), "me", "fake", entry, out, sleep=lambda seconds: None, cycles=1, report=lambda **values: state.update(values)) == 0
+    assert distill_watch.watch(Client(str(served.socket)), "me", "fake", entry, out, sleep=lambda seconds: None, cycles=1, report=lambda **values: state.update(values)) == 0
     assert f"{change}: waiting by fake in 2 tries (1 not in the cited lines), 2 operations, " in out.getvalue()
     assert state["totals"]["failed"] == {"ungrounded": 1} == state["runs"][0]["failed"]
 
@@ -507,7 +507,7 @@ def test_the_watcher_distills_with_a_model_and_logs_no_content(served, fake, mod
     entry = backends.load(served.root / "data")["fake"]
     monkeypatch.setenv("KNOWR_SIGN_IN", served.key)
     out = io.StringIO()
-    assert watcher.watch(Client(str(served.socket)), "me", "fake", entry, out, sleep=lambda seconds: None, cycles=2) == 0
+    assert distill_watch.watch(Client(str(served.socket)), "me", "fake", entry, out, sleep=lambda seconds: None, cycles=2) == 0
     lines = out.getvalue().splitlines()
     assert len(fake.requests) == 1 and len(lines) == 2
     assert lines[1].split(" ", 1)[1].startswith(f"{change}: waiting by fake in 1 try, 2 operations, ")
@@ -668,7 +668,7 @@ def test_the_watcher_switches_models(served, models, unchosen):
     try:
         assert "with script every 1s" in process.stdout.readline()
         assert served.cli("model", "use", "failing").returncode == 0
-        assert process.wait(timeout=20) == watcher.STALE_EXIT
+        assert process.wait(timeout=20) == distill_watch.STALE_EXIT
         process.stdout.close()
         process = subprocess.Popen(command, env=served.env, stdout=subprocess.PIPE, text=True)
         assert "with failing every 1s" in process.stdout.readline()
@@ -929,6 +929,6 @@ def test_the_watcher_defrags_after_everything_else(monkeypatch):
         seen.append(change)
         raise ServiceError(500, "not now")
 
-    monkeypatch.setattr(watcher, "distill", record)
-    watcher.watch(Listing(), "me", "script", {"adapter": "command", "command": ["true"]}, io.StringIO(), sleep=lambda seconds: None, cycles=1)
+    monkeypatch.setattr(distill_watch, "distill", record)
+    distill_watch.watch(Listing(), "me", "script", {"adapter": "command", "command": ["true"]}, io.StringIO(), sleep=lambda seconds: None, cycles=1)
     assert seen == ["c2", "c1"]

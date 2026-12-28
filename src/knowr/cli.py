@@ -1098,10 +1098,10 @@ def _entry(name: str) -> dict:
 
 def _watch(args: argparse.Namespace, client: Client) -> int:
     from knowr.choice import hosted, leaves, unusable
+    from knowr.distill_watch import watch
     from knowr.health import Gauge
     from knowr.instance import Instance
     from knowr.models import FILE, SEARCH, WAITED, ModelError, check, memory
-    from knowr.watcher import watch
     from knowr.vacuum import VacuumError, duration, stop_on_signals
 
     try:

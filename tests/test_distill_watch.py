@@ -8,11 +8,11 @@ from datetime import datetime
 
 import pytest
 
-from knowr import watcher
+from knowr import distill_watch
 from knowr.client import ServiceError, Unreachable
 from knowr.answers import Outcome
 from knowr.models import ModelError
-from knowr.watcher import STALE_EXIT
+from knowr.distill_watch import STALE_EXIT
 
 ENTRY = {"adapter": "command", "command": ["true"], "daily_limit": None}
 NOON = datetime(2026, 12, 13, 12).timestamp()
@@ -57,14 +57,14 @@ def distills(monkeypatch):
         detail = "waiting (review)" if status == "waiting" else "not checked"
         return Outcome(change, status, 1, 0 if status == "queued" else 2, 0.5, detail, answer.get("replies", []), answer.get("submissions", []), answer.get("failed", {}))
 
-    monkeypatch.setattr(watcher, "distill", distill)
+    monkeypatch.setattr(distill_watch, "distill", distill)
     return calls, table
 
 
 def run(client, entry=ENTRY, **options):
     out = io.StringIO()
     options.setdefault("sleep", lambda seconds: None)
-    code = watcher.watch(client, "me", "m", entry, out, **options)
+    code = distill_watch.watch(client, "me", "m", entry, out, **options)
     return code, out.getvalue()
 
 
@@ -334,7 +334,7 @@ def test_a_failed_distill_is_saved_for_a_person_and_removed_once_it_distills(dis
 
 def test_only_the_newest_failed_runs_are_kept(distills, tmp_path, monkeypatch):
     calls, table = distills
-    monkeypatch.setattr(watcher, "KEEP_FAILED", 2)
+    monkeypatch.setattr(distill_watch, "KEEP_FAILED", 2)
     for name, age in (("caaaaaaaa.json", 2000), ("cbbbbbbbb.json", 1000)):
         (tmp_path / name).write_text("{}")
         os.utime(tmp_path / name, (NOON - age, NOON - age))
@@ -346,8 +346,8 @@ def test_only_the_newest_failed_runs_are_kept(distills, tmp_path, monkeypatch):
 
 def test_a_change_that_isnt_a_change_id_is_never_saved(tmp_path):
     outcome = Outcome("../escape", "queued", 1, 0, 0.5, "not checked")
-    watcher.save_failed(tmp_path / "failed", "me", "m", outcome, datetime.fromtimestamp(NOON))
-    watcher.forget_failed(tmp_path, "../escape")
+    distill_watch.save_failed(tmp_path / "failed", "me", "m", outcome, datetime.fromtimestamp(NOON))
+    distill_watch.forget_failed(tmp_path, "../escape")
     assert list(tmp_path.iterdir()) == []
 
 
@@ -374,9 +374,9 @@ def test_with_spaces_each_round_covers_every_space(monkeypatch):
         queued[space].pop(change)
         return Outcome(change, "applied", 1, 1, 0.5, "applied (auto)", [], [])
 
-    monkeypatch.setattr(watcher, "distill", distill)
+    monkeypatch.setattr(distill_watch, "distill", distill)
     out = io.StringIO()
-    code = watcher.watch(SpacesClient(), None, "m", ENTRY, out, sleep=lambda seconds: None, cycles=2, spaces=lambda: {"s_c": "crew", "s_m": "me"})
+    code = distill_watch.watch(SpacesClient(), None, "m", ENTRY, out, sleep=lambda seconds: None, cycles=2, spaces=lambda: {"s_c": "crew", "s_m": "me"})
     assert code == 0 and sorted(calls) == ["s_c/pa1", "s_c/pb2", "s_m/pa1"]
     lines = out.getvalue().splitlines()
     assert lines[0].endswith("distilling queued changes in every space with m every 60s")
@@ -403,9 +403,9 @@ def test_a_hosted_model_gets_only_the_spaces_picked_for_it(monkeypatch):
     def report(**state):
         said.extend(state["problem"] for _ in range("problem" in state))
 
-    monkeypatch.setattr(watcher, "distill", distill)
-    watch = lambda: watcher.watch(SpacesClient(), None, "m", ENTRY, io.StringIO(), sleep=lambda seconds: None, cycles=1, spaces=lambda: {"s_c": "crew", "s_m": "me"}, only=lambda: list(picked), report=report)
-    assert watch() == 0 and (calls, listed) == ([], []) and watcher.UNPICKED in said
+    monkeypatch.setattr(distill_watch, "distill", distill)
+    watch = lambda: distill_watch.watch(SpacesClient(), None, "m", ENTRY, io.StringIO(), sleep=lambda seconds: None, cycles=1, spaces=lambda: {"s_c": "crew", "s_m": "me"}, only=lambda: list(picked), report=report)
+    assert watch() == 0 and (calls, listed) == ([], []) and distill_watch.UNPICKED in said
     picked.append("s_m")
     assert watch() == 0 and calls == ["s_m/pa1"] and listed == ["s_m"], "one that's no longer picked is left at once"
 
