@@ -34,6 +34,8 @@ MOST_READ = 32 * 1024 * 1024
 MAX_WORDS = 10
 GROWING = 2
 """How many of the newest days can still get records: an operation is written on the day it began."""
+CHECK = "(action = 'connect' AND client = 'curl')"
+"""SQL for whether a record is a check that a token works, which isn't a use of its client: agents connect as themselves."""
 RECENT = "recent"
 """What recent() notes its problems under; a day's are under its file's name."""
 AFTER = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)(?:_([0-9a-f-]{36}))?")
@@ -172,13 +174,13 @@ class Activity:
         return {name: {"last": last and _local(last), "times": int(times), "starts": int(starts)} for name, last, times, starts in rows}
 
     def used_clients(self) -> dict[str, str]:
-        """When each client with an ID of its own was last used, as far back as the log goes."""
-        return {name: _local(last) for name, last in self._uses("SELECT name, max(last) FROM uses WHERE kind = 'client' AND starts_with(name, 'c_') GROUP BY name")}
+        """When each client with an ID of its own was last used, as far back as the log goes. A check of its token isn't a use."""
+        return {name: _local(last) for name, last in self._uses("SELECT name, max(last) FROM uses WHERE kind = 'client' AND starts_with(name, 'c_') GROUP BY name HAVING max(last) IS NOT NULL")}
 
     def clients(self) -> list[dict]:
         """Every client that knowr has answered: its ID, or its program's name where a record has no ID, and what it was
         last called."""
-        rows = self._uses("SELECT name, arg_max(called, last) FROM uses WHERE kind = 'client' GROUP BY name ORDER BY lower(arg_max(called, last)), name")
+        rows = self._uses("SELECT name, coalesce(arg_max(called, last), any_value(called)) AS named FROM uses WHERE kind = 'client' GROUP BY name ORDER BY lower(named), name")
         return [{"id": name, "name": called} for name, called in rows]
 
     def since(self) -> str | None:
@@ -221,7 +223,7 @@ class Activity:
             SELECT ?, space, kind, name, arg_max(called, time), max(time) FILTER (NOT start), count(*) FILTER (NOT start), count(*) FILTER (start) FROM (
                 SELECT space, 'claim' AS kind, unnest(claims) AS name, NULL AS called, time, trigger = 'session' AS start FROM (SELECT * REPLACE (unnest(spaces) AS space) FROM today WHERE {asked})
                 UNION ALL SELECT space, 'page', unnest(pages), NULL, time, trigger = 'session' FROM (SELECT * REPLACE (unnest(spaces) AS space) FROM today WHERE {asked})
-                UNION ALL SELECT NULL, 'client', coalesce(client_id, client), coalesce(client_name, client), time, false FROM today WHERE outcome = 'ok'
+                UNION ALL SELECT NULL, 'client', coalesce(client_id, client), coalesce(client_name, client), time, {CHECK} FROM today WHERE outcome = 'ok'
             ) GROUP BY ALL
             """,
             [*paths, day],
@@ -264,7 +266,11 @@ class Activity:
         [(vacuumed,)] = self._run("SELECT coalesce(sum(len(sources)), 0) FROM recent WHERE action = 'vacuum' AND time > ?", hour)
         [(refused, last)] = self._run("SELECT count(*), max(time) FROM recent WHERE (action = 'sign-in' AND mode = 'token') OR (starts_with(client_id, 'c_') AND status = 403)")
         clients = self._run(
-            "SELECT client_id, arg_max(client, time), arg_max(client_version, time), max(time), count(*) FROM recent WHERE starts_with(client_id, 'c_') GROUP BY client_id ORDER BY 4 DESC, 1"
+            f"""
+            SELECT client_id, program, arg_max(client_version, time) FILTER (client = program), max(time), count(*)
+            FROM (SELECT *, arg_max(client, time) OVER (PARTITION BY client_id) AS program FROM recent WHERE starts_with(client_id, 'c_') AND NOT {CHECK})
+            GROUP BY client_id, program ORDER BY 4 DESC, 1
+            """
         )
         names = ("sessions", "with_rules", "prompts", "with_notes", "searches", "nothing_close")
         return {

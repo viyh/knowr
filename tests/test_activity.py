@@ -297,6 +297,19 @@ def test_recent_use_adds_up_by_space_and_client(log, activity, clock):
     assert set(activity.used_clients()) == {"c_laptop", "c_desk"}
 
 
+def test_a_check_of_a_token_is_not_a_use_of_its_client(log, activity, clock):
+    clock.now = NOON - timedelta(hours=2)
+    log.write(record(clock, client="codex", client_version="1.2", client_id="c_laptop", client_name="codex-laptop"))
+    clock.now = NOON - timedelta(hours=1)
+    log.write(record(clock, action="connect", client="codex", client_version=None, client_id="c_laptop", client_name="codex-laptop"))
+    clock.now = NOON
+    for id in ("c_laptop", "c_desk"):
+        log.write(record(clock, action="connect", client="curl", client_version="8.0", client_id=id, client_name=id, interface="api"))
+    [laptop] = activity.recent()["clients"]
+    assert (laptop["client"], laptop["version"], laptop["requests"]) == ("codex", "1.2", 2)
+    assert list(activity.used_clients()) == ["c_laptop"] and {client["id"] for client in activity.clients()} == {"c_laptop", "c_desk"}
+
+
 def test_a_week_starts_at_midnight_in_knowrs_time_zone(log, activity, clock, pacific):
     for hour in (6, 8):
         clock.now = datetime(2026, 3, 4, hour, 30, tzinfo=UTC)
