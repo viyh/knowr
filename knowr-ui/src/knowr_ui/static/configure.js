@@ -762,6 +762,9 @@ async function vacuumTab(changed) {
 
 // The page
 
+/** A tab's groups of settings that who is signed in may change. Those for the whole knowr are only for an administrator. */
+const groups = (tab) => SETTINGS[tab].map(([title, list]) => [title, list.filter(([key]) => state.user.admin || !key.startsWith("instance."))]).filter(([, list]) => list.length > 0);
+
 const zones = () => h("datalist", { id: "zones" }, Intl.supportedValuesOf("timeZone").map((zone) => h("option", { value: zone })));
 
 export async function configurationView(tab = "general") {
@@ -770,22 +773,23 @@ export async function configurationView(tab = "general") {
     drafts = new Map();
     drafted = state.space;
   }
-  const own = tab in SETTINGS;
+  const { admin } = state.user;
+  const shown = tab in SETTINGS && groups(tab);
   const reload = () => dispatchEvent(new HashChangeEvent("hashchange"));
   let changed = () => {};
   const [found, health, [content, update, timing]] = await Promise.all([
-    api.settings(state.space), tab === "general" || tab === "search" ? read() : null, tab === "models" ? modelsTab() : tab === "vacuum" ? vacuumTab(() => changed()) : [[], null],
+    api.settings(state.space), admin && (tab === "general" || tab === "search") ? read() : null, tab === "models" ? modelsTab() : tab === "vacuum" ? vacuumTab(() => changed()) : [[], null],
   ]);
   const [bar, tally] = saving(found, reload);
-  const settings = own ? Object.fromEntries(SETTINGS[tab].flatMap(([, list]) => list.map(([key]) => [key, found.settings[key]]))) : null;
-  const [reset, check] = own || timing ? resetting(timing ?? (() => settings), reload) : [];
+  const settings = shown ? Object.fromEntries(shown.flatMap(([, list]) => list.map(([key]) => [key, found.settings[key]]))) : null;
+  const [reset, check] = shown || timing ? resetting(timing ?? (() => settings), reload) : [];
   if (reset) changed = () => { tally(); check(); };
   const guides = { distilling: GUIDES.distilling, defrag: GUIDES.defrag, search: GUIDES.searching };
   const page = h("div", { class: "column wide configuration" },
-    heading("Configuration", state.spaces.length > 1 ? `Settings for the ${state.space} space, and for knowr itself.` : null),
+    heading("Configuration", state.spaces.length > 1 ? `Settings for the ${state.space} space${admin ? ", and for knowr itself" : ""}.` : null),
     h("div", { class: "tabs-row" }, h("nav", { class: "tabs", "aria-label": "Settings" }, Object.entries(TABS).filter(([name]) => may("configuration", name)).map(([name, title]) => h("a", { href: link("configuration", name), class: name === tab ? "here" : null, "aria-current": name === tab ? "page" : null }, title))), reset),
-    own && SETTINGS[tab].map(([title, list], index) => box(title, { beside: index === 0 && guides[tab] && guide(...guides[tab]) }, title === "This space" && thisSpace(), list.map((item) => row(settings, typeof item[2] === "function" ? item.with(2, item[2](health)) : item, changed)))),
-    tab === "general" && [server(health), zones()], content, bar);
+    shown && shown.map(([title, list], index) => box(title, { beside: index === 0 && guides[tab] && guide(...guides[tab]) }, title === "This space" && thisSpace(), list.map((item) => row(settings, typeof item[2] === "function" ? item.with(2, item[2](health)) : item, changed)))),
+    admin && tab === "general" && [server(health), zones()], content, bar);
   follow(page, update ?? (() => {}));
   return page;
 }
