@@ -57,7 +57,7 @@ knowr connect copilot --apply
 
 From then on, every agent you connect can find it.
 
-**Next,** choose [a model to organize](docs/distill.md) what knowr is told, and [bring in the memories](docs/vacuum.md) your agents already have.
+**Next,** choose [a model to organize](docs/distill.md) what knowr is told.
 
 ## Web UI
 

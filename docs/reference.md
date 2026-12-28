@@ -15,10 +15,10 @@
 |---|---|
 | `docker run --rm viyh/knowr knowr install [--data DIR] [--port PORT] [--agent-port PORT] [--image IMAGE]` | Print a script that [installs knowr](getting-started.md#1-install-knowr); pipe it to `sh` to run it |
 | `docker run --rm viyh/knowr knowr install --command-only [--image IMAGE]` | The same, for only the `knowr` command, on a computer that uses a knowr elsewhere |
-| `knowr start` | Start knowr, the vacuum, and distilling; run it again after adding a folder or a model's key |
+| `knowr start` | Start knowr, the vacuum, and distilling; run it again after choosing a model, or adding a folder or a model's key, in the web UI |
 | `knowr stop` | Stop all three until `knowr start` |
 | `knowr update [--image IMAGE] [--no-pull] [--agent-port PORT]` | [Update knowr](maintaining.md#update), change to another image, or open the port agents connect to |
-| `knowr vacuum [PRESET] [--dry-run \| --watch]` | Collect your agents' memory files, once or as they change; `knowr vacuum --help` lists [every option](vacuum.md) |
+| `knowr vacuum [PRESET] [--dry-run \| --watch]` | Collect your agents' memory files, once or as they change. With `--watch`, PRESET joins [the list of what's collected](vacuum.md); `knowr vacuum --help` lists [every option](vacuum.md) |
 
 ### Ask and tell
 
@@ -47,7 +47,7 @@
 | `knowr distill --model NAME [--change ID \| --all]` | Distill queued changes with a model backend from `models.yaml` |
 | `knowr distill --watch [--every-space]` | Keep distilling as changes arrive, with the model chosen with `knowr model use`, in one space or every space |
 | `knowr model list` | List the model backends in `models.yaml`, and which one distills |
-| `knowr model use [NAME] [--space S]` | Choose the model that distills unattended, or show it. A hosted one needs the [spaces it's sent](distill.md#pick-what-a-hosted-model-is-sent), with `--space` once for each |
+| `knowr model use [NAME] [--space S]` | Choose the model that distills unattended, and start it, or show which one does. A hosted one needs the [spaces it's sent](distill.md#pick-what-a-hosted-model-is-sent), with `--space` once for each |
 | `knowr model use --search [NAME]` | Choose the [model that searches](search.md) by meaning, or show it |
 | `knowr defrag [--dry-run]` | Gather what's about one subject, merge claims that say the same, and organize big pages, or only show how fragmented the space is |
 | `knowr lint` | Check for stale claims, claims whose source has moved on, missing or ungrounded sources, duplicates, broken links, and old changes |
@@ -70,7 +70,7 @@
 
 | Command | Does |
 |---|---|
-| `knowr connect AGENT... --apply` | Show what [connecting](connecting-agents.md) Claude Code, Codex, agy, or Copilot CLI, or several of them, changes in their settings, ask, and then change it |
+| `knowr connect AGENT... --apply` | Show what [connecting](connecting-agents.md) Claude Code, Codex, agy, or Copilot CLI, or several of them, changes in their settings, ask, and then change it. Then ask whether to collect their memory files |
 | `knowr connect AGENT... --url URL [--token-file FILE] --apply` | The same, for a knowr [on another device](connecting-agents.md#from-another-device). It shows a code to type there, unless a file has the token |
 | `knowr connect AGENT... [--url URL] --files FOLDER` | Put the settings in a folder, for an agent [in a container](connecting-agents.md#in-a-container) |
 | `knowr connect AGENT [--url URL]` | Print the steps that connect Claude Code, Claude Desktop, Codex, agy, or Copilot CLI |

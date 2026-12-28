@@ -35,6 +35,7 @@ The last lines of `docker logs knowr` say why.
 Something has to [distill](distill.md) it first. Home lists what's **Queued**.
 
 - **No model distills:** [choose one](distill.md), or ask an agent to "distill what's waiting in knowr".
+- **A model is chosen, but distilling isn't running:** run `knowr start`.
 - **Distill is paused:** choose **Resume** on the Health page.
 - **It failed every try:** it's under **Needs you** on Home, with the reason. Choose **Try again**, or use a more capable model.
 - **It's waiting for you:** approve it in **Review**.

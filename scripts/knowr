@@ -1,9 +1,10 @@
 #!/bin/sh
 # Runs the knowr CLI inside the knowr container. install, start, stop, update,
 # and vacuum run here instead, since they work on the containers: the service,
-# and the vacuum and distill watchers. model use starts distilling here too. So do login and logout, which keep your
+# and the vacuum and distill watchers. So do login and logout, which keep your
 # sign-in for the other commands, connect --apply and --files, which change
 # an agent's settings, and link, which reads files that the container can't see.
+# model use runs in the container, then starts distilling from here.
 # KNOWR_CONTAINER names the container (default: knowr). KNOWR_IMAGE names the
 # image where there's no container (default: viyh/knowr).
 set -eu

@@ -75,7 +75,7 @@ knowr stop
 knowr start
 ```
 
-`knowr stop` stops all three containers, and they stay stopped until `knowr start`, even if Docker restarts. `knowr start` starts knowr, the vacuum if it has folders, and distilling if a model is chosen, and says what isn't running and why. Run it again after adding a folder for the vacuum, or a model's key.
+`knowr stop` stops all three containers, and they stay stopped until `knowr start`, even if Docker restarts. `knowr start` starts knowr, the vacuum if it has folders, and distilling if a model is chosen, and says what isn't running and why. Run it again after choosing a model in the web UI, or adding a folder for the vacuum or a model's key. If a watcher starts for the first time, it asks you to sign in.
 
 ## Change a port or another option
 

@@ -9,7 +9,7 @@ docker run --rm viyh/knowr knowr install | sh
 ~/.local/bin/knowr connect claude-code
 ```
 
-The first command puts `knowr` in `~/.local/bin`, starts knowr with its data in `~/knowr`, and prints a link where the person chooses a username and password. Leave out `| sh` to read what it would run. The second prints how to connect an agent (`claude-code`, `claude-desktop`, `codex`, `agy`, or `copilot`) and changes nothing itself. For all but `claude-desktop`, `--apply` makes the changes: it shows them, and reads a yes from standard input.
+The first command puts `knowr` in `~/.local/bin`, starts knowr with its data in `~/knowr`, and prints a link where the person chooses a username and password. Leave out `| sh` to read what it would run. The second prints how to connect an agent (`claude-code`, `claude-desktop`, `codex`, `agy`, or `copilot`) and changes nothing itself. For all but `claude-desktop`, `--apply` makes the changes: it shows them, and reads a yes from standard input. Then it asks whether the vacuum should collect the agent's memory files, and reads another.
 
 ## Use it
 
@@ -31,14 +31,14 @@ These commands do what the person who signed in may do. They sign in with `knowr
 |---|---|
 | Start or stop everything | `knowr start`, `knowr stop` |
 | Update knowr | `knowr update` |
-| Collect an agent's memory files, and keep watching them | `knowr vacuum claude-code --watch` |
+| Collect an agent's memory files too, and keep watching them | `knowr vacuum claude-code --watch` |
 | See which agents can connect, and what each may do | `knowr client list` |
 | See what changed lately | `knowr recent` |
 | See one change | `knowr show CHANGE` |
 | Undo a change | `knowr undo CHANGE --reason TEXT` |
 | Set aside a claim or page that searches should leave out, or bring it back | `knowr archive TARGET`, `knowr unarchive TARGET` |
 | See the models, and which one distills | `knowr model list` |
-| Choose the model that distills | `knowr model use NAME` |
+| Choose the model that distills, and start it | `knowr model use NAME` |
 | Pause, resume, or restart distilling or the vacuum | `knowr pause distill`, `knowr resume vacuum`, `knowr restart distill` |
 | Look for stale claims and other problems | `knowr lint` |
 | Gather scattered claims and merge repeated ones | `knowr defrag` |
@@ -63,6 +63,7 @@ The [reference](docs/reference.md) has every command and setting, and [Maintaini
 - Publishing a port on anything but `127.0.0.1`.
 - Adding or choosing a model that isn't on their computer, since it's sent what it distills.
 - Turning on the debug log (`logs.debug`), or reading it in `logs/debug`. It holds their prompts, and what knowr answered.
+- Collecting an agent's memory files, with `knowr vacuum` or a yes to the question `knowr connect --apply` asks. `knowr vacuum claude-code --dry-run` lists them.
 - Adding a folder to the vacuum. Choose only folders whose files they wrote: a repository cloned from someone else has that person's rules in it.
 
 Never print or read `users.yaml`, `clients.yaml`, `sign-ins.json`, `setup.json`, `tokens.yaml`, `sessions.json`, or any `.key` file in the data folder, or anything in `~/.config/knowr`, which holds each agent's token and the person's sign-in.

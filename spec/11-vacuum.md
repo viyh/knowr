@@ -40,7 +40,7 @@ The vacuum pulls existing memories and docs into a space. It's optional: pushing
 
 ## Vacuum file
 
-`vacuum.yaml` in knowr's data folder lists what `knowr vacuum` collects when it's given no preset. The web UI's Configuration page edits it ([04-store.md](04-store.md#changing-settings)). `--folders FILE` uses a file on the host instead, and `--remote` needs that or a preset:
+`vacuum.yaml` in knowr's data folder lists what `knowr vacuum` collects when it's given no preset. The web UI's Configuration page edits it ([04-store.md](04-store.md#changing-settings)), and `knowr vacuum <preset> --watch` adds to it ([below](#watching)). `--folders FILE` uses a file on the host instead, and `--remote` needs that or a preset:
 
 ```yaml
 version: 0
@@ -103,7 +103,9 @@ folders:
 knowr vacuum claude-code --watch
 ```
 
-- The script starts a detached container named `knowr-vacuum` that restarts with Docker, replacing one that's already running.
+- **A preset joins the list:** the `knowr` command adds it to `vacuum.yaml` with `knowr vacuum <preset> --add`, which takes an administrator who has signed in, with its folder if that isn't the usual one, and starts the vacuum from the list. A preset that's listed stays as it is. If the running vacuum was started for one preset alone, that one goes in the list first. `--interval` and `--settle` are recorded with how it was started, and take the place of the list's.
+- **With `--space`, `--folders`, or `--remote`,** or when `scripts/knowr-vacuum` is run directly, the vacuum watches only what's named, and the list stays as it is.
+- The script starts a detached container named `knowr-vacuum` that restarts with Docker, replacing one that's already running. If that one had a space, a file, or a remote of its own, the `knowr` command says what it was started with.
 - On SIGTERM or SIGINT the watcher finishes the check in progress and exits, so `docker stop` doesn't have to kill it.
 - **When `vacuum.yaml` in the data folder changes,** the service tells the watcher to restart with its next report, and it starts again with the new list. The script passes the container a mark for each folder it mounted, made from that folder's mounts. A folder whose mark is missing or different isn't watched, and shows as a problem, until the script runs again.
 - Mounts are fixed when the container starts, so a listed project, an agent's folder for a new project, or a file mounted on its own that's created later is picked up the next time the script or `knowr start` runs. A project in a `find` folder is found at the next check, and so is a new Claude Code project's memory with the `new_projects` option.

@@ -36,6 +36,8 @@ knowr connect claude-code --apply
 
 For another agent, use `codex`, `agy`, or `copilot`. It shows what it would add to the agent's settings, and asks first: knowr's tools, with a token of the agent's own, and hooks, which give the agent your rules and matching notes without it having to ask. Codex also needs you to run `/hooks` and trust them.
 
+Then it asks whether to collect what the agent already knows: its memory files and your instructions for it. Before you answer, it lists the files, and says where they're sent if the model that distills isn't on your computer. A yes starts [the vacuum](vacuum.md), which copies them and keeps watching them for changes. If you say no, you can start it later with `knowr vacuum claude-code --watch`. Copilot CLI has no files that it collects.
+
 [Connecting agents](connecting-agents.md) covers Claude Desktop, Ollama, and doing it by hand.
 
 ## 4. Tell it something
@@ -52,21 +54,18 @@ Or choose **Add** in the web UI. Either way, every connected agent can find it r
 
 What knowr is told starts out as a queued **source**: searchable, but not on any page. Something has to read it and turn it into **claims**, which is called distilling:
 
-- **A model, on its own.** Best for everyday use. It can be a local one, through Ollama, or a paid one. See [Distill](distill.md).
+- **A model, on its own.** Best for everyday use. It can be a local one, through Ollama, or a paid one.
 - **An agent, when you ask.** [Let it distill](connecting-agents.md#what-a-client-may-do), then tell it to "distill what's waiting in knowr".
 
 Without either, search still works, but nothing is put on pages, merged, or checked for contradictions.
 
-## 6. Bring in what your agents already know
-
-The vacuum copies the memory files your agents keep, and watches them for changes. See what it would send, then start it:
+To have a model do it, add one on the web UI's Configuration page, under **Models**, and choose it there. Then start it:
 
 ```bash
-knowr vacuum claude-code --dry-run
-knowr vacuum claude-code --watch
+knowr start
 ```
 
-[The vacuum](vacuum.md) lists exactly which files it reads.
+It distills what's waiting, then each new change as it arrives, and starts again with Docker. [Distill](distill.md) covers which models work, and what a hosted one is sent.
 
 ## Without the installer
 

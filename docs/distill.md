@@ -38,12 +38,13 @@ knowr recent
 
 ## Leave it running
 
-Choose the model, and start a watcher that distills each new change with it:
+Choose the model, and a watcher starts that distills each new change with it:
 
 ```bash
 knowr model use glimmer
-knowr start
 ```
+
+Or choose it on the web UI's Configuration page, under **Models**. If no watcher is running yet, the page gives the command that starts one, `knowr start`. The first time, that asks you to sign in.
 
 The watcher runs in its own container, `knowr-distill`. It checks every minute, and starts again with Docker. knowr's data has to be in a folder, as it is after `knowr install`.
 
@@ -51,7 +52,7 @@ The watcher runs in its own container, `knowr-distill`. It checks every minute, 
 - **To switch models,** pick another on the Health or Configuration page, or run `knowr model use NAME`. The watcher finishes the change it's on first.
 - **To pause it,** use the buttons on the Health page, or `knowr pause distill` and `knowr resume distill`. `docker stop knowr-distill` stops it.
 - **To cap what it spends,** set `daily_limit` for the model: the most requests in a day, defrags included. The count starts over when the watcher restarts.
-- **After adding a model with a new key,** run `knowr start`, so the watcher gets the key's file.
+- **After adding a model with a new key,** run `knowr start`, so the watcher gets the key's file. `knowr model use` does that for the model you choose.
 - **If a change fails every try,** it's under **Needs you** on Home, with what went wrong. It isn't tried again until you choose **Try again**, its source changes, or distilling restarts.
 - **If the model is down,** the watcher keeps trying, once a minute.
 

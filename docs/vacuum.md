@@ -47,7 +47,7 @@ flowchart LR
 
 ```
 
-See what it would send for Claude Code, then start it and leave it watching:
+`knowr connect AGENT --apply` asks whether to start it for the agent. To do it yourself, see what it would send for Claude Code, then start it and leave it watching:
 
 ```bash
 knowr vacuum claude-code --dry-run
@@ -56,13 +56,7 @@ knowr vacuum claude-code --watch
 
 For Codex or agy, use `codex` or `agy` in place of `claude-code`. For [project files](#project-files), say where your projects are first.
 
-To collect from several places, add them under Vacuum on the web UI's Configuration page, then start it without a name:
-
-```bash
-knowr vacuum --watch
-```
-
-A change to that list restarts the vacuum. Docker lets it read a new folder only when it starts, so after adding one, run `knowr start`; the page says when that's needed.
+Each agent you start it for joins one list, so it watches them all. The list is under Vacuum on the web UI's Configuration page, where you can add other folders, choose which files are read, and take one off. A change there restarts the vacuum. Docker lets it read a new folder only when it starts, so after adding one there, run `knowr start`; the page says when that's needed.
 
 ## What it reads
 
@@ -167,4 +161,4 @@ Each of these is a change in Recent, so you can undo it. Your files are your ins
 - **knowr skips files with secrets it recognizes.** The summary names the file and the line, and the rest of the batch is stored. It can miss some, so don't share folders that hold secrets.
 - **Searchable at once.** A [model that distills](distill.md) then turns them into claims, which apply as your approval rules decide; set `vacuum_action: review` to make them all wait for a person. Only the newest waiting version of a file is distilled.
 
-What a tool's preset mounts and reads is data in the image, one YAML file per tool; `knowr schema preset` prints the format. The Configuration page keeps its list in `vacuum.yaml` in knowr's data folder, which you can also write yourself. `--folders FILE` uses a file from somewhere else. Only one vacuum watches at a time on each device, so to watch several tools, list them all. To push to knowr on another machine, add `--remote https://...`, and name a preset or a file. If you made that knowr's [certificate](https.md) yourself, or a private authority did, add it with `--ca-file FILE`. The first time, it shows a code to [type on knowr's device](connecting-agents.md#from-another-device), and it keeps the token it gets in `~/.config/knowr/vacuum`. `--token-file FILE` uses another. Each computer has a token of its own: knowr tells their files apart by it, so `~/.claude/CLAUDE.md` on a laptop and on a desktop are two files, and changing or deleting one leaves the other. If its token stops working, start it again for another code. A vacuum that you remove from knowr first counts as another device. Details are in [spec/11-vacuum.md](../spec/11-vacuum.md).
+What a tool's preset mounts and reads is data in the image, one YAML file per tool; `knowr schema preset` prints the format. The Configuration page keeps its list in `vacuum.yaml` in knowr's data folder, which you can also write yourself. `--folders FILE` uses a file from somewhere else. Only one vacuum watches at a time on each device. With `--folders`, `--space`, or `--remote`, it watches only what that command names and leaves the list as it is, so to watch several tools that way, put them all in one file. To push to knowr on another machine, add `--remote https://...`, and name a preset or a file. If you made that knowr's [certificate](https.md) yourself, or a private authority did, add it with `--ca-file FILE`. The first time, it shows a code to [type on knowr's device](connecting-agents.md#from-another-device), and it keeps the token it gets in `~/.config/knowr/vacuum`. `--token-file FILE` uses another. Each computer has a token of its own: knowr tells their files apart by it, so `~/.claude/CLAUDE.md` on a laptop and on a desktop are two files, and changing or deleting one leaves the other. If its token stops working, start it again for another code. A vacuum that you remove from knowr first counts as another device. Details are in [spec/11-vacuum.md](../spec/11-vacuum.md).

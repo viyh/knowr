@@ -8,6 +8,8 @@ knowr connect claude-code --apply
 
 This shows what it would change in the agent's settings, asks, and then changes it: it adds knowr's tools, with a token of the agent's own, and knowr's [hooks](#hooks). It works with `claude-code`, `codex`, `agy`, and `copilot`, which is GitHub Copilot CLI. Everything else in the settings stays as it is, and so does anything of knowr's that's there already.
 
+For Claude Code, Codex, and agy, it then lists the memory files that [the vacuum](vacuum.md) would collect, and asks whether to. It doesn't ask about an agent whose files are collected already, or when knowr is on another device.
+
 To do it by hand, or for another agent, leave out `--apply`. It prints what to run or paste, and changes nothing. **Connect an agent**, on the web UI's Health page, shows the same.
 
 | Agent | Connects | Tools | Hooks |
