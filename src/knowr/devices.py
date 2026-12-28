@@ -24,7 +24,8 @@ class DeviceError(Exception):
 class Device:
     """A user's device: its own space, the others it gets and its permissions in each, and the clients on it, all by their
     IDs. public_folders are those whose files other people can read. here says that knowr runs on it. That one has no name
-    until something on it connects. A removed one keeps its name and its space."""
+    until something on it connects. renaming has the names that clients on it still get, by their IDs, while it's being
+    renamed. A removed one keeps its name and its space."""
 
     id: str
     user: str
@@ -35,6 +36,7 @@ class Device:
     spaces: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     clients: tuple[str, ...] = ()
     public_folders: tuple[str, ...] = ()
+    renaming: Mapping[str, str] = field(default_factory=dict)
     removed: str | None = None
 
     @property
@@ -176,12 +178,17 @@ class Devices:
                 if held.user == user and not held.removed and space not in held.spaces:
                     entries[at] = _entry(replace(held, spaces={**held.spaces, space: IN_SPACE if held.here else (ASK,)}))
 
-    def rename(self, device: str, name: str) -> Device:
+    def rename(self, device: str, name: str, clients: Mapping[str, str] | None = None) -> Device:
+        """Gives a device another name, and keeps the ones its clients get, by their IDs, until renamed()."""
         def named(held: Device) -> Device:
             self.check_rename(held, name)
-            return replace(held, name=name)
+            return replace(held, name=name, renaming=clients or {})
 
         return self._change(device, named)
+
+    def renamed(self, device: str) -> None:
+        """Says that the clients on a device have their new names."""
+        self._change(device, lambda held: replace(held, renaming={}))
 
     def check_rename(self, held: Device, name: str) -> None:
         """Raises unless a device can have this name."""
@@ -208,7 +215,7 @@ class Devices:
             devices = [_device(entry) for entry in entries]
             for at in [_find(devices, device) for device in ids]:
                 devices[at].check_remove()
-                entries[at] = _entry(replace(devices[at], spaces={}, clients=(), removed=self._stamp()))
+                entries[at] = _entry(replace(devices[at], spaces={}, clients=(), renaming={}, removed=self._stamp()))
 
     def _change(self, device: str, change: Callable[[Device], Device]) -> Device:
         with self._file.changing() as entries:
@@ -224,7 +231,8 @@ class Devices:
 
 def _device(entry: dict) -> Device:
     spaces = {space["id"]: tuple(space["permissions"]) for space in entry.get("spaces") or ()}
-    return Device(**{**entry, "spaces": spaces, "clients": tuple(entry.get("clients") or ()), "public_folders": tuple(entry.get("public_folders") or ())})
+    renaming = {client["id"]: client["name"] for client in entry.get("renaming") or ()}
+    return Device(**{**entry, "spaces": spaces, "renaming": renaming, "clients": tuple(entry.get("clients") or ()), "public_folders": tuple(entry.get("public_folders") or ())})
 
 
 def _entry(device: Device) -> dict:
@@ -235,6 +243,8 @@ def _entry(device: Device) -> dict:
         kept["clients"] = list(device.clients)
     if device.public_folders:
         kept["public_folders"] = list(device.public_folders)
+    if device.renaming:
+        kept["renaming"] = [{"id": client, "name": name} for client, name in device.renaming.items()]
     return kept
 
 

@@ -92,6 +92,7 @@ def _start() -> tuple[Service, socket.socket, socket.socket, Path, tuple[str, ..
         starting.make_devices(instance, users, devices, connect.own_device())
     except DeviceError as error:
         raise StartError(f"can't name the device that knowr runs on: {error}") from None
+    starting.finish_renames(clients, devices)
     bootstrap(users, clients, devices)
     port_text = os.environ.get("KNOWR_PORT", str(PORT))
     if not port_text.isdigit() or not 0 < int(port_text) < 65536:

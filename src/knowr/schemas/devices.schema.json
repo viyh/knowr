@@ -46,6 +46,19 @@
             "description": "Folders whose files other people can read, such as a public repository. ~ is the user's home folder.",
             "items": {"type": "string", "title": "a folder's whole path, such as ~/src/kiln-app", "pattern": "^[~/]"}
           },
+          "renaming": {
+            "type": "array",
+            "description": "The names that clients on it still get, while it's being renamed.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "name"],
+              "properties": {
+                "id": {"type": "string", "title": "a client's ID", "pattern": "^c_[a-z0-9]{12}$"},
+                "name": {"type": "string", "title": "lowercase letters, digits, dots, and dashes", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"}
+              }
+            }
+          },
           "removed": {"$ref": "#/$defs/timestamp", "description": "When it was removed. It's kept for the names of the sources it sent."}
         }
       }

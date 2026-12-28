@@ -1,8 +1,10 @@
-"""What each start makes sure of: that there's an owner, a device that knowr runs on, and a space for each device."""
+"""What each start makes sure of: that there's an owner, a device that knowr runs on, and a space for each device, and that
+a device that was being renamed has all of its clients' new names."""
 
 import logging
 
 from knowr import settings
+from knowr.clients import Clients
 from knowr.devices import Devices
 from knowr.instance import FIRST_SPACE, RESERVED, Instance, free_name
 from knowr.places import make_own
@@ -33,3 +35,11 @@ def make_devices(instance: Instance, users: Users, devices: Devices, name: str |
     if here.space is None and default in instance.spaces() and default not in devices.owned() and not any(default in user.spaces for user in users.all() if user.id != owner.id):
         devices.set_up(here.id, default)
     make_own(instance, users, devices)
+
+
+def finish_renames(clients: Clients, devices: Devices) -> None:
+    """Gives the clients on each device that was renamed the names they still get."""
+    for device in devices.all():
+        if device.renaming:
+            clients.rename(device.renaming)
+            devices.renamed(device.id)

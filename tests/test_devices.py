@@ -2,6 +2,7 @@
 
 import json
 import stat
+from unittest.mock import Mock
 
 import pytest
 
@@ -11,7 +12,7 @@ from knowr.devices import DeviceError, Devices
 from knowr.git import Repo
 from knowr.instance import Instance
 from knowr.service import ApiError
-from knowr.starting import make_devices
+from knowr.starting import finish_renames, make_devices
 from knowr.users import Users
 from tests.conftest import serving
 
@@ -55,6 +56,25 @@ def test_a_client_on_no_device_can_do_nothing(setup):
     assert again.devices.of(client.id) is None and not again.callers.find(token, False).may("ask", again.devices.here().space)
     with pytest.raises(ApiError, match="isn't on a device; remove it, and add it again"):
         again.change_client(client, owner, {}, ["ask"])
+
+
+@pytest.mark.parametrize("cut", ["before the clients", "after the clients"])
+def test_a_rename_thats_cut_off_is_finished_once(setup, monkeypatch, cut):
+    service, owner = setup
+    for name in ("lap-codex", "lap-old-codex", "mine"):
+        service.add_client(name, "agent", owner, {}, ["ask"], "lap")
+    device, names = service.devices.get("lap"), lambda: sorted(client.name for client in service.clients.all())
+    with monkeypatch.context() as patch:
+        patch.setattr(*((service.clients, "rename") if cut.startswith("before") else (service.devices, "renamed")), Mock(side_effect=OSError("no space left")))
+        with pytest.raises(OSError, match="no space left"):
+            service.rename_device(device, "lap-old")
+    assert names() == (["lap-codex", "lap-old-codex", "mine"] if cut.startswith("before") else ["lap-old-codex", "lap-old-old-codex", "mine"])
+    finish_renames(service.clients, service.devices)
+    assert names() == ["lap-old-codex", "lap-old-old-codex", "mine"] and service.devices.get("lap-old").renaming == {}
+    service.rename_device(device, "lap-old")
+    assert names() == ["lap-old-codex", "lap-old-old-codex", "mine"]
+    service.rename_device(device, "lap")
+    assert names() == ["lap-codex", "lap-old-codex", "mine"]
 
 
 def on(devices, client: str, user, name: str):

@@ -10,7 +10,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, links, models, places, review, searching, settings, settle, vacuum
+from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, links, models, places, review, searching, settings, settle, starting, vacuum
 from knowr.activity import Activity
 from knowr.allowance import Allowance
 from knowr.ask import Answer, answer, summary
@@ -324,18 +324,17 @@ class Service:
     def check_rename(self, device: Device, name: str) -> None:
         """Raises unless a device can have this name, and its clients too."""
         self.devices.check_rename(device, name)
-        if device.name:
-            self.clients.check_rename(device.clients, device.name, name)
+        self.clients.renamed(device.clients, device.name, name)
 
     def rename_device(self, device: Device, name: str) -> Device:
         """Gives a device another name, and its clients whose names start with it, so that connecting it again finds
         them."""
         with self._lock:
+            starting.finish_renames(self.clients, self.devices)
             device = self.devices.get(device.id)
-            self.check_rename(device, name)
-            if device.name:
-                self.clients.rename(device.clients, device.name, name)
-            return self.devices.rename(device.id, name)
+            self.devices.rename(device.id, name, self.clients.renamed(device.clients, device.name, name))
+            starting.finish_renames(self.clients, self.devices)
+            return self.devices.get(device.id)
 
     def _named(self, user: User, spaces: Iterable[str]) -> list[str | None]:
         """The IDs of spaces that a user can use, from their names or IDs, or user for their own. None stands for a
