@@ -46,6 +46,11 @@ class Device:
         """The spaces it has, its own first, with its permissions in each."""
         return {**({self.space: IN_SPACE} if self.space else {}), **self.spaces}
 
+    def check_remove(self) -> None:
+        """Raises unless the device can be removed."""
+        if self.here:
+            raise DeviceError("knowr runs on this device, so it can't be removed")
+
     def public(self, folder: str) -> str | None:
         """The public folder that a folder is or is in, however it's typed, the outermost if several hold it, or None."""
         return min((marked for marked in self.public_folders if within(folder, marked)), key=len, default=None)
@@ -202,8 +207,7 @@ class Devices:
         with self._file.changing() as entries:
             devices = [_device(entry) for entry in entries]
             for at in [_find(devices, device) for device in ids]:
-                if devices[at].here:
-                    raise DeviceError("knowr runs on this device, so it can't be removed")
+                devices[at].check_remove()
                 entries[at] = _entry(replace(devices[at], spaces={}, clients=(), removed=self._stamp()))
 
     def _change(self, device: str, change: Callable[[Device], Device]) -> Device:

@@ -198,7 +198,7 @@ class Service:
     def add_client(self, name: str, kind: str, user: User, spaces: Mapping[str, Sequence[str]], every_space: Sequence[str] = (), device: str | None = None, **more: Any) -> tuple[Client, str]:
         """Adds a client to the user's device with this name, with these permissions in each of these spaces of the
         device's, and in every other it gets, and returns it with its token. A device that there isn't yet is made, and
-        gets the spaces named."""
+        gets the spaces named that the client can use."""
         self.clients.check(name, kind, user.id, spaces, every_space, **more)
         with self._lock:
             found = self.devices.find(user, device)
@@ -209,7 +209,7 @@ class Service:
             else:
                 self._shareable(None, others)
                 found = self.devices.made(user, device)
-                self.devices.give(found.id, {space: in_space(permissions) for space, permissions in others.items() if space not in found.spaces})
+                self.devices.give(found.id, {space: in_space(permissions) for space, permissions in others.items() if permissions and space not in found.spaces})
             places.make_own(self.instance, self.users, self.devices)
             found = self.devices.get(found.id)
             client, token = self.clients.add(name, kind, user.id, {space or found.space: permissions for space, permissions in given.items()}, every_space, **more)
@@ -369,10 +369,11 @@ class Service:
         return [self.shown_device(device) for device in self.devices.all() if user in (None, device.user)]
 
     def remove_device(self, device: Device) -> list[str]:
-        """Removes a device with its clients, and returns their names. What they sent stays."""
-        self.devices.remove(device.id)
+        """Removes a device after its clients, and returns their names. What they sent stays."""
+        device.check_remove()
         names = [client.name for client in self.clients.all() if client.id in device.clients]
         self.remove_clients(device.clients)
+        self.devices.remove(device.id)
         return names
 
     def distilling(self) -> dict:

@@ -13,6 +13,7 @@ from knowr.instance import Instance
 from knowr.moving import place
 from knowr.permissions import CLIENT_TYPES
 from knowr.users import Users
+from tests.conftest import serving
 
 OWN = "knowr's own device"
 
@@ -26,6 +27,13 @@ def kept(tmp_path):
     users = Users(instance.users_file, owned=devices.owned)
     users.add("sam", admin=True, member="local")
     return users, clients, devices, lambda name=None: place(instance, users, clients, devices, name)
+
+
+@pytest.fixture
+def setup(kept, tmp_path):
+    """A service, without its listeners, and its owner."""
+    service = serving(Instance(tmp_path / "data", tmp_path / "cache"))
+    return service, service.users.owner()
 
 
 def held(clients, devices, **more) -> dict[str, list[str]]:
@@ -164,6 +172,39 @@ def test_devices_over_the_api(served):
     assert served.local("POST", "/v0/admin/devices/shed", {"name": "desk"}).status == 404
     text = (served.root / "data" / "devices.yaml").read_text()
     assert files.parse_yaml(text, "devices", "devices.yaml") and "removed:" in text
+
+
+def test_a_device_goes_after_its_clients(setup, monkeypatch):
+    """If it's stopped halfway, their tokens don't work any more, and the device is still there to remove."""
+    service, owner = setup
+    client, token = service.add_client("codex-desk", "agent", owner, {}, ["ask"], "desk")
+    desk, here = service.devices.of(client.id), service.devices.here()
+    own, _ = service.add_client("codex", "agent", owner, {}, ["ask"])
+
+    def stopped(*ids):
+        raise OSError("stopped")
+
+    monkeypatch.setattr(service.devices, "remove", stopped)
+    with pytest.raises(OSError, match="stopped"):
+        service.remove_device(desk)
+    monkeypatch.undo()
+    assert service.clients.verify(token) is None and service.devices.get("desk").clients == ()
+    assert service.remove_device(service.devices.get("desk")) == [] and service.devices.find(owner, "desk") is None
+    with pytest.raises(DeviceError, match="knowr runs on this device"):
+        service.remove_device(service.devices.here())
+    assert service.devices.here().clients == (own.id,) and service.devices.here().id == here.id and service.clients.get(own.id)
+
+
+def test_a_new_device_gets_only_the_spaces_its_client_can_use(served):
+    for name in ("kiln-app", "glazes"):
+        assert served.cli("space", "create", name).returncode == 0
+    added = served.local("POST", "/v0/admin/clients", {"name": "codex-desk", "device": "desk", "spaces": {"kiln-app": [], "glazes": ["ask"]}, "every_space": ["ask", "tell"]})
+    assert added.status == 200 and added.body["client"]["spaces"] == {"glazes": ["ask"], "kiln-app": []}
+    [desk] = [device for device in served.local("GET", "/v0/admin/devices").body["devices"] if device["name"] == "desk"]
+    assert (desk["space"], desk["spaces"]) == ("desk", {"glazes": ["ask"]})
+    asks = lambda: [served.http("POST", f"/v0/s/{space}/ask", {"query": "kiln"}, token=added.body["token"]).status for space in ("desk", "glazes", "kiln-app")]
+    assert asks() == [200, 200, 404]
+    assert served.cli("device", "set", "desk", "--space", "kiln-app").returncode == 0 and asks() == [200, 200, 404]
 
 
 def test_a_vacuum_with_no_device_named_can_only_send_from_knowrs_own(served):
