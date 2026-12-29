@@ -1,7 +1,7 @@
 """The spaces that a question is answered from when it names none, in the order their rules come. Each device has a space
 of its own, which is made with it."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -23,7 +23,9 @@ KINDS = ("device", "shared", "user")
 @dataclass(frozen=True)
 class Place:
     """A space that a caller asks, or a copy of one. rules says whether its rules are rules here. For a copy, kept_on says
-    which device keeps it, and checked when that one last said it's current."""
+    which device keeps it, and checked when that one last said it's current. shared_by has the ID that the space's sources
+    have for the asking device, or None if they have none for it, when its own space is asked too: what the space has only
+    from there is left out."""
 
     index: Index
     id: str
@@ -32,16 +34,21 @@ class Place:
     rules: bool = True
     kept_on: str | None = None
     checked: datetime | None = None
+    shared_by: tuple[str | None, ...] = ()
 
 
 def reads(service: "Service", caller: Caller) -> list[Place]:
     """What a client on a device asks when it names no space: every space it may ask there, the device's own first, then
     shared ones by name, then the user's own, with the copies of other knowrs' in their places. Anyone else asks their
-    default, so there's none here."""
+    default, so there's none here. What the device shared itself is found in its own space, so it's left out of the rest."""
     if caller.client is None or caller.device is None:
         return []
     found = [place(service, service.instance.space(space)) for space in service.instance.spaces() if caller.may(ASK, space)]
-    found += map(copied, service.copies(caller))
+    if any(one.id == caller.device.space for one in found):
+        found = [replace(one, shared_by=(None if caller.device.here else caller.device.id,)) if one.kind == "shared" else one for one in found]
+        found += [replace(copied(copy), shared_by=(copy.index.space.copied_for,)) if copy.index.space.copied_for else copied(copy) for copy in service.copies(caller)]
+    else:
+        found += map(copied, service.copies(caller))
     return sorted(found, key=lambda one: (KINDS.index(one.kind), one.name))
 
 

@@ -4,12 +4,12 @@ import json
 
 import pytest
 
-from knowr import changes, erase, review
+from knowr import changes
 from knowr.callers import Caller
 from knowr.client import RemoteClient, ServiceError
 from knowr.instance import Space
 from tests.conftest import serving
-from tests.test_sharing import CONES, FERNS, POSTGRES, PROJECT, RANGE, SQLITE, Sharing, texts
+from tests.test_sharing import FERNS, PAGE, POSTGRES, PROJECT, RANGE, SQLITE, Sharing, texts
 
 
 class Laptop(Sharing):
@@ -28,12 +28,12 @@ class Laptop(Sharing):
         self.service.share()
         self.service.links.update()
 
-    def distilled(self) -> None:
+    def distilled(self, page: str = PAGE) -> None:
         """Has the other knowr make a claim of each line that waits there."""
         [source] = self.queued()
         sheet = json.loads(self.server.cli("distill", "--space", PROJECT).stdout)
         lines = [line.removeprefix("- ") for line in source["text"].splitlines()]
-        start = {"op": "create_page", "page": "pages/reference/kiln-app.md", "kind": "reference", "title": "Kiln app", "sections": ["Setup"], "keywords": None}
+        start = {"op": "create_page", "page": page, "kind": "reference", "title": "Kiln app", "sections": ["Setup"], "keywords": None}
         add = lambda text, line: {"op": "add_claim", "page": start["page"], "section": "Setup", "text": text, "sources": [{"source": "s1", "from": line, "to": line}], "valid_from": None, "valid_until": None}
         made = {"schema": "knowr.operations/0", "worksheet": sheet["worksheet"], "summary": "Changes", "operations": [start, *(add(text, line) for line, text in enumerate(lines, start=1))], "skipped": []}
         done = self.server.cli("distill", "--space", PROJECT, "--worksheet", sheet["worksheet"], "--ops", "-", input=json.dumps(made))
@@ -230,3 +230,26 @@ def test_nothing_is_shared_once_the_link_is_gone(laptop):
     laptop.service.links.remove(laptop.service.links.all()[0].id)
     laptop.share()
     assert laptop.queued() == [] and laptop.service.sharing_with(laptop.owner.user)["sharing"] == []
+
+
+def test_a_search_leaves_out_what_came_back_in_a_copy(laptop, server, instance):
+    agent, own = laptop.agent(), laptop.own().name
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.share()
+    laptop.distilled()
+    assert server.cli("tell", "-", "--space", PROJECT, input=f"{RANGE}\n").returncode == 0
+    laptop.distilled("pages/reference/kiln-app/cones.md")
+    laptop.share()
+    assert sorted(laptop.finds(agent, "kiln app")) == sorted([(own, SQLITE), (PROJECT, RANGE)])
+    assert (PROJECT, SQLITE) in laptop.finds(agent, "kiln app", PROJECT)
+    server.stop()
+    again = serving(instance)
+    assert sorted(Sharing.finds(_on(again, laptop), agent, "kiln app")) == sorted([(own, SQLITE), (PROJECT, RANGE)]), "without the other knowr"
+    again.close()
+
+
+def _on(service, laptop) -> Laptop:
+    """The same laptop, with its service started again."""
+    other = object.__new__(Laptop)
+    other.__dict__.update(laptop.__dict__, service=service)
+    return other

@@ -349,7 +349,7 @@ async def copy_endpoint(request: Request) -> Response:
         here = service.devices.here()
         assert here is not None
         with service.index(space).reading() as snapshot:
-            return copies.packed(copies.contents(snapshot, service.devices.kind(space.id), space.senders.name, here))
+            return copies.packed(copies.contents(snapshot, service.devices.kind(space.id), space.senders.name, here, _context(request)[1].device))
 
     body, etag = await run_in_threadpool(made)
     headers = {"ETag": etag, "Cache-Control": "no-store"}

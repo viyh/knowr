@@ -29,6 +29,7 @@
         "name": {"anyOf": [{"$ref": "#/$defs/line"}, {"type": "null"}], "description": "Null until something on it connects."}
       }
     },
+    "for": {"$ref": "#/$defs/line", "description": "The ID, among the sources' devices, of the one that the copy is for."},
     "ask": {
       "type": "object",
       "additionalProperties": false,

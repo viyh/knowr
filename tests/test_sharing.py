@@ -11,6 +11,7 @@ from knowr.service import ApiError
 from knowr.settings import SettingsError
 from knowr.sharing import Page, Shared
 from tests.conftest import serving
+from tests.test_index import commit
 from tests.test_operations import skip_rest
 
 PROJECT = "kiln-app"
@@ -103,6 +104,18 @@ class Sharing:
     def learn_from(self, space, change: str, lines: list[str]) -> list[str]:
         start = [] if (space.root / PAGE).exists() else [{"op": "create_page", "page": PAGE, "kind": "reference", "title": "Kiln app", "sections": ["Setup"], "keywords": None}]
         return self.distill(space, change, *start, *(adds(text, line) for line, text in enumerate(lines, start=1)))["added"]
+
+    def agent(self, every_space=("ask", "tell"), **spaces) -> Caller:
+        """An agent on the device that knowr runs on."""
+        user = self.service.users.owner()
+        client, _ = self.service.add_client("codex", "agent", user, spaces, every_space)
+        return Caller(user, client, device=self.service.devices.of(client.id))
+
+    def finds(self, caller: Caller, query: str, which: str = "_", **more) -> list[tuple[str, str]]:
+        """The space and text of each thing that a caller's question finds."""
+        answer = self.service.ask(self.service.asked(which, caller), query, None, False, None, device=caller.device, **more)
+        names = self.service.instance.spaces() | {copy.index.space.id: copy.index.space.name for copy in self.service.links.copies()}
+        return [(names[item.space], item.text.removeprefix("- ")) for item in answer.shown]
 
     def said(self, space=None) -> set[str]:
         with self.service.index(space or self.space).reading() as snapshot:
@@ -551,3 +564,45 @@ def test_the_command_shows_and_changes_how_devices_share(served):
     assert "Automatic" in served.cli("sharing", "set", "default", "--space", "wheel-app").stdout
     assert "Nothing waits" in served.cli("sharing", "approve", "wheel-app").stdout
     assert "has no claim" in served.cli("sharing", "keep", "wheel-app", "k000000").stderr
+
+
+def test_a_search_leaves_out_what_the_device_shared_itself(sharing):
+    agent, own = sharing.agent(), sharing.own().name
+    sharing.learn(sharing.own(), SQLITE)
+    sharing.share()
+    assert sharing.finds(agent, "kiln glazes SQLite") == [(own, SQLITE)], "while its page waits"
+    sharing.arrive()
+    assert sharing.finds(agent, "kiln glazes SQLite") == [(own, SQLITE)]
+    assert sharing.finds(agent, "kiln glazes SQLite", min_terms=2) == [(own, SQLITE)]
+    assert sharing.finds(agent, "kiln glazes SQLite", PROJECT) == [(PROJECT, SQLITE)], "the space has it when it's named"
+
+
+def test_a_search_finds_what_another_device_shared(sharing):
+    agent = sharing.agent()
+    sharing.learn(sharing.own("laptop2"), RANGE)
+    sharing.share()
+    assert (PROJECT, RANGE) in sharing.finds(agent, "kiln cones")
+    sharing.arrive()
+    assert sharing.finds(agent, "kiln cones") == [(PROJECT, RANGE)]
+
+
+def test_a_search_finds_a_shared_claim_that_has_another_source_or_that_a_person_wrote_over(sharing):
+    agent = sharing.agent()
+    sharing.learn(sharing.own(), SQLITE, RANGE)
+    sharing.share()
+    sqlite, _ = sharing.arrive()
+    change = sharing.tell(sharing.space, f"{SQLITE}\n")
+    sharing.distill(sharing.space, change, {"op": "add_source", "claim": sqlite, "sources": [cite(1)]})
+    page = (sharing.space.root / PAGE).read_text()
+    commit(sharing.space, {PAGE: page.replace(RANGE, "The kiln app lists cones from 022 to 12.")}, day="2030-01-01")
+    sharing.service.refresh(sharing.space)
+    found = sharing.finds(agent, "kiln app")
+    assert (PROJECT, SQLITE) in found and (PROJECT, "The kiln app lists cones from 022 to 12.") in found
+
+
+def test_an_agent_that_cant_ask_its_devices_own_space_finds_what_the_shared_one_has(sharing):
+    agent = sharing.agent(**{sharing.own().id: ()})
+    sharing.learn(sharing.own(), SQLITE)
+    sharing.share()
+    sharing.arrive()
+    assert sharing.finds(agent, "kiln glazes SQLite") == [(PROJECT, SQLITE)]

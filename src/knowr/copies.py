@@ -46,9 +46,9 @@ def packed(copy: dict) -> tuple[bytes, str]:
     return body, f'"{hashlib.sha256(body).hexdigest()}"'
 
 
-def contents(snapshot: Snapshot, kind: str, name: Callable[[str | None], str], here: Device) -> dict:
+def contents(snapshot: Snapshot, kind: str, name: Callable[[str | None], str], here: Device, made_for: Device | None = None) -> dict:
     """What a copy of a space holds. kind says whether it's a user's own or shared, name what to call who sent a source,
-    and here which device keeps the space."""
+    here which device keeps the space, and made_for which one the copy is for."""
     con, config = snapshot.con, snapshot.config
     rows = con.execute(
         """
@@ -79,6 +79,7 @@ def contents(snapshot: Snapshot, kind: str, name: Callable[[str | None], str], h
         "schema": SCHEMA,
         "space": {"id": snapshot.space.id, "name": snapshot.space.name, "kind": kind, "description": config["description"]},
         "device": {"id": here.id, "name": here.name},
+        **({"for": made_for.id} if made_for else {}),
         "ask": {"default_budget": config["ask"]["default_budget"]},
         "map": {key: config["map"][key] for key in ("enabled", "keywords", "summary")},
         "user_files": sorted(snapshot.user_files),
@@ -217,7 +218,7 @@ class CopyIndex(Index):
             self._update_vectors(con, model, _model_name(model))
             con.execute(FTS)
             self._update_keywords(con, config["map"])
-            meta = {"copy": json.dumps(copy, ensure_ascii=False), "main": etag or "", "name": copy["space"]["name"], "kind": copy["space"]["kind"], "kept_on": copy["device"]["name"] or "another device", "config": json.dumps(config, sort_keys=True), "user_files": json.dumps(copy["user_files"]), "model": _model_name(model), "checked": when.astimezone(UTC).isoformat()}
+            meta = {"copy": json.dumps(copy, ensure_ascii=False), "main": etag or "", "name": copy["space"]["name"], "kind": copy["space"]["kind"], "kept_on": copy["device"]["name"] or "another device", "for": copy.get("for", ""), "config": json.dumps(config, sort_keys=True), "user_files": json.dumps(copy["user_files"]), "model": _model_name(model), "checked": when.astimezone(UTC).isoformat()}
             con.executemany("INSERT INTO meta VALUES (?, ?)", list(meta.items()))
             con.commit()
             con.close()
@@ -266,7 +267,7 @@ class CopyIndex(Index):
             return {}
         meta = dict(self._open().execute("SELECT key, value FROM meta WHERE key <> 'copy'").fetchall())
         if "main" in meta:
-            self.space = Copied(self.space.id, meta["name"], meta["kind"], meta["kept_on"])
+            self.space = Copied(self.space.id, meta["name"], meta["kind"], meta["kept_on"], meta.get("for") or None)
         return meta
 
     def _refresh(self) -> None:

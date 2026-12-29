@@ -12,7 +12,7 @@ from itertools import zip_longest
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from knowr import edits, projects
+from knowr import edits, projects, sharing
 from knowr.changes import first_line
 from knowr.index import Index, Snapshot, local_time, stored_time
 from knowr.instance import is_page_path
@@ -108,6 +108,7 @@ class Read:
     rules: bool
     kept_on: str | None
     checked: datetime | None = None
+    shared_by: tuple[str | None, ...] = ()
     project: projects.Project | None = None
 
 
@@ -121,7 +122,7 @@ def _reading(places: "Index | Sequence[Place]") -> Iterator[list[Read]]:
         return
     with ExitStack() as stack:
         found = {place.id: stack.enter_context(place.index.reading()) for place in sorted(places, key=lambda place: place.id)}
-        yield [Read(found[place.id], place.id, place.name, place.kind, place.rules, place.kept_on, place.checked) for place in places]
+        yield [Read(found[place.id], place.id, place.name, place.kind, place.rules, place.kept_on, place.checked, place.shared_by) for place in places]
 
 
 def _labels(reads: list[Read]) -> dict[str, str]:
@@ -424,10 +425,10 @@ def _look(read: Read, query: str, min_terms: int, narrow: Narrow, model: Model |
     snapshot, project, notes = read.snapshot, read.project, min_terms > 1
     sources = snapshot.config["ask"]["include_queued"] or narrow.show == "queued"
     look = Look((_exact if narrow.exact else _match)(snapshot, query, sources, narrow.archived), asked=project if project and project.asked(query) else None)
-    match, narrowed = look.match, _keeps(snapshot, narrow)
+    match, narrowed, own = look.match, _keeps(snapshot, narrow), _from_here(read)
 
     def keeps(item: Item) -> bool:
-        return narrowed(item) and (not public or bool(project and project.holds(item.page, item.claim_id, item.raw_path)))
+        return narrowed(item) and (item.claim_id or item.raw_path) not in own and (not public or bool(project and project.holds(item.page, item.claim_id, item.raw_path)))
 
     match.items = [item for item in match.items if keeps(item)]
     if look.asked:
@@ -441,6 +442,24 @@ def _look(read: Read, query: str, min_terms: int, narrow: Narrow, model: Model |
     for item in [*match.items, *(look.near or [])]:
         item.space = read.id
     return look
+
+
+def _from_here(read: Read) -> set[str]:
+    """The claims and queued sources that a space has only because the asking device shared them, so its own space has them
+    too. A claim that a person wrote over, or that disputes another, isn't one."""
+    if not read.shared_by:
+        return set()
+    [device] = read.shared_by
+    rows = read.snapshot.con.execute(
+        """
+        WITH shared AS (SELECT path, status FROM raw_source WHERE origin_preset = ? AND origin_device IS NOT DISTINCT FROM ?)
+        SELECT claim_id FROM claim_source JOIN kept_claim USING (claim_id) WHERE edited IS NULL AND len(coalesce(disputes, [])) = 0
+        GROUP BY claim_id HAVING bool_and(raw_path IN (SELECT path FROM shared))
+        UNION ALL SELECT path FROM shared WHERE status <> 'applied'
+        """,
+        [sharing.PRESET, device],
+    ).fetchall()
+    return {name for (name,) in rows}
 
 
 def _together(reads: list[Read], looks: list[Look], cutoff: float, notes: bool) -> list[Item]:

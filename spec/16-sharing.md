@@ -52,6 +52,8 @@ What a device shares is one source in the space, whose versions follow the page.
 
 In read-only mode, nothing is shared until it's off.
 
+A device finds what it shared in its own space, so when it searches all its spaces, the same from a shared one is left out ([10-ask.md](10-ask.md#several-spaces)).
+
 ## Over a link
 
 A device with a knowr of its own shares with the spaces that a linked knowr keeps ([15-copies.md](15-copies.md#links)), as the device that knowr runs on. The knowr that has the device's own space decides what goes, so [how it shares](#how-a-device-shares) with such a space is set there, and the other knowr only has the device's `tell`, which stops it.

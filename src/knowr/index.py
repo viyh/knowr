@@ -271,12 +271,14 @@ def claim_states(page: Page) -> dict[str, ClaimState]:
 
 @dataclass(frozen=True)
 class Copied:
-    """A space that another knowr keeps, as far as an index of a copy needs it. kept_on names that knowr's device."""
+    """A space that another knowr keeps, as far as an index of a copy needs it. kept_on names that knowr's device,
+    and copied_for has the ID there of the one that the copy is for."""
 
     id: str
     name: str
     kind: str = "shared"
     kept_on: str = ""
+    copied_for: str | None = None
 
 
 @dataclass(frozen=True)

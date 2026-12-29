@@ -53,6 +53,7 @@ An agent on a device gets several spaces: the device's own, those shared with it
 
 - **Which space:** each page's path has its space's name in front, in a heading, a map, and the "More" line: `## kiln-app: pages/reference/glazes.md: Glazes (reference)`.
 - **Order:** closeness in meaning is compared across spaces, and so are the 20 closest claims and the limit for weak matches. How well words match can't be compared, so each space ranks its own matches by words, and the lists are merged by rank. Where ranks are equal, the claim closer in meaning comes first, and one that belongs to the session's project counts 1.25 times as close. With no search model, the higher score comes first. A map's pages are merged by rank too.
+- **What the device shared itself** ([16-sharing.md](16-sharing.md)) is found in its own space, so a search leaves out the same in a shared one: a claim whose every source is that device's page, and that page while it waits. A claim there that a person wrote over, or that disputes another, stays, and so does everything when a space is named, or the device's own isn't asked. The map, a page, and `as_of` leave nothing out.
 - **"Not mentioned anywhere"** lists the words that none of the spaces has.
 - **`page`** is looked up in each space. If more than one has it, the answer is an error that names them, and the request has to name one.
 - **`as_of`** ranks the claims of every space together.

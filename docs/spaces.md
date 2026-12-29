@@ -168,7 +168,7 @@ laptop1 keeps the knowledge. laptop2 has a knowr of its own, so it works on a tr
 
 ## Where agents ask and tell
 
-- **An agent asks every space its device can,** all at once, and each page it's given says which space it's in. Where rules disagree, the `device` space's come first, then a `shared` one's, then the `user` space's. It can also ask only one, by its name.
+- **An agent asks every space its device can,** all at once, and each page it's given says which space it's in. What the device shared itself comes from its own space, not twice. Where rules disagree, the `device` space's come first, then a `shared` one's, then the `user` space's. It can also ask only one, by its name.
 - **An agent tells its device's own space,** unless it names another where the device can `tell`. `device` and `user` name the device's own space and yours.
 - **You,** in the web UI and with `knowr`, use your [default space](maintaining.md#rename-a-space-or-choose-your-default), unless you choose another.
 - **[The vacuum](vacuum.md)** collects into its device's own space, unless its `space` names another, or [its list gives a file one](vacuum.md#choose-where-files-go).
