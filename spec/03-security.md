@@ -61,7 +61,7 @@ A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12
 
 A device is a laptop, a server, or anything else that a user's agents and vacuums run on, in `/data/devices.yaml` (mode 0600): an ID (`d_` and 12 random letters and digits) that never changes, a name, the user it belongs to, when it was added, its own space, the other spaces it gets and its permissions in each, the clients on it, and its public folders. The same file names the space that's each user's own.
 
-- **What it can do:** `permissions` in each space it gets: `ask`, `tell`, or both (`knowr device set DEVICE --space S [--allow PERMISSION]...`, `ask` without one, and `--no-space S`). In its own space, it always has both. Its user picks from the spaces they have a role in. Another device's own space can't be one of them.
+- **What it can do:** `permissions` in each space it gets: `ask`, `tell`, or both (`knowr device set DEVICE --space S [--allow PERMISSION]...`, and `--no-space S`). Without `--allow`, that's both in a shared space, and `ask` in its user's own. In its own space, it always has both. Its user picks from the spaces they have a role in. Another device's own space can't be one of them.
 - **What a client on it can do** in a space is what both have there. `view` and `copy` need the device's `ask`, `rules` and `vacuum` need its `tell`, and `distill`, which also shows what was told there, needs both. A user's role is needed for the same ones.
 - **A client on it** has the spaces it gets, with the permissions the client was given in each (`knowr client set`). A space that the device gets later is a new one to the client, unless it was set for it before.
 - **Its public folders** (`public_folders`) are those whose files other people can read (`knowr device set DEVICE --public-folder FOLDER`, `--no-public-folder FOLDER`), such as a public repository's. Each is a whole path, with `~` for a home folder. Paths are compared without regard to capitals or to how an accent is written, since not every system tells those apart. In a session in one, or in a folder inside it, the hooks bring only what belongs there ([10-ask.md](10-ask.md#the-sessions-project)).
@@ -130,9 +130,9 @@ Unstable: users other than the owner, roles, priorities, sharing, and team space
 
 A deterministic check finds likely personal data: email addresses, phone numbers, IP addresses (but loopback, unspecified, and documentation ranges), home paths such as `/Users/<name>` and `/home/<name>`, and hostnames ending in `.local`. It catches likely leaks into a shared space; it can't show there are none.
 - **At intake,** it checks each source and its note, and the space's `personal_data` mode for the kind decides, so nothing it catches is stored as sent ([09-review.md](09-review.md)):
-  - `redact`: the value becomes a marker naming its kind, such as `[redacted email address]`, and the envelope lists the kinds redacted. The default in a team space.
+  - `redact`: the value becomes a marker naming its kind, such as `[redacted email address]`, and the envelope lists the kinds redacted. The default in a team space, and for email addresses and phone numbers in any other shared one.
   - `approve`: the tell is refused (422, reason `personal_data`, with each kind and line) until it's sent again with `confirm_personal_data`, which an agent sets only after the person it's about agrees. A vacuumed source has no one to ask, so it's redacted. The envelope lists the kinds confirmed.
-  - `allow`: stored as sent. The default in a personal space.
+  - `allow`: stored as sent. The default for the rest.
   - Lint, defrag, and check sources only name what's already in the space and aren't checked.
 - **In a share,** it runs where the share starts, before anything is sent; a share the person confirms is sent with `confirm_personal_data`.
 

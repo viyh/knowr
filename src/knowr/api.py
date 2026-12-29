@@ -339,9 +339,12 @@ async def copy_endpoint(request: Request) -> Response:
 
 @records("space", "create")
 async def new_space(request: Request) -> JSONResponse:
-    """Makes a shared space, which only an administrator can, or with user, one that's the user's own."""
+    """Makes a shared space, which only an administrator can, for these devices of theirs, or with user, one that's the
+    user's own."""
     service, caller = _context(request)
-    body = _fields(await _body(request), {"name": (str,), "description": (str,), "team": (bool,), "user": (bool,)})
+    body = _fields(await _body(request), {"name": (str,), "description": (str,), "team": (bool,), "user": (bool,), "devices": (list,)})
+    if not all(isinstance(device, str) for device in body.get("devices") or ()):
+        raise ApiError(400, "devices is a list of names or IDs")
     if not body.get("user") and not caller.may(ADMIN):
         raise ApiError(403, "only an administrator can make a space for others; for one of your own, use --user")
     if body.get("name") is None:
@@ -350,11 +353,11 @@ async def new_space(request: Request) -> JSONResponse:
     if description is not None and not 0 < len(description.strip()) <= 500:
         raise ApiError(400, "description must be 1 to 500 characters")
     try:
-        space = await run_in_threadpool(service.create_space, body["name"], description, bool(body.get("team")), caller, bool(body.get("user")))
+        space = await run_in_threadpool(service.create_space, body["name"], description, bool(body.get("team")), caller, bool(body.get("user")), body.get("devices") or ())
     except SpaceError as error:
         raise ApiError(409 if isinstance(error, SpaceTaken) else 400, str(error)) from None
     _about(request, space)
-    return JSONResponse({"id": space.id, "name": space.name, "description": " ".join(space.config["description"].split()), "team": bool(body.get("team")), "note": await run_in_threadpool(service.left_out, space.id, caller)})
+    return JSONResponse({"id": space.id, "name": space.name, "description": " ".join(space.config["description"].split()), "team": bool(body.get("team")), "devices": await run_in_threadpool(service.getting, space.id), "note": await run_in_threadpool(service.left_out, space.id, caller)})
 
 
 @records("space", "rename")
@@ -909,8 +912,8 @@ async def change_device(request: Request) -> JSONResponse:
     spaces, folders = body.get("spaces") or {}, body.get("public_folders")
     if not (body.get("name") or spaces) and folders is None:
         raise ApiError(400, "say which name, spaces, or public_folders it gets")
-    if not all(isinstance(permissions, list) and all(permission in IN_SPACE for permission in permissions) for permissions in spaces.values()):
-        raise ApiError(400, f"spaces has a list of permissions for each space, of {' and '.join(IN_SPACE)}, or an empty one to take it away")
+    if not all(permissions is None or (isinstance(permissions, list) and all(permission in IN_SPACE for permission in permissions)) for permissions in spaces.values()):
+        raise ApiError(400, f"spaces has a list of permissions for each space, of {' and '.join(IN_SPACE)}, an empty one to take it away, or null for what a device starts with there")
     if not all(isinstance(folder, str) for folder in folders or ()):
         raise ApiError(400, "public_folders is a list of folders")
     changed = device

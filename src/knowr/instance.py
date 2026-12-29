@@ -193,9 +193,9 @@ late_facts: history
 # numbers, IP addresses, home paths, and .local names. redact replaces the
 # value, approve asks the sender to confirm it, and allow keeps it.
 personal_data:
-  mode: {personal_data}
+  mode: {mode}
   # Modes for some kinds only: email, phone, ip, home_path, or local_name.
-  kinds: {}
+  kinds: {kinds}
   # Matches that don't count, as regular expressions, such as your team's own
   # email domain: '.*@example\\.com'.
   allow: []
@@ -405,12 +405,13 @@ class Instance:
         _, name = self.find(which)
         return Space(name, self.spaces_dir / name, self.cache)
 
-    def create_space(self, name: str, description: str | None = None, team: bool = False) -> "Space":
-        """Makes a new space; a team space redacts text that looks like personal data."""
+    def create_space(self, name: str, description: str | None = None, team: bool = False, shared: bool = False) -> "Space":
+        """Makes a new space. A team's redacts text that looks like personal data, and a shared one, email addresses and
+        phone numbers."""
         root = self.spaces_dir / _space_name(name)
         if root.exists():
             raise SpaceTaken(f"there's already a space named {name!r}")
-        create_space(root, description, team)
+        create_space(root, description, team, shared)
         return Space(name, root, self.cache)
 
     def rename_space(self, space: "Space", name: str) -> "Space":
@@ -616,12 +617,14 @@ def default_config(description: str | None = None, team: bool = False) -> str:
     return CONFIG_TEMPLATE.replace("{description}", json.dumps(" ".join(text.split()), ensure_ascii=False))
 
 
-def default_approvals(team: bool = False) -> str:
-    """A new space's approvals.yaml: a team space redacts text that looks like personal data."""
-    return APPROVALS_TEMPLATE.replace("{personal_data}", "redact" if team else "allow")
+def default_approvals(team: bool = False, shared: bool = False) -> str:
+    """A new space's approvals.yaml: a team space redacts text that looks like personal data, and a shared one, email
+    addresses and phone numbers."""
+    kinds = "{email: redact, phone: redact}" if shared and not team else "{}"
+    return APPROVALS_TEMPLATE.replace("{mode}", "redact" if team else "allow").replace("{kinds}", kinds)
 
 
-def create_space(root: Path, description: str | None = None, team: bool = False) -> None:
+def create_space(root: Path, description: str | None = None, team: bool = False, shared: bool = False) -> None:
     """Creates a space with default config and the approval rules, in one commit. Builds it aside, then moves it in place."""
     staging = root.parent / f".{root.name}.creating"
     if staging.exists():
@@ -630,7 +633,7 @@ def create_space(root: Path, description: str | None = None, team: bool = False)
     repo.init()
     (staging / ".knowr").mkdir()
     (staging / ".knowr" / "config.yaml").write_text(default_config(description, team))
-    (staging / ".knowr" / "approvals.yaml").write_text(default_approvals(team))
+    (staging / ".knowr" / "approvals.yaml").write_text(default_approvals(team, shared))
     (staging / SPACE_FILE).write_text(_space_file())
     with repo.write_lock():
         repo.commit_all(f"knowr: create space {root.name}")

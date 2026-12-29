@@ -6,7 +6,7 @@ A **space** is where knowledge is kept, and it decides who gets it. Everything k
 |---|---|---|
 | **`device`** | The one device it belongs to, which can ask it and tell it | With the device |
 | **`user`** | All of your devices, which can ask it; the one knowr runs on can tell it too | When you make it |
-| **`shared`** | The devices picked for it | When an administrator makes it |
+| **`shared`** | The one knowr runs on, and the devices picked for it | When an administrator makes it |
 
 knowr starts with one space, `me`, which is the `device` space of the device it runs on. With one device, that's all you need.
 
@@ -22,10 +22,10 @@ An agent can't tell that a space it doesn't get exists. Whoever administers a kn
 
 ```bash
 knowr space create everywhere --user
-knowr space create kiln-app
+knowr space create kiln-app --device laptop2
 ```
 
-`--user` makes your `user` space, which all of your devices can ask, new ones too. The one knowr runs on can also tell it, and another can once you [let it](#choose-what-a-device-can-do). Without `--user`, the space is `shared`, and no device gets it until you pick one.
+`--user` makes your `user` space, which all of your devices can ask, new ones too. The one knowr runs on can also tell it, and another can once you [let it](#choose-what-a-device-can-do). Without `--user`, the space is `shared`. The device knowr runs on gets it, and so does each `--device`, and they can all ask it and tell it. Email addresses and phone numbers are redacted there, unless its [approval rules](reference.md#approvals) say otherwise.
 
 ## Choose what a device can do
 
@@ -38,7 +38,7 @@ knowr device set laptop2 --no-space kiln-app
 knowr device list
 ```
 
-- **`--allow` says what it can do** in the spaces named, in place of what it could before. Without it, that's `ask`.
+- **`--allow` says what it can do** in the spaces named, in place of what it could before. Without it, that's both in a `shared` space, and `ask` in your `user` space.
 - **It applies at once,** to every client on the device. What one can do is what both have: a client that can `tell` does it only where its device can. `rules` and the vacuum need a device that can `tell`, and `distill` one that can both `ask` and `tell`.
 - **A client can do less** than its device, [in each space](connecting-agents.md#what-a-client-may-do): `knowr client set laptop2-codex-mcp-client --space kiln-app --allow ask`.
 - **A device's own space** stays with it. It can always ask it and tell it, and no other device can.
@@ -92,7 +92,6 @@ laptop1 keeps the knowledge. laptop2 has a knowr of its own, so it works on a tr
    ```bash
    knowr space create everywhere --user
    knowr space create kiln-app
-   knowr device set laptop1 --space kiln-app --allow ask --allow tell
    ```
 
 2. **On laptop2,** link to it, which shows a device setup code. With [a certificate that you made](https.md), add `--ca-file ~/knowr.crt`:

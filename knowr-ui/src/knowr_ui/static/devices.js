@@ -122,7 +122,7 @@ export async function devicesView() {
         change: () => change(() => api.changeDevice(device.id, { spaces: { [space]: next } }), next.length ? `${device.name} can ${next.join(", ")} in ${space}` : `${device.name} doesn't have ${space} now`) });
     }) };
   };
-  const give = (device, space) => change(() => api.changeDevice(device.id, { spaces: { [space]: ["ask"] } }), `${device.name} can ask in ${space}`);
+  const give = (device, space) => change(() => api.changeDevice(device.id, { spaces: { [space]: null } }), `${device.name} has ${space} now`);
 
   /** What a client can do, by the number of its device's spaces where it can. */
   const summary = (client, device) => {

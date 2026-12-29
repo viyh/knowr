@@ -78,8 +78,15 @@ def test_a_session_start_gets_the_map(notes):
     assert "queued sources" in added
 
 
+def space(served, name: str) -> None:
+    """Makes a space that no device gets, so the other tests' questions don't reach it."""
+    assert served.cli("space", "create", name).returncode == 0
+    [here] = [device for device in served.local("GET", "/v0/admin/devices").body["devices"] if device["here"]]
+    assert served.cli("device", "set", here["id"], "--no-space", name).returncode == 0
+
+
 def test_a_session_start_fills_its_own_budget_without_being_cut(notes):
-    assert notes.cli("space", "create", "big").returncode == 0
+    space(notes, "big")
     sources = [{"source": f"Note {number}: build box {number} runs Debian with {number} cores and a quiet fan.\n"} for number in range(150)]
     assert notes.local("POST", "/v0/s/big/batch", {"sources": sources, "client": "test"}).status == 200
     start = {"hook_event_name": "SessionStart", "source": "startup"}
@@ -93,7 +100,7 @@ def test_a_session_start_fills_its_own_budget_without_being_cut(notes):
 
 
 def test_an_empty_space_adds_nothing(notes):
-    assert notes.cli("space", "create", "empty").returncode == 0
+    space(notes, "empty")
     assert hook(notes, {"hook_event_name": "SessionStart", "source": "startup"}, "--space", "empty") is None
     assert hook(notes, prompt("When does the NAS scrub its pool?"), "--space", "empty") is None
 

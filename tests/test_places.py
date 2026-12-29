@@ -77,13 +77,28 @@ def test_a_space_with_a_name_that_means_another_is_renamed(kept):
 
 @pytest.fixture
 def two(serve):
-    """A knowr with a space of the owner's own and a shared one, and an agent here and on laptop2."""
+    """A knowr with a space of the owner's own and a shared one that no device gets, and an agent here and on laptop2."""
     served = serve().start()
     assert served.cli("space", "create", "everywhere", "--user").returncode == 0
     created = served.cli("space", "create", "kiln-app")
-    assert created.stdout.splitlines()[1:] == ["No device gets it yet. To give it to one: knowr device set DEVICE --space kiln-app"], created.stderr
+    assert created.stdout.splitlines()[1:] == ["knowr's own device can ask it and tell it. To give it to another: knowr device set DEVICE --space kiln-app"], created.stderr
+    [here] = served.local("GET", "/v0/admin/devices").body["devices"]
+    assert served.cli("device", "set", here["id"], "--no-space", "kiln-app").returncode == 0
     served.here, served.away = served.client("codex", agent="codex"), served.client("codex", agent="codex", device="laptop2")
     return served
+
+
+def test_a_shared_space_goes_to_the_devices_named_and_knowrs_own(two):
+    made = two.cli("space", "create", "glazes", "--device", "laptop2")
+    assert made.stdout.splitlines()[1].startswith("knowr's own device and laptop2 can ask it and tell it."), made.stdout + made.stderr
+    assert all("glazes" in spaces(two, token) and tell(two, "glazes", token).status == 200 for token in (two.here, two.away))
+    assert two.cli("device", "set", "laptop2", "--space", "kiln-app").returncode == 0 and tell(two, "kiln-app", two.away).status == 200
+    assert two.cli("device", "set", "laptop2", "--space", "user").returncode == 0 and tell(two, "user", two.away).status == 403
+
+    refused = two.cli("space", "create", "tiles", "--device", "laptop3")
+    assert "there's no device 'laptop3'" in refused.stderr and "tiles" not in two.cli("space", "list").stdout
+    crew = two.cli("space", "create", "crew", "--team")
+    assert "No device gets it yet" in crew.stdout
 
 
 def spaces(served, token: str) -> list[str]:
@@ -232,7 +247,7 @@ def test_a_device_adds_only_where_it_can(two):
     changed = two.cli("device", "set", "laptop2", "--space", "user", "--space", "kiln-app", "--allow", "tell", "--allow", "ask")
     assert changed.stdout == "laptop2 can ask, tell in laptop2, everywhere, kiln-app.\n"
     assert [told(two, space, two.away) for space in ("user", "kiln-app")] == ["everywhere", "kiln-app"]
-    assert two.cli("device", "set", "laptop2", "--space", "kiln-app", "--no-space", "user").stdout == "laptop2 can ask, tell in laptop2; ask in kiln-app.\n"
+    assert two.cli("device", "set", "laptop2", "--space", "kiln-app", "--allow", "ask", "--no-space", "user").stdout == "laptop2 can ask, tell in laptop2; ask in kiln-app.\n"
     assert tell(two, "kiln-app", two.away).status == 403 and tell(two, "user", two.away).status == 404
     assert two.cli("device", "set", "laptop2", "--space", "kiln-app", "--allow", "tell").stdout == "laptop2 can ask, tell in laptop2; tell in kiln-app.\n"
     asks = two.http("POST", "/v0/s/kiln-app/ask", {"query": "kiln"}, token=two.away)

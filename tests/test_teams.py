@@ -29,7 +29,9 @@ def test_space_create_makes_a_team_space_a_running_service_can_use(served):
 
     kitchen = served.cli("space", "create", "kitchen", "--description", "Recipes and  what's in the pantry.")
     assert kitchen.stdout.splitlines()[0] == "Created space kitchen: Recipes and what's in the pantry."
-    assert yaml.safe_load((served.root / "data" / "spaces" / "kitchen" / ".knowr" / "approvals.yaml").read_text())["personal_data"]["mode"] == "allow"
+    modes = lambda name: yaml.safe_load((served.root / "data" / "spaces" / name / ".knowr" / "approvals.yaml").read_text())["personal_data"]
+    assert modes("kitchen") == {"mode": "allow", "kinds": {"email": "redact", "phone": "redact"}, "allow": []}
+    assert served.cli("space", "create", "everywhere", "--user").returncode == 0 and modes("everywhere") == modes("me") == {"mode": "allow", "kinds": {}, "allow": []}
 
     token = make_token(served, "crew-writer", "write", "crew")
     told = served.http("POST", "/v0/s/crew/tell", {"source": "The crew meets on Tuesdays.\n"}, token=token)

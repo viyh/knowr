@@ -328,12 +328,15 @@ class Service:
         self._gotten(device, [space for space in given if space])
         return self.clients.change(client.id, {space or device.space: permissions for space, permissions in given.items()}, every_space, device.gets(), reset)
 
-    def change_device(self, device: Device, spaces: Mapping[str, Sequence[str]], public_folders: Sequence[str] | None = None) -> Device:
-        """Gives a device these permissions in each of these spaces that its user can use, or with none, takes the space
-        from it. Its own stays as it is, and no other device's can be given. public_folders replaces the ones it has."""
+    def change_device(self, device: Device, spaces: Mapping[str, Sequence[str] | None], public_folders: Sequence[str] | None = None) -> Device:
+        """Gives a device these permissions in each of these spaces that its user can use, or with an empty list, takes
+        the space from it. None stands for what a device starts with there: ask and tell in a shared space, and ask in
+        its user's own. The device's own stays as it is, and no other device's can be given. public_folders replaces the
+        ones it has."""
         user = self.users.needed(device.user)
         changed = dict(zip(self._named(user, spaces), spaces.values(), strict=True))
         self._shareable(device, [space or device.space for space in changed])
+        changed = {space: (IN_SPACE if self.devices.kind(space) == "shared" else (ASK,)) if permissions is None else permissions for space, permissions in changed.items()}
         given = {space: tuple(permission for permission in IN_SPACE if permission in permissions) for space, permissions in changed.items() if permissions}
         taken = [space for space in changed if space not in given]
         self._gotten(device, taken)
@@ -544,17 +547,31 @@ class Service:
             return next(iter(spaces))
         raise ApiError(400, f"name a space: {', '.join(spaces.values()) or 'there are none you can use'}")
 
-    def create_space(self, name: str, description: str | None, team: bool, caller: Caller, own: bool = False) -> Space:
-        """Makes a space, which whoever made it manages. With own, it's their own, which all of their devices can ask."""
+    def create_space(self, name: str, description: str | None, team: bool, caller: Caller, own: bool = False, devices: Sequence[str] = ()) -> Space:
+        """Makes a space, which whoever made it manages. With own, it's their own, which all of their devices can ask.
+        Any other is shared, and these devices of theirs get it, by name or ID, with the one that knowr runs on unless
+        it's a team's."""
         if own and self.devices.user_space(caller.user.id):
             raise DeviceError("you have a space of your own already")
+        if own and devices:
+            raise DeviceError("all of your devices get a space of your own, so leave out which")
+        given = [self.devices.get(which, caller.user.id) for which in devices]
+        here = self.devices.here()
+        if here and caller.user and here.user == caller.user.id and not own and not team:
+            given.append(here)
         with self._lock:
-            space = self.instance.create_space(name, description, team)
+            space = self.instance.create_space(name, description, team, shared=not own)
         if own:
             self.devices.give_user(caller.user.id, space.id)
         elif caller.user:
             self.users.give(caller.user.id, space.id, "manager")
+        for device in {device.id: device for device in given}.values():
+            self.devices.give(device.id, {space.id: IN_SPACE})
         return space
+
+    def getting(self, space: str) -> list[str]:
+        """The devices that get a space, besides one whose own it is."""
+        return [device.label for device in self.devices.all() if space in device.spaces]
 
     def rename_space(self, space: Space, name: str) -> Space:
         """Gives a space another name, once what's writing to it is done. What names it by its ID goes on as before."""

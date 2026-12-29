@@ -176,7 +176,7 @@ def _device_options(commands: Any) -> None:
     placed = device_actions.add_parser("set", help="change what a device can do in a space, or its public folders, from the next request of the clients on it")
     placed.add_argument("device", help="its name or ID")
     placed.add_argument("--space", action="append", default=[], dest="spaces", help="a space it gets, or user for your own; repeat for more")
-    placed.add_argument("--allow", action="append", choices=IN_SPACE, help="what it can do in these spaces, in place of what it could; repeat for both (default: ask)")
+    placed.add_argument("--allow", action="append", choices=IN_SPACE, help="what it can do in these spaces, in place of what it could; repeat for both (default: both in a shared space, and ask in your own)")
     placed.add_argument("--no-space", action="append", default=[], metavar="SPACE", dest="taken", help="a space it doesn't get any more; repeat for more")
     placed.add_argument("--public-folder", action="append", default=[], metavar="FOLDER", dest="public", help="a folder whose files other people can read, such as a public repository, so the hooks bring only its own notes there; repeat for more")
     placed.add_argument("--no-public-folder", action="append", default=[], metavar="FOLDER", dest="private", help="a folder that isn't public any more; repeat for more")
@@ -219,7 +219,8 @@ def _space_options(commands: Any) -> None:
     space_create = space_actions.add_parser("create", help="create a space")
     space_create.add_argument("name", help="lowercase letters, digits, and dashes, at most 32")
     space_create.add_argument("--description", help="what belongs in the space; agents see it")
-    space_create.add_argument("--user", action="store_true", help="make it your user space, which all of your devices can ask (default: a shared one, for the devices you pick with knowr device set)")
+    space_create.add_argument("--device", action="append", default=[], dest="devices", metavar="DEVICE", help="a device that gets it, besides the one that knowr runs on; repeat for more")
+    space_create.add_argument("--user", action="store_true", help="make it your user space, which all of your devices can ask (default: a shared one, for the devices you pick)")
     space_create.add_argument("--team", action="store_true", help="a team's space: text that looks like personal data is redacted (unstable)")
     space_rename = space_actions.add_parser("rename", help="give a space another name; its ID, and who can use it, stay")
     space_rename.add_argument("space", help="its name or ID")
@@ -696,7 +697,7 @@ def cmd_device(args: argparse.Namespace) -> int:
     elif args.action == "set":
         if args.allow and not args.spaces:
             raise UsageError("--allow goes with --space")
-        body: dict[str, Any] = {"spaces": dict.fromkeys(args.spaces, args.allow or [ASK]) | dict.fromkeys(args.taken, [])} if args.spaces or args.taken else {}
+        body: dict[str, Any] = {"spaces": dict.fromkeys(args.spaces, args.allow) | dict.fromkeys(args.taken, [])} if args.spaces or args.taken else {}
         if args.public or args.private:
             body["public_folders"] = _public_folders(client, args)
         if not body:
@@ -871,12 +872,12 @@ def _role(text: str) -> tuple[str, str]:
 
 def cmd_space(args: argparse.Namespace) -> int:
     if args.action == "create":
-        body = {"name": args.name, "team": args.team, "user": args.user, **({"description": args.description} if args.description else {})}
+        body = {"name": args.name, "team": args.team, "user": args.user, "devices": args.devices, **({"description": args.description} if args.description else {})}
         created = Client().post("admin", "spaces", body=body)
         print(f"Created {'team ' if created['team'] else ''}space {created['name']}: {created['description']}")
         if created["note"]:
             print(f"{created['note']}.")
-        print(f"All of your devices can ask it, and only knowr's own can tell it. To let another: knowr device set DEVICE --space {created['name']} --allow ask --allow tell" if args.user else f"No device gets it yet. To give it to one: knowr device set DEVICE --space {created['name']}")
+        print(f"All of your devices can ask it, and only knowr's own can tell it. To let another: knowr device set DEVICE --space {created['name']} --allow ask --allow tell" if args.user else f"{_joined(created['devices']) + ' can ask it and tell it' if created['devices'] else 'No device gets it yet'}. To give it to another: knowr device set DEVICE --space {created['name']}")
     elif args.action == "rename":
         renamed = Client().post("admin", "s", args.space, "rename", body={"name": args.name})
         print(f"Renamed space {renamed['before']} to {renamed['name']}. Its ID is still {renamed['id']}.")
