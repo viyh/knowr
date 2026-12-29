@@ -440,6 +440,11 @@ class Space:
             raise SpaceError(f"space {self.name} has no ID")
         return about["id"]
 
+    @property
+    def team(self) -> bool:
+        """Whether it was made for a team."""
+        return bool((identity(self.root) or {}).get("team"))
+
     @cached_property
     def repo(self) -> Repo:
         return Repo(self.root)
@@ -597,10 +602,11 @@ def identity(root: Path) -> dict | None:
     return _identities[path][1]
 
 
-def _space_file(logged_as: str | None = None) -> str:
-    """A new ID, as .knowr/space.yaml keeps it. logged_as is for a space that was there before it had one."""
+def _space_file(logged_as: str | None = None, team: bool = False) -> str:
+    """A new ID, as .knowr/space.yaml keeps it, and whether the space is a team's. logged_as is for a space that was there
+    before it had one."""
     text = f"# This space's ID, which stays when it's renamed.\nversion: 0\nid: {new_id('s')}\ncreated: '{datetime.now().astimezone().replace(microsecond=0).isoformat()}'\n"
-    return text + (f"logged_as: {json.dumps(logged_as)}\n" if logged_as else "")
+    return text + ("team: true\n" if team else "") + (f"logged_as: {json.dumps(logged_as)}\n" if logged_as else "")
 
 
 def _last_change(repo: Repo) -> int:
@@ -634,7 +640,7 @@ def create_space(root: Path, description: str | None = None, team: bool = False,
     (staging / ".knowr").mkdir()
     (staging / ".knowr" / "config.yaml").write_text(default_config(description, team))
     (staging / ".knowr" / "approvals.yaml").write_text(default_approvals(team, shared))
-    (staging / SPACE_FILE).write_text(_space_file())
+    (staging / SPACE_FILE).write_text(_space_file(team=team))
     with repo.write_lock():
         repo.commit_all(f"knowr: create space {root.name}")
     staging.rename(root)

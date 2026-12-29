@@ -290,13 +290,6 @@ class Links:
                 self._drop(link, space)
         shutil.rmtree(self.folder / link, ignore_errors=True)
 
-    def keep_up(self, stop: threading.Event, every: float = EVERY) -> None:
-        """Updates the copies now, and then again and again until stop is set."""
-        while True:
-            self.update()
-            if stop.wait(every):
-                return
-
     def close(self) -> None:
         with self._lock:
             for index in self._copies.values():

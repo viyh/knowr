@@ -97,7 +97,7 @@ A check compares claims that are close in meaning, so an outdated one doesn't st
 **What's checked:**
 
 - A claim with up to 7 others at least `check.similar` alike (cosine similarity), or `check.same_page` for those on its page. A claim that changed is compared by what it says now and by what it said before, so a note that repeats the old version is found. Words that a check trimmed from an agent's claim don't count as said before: a newer fact outdated them, and other claims may still say how it was. Two claims that were in a check or a merge together aren't compared again, and a claim that's replaced counts as new. These aren't compared: rules for different places (two projects, one project and everywhere, or one project and just a folder or an agent in it), claims in a dispute, and claims that the newest version of one file both says. Two claims from an agent's notes in one file are, when they're from different days, since agents add to their notes without taking out what's over. A claim's day is the date it gives itself (`from`), or else the day it was written.
-- A claim that says more than the lines still in a person's file, with the lines they took out (`Taken out`) and the ones it cites that are still there (`Still there`).
+- A claim that says more than the lines still in a person's file, or on the pages that devices share if it's only from those ([16-sharing.md](16-sharing.md)), with the lines they took out (`Taken out`) and the ones it cites that are still there (`Still there`).
 - Agents' claims alike enough to one that went because a person took it out, by the lower of the two settings, and recorded before that, up to 8, with what was taken out.
 
 Without a search model, only the second kind is checked.

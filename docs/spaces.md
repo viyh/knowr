@@ -27,6 +27,18 @@ knowr space create kiln-app --device laptop2
 
 `--user` makes your `user` space, which all of your devices can ask, new ones too. The one knowr runs on can also tell it, and another can once you [let it](#choose-what-a-device-can-do). Without `--user`, the space is `shared`. The device knowr runs on gets it, and so does each `--device`, and they can all ask it and tell it. Email addresses and phone numbers are redacted there, unless its [approval rules](reference.md#approvals) say otherwise.
 
+## What a shared space gets
+
+Give a `shared` space the name of its project. What each of its devices knows about the project then goes there within a few minutes, without anyone telling it to the space:
+
+- **It's what the project's page says** in the device's own space: `kiln-app`, and any subpages of it. Open the page to see exactly what's shared.
+- **Only claims are shared,** never the notes and files they came from. What's about anything else stays on its device, and so do standing rules.
+- **It follows the page.** A claim that changes on the device changes in the space, and one that goes there goes from the space, unless something else in it says the same.
+- **A device shares only where it can `tell`,** so `knowr device set laptop2 --space kiln-app --allow ask` has it only ask. What it shared stays.
+- **Nothing is shared by itself** in a [team's](teams.md) space, or in one where someone else has a role.
+
+A model decides which page a claim goes on, so a private detail about the project can be on its page too.
+
 ## Choose what a device can do
 
 A device has permissions in each space it gets: `ask`, to find what's there, and `tell`, to add to it. Open **Devices** in the user menu at the top right of the web UI to see and change them for all of your devices, or as an administrator, for everyone's. A device opens to what it can do, the clients on it, and its settings. In a terminal:

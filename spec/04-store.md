@@ -19,7 +19,7 @@ Each space is a git repo at `/data/spaces/<name>/`:
   docs/                  existing docs anywhere in the repo are pages too
 ```
 
-- **ID:** `s_` and 12 random letters and digits, in `.knowr/space.yaml` (`id`, and `created`, when it got it). It never changes. Roles, clients, `vacuum.yaml`, the access log, and the index's file name go by it.
+- **ID:** `s_` and 12 random letters and digits, in `.knowr/space.yaml` (`id`, `created`, when it got it, and `team`, for a space made with `--team`). It never changes. Roles, clients, `vacuum.yaml`, the access log, and the index's file name go by it.
 - **Name:** its folder's name, lowercase `a-z0-9-`, at most 32 characters. knowr shows it, and takes it or the ID wherever a space is named. `knowr space rename SPACE NAME`, or the Configuration page, renames the folder once what's writing to the space is done. That needs a `manager`. The old name stops working at once, and another space can take it.
 - **A repo in `spaces/` with no ID,** such as one made by hand, gets one in a commit of its own, at the start or in upkeep, with `logged_as`: the name it had then. Access records from before spaces had IDs count for the space that was logged as their name. It gives no one a role.
 - **A copy** has the ID of the space it was made from. knowr goes on with the one it used before, or else the one whose `main` changed last, and leaves the other alone. Health says so. Without its `space.yaml`, the copy becomes a space of its own.
@@ -33,7 +33,7 @@ A space's kind is `device`, `user`, or `shared`. Nothing in the space says which
 
 - **A `device` space** is made with the device, and only that device gets it. It has the device's name, or if that's taken, its user's name and the device's (`alice-laptop1`), and then that with a number.
 - **A `user` space** is made by its user (`knowr space create NAME --user`), once. All of their devices get `ask` there, new ones too, and the one knowr runs on also `tell`, until `knowr device set` says otherwise.
-- **A `shared` space** is made by an administrator, who is its `manager`. The devices picked for it get it.
+- **A `shared` space** is made by an administrator, who is its `manager`. The devices picked for it get it, and what they know about the project it's named for goes there by itself ([16-sharing.md](16-sharing.md)).
 
 A device or user that's removed leaves its space. A removed device's is still its user's. A removed user's own spaces are no one's, and an administrator can give people a role in them.
 

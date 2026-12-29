@@ -125,20 +125,21 @@ def tell_batch(
     gone: Collection[str] = (),
     newest: Mapping[tuple[str, str], str] | None = None,
     rule_presets: Collection[str] = (),
+    declined: Collection[str] = (),
 ) -> dict:
     """Stores several sources as changes of at most `budget` tokens each, checking each source on its own. Records
     of deleted files go in changes of their own. gone names stored sources whose files are gone; one with the same
     text as a new source doesn't make it a duplicate. newest names each collected file's newest source, by preset and
     path: a file with one is a duplicate only of that one, so text that comes back is stored again. A file that a person
     writes is never a duplicate of another file. rule_presets has the presets whose files can set rules; those that a
-    person writes always can.
+    person writes always can. declined has the SHA-256 of each text that a person rejected, which is refused.
     Checks run in order: size, duplicates, then secrets, so a source stored before isn't scanned again.
     A rejected source is reported and the others are stored. Returns one result per item, in order.
     """
     if channel not in CHANNELS:
         raise ValueError(f"unknown channel {channel!r}")
     batch = _Batch(space, list(items), _received(now), channel, client, sent_by)
-    batch.check(gone, newest or {}, rule_presets)
+    batch.check(gone, newest or {}, rule_presets, declined)
     created, queued = batch.store(budget)
     results = batch.answers(queued)
     counts = Counter(result["status"] for result in results)
@@ -180,7 +181,7 @@ class _Batch:
         """The first item with each text, by its hash and whether it can set rules."""
         self.new: list[_New] = []
 
-    def check(self, gone: Collection[str], newest: Mapping[tuple[str, str], str], rule_presets: Collection[str]) -> None:
+    def check(self, gone: Collection[str], newest: Mapping[tuple[str, str], str], rule_presets: Collection[str], declined: Collection[str]) -> None:
         """Checks each item, without the space's lock. The options are tell_batch's."""
         everything = changes.stored_sources(self.repo)
         self.seen = {item.path: item for item in everything}
@@ -197,17 +198,19 @@ class _Batch:
                 own = []
             sets_rules = bool(origin) and (origin.get("label") in labels or origin.get("preset") in rule_presets)
             try:
-                self._check(position, stored, own, sets_rules)
+                self._check(position, stored, own, sets_rules, declined)
             except SourceRejected as error:
                 self.results[position] = _rejection(error)
 
-    def _check(self, position: int, stored: list[changes.StoredSource], own: list[changes.StoredSource] | None, sets_rules: bool) -> None:
+    def _check(self, position: int, stored: list[changes.StoredSource], own: list[changes.StoredSource] | None, sets_rules: bool, declined: Collection[str]) -> None:
         """Checks an item. It can be a duplicate of any stored source or of an earlier item, or with own, of only those."""
         item = self.items[position]
         text, note, marks = _personal(self.space, item.text, item.note, False, can_ask=False)
         item = self.items[position] = Item(text, item.media_type, note, item.origin)
         data = _check(item.text, item.media_type, item.note)
         checksum = hashlib.sha256(data).hexdigest()
+        if checksum in declined:
+            raise SourceRejected("declined", "a person rejected this already, so nothing was stored")
         if own is None:
             first = self.first.setdefault((checksum, sets_rules), position)
             if first != position:

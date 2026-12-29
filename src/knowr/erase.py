@@ -16,9 +16,9 @@ from datetime import datetime
 from functools import cached_property
 from pathlib import Path
 
-from knowr import changes, close, edits, intake, lines
+from knowr import changes, close, edits, intake, lines, sharing
 from knowr.changes import File, file_of
-from knowr.follow import TAKEN_OUT, plain
+from knowr.follow import NO_LONGER, TAKEN_OUT, plain
 from knowr.git import IMPORT_REF, GitError, Repo
 from knowr.instance import Space, is_page_path
 from knowr.pages import DEFINITION, Footnote, Page, Source, parse_page
@@ -260,6 +260,8 @@ def _plan(space: Space, history: History, source: str) -> Plan:
         if any(path in waiting for path in later):
             raise ReviewError(409, "a newer version of this file waits to be distilled; erase this one once it's done")
         if not later:
+            if file[0] == sharing.PRESET:
+                raise ReviewError(409, "the device this came from still shares it, so it would come back; erase it there first")
             raise ReviewError(409, f"this is the newest version of {file[1]}, so the vacuum would collect it again; delete the file or take the text out of it first")
         kept = next((path for path in reversed(later) if not _deleted(history.sources[path])), None)
     plan = Plan(source, versions, kept, set(versions))
@@ -487,7 +489,7 @@ class Rewriting:
             return None
         if name == "Knowr-Remove":
             claim_id, _, reason = value.partition(": ")
-            return line if reason == UNCOLLECTED or reason.startswith(TAKEN_OUT) else f"{name}: {claim_id}: {ERASED}"
+            return line if reason in (UNCOLLECTED, NO_LONGER) or reason.startswith(TAKEN_OUT) else f"{name}: {claim_id}: {ERASED}"
         if name == "Knowr-Decision":
             return f"{name}: " + DECIDED.sub(rf"\1: {ERASED}", value)
         if name == "Knowr-Base":

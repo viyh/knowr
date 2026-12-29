@@ -23,7 +23,7 @@ log = logging.getLogger("knowr.access")
 VERSIONS = {"access": 2, "debug": 1}
 TYPES = {
     **dict.fromkeys(("ask", "view"), "read"),
-    **dict.fromkeys(("tell", "vacuum", "distill"), "write"),
+    **dict.fromkeys(("tell", "vacuum", "distill", "share"), "write"),
     **dict.fromkeys(("approve", "reject", "redo", "undo", "recheck", "apply", "settle", "archive", "unarchive", "erase", "keywords"), "review"),
     **dict.fromkeys(("check", "defrag", "clean", "lint", "rebuild", "reindex"), "upkeep"),
     **dict.fromkeys(("start", "stop", "connect", "disconnect", "sign-in", "sign-out", "pause", "resume", "restart", "read-only", "retry", "settings", "model", "space", "client", "device", "link", "user", "password", "token", "member"), "admin"),

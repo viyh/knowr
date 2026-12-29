@@ -10,7 +10,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, links, models, places, review, searching, settings, settle, starting, vacuum
+from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, links, models, places, review, searching, settings, settle, sharing, starting, vacuum
 from knowr.activity import Activity
 from knowr.allowance import Allowance
 from knowr.ask import Answer, answer, summary
@@ -97,6 +97,8 @@ class Service:
         """What each space had when there was last nothing left to follow in it."""
         self._following = threading.Lock()
         """Held while a space is followed up, so its checks open once."""
+        self._shared: dict[tuple[str, str], tuple] = {}
+        """What each device's page about each shared space's project last said, with what there was of it in that space."""
         self.container, self.agent_port = connect.own_container(), connect.own_port()
         self.restarting = False
         self.stop: Any = None
@@ -695,6 +697,65 @@ class Service:
         result = intake.tell_batch(space, items, channel="vacuum", budget=budget, client=client, sent_by=sent_by, gone=self.gone(space), newest=newest, rule_presets=rule_presets)
         self.close_replaced(space, frozenset(entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"))
         return result
+
+    def share(self) -> None:
+        """One round of sharing: what each device's own space says about a shared space's project goes there, if it changed."""
+        for device in self.devices.all():
+            for space in device.spaces:
+                try:
+                    if self.shares(device, space):
+                        with self.gate:
+                            self._share(device, self.instance.space(space))
+                except ReadOnly:
+                    return
+                except Exception:
+                    log.exception("sharing with space %s failed", space)
+
+    def shares(self, device: Device, space: str) -> bool:
+        """Whether what a device knows goes to a space by itself: it's shared, the device and its user can add to it, and
+        it's no team's and no one else's."""
+        user = self.users.get(device.user)
+        if user is None or device.space is None or self.devices.kind(space) != "shared" or TELL not in device.spaces.get(space, ()) or not user.may(TELL, space):
+            return False
+        return space in self.instance.spaces() and not self.instance.space(space).team and not any(space in other.spaces for other in self.users.all() if other.id != user.id)
+
+    def _share(self, device: Device, space: Space) -> None:
+        own = self.index(self.instance.space(device.space))
+        self.shared(device, space, sharing.source(sharing.without_secrets(space, sharing.on_page(own, space.name))))
+
+    def shared(self, device: Device, space: Space, item: intake.Item) -> None:
+        """Takes in what a device's page about a space's project says now, unless that's what's there already, or a person
+        rejected it since then."""
+        at = None if device.here else device.id
+        before = self.origins(space, sharing.PRESET, device=at).get(sharing.PATH)
+        state = (item.text, before and before["source"], str(space.approvals.get("personal_data")))
+        if self._shared.get((device.id, space.id)) == state or (item.origin.get("deleted") and (before is None or before["deleted"])):
+            return
+        applied = self.origins(space, sharing.PRESET, applied=True, device=at).get(sharing.PATH)
+        origin = {**item.origin, **({"device": at} if at else {}), "previous": applied["source"] if applied and not applied["deleted"] else None}
+        since = datetime.fromisoformat(before["received_at"]) if before else None
+        declined = {text for text, when in changes.rejected(space.repo, (sharing.PRESET, sharing.PATH, at or "")).items() if since is None or datetime.fromisoformat(when) >= since}
+        result = intake.tell_batch(
+            space, [replace(item, origin=origin)], channel="share", budget=space.config["tell"]["worksheet_budget"], client=sharing.CLIENT,
+            sent_by={"user_id": device.user, "device_id": device.id}, newest={(sharing.PRESET, sharing.PATH): before["source"]} if before else {(sharing.PRESET, sharing.PATH): ""}, declined=declined,
+        )  # fmt: skip
+        [found] = result["results"]
+        if found["status"] == "stored":
+            self.close_replaced(space, frozenset([found["receipt"]["source"]]))
+            self.refresh(space)
+            self.logs.did("share", space=space, sources=[found["receipt"]["source"]], changes=result["changes"], targets=[device.id, device.label])
+        elif found["status"] == "rejected":
+            log.warning("sharing with space %s: %s", space.name, found["error"])
+        self._shared[device.id, space.id] = state
+
+    def keep_sharing(self, stop: threading.Event, interval: float = links.EVERY) -> None:
+        """Shares what changed and brings the copies of other knowrs' spaces up to date, now and then every interval, until
+        stop is set."""
+        while True:
+            self.share()
+            self.links.update()
+            if stop.wait(interval):
+                return
 
     def _sent_elsewhere(self, space: Space, items: list[intake.Item], device: str | None) -> dict[int, dict]:
         """The refusal for each file that another device already sends to a user's or shared space, by its place among

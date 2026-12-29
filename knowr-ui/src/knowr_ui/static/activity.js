@@ -25,6 +25,7 @@ const TYPES = {
   write: {
     tell: ["plus", "in", "Added a source"],
     vacuum: ["vacuum", "in", "Sent changed files"],
+    share: ["link", "in", "Shared what a device knows about the project"],
     distill: ["sliders", "", "Distilled a change", { worksheet: "Took a change to distill" }],
   },
   review: {
