@@ -1,6 +1,7 @@
 """What a device with a knowr of its own shares with a space that another knowr keeps."""
 
 import json
+import time
 
 import pytest
 
@@ -42,7 +43,7 @@ class Laptop(Sharing):
 
 @pytest.fixture
 def server(serve):
-    served = serve().start()
+    served = serve(KNOWR_UPKEEP_INTERVAL="1").start()
     assert served.cli("space", "create", PROJECT).returncode == 0
     return served
 
@@ -174,6 +175,10 @@ def test_what_goes_from_the_device_goes_from_the_space(laptop):
     assert laptop.state()["shared"] == [] and laptop.queued() == []
     spaces = json.loads(json.dumps(laptop.server.http("GET", "/v0/spaces", token=laptop.token).body))["spaces"]
     assert [space["sharing"]["has"] for space in spaces if space["name"] == PROJECT] == [None]
+    until = time.monotonic() + 15
+    while laptop.said(laptop.space) and time.monotonic() < until:
+        time.sleep(0.2)
+    assert laptop.said(laptop.space) == set()
 
 
 def test_an_older_version_is_refused(laptop, server):
