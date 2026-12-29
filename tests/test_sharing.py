@@ -1,10 +1,15 @@
 """Shared spaces that fill themselves: what a device's own space says about a project goes to the shared space with the
 project's name, and goes from it again."""
 
+import re
+
 import pytest
 
 from knowr import archive, changes, distill, erase, follow, intake, review
 from knowr.callers import Caller
+from knowr.service import ApiError
+from knowr.settings import SettingsError
+from knowr.sharing import Page, Shared
 from tests.conftest import serving
 from tests.test_operations import skip_rest
 
@@ -23,10 +28,13 @@ class Sharing:
     def __init__(self, service):
         self.service = service
         self.owner = Caller(service.users.owner(), local=True)
-        self.here = service.devices.here()
         self.laptop = service.devices.made(self.owner.user, "laptop2")
         service.devices.set_up(self.laptop.id, service.instance.create_space("laptop2").id)
         self.space = self.create(PROJECT)
+
+    @property
+    def here(self):
+        return self.service.devices.here()
 
     def create(self, name: str, team: bool = False):
         made = self.service.create_space(name, None, team, Caller(self.service.users.owner(), local=True), devices=["laptop2"])
@@ -55,9 +63,9 @@ class Sharing:
         change = self.tell(space, "".join(f"{text}\n" for text in texts), **more)
         return self.distill(space, change, *start, *(adds(text, line, page, section) for line, text in enumerate(texts, start=1)))["added"]
 
-    def replace(self, space, claim: str, text: str) -> None:
+    def replace(self, space, claim: str, text: str) -> list[str]:
         change = self.tell(space, f"{text}\n")
-        self.distill(space, change, {"op": "replace_claim", "claim": claim, "text": text, "sources": [cite(1)], "reason": "It moved.", "valid_from": None})
+        return self.distill(space, change, {"op": "replace_claim", "claim": claim, "text": text, "sources": [cite(1)], "reason": "It moved.", "valid_from": None})["added"]
 
     def drop(self, space, claim: str) -> None:
         archive.archive(space, claim, "owner")
@@ -65,6 +73,20 @@ class Sharing:
 
     def share(self) -> None:
         self.service.share()
+
+    def mode(self, mode: str) -> None:
+        """Sets how knowr's own device shares with the space."""
+        self.service.set_sharing(self.here, self.space.id, mode, True)
+
+    def state(self) -> dict:
+        return next(one for one in self.service.sharing_with(self.owner.user)["sharing"] if one["here"])
+
+    def approve(self, *claims: str) -> None:
+        there = {claim["claim"]: claim["sha256"] for claim in self.state()["waiting"] + self.state()["kept_back"]}
+        self.service.decide_sharing(self.here, self.space.id, {claim: there[claim] for claim in claims}, [])
+
+    def keep(self, *claims: str) -> None:
+        self.service.decide_sharing(self.here, self.space.id, {}, claims)
 
     def queued(self, space=None) -> list[dict]:
         """What waits to be distilled in the shared space, or another, with the change it's in."""
@@ -299,3 +321,189 @@ def test_what_a_device_still_shares_is_erased_there_first(sharing):
     sharing.arrive()
     with pytest.raises(review.ReviewError, match="still shares it"):
         erase.preview(sharing.space, source["path"])
+
+
+# How a device shares: by itself, once its user says so, or not at all
+
+
+def waits(found: dict) -> dict[str, list[str]]:
+    """What waits, with what the space has in place of each."""
+    return {claim["text"]: claim["before"] for claim in found["waiting"]}
+
+
+def test_with_ask_first_a_claim_waits_until_its_user_shares_it(sharing):
+    sharing.mode("ask_first")
+    [sqlite, cones] = sharing.learn(sharing.own(), SQLITE, RANGE)
+    sharing.share()
+    assert sharing.queued() == [] and waits(sharing.state()) == {SQLITE: [], RANGE: []}
+    sharing.approve(sqlite)
+    sharing.share()
+    assert texts(sharing.queued()) == [f"- {SQLITE}\n"]
+    assert waits(sharing.state()) == {RANGE: []} and sharing.state()["shared"] == 1
+    sharing.approve(cones)
+    sharing.share()
+    assert set(sharing.queued()[0]["text"].splitlines()) == {f"- {SQLITE}", f"- {RANGE}"} and sharing.state()["waiting"] == []
+
+
+def test_while_a_change_waits_the_space_keeps_what_was_shared(sharing):
+    [sqlite, _] = sharing.learn(sharing.own(), SQLITE, RANGE)
+    sharing.share()
+    sharing.arrive()
+    sharing.mode("ask_first")
+    assert sharing.state()["waiting"] == [], "what's shared already isn't asked about"
+    [postgres] = sharing.replace(sharing.own(), sqlite, POSTGRES)
+    [files] = sharing.replace(sharing.own(), postgres, "The kiln app keeps glazes in files.")
+    sharing.share()
+    assert sharing.queued() == [] and waits(sharing.state()) == {"The kiln app keeps glazes in files.": [SQLITE]}
+    sharing.approve(files)
+    sharing.share()
+    assert set(sharing.queued()[0]["text"].splitlines()) == {"- The kiln app keeps glazes in files.", f"- {RANGE}"}
+
+
+def test_what_goes_from_the_device_doesnt_wait(sharing):
+    [sqlite, _] = sharing.learn(sharing.own(), SQLITE, RANGE)
+    sharing.share()
+    sharing.arrive()
+    sharing.mode("ask_first")
+    [postgres] = sharing.replace(sharing.own(), sqlite, POSTGRES)
+    sharing.share()
+    sharing.drop(sharing.own(), postgres)
+    sharing.share()
+    assert texts(sharing.queued()) == [f"- {RANGE}\n"]
+
+
+@pytest.mark.parametrize("mode", ["automatic", "ask_first"])
+def test_what_replaces_a_claim_that_was_kept_back_is_kept_back(sharing, mode):
+    [sqlite, _] = sharing.learn(sharing.own(), SQLITE, RANGE)
+    sharing.share()
+    sharing.mode(mode)
+    sharing.keep(sqlite)
+    sharing.share()
+    assert texts(sharing.queued()) == [f"- {RANGE}\n"], "one that was shared goes"
+    [postgres] = sharing.replace(sharing.own(), sqlite, POSTGRES)
+    sharing.share()
+    assert texts(sharing.queued()) == [f"- {RANGE}\n"] and [claim["claim"] for claim in sharing.state()["kept_back"]] == [postgres]
+    sharing.approve(postgres)
+    sharing.share()
+    assert set(sharing.queued()[0]["text"].splitlines()) == {f"- {POSTGRES}", f"- {RANGE}"}
+
+
+def test_what_a_merge_takes_from_a_claim_that_was_kept_back_is_kept_back(sharing):
+    [sqlite, cones] = sharing.learn(sharing.own(), SQLITE, RANGE)
+    sharing.keep(sqlite)
+    sharing.share()
+    page = sharing.service.on_page(sharing.here, sharing.space)
+    merged = Shared(cones, PAGE, f"{RANGE} It keeps glazes in SQLite.", page.claims[0].recorded)
+    after = Page([merged], {**page.versions, cones: [*page.versions[cones], merged]}, {cones: [sqlite]})
+    found = after.sorted("automatic", sharing.service.sharing.decided(sharing.here.id, sharing.space.id))
+    assert (found.shared, found.kept) == ([], [merged])
+
+
+def test_off_sends_nothing_more(sharing):
+    [sqlite] = sharing.learn(sharing.own(), SQLITE)
+    sharing.share()
+    sharing.arrive()
+    sharing.mode("off")
+    sharing.drop(sharing.own(), sqlite)
+    sharing.learn(sharing.own(), RANGE)
+    sharing.share()
+    assert sharing.queued() == [] and sharing.state()["waiting"] == []
+    sharing.mode("ask_first")
+    assert waits(sharing.state()) == {RANGE: []}
+    sharing.share()
+    sharing.followed()
+    assert sharing.said() == set(), "what went in the meantime goes then"
+
+
+def test_more_is_shared_by_itself_only_once_its_confirmed(sharing):
+    sharing.mode("ask_first")
+    sharing.learn(sharing.own(), SQLITE, RANGE)
+    with pytest.raises(SettingsError) as refused:
+        sharing.service.set_sharing(sharing.here, PROJECT, "automatic", False)
+    assert "2 claims" in refused.value.confirm[0] and sharing.state()["mode"] == "ask_first"
+    sharing.mode("automatic")
+    sharing.share()
+    assert len(sharing.queued()) == 1
+
+
+def test_a_space_set_to_ask_first_before_the_first_round_has_all_of_it_waiting(sharing):
+    sharing.learn(sharing.own(), SQLITE)
+    sharing.mode("ask_first")
+    sharing.share()
+    assert sharing.queued() == [] and waits(sharing.state()) == {SQLITE: []}
+
+
+def test_the_default_applies_where_nothing_else_is_set(sharing):
+    sharing.learn(sharing.own(), SQLITE)
+    sharing.learn(sharing.own("laptop2"), RANGE)
+    sharing.service.instance.config_file.write_text("version: 0\nsharing:\n  mode: off\n")
+    sharing.mode("automatic")
+    sharing.share()
+    assert texts(sharing.queued()) == [f"- {SQLITE}\n"]
+    sharing.service.set_sharing(sharing.here, PROJECT, None, True)
+    assert (sharing.state()["mode"], sharing.state()["set"]) == ("off", False)
+
+
+@pytest.mark.parametrize("broken", ["sharing.yaml", "config.yaml"])
+def test_nothing_is_shared_while_a_file_that_says_how_cant_be_read(sharing, broken):
+    sharing.learn(sharing.own(), SQLITE)
+    (sharing.service.instance.root / broken).write_text("version: 0\nsharing: nonsense\n")
+    sharing.share()
+    assert sharing.queued() == []
+    assert sharing.service.devices.here().gets()[sharing.space.id] == ("ask",)
+
+
+def test_only_what_the_person_saw_is_shared(sharing):
+    sharing.mode("ask_first")
+    [sqlite] = sharing.learn(sharing.own(), SQLITE)
+    with pytest.raises(ApiError, match="changed since you looked"):
+        sharing.service.decide_sharing(sharing.here, PROJECT, {sqlite: "0" * 64}, [])
+    with pytest.raises(ApiError, match="has no claim"):
+        sharing.service.decide_sharing(sharing.here, PROJECT, {}, ["k000000"])
+
+
+def test_nothing_is_kept_about_claims_and_devices_that_are_gone(sharing):
+    [sqlite, _] = sharing.learn(sharing.own(), SQLITE, RANGE)
+    sharing.learn(sharing.own("laptop2"), POSTGRES)
+    sharing.keep(sqlite)
+    sharing.share()
+    kept = lambda: (sharing.service.instance.root / "sharing.yaml").read_text()
+    assert sqlite in kept() and sharing.laptop.id in kept()
+    sharing.service.sharing.forget(sharing.here.id, lambda claims: set(claims) - {sqlite})
+    assert sqlite not in kept()
+    sharing.service.remove_device(sharing.laptop)
+    sharing.share()
+    assert sharing.laptop.id not in kept()
+
+
+@pytest.mark.parametrize("mode", ["ask_first", "off"])
+def test_clients_can_only_ask_a_space_that_their_device_doesnt_share_with_by_itself(served, mode):
+    space = f"kiln-{mode.replace('_', '-')}"
+    assert served.cli("space", "create", space).returncode == 0
+    agent = served.client(space + "-agent", "write", space, "me")
+    assert served.cli("sharing", "set", mode, "--space", space).returncode == 0
+    told = served.http("POST", f"/v0/s/{space}/tell", {"source": f"Glazes are kept in {mode}.", "note": "From the README."}, token=agent)
+    assert told.status == 200 and told.body["kept_in"].startswith("me, this device's own space")
+    [queued] = [source for change in served.local("GET", "/v0/admin/s/me/changes").body["changes"] for source in served.local("GET", f"/v0/admin/s/me/changes/{change['change']}").body["sources"] if mode in source["text"]]
+    assert queued["note"] == f"About the project {space}. From the README."
+    assert served.local("GET", f"/v0/admin/s/{space}/changes").body["changes"] == []
+    refused = served.http("POST", f"/v0/s/{space}/distill", {}, token=agent)
+    assert refused.status == 403 and "doesn't share" in refused.body["error"]
+    assert served.http("POST", f"/v0/s/{space}/ask", {"query": "glazes"}, token=agent).status == 200
+    assert served.local("POST", f"/v0/admin/s/{space}/tell", {"source": "A person tells it."}).status == 200
+    assert served.http("GET", "/v0/admin/sharing", token=agent).status == 404 and served.local("POST", "/v0/admin/sharing", {"space": space, "mode": "automatic"}, headers={"Authorization": f"Bearer {agent}"}).status == 403
+
+
+def test_the_command_shows_and_changes_how_devices_share(served):
+    served.cli("space", "create", "wheel-app")
+    assert "Where you set nothing else: Automatic." in served.cli("sharing").stdout
+    assert re.search(r"^wheel-app +\S+.* Automatic \(default\) +0 +0 +0$", served.cli("sharing").stdout, re.M)
+    assert "Ask first" in served.cli("sharing", "set", "ask_first").stdout
+    assert re.search(r"^wheel-app .* Ask first \(default\)", served.cli("sharing").stdout, re.M)
+    refused = served.cli("sharing", "set", "automatic")
+    assert refused.returncode != 0 and "without asking you" in refused.stdout
+    assert served.cli("sharing", "set", "automatic", "--yes").returncode == 0
+    assert "Off" in served.cli("sharing", "set", "off", "--space", "wheel-app").stdout
+    assert "Automatic" in served.cli("sharing", "set", "default", "--space", "wheel-app").stdout
+    assert "Nothing waits" in served.cli("sharing", "approve", "wheel-app").stdout
+    assert "has no claim" in served.cli("sharing", "keep", "wheel-app", "k000000").stderr

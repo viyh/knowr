@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:knowr:schema:sharing:0",
+  "title": "knowr sharing",
+  "description": "/data/sharing.yaml. How each device shares what it knows about a project with the shared space that's named for it, and which claims were shared and kept back. Without an entry, sharing.mode in config.yaml applies.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {"type": "integer", "const": 0},
+    "sharing": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["device", "space"],
+        "properties": {
+          "device": {"type": "string", "title": "a device's ID", "pattern": "^d_[a-z0-9]{12}$"},
+          "space": {"type": "string", "title": "a space's ID", "pattern": "^s_[a-z0-9]{12}$"},
+          "mode": {"enum": ["automatic", "ask_first", "off"], "description": "How the device shares with the space, if not by the default."},
+          "shared": {
+            "type": "array",
+            "description": "The claims that are shared, each with the SHA-256 of the line that the space gets.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["claim", "sha256"],
+              "properties": {
+                "claim": {"$ref": "#/$defs/claim"},
+                "sha256": {"type": "string", "title": "64 hex characters", "pattern": "^[0-9a-f]{64}$"}
+              }
+            }
+          },
+          "kept_back": {"type": "array", "description": "The claims that are never shared, nor any that replaces one.", "items": {"$ref": "#/$defs/claim"}}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "claim": {"type": "string", "title": "a claim's ID", "pattern": "^k[0-9a-hjkmnp-tv-z]{6}$"}
+  }
+}

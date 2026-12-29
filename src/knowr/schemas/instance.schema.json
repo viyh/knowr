@@ -35,6 +35,15 @@
         "model": {"type": "string", "title": "built-in, or a search model's name in models.yaml", "description": "The model that searches.", "pattern": "^[a-z0-9][a-z0-9._-]{0,39}$", "default": "built-in"}
       }
     },
+    "sharing": {
+      "type": "object",
+      "description": "Sharing what a device knows about a project with the shared space that's named for it.",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "mode": {"enum": ["automatic", "ask_first", "off"], "description": "How a device shares with a space that nobody set it for: by itself, once its user says so for each claim, or not at all.", "default": "automatic"}
+      }
+    },
     "web_ui": {
       "type": "object",
       "description": "The web UI.",

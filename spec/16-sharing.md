@@ -13,10 +13,31 @@ knowr puts each claim on the page of what it's about ([08-operations.md](08-oper
 
 ## Which spaces
 
-Every minute, knowr looks at each device whose own space it keeps, and each `shared` space that the device gets. The project's page goes there when all of these are so:
+Every minute, knowr looks at each device whose own space it keeps, and each `shared` space that the device gets. The project's page goes there, as far as [how the device shares](#how-a-device-shares) lets it, when all of these are so:
 
 - The device has `tell` there, and its user's role allows it.
 - The space wasn't made with `--team` (`team` in its `space.yaml`), and no other user has a role in it.
+
+## How a device shares
+
+`mode` is one of three, for a device in a space:
+
+| Mode | Shown as | What it does |
+|---|---|---|
+| `automatic` | Automatic | What's on the project's page goes there by itself |
+| `ask_first` | Ask first | A new or changed claim waits until the device's user shares it |
+| `off` | Off | Nothing more goes there, removals neither. What was shared stays |
+
+`sharing.mode` in `/data/config.yaml` is for every device and space where nothing else is set, and `automatic` by default. The rest is in `/data/sharing.yaml` (mode 0600), as [`sharing.schema.json`](../src/knowr/schemas/sharing.schema.json) describes: for a device and a space, its mode, the claims that are shared, each with the SHA-256 of its line, and those kept back. While either file can't be read, nothing is shared.
+
+- **Clients on a device that isn't on `automatic`** can only `ask` in that space, whatever they and the device were given, so none can tell, distill, or send a file there. What an agent tells it goes in the device's own space, with a note that it's about that project, and the receipt says so (`kept_in`). Someone who signed in can still tell and share there.
+- **What waits** isn't kept anywhere: it's what's on the page that isn't shared or kept back.
+- **While a change waits,** the space keeps the text that was shared before. A removal doesn't wait.
+- **A claim that's kept back** stays back in every mode, and goes from the space if it was shared. So does whatever replaces it, or is merged with it, until that's shared itself.
+- **When the mode changes,** what's shared already stays so. A change to `automatic` that would share more at once says how much, and has to be confirmed.
+- **What's decided goes** with its claim, once the device's own space has nothing of it, or with the device.
+
+Only the device's user, signed in, can see and change these (`GET` and `POST /v0/admin/sharing`). To share a claim, a request names the SHA-256 of what they saw, and one that changed since is refused.
 
 ## One source for each device
 

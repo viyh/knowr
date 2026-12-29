@@ -38,6 +38,9 @@ class Device:
     public_folders: tuple[str, ...] = ()
     renaming: Mapping[str, str] = field(default_factory=dict)
     removed: str | None = None
+    only_asks: frozenset[str] = frozenset()
+    """The shared spaces that it can only ask, whatever its permissions there, since it doesn't share by itself. This
+    follows from sharing.yaml, and isn't kept."""
 
     @property
     def label(self) -> str:
@@ -46,7 +49,8 @@ class Device:
 
     def gets(self) -> dict[str, tuple[str, ...]]:
         """The spaces it has, its own first, with its permissions in each."""
-        return {**({self.space: IN_SPACE} if self.space else {}), **self.spaces}
+        spaces = {space: tuple(one for one in permissions if one == ASK) if space in self.only_asks else permissions for space, permissions in self.spaces.items()}
+        return {**({self.space: IN_SPACE} if self.space else {}), **spaces}
 
     def check_remove(self) -> None:
         """Raises unless the device can be removed."""
@@ -65,10 +69,15 @@ class Devices:
     def __init__(self, path: Path, now: Callable[[], datetime] | None = None):
         self._now = now or (lambda: datetime.now().astimezone())
         self._file = ListFile(path, "devices", HEADER, "users")
+        self.only_asks: Callable[[str, str], bool] = lambda device, space: False
+        """Whether a device can only ask a shared space because of how it shares with it, by their IDs."""
 
     def all(self, removed: bool = False) -> list[Device]:
         """Every device, with those that were removed if asked."""
-        return [device for device in map(_device, self._file.read()) if removed or not device.removed]
+        devices = [_device(entry) for entry in self._file.read()]
+        owned = {device.space for device in devices} | {entry["space"] for entry in self._file.read("users")}
+        found = [device for device in devices if removed or not device.removed]
+        return [replace(device, only_asks=frozenset(space for space in device.spaces if space not in owned and self.only_asks(device.id, space))) for device in found]
 
     def get(self, who: str, user: str | None = None) -> Device:
         """The device with this ID, or this name if only one has it among a user's devices, or everyone's."""
@@ -232,7 +241,7 @@ def _device(entry: dict) -> Device:
 
 
 def _entry(device: Device) -> dict:
-    kept = {name: value for name, value in vars(device).items() if value not in (None, False, {}, ())}
+    kept = {name: value for name, value in vars(device).items() if name != "only_asks" and value not in (None, False, {}, ())}
     if device.spaces:
         kept["spaces"] = [{"id": space, "permissions": list(permissions)} for space, permissions in device.spaces.items()]
     if device.clients:

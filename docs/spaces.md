@@ -37,7 +37,27 @@ Give a `shared` space the name of its project. What each of its devices knows ab
 - **A device shares only where it can `tell`,** so `knowr device set laptop2 --space kiln-app --allow ask` has it only ask. What it shared stays.
 - **Nothing is shared by itself** in a [team's](teams.md) space, or in one where someone else has a role.
 
-A model decides which page a claim goes on, so a private detail about the project can be on its page too.
+A model decides which page a claim goes on, so a private detail about the project can be on its page too. To look at each claim before it goes, use Ask first.
+
+### Ask first, or share nothing
+
+**Sharing** is one of three:
+
+- **Automatic,** as above, unless you change it.
+- **Ask first:** each new or changed claim waits until you share it. The space keeps what it had until then. What goes from the device's page goes from the space without asking.
+- **Off:** nothing more is shared. What the space has stays.
+
+```bash
+knowr sharing
+knowr sharing set ask_first
+knowr sharing set off --space kiln-app --device laptop2
+knowr sharing approve kiln-app
+knowr sharing keep kiln-app k9d2m4x
+```
+
+`knowr sharing` shows what's set, and what waits for you. Without `--space`, `set` changes it for every space where you set nothing else, and without `--device`, it's about the device that knowr runs on. `approve` shares everything that waits, or only the claims you name. `keep` keeps a claim back for good, with any that replaces it, and also takes back one that was shared.
+
+With Ask first and Off, the agents and the vacuum on a device can only ask the space. What an agent tells it stays in the device's own space.
 
 ## Choose what a device can do
 

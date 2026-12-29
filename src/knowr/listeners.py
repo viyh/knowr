@@ -369,6 +369,8 @@ ADMIN_ROUTES: list[tuple[str, str, Callable, str]] = [
     ("GET", "/v0/admin/devices", api.list_devices, USER),
     ("POST", "/v0/admin/devices/{device}", api.change_device, USER),
     ("DELETE", "/v0/admin/devices/{device}", api.remove_device, USER),
+    ("GET", "/v0/admin/sharing", api.show_sharing, USER),
+    ("POST", "/v0/admin/sharing", api.change_sharing, USER),
     ("GET", "/v0/admin/links", api.list_links, ADMIN),
     ("POST", "/v0/admin/links", api.add_link, ADMIN),
     ("DELETE", "/v0/admin/links/{link}", api.remove_link, ADMIN),

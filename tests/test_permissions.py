@@ -151,7 +151,7 @@ def test_every_route_says_what_it_needs():
         assert ("{space}" in path) == (need not in ("nothing", "anyone", "user", "admin")) or path in ("/v0/vacuum", "/v0/model"), (method, path)
     assert [path for _, path, _, need in ROUTES + SIGN_IN_ROUTES + ADMIN_ROUTES + PORT_ROUTES if need == "nothing"] == ["/v0/health", "/v0/sign-in", "/v0/setup", "/v0/connect", "/v0/connect/tokens"]
     changes = {(method, path.removeprefix("/v0/admin/")) for method, path, _, need in ADMIN_ROUTES if need == "user" and method != "GET"}
-    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "default-space"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}"), ("POST", "spaces"), ("POST", "devices/{device}"), ("DELETE", "devices/{device}"), ("POST", "requests"), ("POST", "requests/approve"), ("POST", "requests/refuse")}
+    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "default-space"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}"), ("POST", "spaces"), ("POST", "devices/{device}"), ("DELETE", "devices/{device}"), ("POST", "sharing"), ("POST", "requests"), ("POST", "requests/approve"), ("POST", "requests/refuse")}
 
 
 def test_a_page_somewhere_else_is_refused_even_with_a_token(knowr):

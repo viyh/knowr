@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from knowr import changes, choice, edit, files, models, searching, secrets, vacuum
+from knowr import changes, choice, edit, files, models, searching, secrets, sharing, vacuum
 from knowr.git import GitError
 from knowr.instance import RESERVED, Instance, Space, SpaceError, check_timezone, seconds
 from knowr.review import ReviewError, fast_forward
@@ -45,7 +45,7 @@ class File:
 
 
 FILES = {
-    "instance": File("instance", "config.yaml", ("timezone", "distill.interval", "search.enabled", "web_ui.sign_in_lasts", "cli.sign_in_lasts", "logs.keep", "logs.debug", "logs.keep_debug"), space=False),
+    "instance": File("instance", "config.yaml", ("timezone", "distill.interval", "search.enabled", "sharing.mode", "web_ui.sign_in_lasts", "cli.sign_in_lasts", "logs.keep", "logs.debug", "logs.keep_debug"), space=False),
     "config": File(
         "config",
         ".knowr/config.yaml",
@@ -228,6 +228,8 @@ def _loosened(name: str, before: dict, after: dict) -> list[str]:
         found.append("Browsers stay signed in longer.")
     if name == "instance" and seconds(after["cli"]["sign_in_lasts"]) > seconds(before["cli"]["sign_in_lasts"]):
         found.append("The command line stays signed in longer, and any program running as you can use that.")
+    if name == "instance" and after["sharing"]["mode"] == sharing.AUTOMATIC != before["sharing"]["mode"]:
+        found.append("What each device knows about a shared space's project goes there without asking you, where nothing else is set.")
     if name == "instance" and after["logs"]["debug"] and not before["logs"]["debug"]:
         found.append(f"knowr keeps the text of every question, prompt, and answer for {after['logs']['keep_debug']}, unless it holds a secret.")
     if name == "config":

@@ -15,7 +15,7 @@ from starlette.datastructures import QueryParams
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from knowr import archive, browse, choice, connect, connecting, copies, distill, erase, files, hooks, intake, keywords, lint, passwords, review, settings, settle, setup, waiting
+from knowr import archive, browse, choice, connect, connecting, copies, distill, erase, files, hooks, intake, keywords, lint, passwords, review, settings, settle, setup, sharing, waiting
 from knowr.access import TYPES, Record, records, sent_by
 from knowr.activity import MOST, PAGE, USED_DAYS, Filter
 from knowr.agents import AGENTS, WITH_HOOKS
@@ -184,7 +184,9 @@ async def tell_endpoint(request: Request) -> JSONResponse:
     if channel not in channels:
         raise ApiError(400, f"channel must be one of {', '.join(channels)}")
     client = body.get("client") or (None if caller.local else request.headers.get("user-agent"))
-    space = _space(request)
+    space, about, note = _space(request), request.state.about, body.get("note")
+    if about:
+        note = " ".join(filter(None, (f"About the project {about.name}.", note)))
     receipt = await run_in_threadpool(
         lambda: intake.tell(
             space,
@@ -192,13 +194,15 @@ async def tell_endpoint(request: Request) -> JSONResponse:
             channel=channel,
             client=client,
             sent_by=_sent_by(caller),
-            note=body.get("note"),
+            note=note,
             media_type=body.get("media_type") or "text/markdown",
             confirm_personal_data=bool(body.get("confirm_personal_data")),
             sets_rules=_sets_rules(caller, space, channel),
         )
     )
     record.sources, record.changes = [receipt["source"]], [receipt.get("change")]
+    if about:
+        receipt["kept_in"] = f"{space.name}, this device's own space, since it doesn't share with {about.name} by itself"
     return JSONResponse(receipt, background=BackgroundTask(service.refresh, space))
 
 
@@ -927,6 +931,39 @@ async def change_device(request: Request) -> JSONResponse:
     return JSONResponse({"device": await run_in_threadpool(service.shown_device, changed), "before": device.label})
 
 
+async def show_sharing(request: Request) -> JSONResponse:
+    """How each of the user's devices shares with each shared space, and what waits for them."""
+    service, caller = _context(request)
+    return JSONResponse(await run_in_threadpool(service.sharing_with, _user(caller)))
+
+
+@records("sharing", "save")
+async def change_sharing(request: Request) -> JSONResponse:
+    """Changes how one of the user's own devices shares with a space, or shares claims there or keeps them back."""
+    service, caller = _context(request)
+    body = _fields(await _body(request), {"device": (str,), "space": (str,), "mode": (str,), "share": (dict,), "keep": (list,), "confirm": (bool,)})
+    share, keep = body.get("share") or {}, body.get("keep") or []
+    if not body.get("space") or ("mode" in body) == bool(share or keep):
+        raise ApiError(400, "say which space, and either a mode, or which claims to share and to keep")
+    if body.get("mode") not in (None, *sharing.MODES):
+        raise ApiError(400, f"mode is one of {', '.join(sharing.MODES)}, or null for the default")
+    if not all(isinstance(one, str) for one in (*share.values(), *keep)):
+        raise ApiError(400, "share has the SHA-256 of each claim by its ID, and keep is a list of claims' IDs")
+    user = _user(caller)
+    device = await run_in_threadpool(service.devices.get, body["device"], user.id) if body.get("device") else await run_in_threadpool(service.devices.find, user)
+    if device is None:
+        raise ApiError(400, "say which device")
+    record = _record(request)
+    record.targets = [device.id, device.label]
+    if "mode" in body:
+        found = await run_in_threadpool(service.set_sharing, device, body["space"], body["mode"], bool(body.get("confirm")))
+    else:
+        record.mode, record.claims = "share" if share else "keep", [*share, *keep]
+        found = await run_in_threadpool(service.decide_sharing, device, body["space"], share, keep)
+    record.space, record.space_id = found["space"], found["space_id"]
+    return JSONResponse(found, background=BackgroundTask(service.share))
+
+
 @records("device", "remove")
 async def remove_device(request: Request) -> JSONResponse:
     """Removes a device, with its clients. What they sent stays."""
@@ -1497,7 +1534,12 @@ def check(request: Request, need: str, *, user: bool = False) -> None:
         if need == ASK:
             request.state.asked = service.asked(name, caller)
             return _about(request, *request.state.asked)
-        space = request.state.space = service.space(name, caller, need)
+        request.state.about = None
+        if need == TELL:
+            space, request.state.about = service.told(name, caller)
+        else:
+            space = service.space(name, caller, need)
+        request.state.space = space
     except (ApiError, SpaceError) as error:
         if isinstance(error, SpaceError) and (copy := service.copy(name, caller)):
             _about(request, copy)

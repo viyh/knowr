@@ -19,6 +19,7 @@ const WAIT_UNITS = { m: "minutes", h: "hours", d: "days" };
 const LONG_UNITS = { d: "days", w: "weeks", y: "years" };
 const LOG_UNITS = { d: "days", w: "weeks" };
 const TIME_UNITS = { s: "seconds", m: "minutes", h: "hours" };
+export const SHARING = { automatic: "Automatic", ask_first: "Ask first", off: "Off" };
 const RUN_UNITS = { h: "hours", d: "days", w: "weeks" };
 
 /** What a search model does, which one is chosen, and where to change it. */
@@ -134,6 +135,9 @@ const SETTINGS = {
     ]],
   ],
   privacy: [
+    ["Shared spaces", [
+      ["instance.sharing.mode", "Sharing", "How what a device knows about a project goes to the shared space with its name. With Ask first, each claim waits on the Review page. The Devices page can set it for a device in one space.", { choices: SHARING }],
+    ]],
     ["Personal data", [
       ["approvals.personal_data.mode", "When text looks personal", "Email addresses, phone numbers, IP addresses, home folder paths, and .local names.", { choices: MODES }],
       ["approvals.personal_data.kinds.email", "Email addresses", null, { choices: MODES, unset: "Same as above" }],

@@ -52,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     _client_options(commands)
     _device_options(commands)
     _link_options(commands)
+    _sharing_options(commands)
     _user_options(commands)
     _space_options(commands)
     _index_options(commands)
@@ -194,6 +195,22 @@ def _link_options(commands: Any) -> None:
     link.add_argument("--token-file", metavar="FILE", help="read the token from this file, instead of asking for it")
     link.add_argument("--rules", action="store_true", help="take rules in its copies as rules here too")
     link.add_argument("--remove", action="store_true", help="remove the link, with its token and copies")
+
+
+def _sharing_options(commands: Any) -> None:
+    sharing = commands.add_parser("sharing", help="show or change how your devices share what they know about a project with the space named for it")
+    sharing_actions = sharing.add_subparsers(dest="action", metavar="ACTION")
+    sharing_set = sharing_actions.add_parser("set", help="share by itself, ask you first, or don't share")
+    sharing_set.add_argument("mode", choices=("automatic", "ask_first", "off", "default"), help="automatic: what a device knows about the project goes to the space by itself; ask_first: each claim waits until you share it; off: nothing more goes; default: as for spaces that you set nothing for")
+    sharing_set.add_argument("--space", help="only for this space, by name or ID (default: every one that you set nothing for)")
+    sharing_set.add_argument("--yes", action="store_true", help="skip the question before more is shared by itself")
+    sharing_approve = sharing_actions.add_parser("approve", help="share what waits for you, or what you kept back")
+    sharing_keep = sharing_actions.add_parser("keep", help="keep claims back, and whatever replaces them")
+    for action, several in ((sharing_approve, "*"), (sharing_keep, "+")):
+        action.add_argument("space", help="its name or ID")
+        action.add_argument("claims", nargs=several, metavar="CLAIM", help="a claim's ID" + (" (default: all that wait)" if several == "*" else ""))
+    for action in (sharing_set, sharing_approve, sharing_keep):
+        action.add_argument("--device", help="one of your devices, by name or ID (default: the one that knowr runs on)")
 
 
 def _user_options(commands: Any) -> None:
@@ -1662,6 +1679,79 @@ def cmd_link(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_sharing(args: argparse.Namespace) -> int:
+    client = Client()
+    if args.action is None:
+        return _show_sharing(client.get("admin", "sharing"))
+    if args.action == "set" and not args.space:
+        if args.device or args.mode == "default":
+            raise UsageError(f"{'--device' if args.device else 'default'} goes with --space")
+        file = client.get("admin", "s", DEFAULT_SPACE, "settings")["files"]["instance"]
+        _confirmed(client, args.yes, "admin", "s", DEFAULT_SPACE, "settings", body={"settings": {"instance.sharing.mode": args.mode}, "versions": {"instance": file["version"]}})
+        print(f"Where you set nothing else, sharing is {_mode_name(args.mode)}.")
+        return 0
+    body: dict[str, Any] = {"space": args.space, **({"device": args.device} if args.device else {})}
+    if args.action == "set":
+        found = _confirmed(client, args.yes, "admin", "sharing", body={**body, "mode": None if args.mode == "default" else args.mode})
+        print(f"{found['device']} shares with {found['space']}: {_mode_name(found['mode'])}." + (f" Nothing goes there now, since {found['not_shared']}." if found["not_shared"] else f" Waiting for you: {len(found['waiting'])}." if found["waiting"] else ""))
+        return 0
+    if args.action == "keep":
+        found = client.post("admin", "sharing", body={**body, "keep": args.claims})
+        print(f"Kept {_joined(args.claims)} back from {found['space']}.")
+        return 0
+    found = [one for one in client.get("admin", "sharing")["sharing"] if args.space in (one["space"], one["space_id"]) and (args.device in (one["device"], one["device_id"]) if args.device else one["here"])]
+    if not found:
+        raise UsageError(f"{args.device or 'this device'} gets no shared space named {args.space}")
+    there = {claim["claim"]: claim["sha256"] for claim in found[0]["waiting"] + (found[0]["kept_back"] if args.claims else [])}
+    if missing := [claim for claim in args.claims if claim not in there]:
+        raise UsageError(f"{_joined(missing)} {'is' if len(missing) == 1 else 'are'} neither waiting nor kept back")
+    if not there:
+        print("Nothing waits for you.")
+        return 0
+    client.post("admin", "sharing", body={**body, "share": {claim: there[claim] for claim in args.claims or there}})
+    print(f"Shared {len(args.claims or there)} claim{'' if len(args.claims or there) == 1 else 's'} with {found[0]['space']}.")
+    return 0
+
+
+def _show_sharing(found: dict) -> int:
+    print(f"Where you set nothing else: {_mode_name(found['default'])}.")
+    if not found["sharing"]:
+        print("None of your devices gets a shared space. knowr space create NAME makes one, with the name of the project it's for.")
+        return 0
+    _table([("SPACE", "DEVICE", "SHARING", "SHARED", "WAITING", "KEPT BACK"), *((one["space"], one["device"], _mode_name(one["mode"]) + ("" if one["set"] else " (default)"), str(one["shared"]), str(len(one["waiting"])), str(len(one["kept_back"]))) for one in found["sharing"])])
+    for one in found["sharing"]:
+        if one["problem"] or one["not_shared"]:
+            print(f"\n{one['device']} shares nothing with {one['space']}: {one['problem'] or one['not_shared']}.")
+        for words, claims in (("Waiting for you", one["waiting"]), ("Kept back", one["kept_back"])):
+            if claims:
+                print(f"\n{words}, from {one['device']} to {one['space']}:")
+            for claim in claims:
+                print(f"  {claim['claim']}  {claim['text']}" + "".join(f"\n           Shared before: {before}" for before in claim.get("before", ())))
+    if any(one["waiting"] for one in found["sharing"]):
+        print("\nTo share them: knowr sharing approve SPACE [CLAIM...]. To keep one back: knowr sharing keep SPACE CLAIM.")
+    return 0
+
+
+def _mode_name(mode: str) -> str:
+    return {"automatic": "Automatic", "ask_first": "Ask first", "off": "Off"}[mode]
+
+
+def _confirmed(client: Client, yes: bool, *parts: str, body: dict) -> Any:
+    """Sends a change, and once more if it needs a yes that the person then gives."""
+    try:
+        return client.post(*parts, body={**body, **({"confirm": True} if yes else {})})
+    except ServiceError as error:
+        if not error.body.get("confirm"):
+            raise
+        for line in error.body["confirm"]:
+            print(line)
+    if not sys.stdin.isatty():
+        raise UsageError("this needs a terminal, or --yes")
+    if input("Go on? [y/N] ").strip().lower() not in ("y", "yes"):
+        raise UsageError("nothing changed")
+    return client.post(*parts, body={**body, "confirm": True})
+
+
 def cmd_lint(args: argparse.Namespace) -> int:
     if args.worksheet:
         receipts = Client().post("admin", "s", args.space, "lint", "worksheets")["changes"]
@@ -1707,6 +1797,7 @@ COMMANDS = {
     "client": cmd_client,
     "device": cmd_device,
     "link": cmd_link,
+    "sharing": cmd_sharing,
     "user": cmd_user,
     "space": cmd_space,
     "index": cmd_index,
