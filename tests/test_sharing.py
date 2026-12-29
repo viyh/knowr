@@ -308,7 +308,7 @@ def test_a_renamed_space_is_for_the_project_with_that_name(sharing):
     sharing.learn(sharing.own(), "The wheel app logs throws.", page="pages/reference/wheel-app.md")
     sharing.share()
     sharing.arrive()
-    sharing.space = sharing.service.rename_space(sharing.space, "wheel-app")
+    sharing.space = sharing.service.rename_space(sharing.space, "wheel-app", True)
     sharing.share()
     [source] = sharing.queued()
     assert source["text"] == "- The wheel app logs throws.\n" and source["previous"]
@@ -339,7 +339,7 @@ def test_with_ask_first_a_claim_waits_until_its_user_shares_it(sharing):
     sharing.approve(sqlite)
     sharing.share()
     assert texts(sharing.queued()) == [f"- {SQLITE}\n"]
-    assert waits(sharing.state()) == {RANGE: []} and sharing.state()["shared"] == 1
+    assert waits(sharing.state()) == {RANGE: []} and len(sharing.state()["shared"]) == 1
     sharing.approve(cones)
     sharing.share()
     assert set(sharing.queued()[0]["text"].splitlines()) == {f"- {SQLITE}", f"- {RANGE}"} and sharing.state()["waiting"] == []
@@ -424,6 +424,50 @@ def test_more_is_shared_by_itself_only_once_its_confirmed(sharing):
     sharing.mode("automatic")
     sharing.share()
     assert len(sharing.queued()) == 1
+
+
+def test_a_new_space_says_what_its_devices_would_share(sharing):
+    sharing.learn(sharing.own(), "The wheel app counts turns.", page="pages/reference/wheel-app.md")
+    sharing.learn(sharing.own("laptop2"), "The wheel app logs its speed.", page="pages/reference/wheel-app.md")
+    make = lambda confirmed: sharing.service.create_space("wheel-app", None, False, sharing.owner, devices=["laptop2"], confirmed=confirmed)
+    with pytest.raises(SettingsError) as refused:
+        make(False)
+    assert [line for line in refused.value.confirm if line.startswith("- ")] == ["- The wheel app logs its speed.", "- The wheel app counts turns."]
+    assert "wheel-app" not in sharing.service.instance.spaces().values()
+    space = make(True)
+    sharing.share()
+    assert len(sharing.queued(space)) == 2
+
+
+def test_a_new_space_needs_no_yes_when_nothing_would_be_shared_by_itself(sharing):
+    sharing.create("glaze-app")
+    sharing.learn(sharing.own(), "The wheel app counts turns.", page="pages/reference/wheel-app.md")
+    sharing.create("wheel-team", team=True)
+    sharing.service.instance.config_file.write_text("version: 0\nsharing:\n  mode: ask_first\n")
+    sharing.create("wheel-app")
+
+
+def test_a_space_that_a_device_gets_or_whose_name_changes_says_what_would_be_shared(sharing):
+    sharing.learn(sharing.own("laptop2"), SQLITE)
+    sharing.service.change_device(sharing.laptop, {PROJECT: ["ask"]})
+    laptop = sharing.service.devices.get("laptop2")
+    with pytest.raises(SettingsError) as refused:
+        sharing.service.change_device(laptop, {PROJECT: None}, by=sharing.owner.user)
+    assert refused.value.confirm[1:] == [f"- {SQLITE}"] and sharing.service.devices.get("laptop2").spaces[sharing.space.id] == ("ask",)
+    sharing.service.change_device(laptop, {PROJECT: None}, confirmed=True)
+    sharing.learn(sharing.own("laptop2"), "The wheel app logs its speed.", page="pages/reference/wheel-app.md")
+    with pytest.raises(SettingsError) as refused:
+        sharing.service.rename_space(sharing.space, "wheel-app", by=sharing.owner.user)
+    assert refused.value.confirm[1:] == ["- The wheel app logs its speed."] and sharing.service.instance.spaces()[sharing.space.id] == PROJECT
+
+
+def test_only_a_devices_own_user_sees_what_it_would_share(sharing):
+    sharing.learn(sharing.own("laptop2"), SQLITE)
+    sharing.service.change_device(sharing.laptop, {PROJECT: ["ask"]})
+    other = sharing.service.users.add("robin", admin=True)
+    with pytest.raises(SettingsError) as refused:
+        sharing.service.change_device(sharing.service.devices.get("laptop2"), {PROJECT: None}, by=other)
+    assert "1 claim" in refused.value.confirm[0] and not any(SQLITE in line for line in refused.value.confirm)
 
 
 def test_a_space_set_to_ask_first_before_the_first_round_has_all_of_it_waiting(sharing):

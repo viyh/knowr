@@ -408,17 +408,20 @@ class Instance:
     def create_space(self, name: str, description: str | None = None, team: bool = False, shared: bool = False) -> "Space":
         """Makes a new space. A team's redacts text that looks like personal data, and a shared one, email addresses and
         phone numbers."""
-        root = self.spaces_dir / _space_name(name)
-        if root.exists():
-            raise SpaceTaken(f"there's already a space named {name!r}")
+        root = self.new_root(name)
         create_space(root, description, team, shared)
         return Space(name, root, self.cache)
 
-    def rename_space(self, space: "Space", name: str) -> "Space":
-        """Renames a space's folder, and returns the space as it is then. The caller holds its write lock."""
+    def new_root(self, name: str) -> Path:
+        """Where a space with this name goes, unless there can't be another with it."""
         root = self.spaces_dir / _space_name(name)
         if os.path.lexists(root):
             raise SpaceTaken(f"there's already a space named {name!r}")
+        return root
+
+    def rename_space(self, space: "Space", name: str) -> "Space":
+        """Renames a space's folder, and returns the space as it is then. The caller holds its write lock."""
+        root = self.new_root(name)
         id = space.id
         space.root.rename(root)
         self._used[id] = name

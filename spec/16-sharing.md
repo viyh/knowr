@@ -35,6 +35,7 @@ Every minute, knowr looks at each device whose own space it keeps, and each `sha
 - **While a change waits,** the space keeps the text that was shared before. A removal doesn't wait.
 - **A claim that's kept back** stays back in every mode, and goes from the space if it was shared. So does whatever replaces it, or is merged with it, until that's shared itself.
 - **When the mode changes,** what's shared already stays so. A change to `automatic` that would share more at once says how much, and has to be confirmed.
+- **Making or renaming a shared space, or letting a device tell in one,** has to be confirmed too if a device would then share something by itself. The answer to an unconfirmed request is 409, and its `confirm` lists each claim for the device's own user, and only says how many to anyone else.
 - **What's decided goes** with its claim, once the device's own space has nothing of it, or with the device.
 
 Only the device's user, signed in, can see and change these (`GET` and `POST /v0/admin/sharing`). To share a claim, a request names the SHA-256 of what they saw, and one that changed since is refused.

@@ -228,7 +228,7 @@ def zone(monkeypatch):
 
 
 def test_first_start_writes_a_config_file_with_no_time_zone(instance):
-    assert instance.settings() == {"version": 0, "distill": {"interval": "60s"}, "search": {"enabled": True, "model": "built-in"}, "web_ui": {"sign_in_lasts": "30d"}, "cli": {"sign_in_lasts": "1h"}, "logs": {"keep": "365d", "debug": False, "keep_debug": "7d"}}
+    assert instance.settings() == {"version": 0, "distill": {"interval": "60s"}, "search": {"enabled": True, "model": "built-in"}, "web_ui": {"sign_in_lasts": "30d"}, "cli": {"sign_in_lasts": "1h"}, "sharing": {"mode": "automatic"}, "logs": {"keep": "365d", "debug": False, "keep_debug": "7d"}}
     assert "# timezone: America/Los_Angeles" in instance.config_file.read_text()
 
 

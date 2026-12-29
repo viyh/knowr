@@ -27,6 +27,8 @@ knowr space create kiln-app --device laptop2
 
 `--user` makes your `user` space, which all of your devices can ask, new ones too. The one knowr runs on can also tell it, and another can once you [let it](#choose-what-a-device-can-do). Without `--user`, the space is `shared`. The device knowr runs on gets it, and so does each `--device`, and they can all ask it and tell it. Email addresses and phone numbers are redacted there, unless its [approval rules](reference.md#approvals) say otherwise.
 
+If these devices know something about a project with the space's name already, `knowr space create` lists it and asks before anything is shared.
+
 ## What a shared space gets
 
 Give a `shared` space the name of its project. What each of its devices knows about the project then goes there within a few minutes, without anyone telling it to the space:
@@ -56,6 +58,8 @@ knowr sharing keep kiln-app k9d2m4x
 ```
 
 `knowr sharing` shows what's set, and what waits for you. Without `--space`, `set` changes it for every space where you set nothing else, and without `--device`, it's about the device that knowr runs on. `approve` shares everything that waits, or only the claims you name. `keep` keeps a claim back for good, with any that replaces it, and also takes back one that was shared.
+
+In the web UI, **Review** has what waits, under **To share**. **Devices** has how each device shares, with what's shared and kept back.
 
 With Ask first and Off, the agents and the vacuum on a device can only ask the space. What an agent tells it stays in the device's own space.
 

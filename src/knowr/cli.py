@@ -181,6 +181,7 @@ def _device_options(commands: Any) -> None:
     placed.add_argument("--no-space", action="append", default=[], metavar="SPACE", dest="taken", help="a space it doesn't get any more; repeat for more")
     placed.add_argument("--public-folder", action="append", default=[], metavar="FOLDER", dest="public", help="a folder whose files other people can read, such as a public repository, so the hooks bring only its own notes there; repeat for more")
     placed.add_argument("--no-public-folder", action="append", default=[], metavar="FOLDER", dest="private", help="a folder that isn't public any more; repeat for more")
+    placed.add_argument("--yes", action="store_true", help="skip the question before it shares with a space by itself")
     renamed = device_actions.add_parser("rename", help="give a device another name")
     renamed.add_argument("device", help="its name or ID")
     renamed.add_argument("name", help="lowercase letters, digits, and dashes, at most 32")
@@ -242,6 +243,8 @@ def _space_options(commands: Any) -> None:
     space_rename = space_actions.add_parser("rename", help="give a space another name; its ID, and who can use it, stay")
     space_rename.add_argument("space", help="its name or ID")
     space_rename.add_argument("name", help="lowercase letters, digits, and dashes, at most 32")
+    for change in (space_create, space_rename):
+        change.add_argument("--yes", action="store_true", help="skip the question before devices share with it by themselves")
     space_default = space_actions.add_parser("default", help="show or choose the space that you, and what you connect, use when you name none")
     space_default.add_argument("space", nargs="?", help="its name or ID (default: show the chosen one)")
     space_id = space_actions.add_parser("id", help="print a space's ID, which stays when it's renamed")
@@ -719,7 +722,7 @@ def cmd_device(args: argparse.Namespace) -> int:
             body["public_folders"] = _public_folders(client, args)
         if not body:
             raise UsageError("say what to change: --space, --no-space, --public-folder, or --no-public-folder")
-        changed = client.post("admin", "devices", args.device, body=body)["device"]
+        changed = _confirmed(client, args.yes, "admin", "devices", args.device, body=body)["device"]
         print(f"{changed['name']} can {_can(changed)}." + (f" Its public folders: {', '.join(changed['public_folders'])}." if changed["public_folders"] else ""))
     elif args.action == "remove":
         removed = client.delete("admin", "devices", args.device)
@@ -890,13 +893,13 @@ def _role(text: str) -> tuple[str, str]:
 def cmd_space(args: argparse.Namespace) -> int:
     if args.action == "create":
         body = {"name": args.name, "team": args.team, "user": args.user, "devices": args.devices, **({"description": args.description} if args.description else {})}
-        created = Client().post("admin", "spaces", body=body)
+        created = _confirmed(Client(), args.yes, "admin", "spaces", body=body)
         print(f"Created {'team ' if created['team'] else ''}space {created['name']}: {created['description']}")
         if created["note"]:
             print(f"{created['note']}.")
         print(f"All of your devices can ask it, and only knowr's own can tell it. To let another: knowr device set DEVICE --space {created['name']} --allow ask --allow tell" if args.user else f"{_joined(created['devices']) + ' can ask it and tell it' if created['devices'] else 'No device gets it yet'}. To give it to another: knowr device set DEVICE --space {created['name']}")
     elif args.action == "rename":
-        renamed = Client().post("admin", "s", args.space, "rename", body={"name": args.name})
+        renamed = _confirmed(Client(), args.yes, "admin", "s", args.space, "rename", body={"name": args.name})
         print(f"Renamed space {renamed['before']} to {renamed['name']}. Its ID is still {renamed['id']}.")
     elif args.action == "default":
         if args.space is None:
@@ -1718,7 +1721,7 @@ def _show_sharing(found: dict) -> int:
     if not found["sharing"]:
         print("None of your devices gets a shared space. knowr space create NAME makes one, with the name of the project it's for.")
         return 0
-    _table([("SPACE", "DEVICE", "SHARING", "SHARED", "WAITING", "KEPT BACK"), *((one["space"], one["device"], _mode_name(one["mode"]) + ("" if one["set"] else " (default)"), str(one["shared"]), str(len(one["waiting"])), str(len(one["kept_back"]))) for one in found["sharing"])])
+    _table([("SPACE", "DEVICE", "SHARING", "SHARED", "WAITING", "KEPT BACK"), *((one["space"], one["device"], _mode_name(one["mode"]) + ("" if one["set"] else " (default)"), str(len(one["shared"])), str(len(one["waiting"])), str(len(one["kept_back"]))) for one in found["sharing"])])
     for one in found["sharing"]:
         if one["problem"] or one["not_shared"]:
             print(f"\n{one['device']} shares nothing with {one['space']}: {one['problem'] or one['not_shared']}.")

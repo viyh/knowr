@@ -2,7 +2,7 @@
 // Save sends them together. Models and the vacuum's folders are saved one at a time.
 
 import * as api from "./api.js";
-import { link, may, refresh, renamed, state, toast } from "./app.js";
+import { confirming, link, may, refresh, renamed, state, toast } from "./app.js";
 import { clientsTab } from "./clients.js";
 import { copyable, guide } from "./connect.js";
 import { box, count, fill, h, hostCommand, icon } from "./dom.js";
@@ -403,7 +403,8 @@ function thisSpace() {
       event.preventDefault();
       if (name.value.trim() === state.space) return close();
       try {
-        const now = await api.renameSpace(state.space, name.value.trim());
+        const now = await confirming((confirm) => api.renameSpace(state.space, name.value.trim(), confirm), "Rename");
+        if (!now) return;
         drafted = now.name;
         await renamed(now.name);
         toast(`Renamed ${now.before} to ${now.name}`);

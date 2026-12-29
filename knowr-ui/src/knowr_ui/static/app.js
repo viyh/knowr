@@ -47,7 +47,7 @@ const ONLY = {
   configuration: (space, tab = "clients") => tab === "clients" || (state.user.spaces[space] === "manager" && (state.user.admin || !["vacuum", "models"].includes(tab))),
 };
 
-export const state = { user: null, space: null, spaces: [], defaultSpace: null, overview: null, open: [], problems: 0, paused: false, readOnly: false, view: null, args: [], keys: {} };
+export const state = { user: null, space: null, spaces: [], defaultSpace: null, overview: null, open: [], sharing: [], problems: 0, paused: false, readOnly: false, view: null, args: [], keys: {} };
 let frame = null;
 let shown = 0;
 let asked = 0;
@@ -73,6 +73,24 @@ export function toast(message, { action, run, bad } = {}) {
   setTimeout(end, bad ? 9000 : 6000);
 }
 
+/** Sends a change, and once more if it has to be confirmed and the person does, in a dialog that says what it would do.
+ *  Returns the answer, or null if they don't. */
+export async function confirming(send, yes) {
+  try {
+    return await send(false);
+  } catch (error) {
+    if (!error.data?.confirm) throw error;
+    const agreed = await new Promise((done) => {
+      const box = h("dialog", { "aria-label": yes, onclose: () => { box.remove(); done(box.returnValue === "yes"); } }, h("form", { method: "dialog" },
+        error.data.confirm.map((line) => h("p", { class: line.startsWith("- ") ? "claimed" : null }, line.replace(/^- /, ""))),
+        h("div", { class: "controls" }, h("button", { value: "no" }, "Cancel"), h("button", { class: "primary", value: "yes" }, yes))));
+      document.body.append(box);
+      box.showModal();
+    });
+    return agreed ? send(true) : null;
+  }
+}
+
 /** Does what a button asks for, with the button off meanwhile, and says how it went: the message, or one made from the answer. */
 export async function press(button, send, message) {
   button.disabled = true;
@@ -88,17 +106,20 @@ export async function press(button, send, message) {
   }
 }
 
+/** The devices and spaces for which claims wait until they're shared. */
+export const toShare = () => state.sharing.filter((item) => item.waiting.length > 0);
+
 /** Reloads the counts and the queue, and redraws the sidebar if they changed. */
 export async function refresh() {
   const space = state.space;
   const turn = ++asked;
-  const [overview, open, health] = await Promise.all([api.overview(state.space), api.changes(state.space), api.health()]);
+  const [overview, open, health, { sharing }] = await Promise.all([api.overview(state.space), api.changes(state.space), api.health(), api.sharing()]);
   if (space !== state.space || turn < answered) return false;
   answered = turn;
   const problems = health.problems.length;
   const paused = holding(health);
-  const changed = JSON.stringify([overview, open, problems, paused]) !== JSON.stringify([state.overview, state.open, state.problems, state.paused]);
-  Object.assign(state, { overview, open, problems, paused, version: health.version });
+  const changed = JSON.stringify([overview, open, sharing, problems, paused]) !== JSON.stringify([state.overview, state.open, state.sharing, state.problems, state.paused]);
+  Object.assign(state, { overview, open, sharing, problems, paused, version: health.version });
   if (changed) drawSidebar();
   noted(health);
   return changed;
@@ -257,7 +278,7 @@ function branch(page, subpages, searching) {
 
 function drawSidebar() {
   if (!frame || !state.overview) return;
-  const waiting = state.open.filter((item) => item.status === "waiting").length;
+  const waiting = state.open.filter((item) => item.status === "waiting").length + toShare().length;
   const badges = { review: waiting, disputes: state.overview.disputes, health: state.problems };
   const entry = ([view, name, sign]) => h("a", { href: link(view), class: here(view), "aria-current": state.view === view ? "page" : null }, icon(sign), h("span", null, name),
     view === "health" && state.paused && h("span", { class: "paused", role: "img", "aria-label": "Something is paused", title: "Something is paused" }, icon("pause")),
@@ -420,7 +441,8 @@ window.addEventListener("keydown", (event) => {
 
 setInterval(async () => {
   if (!frame || document.hidden || !state.overview) return;
-  const before = state.open.map((item) => item.change + item.head).join();
+  const queue = () => [...state.open.map((item) => item.change + item.head), ...toShare().flatMap((item) => item.waiting.map((claim) => claim.sha256))].join();
+  const before = queue();
   try {
     await refresh();
   } catch (error) {
@@ -428,7 +450,7 @@ setInterval(async () => {
     return;
   }
   const writing = document.querySelector("textarea");
-  if (state.view === "review" && !writing && before !== state.open.map((item) => item.change + item.head).join()) draw();
+  if (state.view === "review" && !writing && before !== queue()) draw();
 }, POLL);
 
 start();

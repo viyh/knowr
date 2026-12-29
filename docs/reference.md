@@ -81,7 +81,7 @@
 | `knowr client regenerate NAME` | Give a client a new token in place of its old one |
 | `knowr client remove NAME` | Remove a client, so its token stops working |
 | `knowr device list` | List your [devices](spaces.md), with the spaces each one can ask and tell, the clients on it, and its public folders |
-| `knowr device set DEVICE [--space S] [--allow PERMISSION] [--no-space S] [--public-folder FOLDER] [--no-public-folder FOLDER]` | Choose [what a device can do](spaces.md#choose-what-a-device-can-do) in a space, or take a space from it; or mark a [folder that other people can read](spaces.md#folders-that-other-people-can-read) |
+| `knowr device set DEVICE [--space S] [--allow PERMISSION] [--no-space S] [--public-folder FOLDER] [--no-public-folder FOLDER] [--yes]` | Choose [what a device can do](spaces.md#choose-what-a-device-can-do) in a space, or take a space from it; or mark a [folder that other people can read](spaces.md#folders-that-other-people-can-read) |
 | `knowr device approve CODE [--name NAME]` | Approve a device's [request to connect](connecting-agents.md#from-another-device), by the device setup code on its screen, or refuse it |
 | `knowr device rename DEVICE NAME` | Give a device another name, and its clients, whose names start with it |
 | `knowr device remove DEVICE` | Remove a device and its clients, so their tokens stop working |
@@ -100,8 +100,8 @@
 | Command | Does |
 |---|---|
 | `knowr space list` | List [spaces](spaces.md), their IDs, whose each is, and their descriptions |
-| `knowr space create NAME [--description TEXT] [--device DEVICE] [--user] [--team]` | Make a `shared` space for knowr's own device and each `--device`, or with `--user`, your `user` space; a team space redacts what looks like personal data (`--team` is unstable) |
-| `knowr space rename SPACE NAME` | [Rename a space](maintaining.md#rename-a-space-or-choose-your-default) |
+| `knowr space create NAME [--description TEXT] [--device DEVICE] [--user] [--team] [--yes]` | Make a `shared` space for knowr's own device and each `--device`, or with `--user`, your `user` space; a team space redacts what looks like personal data (`--team` is unstable) |
+| `knowr space rename SPACE NAME [--yes]` | [Rename a space](maintaining.md#rename-a-space-or-choose-your-default) |
 | `knowr space default [SPACE]` | Show your default space, or choose another |
 | `knowr space id [SPACE]` | Print a space's ID, which stays when it's renamed |
 | `knowr index --rebuild` | Rebuild the index from git |

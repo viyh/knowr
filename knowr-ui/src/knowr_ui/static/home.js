@@ -1,13 +1,13 @@
 // The first page: what needs a decision, what knowr is doing now, and what changed last.
 
 import * as api from "./api.js";
-import { link, may, refresh, state } from "./app.js";
+import { link, may, refresh, state, toShare } from "./app.js";
 import { connecting, copyable, docs } from "./connect.js";
 import { box, count, fill, h, hostCommand, icon } from "./dom.js";
 import { openAdd } from "./drawer.js";
 import { follow, read, since, starting, statuses, tiles, troubles, went, whose } from "./health.js";
 import { info } from "./help.js";
-import { applies, arrived, event, heading, title } from "./views.js";
+import { applies, arrived, event, heading, sharingId, title } from "./views.js";
 
 const FEW = 5;
 let all = false;
@@ -35,6 +35,8 @@ function needs(health) {
     (wrong.length || broken <= 0 ? wrong : [[count(broken, "problem")]]).map(([name, ...box]) => task(link("health", ...box), "alert", "bad", name, "Check the Health dashboard for details.")),
     decide.slice(0, FEW).map((item) => task(link("review", item.change), "review", "wait", title(item), applies(item))),
     more(decide, link("review"), `See all ${decide.length} in Review`),
+    toShare().slice(0, FEW).map((item) => task(link("review", sharingId(item)), "link", "wait", `${count(item.waiting.length, "claim")} to share with ${item.space}`, `What ${item.device} knows about it that isn't shared yet.`)),
+    more(toShare(), link("review"), `See all ${toShare().length} in Review`),
     disputes > 0 && task(link("disputes"), "dispute", "", count(disputes, "open dispute"), "Claims that contradict each other. Choose what to keep, or knowr settles it automatically."),
     stuck.slice(0, FEW).map((item) => task(link("change", item.change), "redo", "wait", title(item), "The model couldn't finish this. Try again, keep it without claims, or reject it.")),
     stuck.length > FEW && h("li", { class: "faint" }, `And ${count(stuck.length - FEW, "more change")} it couldn't finish.`),

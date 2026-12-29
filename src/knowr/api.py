@@ -346,7 +346,7 @@ async def new_space(request: Request) -> JSONResponse:
     """Makes a shared space, which only an administrator can, for these devices of theirs, or with user, one that's the
     user's own."""
     service, caller = _context(request)
-    body = _fields(await _body(request), {"name": (str,), "description": (str,), "team": (bool,), "user": (bool,), "devices": (list,)})
+    body = _fields(await _body(request), {"name": (str,), "description": (str,), "team": (bool,), "user": (bool,), "devices": (list,), "confirm": (bool,)})
     if not all(isinstance(device, str) for device in body.get("devices") or ()):
         raise ApiError(400, "devices is a list of names or IDs")
     if not body.get("user") and not caller.may(ADMIN):
@@ -357,7 +357,7 @@ async def new_space(request: Request) -> JSONResponse:
     if description is not None and not 0 < len(description.strip()) <= 500:
         raise ApiError(400, "description must be 1 to 500 characters")
     try:
-        space = await run_in_threadpool(service.create_space, body["name"], description, bool(body.get("team")), caller, bool(body.get("user")), body.get("devices") or ())
+        space = await run_in_threadpool(service.create_space, body["name"], description, bool(body.get("team")), caller, bool(body.get("user")), body.get("devices") or (), bool(body.get("confirm")))
     except SpaceError as error:
         raise ApiError(409 if isinstance(error, SpaceTaken) else 400, str(error)) from None
     _about(request, space)
@@ -367,13 +367,13 @@ async def new_space(request: Request) -> JSONResponse:
 @records("space", "rename")
 async def rename_space(request: Request) -> JSONResponse:
     """Gives a space another name. Its ID stays, and so does who can use it."""
-    service, _ = _context(request)
-    body = _fields(await _body(request), {"name": (str,)})
+    service, caller = _context(request)
+    body = _fields(await _body(request), {"name": (str,), "confirm": (bool,)})
     if not body.get("name"):
         raise ApiError(400, "name is required")
     space = _space(request)
     try:
-        renamed = await run_in_threadpool(service.rename_space, space, body["name"])
+        renamed = await run_in_threadpool(service.rename_space, space, body["name"], bool(body.get("confirm")), caller.user)
     except SpaceError as error:
         raise ApiError(409 if isinstance(error, SpaceTaken) else 400, str(error)) from None
     _about(request, renamed)
@@ -912,7 +912,7 @@ async def change_device(request: Request) -> JSONResponse:
     """Gives a device another name, or permissions in spaces, or takes spaces from it, or replaces its public folders. It
     applies from the next request of each client on it."""
     service, device = await _own_device(request)
-    body = _fields(await _body(request), {"name": (str,), "spaces": (dict,), "public_folders": (list,)})
+    body = _fields(await _body(request), {"name": (str,), "spaces": (dict,), "public_folders": (list,), "confirm": (bool,)})
     spaces, folders = body.get("spaces") or {}, body.get("public_folders")
     if not (body.get("name") or spaces) and folders is None:
         raise ApiError(400, "say which name, spaces, or public_folders it gets")
@@ -924,7 +924,7 @@ async def change_device(request: Request) -> JSONResponse:
     if body.get("name"):
         await run_in_threadpool(service.check_rename, device, body["name"])
     if spaces or folders is not None:
-        changed = await run_in_threadpool(service.change_device, device, spaces, folders)
+        changed = await run_in_threadpool(service.change_device, device, spaces, folders, bool(body.get("confirm")), _context(request)[1].user)
     if body.get("name"):
         changed = await run_in_threadpool(service.rename_device, device, body["name"])
         _record(request).mode = "rename"

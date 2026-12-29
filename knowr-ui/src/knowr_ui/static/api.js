@@ -50,7 +50,7 @@ const query = (values) => "?" + new URLSearchParams(values);
 
 export const me = () => send("GET", path("me"));
 export const spaces = () => send("GET", path("spaces"));
-export const renameSpace = (space, name) => send("POST", path("s", space, "rename"), { name });
+export const renameSpace = (space, name, confirm) => send("POST", path("s", space, "rename"), { name, confirm });
 export const chooseDefaultSpace = (space) => send("POST", path("default-space"), { space });
 export const log = (filters) => send("GET", path("log") + query(filters));
 export const logCounts = (filters) => send("GET", path("log", "counts") + query(filters));
@@ -81,6 +81,9 @@ export const clients = async () => (await send("GET", path("clients"))).clients;
 export const devices = () => send("GET", path("devices"));
 export const changeDevice = (id, body) => send("POST", path("devices", id), body);
 export const removeDevice = (id) => send("DELETE", path("devices", id));
+/** How each of the user's devices shares with each shared space, and what waits for them. */
+export const sharing = () => send("GET", path("sharing"));
+export const changeSharing = (body) => send("POST", path("sharing"), body);
 /** How many requests to connect are waiting. */
 export const requests = async () => (await send("GET", path("requests"))).waiting;
 export const lookAt = (body) => send("POST", path("requests"), body);

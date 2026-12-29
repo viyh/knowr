@@ -1,7 +1,7 @@
 // One function per view. Each loads its data and returns what to show.
 
 import * as api from "./api.js";
-import { draw, go, link, refresh, state, titleOf, toast } from "./app.js";
+import { draw, go, link, press, refresh, state, titleOf, toast, toShare } from "./app.js";
 import { copier, count, day, difference, fill, full, h, icon, inline, marked, near, prose, short, time } from "./dom.js";
 import { archiver, arrival, openClaim, openErase, origin, quote, strength } from "./drawer.js";
 import { info, KINDS, mainPage } from "./help.js";
@@ -47,27 +47,59 @@ const kind = (name) => h("span", { class: `kind ${name}` }, KINDS[name] ?? name)
 export async function reviewView(chosen) {
   const { keys } = state;
   const waiting = state.open.filter((item) => item.status === "waiting");
-  if (!waiting.length) {
+  const sharing = toShare();
+  if (!waiting.length && !sharing.length) {
     return h("div", { class: "column" }, heading("Review"), empty("You're all caught up", "Nothing is waiting for you. Changes that need your decision show up here.", h("a", { class: "button", href: link("recent") }, "See recent changes")));
   }
-  const current = waiting.find((item) => item.change === chosen) ?? waiting[0];
+  const items = [...waiting, ...sharing], id = (item) => item.change ?? sharingId(item);
+  const current = items.find((item) => id(item) === chosen) ?? items[0];
   const step = (by) => {
-    const next = waiting[waiting.indexOf(current) + by];
-    if (next) go("review", next.change);
+    const next = items[items.indexOf(current) + by];
+    if (next) go("review", id(next));
   };
   Object.assign(keys, { j: () => step(1), k: () => step(-1) });
-  const row = (item) => h("a", { href: link("review", item.change), class: item === current ? "row here" : "row", "aria-current": item === current ? "true" : null },
-    h("strong", null, title(item)),
-    h("span", { class: "faint" }, applies(item)));
-  const list = h("div", { class: "queue" }, h("h2", null, "Waiting for you ", h("span", { class: "number" }, waiting.length), info("waiting")), waiting.map(row));
+  const row = (item) => h("a", { href: link("review", id(item)), class: item === current ? "row here" : "row", "aria-current": item === current ? "true" : null },
+    h("strong", null, item.change ? title(item) : item.space),
+    h("span", { class: "faint" }, item.change ? applies(item) : `${count(item.waiting.length, "claim")} from ${item.device}`));
+  const list = h("div", { class: "queue" },
+    waiting.length > 0 && [h("h2", null, "Waiting for you ", h("span", { class: "number" }, waiting.length), info("waiting")), waiting.map(row)],
+    sharing.length > 0 && [h("h2", null, "To share ", h("span", { class: "number" }, sharing.length)), sharing.map(row)]);
   const after = async () => {
-    const next = waiting[waiting.indexOf(current) + 1] ?? waiting[waiting.indexOf(current) - 1];
+    const next = items[items.indexOf(current) + 1] ?? items[items.indexOf(current) - 1];
     await refresh();
-    if (next) history.replaceState(null, "", link("review", next.change));
+    if (next) history.replaceState(null, "", link("review", id(next)));
     else history.replaceState(null, "", link("review"));
     await draw();
   };
-  return h("div", { class: "split" }, list, await change(current.change, after));
+  return h("div", { class: "split" }, list, current.change ? await change(current.change, after) : toDecide(current));
+}
+
+/** What the Review page calls a device's claims that wait for a space. */
+export const sharingId = (item) => `${item.device_id}-${item.space_id}`;
+
+/** The claims on a device that wait until they're shared with a space, all of them ticked. */
+function toDecide(item) {
+  const boxes = item.waiting.map((claim) => h("input", { type: "checkbox", value: claim.claim, checked: true, onchange: () => show() }));
+  const ticked = () => item.waiting.filter((_, place) => boxes[place].checked);
+  const decide = (body, message) => async (event) => {
+    await press(event.currentTarget, () => api.changeSharing({ device: item.device_id, space: item.space_id, ...body(ticked()) }), message);
+    await refresh();
+    await draw();
+  };
+  const share = h("button", { class: "primary", onclick: decide((claims) => ({ share: Object.fromEntries(claims.map((claim) => [claim.claim, claim.sha256])) }), `Shared with ${item.space}`) });
+  const keep = h("button", { onclick: decide((claims) => ({ keep: claims.map((claim) => claim.claim) }), "Kept back") }, "Don't share");
+  const show = () => {
+    const number = ticked().length;
+    fill(share, number === 1 ? "Share" : number === item.waiting.length ? "Share all" : `Share ${number}`);
+    share.disabled = keep.disabled = number === 0;
+  };
+  show();
+  return h("article", { class: "change" },
+    heading(`Share with ${item.space}?`, `What ${item.device} knows about ${item.space} that isn't shared yet. Every device that has the space can ask it.`),
+    h("ul", { class: "to-share" }, item.waiting.map((claim, place) => h("li", null, h("label", null, boxes[place], h("span", null,
+      h("span", { class: "words" }, claim.before.length === 1 ? difference(claim.before[0], claim.text) : inline(claim.text)),
+      h("small", { class: "faint" }, claim.page, claim.before.length > 0 && ", changes what's shared now")))))),
+    h("footer", { class: "actions" }, h("div", { class: "buttons" }, share, keep), h("p", { class: "faint" }, "What you don't share stays on its device, and so does whatever replaces it. You can still share it from the Devices page.")));
 }
 
 /** What a change is called: its summary once it's distilled, or else how its first source starts. */
