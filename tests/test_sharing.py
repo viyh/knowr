@@ -659,6 +659,12 @@ def test_a_listed_page_that_nothing_goes_on_isnt_made_and_can_be_made_as_any_oth
     assert (sharing.own().root / PAGE).exists()
 
 
+def test_a_listed_page_that_the_answer_makes_is_made_as_it_says(sharing):
+    sharing.learn(sharing.own(), SQLITE)
+    page = (sharing.own().root / PAGE).read_text()
+    assert "# Kiln app" in page and "## Setup" in page
+
+
 def test_only_the_devices_own_worksheets_list_it_and_only_while_it_shares(sharing):
     sharing.create("wheel-team", team=True)
     assert [page for page in listed(sharing, "The kiln is blue.\n")[1] if "wheel" in page] == []

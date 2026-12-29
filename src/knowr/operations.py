@@ -144,7 +144,7 @@ def apply_operations(base: Base, operations: Sequence[dict], refs: dict[str, tup
         op = operation["op"]
         try:
             if op == "create_page":
-                if operation["page"] not in texts:
+                if operation["page"] not in texts or (operation["page"] in base.starts and operation["page"] not in changed):
                     texts[operation["page"]] = edits.create_page(operation["title"], operation["sections"], operation["keywords"])
                 changed.add(operation["page"])
             elif op == "add_claim":
