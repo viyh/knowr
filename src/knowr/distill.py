@@ -11,7 +11,7 @@ import hashlib
 import json
 import logging
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any
@@ -39,17 +39,18 @@ class DistillError(Exception):
         self.message = message
 
 
-def worksheet(index: Index, worksheets: Worksheets, change: str | None = None) -> Worksheet | None:
-    """A new worksheet for a queued change, or for the oldest one; None when nothing is queued."""
+def worksheet(index: Index, worksheets: Worksheets, change: str | None = None, shared: Iterable[str] = ()) -> Worksheet | None:
+    """A new worksheet for a queued change, or for the oldest one; None when nothing is queued. shared names the
+    projects that what the space knows is shared for."""
     with index.reading() as snapshot:
-        sheet = build(snapshot, worksheets.new_id(), change, facts=claim_info(snapshot.con, index.space.approvals, index.space.senders))
+        sheet = build(snapshot, worksheets.new_id(), change, facts=claim_info(snapshot.con, index.space.approvals, index.space.senders), shared=shared)
         indexed = snapshot.vectors
     model = index.model()
     if sheet is not None and sheet.group is None and model and indexed == model.name:
         with contextlib.suppress(Unavailable, WorksheetError):
             vectors = model.passages(passages(sheet.document))
             with index.reading() as snapshot:
-                sheet = build(snapshot, sheet.id, sheet.change, vectors, model.cutoff(False)) or sheet
+                sheet = build(snapshot, sheet.id, sheet.change, vectors, model.cutoff(False), shared=shared) or sheet
     if sheet is not None:
         if sheet.group is not None and sheet.group.kind == "gather":
             with index.reading() as snapshot:
@@ -120,7 +121,7 @@ class Attempt:
         if sheet.submissions >= self.tries:
             raise DistillError(409, f"worksheet {sheet.id} has had its {self.tries} tries; change {sheet.change} waits for review")
         sheet.submissions += 1
-        self.base = Base.load(space.repo, sheet.base)
+        self.base = Base.load(space.repo, sheet.base, sheet.starts)
         self.dropped: list[tuple[dict, list[Problem]]] = []
         """The operations left out on the last try, with their problems."""
         self.cleared = 0

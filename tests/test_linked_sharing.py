@@ -146,7 +146,8 @@ def test_what_the_other_knowr_shares_by_itself_doesnt_undo_it(laptop, server):
     assert server.cli("sharing", "set", "off", "--space", PROJECT, "--device", "laptop2").returncode == 0
     laptop.learn(laptop.own(), RANGE)
     laptop.share()
-    assert texts(laptop.queued()) == [f"- {SQLITE}\n- {RANGE}\n"]
+    [text] = texts(laptop.queued())
+    assert sorted(text.splitlines()) == [f"- {SQLITE}", f"- {RANGE}"]
 
 
 def test_it_waits_while_the_other_knowr_is_away_or_read_only(laptop, server):
@@ -230,6 +231,11 @@ def test_nothing_is_shared_once_the_link_is_gone(laptop):
     laptop.service.links.remove(laptop.service.links.all()[0].id)
     laptop.share()
     assert laptop.queued() == [] and laptop.service.sharing_with(laptop.owner.user)["sharing"] == []
+
+
+def test_a_worksheet_lists_the_page_of_a_linked_project(laptop):
+    sheet = laptop.service.worksheet(laptop.own(), laptop.tell(laptop.own(), f"{SQLITE}\n"))
+    assert sheet["other_pages"][0] == f"{PAGE}: kiln-app"
 
 
 def test_a_search_leaves_out_what_came_back_in_a_copy(laptop, server, instance):

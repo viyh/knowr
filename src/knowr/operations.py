@@ -8,7 +8,7 @@ import copy
 import difflib
 import re
 import string
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any
@@ -97,19 +97,23 @@ class Base:
     texts: dict[str, str]
     pages: dict[str, Page]
     claims: dict[str, str]
+    starts: Collection[str] = ()
+    """The pages that aren't there yet, which are made with the first claim that goes on them."""
 
     @classmethod
-    def load(cls, repo: Repo, commit: str) -> "Base":
+    def load(cls, repo: Repo, commit: str, starts: Mapping[str, str] | None = None) -> "Base":
+        """The pages at a commit, and new ones to start, by their path, each with its title."""
         tree = repo.tree(commit)
         wanted = {path: blob for path, (mode, blob) in tree.items() if mode in FILE_MODES and is_page_path(path)}
         data = repo.read_blobs(wanted.values())
-        texts = {path: data[blob].decode("utf-8", "replace") for path, blob in sorted(wanted.items())}
+        new = {path: edits.create_page(title, []) for path, title in (starts or {}).items() if path not in wanted}
+        texts = {path: data[blob].decode("utf-8", "replace") for path, blob in sorted(wanted.items())} | new
         pages = {path: parse_page(text, path).active() for path, text in texts.items()}
         claims: dict[str, str] = {}
         for path, page in pages.items():
             for claim in page.claims:
                 claims.setdefault(claim.id, path)
-        return cls(texts, pages, claims)
+        return cls(texts, pages, claims, new.keys())
 
 
 @dataclass
@@ -548,7 +552,7 @@ def _references(submission: dict, refs: dict[str, tuple[str, int]], base: Base) 
             if problem:
                 problems.append(Problem(index, "page", problem))
             elif op == "create_page":
-                if (path in base.texts and not base.pages[path].archived) or path in created:
+                if (path in base.texts and path not in base.starts and not base.pages[path].archived) or path in created:
                     problems.append(Problem(index, "page", f"{path} already exists; add claims to it instead"))
                 elif path not in claimed:
                     problems.append(Problem(index, "page", f"{path} is a new page with no claims; add one with add_claim, or leave the page out"))

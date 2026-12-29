@@ -590,7 +590,9 @@ def test_a_search_finds_a_shared_claim_that_has_another_source_or_that_a_person_
     agent = sharing.agent()
     sharing.learn(sharing.own(), SQLITE, RANGE)
     sharing.share()
-    sqlite, _ = sharing.arrive()
+    sharing.arrive()
+    with sharing.service.index(sharing.space).reading() as snapshot:
+        [(sqlite,)] = snapshot.con.execute("SELECT claim_id FROM current_claim WHERE text = ?", [SQLITE]).fetchall()
     change = sharing.tell(sharing.space, f"{SQLITE}\n")
     sharing.distill(sharing.space, change, {"op": "add_source", "claim": sqlite, "sources": [cite(1)]})
     page = (sharing.space.root / PAGE).read_text()
@@ -606,3 +608,45 @@ def test_an_agent_that_cant_ask_its_devices_own_space_finds_what_the_shared_one_
     sharing.share()
     sharing.arrive()
     assert sharing.finds(agent, "kiln glazes SQLite") == [(PROJECT, SQLITE)]
+
+
+def listed(sharing, text: str, space=None) -> tuple[str, list[str]]:
+    """The worksheet for something told to a device's own space, and the other pages it lists."""
+    space = space or sharing.own()
+    sheet = sharing.service.worksheet(space, sharing.tell(space, text))
+    return sheet["worksheet"], sheet["other_pages"]
+
+
+def test_a_worksheet_lists_the_page_of_a_shared_project_before_its_there(sharing):
+    worksheet, pages = listed(sharing, f"{SQLITE}\n")
+    assert pages[0] == f"{PAGE}: kiln-app"
+    made = {"schema": "knowr.operations/0", "worksheet": worksheet, "summary": "Changes", "operations": [adds(SQLITE, 1)], "skipped": []}
+    assert sharing.service.submit(sharing.own(), made, None)["status"] == "applied"
+    page = (sharing.own().root / PAGE).read_text()
+    assert page.startswith("---\ntitle: kiln-app\n---\n# kiln-app\n") and SQLITE in page
+    sharing.service.refresh(sharing.own())
+    sharing.share()
+    assert texts(sharing.queued()) == [f"- {SQLITE}\n"]
+    assert f"{PAGE}: kiln-app" not in listed(sharing, "The ferns like shade.\n")[1][:1] or (sharing.own().root / PAGE).exists()
+
+
+def test_a_listed_page_that_nothing_goes_on_isnt_made_and_can_be_made_as_any_other(sharing):
+    worksheet, _ = listed(sharing, f"{FERNS}\n")
+    ferns = "pages/reference/ferns.md"
+    made = {"schema": "knowr.operations/0", "worksheet": worksheet, "summary": "Changes", "operations": [{"op": "create_page", "page": ferns, "kind": "reference", "title": "Ferns", "sections": ["Care"], "keywords": None}, adds(FERNS, 1, ferns, "Care")], "skipped": []}
+    assert sharing.service.submit(sharing.own(), made, None)["status"] == "applied"
+    assert not (sharing.own().root / PAGE).exists()
+    sharing.learn(sharing.own(), SQLITE)
+    assert (sharing.own().root / PAGE).exists()
+
+
+def test_only_the_devices_own_worksheets_list_it_and_only_while_it_shares(sharing):
+    sharing.create("wheel-team", team=True)
+    assert [page for page in listed(sharing, "The kiln is blue.\n")[1] if "wheel" in page] == []
+    assert not any(PAGE in page for page in listed(sharing, "The kiln is blue.\n", sharing.space)[1])
+    sharing.mode("off")
+    assert not any(PAGE in page for page in listed(sharing, "The kiln is red.\n")[1])
+    sharing.mode("ask_first")
+    assert any(PAGE in page for page in listed(sharing, "The kiln is green.\n")[1])
+    sharing.learn(sharing.own(), "The kiln app is behind.", page="pages/status/kiln-app.md")
+    assert not any(PAGE in page for page in listed(sharing, "The kiln is gray.\n")[1])

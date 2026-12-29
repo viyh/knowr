@@ -7,6 +7,7 @@ A shared space is for one project, and has its name. What a device's own space s
 knowr puts each claim on the page of what it's about ([08-operations.md](08-operations.md)), so a project's page has what's known about it, wherever that came from.
 
 - **The project's pages** are the ones with the space's name, `<name>.md` and everything in `<name>/`, of any kind but `policy`, in the device's own space.
+- **When it has none yet,** the worksheets of the device's own space list the page it would have ([07-tell-distill.md](07-tell-distill.md#worksheet)), so what's learned about the project goes there, under the space's name. With `off`, they don't.
 - **Their current claims** go: each one's text, with its valid time if it has one, on a line of its own, in the order they were recorded. Standing rules don't, nor claims whose `valid_until` has passed.
 - **Never** a source, a note, a path, a claim's ID, a page's other text, or what a claim said before.
 - **A claim that looks like it has a secret** by the space's rules is left out. The space's `personal_data` settings redact the rest, and with nobody to ask, `approve` redacts too ([03-security.md](03-security.md#personal-data)).

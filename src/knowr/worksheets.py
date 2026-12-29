@@ -7,7 +7,7 @@ import secrets
 import textwrap
 import threading
 from collections import Counter, OrderedDict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
@@ -16,7 +16,7 @@ from knowr.approvals import ClaimInfo
 from knowr.ask import MEANING_WEIGHT, RANK_OFFSET, tokens
 from knowr.index import Snapshot, local_time
 from knowr.lines import carry, kept, split, touched
-from knowr.pages import CLAIM_ID, main_page
+from knowr.pages import CLAIM_ID, main_page, page_path
 from knowr.changes import ALPHABET
 
 PROMPTS = {"distill": "distill/0.11", "defrag": "defrag/0.4"}
@@ -86,6 +86,8 @@ class Worksheet:
     """For a defrag, the claims to look at."""
     names: dict[str, str] = field(default_factory=dict)
     """By ref, the agent and folder a source is limited to, which its claims may name."""
+    starts: dict[str, str] = field(default_factory=dict)
+    """The pages it lists that aren't there until a claim goes on them, each with its title."""
     failed: Counter[str] = field(default_factory=Counter)
     """How many problems of each kind its failed submissions had, together."""
 
@@ -140,11 +142,12 @@ def passages(document: dict) -> list[str]:
 
 def build(
     snapshot: Snapshot, worksheet_id: str, change: str | None = None, vectors: list[list[float]] | None = None, cutoff: float = 0.0,
-    facts: Mapping[str, ClaimInfo] | None = None,
+    facts: Mapping[str, ClaimInfo] | None = None, shared: Iterable[str] = (),
 ) -> Worksheet | None:
     """A worksheet for a queued change, or the oldest one; None when nothing is queued. A change that only
     records deleted files applies without distilling, so it gets none, and a defrag gets one only when it's named. With vectors, those of its passages, claims at
-    least cutoff close to one of them count as matches too."""
+    least cutoff close to one of them count as matches too. shared names the projects that what the space knows is shared for,
+    so a page is listed for each that has none."""
     con = snapshot.con
     found = _queued(snapshot, change)
     if found is None:
@@ -169,7 +172,9 @@ def build(
     meant = close.to_texts(con, vectors or [], cutoff)
     pages, claims, truncated, left_out = _context(snapshot, [row[0] for row in rows], "\n".join(sources.texts), "\n".join(sources.queries), sources.versions, named_pages, meant)
     shown = {page["path"] for page in pages}
-    others = [f"{path}: {title}" for path, title in con.execute("SELECT path, title FROM page ORDER BY path").fetchall() if path not in shown]
+    starts = {path: title for project in shared for path, title in [_first_page(con, project)] if path}
+    others = [f"{path}: {title}" for path, title in starts.items()]
+    others += [f"{path}: {title}" for path, title in con.execute("SELECT path, title FROM page ORDER BY path").fetchall() if path not in shown]
     document = {
         "schema": "knowr.worksheet/0",
         "worksheet": worksheet_id,
@@ -186,7 +191,14 @@ def build(
     if parts:
         document["parts"] = parts
     lint = frozenset(f"s{number}" for number, row in enumerate(rows, start=1) if row[3] == "lint")
-    return Worksheet(worksheet_id, snapshot.space.id, change_id, base, head, sources.refs, document, left_out=left_out, referred=referred, lint=lint, names=sources.names)
+    return Worksheet(worksheet_id, snapshot.space.id, change_id, base, head, sources.refs, document, left_out=left_out, referred=referred, lint=lint, names=sources.names, starts=starts)
+
+
+def _first_page(con, project: str) -> tuple[str, str]:
+    """The path and title of a project's main page, or no path if the project has a page, or had this one."""
+    path = page_path(f"{project}.md", "reference")
+    there = con.execute("SELECT 1 FROM every_page WHERE path = ? OR (NOT archived AND kind <> 'policy' AND split_part(path, '/', 3) IN (?, ?))", [path, project, f"{project}.md"]).fetchone()
+    return ("" if there else path), project
 
 
 def _queued(snapshot: Snapshot, change: str | None) -> tuple[str, str] | None:

@@ -1115,10 +1115,18 @@ class Service:
                 self.logs.did("clean", mode, space=space, changes=done, **how)
 
     def worksheet(self, space: Space, change: str | None) -> dict:
-        sheet = distill.worksheet(self.index(space), self.worksheets, change)
+        sheet = distill.worksheet(self.index(space), self.worksheets, change, self.shared_projects(space))
         if sheet is None:
             return {"schema": "knowr.distill/0", "status": "idle", "queued": 0}
         return sheet.document
+
+    def shared_projects(self, space: Space) -> list[str]:
+        """The projects that a device's own space shares what it knows about, by the names of the shared spaces."""
+        device = self.devices.of_space(space.id)
+        if device is None:
+            return []
+        names = {found: name for found, name in self.instance.spaces().items() if self.not_shared(device, found) is None} | {offer.id: offer.name for offer in self._offered(device).values()}
+        return sorted({name for found, name in names.items() if self.sharing.mode(device.id, found) != sharing.OFF})
 
     def submit(self, space: Space, submission: dict, agent: str | None) -> dict:
         worksheet_id = submission.get("worksheet")
