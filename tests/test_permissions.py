@@ -26,7 +26,8 @@ WHO = {
     "tell": {"owner", "reviewer", "agent", "distilling agent", "agent with every space"},
     "distill": {"owner", "reviewer", "distilling agent", "distill", "distill here", "agent with every space"},
     "vacuum": {"owner", "reviewer", "vacuum"},
-    "copy": {"owner", "reviewer", "reader", "copies", "copies on a reading device"},
+    "copy": {"owner", "reviewer", "reader", "link", "copies", "copies on a reading device"},
+    "share": {"owner", "reviewer", "link"},
     "decide": {"owner", "reviewer"},
     "settings": {"owner"},
     "erase": {"owner"},
@@ -72,14 +73,15 @@ def knowr(tmp_path_factory):
         ("agent with every space", "agent", owner, [], ["ask", "tell", "distill"]),
         ("agent that only asks here", "agent", owner, {CREW: ["ask"]}, ["ask", "tell", "distill"]),
         ("agent with every other space", "agent", owner, {CREW: []}, ["ask", "tell", "distill"]),
-        ("copies", "copy", reader, [CREW, TEAM], None),
-        ("copies on a reading device", "copy", owner, [CREW], None),
-        ("copies elsewhere", "copy", owner, [TEAM], None),
+        ("link", "link", owner, [CREW], None),
+        ("copies", "link", reader, [CREW, TEAM], None),
+        ("copies on a reading device", "link", owner, [CREW], None),
+        ("copies elsewhere", "link", owner, [TEAM], None),
         ("removed", "agent", owner, [CREW], ["ask", "tell", "distill"]),
     ):
         given = permissions or CLIENT_TYPES[type].given
         client, keys[name] = clients.add(name.replace(" ", "-").replace("'", ""), type, user and user.id, spaces if isinstance(spaces, dict) else dict.fromkeys(spaces, given), given if not spaces or isinstance(spaces, dict) else (), expires="2999-01-01T00:00:00Z")
-        if type in ("agent", "vacuum", "copy"):
+        if type in ("agent", "vacuum", "link"):
             device = service.devices.made(user, {"agent on a reading device": "laptop2", "vacuum on a reading device": "laptop2", "copies on a reading device": "laptop2", "agent on another device": "laptop3"}.get(name))
             service.devices.give(device.id, {TEAM: IN_SPACE} if name == "agent on another device" else {CREW: (ASK,) if "device" in name else IN_SPACE, TEAM: IN_SPACE})
             service.devices.put(client.id, device.id)

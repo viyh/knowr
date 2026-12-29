@@ -1654,7 +1654,7 @@ def cmd_link(args: argparse.Namespace) -> int:
         removed = client.delete("admin", "links", found["id"])
         print(f"Removed the link to {removed['url']}, with its token and copies.")
         if not removed["ended"]:
-            print("That knowr didn't answer, or couldn't end the token, so it may still work there. On its computer, find the client of type copy for this device with knowr client list, and end it with knowr client remove NAME.")
+            print("That knowr didn't answer, or couldn't end the token, so it may still work there. On its computer, find the client of type link for this device with knowr client list, and end it with knowr client remove NAME.")
     elif args.url:
         if sys.stdin.isatty():
             raise UsageError("give the token on standard input, with a certificate authority after it if it needs one; the knowr command that knowr install puts on your computer gets one with a device setup code")
@@ -1666,6 +1666,7 @@ def cmd_link(args: argparse.Namespace) -> int:
         made = client.post("admin", "links", body={**body, "token": token})["link"]
         names = ", ".join(copy["name"] for copy in made["copies"])
         print(f"Linked to {made['url']}. {f'Copied {names}.' if names else 'It gives no space to copy yet.'}")
+        print("What this device knows about a project goes to the shared space with its name there. To see or change that: knowr sharing")
         if made["problem"] or made["away"]:
             print(f"knowr: {made['problem'] or made['away']}", file=sys.stderr)
     elif args.rules:

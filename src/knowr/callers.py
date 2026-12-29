@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from knowr.clients import Client, Clients, generate
 from knowr.devices import Device, Devices
-from knowr.permissions import CLIENT_TYPES, needed
+from knowr.permissions import CLIENT_TYPES, SHARE, needed
 from knowr.sign_ins import SignIns
 from knowr.users import Users, User
 
@@ -54,8 +54,12 @@ class Caller:
         return self.user is not None and (self.user.admin if space is None else self.user.may(need, space))
 
     def device_may(self, need: str, space: str) -> bool:
-        """Whether the device it's on, if it's on one, has what this needs in a space."""
-        return self.device is None or set(needed(need)).issubset(self.device.gets().get(space, ()))
+        """Whether the device it's on, if it's on one, has what this needs in a space. How a device with a knowr of its
+        own shares is set there, so what's set here doesn't limit it."""
+        if self.device is None:
+            return True
+        has = self.device.spaces if need == SHARE else self.device.gets()
+        return set(needed(need)).issubset(has.get(space, ()))
 
     def may_somewhere(self, need: str) -> bool:
         """Whether it may do something in any space it can reach."""

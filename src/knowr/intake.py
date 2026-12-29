@@ -113,6 +113,10 @@ class Item:
     origin: Mapping | None = None
 
 
+DECLINED = "a person rejected this already, so nothing was stored"
+"""What a source is refused with that a person rejected before."""
+
+
 def tell_batch(
     space: Space,
     items: Sequence[Item],
@@ -210,7 +214,7 @@ class _Batch:
         data = _check(item.text, item.media_type, item.note)
         checksum = hashlib.sha256(data).hexdigest()
         if checksum in declined:
-            raise SourceRejected("declined", "a person rejected this already, so nothing was stored")
+            raise SourceRejected("declined", DECLINED)
         if own is None:
             first = self.first.setdefault((checksum, sets_rules), position)
             if first != position:

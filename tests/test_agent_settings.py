@@ -359,7 +359,7 @@ def test_settings_that_change_while_it_waits_stay_as_they_are(computer):
 def test_a_link_gets_its_token_with_a_code(computer):
     result = computer.knowr("link", f"{AWAY}/", "--rules", ANSWER=connected(TOKEN))
     assert result.returncode == 0 and "WDJB-MJHT" in result.stdout, result.stderr
-    assert json.loads(computer.sent.read_text().partition("}{")[0] + "}")["clients"] == [{"type": "copy"}]
+    assert json.loads(computer.sent.read_text().partition("}{")[0] + "}")["clients"] == [{"type": "link"}]
     made = [line.strip() for line in computer.calls.read_text().splitlines() if "knowr link" in line]
     assert len(made) == 2 and made[1].endswith(f"knowr link {AWAY} --rules") and TOKEN not in computer.calls.read_text()
     stopped = computer.knowr("link", AWAY, LINKS="1")

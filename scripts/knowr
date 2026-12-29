@@ -771,7 +771,7 @@ link() {
         its_image
         server=knowr
         remote
-        ask '{"type": "copy"}'
+        ask '{"type": "link"}'
         typed=$tokens
     fi
     make_link

@@ -20,8 +20,8 @@ HEADER = "# How each device shares with each space, and what was shared and kept
 AUTOMATIC, ASK_FIRST, OFF = "automatic", "ask_first", "off"
 MODES = {AUTOMATIC: "Automatic", ASK_FIRST: "Ask first", OFF: "Off"}
 """How a device shares with a space, and what each way is called."""
-PRESET, LABEL, PATH = "sharing", "project-page", "project page"
-"""Where a shared page says it came from. There's one for each device in a space."""
+PRESET, LABEL, PATH, LINKED = "sharing", "project-page", "project page", "linked project page"
+"""Where a shared page says it came from. There's one for each device in a space, and one from each device's own knowr."""
 CLIENT = f"knowr sharing {__version__}"
 ON_PAGE = """
 SELECT v.claim_id, v.page, v.section, v.text, v.recorded_from, v.valid_from, v.valid_until, v.claim_id IN (SELECT claim_id FROM can_rule)
@@ -240,10 +240,16 @@ def written(claims: Iterable[Shared]) -> str:
     return "".join(f"{claim.line}\n" for claim in claims)
 
 
-def source(claims: Sequence[Shared]) -> Item:
-    """The page as a source, or a record that nothing is on it any more."""
-    origin = {"preset": PRESET, "label": LABEL, "path": PATH}
-    if not claims:
+def changed(claims: Iterable[Shared]) -> str | None:
+    """When the newest of these claims was recorded, if there are any."""
+    newest = max((claim.recorded for claim in claims), default=None)
+    return newest and newest.isoformat(timespec="seconds")
+
+
+def source(text: str, modified: str | None, **origin: str) -> Item:
+    """What a page says as a source, or with no text, a record that nothing is on it any more. origin has what else to say
+    about where it came from."""
+    origin = {"preset": PRESET, "label": LABEL, "path": PATH, **origin}
+    if not text:
         return Item("Nothing is on the project's page any more.\n", "text/plain", None, {**origin, "deleted": True})
-    changed = max(claim.recorded for claim in claims).isoformat(timespec="seconds")
-    return Item(written(claims), "text/markdown", None, {**origin, "modified_at": changed})
+    return Item(text, "text/markdown", None, {**origin, "modified_at": modified})

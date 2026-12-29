@@ -1,22 +1,23 @@
-"""Links to knowrs on other devices, and the copies of their spaces that this knowr keeps up to date."""
+"""Links to knowrs on other devices, the copies of their spaces that this knowr keeps up to date, and what it shares there."""
 
 import logging
 import shutil
 import threading
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from knowr import edit, meaning
+from knowr import edit, meaning, personal
 from knowr.client import RemoteClient, ServiceError, Unreachable, token_in
 from knowr.copies import MAX_COPY, CopyError, CopyIndex, opened
 from knowr.ids import SPACE_ID, new_id
+from knowr.instance import SPACE_NAME
 from knowr.list_file import ListFile
 
 log = logging.getLogger(__name__)
 
-HEADER = "# The knowrs that this one gets copies of spaces from. Manage them with knowr link.\n"
+HEADER = "# The knowrs that this one gets copies of spaces from, and shares with. Manage them with knowr link.\n"
 EVERY = 60.0
 """Seconds between asking a linked knowr for changes."""
 TIMEOUT = 30
@@ -58,6 +59,23 @@ class Copy:
         return {"id": space.id, "name": space.name, "kind": space.kind, "device": space.kept_on, "rules": self.link.rules, "checked": checked.isoformat(timespec="seconds") if checked else None}
 
 
+@dataclass(frozen=True)
+class Offer:
+    """A shared space that a linked knowr keeps, as this device can share with it: why it can't, if so, the kinds of
+    personal data that are redacted there, and the SHA-256 of what the space has from this device."""
+
+    id: str
+    name: str
+    kept_on: str | None = None
+    refused: str | None = None
+    redact: tuple[str, ...] = ()
+    has: str | None = None
+
+
+Send = Callable[[dict], dict]
+"""Sends a linked knowr what a device shares with one of its spaces."""
+
+
 @dataclass
 class _State:
     """How a link is doing: when its knowr last answered, why it doesn't now, and what else is wrong."""
@@ -75,12 +93,14 @@ def check(root: Path) -> None:
 class Links:
     """links.yaml, and a copy of each space that a linked knowr gives this one, in the cache folder. Only a knowr that
     answers can take a copy away: by refusing the token, or by no longer giving the space. keeps says which spaces this
-    knowr keeps itself, by ID; it never takes a copy of one."""
+    knowr keeps itself, by ID; it never takes a copy of one. share gets each shared space that a linked knowr gives this
+    one, before its copy is fetched, with what sends it something."""
 
-    def __init__(self, root: Path, cache: Path, model: Callable[[], meaning.Model | None] = meaning.load, keeps: Callable[[], Collection[str]] = tuple):
+    def __init__(self, root: Path, cache: Path, model: Callable[[], meaning.Model | None] = meaning.load, keeps: Callable[[], Collection[str]] = tuple, share: Callable[[Offer, Send], None] = lambda offer, send: None):
         self.root, self.folder = root, cache / "copies"
         self._file = ListFile(root / "links.yaml", "links", HEADER)
-        self._model, self._keeps = model, keeps
+        self._model, self._keeps, self._share = model, keeps, share
+        self._offers: dict[str, Offer] = {}
         self._copies: dict[tuple[str, str], CopyIndex] = {}
         self._states: dict[str, _State] = {}
         self._lock = threading.Lock()
@@ -112,7 +132,7 @@ class Links:
             edit.write(self._token(link.id), token.strip() + "\n", 0o600)
             if authority:
                 edit.write(self._authority(link.id), authority, 0o600)
-            _copies_only(self._client(link).get("spaces"))
+            _for_a_link(self._client(link).get("spaces"))
             with self._file.changing() as entries:
                 entries.append({"id": link.id, "url": link.url, "rules": link.rules, "created": link.created})
         except (ValueError, Unreachable, ServiceError) as error:
@@ -192,6 +212,13 @@ class Links:
             held = list(self._copies.items())
         return [Copy(links[link], index) for (link, _), index in held if link in links and index.etag is not None]
 
+    def offers(self) -> list[Offer]:
+        """The shared spaces that linked knowrs give this one. One that hasn't answered since this one started can't be
+        shared with yet."""
+        spaces = [(copy.link, copy.index.space) for copy in self.copies()]
+        unheard = "the knowr at {} hasn't answered since this one started"
+        return [replace(self._offers.get(space.id) or Offer(space.id, space.name, refused=unheard.format(link.url)), kept_on=space.kept_on) for link, space in spaces if space.kind == "shared"]
+
     def shown(self) -> list[dict]:
         """How each link is doing, with its copies. away says why its knowr doesn't answer, which is a problem only once
         it's been long."""
@@ -241,7 +268,7 @@ class Links:
         entries = listed.get("spaces") if isinstance(listed, dict) else None
         if not isinstance(entries, list) or not all(isinstance(entry, dict) and SPACE_ID.fullmatch(str(entry.get("id"))) for entry in entries):
             raise CopyError("it didn't list its spaces")
-        spaces = [entry["id"] for entry in entries if entry.get("kind") != "device"]
+        spaces = {entry["id"]: entry for entry in entries if entry.get("kind") != "device"}
         own, problems = self._keeps(), []
         wanted = [space for space in spaces if space not in own]
         if len(wanted) < len(spaces):
@@ -253,6 +280,15 @@ class Links:
                 problems.append(f"space {space} comes over another link already")
                 continue
             try:
+                if offer := _offer(spaces[space]):
+                    self._offers[space] = offer
+                    try:
+                        self._share(offer, lambda body, space=space: client.post("s", space, "share", body=body))
+                    except Unreachable:
+                        raise
+                    except Exception:
+                        log.exception("sharing with space %s failed", offer.name)
+                        problems.append(f"sharing with {offer.name} hit an error; the service log has the details")
                 self._fetch(client, link.id, space)
             except CopyError as error:
                 problems.append(str(error))
@@ -280,6 +316,7 @@ class Links:
         """Deletes a copy. Answers stop using it first."""
         with self._lock:
             index = self._copies.pop((link, space), None)
+            self._offers.pop(space, None)
         if index:
             index.drop()
             log.info("deleted the copy of space %s", space)
@@ -297,11 +334,24 @@ class Links:
             self._copies.clear()
 
 
-def _copies_only(listed: dict) -> None:
-    """Raises LinkError if the token that a knowr listed these spaces for is of a client that can't get copies."""
+def _for_a_link(listed: dict) -> None:
+    """Raises LinkError if the token that a knowr listed these spaces for isn't of a client for a link."""
     kind = (listed.get("client") or {}).get("type") if isinstance(listed, dict) else None
-    if kind not in (None, "copy"):
-        raise LinkError(f"that token is for a client of type {kind}, and a link needs one of type copy; without --token-file, knowr link gets one")
+    if kind not in (None, "link"):
+        raise LinkError(f"that token is for a client of type {kind}, and a link needs one of type link; without --token-file, knowr link gets one")
+
+
+def _offer(entry: dict) -> Offer | None:
+    """What a linked knowr says about sharing with a space, or None if the space isn't shared."""
+    if entry.get("kind") != "shared":
+        return None
+    name, found = entry.get("name"), entry.get("sharing")
+    if not isinstance(name, str) or not SPACE_NAME.fullmatch(name) or not isinstance(found, dict):
+        raise CopyError(f"it didn't say how to share with space {entry['id']}")
+    refused, redact, has = found.get("refused"), found.get("redact"), found.get("has")
+    if not (isinstance(refused, str | None) and isinstance(has, str | None) and isinstance(redact, list) and all(kind in personal.KINDS for kind in redact)):
+        raise CopyError(f"it didn't say how to share with space {name}")
+    return Offer(entry["id"], name, None, refused, tuple(redact), has)
 
 
 def _said(error: ServiceError, *statuses: int) -> bool:

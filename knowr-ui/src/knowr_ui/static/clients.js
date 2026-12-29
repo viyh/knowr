@@ -8,7 +8,7 @@ import { box, fill, fold, full, h, icon, opening, titled } from "./dom.js";
 import { info } from "./help.js";
 
 export const IN_SPACE = ["ask", "tell"];
-const PERMISSIONS = ["ask", "tell", "distill", "rules", "vacuum", "copy"];
+const PERMISSIONS = ["ask", "tell", "distill", "rules", "vacuum", "copy", "share"];
 export const typed = { autocomplete: "off", autocapitalize: "none", spellcheck: "false" };
 
 /** Sends a change, says what changed, and runs update to show how things are now. One that devices would share more by
@@ -106,7 +106,7 @@ const removing = (client) => client.type === "vacuum" ? "Remove this client? Wha
  *  knowr, which knowr link connects from there. added takes the client and its token. */
 function adding(types, added) {
   const name = h("input", { required: true, maxlength: "64", placeholder: "such as codex", ...typed });
-  const kind = h("select", { onchange: () => show() }, Object.keys(types).filter((type) => !types[type].shared && type !== "copy").map((type) => h("option", { value: type }, type)));
+  const kind = h("select", { onchange: () => show() }, Object.keys(types).filter((type) => !types[type].shared && type !== "link").map((type) => h("option", { value: type }, type)));
   const expires = h("input", { type: "date", required: true });
   const more = h("div", { class: "given" });
   const note = h("p", { class: "faint" });

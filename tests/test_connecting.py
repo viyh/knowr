@@ -286,12 +286,12 @@ def test_a_removed_devices_space_is_told_apart_from_a_new_ones(knowr):
     assert knowr.cli("space", "list").stdout.count("laptop15 (removed)") == 2
 
 
-def test_a_knowr_of_its_own_gets_only_copies(knowr):
-    asked = knowr.asks("laptop11", {"type": "copy"})
+def test_a_knowr_of_its_own_only_gets_copies_and_shares(knowr):
+    asked = knowr.asks("laptop11", {"type": "link"})
     [seen] = knowr.local("POST", "/v0/admin/requests", {"code": asked["code"]}).body["clients"]
-    assert (seen["label"], seen["permissions"]) == ("copy", ["copy"])
+    assert (seen["label"], seen["permissions"]) == ("link", ["copy", "share"])
     said = knowr.cli("device", "approve", asked["code"], "--yes").stdout
-    assert "asks to connect copy." in said and "\ncopy: copy\n" in said
+    assert "asks to connect link." in said and "\nlink: copy, share\n" in said
     [copy] = knowr.collects(asked).body["tokens"]
     assert knowr.cli("device", "set", "laptop11", "--space", "kiln-app").returncode == 0
     assert knowr.reads(copy["token"]) == {"laptop11", "everywhere", "kiln-app"}

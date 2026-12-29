@@ -27,7 +27,7 @@ PICK_UP = 60
 MOST = 20
 """Requests that can wait at once."""
 MOST_CLIENTS = 8
-TYPES = ("agent", "vacuum", "copy")
+TYPES = ("agent", "vacuum", "link")
 """What can be connected."""
 
 

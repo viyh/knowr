@@ -38,7 +38,7 @@ from knowr.index import IndexBuildError
 from knowr.instance import SpaceError
 from knowr.links import LinkError
 from knowr.passwords import PasswordError, Wait
-from knowr.permissions import ASK, COPY, VACUUM, DECIDE, DISTILL, ERASE, SETTINGS, TELL, VIEW
+from knowr.permissions import ASK, COPY, VACUUM, DECIDE, DISTILL, ERASE, SETTINGS, SHARE, TELL, VIEW
 from knowr.service import ApiError, Service, log
 from knowr.worksheets import WorksheetError
 
@@ -346,6 +346,7 @@ ROUTES: list[tuple[str, str, Callable, str]] = [
     ("GET", "/v0/s/{space}/queue", api.show_queue, DISTILL),
     ("POST", "/v0/s/{space}/distill", api.distill_endpoint, DISTILL),
     ("GET", "/v0/s/{space}/copy", api.copy_endpoint, COPY),
+    ("POST", "/v0/s/{space}/share", api.share_endpoint, SHARE),
     ("DELETE", "/v0/client", api.end_client, ANYONE),
 ]
 """What both listeners serve: each route's method, path, and endpoint, and what a request needs for it."""

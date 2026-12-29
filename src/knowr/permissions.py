@@ -13,11 +13,13 @@ RULES = "rules"
 """Setting rules: what a client with this tells knowr can be a standing rule, which every agent starts with."""
 COPY = "copy"
 """Fetching a copy of a space, which only another knowr does."""
-PERMISSIONS = (ASK, TELL, DISTILL, RULES, VACUUM, COPY)
+SHARE = "share"
+"""Sending a shared space what a device knows about its project, which only another knowr does."""
+PERMISSIONS = (ASK, TELL, DISTILL, RULES, VACUUM, COPY, SHARE)
 """What a client can be given, in the order it's shown."""
 IN_SPACE = (ASK, TELL)
 """What a device can be given in a space. In its own, it always has both."""
-NEEDS = {VIEW: (ASK,), COPY: (ASK,), DISTILL: (ASK, TELL), RULES: (TELL,), VACUUM: (TELL,)}
+NEEDS = {VIEW: (ASK,), COPY: (ASK,), DISTILL: (ASK, TELL), RULES: (TELL,), VACUUM: (TELL,), SHARE: (TELL,)}
 """What each of the others needs of a client's device and its user in a space."""
 
 ROLES = {
@@ -49,7 +51,7 @@ CLIENT_TYPES = {
     "automation": ClientType((ASK,), (ASK, TELL), dated=True),
     "vacuum": ClientType((VACUUM,), (VACUUM,), on_device=True, part="vacuum"),
     "distill": ClientType((DISTILL,), (DISTILL,), shared=True, part="distill"),
-    "copy": ClientType((COPY,), (COPY,), on_device=True),
+    "link": ClientType((COPY, SHARE), (COPY, SHARE), on_device=True),
 }
 
 

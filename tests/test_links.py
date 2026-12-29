@@ -48,7 +48,7 @@ def links(tmp_path):
 
 def linked(server, links, *spaces: str) -> str:
     """Links the laptop's knowr to the server's, and returns the token's client."""
-    token = server.client("copies", "copy", *(spaces or ("barn", "ferns")), type="copy", device="laptop")
+    token = server.client("copies", "copy", *(spaces or ("barn", "ferns")), type="link", device="laptop")
     links.add(f"http://127.0.0.1:{server.port}", token)
     links.update()
     return token
@@ -94,7 +94,7 @@ def test_only_a_change_is_sent(server, links):
 
 
 def test_a_copy_client_can_do_nothing_else(server):
-    token = server.client("copies", "copy", "barn", type="copy", device="laptop")
+    token = server.client("copies", "copy", "barn", type="link", device="laptop")
     for path, body in (("ask", {"query": "kiln"}), ("tell", {"source": "x"}), ("batch", {"sources": []}), ("distill", {})):
         assert server.http("POST", f"/v0/s/barn/{path}", body, token=token).status == 403, path
     assert server.http("GET", "/v0/s/ferns/copy", token=token).status == 404
@@ -168,7 +168,7 @@ def test_a_link_that_doesnt_work_isnt_kept(server, links):
     for url, token in ((f"http://127.0.0.1:{server.port}", "knowr_" + "a" * 52), ("http://knowr.example", "knowr_" + "a" * 52), (f"http://127.0.0.1:{server.port}", "nonsense")):
         with pytest.raises(LinkError):
             links.add(url, token)
-    with pytest.raises(LinkError, match="a client of type agent, and a link needs one of type copy"):
+    with pytest.raises(LinkError, match="a client of type agent, and a link needs one of type link"):
         links.add(f"http://127.0.0.1:{server.port}", server.client("codex", "read"))
     assert links.all() == [] and list(links.root.iterdir()) == []
 
@@ -191,7 +191,7 @@ def second(serve, server):
     assert server.cli("space", "create", "everywhere", "--user").returncode == 0
     write(server, "everywhere", "tea", "k444444", "Tea is at four.")
     write(server, "me", "secret", "k555555", "The desk drawer sticks.")
-    token = server.client("copies", "copy", type="copy", device="laptop")
+    token = server.client("copies", "copy", type="link", device="laptop")
     server.gives("barn", device="laptop", permissions=("ask",))
     served = serve().start()
     made = served.cli("link", f"http://127.0.0.1:{server.port}", "--rules", input=token + "\n")
@@ -233,9 +233,10 @@ def test_a_question_to_a_copy_is_in_both_logs(server, second):
 
 def test_a_copy_is_only_read(server, second):
     agent = second.client("laptop-codex")
-    for path in ("tell", "distill"):
-        refused = second.http("POST", f"/v0/s/barn/{path}", {"source": "The kiln is blue."}, token=agent)
-        assert refused.status == 403 and "is kept on" in refused.body["error"], path
+    refused = second.http("POST", "/v0/s/barn/distill", {}, token=agent)
+    assert refused.status == 403 and "is kept on" in refused.body["error"]
+    told = second.http("POST", "/v0/s/barn/tell", {"source": "The kiln is blue."}, token=agent)
+    assert told.status == 200 and told.body["kept_in"].startswith("me, this device's own space")
     assert second.local("GET", "/v0/admin/s/barn/review").status in (403, 404)
     assert list(second.local("GET", "/v0/admin/health").body["distilling"]["spaces"]) == ["me"], "no model is sent a copy to distill"
 
@@ -251,7 +252,7 @@ def test_an_agent_with_spaces_of_its_own_gets_no_copy(server, second):
 
 
 def test_a_devices_own_space_isnt_given(server):
-    token = server.client("copies", "copy", type="copy", device="laptop")
+    token = server.client("copies", "copy", type="link", device="laptop")
     [own] = [space for space in server.http("GET", "/v0/spaces", token=token).body["spaces"] if space["kind"] == "device"]
     refused = server.http("GET", f"/v0/s/{own['id']}/copy", token=token)
     assert refused.status == 403 and "own space of laptop" in refused.body["error"]
@@ -297,7 +298,7 @@ def test_a_link_goes_from_a_knowr_that_cant_end_a_token(server, links, monkeypat
 
 
 def test_a_copy_client_ends_only_itself(server):
-    token, agent = server.client("copies", "copy", type="copy", device="laptop"), server.client("codex-shed")
+    token, agent = server.client("copies", "copy", type="link", device="laptop"), server.client("codex-shed")
     assert server.http("DELETE", "/v0/client", token=agent).status == 403 and server.local("DELETE", "/v0/client").status == 403
     assert server.http("DELETE", "/v0/client", token=token).body == {"removed": True}
     assert server.http("GET", "/v0/spaces", token=token).status == 401 and server.http("GET", "/v0/spaces", token=agent).status == 200

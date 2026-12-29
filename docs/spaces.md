@@ -59,6 +59,8 @@ knowr sharing keep kiln-app k9d2m4x
 
 `knowr sharing` shows what's set, and what waits for you. Without `--space`, `set` changes it for every space where you set nothing else, and without `--device`, it's about the device that knowr runs on. `approve` shares everything that waits, or only the claims you name. `keep` keeps a claim back for good, with any that replaces it, and also takes back one that was shared.
 
+On a laptop with [a knowr of its own](#keep-copies-for-when-the-other-knowr-is-off), all of this is set on the laptop, since nothing leaves it before that knowr has looked. The other knowr can only stop it, by taking away the laptop's `tell`. To look at everything first, run `knowr sharing set ask_first` before you link it.
+
 In the web UI, **Review** has what waits, under **To share**. **Devices** has how each device shares, with what's shared and kept back.
 
 With Ask first and Off, the agents and the vacuum on a device can only ask the space. What an agent tells it stays in the device's own space.
@@ -104,14 +106,14 @@ A laptop with a knowr of its own can keep copies of the spaces that it can `ask`
    knowr link https://knowr.example.com --rules
    ```
 
-2. On the device with the other knowr, enter the device setup code within 10 minutes, under **Devices** in the web UI's user menu, or with `knowr device approve CODE`. The laptop gets your `user` space. Give it others there, or with `knowr device set laptop2 --space kiln-app`.
+2. On the device with the other knowr, enter the device setup code within 10 minutes, under **Devices** in the web UI's user menu, or with `knowr device approve CODE`. The laptop gets your `user` space. Give it others there, or with `knowr device set laptop2 --space kiln-app`. What the laptop knows about kiln-app then [goes there](#what-a-shared-space-gets) too, once the laptop can reach it.
 
 - **`--rules`** makes rules in the copies apply to the laptop's agents. Without it, they're notes like any other.
 - **A certificate that you made yourself,** or one from a private authority, needs `--ca-file FILE`, with that certificate or the authority's. knowr runs in a container, which can't see what the laptop trusts.
 - **The copies are of every space the laptop can `ask` there,** so [change those](#choose-what-a-device-can-do) to change what's copied.
-- **Where nobody can enter a device setup code,** make a token with `knowr client add copy --type copy --device laptop2` on the device with the other knowr. Keep it in a file that only you can read, and add `--token-file FILE`.
+- **Where nobody can enter a device setup code,** make a token with `knowr client add link --type link --device laptop2` on the device with the other knowr. Keep it in a file that only you can read, and add `--token-file FILE`.
 - **Copies follow within a minute** while the other knowr answers. What's erased there, or taken from the laptop, is deleted here too.
-- **A copy can only be asked.** Tell and change things on the knowr that keeps the space.
+- **A copy can only be asked.** What an agent tells a `shared` one stays in the laptop's own space, and goes from there with the rest of the project's page. Change things on the knowr that keeps the space.
 - **An old copy says so.** After a week without reaching the other knowr, answers from a copy give its age.
 - **No model distills them,** but the laptop's [search model](search.md) reads them, so with a hosted one, their claims are sent to it.
 - **A `device` space** is never copied.
@@ -153,12 +155,12 @@ laptop1 keeps the knowledge. laptop2 has a knowr of its own, so it works on a tr
 |---|---|---|---|
 | laptop1's `device` space | laptop1 | `ask`, `tell` | Nothing, and can't find out that it's there |
 | `everywhere` | laptop1 | `ask`, `tell` | `ask` |
-| `kiln-app` | laptop1 | `ask`, `tell` | `ask` |
+| `kiln-app` | laptop1 | `ask`, `tell` | `ask`. What laptop2 knows about kiln-app goes there by itself |
 | laptop2's `device` space | laptop2 | Nothing, and can't find out that it's there | `ask`, `tell` |
 
 - **To take a project from laptop2,** run `knowr device set laptop2 --no-space kiln-app` on laptop1. Its copy is deleted the next time laptop2 connects.
-- **What laptop2 learns stays there.** For both to have it, tell it on laptop1.
-- **If laptop2 needs to `tell` in those spaces,** leave out its own knowr, and [connect its agents to laptop1's](connecting-agents.md#from-another-device). They then need laptop1 to be on.
+- **What laptop2 learns about anything else stays there.** For both to have it, tell it on laptop1.
+- **If agents on laptop2 need to `tell` in those spaces themselves,** leave out its own knowr, and [connect its agents to laptop1's](connecting-agents.md#from-another-device). They then need laptop1 to be on.
 
 ## If you lose a device
 

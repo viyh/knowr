@@ -51,3 +51,18 @@ What a device shares is one source in the space, whose versions follow the page.
 - **Erasing** the newest version is refused, since the device still shares it. It's erased on the device first.
 
 In read-only mode, nothing is shared until it's off.
+
+## Over a link
+
+A device with a knowr of its own shares with the spaces that a linked knowr keeps ([15-copies.md](15-copies.md#links)), as the device that knowr runs on. The knowr that has the device's own space decides what goes, so [how it shares](#how-a-device-shares) with such a space is set there, and the other knowr only has the device's `tell`, which stops it.
+
+- **What the other knowr says** in `GET /v0/spaces`, for a client of type `link`: for each shared space, `sharing` has why the device can't share with it (`refused`), which kinds of personal data are redacted there (`redact`), and the SHA-256 of what it has from the device (`has`).
+- **Checked before it's sent:** a claim that looks like it has a secret by the rules of the device's own space is left out, and personal data of those kinds is redacted. The other knowr checks again as it arrives, by its own settings.
+- **Sent** (`POST /v0/s/{space}/share`) in the link's round, before the copy is fetched, when the text or what the other knowr has changed: the claims, each on a line, when the newest was recorded, and when the device's own space last changed (`as_of`). An empty text says that nothing is left on the page.
+- **What it becomes** there is one source, as above, with the path `linked project page`, so it's apart from what the device has in a space of its own on that knowr. The route sets where it came from, and a request that names anything else is refused.
+- **An older version is refused** with 409: one whose `as_of` is before the newest one's, such as from a device that was restored from a backup. Once the device's own space changes, it's sent again. A time that's still to come counts as now.
+- **While the other knowr is away,** in read-only mode, or answers 429 or a server error, nothing is lost: the next round sends what the page says then.
+- **One that's refused** is a problem on the Health page of the knowr that sent it, unless a person there rejected it, and is sent again once something changes.
+- **An agent on the device that tells such a space** has it kept in the device's own space, with a note that it's about that project.
+
+On `automatic`, a linked space gets its first claims without a question. Its name, which the other knowr gives it, says which project's page it gets.

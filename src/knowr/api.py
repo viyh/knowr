@@ -202,7 +202,7 @@ async def tell_endpoint(request: Request) -> JSONResponse:
     )
     record.sources, record.changes = [receipt["source"]], [receipt.get("change")]
     if about:
-        receipt["kept_in"] = f"{space.name}, this device's own space, since it doesn't share with {about.name} by itself"
+        receipt["kept_in"] = f"{space.name}, this device's own space; what goes to {about.name} from there is up to how the device shares with it"
     return JSONResponse(receipt, background=BackgroundTask(service.refresh, space))
 
 
@@ -319,6 +319,24 @@ async def show_queue(request: Request) -> JSONResponse:
     space = _space(request)
     found = await run_in_threadpool(review.summary, space.repo)
     return JSONResponse({"space": space.name, "changes": [item for item in found if item["status"] == "queued"]})
+
+
+@records("share")
+async def share_endpoint(request: Request) -> JSONResponse:
+    """Takes what the device of a link knows about the project that a shared space is named for: its claims, one on each
+    line, or no text once there are none. Where it came from is set here, so it can be no other file, and sets no rules."""
+    service, caller = _context(request)
+    space, body = _space(request), _fields(await _added(request), {"text": (str,), "modified_at": (str,), "as_of": (str,)})
+    if body.get("text") is None or not body.get("as_of") or (body["text"] and not body.get("modified_at")):
+        raise ApiError(400, "text and as_of are required, and modified_at if there's any text")
+    if caller.device is None:
+        raise ApiError(403, "only a client on a device can share")
+    now = datetime.now().astimezone()
+    modified, as_of = (min(_time(name, body[name]), now).isoformat(timespec="seconds") if body.get(name) else None for name in ("modified_at", "as_of"))
+    record = _record(request)
+    record.input_chars, record.targets = len(body["text"]), [caller.device.id, caller.device.label]
+    await run_in_threadpool(service.receive, caller.device, space, body["text"], modified, as_of)
+    return JSONResponse({"space": space.name})
 
 
 async def copy_endpoint(request: Request) -> Response:
@@ -879,10 +897,10 @@ async def remove_client(request: Request) -> JSONResponse:
 @records("client", "remove")
 async def end_client(request: Request) -> JSONResponse:
     """Removes the client that asks, for a link that's removed on its device. It can name no other, and only one of type
-    copy can do it."""
+    link can do it."""
     service, caller = _context(request)
-    if caller.client is None or caller.client.type != "copy":
-        raise ApiError(403, "only a client of type copy can remove itself")
+    if caller.client is None or caller.client.type != "link":
+        raise ApiError(403, "only a client of type link can remove itself")
     _record(request).targets = [caller.client.id, caller.client.name]
     await run_in_threadpool(service.remove_clients, [caller.client.id])
     return JSONResponse({"removed": True})
@@ -1193,6 +1211,8 @@ async def show_health(request: Request) -> JSONResponse:
     found["distilling"] = await run_in_threadpool(service.distilling)
     if not whole:
         found["distilling"]["spaces"] = {name: sent for name, sent in found["distilling"]["spaces"].items() if name in [names[space] for space in _user(caller).spaces if space in names]}
+    if whole:
+        found["problems"] += await run_in_threadpool(service.sharing_problems)
     if found["distilling"]["problem"]:
         problem = found["distilling"]["problem"]
         found["problems"].append(problem[:1].upper() + problem[1:])

@@ -46,6 +46,7 @@
             "memory": {"type": ["object", "null"]},
             "kind": {"type": ["string", "null"]},
             "modified_at": {"anyOf": [{"$ref": "#/$defs/timestamp"}, {"type": "null"}]},
+            "as_of": {"$ref": "#/$defs/timestamp", "description": "For what a device with a knowr of its own shares: when the device's own space last changed. An older version than the newest one is refused."},
             "deleted": {"type": "boolean"},
             "uncollected": {"type": "boolean", "description": "With deleted: the vacuum's list no longer has the file."},
             "previous": {"type": ["string", "null"], "pattern": "^raw/"}
