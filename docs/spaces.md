@@ -27,11 +27,11 @@ knowr space create kiln-app --device laptop2
 
 `--user` makes your `user` space, which all of your devices can ask, new ones too. The one knowr runs on can also tell it, and another can once you [let it](#choose-what-a-device-can-do). Without `--user`, the space is `shared`. The device knowr runs on gets it, and so does each `--device`, and they can all ask it and tell it. Email addresses and phone numbers are redacted there, unless its [approval rules](reference.md#approvals) say otherwise.
 
-If these devices know something about a project with the space's name already, `knowr space create` lists it and asks before anything is shared.
+If these devices know something about a project with the space's name already, `knowr space create` lists it and asks before anything is shared. After that, they share without asking.
 
 ## What a shared space gets
 
-Give a `shared` space the name of its project. What each of its devices knows about the project then goes there within a few minutes, without anyone telling it to the space:
+Give a `shared` space the name of its project. Once you've said yes for a device, what it knows about the project goes there within a few minutes, without anyone telling it to the space:
 
 - **It's what the project's page says** in the device's own space: `kiln-app`, and any subpages of it. Open the page to see exactly what's shared.
 - **Only claims are shared,** never the notes and files they came from. What's about anything else stays on its device, and so do standing rules.
@@ -45,7 +45,7 @@ A model decides which page a claim goes on, so a private detail about the projec
 
 **Sharing** is one of three:
 
-- **Automatic,** as above, unless you change it.
+- **Automatic,** as above, unless you change it. It asks you once for each space and device: until then, what the device would share waits on the Review page, and once you share the last of it, the rest goes by itself. Making the space, renaming it, or letting your device tell in it is a yes too, on the knowr that has the device's own space. When someone else gives the space another name, it asks again.
 - **Ask first:** each new or changed claim waits until you share it. The space keeps what it had until then. What goes from the device's page goes from the space without asking.
 - **Off:** nothing more is shared. What the space has stays.
 
@@ -57,13 +57,13 @@ knowr sharing approve kiln-app
 knowr sharing keep kiln-app k9d2m4x
 ```
 
-`knowr sharing` shows what's set, and what waits for you. Without `--space`, `set` changes it for every space where you set nothing else, and without `--device`, it's about the device that knowr runs on. `approve` shares everything that waits, or only the claims you name. `keep` keeps a claim back for good, with any that replaces it, and also takes back one that was shared.
+`knowr sharing` shows what's set, and what waits for you. Without `--space`, `set` changes it for every space where you set nothing else, and without `--device`, it's about the device that knowr runs on. `approve` shares everything that waits, or only the claims you name. `keep` keeps a claim back, with any that replaces it, and also takes back one that was shared. If the claim goes from the page and a model learns the same thing again later, that's a new claim, so on Automatic it's shared.
 
 On a laptop with [a knowr of its own](#keep-copies-for-when-the-other-knowr-is-off), all of this is set on the laptop, since nothing leaves it before that knowr has looked. The other knowr can only stop it, by taking away the laptop's `tell`.
 
 In the web UI, **Review** has what waits, under **To share**. **Devices** has how each device shares, with what's shared and kept back.
 
-With Ask first and Off, the agents and the vacuum on a device can only ask the space. What an agent tells it stays in the device's own space.
+With Ask first and Off, the agents and the vacuum on a device can only ask the space. What an agent tells it stays in the device's own space. An `automation` client isn't on a device, so this doesn't limit one: [its own permissions](connecting-agents.md#what-a-client-may-do) do.
 
 ## Choose what a device can do
 
@@ -106,9 +106,9 @@ A laptop with a knowr of its own can keep copies of the spaces that it can `ask`
    knowr link https://knowr.example.com --rules
    ```
 
-2. On the device with the other knowr, enter the device setup code within 10 minutes, under **Devices** in the web UI's user menu, or with `knowr device approve CODE`. The laptop gets your `user` space. Give it others there, or with `knowr device set laptop2 --space kiln-app`. What the laptop knows about kiln-app then [goes there](#what-a-shared-space-gets) too, once the laptop can reach it.
+2. On the device with the other knowr, enter the device setup code within 10 minutes, under **Devices** in the web UI's user menu, or with `knowr device approve CODE`. The laptop gets your `user` space. Give it others there, or with `knowr device set laptop2 --space kiln-app`. What the laptop knows about kiln-app can then [go there](#what-a-shared-space-gets) too: say yes once on the laptop, on its Review page or with `knowr sharing approve kiln-app`.
 
-- **The other knowr names its spaces.** On [Automatic](#ask-first-or-share-nothing), a `shared` one gets what the laptop knows about the project with its name, without a question first. If you don't choose those names yourself, or a project of the same name is another one here, run `knowr sharing set ask_first` before you link.
+- **The other knowr names its spaces,** so before a `shared` one gets anything, the laptop [asks you](#ask-first-or-share-nothing) once for each, and again when one gets another name. If a project of that name is another one here, choose Off for it.
 - **`--rules`** makes rules in the copies apply to the laptop's agents. Without it, they're notes like any other.
 - **A certificate that you made yourself,** or one from a private authority, needs `--ca-file FILE`, with that certificate or the authority's. knowr runs in a container, which can't see what the laptop trusts.
 - **The copies are of every space the laptop can `ask` there,** so [change those](#choose-what-a-device-can-do) to change what's copied.
@@ -156,7 +156,7 @@ laptop1 keeps the knowledge. laptop2 has a knowr of its own, so it works on a tr
 |---|---|---|---|
 | laptop1's `device` space | laptop1 | `ask`, `tell` | Nothing, and can't find out that it's there |
 | `everywhere` | laptop1 | `ask`, `tell` | `ask` |
-| `kiln-app` | laptop1 | `ask`, `tell` | `ask`. What laptop2 knows about kiln-app goes there by itself |
+| `kiln-app` | laptop1 | `ask`, `tell` | `ask`. What laptop2 knows about kiln-app goes there by itself, after one yes on laptop2 |
 | laptop2's `device` space | laptop2 | Nothing, and can't find out that it's there | `ask`, `tell` |
 
 - **To take a project from laptop2,** run `knowr device set laptop2 --no-space kiln-app` on laptop1. Its copy is deleted the next time laptop2 connects.

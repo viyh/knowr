@@ -1666,7 +1666,7 @@ def cmd_link(args: argparse.Namespace) -> int:
         made = client.post("admin", "links", body={**body, "token": token})["link"]
         names = ", ".join(copy["name"] for copy in made["copies"])
         print(f"Linked to {made['url']}. {f'Copied {names}.' if names else 'It gives no space to copy yet.'}")
-        print("What this device knows about a project goes to the shared space with its name there. To see or change that: knowr sharing")
+        print("What this device knows about a project goes to the shared space with its name there, once you say yes for that space. To see what waits, or change that: knowr sharing")
         if made["problem"] or made["away"]:
             print(f"knowr: {made['problem'] or made['away']}", file=sys.stderr)
     elif args.rules:
@@ -1712,8 +1712,8 @@ def cmd_sharing(args: argparse.Namespace) -> int:
     if not there:
         print("Nothing waits for you.")
         return 0
-    client.post("admin", "sharing", body={**body, "share": {claim: there[claim] for claim in args.claims or there}})
-    print(f"Shared {len(args.claims or there)} claim{'' if len(args.claims or there) == 1 else 's'} with {found[0]['space']}.")
+    now = client.post("admin", "sharing", body={**body, "share": {claim: there[claim] for claim in args.claims or there}})
+    print(f"Shared {len(args.claims or there)} claim{'' if len(args.claims or there) == 1 else 's'} with {found[0]['space']}." + (" What's added later goes there by itself." if found[0]["asks_once"] and not now["asks_once"] else ""))
     return 0
 
 
@@ -1722,7 +1722,7 @@ def _show_sharing(found: dict) -> int:
     if not found["sharing"]:
         print("None of your devices gets a shared space. knowr space create NAME makes one, with the name of the project it's for.")
         return 0
-    _table([("SPACE", "DEVICE", "SHARING", "SHARED", "WAITING", "KEPT BACK"), *((one["space"], one["device"], _mode_name(one["mode"]) + ("" if one["set"] else " (default)"), str(len(one["shared"])), str(len(one["waiting"])), str(len(one["kept_back"]))) for one in found["sharing"])])
+    _table([("SPACE", "DEVICE", "SHARING", "SHARED", "WAITING", "KEPT BACK"), *((one["space"], one["device"], _mode_name(one["mode"]) + ("" if one["set"] else " (default)") + (", asks once" if one["asks_once"] else ""), str(len(one["shared"])), str(len(one["waiting"])), str(len(one["kept_back"]))) for one in found["sharing"])])
     for one in found["sharing"]:
         if one["problem"] or one["not_shared"]:
             print(f"\n{one['device']} shares nothing with {one['space']}: {one['problem'] or one['not_shared']}.")
@@ -1733,6 +1733,8 @@ def _show_sharing(found: dict) -> int:
                 print(f"  {claim['claim']}  {claim['text']}" + "".join(f"\n           Shared before: {before}" for before in claim.get("before", ())))
     if any(one["waiting"] for one in found["sharing"]):
         print("\nTo share them: knowr sharing approve SPACE [CLAIM...]. To keep one back: knowr sharing keep SPACE CLAIM.")
+    if any(one["asks_once"] and one["waiting"] for one in found["sharing"]):
+        print("Where it asks once, what's added later goes by itself after you share the last of what waits.")
     return 0
 
 

@@ -350,7 +350,8 @@ class Service:
         """Gives a device these permissions in each of these spaces that its user can use, or with an empty list, takes
         the space from it. None stands for what a device starts with there: ask and tell in a shared space, and ask in
         its user's own. The device's own stays as it is, and no other device's can be given. public_folders replaces the
-        ones it has. Unless it's confirmed, a change that has the device share by itself is refused, with what it would, for by, who wants it."""
+        ones it has. If by, who wants it, is the device's user, that's a yes to sharing by itself where it can tell now, and
+        unless it's confirmed, a change that would share something is refused, with what."""
         user = self.users.needed(device.user)
         changed = dict(zip(self._named(user, spaces), spaces.values(), strict=True))
         self._shareable(device, [space or device.space for space in changed])
@@ -358,17 +359,20 @@ class Service:
         given = {space: tuple(permission for permission in IN_SPACE if permission in permissions) for space, permissions in changed.items() if permissions}
         taken = [space for space in changed if space not in given]
         self._gotten(device, taken)
+        new = [self.instance.space(space) for space in given if TELL in given[space] and TELL not in device.spaces.get(space, ())] if by and by.id == device.user else []
         if not confirmed:
             then = replace(device, spaces={**device.spaces, **given})
-            new = [self.instance.space(space) for space in given if TELL in given[space] and TELL not in device.spaces.get(space, ())]
-            _confirm([(then, space.name, self._would_share(then, space, space.name)) for space in new], by)
+            _confirm([(then, space.name, self._would_share(then, space, space.name)) for space in new])
         if public_folders is not None:
             self.devices.publish(device.id, public_folders)
         if taken:
             self.devices.take(device.id, taken)
         if given:
             self.devices.give(device.id, given)
-        return self.devices.get(device.id)
+        changed_device = self.devices.get(device.id)
+        for space in new:
+            self._agree(changed_device, space)
+        return changed_device
 
     def check_rename(self, device: Device, name: str) -> None:
         """Raises unless a device can have this name, and its clients too."""
@@ -521,10 +525,17 @@ class Service:
             copy = self.copy(which, caller) if caller.client and device else None
             if copy is None or copy.kind != "shared":
                 raise
-            return self.space("device", caller, TELL), copy
+            return self._own_space(caller, copy.name), copy
         if caller.client and device and space.id in device.only_asks and TELL in device.spaces[space.id] and TELL in caller.given(space.id):
-            return self.space("device", caller, TELL), space
+            return self._own_space(caller, space.name), space
         return self.space(which, caller, TELL), None
+
+    def _own_space(self, caller: Caller, named: str) -> Space:
+        """The own space of a client's device, for what the client tells a shared space with this name."""
+        try:
+            return self.space("device", caller, TELL)
+        except (SpaceError, ApiError):
+            raise ApiError(403, f"what's told to {named} from this device goes in the device's own space first, and this client can't tell that one") from None
 
     def asked(self, which: str, caller: Caller) -> list[Place]:
         """Where a question is asked: the space, or the copy of one, with this name or ID, or for _, every one that the
@@ -587,7 +598,8 @@ class Service:
     def create_space(self, name: str, description: str | None, team: bool, caller: Caller, own: bool = False, devices: Sequence[str] = (), confirmed: bool = False) -> Space:
         """Makes a space, which whoever made it manages. With own, it's their own, which all of their devices can ask.
         Any other is shared, and these devices of theirs get it, by name or ID, with the one that knowr runs on unless
-        it's a team's. Unless it's confirmed, one that devices would share with by themselves is refused, with what they would."""
+        it's a team's. That's a yes to sharing with it by itself, so unless it's confirmed, one that would get something is
+        refused, with what."""
         if own and self.devices.user_space(caller.user.id):
             raise DeviceError("you have a space of your own already")
         if own and devices:
@@ -599,7 +611,7 @@ class Service:
         given = list({device.id: device for device in given}.values())
         self.instance.new_root(name)
         if not (confirmed or own or team) and self._shares_by_default() == sharing.AUTOMATIC:
-            _confirm([(device, name, sharing.on_page(self.index(self.instance.space(device.space)), name).claims) for device in given if device.space], caller.user)
+            _confirm([(device, name, sharing.on_page(self.index(self.instance.space(device.space)), name).claims) for device in given if device.space])
         with self._lock:
             space = self.instance.create_space(name, description, team, shared=not own)
         if own:
@@ -608,6 +620,7 @@ class Service:
             self.users.give(caller.user.id, space.id, "manager")
         for device in given:
             self.devices.give(device.id, {space.id: IN_SPACE})
+            self._agree(self.devices.get(device.id), space)
         return space
 
     def getting(self, space: str) -> list[str]:
@@ -616,11 +629,12 @@ class Service:
 
     def rename_space(self, space: Space, name: str, confirmed: bool = False, by: User | None = None) -> Space:
         """Gives a space another name, once what's writing to it is done. What names it by its ID goes on as before. A shared
-        one is for the project with its new name from then on, so unless it's confirmed, one that devices would share more
-        with by themselves is refused, with what they would, for by, who wants it."""
+        one is for the project with its new name from then on. For the devices of by, who wants it, that's a yes to sharing
+        with it by itself, so unless it's confirmed, one that would get more is refused, with what. Any other device asks first."""
         self.instance.new_root(name)
+        own = [device for device in self.devices.all() if space.id in device.spaces and by and by.id == device.user]
         if not confirmed:
-            _confirm([(device, name, self._would_share(device, space, name)) for device in self.devices.all() if space.id in device.spaces], by)
+            _confirm([(device, name, self._would_share(device, space, name)) for device in own])
         with space.repo.write_lock():
             with self._lock:
                 settings.vacuum_by_id(self.instance, space)
@@ -628,6 +642,8 @@ class Service:
                 index = self._indexes.get(space.id)
             if index:
                 index.move(renamed)
+        for device in own:
+            self._agree(device, renamed)
         return renamed
 
     def choose_default_space(self, which: str, caller: Caller) -> Space:
@@ -786,7 +802,7 @@ class Service:
         return None
 
     def _share(self, device: Device, space: Space) -> None:
-        mode, decided = self.sharing.mode(device.id, space.id), self.sharing.decided(device.id, space.id)
+        mode, decided = self.sharing.applies(device.id, space.id, space.name), self.sharing.decided(device.id, space.id)
         if mode == sharing.OFF:
             return
         found = sharing.without_secrets(space, self.on_page(device, space).sorted(mode, decided).shared)
@@ -803,7 +819,7 @@ class Service:
             return
         try:
             self.gate.check()
-            mode, decided = self.sharing.mode(here.id, offer.id), self.sharing.decided(here.id, offer.id)
+            mode, decided = self.sharing.applies(here.id, offer.id, offer.name), self.sharing.decided(here.id, offer.id)
             if mode == sharing.OFF:
                 return
             own = self.instance.space(here.space)
@@ -864,10 +880,15 @@ class Service:
         return replace(page, claims=sharing.without_secrets(space if isinstance(space, Space) else own, page.claims))
 
     def _would_share(self, device: Device, space: Space, name: str) -> list[sharing.Shared]:
-        """What a device would share by itself with a space that had this name, and hasn't yet."""
+        """What a device would share by itself with a space that had this name once its user says yes, and hasn't yet."""
         if self.sharing.mode(device.id, space.id) != sharing.AUTOMATIC or self.not_shared(device, space.id) is not None:
             return []
         return self._unshared(device, space, name)
+
+    def _agree(self, device: Device, space: Space | Offer) -> None:
+        """Takes what a device's user did as a yes to sharing with a space by itself, if that's how it shares, and it can."""
+        if self.sharing.mode(device.id, space.id) == sharing.AUTOMATIC and self.not_shared(device, space.id) is None:
+            self.sharing.agree(device.id, space.id, space.name)
 
     def _offered(self, device: Device) -> dict[str, Offer]:
         """The shared spaces that linked knowrs give a device, by ID, which only the one that knowr runs on has."""
@@ -892,36 +913,44 @@ class Service:
 
     def _sharing_with(self, device: Device, space: Space | Offer) -> dict:
         mode, decided, why = self.sharing.mode(device.id, space.id), self.sharing.decided(device.id, space.id), self.not_shared(device, space.id)
-        page = self.on_page(device, space).sorted(mode, decided) if why is None else sharing.Sorted([], [], [])
+        applies = self.sharing.applies(device.id, space.id, space.name)
+        page = self.on_page(device, space).sorted(applies, decided) if why is None else sharing.Sorted([], [], [])
         shown = lambda claim: {"claim": claim.id, "page": claim.page, "text": claim.line.removeprefix("- "), "sha256": claim.sha256}
         return {
-            "device": device.label, "device_id": device.id, "here": device.here, "space": space.name, "space_id": space.id, "kept_on": space.kept_on if isinstance(space, Offer) else None, "linked": self._has_link(device), "mode": mode, "set": decided.mode is not None, "not_shared": why,
+            "device": device.label, "device_id": device.id, "here": device.here, "space": space.name, "space_id": space.id, "kept_on": space.kept_on if isinstance(space, Offer) else None, "linked": self._has_link(device), "mode": mode, "set": decided.mode is not None, "asks_once": applies != mode, "not_shared": why,
             "problem": self._refused.get((device.id, space.id)), "shared": [shown(claim) for claim in page.shared],
             "waiting": [{**shown(claim), "before": [one.line.removeprefix("- ") for one in before]} for claim, before in page.waiting], "kept_back": [shown(claim) for claim in page.kept],
         }  # fmt: skip
 
     def set_sharing(self, device: Device, which: str, mode: str | None, confirmed: bool) -> dict:
-        """Has a device share with a shared space of its this way, or with no mode, as by default. Unless it's confirmed, one
-        that would share more by itself is refused, with how much."""
+        """Has a device share with a shared space of its this way, or with no mode, as by default. Setting it to share by
+        itself is a yes to that, so unless it's confirmed, one that would share more is refused, with what."""
         space = self._shares_with(device, which)
-        before, after = self.sharing.mode(device.id, space.id), mode or self._shares_by_default()
+        before, after = self.sharing.applies(device.id, space.id, space.name), mode or self._shares_by_default()
         if after == sharing.AUTOMATIC != before and not confirmed and self.not_shared(device, space.id) is None:
-            _confirm([(device, space.name, self._unshared(device, space, space.name))], self.users.get(device.user))
+            _confirm([(device, space.name, self._unshared(device, space, space.name))])
         self.sharing.set_mode(device.id, space.id, mode)
+        self._agree(device, space)
         return self._sharing_with(device, space)
 
     def decide_sharing(self, device: Device, which: str, share: Mapping[str, str], keep: Collection[str]) -> dict:
         """Shares claims on a device's page about a space's project, by their IDs, each with the SHA-256 of what the person
-        saw, or keeps them back."""
+        saw, or keeps them back. Sharing the last of what waits is a yes to sharing with the space by itself, if that's how
+        the device shares."""
         space = self._shares_with(device, which)
-        there = {claim.id: claim.sha256 for claim in self.on_page(device, space).claims}
+        page = self.on_page(device, space)
+        there = {claim.id: claim.sha256 for claim in page.claims}
         for claim in (*share, *keep):
             if claim not in there:
                 raise ApiError(404, f"{device.label} has no claim {claim} about {space.name}")
         if changed := [claim for claim, sha256 in share.items() if there[claim] != sha256]:
             raise ApiError(409, f"{', '.join(changed)} changed since you looked; look again")
+        waits = lambda: {claim.id for claim, _ in page.sorted(self.sharing.applies(device.id, space.id, space.name), self.sharing.decided(device.id, space.id)).waiting}
+        waited = waits()
         self.sharing.share(device.id, space.id, share)
         self.sharing.keep(device.id, space.id, keep)
+        if waited & share.keys() and not waits():
+            self._agree(device, space)
         return self._sharing_with(device, space)
 
     def _shares_with(self, device: Device, which: str) -> Space | Offer:
@@ -1416,14 +1445,14 @@ def _with_spaces(state: dict, spaces: Mapping[str, str]) -> dict:
     return {name: [put(item) for item in value] if name in ("failures", "runs") and isinstance(value, list) else put(value) for name, value in put(state).items()}
 
 
-def _confirm(found: Iterable[tuple[Device, str, Sequence[sharing.Shared]]], by: User | None) -> None:
-    """Refuses a change until it's confirmed if devices would share these claims with spaces of these names by themselves.
-    Only the device's own user, if by is that, sees which claims, and anyone else how many."""
+def _confirm(found: Iterable[tuple[Device, str, Sequence[sharing.Shared]]]) -> None:
+    """Refuses a change until it's confirmed if devices of whoever wants it would share these claims with spaces of these
+    names by themselves."""
     lines = []
     for device, name, claims in found:
         if claims:
             many = "1 claim that isn't shared yet goes" if len(claims) == 1 else f"{len(claims)} claims that aren't shared yet go"
-            lines += [f"{many} from {device.label} to {name}, and what's added later goes there without asking {'you' if (own := by is not None and by.id == device.user) else 'first'}{':' if own else '.'}", *(claim.line for claim in claims if own)]
+            lines += [f"{many} from {device.label} to {name}, and what's added later goes there without asking you:", *(claim.line for claim in claims)]
     if lines:
         raise settings.SettingsError(409, "confirm this change first", lines)
 

@@ -16,6 +16,7 @@ from tests.test_operations import skip_rest
 
 PROJECT = "kiln-app"
 PAGE = "pages/reference/kiln-app.md"
+WHEEL = "pages/reference/wheel-app.md"
 CONES = "pages/reference/kiln-app/cones.md"
 SQLITE = "The kiln app keeps glazes in SQLite."
 POSTGRES = "The kiln app keeps glazes in Postgres."
@@ -321,7 +322,7 @@ def test_a_renamed_space_is_for_the_project_with_that_name(sharing):
     sharing.learn(sharing.own(), "The wheel app logs throws.", page="pages/reference/wheel-app.md")
     sharing.share()
     sharing.arrive()
-    sharing.space = sharing.service.rename_space(sharing.space, "wheel-app", True)
+    sharing.space = sharing.service.rename_space(sharing.space, "wheel-app", True, sharing.owner.user)
     sharing.share()
     [source] = sharing.queued()
     assert source["text"] == "- The wheel app logs throws.\n" and source["previous"]
@@ -493,13 +494,92 @@ def test_a_space_that_a_device_gets_or_whose_name_changes_says_what_would_be_sha
     assert refused.value.confirm[1:] == ["- The wheel app logs its speed."] and sharing.service.instance.spaces()[sharing.space.id] == PROJECT
 
 
-def test_only_a_devices_own_user_sees_what_it_would_share(sharing):
+def test_only_a_devices_own_user_can_say_yes_for_it(sharing):
     sharing.learn(sharing.own("laptop2"), SQLITE)
-    sharing.service.change_device(sharing.laptop, {PROJECT: ["ask"]})
+    sharing.create("wheel-app")
+    sharing.service.change_device(sharing.laptop, {"wheel-app": ["ask"]})
     other = sharing.service.users.add("robin", admin=True)
+    sharing.learn(sharing.own("laptop2"), "The wheel app logs throws.", page=WHEEL)
+    made = sharing.service.create_space("glaze-app", None, False, sharing.owner)
+    sharing.service.change_device(sharing.service.devices.get("laptop2"), {"glaze-app": None}, by=other)
+    sharing.learn(sharing.own("laptop2"), "The glaze app mixes glazes.", page="pages/reference/glaze-app.md")
+    sharing.share()
+    [row] = [one for one in sharing.service.sharing_with(sharing.owner.user)["sharing"] if one["device_id"] == sharing.laptop.id and one["space_id"] == made.id]
+    assert sharing.queued(made) == [] and row["asks_once"] and list(waits(row)) == ["The glaze app mixes glazes."]
+
+
+# One yes for a space and its name, before anything goes by itself
+
+
+def test_a_device_that_can_tell_a_space_already_asks_once(sharing):
+    """As for a space whose devices could tell it before anyone was asked."""
+    (sharing.service.instance.root / "sharing.yaml").unlink()
+    [sqlite, _] = sharing.learn(sharing.own(), SQLITE, RANGE)
+    sharing.share()
+    assert sharing.queued() == [] and sharing.state()["asks_once"] and set(waits(sharing.state())) == {SQLITE, RANGE}
+    sharing.approve(sqlite)
+    sharing.share()
+    assert texts(sharing.queued()) == [f"- {SQLITE}\n"] and sharing.state()["asks_once"], "one that still waits isn't a yes"
+    sharing.approve(*(claim["claim"] for claim in sharing.state()["waiting"]))
+    assert not sharing.state()["asks_once"]
+    sharing.learn(sharing.own(), "The kiln app sends a message when a firing ends.")
+    sharing.share()
+    assert "sends a message" in texts(sharing.queued())[0]
+
+
+def test_keeping_everything_back_isnt_a_yes(sharing):
+    (sharing.service.instance.root / "sharing.yaml").unlink()
+    [sqlite] = sharing.learn(sharing.own(), SQLITE)
+    sharing.keep(sqlite)
+    sharing.learn(sharing.own(), RANGE)
+    sharing.share()
+    assert sharing.queued() == [] and list(waits(sharing.state())) == [RANGE]
+
+
+def test_setting_automatic_for_the_space_is_the_yes(sharing):
+    (sharing.service.instance.root / "sharing.yaml").unlink()
+    sharing.learn(sharing.own(), SQLITE)
     with pytest.raises(SettingsError) as refused:
-        sharing.service.change_device(sharing.service.devices.get("laptop2"), {PROJECT: None}, by=other)
-    assert "1 claim" in refused.value.confirm[0] and not any(SQLITE in line for line in refused.value.confirm)
+        sharing.service.set_sharing(sharing.here, PROJECT, "automatic", False)
+    assert refused.value.confirm[1:] == [f"- {SQLITE}"]
+    sharing.share()
+    assert sharing.queued() == []
+    sharing.mode("automatic")
+    sharing.share()
+    assert len(sharing.queued()) == 1
+
+
+def test_a_name_that_someone_else_gives_a_space_asks_again(sharing):
+    sharing.learn(sharing.own(), "The wheel app logs throws.", page=WHEEL)
+    sharing.mode("automatic")
+    other = sharing.service.users.add("robin", admin=True)
+    sharing.space = sharing.service.rename_space(sharing.space, "wheel-app", by=other)
+    sharing.share()
+    assert sharing.queued() == [] and sharing.state()["asks_once"] and list(waits(sharing.state())) == ["The wheel app logs throws."]
+
+
+@pytest.mark.parametrize("starts", ["a role that can tell", "nobody else with a role"])
+def test_a_device_whose_user_could_not_share_asks_once_when_they_can(sharing, starts):
+    service, owner = sharing.service, sharing.owner.user.id
+    made = service.create_space("wheel-app", None, False, sharing.owner)
+    service.devices.take(sharing.here.id, [made.id])
+    (service.instance.root / "sharing.yaml").unlink()
+    if starts == "a role that can tell":
+        service.users.give(owner, made.id, "reader")
+        service.devices.give(sharing.here.id, {made.id: ("ask", "tell")})
+    else:
+        other = service.users.add("sam", spaces={made.id: "reader"})
+        service.change_device(sharing.here, {"wheel-app": None}, by=sharing.owner.user)
+    sharing.learn(sharing.own(), "The wheel app logs throws.", page=WHEEL)
+    sharing.share()
+    assert sharing.queued(made) == []
+    if starts == "a role that can tell":
+        service.users.give(owner, made.id, "manager")
+    else:
+        service.users.remove(other.id)
+    sharing.share()
+    [row] = [one for one in service.sharing_with(service.users.owner())["sharing"] if one["space_id"] == made.id]
+    assert sharing.queued(made) == [] and row["asks_once"] and list(waits(row)) == ["The wheel app logs throws."]
 
 
 def test_a_space_set_to_ask_first_before_the_first_round_has_all_of_it_waiting(sharing):
@@ -568,6 +648,14 @@ def test_clients_can_only_ask_a_space_that_their_device_doesnt_share_with_by_its
     assert served.http("POST", f"/v0/s/{space}/ask", {"query": "glazes"}, token=agent).status == 200
     assert served.local("POST", f"/v0/admin/s/{space}/tell", {"source": "A person tells it."}).status == 200
     assert served.http("GET", "/v0/admin/sharing", token=agent).status == 404 and served.local("POST", "/v0/admin/sharing", {"space": space, "mode": "automatic"}, headers={"Authorization": f"Bearer {agent}"}).status == 403
+
+
+def test_an_agent_that_cant_tell_its_devices_own_space_hears_why(served):
+    assert served.cli("space", "create", "kiln-sheds").returncode == 0
+    agent = served.client("kiln-sheds-agent", "write", "kiln-sheds")
+    assert served.cli("sharing", "set", "off", "--space", "kiln-sheds").returncode == 0
+    told = served.http("POST", "/v0/s/kiln-sheds/tell", {"source": "The sheds are dry."}, token=agent)
+    assert told.status == 403 and "goes in the device's own space first" in told.body["error"] and "named 'device'" not in told.body["error"]
 
 
 def test_the_command_shows_and_changes_how_devices_share(served):

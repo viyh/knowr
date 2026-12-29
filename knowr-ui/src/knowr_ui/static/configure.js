@@ -136,7 +136,7 @@ const SETTINGS = {
   ],
   privacy: [
     ["Shared spaces", [
-      ["instance.sharing.mode", "Sharing", "How what a device knows about a project goes to the shared space with its name. With Ask first, each claim waits on the Review page. The Devices page can set it for a device in one space.", { choices: SHARING }],
+      ["instance.sharing.mode", "Sharing", "How what a device knows about a project goes to the shared space with its name. Automatic asks you once for each space. With Ask first, each claim waits on the Review page. The Devices page can set it for a device in one space.", { choices: SHARING }],
     ]],
     ["Personal data", [
       ["approvals.personal_data.mode", "When text looks personal", "Email addresses, phone numbers, IP addresses, home folder paths, and .local names.", { choices: MODES }],

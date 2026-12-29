@@ -137,7 +137,7 @@ In `config.yaml` in the data folder:
 | `distill.interval` | `60s` | How often it checks for changes to distill |
 | `search.enabled` | `true` | Whether searches use a [search model](search.md) |
 | `search.model` | `built-in` | Which one: `built-in`, or one in `models.yaml` |
-| `sharing.mode` | `automatic` | How a device [shares](spaces.md#ask-first-or-share-nothing) what it knows about a project with the space that's named for it: `automatic`, `ask_first`, or `off` |
+| `sharing.mode` | `automatic` | How a device [shares](spaces.md#ask-first-or-share-nothing) what it knows about a project with the space that's named for it: `automatic`, which asks once for each space, `ask_first`, or `off` |
 | `web_ui.sign_in_lasts` | `30d` | How long a browser stays signed in, from its next sign-in |
 | `cli.sign_in_lasts` | `1h` | How long `knowr login` lasts, from the next one |
 | `logs.keep` | `365d` | How long the [access log](maintaining.md#see-what-was-used) is kept |

@@ -24,6 +24,9 @@ class Laptop(Sharing):
         assert server.cli("device", "set", "laptop2", "--space", PROJECT).returncode == 0
         service.links.add(f"http://127.0.0.1:{server.port}", self.token)
         self.share()
+        self.unasked = self.state()
+        service.set_sharing(self.here, PROJECT, "automatic", True)
+        service.set_sharing(self.here, PROJECT, None, True)
 
     def share(self) -> None:
         self.service.share()
@@ -73,6 +76,25 @@ def test_a_projects_page_goes_over_the_link_and_comes_back(laptop):
         assert snapshot.con.execute("SELECT text FROM current_claim").fetchall() == [(SQLITE,)]
     [row] = laptop.service.sharing_with(laptop.owner.user)["sharing"]
     assert (row["space"], row["not_shared"], row["problem"], len(row["shared"])) == (PROJECT, None, None, 1) and row["kept_on"]
+
+
+def test_a_space_that_another_knowr_names_asks_once(laptop, server):
+    """A new one, and one that gets another name, whatever was said for the name before."""
+    throws, mixes = "The wheel app logs throws.", "The glaze app mixes glazes."
+    assert laptop.unasked["asks_once"] and not laptop.state()["asks_once"]
+    laptop.learn(laptop.own(), throws, page="pages/reference/wheel-app.md")
+    laptop.learn(laptop.own(), mixes, page="pages/reference/glaze-app.md")
+    assert server.cli("space", "create", "wheel-app", "--device", "laptop2").returncode == 0
+    assert server.cli("space", "rename", PROJECT, "glaze-app").returncode == 0
+    for _ in range(3):
+        laptop.share()
+    rows = {one["space"]: one for one in laptop.service.sharing_with(laptop.owner.user)["sharing"]}
+    assert {name: [claim["text"] for claim in row["waiting"]] for name, row in rows.items()} == {"wheel-app": [throws], "glaze-app": [mixes]}
+    assert all(row["asks_once"] and not row["shared"] for row in rows.values())
+    assert all(server.local("GET", f"/v0/admin/s/{name}/changes").body["changes"] == [] for name in rows)
+    laptop.service.decide_sharing(laptop.here, "wheel-app", {claim["claim"]: claim["sha256"] for claim in rows["wheel-app"]["waiting"]}, [])
+    laptop.share()
+    assert len(server.local("GET", "/v0/admin/s/wheel-app/changes").body["changes"]) == 1 and server.local("GET", "/v0/admin/s/glaze-app/changes").body["changes"] == []
 
 
 def test_it_sets_no_rules_and_says_where_it_came_from(laptop, server):

@@ -1,6 +1,6 @@
 # Sharing
 
-A shared space is for one project, and has its name. What a device's own space says about that project goes there by itself, so nobody names a space, and agents do nothing different.
+A shared space is for one project, and has its name. What a device's own space says about that project goes there by itself, after one yes from the device's user, so nobody names a space, and agents do nothing different.
 
 ## What's shared
 
@@ -25,21 +25,32 @@ Every minute, knowr looks at each device whose own space it keeps, and each `sha
 
 | Mode | Shown as | What it does |
 |---|---|---|
-| `automatic` | Automatic | What's on the project's page goes there by itself |
+| `automatic` | Automatic | What's on the project's page goes there by itself, after [one yes](#one-yes) |
 | `ask_first` | Ask first | A new or changed claim waits until the device's user shares it |
 | `off` | Off | Nothing more goes there, removals neither. What was shared stays |
 
-`sharing.mode` in `/data/config.yaml` is for every device and space where nothing else is set, and `automatic` by default. The rest is in `/data/sharing.yaml` (mode 0600), as [`sharing.schema.json`](../src/knowr/schemas/sharing.schema.json) describes: for a device and a space, its mode, the claims that are shared, each with the SHA-256 of its line, and those kept back. While either file can't be read, nothing is shared.
+`sharing.mode` in `/data/config.yaml` is for every device and space where nothing else is set, and `automatic` by default. The rest is in `/data/sharing.yaml` (mode 0600), as [`sharing.schema.json`](../src/knowr/schemas/sharing.schema.json) describes: for a device and a space, its mode, the name that was [agreed to](#one-yes) (`agreed`), the claims that are shared, each with the SHA-256 of its line, and those kept back. While either file can't be read, nothing is shared.
 
 - **Clients on a device that isn't on `automatic`** can only `ask` in that space, whatever they and the device were given, so none can tell, distill, or send a file there. What an agent tells it goes in the device's own space, with a note that it's about that project, and the receipt says so (`kept_in`). Someone who signed in can still tell and share there.
 - **What waits** isn't kept anywhere: it's what's on the page that isn't shared or kept back.
 - **While a change waits,** the space keeps the text that was shared before. A removal doesn't wait.
 - **A claim that's kept back** stays back in every mode, and goes from the space if it was shared. So does whatever replaces it, or is merged with it, until that's shared itself.
-- **When the mode changes,** what's shared already stays so. A change to `automatic` that would share more at once says how much, and has to be confirmed.
-- **Making or renaming a shared space, or letting a device tell in one,** has to be confirmed too if a device would then share something by itself. The answer to an unconfirmed request is 409, and its `confirm` lists each claim for the device's own user, and only says how many to anyone else.
+- **When the mode changes,** what's shared already stays so.
 - **What's decided goes** with its claim, once the device's own space has nothing of it, or with the device.
 
 Only the device's user, signed in, can see and change these (`GET` and `POST /v0/admin/sharing`). To share a claim, a request names the SHA-256 of what they saw, and one that changed since is refused.
+
+### One yes
+
+On `automatic`, nothing goes by itself until the device's user has said yes to that for the space and the name it has. Until then, the page's claims wait as with `ask_first`, on the knowr that has the device's own space, and `asks_once` says so. What the device and its clients were given in the space isn't changed by it. These are a yes:
+
+- **Making the space** for the device, **renaming** it, or **letting the device tell in it,** by the device's own user, on the knowr that has the device's own space.
+- **Setting the device to `automatic`** for the space, or to the default when that's `automatic`.
+- **Sharing the last of what waits.** Keeping it back isn't one.
+
+Each of the first two needs to be confirmed if it would share something at once: the answer to an unconfirmed request is 409, and its `confirm` lists each claim. It counts only while the device [can share with the space](#which-spaces).
+
+`agreed` has the name. When the space gets another in any other way, such as from another user or on a linked knowr, the device asks again. A change of the default to `automatic` isn't a yes for any space.
 
 ## One source for each device
 
@@ -68,4 +79,4 @@ A device with a knowr of its own shares with the spaces that a linked knowr keep
 - **One that's refused** is a problem on the Health page of the knowr that sent it, unless a person there rejected it, and is sent again once something changes.
 - **An agent on the device that tells such a space** has it kept in the device's own space, with a note that it's about that project.
 
-On `automatic`, a linked space gets its first claims without a question. Its name, which the other knowr gives it, says which project's page it gets.
+The other knowr names its spaces, and the name says which project's page one gets, so a linked space needs its [one yes](#one-yes) on the device, and another after each new name.

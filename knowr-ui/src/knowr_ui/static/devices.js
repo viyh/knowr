@@ -154,6 +154,7 @@ export async function devicesView() {
     return h("div", { class: "sharing" }, h("div", { class: "fold-row" }, h("strong", null, item.space), item.kept_on && h("span", { class: "faint" }, `kept on ${item.kept_on}`), place),
       item.linked && h("p", { class: "faint" }, `This is about what ${item.device} has here. How it shares from the knowr on it is set there.`),
       (item.problem || item.not_shared) && h("p", { class: item.problem ? "problem" : "faint" }, `Nothing is shared: ${item.problem || item.not_shared}.`),
+      item.asks_once && !item.not_shared && h("p", { class: "faint" }, "Asks you once, then shares by itself."),
       item.waiting.length > 0 && h("p", null, h("a", { href: link("review", sharingId(item)) }, `${count(item.waiting.length, "claim")} to review`)),
       claims("Shared", item.shared, "Don't share", (claim) => save({ keep: [claim.claim] }, "Kept back")),
       claims("Kept back", item.kept_back, "Share", (claim) => save({ share: { [claim.claim]: claim.sha256 } }, `Shared with ${item.space}`)));

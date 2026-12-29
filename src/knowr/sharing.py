@@ -4,7 +4,7 @@ whether that happens by itself, once its user says so, or not at all."""
 
 import hashlib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 
@@ -61,11 +61,13 @@ class Shared:
 @dataclass(frozen=True)
 class Decided:
     """What was decided about the claims of a device's page for a space: the SHA-256 of each one that's shared, and those
-    kept back, by their IDs. mode is how the device shares with the space, or None for the default."""
+    kept back, by their IDs. mode is how the device shares with the space, or None for the default. agreed is the name the
+    space had when the device's user said yes to sharing by itself."""
 
     mode: str | None = None
     shared: Mapping[str, str] = field(default_factory=dict)
     kept: frozenset[str] = frozenset()
+    agreed: str | None = None
 
 
 @dataclass(frozen=True)
@@ -133,20 +135,29 @@ class Sharing:
         except files.FileError:
             return OFF
 
+    def applies(self, device: str, space: str, name: str) -> str:
+        """How a device shares with a space that has this name now. Until its user said yes to that, automatic asks first."""
+        mode = self.mode(device, space)
+        return ASK_FIRST if mode == AUTOMATIC and self.decided(device, space).agreed != name else mode
+
     def decided(self, device: str, space: str) -> Decided:
         return next((_decided(entry) for entry in self._file.read() if (entry["device"], entry["space"]) == (device, space)), Decided())
 
     def set_mode(self, device: str, space: str, mode: str | None) -> None:
         """Has a device share with a space this way, or with None, as by default."""
-        self._change(device, space, lambda held: Decided(mode, held.shared, held.kept))
+        self._change(device, space, lambda held: replace(held, mode=mode))
+
+    def agree(self, device: str, space: str, name: str) -> None:
+        """Notes that the device's user said yes to sharing by itself with a space of this name."""
+        self._change(device, space, lambda held: replace(held, agreed=name))
 
     def share(self, device: str, space: str, claims: Mapping[str, str]) -> None:
         """Shares claims, by their IDs, each with its SHA-256."""
-        self._change(device, space, lambda held: Decided(held.mode, {**held.shared, **claims}, held.kept.difference(claims)))
+        self._change(device, space, lambda held: replace(held, shared={**held.shared, **claims}, kept=held.kept.difference(claims)))
 
     def keep(self, device: str, space: str, claims: Collection[str]) -> None:
         """Keeps claims back."""
-        self._change(device, space, lambda held: Decided(held.mode, {claim: sha256 for claim, sha256 in held.shared.items() if claim not in claims}, held.kept.union(claims)))
+        self._change(device, space, lambda held: replace(held, shared={claim: sha256 for claim, sha256 in held.shared.items() if claim not in claims}, kept=held.kept.union(claims)))
 
     def sent(self, device: str, space: str, claims: Iterable[Shared], seen: Decided) -> None:
         """Notes the claims that the space got, which leaves what was decided since seen as it is."""
@@ -154,7 +165,7 @@ class Sharing:
         def noted(held: Decided) -> Decided:
             since = {claim: sha256 for claim, sha256 in held.shared.items() if seen.shared.get(claim) != sha256}
             got = {claim.id: claim.sha256 for claim in claims if claim.id not in held.kept}
-            return Decided(held.mode, {**got, **since}, held.kept)
+            return replace(held, shared={**got, **since})
 
         self._change(device, space, noted)
 
@@ -169,7 +180,7 @@ class Sharing:
             if known is None:
                 self._change(device, entry["space"], lambda _: Decided())
             elif named and (gone := named.difference(known(named))):
-                self._change(device, entry["space"], lambda held, gone=gone: Decided(held.mode, {claim: sha256 for claim, sha256 in held.shared.items() if claim not in gone}, held.kept - gone))
+                self._change(device, entry["space"], lambda held, gone=gone: replace(held, shared={claim: sha256 for claim, sha256 in held.shared.items() if claim not in gone}, kept=held.kept - gone))
 
     def devices(self) -> set[str]:
         """The devices that something was decided for."""
@@ -186,11 +197,11 @@ class Sharing:
 
 
 def _decided(entry: dict) -> Decided:
-    return Decided(entry.get("mode"), {one["claim"]: one["sha256"] for one in entry.get("shared") or ()}, frozenset(entry.get("kept_back") or ()))
+    return Decided(entry.get("mode"), {one["claim"]: one["sha256"] for one in entry.get("shared") or ()}, frozenset(entry.get("kept_back") or ()), entry.get("agreed"))
 
 
 def _entry(device: str, space: str, decided: Decided) -> dict:
-    found = {"device": device, "space": space, "mode": decided.mode, "shared": [{"claim": claim, "sha256": sha256} for claim, sha256 in sorted(decided.shared.items())], "kept_back": sorted(decided.kept)}
+    found = {"device": device, "space": space, "mode": decided.mode, "agreed": decided.agreed, "shared": [{"claim": claim, "sha256": sha256} for claim, sha256 in sorted(decided.shared.items())], "kept_back": sorted(decided.kept)}
     return {name: value for name, value in found.items() if value}
 
 

@@ -95,7 +95,7 @@ function toDecide(item) {
   };
   show();
   return h("article", { class: "change" },
-    heading(`Share with ${item.space}?`, `What ${item.device} knows about ${item.space} that isn't shared yet. Every device that has the space can ask it.`),
+    heading(`Share with ${item.space}?`, `What ${item.device} knows about ${item.space} that isn't shared yet. Every device that has the space can ask it.${item.asks_once ? " Once you share the last of it, what's added later is shared by itself." : ""}`),
     h("ul", { class: "to-share" }, item.waiting.map((claim, place) => h("li", null, h("label", null, boxes[place], h("span", null,
       h("span", { class: "words" }, claim.before.length === 1 ? difference(claim.before[0], claim.text) : inline(claim.text)),
       h("small", { class: "faint" }, claim.page, claim.before.length > 0 && ", changes what's shared now")))))),

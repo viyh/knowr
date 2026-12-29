@@ -19,6 +19,7 @@
           "device": {"type": "string", "title": "a device's ID", "pattern": "^d_[a-z0-9]{12}$"},
           "space": {"type": "string", "title": "a space's ID", "pattern": "^s_[a-z0-9]{12}$"},
           "mode": {"enum": ["automatic", "ask_first", "off"], "description": "How the device shares with the space, if not by the default."},
+          "agreed": {"type": "string", "title": "a space's name", "description": "The name the space had when the device's user said yes to sharing by itself. While it has another, or without this, automatic asks first.", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"},
           "shared": {
             "type": "array",
             "description": "The claims that are shared, each with the SHA-256 of the line that the space gets.",

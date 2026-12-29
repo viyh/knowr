@@ -229,7 +229,7 @@ def _loosened(name: str, before: dict, after: dict) -> list[str]:
     if name == "instance" and seconds(after["cli"]["sign_in_lasts"]) > seconds(before["cli"]["sign_in_lasts"]):
         found.append("The command line stays signed in longer, and any program running as you can use that.")
     if name == "instance" and after["sharing"]["mode"] == sharing.AUTOMATIC != before["sharing"]["mode"]:
-        found.append("What each device knows about a shared space's project goes there without asking you, where nothing else is set.")
+        found.append("Where nothing else is set, what a device knows about a shared space's project goes there without asking you, once you've said yes for that space.")
     if name == "instance" and after["logs"]["debug"] and not before["logs"]["debug"]:
         found.append(f"knowr keeps the text of every question, prompt, and answer for {after['logs']['keep_debug']}, unless it holds a secret.")
     if name == "config":
