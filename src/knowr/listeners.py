@@ -31,6 +31,7 @@ from knowr.children import MCPServer, WebUI
 from knowr.clients import ClientError
 from knowr.connecting import ConnectingError, Full, Gone
 from knowr.devices import DeviceError
+from knowr.gate import ReadOnly
 from knowr.git import Moved
 from knowr.health import HealthError
 from knowr.index import IndexBuildError
@@ -105,6 +106,10 @@ async def _too_much(request: Request, error: Exception) -> JSONResponse:
     return answer
 
 
+async def _read_only(request: Request, error: Exception) -> JSONResponse:
+    return _error(503, str(error), reason="read-only")
+
+
 async def _full(request: Request, error: Exception) -> JSONResponse:
     return _error(429, str(error))
 
@@ -137,6 +142,7 @@ EXCEPTION_HANDLERS = {
     LinkError: _bad_request,
     ConnectingError: _bad_request,
     Full: _full,
+    ReadOnly: _read_only,
     Gone: _not_found,
     users.UserError: _bad_request,
     Wait: _too_many,
@@ -310,13 +316,13 @@ def _characters(body: bytes | None) -> int:
 
 def _refused(record: access.Record, status: int, body: bytes) -> None:
     """Fills in why a request was refused or failed, from its answer."""
-    record.outcome = "refused" if status < 500 else "failed"
     try:
         answer = json.loads(body)
     except ValueError:
         answer = None
     found = answer if isinstance(answer, dict) else {}
     reason = str(found.get("reason") or "").replace("_", "-")
+    record.outcome = "refused" if status < 500 or reason == "read-only" else "failed"
     record.reason = reason if access.REASON.fullmatch(reason) else access.REASONS.get(status, "invalid" if status < 500 else "error")
     record.text.error = str(found["error"]) if found.get("error") else None
 
@@ -386,6 +392,7 @@ ADMIN_ROUTES: list[tuple[str, str, Callable, str]] = [
     ("POST", "/v0/admin/health/{action}", api.control_part, ADMIN),
     ("GET", "/v0/admin/connect", api.show_setups, USER),
     ("POST", "/v0/admin/restart", api.restart_server, ADMIN),
+    ("POST", "/v0/admin/read-only", api.switch_read_only, ADMIN),
     ("GET", "/v0/admin/models", api.show_models, ADMIN),
     ("POST", "/v0/admin/models/{name}", api.save_model, ADMIN),
     ("DELETE", "/v0/admin/models/{name}", api.remove_model, ADMIN),
@@ -435,22 +442,50 @@ OPEN_ON_PORT, OPEN_ON_SOCKET = (frozenset(path for _, path, _, need in ROUTES + 
 """What answers a request from no one, on each listener."""
 
 
-def _needing(endpoint: Callable, need: str, user: bool) -> Callable:
-    """The endpoint, once the request has what it needs. user leaves out clients."""
+READING = frozenset({
+    ("POST", "/v0/reports"),
+    ("POST", "/v0/s/{space}/ask"),
+    ("POST", "/v0/s/{space}/hook/{agent}"),
+    ("POST", "/v0/s/{space}/claims"),
+    ("POST", "/mcp"),
+    ("DELETE", "/mcp"),
+    ("POST", "/v0/sign-in"),
+    ("POST", "/v0/setup"),
+    ("POST", "/v0/admin/sign-out"),
+    ("POST", "/v0/admin/sign-out-all"),
+    ("POST", "/v0/admin/health/disconnect"),
+    ("POST", "/v0/admin/restart"),
+    ("POST", "/v0/admin/read-only"),
+})  # fmt: skip
+"""The routes that work in read-only mode, besides every GET: questions, what watchers report, signing in and out, setup
+for someone who lost their password, and the mode's own switch. MCP's tools call the other routes."""
+
+
+def _checked(method: str, path: str, endpoint: Callable, need: str, user: bool) -> Route:
+    """A route, whose endpoint runs once the request has what it needs. user leaves out clients. A request that can write
+    goes through the service's gate, once all of it has arrived."""
+    writes = method != "GET" and (method, path) not in READING
 
     @functools.wraps(endpoint)
     async def checked(request: Request) -> Response:
         api.check(request, need, user=user)
-        return await endpoint(request)
+        if not writes:
+            return await endpoint(request)
+        gate = request.app.state.service.gate
+        gate.check()
+        if need != NOTHING:
+            await api.receive(request)
+        with gate:
+            return await endpoint(request)
 
-    return checked
+    return Route(path, checked, methods=[method])
 
 
 def build_app(service: Service, *, local: bool, hosts: tuple[str, ...] = LOCAL_HOSTS, mcp: "MCPServer | None" = None, ui: "WebUI | None" = None) -> ASGIApp:
     """The API for one listener."""
-    routes = [Route(path, _needing(endpoint, need, False), methods=[method]) for method, path, endpoint, need in ROUTES + (SIGN_IN_ROUTES if local else PORT_ROUTES)]
+    routes = [_checked(*route, user=False) for route in ROUTES + (SIGN_IN_ROUTES if local else PORT_ROUTES)]
     if local:
-        routes += [Route(path, _needing(endpoint, need, True), methods=[method]) for method, path, endpoint, need in ADMIN_ROUTES]
+        routes += [_checked(*route, user=True) for route in ADMIN_ROUTES]
     app = Starlette(routes=routes, exception_handlers=EXCEPTION_HANDLERS)
     app.state.service = service
     app.state.mcp = mcp

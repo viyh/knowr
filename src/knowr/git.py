@@ -24,7 +24,8 @@ ENV = {
 }
 IMPORT_REF = "refs/knowr/import"
 """Where git keeps the commits of an import until something else points at them."""
-OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "core.quotePath=false"]
+OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "core.quotePath=false", "-c", "gc.autoDetach=false"]
+"""What each git command runs with. Its own maintenance finishes before the command does."""
 
 
 def _environment() -> dict[str, str]:

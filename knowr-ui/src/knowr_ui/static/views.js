@@ -96,14 +96,14 @@ export async function changeView(id) {
 
 /** What the models that distill are doing about a queued change: who gave up on it, and who will try it again. */
 async function standing(id) {
-  const { parts } = await api.health();
+  const { parts, read_only: readOnly } = await api.health();
   const models = parts.filter((part) => part.part === "distill" && part.status === "running");
   const failed = models.flatMap((part) => (part.state.failures ?? []).filter((item) => item.space === state.space && item.change === id).map((item) => ({ ...item, name: part.state.name, retry: part.retry.some(([space, change]) => space === state.space && change === id) })));
-  return { failed, running: models.length > 0, paused: models.length > 0 && models.every((part) => part.paused), working: models.some((part) => part.state.working?.space === state.space && part.state.working.change === id) };
+  return { failed, readOnly, running: models.length > 0, paused: models.length > 0 && models.every((part) => part.paused), working: models.some((part) => part.state.working?.space === state.space && part.state.working.change === id) };
 }
 
-function unfinished({ failed, running, paused, working }) {
-  const waits = "It's paused now, so that happens once you resume distilling on the Health page.";
+function unfinished({ failed, readOnly, running, paused, working }) {
+  const waits = readOnly ? "knowr is in read-only mode, so that happens once it's off." : "It's paused now, so that happens once you resume distilling on the Health page.";
   const stuck = failed.filter((item) => !item.retry);
   if (stuck.length) {
     return h("div", { class: "callout bad" }, stuck.map((item) => [

@@ -175,6 +175,15 @@ def test_health_shows_the_sign_in_and_that_the_web_ui_runs(ui, key):
     assert (status, answer["error"]) == (400, "no running model gave up on that change")
 
 
+def test_read_only_mode_is_turned_on_and_off(ui, key):
+    assert ui.request("POST", "/api/read-only", {"on": True})[0] == 401
+    assert ui.request("POST", "/api/read-only", {"on": True}, key=key)[:2] == (200, {"read_only": True})
+    assert ui.request("GET", "/api/health", key=key)[1]["read_only"] is True
+    status, answer, _ = ui.request("POST", "/api/s/me/tell", {"source": "The red boat is moored at the north dock.\n"}, key=key)
+    assert (status, answer["reason"]) == (503, "read-only")
+    assert ui.request("POST", "/api/read-only", {"on": False}, key=key)[:2] == (200, {"read_only": False})
+
+
 def test_it_shows_how_to_connect_each_agent(ui, key):
     status, found, _ = ui.request("GET", "/api/connect", key=key)
     assert status == 200

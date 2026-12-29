@@ -37,6 +37,7 @@ Something has to [distill](distill.md) it first. Home lists what's **Queued**.
 - **No model distills:** [choose one](distill.md), or ask an agent to "distill what's waiting in knowr".
 - **A model is chosen, but distilling isn't running:** run `knowr start`.
 - **Distill is paused:** choose **Resume** on the Health page.
+- **knowr is in read-only mode:** turn it off with the button at the top of the web UI, or `knowr read-only off`.
 - **It failed every try:** it's under **Needs you** on Home, with the reason. Choose **Try again**, or use a more capable model.
 - **It's waiting for you:** approve it in **Review**.
 - **The model skipped it:** open the change in **Recent**. It lists the lines left out, and why.

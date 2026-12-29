@@ -63,6 +63,7 @@ export const reindex = () => send("POST", path("search-model", "reindex"));
 export const retry = (space, change) => send("POST", path("health", "retry"), { space, change });
 export const disconnect = (id) => send("POST", path("health", "disconnect"), { id });
 export const setups = async () => (await send("GET", path("connect"))).agents;
+export const readOnly = (on) => send("POST", path("read-only"), { on });
 export const restart = () => send("POST", path("restart"), {});
 export const saveKeywords = (space, body) => send("POST", path("s", space, "keywords"), body);
 export const settings = (space) => send("GET", path("s", space, "settings"));

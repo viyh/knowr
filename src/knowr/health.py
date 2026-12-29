@@ -31,6 +31,8 @@ PARTS = ("distill", "vacuum", "mcp")
 WATCHERS = ("distill", "vacuum")
 ACTIONS = {"pause": "paused", "resume": "resumed", "restart": "told to restart"}
 PAUSED_HEADER = "# The watchers that wait until someone resumes them, with knowr resume or in the web UI.\n"
+READ_ONLY = "read-only"
+"""What's in the set of what's paused while read-only mode is on."""
 RESTART_TIME = 60.0
 """Seconds a watcher told to restart has to report again before it's a problem."""
 REPORT_EVERY = 5.0
@@ -83,7 +85,7 @@ def load_paused(path: Path) -> set[str]:
     if not path.is_file():
         return set()
     data = files.load_yaml(path, "paused")
-    found = {part for part in WATCHERS if data[part]} | {_key(folder=name) for name in data["vacuum_folders"]}
+    found = {part for part in WATCHERS if data[part]} | ({READ_ONLY} if data["read_only"] else set()) | {_key(folder=name) for name in data["vacuum_folders"]}
     for client, held in data["vacuums"].items():
         found |= ({_key(client)} if held.get("paused") else set()) | {_key(client, name) for name in held.get("folders") or []}
     return found
@@ -93,7 +95,7 @@ def save_paused(path: Path, paused: set[str]) -> None:
     """Writes paused.yaml atomically."""
     clients = sorted({client for client, _ in map(_split, paused) if client})
     vacuums = {client: {"paused": _key(client) in paused, "folders": _folders(paused, client)} for client in clients}
-    data = {"version": 0, "vacuum": "vacuum" in paused, "vacuum_folders": _folders(paused), "vacuums": vacuums, "distill": "distill" in paused}
+    data = {"version": 0, "vacuum": "vacuum" in paused, "vacuum_folders": _folders(paused), "vacuums": vacuums, "distill": "distill" in paused, **({"read_only": True} if READ_ONLY in paused else {})}
     text = PAUSED_HEADER + yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
     edit.write(path, text)
 
@@ -239,7 +241,7 @@ class Health:
             if kind == "distill":
                 keys = {"distill"} & self.paused if action == "resume" else {"distill"}
             elif action == "resume":
-                keys = {key for key in self.paused - {"distill"} if _split(key)[1] == folder and (client is None or _split(key)[0] in (None, client))}
+                keys = {key for key in self.paused - {"distill", READ_ONLY} if _split(key)[1] == folder and (client is None or _split(key)[0] in (None, client))}
             else:
                 keys = {_key(part.client, folder) for part in parts}
             if action == "resume" and not keys:
@@ -255,6 +257,19 @@ class Health:
                     save_paused(self.paused_file, changed)
                     self.paused = changed
             return name
+
+    @property
+    def read_only(self) -> bool:
+        """Whether read-only mode is on, which has every watcher wait."""
+        return READ_ONLY in self.paused
+
+    def set_read_only(self, on: bool) -> None:
+        """Keeps whether read-only mode is on. What's paused stays as it is."""
+        with self._lock:
+            changed = self.paused | {READ_ONLY} if on else self.paused - {READ_ONLY}
+            if changed != self.paused:
+                save_paused(self.paused_file, changed)
+                self.paused = changed
 
     def retry_change(self, space: str, change: str) -> list[str]:
         """Has each running model that gave up on a change try it again, and returns their names."""
@@ -368,8 +383,8 @@ class Health:
             return {**held, "paused": self._waits(part), "restart": part.restarting, "retry": [list(key) for key in sorted(part.retry)]}
 
     def _waits(self, part: Part) -> bool:
-        """Whether a part is paused as a whole."""
-        return part.kind in self.paused or (part.kind == "vacuum" and _key(part.client) in self.paused)
+        """Whether a part has to wait: it's paused as a whole, or read-only mode is on."""
+        return self.read_only or part.kind in self.paused or (part.kind == "vacuum" and _key(part.client) in self.paused)
 
     def _held(self, part: Part) -> list[str]:
         """The folders of a vacuum that are paused on their own."""
@@ -431,6 +446,7 @@ class Health:
                 "now": stamp(),
                 "version": __version__,
                 "started": self.started,
+                "read_only": self.read_only,
                 "problems": self._problems(free, now),
                 "parts": sorted(parts, key=lambda part: part["started"]),
                 "services": [{"name": name, "running": running()} for name, running in self.children.items()],

@@ -47,7 +47,7 @@ const ONLY = {
   configuration: (space, tab = "clients") => tab === "clients" || (state.user.spaces[space] === "manager" && (state.user.admin || !["vacuum", "models"].includes(tab))),
 };
 
-export const state = { user: null, space: null, spaces: [], defaultSpace: null, overview: null, open: [], problems: 0, paused: false, view: null, args: [], keys: {} };
+export const state = { user: null, space: null, spaces: [], defaultSpace: null, overview: null, open: [], problems: 0, paused: false, readOnly: false, view: null, args: [], keys: {} };
 let frame = null;
 let shown = 0;
 let asked = 0;
@@ -98,10 +98,17 @@ export async function refresh() {
   const problems = health.problems.length;
   const paused = holding(health);
   const changed = JSON.stringify([overview, open, problems, paused]) !== JSON.stringify([state.overview, state.open, state.problems, state.paused]);
-  Object.assign(state, { overview, open, problems, paused, version: health.version, debugging: health.debugging });
+  Object.assign(state, { overview, open, problems, paused, version: health.version });
   if (changed) drawSidebar();
-  drawBanner();
+  noted(health);
   return changed;
+}
+
+/** Keeps what the banners say of knowr, and redraws them if that changed. */
+export function noted({ debugging, read_only: readOnly }) {
+  if (!frame || (state.debugging === debugging && state.readOnly === readOnly)) return;
+  Object.assign(state, { debugging, readOnly });
+  drawBanners();
 }
 
 function failed(error, title = "knowr isn't available") {
@@ -180,9 +187,9 @@ function drawFrame() {
     h("button", { class: "quiet", "aria-label": "How it works", title: "How it works", onclick: () => go("guide") }, icon("guide")),
     userMenu(),
   );
-  const banner = h("div", { class: "banner", role: "status", hidden: true });
-  frame = { sidebar, main, search, banner };
-  fill(root, h("div", { class: "frame" }, sidebar, h("div", { class: "stage" }, top, banner, main)));
+  const [banner, readOnly] = [1, 2].map(() => h("div", { class: "banner", role: "status", hidden: true }));
+  frame = { sidebar, main, search, banner, readOnly };
+  fill(root, h("div", { class: "frame" }, sidebar, h("div", { class: "stage" }, top, readOnly, banner, main)));
 }
 
 /** The user icon, and the menu it opens: who is signed in, light or dark, their account, and signing out. */
@@ -202,15 +209,22 @@ function userMenu() {
   return [h("button", { class: "quiet", popovertarget: "user-menu", "aria-label": name, title: name }, icon("user")), menu];
 }
 
-/** Says above every view that the debug log is on, until it's dismissed. It shows again the next time the log is turned on. */
-function drawBanner() {
-  if (!frame) return;
+/** Says above every view that knowr is in read-only mode, and that the debug log is on until that's dismissed. The
+ * second shows again the next time the log is turned on. */
+function drawBanners() {
+  const turnOff = async (event) => {
+    if (await press(event.currentTarget, () => api.readOnly(false), "Read-only mode is off")) await refresh();
+  };
+  frame.readOnly.hidden = !state.readOnly;
+  fill(frame.readOnly,
+    h("p", null, h("strong", null, "knowr is in read-only mode."), " Questions work, but nothing can be added or changed."),
+    state.user.admin && h("button", { onclick: turnOff }, "Turn off"));
   const on = state.debugging;
   frame.banner.hidden = !on || localStorage.getItem("knowr-debugging") === on;
   if (frame.banner.hidden) return;
   const dismiss = () => {
     localStorage.setItem("knowr-debugging", on);
-    drawBanner();
+    drawBanners();
   };
   fill(frame.banner,
     h("p", null, h("strong", null, "The debug log is on."), " knowr is keeping the text of questions and answers. ", state.user.admin && may("configuration", "general") && h("a", { href: link("configuration", "general") }, "Change")),

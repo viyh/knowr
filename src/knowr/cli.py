@@ -68,6 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     _erase_options(commands)
     _recheck_options(commands)
     _pause_options(commands)
+    _read_only_options(commands)
     _lint_options(commands)
     _defrag_options(commands)
     _schema_options(commands)
@@ -344,6 +345,11 @@ def _pause_options(commands: Any) -> None:
         if action != "restart":
             control.add_argument("--folder", metavar="NAME", help="with vacuum, only this folder of it (default: all of them)")
         control.add_argument("--client", metavar="NAME", help="with vacuum, only the one with this client, such as another device's (default: every one)")
+
+
+def _read_only_options(commands: Any) -> None:
+    read_only = commands.add_parser("read-only", help="keep anything from being added or changed, while questions still work")
+    read_only.add_argument("switch", choices=("on", "off"), help="on returns once nothing is being written; it stays on, through restarts too, until you turn it off")
 
 
 def _lint_options(commands: Any) -> None:
@@ -1683,6 +1689,12 @@ def cmd_control(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_read_only(args: argparse.Namespace) -> int:
+    on = Client().post("admin", "read-only", body={"on": args.switch == "on"})["read_only"]
+    print("knowr is in read-only mode. Questions work, but nothing can be added or changed until you run knowr read-only off." if on else "Read-only mode is off.")
+    return 0
+
+
 COMMANDS = {
     "ask": cmd_ask,
     "install": cmd_install,
@@ -1716,6 +1728,7 @@ COMMANDS = {
     "pause": cmd_control,
     "resume": cmd_control,
     "restart": cmd_control,
+    "read-only": cmd_read_only,
     "model": cmd_model,
     "lint": cmd_lint,
     "defrag": cmd_defrag,

@@ -51,6 +51,7 @@ function distilling(health) {
     const { name, working } = part.state;
     const text = part.status !== "running" ? ["Last reported ", since(part.seen, " ago"), "."]
       : working ? [`${name}, for `, since(working.since), ": ", working.space === state.space ? h("a", { href: link("change", working.change) }, named(working.change)) : "a change in another space"]
+      : health.read_only ? `${name} waits until read-only mode is off.`
       : part.paused ? `${name} is paused. New sources wait until you resume it.` : `${name} has nothing to do.`;
     return line("Distill", text);
   });
@@ -81,6 +82,7 @@ function vacuum(health) {
     const sum = (key) => part.state.folders.reduce((total, folder) => total + folder[key], 0);
     const last = part.state.folders.map((folder) => folder.last_sent).filter(Boolean).sort((a, b) => b.when.localeCompare(a.when))[0];
     return line(parts.length > 1 ? `Vacuum ${whose(part)}` : "Vacuum", part.status !== "running" ? ["Last reported ", since(part.seen, " ago"), "."]
+      : health.read_only ? "New and changed files wait until read-only mode is off."
       : part.paused ? "Paused. New and changed files wait until you resume it."
       : [`Watching ${count(sum("files"), "file")}. `, last ? [`Last sent ${count(last.files, "file")} `, since(last.when, " ago"), "."] : "Nothing sent yet."]);
   });
@@ -117,7 +119,7 @@ export async function homeView(at) {
   all = false;
   const parts = [
     [h("div"), needs, () => [waiting(), failed(health), state.overview.disputes, health.problems, troubles(health), Math.floor(Date.now() / 60000)]],
-    [h("div", { class: "happening" }), () => [vacuum(health), distilling(health)], () => [state.open, health.distilling.model, health.parts.filter((part) => part.part !== "mcp").map((part) => [part.id, part.status, part.paused, part.restarting, part.retry, part.state.working, part.state.problem, part.state.folders?.map((folder) => [folder.files, folder.last_sent])])]],
+    [h("div", { class: "happening" }), () => [vacuum(health), distilling(health)], () => [state.open, health.read_only, health.distilling.model, health.parts.filter((part) => part.part !== "mcp").map((part) => [part.id, part.status, part.paused, part.restarting, part.retry, part.state.working, part.state.problem, part.state.folders?.map((folder) => [folder.files, folder.last_sent])])]],
     [h("div"), () => (changes.length ? changes.map((item) => event(item, true, went(health, item.change))) : h("p", { class: "none" }, "No changes in the last week.")), () => changes.map((item) => [item, went(health, item.change)])],
     [h("div"), (now) => welcome(now, agents), () => [health.distilling.model, health.parts.map((part) => [part.part, part.status])]],
     [h("div", at === "queue" ? { "data-reveal": "start" } : null), () => queued(health, () => draw(true)), () => [queue(health), all, running(health, "distill").length]],

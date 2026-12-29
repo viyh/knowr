@@ -18,6 +18,7 @@ from knowr.callers import ADMIN, Caller, Callers
 from knowr.clients import Client, Clients, on_device
 from knowr.connecting import Approved, Request, Requests, Wanted, shown
 from knowr.devices import Device, DeviceError, Devices, called, check_name
+from knowr.gate import Gate, ReadOnly
 from knowr.git import GitError
 from knowr.health import Health, load_paused
 from knowr.index import Index
@@ -103,6 +104,26 @@ class Service:
         self.logs = access.Log(instance.logs_dir, self.log_settings, self.no_secret)
         self.activity = Activity(self.logs, instance.logged_as)
         self.health = Health(instance.root, instance.paused_file, chosen=self.chosen, folders=lambda: settings.vacuum_version(instance), interval=lambda: self.time("distill", "interval"), record=self.logs.did)
+        self.gate = Gate(self.health.read_only)
+        """What everything that writes to the data folder goes through."""
+        self._switching = threading.Lock()
+
+    def set_read_only(self, on: bool) -> bool:
+        """Turns read-only mode on or off, and returns whether it's on. When it's on, what was being written has finished,
+        and nothing more starts."""
+        with self._switching:
+            before = self.health.read_only
+            if on:
+                self.gate.close()
+            try:
+                self.health.set_read_only(on)
+            except BaseException:
+                if not before:
+                    self.gate.open()
+                raise
+            if not on:
+                self.gate.open()
+        return self.gate.wait()
 
     def chosen(self) -> str | None:
         """The model that distills, or None if there's none or config.yaml can't be read."""
@@ -121,7 +142,7 @@ class Service:
     def distills(self, space: str) -> bool:
         """Whether a model distills what this space is told."""
         picked = self.picked()
-        return self.chosen() is not None and "distill" not in self.health.paused and (picked is None or space in picked)
+        return self.chosen() is not None and "distill" not in self.health.paused and not self.health.read_only and (picked is None or space in picked)
 
     def use_model(self, name: str, spaces: Iterable[str]) -> dict:
         """Makes a model the one that distills, and has a hosted one sent only these spaces."""
@@ -852,9 +873,12 @@ class Service:
                 space = self.instance.space(name)
             except SpaceError:
                 continue
-            self.finish_erasing(space)
             try:
-                self.close_replaced(space)
+                with self.gate:
+                    self.finish_erasing(space)
+                    self.close_replaced(space)
+            except ReadOnly:
+                pass
             except Exception:
                 log.exception("dropping replaced sources in space %s failed", space.name)
             self.refresh(space)
@@ -920,39 +944,50 @@ class Service:
 
     def upkeep(self) -> None:
         """One round of upkeep in every space: disputes settled by time, and waiting changes past apply_after. Deletes log files that
-        are too old, and adds up the days of the access log that aren't yet."""
+        are too old, and adds up the days of the access log that aren't yet. In read-only mode, only the last of these."""
         self.search.wake()
+        with contextlib.suppress(ReadOnly), self.gate:
+            self._keep_files()
+        self.activity.catch_up()
+        with contextlib.suppress(ReadOnly):
+            for name in self.instance.space_names():
+                with self.gate:
+                    self._keep_space(name)
+
+    def _keep_files(self) -> None:
+        """Upkeep of what isn't in one space: old log files, new spaces' IDs, and what the vacuum no longer collects."""
         try:
             self.logs.expire()
         except OSError:
             log.exception("deleting old log files failed")
         self.instance.identify()
-        self.activity.catch_up()
         try:
             self.check_collected()
         except Exception:
             log.exception("checking what the vacuum no longer collects failed")
-        for name in self.instance.space_names():
-            try:
-                space = self.instance.space(name)
-                self.finish_erasing(space)
-                done = settle.upkeep(space, self.index(space))
-            except Exception:
-                log.exception("upkeep in space %s failed", name)
-                continue
-            try:
-                if not self.follow(space):
-                    self.defrag(space, wait=True)
-            except Exception:
-                log.exception("following or defragging space %s failed", name)
-            if done["over"]:
-                self.logs.did("settle", space=space, claims=done["over"], pages=done["over"].values())
-            for item in done["settled"]:
-                self.logs.did("settle", space=space, claims=[*item["kept"], *item["removed"]], pages=item["pages"], changes=[item["change"]])
-            for item in done["expired"]:
-                self.logs.did("apply", space=space, changes=[item["change"]], **({} if item["status"] == "applied" else {"outcome": "failed", "reason": "conflict"}))
-            if done["settled"] or done["over"] or done["expired"]:
-                self.refresh(space)
+
+    def _keep_space(self, name: str) -> None:
+        """Upkeep of one space."""
+        try:
+            space = self.instance.space(name)
+            self.finish_erasing(space)
+            done = settle.upkeep(space, self.index(space))
+        except Exception:
+            log.exception("upkeep in space %s failed", name)
+            return
+        try:
+            if not self.follow(space):
+                self.defrag(space, wait=True)
+        except Exception:
+            log.exception("following or defragging space %s failed", name)
+        if done["over"]:
+            self.logs.did("settle", space=space, claims=done["over"], pages=done["over"].values())
+        for item in done["settled"]:
+            self.logs.did("settle", space=space, claims=[*item["kept"], *item["removed"]], pages=item["pages"], changes=[item["change"]])
+        for item in done["expired"]:
+            self.logs.did("apply", space=space, changes=[item["change"]], **({} if item["status"] == "applied" else {"outcome": "failed", "reason": "conflict"}))
+        if done["settled"] or done["over"] or done["expired"]:
+            self.refresh(space)
 
     def follow(self, space: Space) -> int:
         """Once everything that arrived is distilled, but for what the model gave up on, removes the claims a person took

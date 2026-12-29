@@ -55,6 +55,7 @@
 | `knowr pause vacuum\|distill [--folder NAME] [--client NAME]` | Make the vacuum, one folder of it, or distilling wait until it's resumed, even after a restart |
 | `knowr resume vacuum\|distill [--folder NAME] [--client NAME]` | Let what's paused go on. `--client` is for the vacuum on [one device](vacuum.md#how-it-works) of several |
 | `knowr restart vacuum\|distill` | Restart a watcher, which also has a model try failed changes again |
+| `knowr read-only on\|off` | [Keep anything from being added or changed](maintaining.md#keep-anything-from-changing), while questions still work, until it's off |
 
 ### Sign in
 
@@ -226,7 +227,7 @@ After changing these, `knowr recheck` decides what's already waiting again.
   clients.yaml         the programs that connect, with hashes of their tokens
   devices.yaml         the devices they're on, and the spaces each one gets
   sign-ins.json        signed-in browsers and terminals, as hashes
-  paused.yaml          what's paused
+  paused.yaml          what's paused, and whether read-only mode is on
   logs/                what was asked of knowr and what it did, a file for each day
   collected.yaml       the vacuum's folders as knowr last saw them
   runner.key           the key for command-line models

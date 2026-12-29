@@ -1,7 +1,7 @@
 // The Health page: what each part of knowr is doing now. It asks every few seconds and redraws only what changed.
 
 import * as api from "./api.js";
-import { link, may, press, refresh, state } from "./app.js";
+import { link, may, noted, press, refresh, state } from "./app.js";
 import { guide } from "./connect.js";
 import { box, count, facts, fill, full, h, hostCommand, icon, seconds } from "./dom.js";
 import { TERMS, info } from "./help.js";
@@ -81,6 +81,7 @@ function judge(part, busy, next) {
     : part.status === "lost" ? ["alert", "bad", "Not reporting"]
     : part.status === "stopped" ? (part.restarting ? ["alert", "bad", "Didn't restart"] : ["close", "", "Stopped"])
     : part.state.problem ? ["alert", "bad", "Has a problem"]
+    : state.readOnly ? ["lock", "wait", "Read-only"]
     : part.paused ? ["pause", "wait", busy ? "Pausing" : "Paused"]
     : busy ? ["health", "good", "Working"] : ["check", "good", "Ready"];
 }
@@ -92,9 +93,10 @@ const worst = (all) => all.reduce((one, other) => (RANKS.indexOf(other[1]) < RAN
 export const GUIDES = { distilling: ["distill.md", "How distill works"], defrag: ["defrag.md", "How defrag works"], searching: ["search.md", "How searching by meaning works, and adding a model"], vacuum: ["vacuum.md", "How the vacuum works, and what it can collect"] };
 const LOOKS = { pause: "mark-hold", resume: "mark-go", restart: "mark-again" };
 
-/** Pause or Resume, and Restart, for a watcher, or without Restart, for one folder of the vacuum. Only an administrator has them. */
+/** Pause or Resume, and Restart, for a watcher, or without Restart, for one folder of the vacuum. Only an administrator
+ * has them, and no one in read-only mode. */
 function controls(part, body, name, update, restarts = true) {
-  if (!state.user.admin) return null;
+  if (!state.user.admin || state.readOnly) return null;
   const act = (action, sign, label, message) => h("button", {
     class: LOOKS[action],
     "data-act": `${action} ${name}`,
@@ -152,8 +154,8 @@ export const troubles = (health) => [
 ];
 export const statuses = (health) => Object.values(STATUS).map((status) => status(health));
 
-/** Whether distilling, the vacuum, or one of its folders is paused. */
-export const holding = (health) => health.parts.some((part) => part.paused || (part.part === "vacuum" && heldFolders(part).length > 0));
+/** Whether distilling, the vacuum, or one of its folders is paused, apart from read-only mode. */
+export const holding = (health) => !health.read_only && health.parts.some((part) => part.paused || (part.part === "vacuum" && heldFolders(part).length > 0));
 
 /** The status of distilling, and its buttons. */
 export function distillStatus(health, update) {
@@ -256,6 +258,7 @@ function distilling(health) {
       problem && h("p", { class: "problem" }, sentence(problem)),
       part.status === "running" ? h("p", { class: "now" }, working
         ? ["Working on: ", changeLink(working), ", for ", since(working.since), working.requests > 1 && `, on request ${working.requests} to the model`]
+        : health.read_only ? "Changes stay queued until read-only mode is off."
         : part.paused ? "New sources stay queued until you resume it."
         : queue === 0 && health.defrag?.running && !health.defrag.open ? "Defrag: starting the next stage."
         : checked ? ["Nothing to do. Checked ", since(checked, " ago"), `, and checks every ${seconds(interval)}.`] : "Starting.")
@@ -410,7 +413,7 @@ function vacuum(health, update) {
       (parts.length > 1 || !several) && h("header", null, h("h3", null, parts.length > 1 ? whose(part) : folders[0].name), parts.length > 1 && [standing(part, false), controls(part, one, `the vacuum ${whose(part)}`, update)]),
       problem && h("p", { class: "problem" }, sentence(problem)),
       folders.flatMap((folder) => folder.asking ?? []).map(({ project }) => h("p", { class: "problem" }, `Is ${project} yours? knowr doesn't read it until you say. `, may("configuration", "vacuum") && h("a", { href: link("configuration", "vacuum") }, "Answer"))),
-      h("p", { class: "now" }, part.paused ? "New and changed files aren't sent until you resume it." : checked ? ["Checked ", since(part.status === "running" ? checked : part.seen, " ago"), `, and checks every ${seconds(interval)}.`] : "Starting."),
+      h("p", { class: "now" }, health.read_only ? "New and changed files aren't sent until read-only mode is off." : part.paused ? "New and changed files aren't sent until you resume it." : checked ? ["Checked ", since(part.status === "running" ? checked : part.seen, " ago"), `, and checks every ${seconds(interval)}.`] : "Starting."),
       facts([
         ["Files watched", files.toLocaleString()],
         settling > 0 && ["Changed, not sent yet", `${settling.toLocaleString()} (sent after ${seconds(settle)} without a change)`],
@@ -610,6 +613,7 @@ export async function read() {
   const health = await api.health();
   const found = new Date(health.now) - Date.now();
   if (Math.abs(found - offset) > CLOSE) offset = found;
+  noted(health);
   return health;
 }
 
@@ -636,6 +640,16 @@ export function follow(page, update, failed) {
   next();
 }
 
+/** The button that turns read-only mode on. The banner has the one that turns it off. */
+function readOnly(health, update) {
+  if (!state.user.admin || health.read_only) return null;
+  const turnOn = async (event) => {
+    await press(event.currentTarget, () => api.readOnly(true), "Read-only mode is on");
+    await update();
+  };
+  return [h("button", { "data-act": "read-only", onclick: turnOn }, icon("lock"), "Turn on read-only mode"), info("readonly")];
+}
+
 /** The page, scrolled to one of its boxes if the address names it. */
 export async function healthView(wanted) {
   let health = await read();
@@ -643,14 +657,16 @@ export async function healthView(wanted) {
   const boxes = {
     metrics: [h("div", { class: "metrics" }), metrics, (now) => [now.storage, now.searches, now.vacuumed, now.clients, now.parts.map((part) => [part.part, part.state.totals]), state.overview, state.open]],
     model: [h("div"), (now) => chooser(now, () => draw("model"), update), (now) => [now.distilling, watchers(now).map((part) => [part.id, part.status, part.paused, part.state.name, Boolean(part.state.working), switching && part.state.queue])]],
-    distilling: [h("div"), distilling, (now) => [now.distilling, watchers(now), now.defrag?.open, now.defrag?.running]],
+    distilling: [h("div"), distilling, (now) => [now.read_only, now.distilling, watchers(now), now.defrag?.open, now.defrag?.running]],
     finder: [h("div"), (now) => searchChooser(now, () => draw("finder"), update, { asked: reindexing(now, redrawSearch, update).question }), (now) => [now.search.model, now.search.models, now.search.enabled, now.search.status]],
     searching: [h("div"), searching, (now) => now.search],
     defrag: [h("div"), defrag, (now) => [now.defrag, now.search.status, STATUS.distilling(now)]],
-    vacuum: [h("div"), (now) => vacuum(now, update), vacuums],
+    vacuum: [h("div"), (now) => vacuum(now, update), (now) => [now.read_only, vacuums(now)]],
     connections: [h("div"), (now) => connections(now, () => draw("connections"), update), (now) => [now.parts.filter((part) => part.part === "mcp").map(({ seen, ...part }) => part), now.clients, now.services, now.refused, now.links]],
     resources: [h("div"), resources, (now) => now.resources],
   };
+  const top = h("div", { class: "controls" });
+  boxes["read-only"] = [top, (now) => readOnly(now, update), (now) => now.read_only];
   const heads = {
     distilling: [h("div", { class: "status-row" }), (now) => distillStatus(now, update), (now) => [STATUS.distilling(now), pace(now), now.distilling.model, watchers(now).map((part) => [part.id, part.status, part.paused, part.restarting, part.state.name, Boolean(part.state.problem), Boolean(part.state.working)])]],
     searching: [h("div", { class: "status-row" }), (now) => [searchStatus(now), h("div", { class: "controls" }, reindexing(now, redrawSearch, update).button)], (now) => [now.search.model, now.search.models, now.search.status]],
@@ -699,7 +715,7 @@ export async function healthView(wanted) {
   const section = (name, words) => box([words, " ", info(name)], { "data-reveal": name === wanted ? "start" : null, beside: [heads[name]?.[0] ?? (name === "resources" && period), GUIDES[name] && guide(...GUIDES[name])] }, state.user.admin && name === "distilling" && boxes.model[0], state.user.admin && name === "searching" && boxes.finder[0], boxes[name][0]);
   draw();
   const page = h("div", { class: "column wide health" },
-    h("header", { class: "heading" }, h("div", null, h("h1", null, "Health"), live)),
+    h("header", { class: "heading" }, h("div", null, h("h1", null, "Health"), live), top),
     box("Metrics", {}, boxes.metrics[0]),
     section("vacuum", "Vacuum"), section("distilling", "Distill"), section("defrag", "Defrag"), section("searching", "Search"), section("connections", "Connections"), section("resources", "Resources"));
   measure().catch(() => {});

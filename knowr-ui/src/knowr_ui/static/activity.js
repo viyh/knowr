@@ -59,6 +59,7 @@ const TYPES = {
     pause: ["pause", "wait", "Paused"],
     resume: ["play", "good", "Resumed"],
     restart: ["restart", "", "Restarted"],
+    "read-only": ["lock", "", "Switched read-only mode", { on: "Turned on read-only mode", off: "Turned off read-only mode" }],
     retry: ["redo", "", "Had a change tried again"],
     settings: ["sliders", "", "Changed settings"],
     model: ["sliders", "", "Changed a model", { use: "Chose a model", save: "Saved a model", remove: "Removed a model" }],

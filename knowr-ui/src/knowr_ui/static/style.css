@@ -185,6 +185,7 @@ details[open] > summary .icon, [aria-expanded="true"] > .icon { transform: rotat
 main { flex: 1; overflow-y: auto; outline: none; padding: 8px 20px 60px; }
 .banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 20px 6px; padding: 6px 8px 6px 15px; border-radius: 11px; background: var(--change-wash); font-size: 14px; }
 .banner[hidden] { display: none; }
+.banner button { flex: none; white-space: nowrap; }
 .column { max-width: 780px; margin: 0 auto; }
 .column.wide { max-width: 1000px; }
 .heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; padding: 14px 0 20px; }

@@ -40,6 +40,7 @@ These commands do what the person who signed in may do. They sign in with `knowr
 | See the models, and which one distills | `knowr model list` |
 | Choose the model that distills, and start it | `knowr model use NAME` |
 | Pause, resume, or restart distilling or the vacuum | `knowr pause distill`, `knowr resume vacuum`, `knowr restart distill` |
+| Keep anything from changing, such as while copying the data folder | `knowr read-only on`, `knowr read-only off` |
 | Look for stale claims and other problems | `knowr lint` |
 | Gather scattered claims and merge repeated ones | `knowr defrag` |
 

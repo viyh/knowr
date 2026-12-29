@@ -24,6 +24,7 @@ from knowr.callers import ADMIN, NOTHING, Caller
 from knowr.children import MCPServer
 from knowr.clients import Client, ClientError, on_device
 from knowr.devices import Device, DeviceError
+from knowr.gate import ReadOnly
 from knowr.instance import Space, SpaceError, SpaceTaken, current_timezone, is_page_path
 from knowr.pages import KINDS
 from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, IN_SPACE, NEEDS, RULES, TELL, VIEW, role_allows
@@ -1422,7 +1423,8 @@ async def save_vacuum(request: Request) -> JSONResponse:
 
 async def vacuum_file(request: Request) -> JSONResponse:
     service, _ = _context(request)
-    await run_in_threadpool(service.check_collected)
+    with contextlib.suppress(ReadOnly), service.gate:
+        await run_in_threadpool(service.check_collected)
     return JSONResponse(await run_in_threadpool(settings.vacuum_text, service.instance))
 
 
@@ -1440,6 +1442,17 @@ async def restart_server(request: Request) -> JSONResponse:
     service.restarting = True
     asyncio.get_running_loop().call_later(RESTART_WAIT, service.stop)
     return JSONResponse({"restarting": True}, 202)
+
+
+@records("read-only")
+async def switch_read_only(request: Request) -> JSONResponse:
+    """Turns read-only mode on or off. The answer that it's on comes once nothing is being written."""
+    service, _ = _context(request)
+    on = _fields(await _body(request), {"on": (bool,)}).get("on")
+    if on is None:
+        raise ApiError(400, "on is required: true turns read-only mode on, and false turns it off")
+    _record(request).mode = "on" if on else "off"
+    return JSONResponse({"read_only": await run_in_threadpool(service.set_read_only, on)})
 
 
 MCP_REQUEST_HEADERS = ("authorization", "content-type", "accept", "user-agent", "mcp-session-id", "mcp-protocol-version", "last-event-id")
@@ -1594,7 +1607,14 @@ async def _body(request: Request, most: int = MAX_BODY, count: Callable[[int], N
         raise ApiError(400, "the request body isn't valid JSON") from None
 
 
+async def receive(request: Request) -> None:
+    """Waits for a request's body, which its endpoint then reads."""
+    request.state.body = await _raw_body(request)
+
+
 async def _raw_body(request: Request, most: int = MAX_BODY) -> bytes:
+    if (received := getattr(request.state, "body", None)) is not None:
+        return received
     length = request.headers.get("content-length")
     if length is not None and (not length.isdigit() or int(length) > most):
         raise ApiError(413, f"the request body is larger than {most:,} bytes")

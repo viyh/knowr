@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:knowr:schema:paused:0",
   "title": "knowr paused",
-  "description": "/data/paused.yaml. The watchers that wait until someone resumes them.",
+  "description": "/data/paused.yaml. The watchers that wait until someone resumes them, and whether knowr is in read-only mode.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version"],
@@ -23,6 +23,7 @@
         }
       }
     },
-    "distill": {"type": "boolean", "default": false, "description": "Whether distilling is paused, whichever model does it."}
+    "distill": {"type": "boolean", "default": false, "description": "Whether distilling is paused, whichever model does it."},
+    "read_only": {"type": "boolean", "default": false, "description": "Whether nothing can be added or changed. It's only here while the mode is on."}
   }
 }

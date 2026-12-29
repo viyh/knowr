@@ -80,19 +80,29 @@ The last line starts the vacuum and distilling again. After changing the port fo
 
 ## Back up and restore
 
-Everything that can't be rebuilt is in `~/knowr`. Stop knowr while you copy it, so no file changes partway:
+Everything that can't be rebuilt is in `~/knowr`. Turn on [read-only mode](#keep-anything-from-changing) while you copy it, so nothing changes partway. Agents still get answers:
 
 ```bash
-knowr stop
+knowr read-only on
 cp -Rp ~/knowr ~/knowr-backup
-knowr start
+knowr read-only off
 ```
 
-- **To restore,** stop knowr, put the copy back at `~/knowr`, and start it.
+- **To restore,** stop knowr, put the copy back at `~/knowr`, and start it. It starts in read-only mode, as it was when you copied it, so turn that off.
 - **To move to another computer,** copy the folder to `~/knowr` there, [install knowr](getting-started.md#1-install-knowr), and connect your agents there.
 - **Keep copies private.** The folder holds everything knowr knows, hashes of passwords and tokens, and any API keys you put there in `.key` files.
 
 Each space is a git repo, so you can also push `~/knowr/spaces/me` to a private remote. It has your pages, sources, and that space's ID and settings, but not your models, users, or clients.
+
+## Keep anything from changing
+
+In read-only mode, questions and searches work, and nothing can be added or changed. An administrator turns it on and off with `knowr read-only on` and `knowr read-only off`, or on the web UI's Health page:
+
+- **It's on once the command returns:** whatever was being written has finished.
+- **What waits:** the vacuum, distilling, and knowr's own upkeep. They go on by themselves once it's off. A change that was being distilled is distilled again.
+- **What's refused:** adding notes, reviewing, and changing settings, users, clients, or devices. An agent that tries to add something is told why, and knowr doesn't keep what it sent.
+- **What still works:** signing in and out, `knowr setup --reset`, and restarting or updating knowr.
+- **It stays on until you turn it off,** even after a restart. Every page of the web UI says so while it's on.
 
 ## Move your data to a folder
 
