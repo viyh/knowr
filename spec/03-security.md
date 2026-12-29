@@ -138,7 +138,7 @@ A deterministic check finds likely personal data: email addresses, phone numbers
 
 ## Sharing between spaces
 
-- A share is a `tell` on channel `share` into the target space, with only the text the person chose: claims' current text, or text they wrote. The raw source never travels.
+- A share is a `tell` on channel `share` into the target space, with only the text the person chose: claims' current text, or text they wrote. The raw source never travels, and its note, `shared` unless the person writes one, names no space or claim.
 - The target can be a space on the same instance or on another, reached over HTTPS with the token of a client there that may tell.
 - At the target, a share is a source like any other: the target's `personal_data` modes apply, and the `wait.share` setting, off by default, makes every share wait for review.
 

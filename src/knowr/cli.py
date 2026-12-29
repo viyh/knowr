@@ -511,13 +511,11 @@ def cmd_share(args: argparse.Namespace) -> int:
         if got["missing"]:
             raise UsageError(f"space {source} has no current claim {', '.join(got['missing'])}")
         text = "".join(f"- {claim['text']}\n" for claim in got["claims"])
-        note = f"shared from space {source}: {', '.join(args.claims)}"
     else:
         text = sys.stdin.read() if args.text == "-" else args.text
         if not text.strip():
             raise UsageError("there's no text to send")
         text = text if text.endswith("\n") else text + "\n"
-        note = "shared" if args.source == DEFAULT_SPACE else f"shared from space {args.source}"
     hits = personal.find(text)
     if hits and not args.yes:
         for hit in hits:
@@ -536,7 +534,7 @@ def cmd_share(args: argparse.Namespace) -> int:
             target = RemoteClient(args.url, token)
         except ValueError as error:
             raise UsageError(str(error)) from None
-    body = {"source": text, "channel": "share", "note": args.note or note, **({"confirm_personal_data": True} if hits else {})}
+    body = {"source": text, "channel": "share", "note": args.note or "shared", **({"confirm_personal_data": True} if hits else {})}
     print(json.dumps(target.post("s", args.to, "tell", body=body), indent=2))
     return 0
 

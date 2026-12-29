@@ -106,7 +106,7 @@ def test_share_sends_claims_and_checks_text_for_personal_data(serve, fixture_spa
     envelope, text = stored(served, "crew", receipt)
     assert text == ("- forge is the build box, an Ubuntu 24.04 server in the hall closet.\n"
                     "- All other hosts prefer mlkem768x25519-sha256 when the server supports it.\n")  # fmt: skip
-    assert (envelope["channel"], envelope["note"]) == ("share", "shared from space basic: kf9a3c7, k5h2w8e")
+    assert (envelope["channel"], envelope["note"]) == ("share", "shared")
 
     missing = served.cli("share", "--from", "basic", "--to", "crew", "kf9a3c7", "kzzzzzz")
     assert (missing.returncode, missing.stderr) == (1, "knowr: space basic has no current claim kzzzzzz\n")
