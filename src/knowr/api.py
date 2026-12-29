@@ -674,8 +674,8 @@ async def set_archived(request: Request) -> JSONResponse:
 @records("erase", "preview")
 async def show_erase(request: Request) -> JSONResponse:
     """What erasing a source would take out, and the day the last of the debug log goes, which can quote it."""
-    service, _ = _context(request)
-    shown = await run_in_threadpool(erase.preview, _space(request), request.query_params.get("source") or "")
+    (service, _), space = _context(request), _space(request)
+    shown = await run_in_threadpool(lambda: erase.preview(space, request.query_params.get("source") or "", service.not_shared_now(space)))
     _erased(_record(request), shown)
     return JSONResponse({**shown, "debug_until": await run_in_threadpool(service.logs.debug_until)})
 

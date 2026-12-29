@@ -233,6 +233,18 @@ def test_nothing_is_shared_once_the_link_is_gone(laptop):
     assert laptop.queued() == [] and laptop.service.sharing_with(laptop.owner.user)["sharing"] == []
 
 
+def test_what_a_link_shared_is_erased_once_its_gone(laptop, server):
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.share()
+    [source] = laptop.queued()
+    laptop.distilled()
+    assert server.cli("sharing", "set", "off", "--space", PROJECT, "--device", "laptop2").returncode == 0
+    refused = server.cli("erase", source["path"], "--space", PROJECT, "--dry-run")
+    assert refused.returncode != 0 and "still shares it" in refused.stderr
+    laptop.service.links.remove(laptop.service.links.all()[0].id)
+    assert server.cli("erase", source["path"], "--space", PROJECT, "--dry-run").returncode == 0
+
+
 def test_a_worksheet_lists_the_page_of_a_linked_project(laptop):
     sheet = laptop.service.worksheet(laptop.own(), laptop.tell(laptop.own(), f"{SQLITE}\n"))
     assert sheet["other_pages"][0] == f"{PAGE}: kiln-app"

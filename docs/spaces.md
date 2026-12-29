@@ -59,7 +59,7 @@ knowr sharing keep kiln-app k9d2m4x
 
 `knowr sharing` shows what's set, and what waits for you. Without `--space`, `set` changes it for every space where you set nothing else, and without `--device`, it's about the device that knowr runs on. `approve` shares everything that waits, or only the claims you name. `keep` keeps a claim back for good, with any that replaces it, and also takes back one that was shared.
 
-On a laptop with [a knowr of its own](#keep-copies-for-when-the-other-knowr-is-off), all of this is set on the laptop, since nothing leaves it before that knowr has looked. The other knowr can only stop it, by taking away the laptop's `tell`. To look at everything first, run `knowr sharing set ask_first` before you link it.
+On a laptop with [a knowr of its own](#keep-copies-for-when-the-other-knowr-is-off), all of this is set on the laptop, since nothing leaves it before that knowr has looked. The other knowr can only stop it, by taking away the laptop's `tell`.
 
 In the web UI, **Review** has what waits, under **To share**. **Devices** has how each device shares, with what's shared and kept back.
 
@@ -108,6 +108,7 @@ A laptop with a knowr of its own can keep copies of the spaces that it can `ask`
 
 2. On the device with the other knowr, enter the device setup code within 10 minutes, under **Devices** in the web UI's user menu, or with `knowr device approve CODE`. The laptop gets your `user` space. Give it others there, or with `knowr device set laptop2 --space kiln-app`. What the laptop knows about kiln-app then [goes there](#what-a-shared-space-gets) too, once the laptop can reach it.
 
+- **The other knowr names its spaces.** On [Automatic](#ask-first-or-share-nothing), a `shared` one gets what the laptop knows about the project with its name, without a question first. If you don't choose those names yourself, or a project of the same name is another one here, run `knowr sharing set ask_first` before you link.
 - **`--rules`** makes rules in the copies apply to the laptop's agents. Without it, they're notes like any other.
 - **A certificate that you made yourself,** or one from a private authority, needs `--ca-file FILE`, with that certificate or the authority's. knowr runs in a container, which can't see what the laptop trusts.
 - **The copies are of every space the laptop can `ask` there,** so [change those](#choose-what-a-device-can-do) to change what's copied.

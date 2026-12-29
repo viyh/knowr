@@ -333,7 +333,26 @@ def test_what_a_device_still_shares_is_erased_there_first(sharing):
     [source] = sharing.queued()
     sharing.arrive()
     with pytest.raises(review.ReviewError, match="still shares it"):
-        erase.preview(sharing.space, source["path"])
+        erase.preview(sharing.space, source["path"], sharing.service.not_shared_now(sharing.space))
+
+
+@pytest.mark.parametrize("stops", ["off", "ask", "removed"])
+def test_what_a_device_doesnt_share_any_more_can_be_erased(sharing, stops):
+    sharing.learn(sharing.own("laptop2"), SQLITE)
+    sharing.share()
+    [source] = sharing.queued()
+    sharing.arrive()
+    if stops == "off":
+        sharing.service.set_sharing(sharing.laptop, PROJECT, "off", True)
+    elif stops == "ask":
+        sharing.service.devices.give(sharing.laptop.id, {sharing.space.id: ("ask",)})
+    else:
+        sharing.service.devices.remove(sharing.laptop.id)
+    over = sharing.service.not_shared_now(sharing.space)
+    shown = erase.preview(sharing.space, source["path"], over)
+    sharing.service.erase(sharing.space, source["path"], shown["key"], "owner")
+    sharing.share()
+    assert sharing.said() == set() and sharing.queued() == [] and SQLITE not in sharing.space.repo.run("log", "-p", "--all")
 
 
 # How a device shares: by itself, once its user says so, or not at all

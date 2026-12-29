@@ -49,7 +49,7 @@ What a device shares is one source in the space, whose versions follow the page.
 - **When nothing is left on the page,** a record says so, as for a deleted file.
 - **A version that a person rejects** isn't stored again. The next one is, once the page changes.
 - **A claim goes** once nothing it came from says it any more: each of its sources is a page that a device shares, and none of the newest versions has its line. That's checked as lines that a person took out of a file are, with the same setting, `tell.deleted` ([13-index-lint.md](13-index-lint.md#checks)). What the space was told in another way stays, and so does a claim that a person brings back with an undo.
-- **Erasing** the newest version is refused, since the device still shares it. It's erased on the device first.
+- **Erasing** the newest version is refused while the device still shares it, since it would come back. It goes once what's in it is off the device's page, and also when the device is gone or doesn't share with the space any more: on `off`, without `tell` there, or for one with a knowr of its own, without its link.
 
 In read-only mode, nothing is shared until it's off.
 

@@ -895,7 +895,7 @@ class Service:
         page = self.on_page(device, space).sorted(mode, decided) if why is None else sharing.Sorted([], [], [])
         shown = lambda claim: {"claim": claim.id, "page": claim.page, "text": claim.line.removeprefix("- "), "sha256": claim.sha256}
         return {
-            "device": device.label, "device_id": device.id, "here": device.here, "space": space.name, "space_id": space.id, "kept_on": space.kept_on if isinstance(space, Offer) else None, "linked": any(client.type == "link" and client.id in device.clients for client in self.clients.all()), "mode": mode, "set": decided.mode is not None, "not_shared": why,
+            "device": device.label, "device_id": device.id, "here": device.here, "space": space.name, "space_id": space.id, "kept_on": space.kept_on if isinstance(space, Offer) else None, "linked": self._has_link(device), "mode": mode, "set": decided.mode is not None, "not_shared": why,
             "problem": self._refused.get((device.id, space.id)), "shared": [shown(claim) for claim in page.shared],
             "waiting": [{**shown(claim), "before": [one.line.removeprefix("- ") for one in before]} for claim, before in page.waiting], "kept_back": [shown(claim) for claim in page.kept],
         }  # fmt: skip
@@ -1144,9 +1144,26 @@ class Service:
         """Erases a source for good, as erase.preview() showed it."""
         if self.health.distilling(space.id):
             raise ApiError(409, "a change is being distilled, and what the model answers can quote its source; pause distilling or wait for it to finish, then try again")
-        result = erase.erase(space, source, key, name, self.index(space).rebuild, self.instance.failed_runs)
+        result = erase.erase(space, source, key, name, self.index(space).rebuild, self.instance.failed_runs, self.not_shared_now(space))
         self.worksheets.forget(space.id)
         return result
+
+    def not_shared_now(self, space: Space) -> list[changes.File]:
+        """The devices' pages that a space has and that aren't shared with it any more. What a device's own knowr shares is
+        set there, so that's over only once the device can't share here, or has no link."""
+        with self.index(space).reading() as snapshot:
+            rows = snapshot.con.execute("SELECT DISTINCT origin_path, origin_device FROM raw_source WHERE origin_preset = ?", [sharing.PRESET]).fetchall()
+        here, found = self.devices.here(), []
+        for path, at in rows:
+            device = next((one for one in self.devices.all() if one.id == at), None) if at else here
+            shares = device is not None and self.not_shared(device, space.id) is None and (self._has_link(device) if path == sharing.LINKED else self.sharing.mode(device.id, space.id) != sharing.OFF)
+            if not shares:
+                found.append((sharing.PRESET, path, at or ""))
+        return found
+
+    def _has_link(self, device: Device) -> bool:
+        """Whether a knowr on this device links to this one."""
+        return any(client.type == "link" and client.id in device.clients for client in self.clients.all())
 
     def finish_erasing(self, space: Space) -> None:
         """Goes on with an erase that was interrupted."""

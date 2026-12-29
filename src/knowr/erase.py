@@ -102,19 +102,20 @@ class Plan:
     """The sources to distill again."""
 
 
-def preview(space: Space, source: str) -> dict:
-    """What erasing a source would take out. Its key names exactly this, for erase()."""
+def preview(space: Space, source: str, over: Collection[File] = ()) -> dict:
+    """What erasing a source would take out. Its key names exactly this, for erase(). over has the devices' pages that
+    aren't shared with the space any more, whose newest version can go too."""
     with space.repo.write_lock():
-        history, plan = _look(space, source)
+        history, plan = _look(space, source, over)
         return _shown(history, plan)
 
 
-def erase(space: Space, source: str, key: str, name: str, rebuild: Callable[[], None], failed_runs: Path | None = None) -> dict:
+def erase(space: Space, source: str, key: str, name: str, rebuild: Callable[[], None], failed_runs: Path | None = None, over: Collection[File] = ()) -> dict:
     """Erases a source, as preview() showed it, from every branch, from git's objects, from the index, which rebuild
     makes again, and from the failed runs, which can quote sources."""
     repo = space.repo
     with repo.write_lock():
-        history, plan = _look(space, source)
+        history, plan = _look(space, source, over)
         shown = _shown(history, plan)
         if key != shown["key"]:
             raise ReviewError(409, "the space changed since you looked at what this erases; look again")
@@ -174,11 +175,11 @@ def _finish(repo: Repo, rebuild: Callable[[], None], failed_runs: Path | None) -
 # What goes
 
 
-def _look(space: Space, source: str) -> tuple[History, Plan]:
+def _look(space: Space, source: str, over: Collection[File]) -> tuple[History, Plan]:
     if pending(space):
         raise ReviewError(409, "an earlier erase isn't finished yet; knowr goes on with it in its upkeep")
     history = _read(space.repo)
-    return history, _plan(space, history, source)
+    return history, _plan(space, history, source, over)
 
 
 def _read(repo: Repo) -> History:
@@ -241,7 +242,7 @@ def _versions(history: History, file: File) -> list[str]:
     return sorted(found, key=lambda path: (datetime.fromisoformat(found[path]["received_at"]), _deleted(found[path]), depth(path), path))
 
 
-def _plan(space: Space, history: History, source: str) -> Plan:
+def _plan(space: Space, history: History, source: str, over: Collection[File]) -> Plan:
     if source not in history.sources:
         raise ReviewError(404, f"there's no source {source}")
     envelope = history.sources[source]
@@ -259,9 +260,9 @@ def _plan(space: Space, history: History, source: str) -> Plan:
         later = [path for path in every[at + 1 :] if path in history.main or path in waiting]
         if any(path in waiting for path in later):
             raise ReviewError(409, "a newer version of this file waits to be distilled; erase this one once it's done")
-        if not later:
+        if not later and file not in over:
             if file[0] == sharing.PRESET:
-                raise ReviewError(409, "the device this came from still shares it, so it would come back; erase it there first")
+                raise ReviewError(409, "the device this came from still shares it, so it would come back; take it off its page there first, or have the device stop sharing with this space")
             raise ReviewError(409, f"this is the newest version of {file[1]}, so the vacuum would collect it again; delete the file or take the text out of it first")
         kept = next((path for path in reversed(later) if not _deleted(history.sources[path])), None)
     plan = Plan(source, versions, kept, set(versions))
