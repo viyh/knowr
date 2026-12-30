@@ -21,6 +21,6 @@ Each file stands on its own and links to the others, so read only the one you ne
 | [13-index-lint.md](13-index-lint.md) | Maintenance checks, defrag, and the DuckDB index |
 | [14-eval.md](14-eval.md) | Eval set format and grading |
 | [15-copies.md](15-copies.md) | Copies of spaces that another knowr keeps |
-| [16-sharing.md](16-sharing.md) | Shared spaces that fill themselves from what each device knows |
+| [16-sharing.md](16-sharing.md) | Shared spaces: the pages that devices share, and what both sides accept |
 
 Machine-readable contracts are in [`../src/knowr/schemas/`](../src/knowr/schemas/), and the eval set is in [`../eval/`](../eval/).

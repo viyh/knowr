@@ -85,12 +85,18 @@
 | `knowr device approve CODE [--name NAME]` | Approve a device's [request to connect](connecting-agents.md#from-another-device), by the device setup code on its screen, or refuse it |
 | `knowr device rename DEVICE NAME` | Give a device another name, and its clients, whose names start with it |
 | `knowr device remove DEVICE` | Remove a device and its clients, so their tokens stop working |
-| `knowr sharing` | Show how your devices [share](spaces.md#ask-first-or-share-nothing) with each `shared` space, and what waits for you |
-| `knowr sharing set automatic\|ask_first\|off\|default [--space SPACE [--device DEVICE]] [--yes]` | Change how a device shares with a space, or without `--space`, the default |
+| `knowr sharing` | Show your [shared spaces](spaces.md#share-pages), the pages your devices share there, what other devices offer, and what waits for you |
+| `knowr sharing create NAME [--description TEXT] [--page PAGE] [--with DEVICE] [--read-only] [--keep CLAIM] [--yes]` | Make a shared space, with these pages, for these devices |
+| `knowr sharing add SPACE PAGE... [--keep CLAIM] [--device DEVICE] [--yes]` | Share pages, with their subpages. It shows what would go, and asks |
+| `knowr sharing remove SPACE PAGE... [--device DEVICE]` | Stop sharing pages |
+| `knowr sharing accept SPACE [--yes]` | [Accept a space](spaces.md#accept-a-space) that another device's knowr offers this one |
+| `knowr sharing decline SPACE` | Decline one, or leave one that you accepted |
+| `knowr sharing set automatic\|ask_first\|off\|default [--space SPACE] [--device DEVICE] [--yes]` | Choose [what happens](spaces.md#ask-first-or-share-nothing-more) to what a device learns about the pages it shares, or without `--space`, the default |
 | `knowr sharing approve SPACE [CLAIM...] [--device DEVICE]` | Share what waits, or was kept back |
 | `knowr sharing keep SPACE CLAIM... [--device DEVICE]` | Keep claims back |
+| `knowr sharing delete SPACE [--yes]` | Delete a shared space. The pages stay where they came from |
 | `knowr link` | List the knowrs on other devices that this one gets [copies](spaces.md#keep-copies-for-when-the-other-knowr-is-off) from |
-| `knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` | Get copies of the spaces that this device can ask on another device's knowr, and [share](spaces.md#what-a-shared-space-gets) with the shared ones. It shows a device setup code to enter there, unless a file has the token. `--rules` takes their rules as rules here too |
+| `knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` | Link to another device's knowr, which offers this one the spaces that it can ask there. It gets a copy of each that you [accept](spaces.md#accept-a-space), and can share pages with the shared ones. It shows a device setup code to enter there, unless a file has the token. `--rules` takes their rules as rules here too |
 | `knowr link URL --remove` | Remove a link, with its token and copies, and end the token on the other knowr if it answers |
 | `knowr hook <claude-code\|codex\|agy\|copilot>` | Print context for an agent's hook: the standing rules and topic map at session start, and the notes that match each prompt |
 | `knowr mcp` | MCP over stdio, with a client's token in `KNOWR_TOKEN` |
@@ -100,8 +106,8 @@
 | Command | Does |
 |---|---|
 | `knowr space list` | List [spaces](spaces.md), their IDs, whose each is, and their descriptions |
-| `knowr space create NAME [--description TEXT] [--device DEVICE] [--user] [--team] [--yes]` | Make a `shared` space for knowr's own device and each `--device`, or with `--user`, your `user` space; a team space redacts what looks like personal data (`--team` is unstable) |
-| `knowr space rename SPACE NAME [--yes]` | [Rename a space](maintaining.md#rename-a-space-or-choose-your-default) |
+| `knowr space create NAME [--description TEXT] [--device DEVICE] [--user] [--team]` | With `--user`, make your `user` space; without it, a `shared` space that knowr's own device and each `--device` tell directly. To share pages, use `knowr sharing create`. A team space redacts what looks like personal data (`--team` is unstable) |
+| `knowr space rename SPACE NAME` | [Rename a space](maintaining.md#rename-a-space-or-choose-your-default) |
 | `knowr space default [SPACE]` | Show your default space, or choose another |
 | `knowr space id [SPACE]` | Print a space's ID, which stays when it's renamed |
 | `knowr index --rebuild` | Rebuild the index from git |
@@ -137,7 +143,7 @@ In `config.yaml` in the data folder:
 | `distill.interval` | `60s` | How often it checks for changes to distill |
 | `search.enabled` | `true` | Whether searches use a [search model](search.md) |
 | `search.model` | `built-in` | Which one: `built-in`, or one in `models.yaml` |
-| `sharing.mode` | `automatic` | How a device [shares](spaces.md#ask-first-or-share-nothing) what it knows about a project with the space that's named for it: `automatic`, which asks once for each space, `ask_first`, or `off` |
+| `sharing.mode` | `automatic` | What happens to what a device learns about the pages it [shares](spaces.md#ask-first-or-share-nothing-more): `automatic`, `ask_first`, or `off` |
 | `web_ui.sign_in_lasts` | `30d` | How long a browser stays signed in, from its next sign-in |
 | `cli.sign_in_lasts` | `1h` | How long `knowr login` lasts, from the next one |
 | `logs.keep` | `365d` | How long the [access log](maintaining.md#see-what-was-used) is kept |
@@ -231,7 +237,9 @@ After changing these, `knowr recheck` decides what's already waiting again.
   users.yaml           who can sign in, with hashes of their passwords
   clients.yaml         the programs that connect, with hashes of their tokens
   devices.yaml         the devices they're on, and the spaces each one gets
-  sharing.yaml         how they share, with hashes of the claims that were shared
+  shared.yaml          the shared spaces kept here
+  shared/              what each device shares with them
+  sharing.yaml         the pages your devices share, with hashes of the claims that were shared
   sign-ins.json        signed-in browsers and terminals, as hashes
   paused.yaml          what's paused, and whether read-only mode is on
   logs/                what was asked of knowr and what it did, a file for each day

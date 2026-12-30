@@ -25,6 +25,7 @@ The user icon at the top right opens a menu that shows who is signed in, turns d
 | **Recent** | Changes that applied, and undoing them |
 | **Disputes** | Claims that contradict each other |
 | **Pages** | Every page, by kind, keyword, when it changed, or how little it's used |
+| **Shared** | The [pages your devices share](spaces.md#share-pages), who gets them, and what other devices offer you |
 | **Activity** | What agents asked and got, and everything else that was done |
 | **Health** | Whether each part of knowr is working, and what it's doing right now |
 | **Configuration** | Clients and what each may do, settings, models, and the folders the vacuum collects |
@@ -33,12 +34,12 @@ The (i) buttons explain each term in place, and the (?) at the top explains the 
 
 ## Search
 
-Type in the box at the top, or press `/`. From a terminal, use `knowr ask "python packages"`.
+Type in the box at the top, or press `/`. It looks in your space and in the shared ones, and marks what's from a shared one. From a terminal, use `knowr ask "python packages"`.
 
 - **Exact** finds only text with exactly what you typed, and so do quotes.
 - **Related** also finds claims that say the same in other words. It's on until you turn it off, or choose Exact.
 - **Archived** also finds what you've [archived](#archive-what-you-dont-need).
-- **Filters** keep only claims or queued sources, one kind of page, or a period of time.
+- **Filters** keep only one space, claims or queued sources, one kind of page, or a period of time.
 
 To see what was true on a date, use `knowr ask "python packages" --as-of 2026-11-01`.
 
@@ -109,7 +110,7 @@ knowr erase raw/2026/12/2026-12-12-boat-notes-3f9a2c1d.md
 
 - **What goes:** the source, every older version if it's a file, the claims that came from it, and every trace in the space's history. **This can't be undone.**
 - **A file that's still there:** delete it, or take the text out and wait for the vacuum to collect the new version. Then erase the version that had the text.
-- **What a device [shares](spaces.md#what-a-shared-space-gets):** remove it from the project's page on that device, wait a minute or two, and erase it in the space. If the device is gone or doesn't share with the space any more, you can erase it at once.
+- **What you [shared](spaces.md#share-pages)** goes from the shared space too, which keeps no history.
 - **Claims with another source** go too, and that source is distilled again.
 - **What it can't reach:** backups, copies of the space's folder, other spaces, and what a model's provider was sent. [Copies on your other devices](spaces.md#keep-copies-for-when-the-other-knowr-is-off) lose it within a minute, or when they next connect. If it was a password or key, change it as well.
 - **The debug log,** if you've had it on, can quote it until its files are deleted. Erasing tells you which day that is.

@@ -33,7 +33,7 @@ A space's kind is `device`, `user`, or `shared`. Nothing in the space says which
 
 - **A `device` space** is made with the device, and only that device gets it. It has the device's name, or if that's taken, its user's name and the device's (`alice-laptop1`), and then that with a number.
 - **A `user` space** is made by its user (`knowr space create NAME --user`), once. All of their devices get `ask` there, new ones too, and the one knowr runs on also `tell`, until `knowr device set` says otherwise.
-- **A `shared` space** is made by an administrator, who is its `manager`. The devices picked for it get it, and what they know about the project it's named for goes there by itself, after one yes from each device's user ([16-sharing.md](16-sharing.md)).
+- **A `shared` space** is made by an administrator, who is its `manager`. The devices picked for it tell it directly. A shared space that holds the pages devices share is another thing, with no repo of its own ([16-sharing.md](16-sharing.md#a-shared-space)).
 
 A device or user that's removed leaves its space. A removed device's is still its user's. A removed user's own spaces are no one's, and an administrator can give people a role in them.
 

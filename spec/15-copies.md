@@ -20,17 +20,19 @@ A knowr can have copies of spaces that a knowr on another device keeps. It answe
 
 ## Fetching
 
-- **The permission** is `copy`, and only a client of type `link` can have it. It can fetch copies of its spaces, list them, [share](16-sharing.md#over-a-link) with them, and remove itself, and nothing else ([03-security.md](03-security.md#clients)). Its user needs to be able to ask.
+- **The permission** is `copy`, and only a client of type `link` can have it. It can fetch copies of its spaces that were [accepted](16-sharing.md#accepting), list them and those it's offered, say whether they're accepted, [share](16-sharing.md#over-a-link) with them, and remove itself, and nothing else ([03-security.md](03-security.md#clients)). Its user needs to be able to ask.
 - **Unchanged copies aren't sent.** The answer's `ETag` is a hash of the copy, and a request whose `If-None-Match` names it gets 304. A change that a copy has no part of, such as a new source, doesn't change it.
 - **Over the network,** it's HTTPS with TLS 1.3. A link can trust a certificate authority of its own, as well as the usual ones.
 
 ## Links
 
-A link is what a knowr gets copies over. Each is in `links.yaml` in the data folder: an ID (`l_` and 12 letters and digits), the other knowr's address, when it was made, and whether rules in its copies are rules here too (`rules`, off by default). Its token is in `link-<ID>.key` beside it, and its certificate authority, if it has one, in `link-<ID>.crt`, both with mode 0600. A link is kept only once its knowr has taken the token.
+A link is what a knowr gets copies over. Each is in `links.yaml` in the data folder: an ID (`l_` and 12 letters and digits), the other knowr's address, when it was made, and whether rules in the copy of the user's own space are rules here too (`rules`, off by default). Its token is in `link-<ID>.key` beside it, and its certificate authority, if it has one, in `link-<ID>.crt`, both with mode 0600. A link is kept only once its knowr has taken the token.
 
-`knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` makes one, and gets the first copies. The token is of a client of type `link`, which gets the spaces that its device can ask there. The command asks the other knowr for it with a device setup code ([03-security.md](03-security.md#connecting-a-device)), under this computer's name, once knowr has found that the link can be made: that there's none to that address yet, and that the address answers, with a certificate it trusts. `--token-file FILE` has a token instead, such as one from `knowr client add link --type link --device NAME`. One of a client of another type is refused. `knowr link` lists the links with their copies, and `knowr link URL --remove` removes one. That also asks the other knowr to remove the client that the token is of (`DELETE /v0/client`), for up to 10 seconds. If it doesn't, the link still goes, and the command says how to remove the client there. Only an administrator can do these.
+`knowr link URL [--ca-file FILE] [--token-file FILE] [--rules]` makes one, and lists what the other knowr offers. The token is of a client of type `link`, which gets the spaces that its device can ask there. The command asks the other knowr for it with a device setup code ([03-security.md](03-security.md#connecting-a-device)), under this computer's name, once knowr has found that the link can be made: that there's none to that address yet, and that the address answers, with a certificate it trusts. `--token-file FILE` has a token instead, such as one from `knowr client add link --type link --device NAME`. One of a client of another type is refused. `knowr link` lists the links with their copies, and `knowr link URL --remove` removes one. That also asks the other knowr to remove the client that the token is of (`DELETE /v0/client`), for up to 10 seconds. If it doesn't, the link still goes, and the command says how to remove the client there. Only an administrator can do these.
 
-Every minute, knowr asks each linked knowr which spaces it gives, [shares](16-sharing.md#over-a-link) with the shared ones, then asks for the copy of each that isn't a device's own. The other knowr never calls back.
+Every minute, knowr asks each linked knowr which spaces it gives and offers. For each that someone here [accepted](16-sharing.md#accepting), it [shares](16-sharing.md#over-a-link) pages if it's a shared one, then asks for the copy. The other knowr never calls back.
+
+- **The answers** are in `links.yaml` too, as the IDs in `accepted` and `declined`. A space that isn't given any more is dropped from both.
 
 - **A space it keeps itself** is never copied, which happens when a data folder was copied to a second computer. The link reports it.
 - **An answer that isn't a copy of the space asked for** changes nothing. knowr checks it against the schema, and that each page's path is one, that no page or claim is there twice, that text is on one line, and that each source is in its list. One over 256 MiB is refused.
@@ -49,7 +51,7 @@ Copies are for the device that knowr runs on. Its user can ask them, and so can 
 
 - **With no space named,** a client's questions and hooks are answered from its copies too, each in its place among the spaces it gets ([10-ask.md](10-ask.md)).
 - **By name or ID,** as with any space. A space kept here with the same name comes first, and the ID always works. `user` is the copy of the user's own space, unless there's one here.
-- **Only questions work:** `ask`, `hook`, and `claims`. What a client on the device tells a shared one goes in the device's own space ([16-sharing.md](16-sharing.md#over-a-link)). Anything else on a copy is refused with 403, with the device that keeps it. A copy has only what's current, so an answer about an earlier day or what's archived says that it lacks those, and who keeps the space. After a week without hearing that it's current, an answer from it gives its age.
+- **Only questions work:** `ask`, `hook`, and `claims`. What a client on the device tells a shared one goes in the device's own space ([16-sharing.md](16-sharing.md#a-shared-space)). Anything else on a copy is refused with 403, with the device that keeps it. A copy has only what's current, so an answer about an earlier day or what's archived says that it lacks those, and who keeps the space. After a week without hearing that it's current, an answer from it gives its age.
 - **No model distills a copy,** local or hosted. A search model reads its claims, as it does those of the spaces kept here.
 - **`GET /v0/spaces`** lists them as `copies`, apart from `spaces`: each one's ID, name, kind, device, whether its rules apply here, and when it was last checked. The MCP server instructions have a summary line for each.
 
@@ -66,6 +68,7 @@ The Health page and `knowr link` show each link with its copies and when its kno
 |---|---|
 | The other knowr refuses the token | All of the link's are deleted, with their indexes and vectors |
 | It no longer gives a space, or answers 403 or 404 for one | That one is deleted |
+| Someone here leaves a space | That one is deleted |
 | The link is removed | All of its are deleted, with its token, which stops working there if the other knowr answers |
 | A source is erased, or a claim changes or goes | The next copy doesn't have it |
 | It can't be reached, its certificate isn't trusted, or something in front of it answers | They stay |

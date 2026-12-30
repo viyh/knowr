@@ -8,8 +8,8 @@ knowr holds personal, private, and confidential context. Most instances will nev
 |---|---|---|
 | Secrets (passwords, keys, tokens, recovery codes) | Nowhere | Intake rejects them. Lines the agent skips as `secret` are redacted. Operation text is scanned too ([06-sources.md](06-sources.md), [08-operations.md](08-operations.md)). |
 | Personal | A device's own space, or a user's | Only its user can read it, with the clients on that device, or on all of that user's devices. |
-| Group or confidential | A shared space | Only users with a role in it can read it, with the clients on the devices they picked for it. |
-| Anything moving between spaces | | Only by sharing (below). The target space's personal-data modes apply, and its `wait.share` setting, off by default, makes shares wait for a person. |
+| Group or confidential | A shared space | Only users with a role in it can read it, with the clients on the devices they picked for it. A knowr on another device gets it only once someone accepts it there. |
+| Anything moving between spaces | | Only the pages that a person picked ([16-sharing.md](16-sharing.md)), or by sharing chosen text (below), where the target space's personal-data modes apply, and its `wait.share` setting, off by default, makes shares wait for a person. |
 
 Spaces are the only access boundary; there are no per-page or per-claim permissions.
 
@@ -45,7 +45,7 @@ A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12
 | `automation` | ask, tell | ask | Always expires |
 | `vacuum` | vacuum | vacuum | Its user needs to be able to tell |
 | `distill` | distill | distill | Belongs to no user, so only an administrator can add it. It can have every space there is, or those it's given |
-| `link` | copy, share | copy, share | For a knowr on another device, which fetches copies of the client's spaces ([15-copies.md](15-copies.md)), and shares with them ([16-sharing.md](16-sharing.md#over-a-link)). Its user needs to be able to ask, and to share, to tell |
+| `link` | copy, share | copy, share | For a knowr on another device, which fetches copies of the client's spaces ([15-copies.md](15-copies.md)), and shares with them ([16-sharing.md](16-sharing.md#over-a-link)), once they're [accepted](16-sharing.md#accepting). Until then, it has nothing in them. Its user needs to be able to ask, and to share, to tell |
 
 - **No client administers.** The routes under `/v0/admin/` answer only a user who signed in, and only over the socket.
 - **Tokens** are `knowr_` followed by 52 base32 characters (32 random bytes from the operating system). The prefix lets secret scanners, knowr's own included, catch a leaked one. knowr shows a token once, never logs it, and compares hashes in constant time. A random 256-bit value needs no slow password hash.
@@ -62,7 +62,7 @@ A client is a program that connects, in `/data/clients.yaml`: an ID (`c_` and 12
 A device is a laptop, a server, or anything else that a user's agents and vacuums run on, in `/data/devices.yaml` (mode 0600): an ID (`d_` and 12 random letters and digits) that never changes, a name, the user it belongs to, when it was added, its own space, the other spaces it gets and its permissions in each, the clients on it, and its public folders. The same file names the space that's each user's own.
 
 - **What it can do:** `permissions` in each space it gets: `ask`, `tell`, or both (`knowr device set DEVICE --space S [--allow PERMISSION]...`, and `--no-space S`). Without `--allow`, that's both in a shared space, and `ask` in its user's own. In its own space, it always has both. Its user picks from the spaces they have a role in. Another device's own space can't be one of them.
-- **What a client on it can do** in a space is what both have there. `view` and `copy` need the device's `ask`, `rules`, `vacuum`, and `share` need its `tell`, and `distill`, which also shows what was told there, needs both. A user's role is needed for the same ones. In a `shared` space that the device doesn't share with by itself, a client has only what `ask` gives, except to `share`, which the device's own knowr decides ([16-sharing.md](16-sharing.md#how-a-device-shares)).
+- **What a client on it can do** in a space is what both have there. `view` and `copy` need the device's `ask`, `rules`, `vacuum`, and `share` need its `tell`, and `distill`, which also shows what was told there, needs both. A user's role is needed for the same ones. A shared space that holds pages can only be asked, whatever a client has there ([16-sharing.md](16-sharing.md#a-shared-space)).
 - **A client on it** has the spaces it gets, with the permissions the client was given in each (`knowr client set`). A space that the device gets later is a new one to the client, unless it was set for it before.
 - **Its public folders** (`public_folders`) are those whose files other people can read (`knowr device set DEVICE --public-folder FOLDER`, `--no-public-folder FOLDER`), such as a public repository's. Each is a whole path, with `~` for a home folder. Paths are compared without regard to capitals or to how an accent is written, since not every system tells those apart. In a session in one, or in a folder inside it, the hooks bring only what belongs there ([10-ask.md](10-ask.md#the-sessions-project)).
 - **A new device** gets `ask` in its user's space, and what its first client can do in the spaces named with it. A device that's there already has to have a space before a client on it can.

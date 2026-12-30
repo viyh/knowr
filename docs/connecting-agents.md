@@ -70,7 +70,7 @@ knowr client set desk-claude-code --every-space --allow ask --allow tell --allow
 | `automation`, for a script | `ask`, `tell` | `ask`, and it always has an end date |
 | `vacuum` | Sending memory files | The same |
 | `distill` | `distill`, in the spaces you name or every space (`--every-space`) | The same |
-| `link`, for knowr on another device | Fetching copies of the spaces that its device can ask, and [sharing](spaces.md#what-a-shared-space-gets) with the ones it can tell | The same |
+| `link`, for knowr on another device | Fetching copies of the spaces that its device can ask, once they're [accepted there](spaces.md#accept-a-space), and sharing pages with the ones it can tell | The same |
 
 No client can review, undo, or erase anything, change a setting, or manage users and other clients, whatever it's given. Those take a person who has signed in. A client also can't do more than its user may, in the [spaces its device gets](spaces.md).
 
