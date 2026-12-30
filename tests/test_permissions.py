@@ -256,17 +256,19 @@ def test_health_shows_a_user_only_whats_theirs(team):
 
 
 def test_taking_a_role_away_takes_it_from_their_clients_at_once(team):
-    token = team.local("POST", "/v0/admin/clients", {"name": "demoted", "spaces": {"crew": ["ask", "tell"]}}, headers=team.alex).body["token"]
-    [demoted] = [client["id"] for client in team.local("GET", "/v0/admin/clients", headers=team.alex).body["clients"] if client["name"] == "alex-demoted"]
+    team.local("POST", "/v0/admin/users", {"name": "lou", "password": "a third long password", "spaces": {"crew": "contributor"}}, headers=team.owner)
+    lou = {"Authorization": f"Bearer {team.local('POST', '/v0/sign-in', {'name': 'lou', 'password': 'a third long password'}).body['key']}"}
+    token = team.local("POST", "/v0/admin/clients", {"name": "demoted", "spaces": {"crew": ["ask", "tell"]}}, headers=lou).body["token"]
+    [demoted] = [client["id"] for client in team.local("GET", "/v0/admin/clients", headers=lou).body["clients"] if client["name"] == "lou-demoted"]
     tell = lambda: team.http("POST", "/v0/s/crew/tell", {"source": "The crew meets on Tuesdays.\n"}, token=token).status
     assert tell() == 200
-    alex = lambda role: team.local("POST", "/v0/admin/users/alex", {"spaces": role}, headers=team.owner).status
-    assert alex({"crew": "reader"}) == 200 and tell() == 403
-    change = lambda *given: team.local("POST", f"/v0/admin/clients/{demoted}", {"spaces": {"crew": list(given)}}, headers=team.alex).status
+    give = lambda role: team.local("POST", "/v0/admin/users/lou", {"spaces": role}, headers=team.owner).status
+    assert give({"crew": "reader"}) == 200 and tell() == 403
+    change = lambda *given: team.local("POST", f"/v0/admin/clients/{demoted}", {"spaces": {"crew": list(given)}}, headers=lou).status
     assert (change("ask", "tell"), tell(), change("ask", "tell", "rules"), change("ask"), change("ask", "tell")) == (200, 403, 403, 200, 403), "it can keep what it had, but not get more"
-    assert team.local("POST", f"/v0/admin/clients/{demoted}", {"every_space": ["ask", "tell"], "reset": True}, headers=team.alex).status == 200 and tell() == 403
-    assert alex({}) == 200 and tell() == 404
-    assert alex({"crew": "contributor"}) == 200 and tell() == 200
+    assert team.local("POST", f"/v0/admin/clients/{demoted}", {"every_space": ["ask", "tell"], "reset": True}, headers=lou).status == 200 and tell() == 403
+    assert give({}) == 200 and tell() == 404
+    assert give({"crew": "contributor"}) == 200 and tell() == 200
 
 
 def test_removing_a_user_ends_their_clients_and_sign_ins(team):
