@@ -313,14 +313,14 @@ def _defrag(snapshot: Snapshot, worksheet_id: str, change_id: str, base: str, he
     }
     if group.kind in ("gather", "join"):
         shown = [page for page in group.pages if page in details]
-        if not shown:
+        if not group.enough(shown):
             raise WorksheetError(f"change {change_id} has nothing left to defrag: its pages are gone")
         document |= {"pages": _outline(snapshot, shown, details) if group.kind == "gather" else [details[page] for page in shown], "apart": []}
         claims = []
     else:
         current = {row[0]: row for row in snapshot.con.execute(CURRENT_CLAIMS).fetchall()}
         claims = [_claim_entry(current[claim_id]) for claim_id in group.claims if claim_id in current]
-        if len(claims) < (2 if group.kind == "similar" or (group.kind == "check" and not group.gone) else 1):
+        if not group.enough(current):
             raise WorksheetError(f"change {change_id} has nothing left to defrag: its claims have changed since")
         about = {main_page(page, details) for page in (*(claim["page"] for claim in claims), group.into) if page}
         shown = [page for page in details if main_page(page, details) in about]

@@ -571,7 +571,7 @@ def test_a_defrag_whose_claims_are_gone_closes(boats):
     space, index = boats
     change = opened(space, SAME)
     commit(space, {CREW: None})
-    defrag.close_gone(space, index)
+    assert defrag.close_gone(space, index) == [change]
     assert review.summary(space.repo) == [] and space.repo.resolve(f"refs/heads/knowr/rejected/{change}")
 
 

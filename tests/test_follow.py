@@ -9,6 +9,7 @@ import pytest
 from knowr import ask, close, distill, follow, intake, lint, resolve, review, settle
 from knowr.claims import claim_info
 from knowr.pages import parse_page
+from knowr.worksheets import WorksheetError
 from tests.test_operations import skip_rest
 from tests.conftest import serving
 
@@ -613,6 +614,31 @@ def test_upkeep_follows_what_changed_once_everything_is_distilled(service, searc
     assert (item["status"], item["starts"], item["origins"]) == ("queued", "Check 2 claims against each other", ["told via check"])
     distilled(service, item["change"], skipped=False)
     assert service.follow(here(service)) == 0 and review.summary(here(service).repo) == []
+
+
+@pytest.mark.parametrize("how", ["upkeep", "worksheet"])
+def test_a_check_with_one_claim_left_closes_and_doesnt_hold_up_the_next(service, search_model, monkeypatch, how):
+    [mine] = told(service, MINE, SPACES)
+    [note, other] = told(service, NOTES, "Rowan indents with tabs.", "Rowan indents the shed plans.")
+    space = here(service)
+    [stuck, whole] = [receipt["change"] for receipt in follow.open_checks(space, [close.Group("check", (note, other)), close.Group("check", (mine, other))])]
+    assert checked(service, close.Group("check", (mine, note)), {"op": "remove_claim", "claim": note, "by": mine, "reason": "The person says spaces."})["removed"] == [note]
+    service.search.wake()
+    monkeypatch.setattr(service, "chosen", lambda: "small")
+    if how == "upkeep":
+        service.upkeep()
+    else:
+        with pytest.raises(WorksheetError, match=f"no open change {stuck}"):
+            service.worksheet(space, stuck)
+    assert [item["change"] for item in review.summary(space.repo)] == [whole]
+    assert service.worksheet(space, whole)["claims"]
+
+
+def test_a_check_of_what_was_taken_out_needs_one_claim(service):
+    [note] = told(service, NOTES, "Rowan installs packages with Crate.", where=SHED)
+    [opened] = follow.open_checks(here(service), [close.Group("check", (note, "k999999"), gone=("Install packages with Crate.",))])
+    service.refresh(here(service))
+    assert [claim["id"] for claim in service.worksheet(here(service), opened["change"])["claims"]] == [note]
 
 
 def test_a_change_the_model_gave_up_on_doesnt_hold_up_checks(service, search_model, monkeypatch):

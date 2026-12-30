@@ -62,6 +62,12 @@ class Group:
             "check": f"Check claims: {ids}" + "".join(f"\nTaken out: {line}" for line in self.gone) + "".join(f"\nStill there: {line}" for line in self.still),
         }[self.kind] + "\n"
 
+    def enough(self, present: Collection[str]) -> bool:
+        """Whether enough of its pages or claims are among these to look at: two claims to compare, or else one."""
+        named = self.pages if self.kind in ("gather", "join") else self.claims
+        compares = self.kind == "similar" or (self.kind == "check" and not self.gone)
+        return sum(name in present for name in named) >= (2 if compares else 1)
+
     def name(self) -> str:
         """The group in a few words, for a list of changes."""
 

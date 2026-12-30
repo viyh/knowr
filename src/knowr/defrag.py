@@ -3,6 +3,7 @@ page and subpages. It finds what to look at, checks what a model proposes, and t
 text, sources, dates, and strength survive a move, and a merged claim keeps every source, name, number, and date of
 the ones it's made of."""
 
+import contextlib
 import logging
 import re
 from collections import Counter
@@ -32,7 +33,7 @@ log = logging.getLogger("knowr.defrag")
 
 CHANNEL = DEFRAG
 CLOSER = "knowr"
-"""Who closes a defrag with nothing left to look at."""
+"""Who closes a defrag or check with nothing left to look at."""
 STAGES = ("gather", "strays", "similar", "organize")
 """The stages of a run, in order. Each starts once the one before is distilled, since it works on what that left."""
 GATHER_PAGES = 150
@@ -317,20 +318,25 @@ def due(state: State, ran: datetime | None, now: datetime) -> bool:
     return not times or now - max(times) >= timedelta(hours=int(text[:-1]) * {"h": 1, "d": 24, "w": 168}[text[-1]])
 
 
-def close_gone(space: Space, index: Index) -> None:
-    """Closes queued defrags whose claims have since gone, so there's nothing left to look at."""
+def close_gone(space: Space, index: Index) -> list[str]:
+    """Closes queued defrags and checks with too few of their claims or pages left to look at, and returns them. One
+    that changed meanwhile is left."""
     with index.reading() as snapshot:
-        rows = snapshot.con.execute("SELECT change, blob FROM raw_source WHERE channel = ? AND status = 'queued'", [CHANNEL]).fetchall()
-        present, pages = map(set, zip(*snapshot.con.execute("SELECT claim_id, page FROM doc WHERE kind = 'claim'").fetchall() or [(None, None)]))
-        texts = space.repo.read_blobs([blob for _, blob in rows])
-    for change, blob in rows:
+        rows = snapshot.con.execute(
+            "SELECT r.change, c.head, r.blob FROM raw_source r JOIN change c ON c.id = r.change WHERE list_contains(?, r.channel) AND c.status = 'queued'", [list(close.CHANNELS)]
+        ).fetchall()
+        if not rows:
+            return []
+        present = {name for row in snapshot.con.execute("SELECT claim_id, page FROM current_claim").fetchall() for name in row}
+        texts = space.repo.read_blobs([blob for *_, blob in rows])
+    closed = []
+    for change, head, blob in rows:
         group = close.read(texts[blob].decode("utf-8", "replace"))
-        if group and group.kind in ("gather", "join"):
-            left = [page for page in group.pages if page in pages]
-        else:
-            left = [claim_id for claim_id in group.claims if claim_id in present] if group else []
-        if len(left) < (2 if group and group.kind == "similar" else 1):
-            review.reject(space, change, CLOSER, "its claims have changed since")
+        if group is None or not group.enough(present):
+            with contextlib.suppress(review.ReviewError):
+                review.reject(space, change, CLOSER, "its claims have changed since", head)
+                closed.append(change)
+    return closed
 
 
 # Checking an answer

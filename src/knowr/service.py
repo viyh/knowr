@@ -1143,7 +1143,16 @@ class Service:
             if done:
                 self.logs.did("clean", mode, space=space, changes=done, **how)
 
+    def close_gone(self, space: Space) -> None:
+        """Closes the queued defrags and checks whose claims or pages have gone since."""
+        if closed := defrag.close_gone(space, self.index(space)):
+            log.info("closed: space %s: %s: nothing left to look at", space.name, ", ".join(closed))
+            self.logs.did("clean", "gone", space=space, changes=closed)
+            self.refresh(space)
+
     def worksheet(self, space: Space, change: str | None) -> dict:
+        if change is not None:
+            self.close_gone(space)
         sheet = distill.worksheet(self.index(space), self.worksheets, change, self.shared_projects(space))
         if sheet is None:
             return {"schema": "knowr.distill/0", "status": "idle", "queued": 0}
@@ -1331,6 +1340,7 @@ class Service:
             log.exception("upkeep in space %s failed", name)
             return
         try:
+            self.close_gone(space)
             if not self.follow(space):
                 self.defrag(space, wait=True)
         except Exception:

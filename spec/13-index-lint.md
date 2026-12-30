@@ -43,7 +43,7 @@ Closeness comes from the vectors of every current claim's text, page and heading
 
 **Fragmentation** is the share of claims more than half of whose 5 closest claims are about one other subject. A main page and its subpages are one subject. It isn't known until the search model has read every claim.
 
-**A run** opens a queued change for each thing a stage looks at, at most `defrag.limit` in each stage, on the `defrag` channel. Its source says what to look at, trust is always `agent`, and it's never a duplicate. Claims in a dispute aren't strays and aren't merged. While changes of a run are queued, no more are opened, and one whose claims or pages have gone is closed. What a run looked at isn't raised again, with these exceptions:
+**A run** opens a queued change for each thing a stage looks at, at most `defrag.limit` in each stage, on the `defrag` channel. Its source says what to look at, trust is always `agent`, and it's never a duplicate. Claims in a dispute aren't strays and aren't merged. While changes of a run are queued, no more are opened, and one with nothing left to look at is closed, by upkeep or when its worksheet is asked for: its pages have gone, or all of its claims have, or all but one of those it compares. What a run looked at isn't raised again, with these exceptions:
 
 - All the pages are gathered again when one of them wasn't there the last time, or at least 20% of its claims are newer. A page made by organizing another counts as there.
 - A page is organized again when at least 20% of its claims haven't been looked at there. The stage goes on until no page is left.
@@ -92,7 +92,7 @@ On the last try, operations that still fail are left out, and their claims stay 
 
 ## Checks
 
-A check compares claims that are close in meaning, so an outdated one doesn't stay beside a newer one. Upkeep opens checks while `check.enabled` is on, once no source waits to be distilled, a model that distills is chosen, and it isn't paused; a defrag waits until none is left. A change the model gave up on doesn't hold up either one. Each is a queued change on the `check` channel, with trust `agent`, and at most `check.limit` are opened at a time.
+A check compares claims that are close in meaning, so an outdated one doesn't stay beside a newer one. Upkeep opens checks while `check.enabled` is on, once no source waits to be distilled, a model that distills is chosen, and it isn't paused; a defrag waits until none is left. A change the model gave up on doesn't hold up either one. Each is a queued change on the `check` channel, with trust `agent`, and at most `check.limit` are opened at a time. One with fewer than two claims left to compare is closed, as a [defrag](#defrag) is, and so is one with no claim left to check against what a person took out.
 
 **What's checked:**
 
