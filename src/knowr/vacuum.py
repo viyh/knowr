@@ -731,9 +731,9 @@ def find_spaces(client: Client, space: str, folders: Collection[Folder]) -> tupl
             known[one] = known.get(one) or known_origins(client, one, folders)
             spaces.ids[name] = one
         except ServiceError as error:
-            if error.status != 403:
+            if error.status == 401:
                 raise
-            spaces.problems[name] = f"this device can't tell in {names[one]}; to let it, run knowr device set DEVICE --space {names[one]} --allow ask --allow tell"
+            spaces.problems[name] = f"this device can't tell in {names[one]}; to let it, run knowr device set DEVICE --space {names[one]} --allow ask --allow tell" if error.status == 403 else f"{names[one]} can't be used now: {error}"
     return spaces, known
 
 

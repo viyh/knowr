@@ -104,7 +104,7 @@ function comingLine(space) {
 }
 
 /** What to say once a device stopped sharing something, which the knowr that keeps the space may not have heard. */
-const stopped = (text) => (found) => found.current ? text : `${text}. ${found.space} still has it until the device that keeps it hears of that.`;
+const stopped = (text) => (found) => !found.still_there ? text : `${text}. ${found.space} still has it${found.problem ? `: ${found.problem}` : " until the device that keeps it hears of that"}.`;
 
 /** The names of who gets a space, each with what it said if that isn't yes. */
 const getters = (space) => space.kept_on ? h("span", { class: "faint" }, `Set on ${space.kept_on}`) : space.devices.length === 0 ? h("span", { class: "faint" }, "No device")
@@ -142,8 +142,8 @@ function spaceView(space) {
       space.description && h("p", null, space.description),
       h("p", { class: "facts" }, h("span", null, space.kept_on ? `Kept on ${space.kept_on}` : "Kept on this device"), space.checked && h("span", null, `Checked ${full(space.checked)}`))),
       h("div", { class: "controls" }, adds.length > 0 && h("button", { class: "primary", onclick: () => openShare({ space: space.id, device: adds.find((item) => item.device === deviceOf())?.device ?? adds[0].device }) }, icon("plus"), "Add pages"))),
-    mine.filter((item) => item.problem).map((item) => h("p", { class: "callout" }, `What ${item.device} shares isn't there yet: ${item.problem}.`)),
-    mine.filter((item) => !item.current && !item.problem).map((item) => h("p", { class: "callout" }, `${space.kept_on} hasn't taken in what ${item.device} shares now, so it still has what it had before.`)),
+    mine.filter((item) => item.problem).map((item) => h("p", { class: "callout" }, `What ${item.device} shares there may be out of date: ${item.problem}.`)),
+    mine.filter((item) => !item.current && !item.problem).map((item) => h("p", { class: "callout" }, `${space.kept_on} hasn't taken in the latest of what ${item.device} shares.`)),
     pagesIn(space, mine),
     !space.kept_on && [h("h2", { class: "group" }, "Who gets it"), devicesIn(space)],
     mine.map((item) => ownPart(space, item)),

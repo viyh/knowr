@@ -38,7 +38,21 @@
               }
             }
           },
-          "kept_back": {"type": "array", "description": "The claims that aren't shared, nor any that replaces one.", "items": {"$ref": "#/$defs/claim"}}
+          "kept_back": {"type": "array", "description": "The claims that aren't shared, nor any that replaces one.", "items": {"$ref": "#/$defs/claim"}},
+          "moved": {
+            "type": "array",
+            "description": "The renamed pages that the space still has claims of under the path from before.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["from", "to"],
+              "properties": {
+                "from": {"type": "string", "title": "a page's path", "minLength": 1},
+                "to": {"type": "string", "title": "a page's path", "minLength": 1}
+              }
+            }
+          },
+          "sent": {"const": true, "description": "The linked knowr that keeps the space has something from the device."}
         }
       }
     }

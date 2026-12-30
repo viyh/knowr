@@ -940,11 +940,18 @@ def _with_queues(listed: dict) -> dict[str, str]:
 
 def cmd_index(args: argparse.Namespace) -> int:
     client = Client()
-    names = [args.space] if args.space else list(_with_queues(client.get("admin", "spaces")).values())
+    names, failed = [args.space] if args.space else list(_with_queues(client.get("admin", "spaces")).values()), 0
     for name in names:
-        client.post("admin", "s", name, "rebuild")
-        print(f"Rebuilt the index for space {name}.")
-    return 0
+        try:
+            client.post("admin", "s", name, "rebuild")
+        except ServiceError as error:
+            if args.space or error.status == 401:
+                raise
+            print(f"knowr: the index for space {name} can't be rebuilt: {error}", file=sys.stderr)
+            failed = 1
+        else:
+            print(f"Rebuilt the index for space {name}.")
+    return failed
 
 
 def _listed_folders() -> dict:
@@ -1749,10 +1756,11 @@ def cmd_sharing(args: argparse.Namespace) -> int:
 
 
 def _unheard(sharing: dict) -> str:
-    """What to know when the space still has what a device just took out."""
-    if sharing["current"]:
-        return ""
-    return f" It still has what it had before, since {sharing['problem']}." if sharing["problem"] else " The knowr that keeps it hasn't taken that in yet, so it still has what it had before. It's sent again every minute."
+    """What to know when a space still has what a device just took out, or something else that isn't right."""
+    why = sharing["problem"]
+    if sharing["still_there"]:
+        return f" It still has that, since {why}." if why else " The knowr that keeps it hasn't heard of that yet, so it still has it. It's told again every minute."
+    return f" The rest of what {sharing['device']} shares there may be out of date: {why}." if why else ""
 
 
 def _later(sharing: dict) -> str:

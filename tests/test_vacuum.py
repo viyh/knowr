@@ -14,6 +14,7 @@ import sys
 import threading
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -1545,3 +1546,21 @@ def test_files_for_a_space_the_device_can_only_read_wait_until_it_can_add(spaces
     assert known and not {row["path"] for row in known} & OWN_FILES
     assert watched(1) == (0, None)
     assert {row["path"] for row in laptop().get("s", "alice", "origins", "claude-code")["origins"]} == OWN_FILES
+
+
+def test_a_named_space_that_fails_doesnt_stop_the_rest(monkeypatch):
+    from knowr.client import ServiceError
+
+    class SpacesClient:
+        def get(self, *parts, **more):
+            return {"spaces": [{"id": f"s_{name}", "name": name} for name in ("me", "barn", "crew")], "default_space": "me", "own": {}}
+
+    def known(client, space, folders):
+        if space == "s_barn":
+            raise ServiceError(500, "its settings can't be read")
+        return {}
+
+    monkeypatch.setattr(vacuum, "known_origins", known)
+    folder = SimpleNamespace(spaces=(("barn", ()), ("crew", ())))
+    spaces, _ = vacuum.find_spaces(SpacesClient(), "me", [folder])
+    assert spaces.ids == {"": "s_me", "crew": "s_crew"} and spaces.problems == {"barn": "barn can't be used now: its settings can't be read"}

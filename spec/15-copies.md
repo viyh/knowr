@@ -59,7 +59,7 @@ Copies are for the device that knowr runs on. Its user can ask them, and so can 
 
 The Health page and `knowr link` show each link with its copies and when its knowr last answered.
 
-- **A problem,** which counts with the others: a refused token, a space this knowr keeps itself, a space that comes over two links, an answer that isn't a copy, and an answer about one space that the other knowr refuses. A space that can't be copied doesn't keep the link's others from it.
+- **A problem,** which counts with the others: a refused token, a space this knowr keeps itself, a space that comes over two links, an answer that isn't a copy, and an answer about one space that the other knowr refuses. A space that can't be copied, or whose settings can't be read, doesn't keep the link's others from it.
 - **Not answering** isn't a problem until it has lasted a week, since a laptop can be asleep.
 
 ## Taking away

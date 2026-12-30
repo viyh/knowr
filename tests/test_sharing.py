@@ -711,6 +711,74 @@ def test_a_device_space_that_cant_be_read_stops_no_one_else(sharing, broken):
         assert sharing.exchange.problems() == [] and sharing.state("laptop2")["current"]
 
 
+def test_a_renamed_page_that_waits_stays_while_its_device_cant_be_read(sharing):
+    own = sharing.own()
+    claims = sharing.learn(own, SQLITE, RANGE)
+    sharing.pick(PAGE)
+    sharing.mode("ask_first")
+    sharing.move(own, WHEEL, *claims)
+    sharing.share()
+    assert [page["path"] for page in sharing.state()["pages"]] == [WHEEL] and sharing.pages() == {PAGE: [HERE]}
+    (own.root / ".knowr").mkdir(exist_ok=True)
+    (own.root / ".knowr" / "secrets.yaml").write_text("rules: 7\n")
+    sharing.share()
+    assert sharing.said() == {SQLITE, RANGE}
+    sharing.exchange.take(sharing.here, SPACE, [WHEEL])
+    assert sharing.said() == set(), "it goes by the path it has now"
+
+
+def test_a_problem_goes_once_the_device_no_longer_shares(sharing):
+    sharing.learn(sharing.own("laptop2"), SQLITE)
+    sharing.pick(PAGE, device=sharing.laptop)
+    own = sharing.own("laptop2").root
+    (own / ".knowr").mkdir(exist_ok=True)
+    (own / ".knowr" / "secrets.yaml").write_text("rules: 7\n")
+    sharing.share()
+    assert len(sharing.exchange.problems()) == 1
+    sharing.service.change_device(sharing.laptop, {SPACE: ["ask"]})
+    assert sharing.exchange.problems() == [] and sharing.said() == set()
+
+
+def test_a_space_with_broken_settings_stops_nothing_else(serve):
+    from tests.test_links import write
+
+    served = serve().start()
+    for name in ("barn", "crew"):
+        assert served.cli("space", "create", name).returncode == 0
+    write(served, "crew", "kiln", "k111111", SQLITE)
+    (served.root / "data" / "spaces" / "barn" / ".knowr" / "config.yaml").write_text("tell: 7\n")
+    listed = served.local("GET", "/v0/admin/spaces")
+    assert listed.status == 200 and {space["name"] for space in listed.body["spaces"]} == {"me", "barn", "crew"}
+    rebuilt = served.cli("index", "--rebuild")
+    assert "space crew" in rebuilt.stdout and "space me" in rebuilt.stdout and (rebuilt.returncode == 1) == ("barn" in rebuilt.stderr)
+    problems = served.local("GET", "/v0/admin/health").body["problems"]
+    assert any(problem.startswith("spaces/barn/.knowr/config.yaml") for problem in problems), problems
+
+
+def test_a_role_taken_and_given_back_at_once_forgets_the_picks(serve):
+    from tests.test_links import write
+
+    served = serve().start()
+    owner = {"Authorization": f"Bearer {served.key}"}
+    assert served.cli("sharing", "create", SPACE).returncode == 0
+    space = next(one["id"] for one in served.local("GET", "/v0/admin/spaces").body["spaces"] if one["name"] == SPACE)
+    served.local("POST", "/v0/admin/users", {"name": "robin", "password": "a long password for robin", "spaces": {SPACE: "contributor"}}, headers=owner)
+    robin = {"Authorization": f"Bearer {served.local('POST', '/v0/sign-in', {'name': 'robin', 'password': 'a long password for robin'}).body['key']}"}
+    assert served.local("POST", "/v0/admin/clients", {"name": "codex", "device": "barn", "every_space": ["ask"]}, headers=robin).status == 200
+    device = next(one for one in served.local("GET", "/v0/admin/devices", headers=robin).body["devices"] if one["name"] == "barn")
+    assert served.local("POST", f"/v0/admin/devices/{device['id']}", {"spaces": {SPACE: ["ask", "tell"]}}, headers=robin).status == 200
+    write(served, device["space"], "kiln", "k111111", SQLITE)
+    page = "pages/reference/kiln.md"
+    seen = served.local("GET", f"/v0/admin/sharing/preview?page={page}&device=barn", headers=robin).body
+    share = {claim["claim"]: claim["sha256"] for one in seen["pages"] for claim in one["claims"]}
+    assert served.local("POST", "/v0/admin/sharing", {"device": "barn", "space": SPACE, "add": [page], "share": share}, headers=robin).status == 200
+    shared = lambda: list((served.root / "data" / "shared" / space).glob("d_*.json"))
+    assert len(shared()) == 1
+    for spaces in ({}, {SPACE: "contributor"}):
+        assert served.local("POST", "/v0/admin/users/robin", {"spaces": spaces}, headers=owner).status == 200
+        assert shared() == []
+
+
 def test_a_link_that_goes_takes_its_pages_from_every_space(sharing, monkeypatch):
     service, other = sharing.service, sharing.create("Another Space", laptop2=IN_SPACE)
     service.add_client("link", "link", sharing.owner.user, {}, ["copy", "share"], device="laptop2")
@@ -766,23 +834,21 @@ def test_what_was_shared_before_goes_once_it_looks_like_a_secret(sharing):
     assert sharing.said() == set() and "GLZ" not in str(sharing.state())
 
 
-def test_nothing_is_kept_of_an_erased_claim_while_its_device_cant_share(sharing, monkeypatch):
-    from knowr import sharing as module
-
-    sharing.learn(sharing.own("laptop2"), SQLITE)
-    sharing.pick(PAGE, device=sharing.laptop)
+def test_nothing_is_kept_of_an_erased_claim(sharing):
+    sharing.learn(sharing.own(), SQLITE)
+    sharing.pick(PAGE)
     file = sharing.service.instance.root / "sharing.yaml"
-    sharing.service.change_device(sharing.laptop, {SPACE: ["ask"]})
     assert "sha256" in file.read_text()
-    monkeypatch.setattr(module, "known", lambda index, claims: set())
-    sharing.share()
+    sharing.service.sharing.forget_claims(sharing.here.id, sharing.space.id, lambda claims: set())
     assert "sha256" not in file.read_text() and PAGE in file.read_text()
 
 
-def test_a_space_given_back_gets_nothing_until_its_picked_again(sharing):
+@pytest.mark.parametrize("permissions", [[], ["ask"]])
+def test_a_space_given_back_gets_nothing_until_its_picked_again(sharing, permissions):
     sharing.learn(sharing.own("laptop2"), SQLITE)
     sharing.pick(PAGE, device=sharing.laptop)
-    sharing.service.change_device(sharing.laptop, {SPACE: []})
+    sharing.service.change_device(sharing.laptop, {SPACE: permissions})
+    assert sharing.said() == set()
     sharing.learn(sharing.own("laptop2"), RANGE)
     sharing.laptop = sharing.service.change_device(sharing.service.devices.get("laptop2"), {SPACE: None})
     sharing.share()

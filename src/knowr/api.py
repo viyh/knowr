@@ -328,18 +328,23 @@ async def show_queue(request: Request) -> JSONResponse:
 @records("share")
 async def share_endpoint(request: Request) -> JSONResponse:
     """Takes the pages that the knowr on a device shares with a space, all of them, in place of those it shared before. Where
-    they came from is set here, so they set no rules."""
+    they came from is set here, so they set no rules. Or takes out all of them but the claims in only, which that knowr
+    asks for while it can't read them. has tells what the space has of them after that."""
     service, caller = _context(request)
-    body = _fields(await _body(request, MAX_SHARED), {"pages": (list,), "as_of": (str,)})
-    if body.get("pages") is None or not body.get("as_of"):
-        raise ApiError(400, "pages and as_of are required")
+    body = _fields(await _body(request, MAX_SHARED), {"pages": (list,), "as_of": (str,), "only": (list,)})
+    pages, only = body.get("pages"), body.get("only")
+    if (pages is None or not body.get("as_of")) if only is None else (pages is not None or not all(isinstance(claim, str) for claim in only)):
+        raise ApiError(400, "pages and as_of are required, or only, a list of claims' IDs")
     if caller.device is None:
         raise ApiError(403, "only a client on a device can share")
-    as_of = min(_time("as_of", body["as_of"]), datetime.now().astimezone()).isoformat(timespec="seconds")
-    record = _record(request)
+    record, which = _record(request), _place(request).id
     record.targets = [caller.device.id, caller.device.label]
-    space = await run_in_threadpool(service.exchange.receive, caller.device, _place(request).id, body["pages"], as_of)
-    return JSONResponse({"space": space.name})
+    if only is not None:
+        space = await run_in_threadpool(service.exchange.keep_only, caller.device, which, only)
+    else:
+        as_of = min(_time("as_of", body["as_of"]), datetime.now().astimezone()).isoformat(timespec="seconds")
+        space = await run_in_threadpool(service.exchange.receive, caller.device, which, pages, as_of)
+    return JSONResponse({"space": space.name, "has": (await run_in_threadpool(service.exchange.has, caller.device, space))["has"]})
 
 
 @records("link", "answer")
@@ -996,8 +1001,6 @@ async def change_sharing(request: Request) -> JSONResponse:
         record.mode = "share" if share else "keep"
         found = await run_in_threadpool(exchange.decide, device, body["space"], share, keep)
     record.space, record.space_id = found["space"], found["space_id"]
-    if (take or keep) and not add and found["kept_on"]:
-        found = await run_in_threadpool(exchange.told, device, found["space_id"])
     service.share_now()
     return JSONResponse(found)
 
@@ -1253,6 +1256,8 @@ async def change_user(request: Request) -> JSONResponse:
     user = await run_in_threadpool(lambda: service.users.change(before.id, **values))
     if "password" in values:
         await run_in_threadpool(service.sign_ins.end_all, user.id)
+    if "spaces" in values:
+        await run_in_threadpool(service.exchange.gather)
     _record(request).targets = [user.id, user.name]
     return JSONResponse({"user": user.shown(service.names())})
 
@@ -1266,6 +1271,7 @@ async def remove_user(request: Request) -> JSONResponse:
     clients = [client for client in await run_in_threadpool(service.clients.all) if client.user == user.id]
     await run_in_threadpool(service.remove_clients, [client.id for client in clients])
     await run_in_threadpool(service.devices.leave, user.id, service.users.owner().id)
+    await run_in_threadpool(service.exchange.gather)
     await run_in_threadpool(service.sign_ins.end_all, user.id)
     _record(request).targets = [user.id, user.name, *(client.id for client in clients)]
     return JSONResponse({"user": user.shown(service.names()), "clients": [client.name for client in clients]})
@@ -1316,7 +1322,7 @@ async def show_health(request: Request) -> JSONResponse:
     found |= await run_in_threadpool(service.used)
     found["debugging"] = service.logs.debugging if service.logs.debug() else None
     found["changed"] = service.logs.changed
-    found["problems"] += [problem for problem in (service.logs.problem, service.activity.problem) if problem] + await run_in_threadpool(service.instance.space_problems)
+    found["problems"] += [problem for problem in (service.logs.problem, service.activity.problem) if problem] + await run_in_threadpool(service.space_problems if whole else service.instance.space_problems)
     found["distilling"] = await run_in_threadpool(service.distilling)
     if not whole:
         found["distilling"]["spaces"] = {name: sent for name, sent in found["distilling"]["spaces"].items() if name in [names[space] for space in _user(caller).spaces if space in names]}

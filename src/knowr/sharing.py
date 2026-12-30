@@ -108,12 +108,21 @@ class Version:
 @dataclass(frozen=True)
 class Decided:
     """What was decided about a device and a space: the pages it shares there, what the space got of each claim that's
-    shared, and the claims kept back, by their IDs. mode is what happens to what's learned later, or None for the default."""
+    shared, and the claims kept back, by their IDs. mode is what happens to what's learned later, or None for the default.
+    moved has the path that each renamed page still has in the space, with the one it has now. sent says whether a linked
+    knowr that keeps the space has any of it."""
 
     mode: str | None = None
     pages: tuple[str, ...] = ()
     shared: Mapping[str, Got] = field(default_factory=dict)
     kept: frozenset[str] = frozenset()
+    moved: Mapping[str, str] = field(default_factory=dict)
+    sent: bool = False
+
+    def there(self, pages: Iterable[str]) -> list[str]:
+        """The paths that these pages have, or still have, in the space."""
+        pages = list(pages)
+        return [redacted_path(page) for page in (*pages, *(before for before, now in self.moved.items() if holds(pages, now)))]
 
 
 @dataclass(frozen=True)
@@ -230,11 +239,11 @@ class Sharing:
 
     def take(self, device: str, space: str, pages: Collection[str]) -> None:
         """Stops sharing pages with a space."""
-        self._change(device, space, lambda held: replace(held, pages=tuple(page for page in held.pages if page not in pages)))
+        self._change(device, space, lambda held: _following(replace(held, pages=tuple(page for page in held.pages if page not in pages))))
 
     def moved(self, device: str, space: str, page: str, to: str) -> None:
         """Shares a page by the path that it has now."""
-        self._change(device, space, lambda held: replace(held, pages=tuple(dict.fromkeys(to if one == page else one for one in held.pages))))
+        self._change(device, space, lambda held: _following(replace(held, pages=tuple(dict.fromkeys(to if one == page else one for one in held.pages)), moved={**{before: to if now == page else now for before, now in held.moved.items()}, page: to})))
 
     def decide(self, device: str, space: str, share: Iterable[Shared], keep: Collection[str]) -> None:
         """Shares claims, and keeps others back, by their IDs."""
@@ -245,9 +254,13 @@ class Sharing:
 
         def noted(held: Decided) -> Decided:
             since = {claim: got for claim, got in held.shared.items() if seen.shared.get(claim) != got}
-            return replace(held, shared={**{claim.id: claim.got for claim in claims if claim.id not in held.kept}, **since})
+            return _following(replace(held, shared={**{claim.id: claim.got for claim in claims if claim.id not in held.kept}, **since}))
 
         self._change(device, space, noted)
+
+    def reached(self, device: str, space: str, sent: bool) -> None:
+        """Notes whether a linked knowr that keeps the space has anything from the device."""
+        self._change(device, space, lambda held: replace(held, sent=sent))
 
     def forget(self, device: str, space: str) -> None:
         """Drops all that was decided about a device and a space."""
@@ -281,6 +294,11 @@ def _topmost(pages: Iterable[str]) -> tuple[str, ...]:
     return tuple(page for page in found if not holds((other for other in found if other != page), page))
 
 
+def _following(held: Decided) -> Decided:
+    """What was decided, with only the renamed pages that are still shared and still have a claim under their old path."""
+    return replace(held, moved={before: now for before, now in held.moved.items() if holds(held.pages, now) and any(holds([redacted_path(before)], got.page) for got in held.shared.values())})
+
+
 def _with(held: Decided, share: Iterable[Shared], keep: Collection[str]) -> Decided:
     given = {claim.id: claim.got for claim in share}
     shared = {claim: got for claim, got in {**held.shared, **given}.items() if claim not in keep}
@@ -289,12 +307,12 @@ def _with(held: Decided, share: Iterable[Shared], keep: Collection[str]) -> Deci
 
 def _decided(entry: dict) -> Decided:
     shared = {one["claim"]: Got(one["sha256"], one["page"], one["title"], tuple(one.get("section") or ())) for one in entry.get("shared") or () if "page" in one}
-    return Decided(entry.get("mode"), tuple(entry.get("pages") or ()), shared, frozenset(entry.get("kept_back") or ()))
+    return Decided(entry.get("mode"), tuple(entry.get("pages") or ()), shared, frozenset(entry.get("kept_back") or ()), {one["from"]: one["to"] for one in entry.get("moved") or ()}, bool(entry.get("sent")))
 
 
 def _entry(device: str, space: str, decided: Decided) -> dict:
     shared = [{"claim": claim, "sha256": got.sha256, "page": got.page, "title": got.title, **({"section": list(got.section)} if got.section else {})} for claim, got in sorted(decided.shared.items())]
-    found = {"device": device, "space": space, "mode": decided.mode, "pages": list(decided.pages), "shared": shared, "kept_back": sorted(decided.kept)}
+    found = {"device": device, "space": space, "mode": decided.mode, "pages": list(decided.pages), "shared": shared, "kept_back": sorted(decided.kept), "moved": [{"from": before, "to": now} for before, now in sorted(decided.moved.items())], "sent": decided.sent}
     return {name: value for name, value in found.items() if value}
 
 
@@ -388,15 +406,15 @@ def redacted_path(path: str) -> str:
 def without(pages: Iterable[dict], decided: Decided) -> list[dict]:
     """The pages that a shared space got, as listed() has them, without those that aren't shared any more and the claims
     that are kept back."""
-    shared = [redacted_path(page) for page in decided.pages]
-    return _only((page for page in pages if holds(shared, page["path"])), lambda claim: claim not in decided.kept)
+    shared = decided.there(decided.pages)
+    return only((page for page in pages if holds(shared, page["path"])), lambda claim: claim not in decided.kept)
 
 
 def older(there: list[dict], version: list[dict]) -> list[dict]:
     """What a space keeps of the pages that a device shared, once that shares an older version of them: the older one, if
     all it does is take something out, or else what's there of each claim that's in both."""
     has, had = _each(there), _each(version)
-    return version if all(has.get(claim) == one for claim, one in had.items()) else _only(there, had.__contains__)
+    return version if all(has.get(claim) == one for claim, one in had.items()) else only(there, had.__contains__)
 
 
 def _each(pages: Iterable[dict]) -> dict[str, tuple]:
@@ -404,7 +422,7 @@ def _each(pages: Iterable[dict]) -> dict[str, tuple]:
     return {claim["id"]: (page["path"], page["title"], section["path"], claim) for page in pages for section in page["sections"] for claim in section["claims"]}
 
 
-def _only(pages: Iterable[dict], wanted: Callable[[str], bool]) -> list[dict]:
+def only(pages: Iterable[dict], wanted: Callable[[str], bool]) -> list[dict]:
     """The pages with only the claims that are wanted, by their IDs."""
     found = [{**page, "sections": [{**section, "claims": claims} for section in page["sections"] if (claims := [claim for claim in section["claims"] if wanted(claim["id"])])]} for page in pages]
     return [page for page in found if page["sections"]]

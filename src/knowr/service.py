@@ -359,7 +359,10 @@ class Service:
         if device is None:
             raise ApiError(409, f"{client.name} isn't on a device; remove it, and add it again")
         self._gotten(device, [space for space in given if space])
-        return self.clients.change(client.id, {space or device.space: permissions for space, permissions in given.items()}, every_space, device.gets(), reset)
+        changed = self.clients.change(client.id, {space or device.space: permissions for space, permissions in given.items()}, every_space, device.gets(), reset)
+        if client.type == LINK:
+            self.exchange.gather()
+        return changed
 
     def change_device(self, device: Device, spaces: Mapping[str, Sequence[str] | None], public_folders: Sequence[str] | None = None) -> Device:
         """Gives a device these permissions in each of these spaces that its user can use, or with an empty list, takes
@@ -465,7 +468,20 @@ class Service:
         names = [client.name for client in self.clients.all() if client.id in device.clients]
         self.remove_clients(device.clients)
         self.devices.remove(device.id)
+        self.exchange.gather()
         return names
+
+    def space_problems(self) -> list[str]:
+        """Why knowr can't use some spaces, or some of what's set in them."""
+        found = self.instance.space_problems()
+        for name in self.instance.space_names():
+            space = self.instance.space(name)
+            for part in ("config", "approvals", "secret_rules"):
+                try:
+                    getattr(space, part)
+                except files.FileError as error:
+                    found.append(f"spaces/{error}")
+        return found
 
     def distilling(self) -> dict:
         """The models that can distill and the chosen one, and by name, whether it's sent each space. One whose key the
@@ -1049,9 +1065,12 @@ class Service:
         result = []
         for space, name in self.instance.spaces().items():
             if caller.reaches(space):
-                config = self.instance.space(space).config
+                try:
+                    description = " ".join(self.instance.space(space).config["description"].split())
+                except (files.FileError, OSError):
+                    description = ""
                 device = self.devices.of_space(space)
-                result.append({"id": space, "name": name, "description": " ".join(config["description"].split()), "kind": self.devices.kind(space), "device": device.label if device else None, "pages_only": False})
+                result.append({"id": space, "name": name, "description": description, "kind": self.devices.kind(space), "device": device.label if device else None, "pages_only": False})
         linked = caller.device if caller.client and caller.client.type == LINK else None
         for space in self.shared.all():
             if caller.reaches(space.id):

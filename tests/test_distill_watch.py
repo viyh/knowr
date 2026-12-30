@@ -408,6 +408,29 @@ def test_a_space_that_cant_be_listed_doesnt_keep_the_others(monkeypatch):
     assert watch(out) == 0 and "can't list the changes: not here" in out.getvalue()
 
 
+def test_a_space_that_cant_be_listed_for_a_while_keeps_what_was_given_up(monkeypatch):
+    calls, down, state = [], set(), {}
+
+    class SpacesClient:
+        def get(self, *parts):
+            if parts[0] in ("schema", "prompts"):
+                return {"text": "the prompt"} if parts[0] == "prompts" else {"type": "object"}
+            if parts[1] in down:
+                raise ServiceError(500, "not now")
+            return {"changes": [{"change": "pa1", "head": "h1", "status": "queued"}] if parts[1] == "s_m" else []}
+
+    def distill(client, space, name, entry, change, prompt, schema, before_call=None):
+        calls.append(f"{space}/{change}")
+        return Outcome(change, "queued", 1, 1, 0.5, "it can't", [], [])
+
+    def sleep(seconds):
+        down.symmetric_difference_update({"s_m"})
+
+    monkeypatch.setattr(distill_watch, "distill", distill)
+    watch = lambda cycles: distill_watch.watch(SpacesClient(), None, "m", ENTRY, io.StringIO(), sleep=sleep, cycles=cycles, spaces=lambda: {"s_m": "me", "s_c": "crew"}, report=lambda **values: state.update(values))
+    assert watch(5) == 0 and calls == ["s_m/pa1"] and state["given_up"] == 1
+
+
 def test_a_hosted_model_gets_only_the_spaces_picked_for_it(monkeypatch):
     queued = {"s_m": {"pa1": "h1", "pa2": "h2"}, "s_c": {"pb1": "h3"}}
     calls, listed, picked, said = [], [], [], []

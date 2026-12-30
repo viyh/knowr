@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from knowr import cli
+from knowr import cli, exchange
 from knowr.callers import Caller
 from knowr.client import RemoteClient, ServiceError, Unreachable, _checked
 from tests.conftest import serving
@@ -372,12 +372,104 @@ def test_it_says_when_the_other_knowr_still_has_a_page(laptop, monkeypatch):
     assert laptop.state()["current"]
     with monkeypatch.context() as away:
         away.setattr(RemoteClient, "request", lambda self, *_, **__: (_ for _ in ()).throw(Unreachable("it's off")))
-        laptop.exchange.take(laptop.here, SPACE, [PAGE])
-        told = laptop.exchange.told(laptop.here, laptop.space.id)
-        assert not told["current"] and "still has what it had" in cli._unheard(told)
+        gone = laptop.exchange.take(laptop.here, SPACE, [PAGE])
+        assert gone["still_there"] and not gone["current"] and "so it still has it" in cli._unheard(gone)
     assert laptop.said() == {SCREENS, SQLITE}
-    told = laptop.exchange.told(laptop.here, laptop.space.id)
-    assert told["current"] and cli._unheard(told) == "" and laptop.said() == {SCREENS}
+    laptop.pick(PAGE)
+    gone = laptop.exchange.take(laptop.here, SPACE, [PAGE])
+    assert not gone["still_there"] and gone["current"] and cli._unheard(gone) == "" and laptop.said() == {SCREENS}
+
+
+def unreadable(laptop):
+    """Breaks the laptop's own space, and returns what mends it."""
+    rules = laptop.own().root / ".knowr" / "secrets.yaml"
+    rules.write_text("rules: 7\n")
+    return rules.unlink
+
+
+def test_what_is_taken_out_goes_while_the_laptops_space_cant_be_read(laptop):
+    laptop.accept()
+    other = "pages/reference/ferns.md"
+    [_, glazes] = laptop.learn(laptop.own(), SQLITE, POSTGRES)
+    laptop.learn(laptop.own(), FERNS, page=other)
+    laptop.pick(PAGE)
+    laptop.pick(other)
+    laptop.share()
+    laptop.share()
+    assert laptop.said() == {SCREENS, SQLITE, POSTGRES, FERNS}
+    mend = unreadable(laptop)
+    laptop.share()
+    assert laptop.said() == {SCREENS, SQLITE, POSTGRES, FERNS} and "can't be read" in laptop.exchange.problems()[0]
+    gone = laptop.exchange.take(laptop.here, SPACE, [other])
+    assert laptop.said() == {SCREENS, SQLITE, POSTGRES}
+    assert not gone["still_there"] and "can't be read" in gone["problem"] and "still has" not in cli._unheard(gone)
+    mend()
+    laptop.share()
+    assert laptop.said() == {SCREENS, SQLITE, POSTGRES} and laptop.exchange.problems() == [] and laptop.state()["current"]
+    assert [page["path"] for page in laptop.state()["pages"]] == [PAGE]
+
+
+def test_a_page_can_be_taken_out_when_the_copy_cant_be_read(laptop, monkeypatch):
+    laptop.accept()
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.pick(PAGE)
+    laptop.share()
+    monkeypatch.setattr(exchange, "FROM", "SELECT nothing FROM nowhere WHERE x = ?")
+    gone = laptop.exchange.take(laptop.here, SPACE, [PAGE])
+    assert laptop.said() == {SCREENS} and not gone["still_there"]
+
+
+def test_it_doesnt_say_a_page_is_there_when_only_something_else_is_wrong(laptop, monkeypatch):
+    laptop.accept()
+    given = RemoteClient.post
+    monkeypatch.setattr(RemoteClient, "post", lambda self, *parts, body: given(self, *parts, body=body | ({"as_of": "2026-03-03T08:00:00Z"} if "as_of" in body else {})))
+    other = "pages/reference/ferns.md"
+    laptop.learn(laptop.own(), FERNS, page=other)
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.pick(PAGE)
+    laptop.pick(other)
+    laptop.share()
+    [ferns] = [claim["claim"] for claim in laptop.state()["shared"] if claim["text"] == FERNS]
+    assert post(laptop, pages=[page(POSTGRES), page(FERNS, other, ferns)], as_of="2026-03-04T08:00:00Z")[0] == 200
+    laptop.share()
+    gone = laptop.exchange.take(laptop.here, SPACE, [other])
+    assert FERNS not in laptop.said() and not gone["still_there"] and "something newer" in cli._unheard(gone)
+
+
+def test_a_link_that_loses_a_space_loses_what_it_shared_there(laptop):
+    laptop.accept()
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.pick(PAGE)
+    laptop.share()
+    [link] = [client["name"] for client in laptop.server.local("GET", "/v0/admin/clients").body["clients"] if client["type"] == "link"]
+    assert laptop.server.cli("client", "set", link, "--no-space", SPACE).returncode == 0
+    assert laptop.said() == {SCREENS}
+    given = laptop.server.cli("client", "set", link, "--space", SPACE, "--allow", "copy", "--allow", "share")
+    assert given.returncode == 0, given.stderr
+    laptop.share()
+    assert laptop.said() == {SCREENS} and laptop.service.links.copies() == [] and [offer.name for offer in laptop.service.links.offered()] == [SPACE]
+    laptop.accept()
+    laptop.share()
+    assert laptop.said() == {SCREENS} == laptop.copied()
+
+
+@pytest.mark.parametrize("asleep", [True, False])
+def test_after_read_only_the_laptops_pages_have_to_be_picked_again(laptop, asleep):
+    laptop.accept()
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.pick(PAGE)
+    laptop.share()
+    for allowed in (["ask"], ["ask", "tell"]):
+        assert laptop.server.cli("device", "set", "laptop2", "--space", SPACE, *(word for one in allowed for word in ("--allow", one))).returncode == 0
+        if not asleep:
+            laptop.share()
+    laptop.learn(laptop.own(), RANGE)
+    for _ in range(2):
+        laptop.share()
+    assert laptop.said() == {SCREENS} == laptop.copied() and laptop.state()["pages"] == [] and laptop.state()["not_shared"] is None
+    laptop.pick(PAGE)
+    laptop.share()
+    assert laptop.said() == {SCREENS, SQLITE, RANGE}
 
 
 def test_a_space_with_no_copy_yet_can_be_left(laptop, monkeypatch, capsys):

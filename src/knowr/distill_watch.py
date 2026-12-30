@@ -169,37 +169,38 @@ class Watcher:
             return deque()
         said = self.said
         if missed:
-            self._problem(f"can't list the changes in {missed}")
+            space, error = next(iter(missed.items()))
+            self._problem(f"can't list the changes in {self.names[space]}: {error}")
         elif said is not None and (said.startswith("can't list") or (said == UNPICKED and self.names) or (self.about is not None and self.about not in self.heads)):
             self._solved()
-        self.given_up = {key: head for key, head in self.given_up.items() if self.heads.get(key) == head}
+        self.given_up = {key: head for key, head in self.given_up.items() if self.heads.get(key) == head or key[0] in missed}
         self.failures = {key: self.failures[key] for key in self.given_up}
         self._take_retries()
-        self.failed &= set(self.heads)
-        self.wanted &= set(self.heads)
+        self.failed = {key for key in self.failed if key in self.heads or key[0] in missed}
+        self.wanted = {key for key in self.wanted if key in self.heads or key[0] in missed}
         if not self.names and self.only is not None:
             self._problem(UNPICKED)
         return deque(sorted((key for key in self.heads if key not in self.given_up), key=lambda key: (key not in self.wanted, key in self.failed, key in defrags)))
 
-    def _list(self) -> tuple[set[Key], str | None]:
-        """Lists the spaces, and the changes queued in each. Returns those that are defrags, and which space couldn't be
-        listed and why. Raises if none could."""
+    def _list(self) -> tuple[set[Key], dict[str, ServiceError]]:
+        """Lists the spaces, and the changes queued in each. Returns those that are defrags, and why each space that
+        couldn't be listed wasn't. Raises if none could."""
         self.names = self.spaces() if self.spaces is not None else {self.space: self.space_name or self.space}
         if self.only is not None:
             picked = self.only()
             self.names = {space: name for space, name in self.names.items() if space in picked}
-        self.heads, defrags, errors = {}, set(), {}
+        self.heads, defrags, missed = {}, set(), {}
         for space in self.names:
             try:
                 listing = self.client.get("s", space, "queue")["changes"]
             except ServiceError as error:
-                errors[space] = error
-                if len(errors) == len(self.names):
+                missed[space] = error
+                if len(missed) == len(self.names):
                     raise
                 continue
             self.heads |= {(space, item["change"]): item["head"] for item in listing if item["status"] == "queued"}
             defrags |= {(space, item["change"]) for item in listing if item.get("origins") == ["told via defrag"]}
-        return defrags, next((f"{self.names[space]}: {error}" for space, error in errors.items()), None)
+        return defrags, missed
 
     def _can_start(self) -> bool:
         """Whether the model can be used. Once it can, it isn't checked again."""
