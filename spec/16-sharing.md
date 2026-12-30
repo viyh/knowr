@@ -4,7 +4,7 @@ A shared space is a named set of pages that a person picks from their devices' o
 
 ## A shared space
 
-`shared.yaml` in the data folder (mode 0600) has each one that this knowr keeps, as [`shared.schema.json`](../src/knowr/schemas/shared.schema.json) describes: an ID like any space's (`s_` and 12 letters and digits), a name, a description, and when it was made. A name is letters, digits, spaces, and simple punctuation, at most 48 characters. No other space on this knowr has it, in capitals or not, and it can't be `me`, `user`, or `device`.
+`shared.yaml` in the data folder (mode 0600) has each one that this knowr keeps, as [`shared.schema.json`](../src/knowr/schemas/shared.schema.json) describes: an ID like any space's (`s_` and 12 letters and digits), a name, a description, and when it was made. A name is letters, digits, spaces, and simple punctuation, at most 48 characters, with at least one letter or digit. No other space on this knowr has it, in capitals or not, and it can't be `me`, `user`, or `device`.
 
 - **It has no git repo, sources, or model.** `shared/<space>/<device>.json` has what each device shares with it, as that device says it now, and nothing it said before. What the knowr on a device sends is apart from what's shared from the space that the device has here, in `<device>-linked.json`.
 - **Reads** use an index in `shared/` in the cache folder, of the same kind as [a copy's](15-copies.md#the-index-of-a-copy), filled again when a part changes. A search model reads its claims.

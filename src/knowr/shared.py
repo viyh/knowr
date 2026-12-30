@@ -21,7 +21,8 @@ from knowr.pages import page_kind
 
 FILE = "shared.yaml"
 HEADER = "# The shared spaces that this knowr keeps. Manage them with knowr sharing.\n"
-NAME = re.compile(r"\w[\w .,&'()+-]{0,46}[\w.)]|\w")
+NAME = re.compile(r"(?=.*[^\W_])(?:\w[\w .,&'()+-]{0,46}[\w.)]|\w)")
+"""A shared space's name, which has a letter or digit in it."""
 PRESET = "sharing"
 """Where what a device shares says it came from."""
 FIELDS = ("id", "text", "strength", "recorded", "from", "until")

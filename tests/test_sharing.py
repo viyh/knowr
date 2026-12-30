@@ -403,7 +403,7 @@ def test_moved_claims_wait_until_shared():
 
 
 def test_names_that_a_shared_space_cant_have(sharing):
-    for name in ("me", "Me", "user", "device", "laptop2", SPACE.lower(), "", "a/b", "x" * 60, " - "):
+    for name in ("me", "Me", "user", "device", "laptop2", SPACE.lower(), "", "a/b", "x" * 60, " - ", "_", "__", "_ _"):
         with pytest.raises(SpaceError):
             sharing.create(name)
     for name in ("Me", "laptop2"):
