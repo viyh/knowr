@@ -1824,6 +1824,7 @@ def _show_sharing(found: dict) -> int:
     shared = [space for space in found["spaces"] if space["kind"] == "shared"]
     if not shared:
         print("You have no shared spaces. knowr sharing create NAME --page PAGE --with DEVICE makes one.")
+        _show_declined(found["offers"])
         return 0
     _table([("SPACE", "KEPT ON", "PAGES", "CLAIMS", "DEVICES"), *((space["name"], space["kept_on"] or "this device", str(len(space["pages"])), str(space["claims"]), ", ".join(_gets(device) for device in space["devices"]) or "-") for space in shared)])
     for one in found["sharing"]:
@@ -1840,7 +1841,14 @@ def _show_sharing(found: dict) -> int:
                 print(f"    {claim['claim']}  {claim['text']}" + "".join(f"\n             Shared before: {before}" for before in claim.get("before", ())))
     if any(one["waiting"] for one in found["sharing"]):
         print("\nTo share what waits: knowr sharing approve SPACE [CLAIM...]. To keep one back: knowr sharing keep SPACE CLAIM.")
+    _show_declined(found["offers"])
     return 0
+
+
+def _show_declined(offers: list[dict]) -> None:
+    for offer in offers:
+        if offer["declined"]:
+            print(f"\nDeclined: {offer['name']}, kept on {offer['kept_on'] or 'a linked knowr'}. To get it after all: knowr sharing accept {shlex.quote(offer['name'])}")
 
 
 def _gets(device: dict) -> str:

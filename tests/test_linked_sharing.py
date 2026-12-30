@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from knowr import cli
 from knowr.callers import Caller
 from knowr.client import RemoteClient, ServiceError
 from tests.conftest import serving
@@ -234,3 +235,12 @@ def test_the_link_going_takes_the_pages_out(laptop):
     laptop.service.links.remove(link.url)
     laptop.server.cli("sharing", "set", "automatic", "--space", SPACE)
     assert laptop.said() == {SCREENS} and laptop.service.sharing.pairs() == []
+
+
+def test_a_declined_space_is_listed_with_how_to_get_it(laptop, capsys):
+    shown = lambda: (cli._show_sharing(laptop.service.exchange.shown(laptop.owner.user)), capsys.readouterr().out)[1]
+    accept = f"knowr sharing accept '{SPACE}'"
+    assert f"offers {SPACE}" in shown() and "Declined" not in shown()
+    laptop.service.links.answer(SPACE, False)
+    after = shown()
+    assert f"Declined: {SPACE}" in after and accept in after and "offers" not in after
