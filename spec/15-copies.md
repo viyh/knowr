@@ -35,7 +35,7 @@ Every minute, knowr asks each linked knowr which spaces it gives and offers. For
 - **The answers** are in `links.yaml` too, as the IDs in `accepted` and `declined`. A space that isn't given any more is dropped from both.
 
 - **A space it keeps itself** is never copied, which happens when a data folder was copied to a second computer. The link reports it.
-- **An answer that isn't a copy of the space asked for** changes nothing. knowr checks it against the schema, and that each page's path is one, that no page or claim is there twice, that text is on one line, and that each source is in its list. One over 256 MiB is refused.
+- **An answer that isn't a copy of the space asked for** changes nothing. knowr checks it against the schema, and that each page's path is one, that no page or claim is there twice, that text is on one line, that each time and date is a real one, and that each source is in its list. One over 256 MiB is refused.
 
 ## The index of a copy
 

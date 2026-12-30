@@ -341,6 +341,16 @@ def test_a_kept_claim_stays_back_and_so_does_what_replaces_it(sharing):
     assert sharing.said() == {RANGE}
 
 
+def test_what_replaced_a_kept_claim_is_shown_as_kept_back_when_its_page_is_added_again(sharing):
+    marked = lambda: {claim["text"]: claim["kept_back"] for page in sharing.exchange.preview(sharing.here, [PAGE], SPACE)["pages"] for claim in page["claims"]}
+    [sqlite, _] = sharing.learn(sharing.own(), SQLITE, RANGE)
+    sharing.pick(PAGE, keep=[sqlite])
+    [postgres] = sharing.replace(sharing.own(), sqlite, POSTGRES)
+    assert marked() == {POSTGRES: True, RANGE: False}
+    sharing.approve(postgres)
+    assert marked() == {POSTGRES: False, RANGE: False}
+
+
 def test_a_claim_shared_in_place_of_a_kept_one_stays_shared_as_it_changes(sharing):
     [sqlite, ferns] = sharing.learn(sharing.own(), SQLITE, FERNS)
     sharing.pick(PAGE, keep=[sqlite, ferns])
@@ -354,6 +364,59 @@ def test_a_claim_shared_in_place_of_a_kept_one_stays_shared_as_it_changes(sharin
     sharing.merge(sharing.own(), "The kiln app keeps glazes in Postgres, and the ferns get water on Sundays.", postgres, ferns)
     sharing.share()
     assert sharing.said() == set(), "what's kept back stays back when it's merged into a shared claim"
+
+
+def test_a_space_that_fails_doesnt_keep_others_from_a_round(sharing, monkeypatch):
+    other = sharing.create("Another Space")
+    sharing.learn(sharing.own(), SQLITE)
+    sharing.pick(PAGE)
+    seen = {claim["claim"]: claim["sha256"] for page in sharing.exchange.preview(sharing.here, [PAGE], other.id)["pages"] for claim in page["claims"]}
+    sharing.exchange.add(sharing.here, other.id, [PAGE], seen, [])
+    sharing.learn(sharing.own(), RANGE)
+    gather, tried = sharing.service.shared.gather, []
+
+    def failing(space, *more):
+        tried.append(space.id)
+        if len(tried) == 1:
+            raise ValueError("it can't be read")
+        return gather(space, *more)
+
+    monkeypatch.setattr(sharing.service.shared, "gather", failing)
+    sharing.share()
+    assert set(tried) == {sharing.space.id, other.id}
+    sharing.space = other if tried[0] == sharing.space.id else sharing.space
+    assert sharing.said() == {SQLITE, RANGE}
+
+
+def test_pages_that_a_space_cant_take_in_arent_kept(sharing, monkeypatch):
+    service, space = sharing.service, sharing.space
+    client, _ = service.add_client("link", "link", sharing.owner.user, {}, ["copy", "share"], device="laptop2")
+    service.devices.answer(sharing.laptop.id, space.id, "accepted")
+    laptop = service.devices.get("laptop2")
+    pages = lambda text: [{"path": PAGE, "title": "Kiln app", "changed": "2026-03-04T08:00:00", "sections": [{"path": [], "claims": [{"id": "k222222", "text": text, "strength": "agent", "recorded": "2026-03-04T08:00:00"}]}]}]
+    fails = lambda *_, **__: (_ for _ in ()).throw(ValueError("it can't be read"))
+    receive = lambda text: sharing.exchange.receive(laptop, space.id, pages(text), "2026-03-04T08:00:00+00:00")
+    with monkeypatch.context() as patched, pytest.raises(ValueError):
+        patched.setattr(service.shared, "gather", fails)
+        receive(SQLITE)
+    assert service.shared.parts(space.id) == {}
+    receive(SQLITE)
+    before = service.shared.parts(space.id)
+    with monkeypatch.context() as patched, pytest.raises(ValueError):
+        patched.setattr(service.shared, "gather", fails)
+        receive(POSTGRES)
+    assert service.shared.parts(space.id) == before
+    sharing.share()
+    assert sharing.said() == {SQLITE}
+
+
+def test_a_links_old_token_is_gone_before_its_answers_are(sharing, monkeypatch):
+    service = sharing.service
+    client, token = service.add_client("link", "link", sharing.owner.user, {}, ["copy", "share"], device="laptop2")
+    known, unanswered = [], sharing.exchange.unanswered
+    monkeypatch.setattr(sharing.exchange, "unanswered", lambda device: (known.append(service.clients.verify(token)), unanswered(device)))
+    new = service.regenerate(client)
+    assert known == [None] and service.clients.verify(new).id == client.id
 
 
 def test_a_link_can_be_added_during_a_round(sharing):

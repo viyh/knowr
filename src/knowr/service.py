@@ -267,9 +267,10 @@ class Service:
     def regenerate(self, client: Client) -> str:
         """Gives a client a new token in place of the one it has. With one for a link, the spaces that its knowr accepted
         are offered again, since another knowr can have it."""
+        token = self.clients.regenerate(client.id)
         if client.type == LINK and (device := self.devices.of(client.id)):
             self.exchange.unanswered(device.id)
-        return self.clients.regenerate(client.id)
+        return token
 
     def asked_for(self, request: Request, user: User, name: str | None = None) -> dict:
         """What someone sees of a request to connect, under the name its device gives itself or another: the ID of the

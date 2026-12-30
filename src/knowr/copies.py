@@ -9,7 +9,7 @@ import logging
 import re
 import secrets
 from collections.abc import Callable, Iterable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from itertools import batched
 from pathlib import Path
 
@@ -156,15 +156,34 @@ def opened(body: bytes, space: str) -> dict:
     pages, claims = [page["path"] for page in copy["pages"]], [claim for page in copy["pages"] for section in page["sections"] for claim in section["claims"]]
     ids = [claim["id"] for claim in claims]
     lines = [copy["space"]["name"], copy["device"]["name"] or "", *pages, *(page["title"] for page in copy["pages"]), *(heading for page in copy["pages"] for section in page["sections"] for heading in section["path"]), *(claim["text"] for claim in claims)]
+    times = [*(page["changed"] for page in copy["pages"]), *(claim["recorded"] for claim in claims)]
+    days = [claim[name] for claim in claims for name in ("from", "until") if name in claim]
     for problem, wrong in (
         ("a page's path that isn't one", not all(is_page_path(path) and {"", ".", ".."}.isdisjoint(path.split("/")) for path in pages)),
         ("the same page or claim twice", len(set(pages)) < len(pages) or len(set(ids)) < len(ids)),
         ("a claim, title, or heading with more than one line", any("\n" in line or "\r" in line for line in lines)),
+        ("a time or date that isn't one", not all(map(_is_time, times)) or not all(map(_is_day, days))),
         ("a claim from a source that isn't there", any(number >= len(copy["sources"]) for claim in claims for number in claim["sources"] + claim.get("keeps", []))),
     ):
         if wrong:
             raise CopyError(f"the copy has {problem}")
     return copy
+
+
+def _is_time(when: str) -> bool:
+    """Whether there's such a time, in every time zone."""
+    try:
+        moment = _stored(when)
+        return moment - timedelta(days=1) < moment + timedelta(days=1)
+    except (ValueError, OverflowError):
+        return False
+
+
+def _is_day(day: str) -> bool:
+    try:
+        return date.fromisoformat(day).isoformat() == day
+    except ValueError:
+        return False
 
 
 class CopyIndex(Index):

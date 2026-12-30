@@ -25,7 +25,7 @@ A device shares pages of its own space, each with its subpages: `kiln-app.md`, a
 
 `sharing.yaml` in the data folder (mode 0600), as [`sharing.schema.json`](../src/knowr/schemas/sharing.schema.json) describes, has for a device and a space: the pages, the mode if it isn't the default, each claim that's shared, with the SHA-256 of the line that the space got and the path, title, and headings that it's under there, and the claims kept back. While it can't be read, nothing is shared.
 
-**Adding pages** takes a yes to what's on them. The request has the ID of each claim to keep back, and for each one to share, the SHA-256 that it was shown with, of its line, path, title, and headings. If a claim on the pages is in neither, or changed since, it's refused with 409, and nothing is shared.
+**Adding pages** takes a yes to what's on them. One that was kept back from the space before, or that replaced one that was, is marked as kept back. The request has the ID of each claim to keep back, and for each one to share, the SHA-256 that it was shown with, of its line, path, title, and headings. If a claim on the pages is in neither, or changed since, it's refused with 409, and nothing is shared.
 
 ## When a page changes
 

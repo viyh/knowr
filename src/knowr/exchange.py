@@ -53,15 +53,21 @@ class Exchange:
     # Taking pages to spaces
 
     def gather(self) -> None:
-        """One round of sharing: what each device's pages say now goes to the shared spaces that this knowr keeps."""
+        """One round of sharing: what each device's pages say now goes to the shared spaces that this knowr keeps. One that
+        fails doesn't keep the others from it."""
         service = self._service
         with self._round:
             try:
                 with service.gate:
                     self._tidy()
                 for space in service.shared.all():
-                    with service.gate:
-                        self._gather(space)
+                    try:
+                        with service.gate:
+                            self._gather(space)
+                    except ReadOnly:
+                        raise
+                    except Exception:
+                        log.exception("sharing with %s failed", space.name)
             except ReadOnly:
                 return
             except Exception:
@@ -155,7 +161,7 @@ class Exchange:
     def receive(self, device: Device, which: str, pages: list, as_of: str) -> SharedSpace:
         """Takes in the pages that the knowr on a device shares with a space, in place of those it shared before. as_of says
         when its own space last changed: a version from before the one that's there, such as from a restored backup, is
-        refused."""
+        refused. If the space can't take them in, it keeps those that it had."""
         service, space = self._service, self._service.shared.find(which)
         if space is None:
             raise SharingError(409, "devices share no pages with this space")
@@ -167,10 +173,15 @@ class Exchange:
             if before and before["as_of"] and datetime.fromisoformat(as_of) < datetime.fromisoformat(before["as_of"]):
                 raise SharingError(409, f"{device.label} shared something newer with {space.name} already; if it was restored from a backup, it's shared again once its own space changes")
             try:
-                service.shared.put(space.id, key, received(space, device, pages), as_of)
+                shared = received(space, device, pages)
             except CopyError as error:
                 raise SharingError(400, str(error)) from None
-            self._fill(space)
+            service.shared.put(space.id, key, shared, as_of)
+            try:
+                self._fill(space)
+            except Exception:
+                service.shared.put(space.id, key, before["pages"] if before else [], before and before["as_of"])
+                raise
         return space
 
     def left(self, space: str) -> None:
@@ -364,13 +375,15 @@ class Exchange:
 
     def preview(self, device: Device, pages: Sequence[str], which: str | None = None) -> dict:
         """What a space would get from these pages of a device's, with their subpages, exactly as it would get it, and how many
-        claims stay out since something in them looks like a secret. which names the space, if there is one yet."""
+        claims stay out since something in them looks like a secret. which names the space, if there is one yet. kept_back marks
+        a claim that was kept back from it, or that replaced one that was."""
         decided = self._service.sharing.decided(device.id, self._shares_with(device, which)[0]) if which else sharing.Decided()
         found = self._on(device, pages)
+        kept = {claim.id for claim in found.sorted(sharing.OFF, decided).kept}
         listed: dict[str, dict] = {}
         for claim in found.claims:
             got = claim.got
-            listed.setdefault(got.page, {"path": got.page, "title": got.title, "claims": []})["claims"].append({**_shown(claim), "kept_back": claim.id in decided.kept})
+            listed.setdefault(got.page, {"path": got.page, "title": got.title, "claims": []})["claims"].append({**_shown(claim), "kept_back": claim.id in kept})
         return {"device": device.label, "device_id": device.id, "pages": list(listed.values()), "secret": found.secret, "rules": found.rules}
 
     def _on(self, device: Device, pages: Sequence[str]) -> sharing.Found:

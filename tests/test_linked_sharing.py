@@ -298,6 +298,11 @@ def test_a_restored_device_is_offered_the_space_again(laptop):
         [page(SQLITE, path=[PAGE])],
         [page(SQLITE, claim=["k222222"])],
         [page("The kiln app \ud800.")],
+        [page(SQLITE, recorded="2026-13-04T08:00:00")],
+        [page(SQLITE, recorded="0001-01-01T00:00:00")],
+        [page(SQLITE) | {"changed": "2026-02-30T08:00:00"}],
+        [page(SQLITE, **{"from": "2026-02-30"})],
+        [page(SQLITE, until="soon")],
     ],
 )
 def test_pages_that_arent_right_change_nothing(laptop, pages):
