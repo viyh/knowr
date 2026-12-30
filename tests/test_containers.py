@@ -72,6 +72,8 @@ if args[0] == "image":
     if args[1] == "rm":
         state["removed"].append(args[2])
         done()
+    if "RepoTags" in args[3]:
+        done("".join(f"{{ref if ':' in ref else ref + ':latest'}} " for ref, image in images.items() if image == args[4]))
     found = images.get(args[4]) or (args[4] if args[4] in state["untagged"] else None)
     done({{"{{{{.Id}}}}": found, "{{{{.Created}}}}": "2026-03-10T08:00:00Z"}}[args[3]]) if found else done("no such image", 1)
 if args[0] == "run" and "knowr.container" in args[-1]:
@@ -153,6 +155,21 @@ def test_update_starts_the_new_version_as_the_old_one_was(docker):
     assert docker.state["removed"] == ["one"]
     stops = [call for call in docker.state["calls"] if call[0] == "stop"]
     assert stops == [["stop", "-t", "300", "knowr-vacuum", "knowr-distill"], ["stop", "-t", "30", "knowr"]]
+
+
+@pytest.mark.parametrize(("tags", "removed"), [([], ["one"]), (["knowr-to-keep"], []), (["viyh/knowr:1.0"], [])])
+def test_update_removes_the_old_image_unless_it_has_another_tag(docker, tags, removed):
+    docker.state["images"] |= dict.fromkeys(tags, "one")
+    assert docker.knowr("update").returncode == 0
+    assert docker.running() == {"knowr": "two"} and docker.state["removed"] == removed
+
+
+@pytest.mark.parametrize(("tags", "removed"), [([], ["one"]), (["knowr-to-keep"], [])])
+def test_changing_to_another_image_removes_the_one_before_unless_it_has_another_tag(docker, tags, removed):
+    docker.state["newest"]["viyh/knowr:develop"] = "two"
+    docker.state["images"] |= dict.fromkeys(tags, "one")
+    assert docker.knowr("update", "--image", "viyh/knowr:develop").returncode == 0
+    assert docker.running() == {"knowr": "two"} and docker.state["removed"] == removed
 
 
 def test_update_keeps_the_volume_that_copies_are_in(docker):

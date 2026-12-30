@@ -438,7 +438,8 @@ update() {
             *) die "$container is on a network of its own already; docs/maintaining.md shows how to change its options by hand" ;;
         esac
     fi
-    image=${image:-$(about "$container" '{{.Config.Image}}')}
+    was=$(about "$container" '{{.Config.Image}}')
+    image=${image:-$was}
     before=$(about "$container" '{{.Image}}')
     if [ -n "$pull" ]; then
         say "Getting $image"
@@ -501,7 +502,12 @@ update() {
     for name in $ran; do
         watch "$name" || failed=1
     done
-    docker image rm "$before" >/dev/null 2>&1 || true
+    # An image with a tag of its own, besides the name knowr was started from, stays.
+    if tags=$(docker image inspect --format '{{range .RepoTags}}{{.}} {{end}}' "$before" 2>/dev/null); then
+        case $tags in
+            '' | "$was " | "$was:latest ") docker image rm "$before" >/dev/null 2>&1 || true ;;
+        esac
+    fi
     [ -z "$failed" ] || die "knowr is updated, but not every watcher started; run knowr start"
     refresh "$image"
     built=$(docker exec "$container" python -c 'import sys
