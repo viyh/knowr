@@ -277,8 +277,8 @@ class Sharing:
         self._change(device, space, _lost)
 
     def relocate(self, device: str, space: str, where: Callable[[Sequence[str]], list[str]]) -> None:
-        """Has the pages to pick again be where what was on them is now, as where gives it."""
-        self._change(device, space, lambda held: replace(held, lost=tuple(where(held.lost))) if held.lost else held)
+        """Has the pages to pick again be where what was on them is now, as where gives it, without those that are shared."""
+        self._change(device, space, lambda held: replace(held, lost=tuple(page for page in where(held.lost) if not holds(held.pages, page))) if held.lost else held)
 
     def forget(self, device: str, space: str) -> None:
         """Drops all that was decided about a device and a space."""

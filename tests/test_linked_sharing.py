@@ -359,6 +359,20 @@ def test_it_says_when_older_text_is_still_there(laptop, monkeypatch, stops, mode
     assert laptop.said() == {SCREENS}
 
 
+def test_it_says_when_the_text_that_a_kept_claim_replaced_is_still_there(laptop, monkeypatch):
+    laptop.accept()
+    [sqlite] = laptop.learn(laptop.own(), SQLITE)
+    laptop.pick(PAGE)
+    laptop.share()
+    laptop.share()
+    [postgres] = laptop.replace(laptop.own(), sqlite, POSTGRES)
+    with monkeypatch.context() as off:
+        off.setattr(RemoteClient, "request", lambda self, *_, **__: (_ for _ in ()).throw(Unreachable("it's off")))
+        assert laptop.exchange.decide(laptop.here, SPACE, {}, [postgres])["still_there"]
+    laptop.share()
+    assert laptop.said() == {SCREENS}
+
+
 def test_access_that_changes_while_pages_are_sent_refuses_them(laptop, monkeypatch):
     laptop.accept()
     laptop.learn(laptop.own(), SQLITE)

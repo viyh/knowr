@@ -150,10 +150,16 @@ class Exchange:
         service = self._service
         index, decided = service.index(service.instance.space(device.space)), service.sharing.decided(device.id, space)
         service.sharing.forget_claims(device.id, space, lambda claims: sharing.known(index, claims))
-        service.sharing.relocate(device.id, space, partial(sharing.now, index))
+        self._relocate(device, space)
         for page, went in sharing.gone(index, decided.pages).items():
             if len(went) == 1 and self._all_shared(device, decided, went[0]):
                 service.sharing.moved(device.id, space, page, went[0])
+
+    def _relocate(self, device: Device, space: str) -> None:
+        """Has the pages to pick again be where what was on them is now."""
+        if device.space:
+            index = self._service.index(self._service.instance.space(device.space))
+            self._service.sharing.relocate(device.id, space, partial(sharing.now, index))
 
     def _give_terms(self, which: str) -> None:
         """Has a device's terms be for the spaces that the knowr on it can share with now."""
@@ -540,6 +546,10 @@ class Exchange:
         it has anything of them after all."""
         with self._round:
             space, name = self._shares_with(device, which)
+            try:
+                self._relocate(device, space)
+            except Exception:
+                log.exception("the pages that %s shares can't be read", device.label)
             decided = self._service.sharing.decided(device.id, space)
             shared = decided.pages
             for page in pages:
@@ -568,7 +578,7 @@ class Exchange:
             before, got, had = self._shared_now(device, space), decided.still(), self._from(device, space)
             self._service.sharing.decide(device.id, space, seen, keep)
             after = self._shared_now(device, space)
-            gone = (before | set(keep)) - after
+            gone = (before | got.keys() | set(keep)) - after
             lines = {(got[claim].page, got[claim].sha256) for claim in gone & got.keys()}
             went = None if had is None else {claim for claim in had if claim[0] in gone or claim[1:] in lines and claim[0] not in after}
             found = self._after(device, space)
@@ -750,7 +760,7 @@ class Exchange:
                 page = found.sorted(decided.mode or service.sharing.default(), decided)
             if (decided.pages or decided.lost) and device.space:
                 index = service.index(service.instance.space(device.space))
-                titles, gone, lost = sharing.titles(index), sharing.gone(index, decided.pages), sharing.now(index, decided.lost)
+                titles, gone, lost = sharing.titles(index), sharing.gone(index, decided.pages), [page for page in sharing.now(index, decided.lost) if not sharing.holds(decided.pages, page)]
         except Exception:
             log.exception("what %s shares can't be read", device.label)
             problem = UNREAD

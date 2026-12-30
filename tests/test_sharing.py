@@ -866,6 +866,33 @@ def test_the_pages_to_pick_again_follow_and_can_be_taken_off(sharing):
         sharing.exchange.take(sharing.service.devices.get("laptop2"), SPACE, [WHEEL])
 
 
+def test_a_page_to_pick_again_can_be_taken_off_right_after_it_moved(sharing):
+    own = sharing.own("laptop2")
+    claims = sharing.learn(own, SQLITE)
+    sharing.pick(PAGE, device=sharing.laptop)
+    for change in (device_change("ask"), device_change("ask", "tell")):
+        change(sharing)
+    sharing.move(own, WHEEL, *claims)
+    assert [page["path"] for page in sharing.state("laptop2")["lost"]] == [WHEEL]
+    sharing.exchange.take(sharing.service.devices.get("laptop2"), SPACE, [WHEEL])
+    assert sharing.state("laptop2")["lost"] == []
+
+
+def test_a_page_to_pick_again_isnt_one_thats_shared(sharing):
+    own = sharing.own("laptop2")
+    claims = sharing.learn(own, SQLITE)
+    sharing.learn(own, FERNS, page=FERN)
+    sharing.pick(PAGE, device=sharing.laptop)
+    for change in (device_change("ask"), device_change("ask", "tell")):
+        change(sharing)
+    sharing.pick(FERN, device=sharing.service.devices.get("laptop2"))
+    sharing.move(own, FERN, *claims)
+    assert sharing.state("laptop2")["lost"] == []
+    sharing.share()
+    decided = sharing.service.sharing.decided(sharing.laptop.id, sharing.space.id)
+    assert (decided.pages, decided.lost) == ((FERN,), ()) and FERNS in sharing.said()
+
+
 def test_nothing_is_kept_of_whats_erased_while_access_is_lost(sharing, monkeypatch):
     from knowr import sharing as module
 
