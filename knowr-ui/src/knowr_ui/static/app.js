@@ -11,6 +11,7 @@ import { healthView, holding } from "./health.js";
 import { grouped, guide } from "./help.js";
 import { homeView } from "./home.js";
 import { pagesView } from "./pages.js";
+import { idle, offered, sharedSign, sharedView } from "./shared.js";
 import { disputesView, sourceView, pageView, changeView, recentView, reviewView, searchView, sentence } from "./views.js";
 
 const POLL = 20000;
@@ -27,6 +28,7 @@ const VIEWS = {
   devices: devicesView,
   guide: () => guide(link, may),
   pages: pagesView,
+  shared: sharedView,
   page: pageView,
   source: sourceView,
   change: changeView,
@@ -38,6 +40,7 @@ const NAV = [
   ["recent", "Recent", "recent"],
   ["disputes", "Disputes", "dispute"],
   ["pages", "Pages", "pages"],
+  ["shared", "Shared", "users"],
 ];
 /** The pages for running knowr, under Admin in the sidebar. */
 const ADMIN = [["activity", "Activity", "log"], ["health", "Health", "health"], ["configuration", "Configuration", "sliders"]];
@@ -47,7 +50,7 @@ const ONLY = {
   configuration: (space, tab = "clients") => tab === "clients" || (state.user.spaces[space] === "manager" && (state.user.admin || !["vacuum", "models"].includes(tab))),
 };
 
-export const state = { user: null, space: null, spaces: [], defaultSpace: null, overview: null, open: [], sharing: [], problems: 0, paused: false, readOnly: false, view: null, args: [], keys: {} };
+export const state = { user: null, space: null, spaces: [], defaultSpace: null, overview: null, open: [], shares: { default: "automatic", spaces: [], offers: [], sharing: [] }, problems: 0, paused: false, readOnly: false, view: null, args: [], keys: {} };
 let frame = null;
 let shown = 0;
 let asked = 0;
@@ -59,7 +62,8 @@ export const link = (view, ...args) => "#/" + [state.space, view, ...args].map(e
 export const go = (view, ...args) => {
   location.hash = link(view, ...args);
 };
-export const titleOf = (path) => [...(state.overview?.pages ?? []), ...(state.overview?.archived ?? [])].find((page) => page.path === path)?.title ?? path;
+/** A page's title in this space, or in a shared space with this ID. */
+export const titleOf = (path, shared) => (shared ? state.shares.spaces.find((space) => space.id === shared)?.pages ?? [] : [...(state.overview?.pages ?? []), ...(state.overview?.archived ?? [])]).find((page) => page.path === path)?.title ?? path;
 
 export function toast(message, { action, run, bad } = {}) {
   const box = h("div", { class: bad ? "toast bad" : "toast" }, h("span", null, message));
@@ -71,24 +75,6 @@ export function toast(message, { action, run, bad } = {}) {
   }
   document.getElementById("toasts").append(box);
   setTimeout(end, bad ? 9000 : 6000);
-}
-
-/** Sends a change, and once more if it has to be confirmed and the person does, in a dialog that says what it would do.
- *  Returns the answer, or null if they don't. */
-export async function confirming(send, yes) {
-  try {
-    return await send(false);
-  } catch (error) {
-    if (!error.data?.confirm) throw error;
-    const agreed = await new Promise((done) => {
-      const box = h("dialog", { "aria-label": yes, onclose: () => { box.remove(); done(box.returnValue === "yes"); } }, h("form", { method: "dialog" },
-        error.data.confirm.map((line) => h("p", { class: line.startsWith("- ") ? "claimed" : null }, line.replace(/^- /, ""))),
-        h("div", { class: "controls" }, h("button", { value: "no" }, "Cancel"), h("button", { class: "primary", value: "yes" }, yes))));
-      document.body.append(box);
-      box.showModal();
-    });
-    return agreed ? send(true) : null;
-  }
 }
 
 /** Does what a button asks for, with the button off meanwhile, and says how it went: the message, or one made from the answer. */
@@ -106,20 +92,22 @@ export async function press(button, send, message) {
   }
 }
 
-/** The devices and spaces for which claims wait until they're shared. */
-export const toShare = () => state.sharing.filter((item) => item.waiting.length > 0);
+/** The devices and shared spaces for which claims wait until they're shared. */
+export const toShare = () => state.shares.sharing.filter((item) => item.waiting.length > 0);
+/** The spaces that knowr keeps pages in, without those that only have pages that devices share. */
+export const keeping = () => state.spaces.filter((space) => !space.pages_only);
 
 /** Reloads the counts and the queue, and redraws the sidebar if they changed. */
 export async function refresh() {
   const space = state.space;
   const turn = ++asked;
-  const [overview, open, health, { sharing }] = await Promise.all([api.overview(state.space), api.changes(state.space), api.health(), api.sharing()]);
+  const [overview, open, health, shares] = await Promise.all([api.overview(state.space), api.changes(state.space), api.health(), api.sharing()]);
   if (space !== state.space || turn < answered) return false;
   answered = turn;
   const problems = health.problems.length;
   const paused = holding(health);
-  const changed = JSON.stringify([overview, open, sharing, problems, paused]) !== JSON.stringify([state.overview, state.open, state.sharing, state.problems, state.paused]);
-  Object.assign(state, { overview, open, sharing, problems, paused, version: health.version });
+  const changed = JSON.stringify([overview, open, shares, problems, paused]) !== JSON.stringify([state.overview, state.open, state.shares, state.problems, state.paused]);
+  Object.assign(state, { overview, open, shares, problems, paused, version: health.version });
   if (changed) drawSidebar();
   noted(health);
   return changed;
@@ -263,7 +251,7 @@ const unfolded = new Set(JSON.parse(localStorage.getItem("knowr-unfolded") ?? "[
 
 /** A page in the sidebar, with its subpages under it. They show when they're unfolded, searched for, or one of them or their main page is open. */
 function branch(page, subpages, searching) {
-  const entry = (item, look = "") => h("a", { href: link("page", item.path), class: `${look} ${here("page", item.path) ?? ""}`, title: item.path }, item.title);
+  const entry = (item, look = "") => h("a", { href: link("page", item.path), class: `${look} ${here("page", item.path) ?? ""}`, title: item.path }, h("span", null, item.title), sharedSign(item.path));
   if (subpages.length === 0) return entry(page);
   const inside = [page, ...subpages].some((item) => here("page", item.path));
   const box = h("details", { class: "subject", open: searching || inside || unfolded.has(page.path) },
@@ -279,7 +267,7 @@ function branch(page, subpages, searching) {
 function drawSidebar() {
   if (!frame || !state.overview) return;
   const waiting = state.open.filter((item) => item.status === "waiting").length + toShare().length;
-  const badges = { review: waiting, disputes: state.overview.disputes, health: state.problems };
+  const badges = { review: waiting, disputes: state.overview.disputes, shared: offered().length, health: state.problems };
   const entry = ([view, name, sign]) => h("a", { href: link(view), class: here(view), "aria-current": state.view === view ? "page" : null }, icon(sign), h("span", null, name),
     view === "health" && state.paused && h("span", { class: "paused", role: "img", "aria-label": "Something is paused", title: "Something is paused" }, icon("pause")),
     badges[view] > 0 && h("span", { class: `badge ${view}`, "aria-label": count(badges[view], "item") }, badges[view]));
@@ -307,8 +295,8 @@ function drawSidebar() {
   const typing = document.activeElement?.closest?.(".filter") !== null && document.activeElement?.closest?.(".filter") !== undefined;
   fill(frame.sidebar,
     h("a", { class: "brand", href: link("home") }, h("img", { src: "/static/icon.svg", alt: "", width: "30", height: "30" }), "knowr"),
-    state.spaces.length > 1 && h("select", { "aria-label": "Space", onchange: (event) => { location.hash = `#/${encodeURIComponent(event.target.value)}/home`; } },
-      state.spaces.map((space) => h("option", { value: space.name, selected: space.name === state.space }, space.name))),
+    keeping().length > 1 && h("select", { "aria-label": "Space", onchange: (event) => { location.hash = `#/${encodeURIComponent(event.target.value)}/home`; } },
+      keeping().map((space) => h("option", { value: space.name, selected: space.name === state.space }, space.name))),
     h("div", { class: "nav" }, NAV.map(entry)),
     admin.length > 0 && h("div", { class: "nav apart", role: "group", "aria-labelledby": "admin" }, h("h2", { id: "admin" }, "Admin"), admin.map(entry)),
     h("div", { class: "filter" }, field),
@@ -332,9 +320,9 @@ const here = (view, path) => (state.view === view && (path === undefined || stat
 /** Draws the view the address names. */
 export async function draw() {
   const [named, view, ...args] = location.hash.replace(/^#\//, "").split("/").map(decodeURIComponent);
-  const space = state.spaces.find((item) => [item.name, item.id].includes(named))?.name;
+  const space = keeping().find((item) => [item.name, item.id].includes(named))?.name;
   if (!space || !(view in VIEWS) || !may(view, args[0], space)) {
-    history.replaceState(null, "", `#/${encodeURIComponent(space ?? state.space ?? state.defaultSpace ?? state.spaces[0].name)}/home`);
+    history.replaceState(null, "", `#/${encodeURIComponent(space ?? state.space ?? state.defaultSpace ?? keeping()[0].name)}/home`);
     return draw();
   }
   const turn = ++shown;
@@ -386,7 +374,7 @@ async function start() {
   } catch (error) {
     return failed(error);
   }
-  if (!state.spaces.length) return failed({ message: "An administrator can give you a role in one." }, "You have no spaces yet");
+  if (!keeping().length) return failed({ message: "An administrator can give you a role in one." }, "You have no spaces yet");
   drawFrame();
   await draw();
 }
@@ -442,7 +430,8 @@ window.addEventListener("keydown", (event) => {
 setInterval(async () => {
   if (!frame || document.hidden || !state.overview) return;
   const queue = () => [...state.open.map((item) => item.change + item.head), ...toShare().flatMap((item) => item.waiting.map((claim) => claim.sha256))].join();
-  const before = queue();
+  const shared = () => JSON.stringify([state.shares.spaces, state.shares.offers]);
+  const [before, spaces] = [queue(), shared()];
   try {
     await refresh();
   } catch (error) {
@@ -451,6 +440,7 @@ setInterval(async () => {
   }
   const writing = document.querySelector("textarea");
   if (state.view === "review" && !writing && before !== queue()) draw();
+  if (idle() && spaces !== shared()) draw();
 }, POLL);
 
 start();

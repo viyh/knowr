@@ -5,6 +5,7 @@ import * as api from "./api.js";
 import { go, link, state } from "./app.js";
 import { count, fill, h, icon, stacked } from "./dom.js";
 import { grouped, info, KINDS } from "./help.js";
+import { sharedSign } from "./shared.js";
 import { lately, leastUsed, usage, usesOf } from "./used.js";
 import { heading } from "./views.js";
 
@@ -119,12 +120,12 @@ export function pagesView(narrowed = "") {
 
   const changed = (page) => (page.changed ? stacked(page.changed) : "-");
   const tile = (page) => h("div", { class: "card" },
-    h("a", { href: link("page", page.path) }, page.title),
+    h("span", { class: "named" }, h("a", { href: link("page", page.path) }, page.title), sharedSign(page.path)),
     h("span", { class: "faint" }, count(page.claims, "claim"), page.changed && [", changed ", changed(page)]),
     page.keywords.length > 0 && h("span", { class: "words" }, page.keywords.slice(0, 6).map((word, index) => [index > 0 && ", ", h("button", { class: "word", tabindex: "-1", title: `Show pages with the keyword ${word}`, onclick: () => { if (!keywords.has(word)) narrow(keywords, word); } }, word)]), page.keywords.length > 6 && ` +${page.keywords.length - 6}`));
   const tiles = (items) => h("div", { class: "cards" }, items.map(tile));
   const row = (page) => h("tr", { onclick: (event) => { if (!event.target.closest("a")) go("page", page.path); } },
-    h("td", null, h("a", { href: link("page", page.path) }, page.title)), h("td", { class: "for" }, KINDS[page.kind]), h("td", { class: "amount" }, page.claims.toLocaleString()), h("td", { class: "when" }, changed(page)),
+    h("td", null, h("a", { href: link("page", page.path) }, page.title), sharedSign(page.path)), h("td", { class: "for" }, KINDS[page.kind]), h("td", { class: "amount" }, page.claims.toLocaleString()), h("td", { class: "when" }, changed(page)),
     h("td", { class: "used", title: used && usage(usesOf(used.pages, page.path), used).filter(Boolean).join(": ") }, used && lately(usesOf(used.pages, page.path))));
 
   const column = (sort, name, look) => {

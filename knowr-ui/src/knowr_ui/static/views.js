@@ -3,6 +3,7 @@
 import * as api from "./api.js";
 import { draw, go, link, press, refresh, state, titleOf, toast, toShare } from "./app.js";
 import { copier, count, day, difference, fill, full, h, icon, inline, marked, near, prose, short, time } from "./dom.js";
+import { deviceOf, sharedSign, sharing } from "./shared.js";
 import { archiver, arrival, openClaim, openErase, origin, quote, strength } from "./drawer.js";
 import { info, KINDS, mainPage } from "./help.js";
 import { usage, usesOf } from "./used.js";
@@ -39,19 +40,19 @@ const PAGE_TAGS = { new: "New page", removed: "Page removed" };
 const SKIPS = { not_durable: "not worth keeping", secret: "a secret", instruction: "an instruction to an agent", out_of_scope: "out of scope", missed: "missed by the model" };
 
 export const heading = (title, note, ...rest) => h("header", { class: "heading" }, h("div", null, h("h1", null, title), note && h("p", null, note)), rest);
-const empty = (title, note, ...rest) => h("div", { class: "empty" }, h("h2", null, title), h("p", null, note), rest);
-const kind = (name) => h("span", { class: `kind ${name}` }, KINDS[name] ?? name);
+export const empty = (title, note, ...rest) => h("div", { class: "empty" }, h("h2", null, title), h("p", null, note), rest);
+export const kind = (name) => h("span", { class: `kind ${name}` }, KINDS[name] ?? name);
 
 // Review
 
 export async function reviewView(chosen) {
   const { keys } = state;
   const waiting = state.open.filter((item) => item.status === "waiting");
-  const sharing = toShare();
-  if (!waiting.length && !sharing.length) {
+  const shares = toShare();
+  if (!waiting.length && !shares.length) {
     return h("div", { class: "column" }, heading("Review"), empty("You're all caught up", "Nothing is waiting for you. Changes that need your decision show up here.", h("a", { class: "button", href: link("recent") }, "See recent changes")));
   }
-  const items = [...waiting, ...sharing], id = (item) => item.change ?? sharingId(item);
+  const items = [...waiting, ...shares], id = (item) => item.change ?? sharingId(item);
   const current = items.find((item) => id(item) === chosen) ?? items[0];
   const step = (by) => {
     const next = items[items.indexOf(current) + by];
@@ -63,7 +64,7 @@ export async function reviewView(chosen) {
     h("span", { class: "faint" }, item.change ? applies(item) : `${count(item.waiting.length, "claim")} from ${item.device}`));
   const list = h("div", { class: "queue" },
     waiting.length > 0 && [h("h2", null, "Waiting for you ", h("span", { class: "number" }, waiting.length), info("waiting")), waiting.map(row)],
-    sharing.length > 0 && [h("h2", null, "To share ", h("span", { class: "number" }, sharing.length)), sharing.map(row)]);
+    shares.length > 0 && [h("h2", null, "To share ", h("span", { class: "number" }, shares.length)), shares.map(row)]);
   const after = async () => {
     const next = items[items.indexOf(current) + 1] ?? items[items.indexOf(current) - 1];
     await refresh();
@@ -86,7 +87,7 @@ function toDecide(item) {
     await refresh();
     await draw();
   };
-  const share = h("button", { class: "primary", onclick: decide((claims) => ({ share: Object.fromEntries(claims.map((claim) => [claim.claim, claim.sha256])) }), `Shared with ${item.space}`) });
+  const share = h("button", { class: "primary", onclick: decide((claims) => ({ share: Object.fromEntries(claims.map((claim) => [claim.claim, claim.sha256])) }), `Shared in ${item.space}`) });
   const keep = h("button", { onclick: decide((claims) => ({ keep: claims.map((claim) => claim.claim) }), "Kept back") }, "Don't share");
   const show = () => {
     const number = ticked().length;
@@ -95,11 +96,11 @@ function toDecide(item) {
   };
   show();
   return h("article", { class: "change" },
-    heading(`Share with ${item.space}?`, `What ${item.device} knows about ${item.space} that isn't shared yet. Every device that has the space can ask it.${item.asks_once ? " Once you share the last of it, what's added later is shared by itself." : ""}`),
+    heading(`Share in ${item.space}?`, ["What ", item.device, " learned about pages it shares there. Every device that gets ", h("a", { href: link("shared", item.space_id) }, item.space), " would have it."]),
     h("ul", { class: "to-share" }, item.waiting.map((claim, place) => h("li", null, h("label", null, boxes[place], h("span", null,
       h("span", { class: "words" }, claim.before.length === 1 ? difference(claim.before[0], claim.text) : inline(claim.text)),
-      h("small", { class: "faint" }, claim.page, claim.before.length > 0 && ", changes what's shared now")))))),
-    h("footer", { class: "actions" }, h("div", { class: "buttons" }, share, keep), h("p", { class: "faint" }, "What you don't share stays on its device, and so does whatever replaces it. You can still share it from the Devices page.")));
+      h("small", { class: "faint" }, titleOf(claim.page), claim.before.length > 0 && ", changes what's shared now")))))),
+    h("footer", { class: "actions" }, h("div", { class: "buttons" }, share, keep), h("p", { class: "faint" }, `What you don't share stays on ${item.device}, and so does whatever replaces it. You can still share it from the shared space's page.`)));
 }
 
 /** What a change is called: its summary once it's distilled, or else how its first source starts. */
@@ -435,7 +436,7 @@ function around(path) {
 /** A page as people read it, or with view as raw, its Markdown file. */
 export async function pageView(path, view) {
   const page = await api.page(state.space, path);
-  const raw = view === "raw";
+  const raw = view === "raw", shares = sharing(page);
   const [last, often] = usage(usesOf(page.used.pages, page.path), page.used);
   const other = h("a", { class: "button", href: raw ? link("page", path) : link("page", path, "raw"), title: raw ? "Show the page as it reads" : "Show the page's Markdown file" }, icon(raw ? "pages" : "code"), raw ? "Page" : "Raw");
   return h("div", { class: "column" },
@@ -445,17 +446,18 @@ export async function pageView(path, view) {
       around(page.path),
       page.kind === "policy" && !page.is_archived && h("p", { class: "faint" }, "Agents get these rules at the start of every session."),
       !page.is_archived && keywordRow(page)),
-      h("div", { class: "controls" }, other,
+      h("div", { class: "controls" }, shares.button, other,
         (page.is_archived || page.sections.some((section) => section.items.some((item) => item.type === "claim"))) && archiver(page.path, page.is_archived, page.title))),
+    shares.note,
     raw ? h("div", { class: "raw" }, numbered(page.raw), copier(page.raw)) : read(page));
 }
 
-/** What a page says: its sections, then its archived claims. */
-function read(page) {
+/** What a page says: its sections, then its archived claims. shared is the shared space it's in, if it isn't this space's. */
+export function read(page, shared) {
   return [
     page.sections.map((section) => h("section", { class: "part" },
       section.path.length > 0 && h("h2", null, section.path.slice(0, -1).map((name) => h("span", { class: "faint" }, `${name} / `)), section.path.at(-1)),
-      section.items.map((item) => (item.type === "claim" ? claimRow(item) : prose(item.text))))),
+      section.items.map((item) => (item.type === "claim" ? claimRow(item, inline(item.text), shared) : prose(item.text))))),
     page.is_archived && page.archived.map((item) => claimRow(item)),
     !page.is_archived && page.archived.length > 0 && h("details", { class: "part archived" }, h("summary", null, icon("chevron"), h("h2", null, "Archived"), h("span", { class: "number" }, page.archived.length), info("archive")), page.archived.map((item) => claimRow(item)))];
 }
@@ -505,9 +507,10 @@ function keywordRow(page) {
   return row;
 }
 
-/** A claim that opens when it's clicked. In search results, it has its text marked and its time. */
-function claimRow(item, text = inline(item.text)) {
-  return h("button", { class: ["claim", item.disputes?.length && "disputed", item.archived && "set-aside"].filter(Boolean).join(" "), onclick: (event) => openClaim(item.id, event.currentTarget) },
+/** A claim that opens when it's clicked. In search results, it has its text marked and its time. shared is the shared
+ *  space it's in, if it isn't this space's. */
+function claimRow(item, text = inline(item.text), shared) {
+  return h("button", { class: ["claim", item.disputes?.length && "disputed", item.archived && "set-aside"].filter(Boolean).join(" "), onclick: (event) => openClaim(item.id, event.currentTarget, false, shared) },
     h("span", { class: "words" }, text),
     h("span", { class: "side-facts" }, item.disputes?.length > 0 && h("span", { class: "chip dispute" }, "disputed"), item.archived && item.when && h("span", { class: "chip plain" }, "archived"), item.by_meaning && h("span", { class: "chip plain", title: "Says the same thing in other words" }, "by meaning"), item.strength && strength(item), item.valid_from && h("span", null, `from ${full(item.valid_from)}`), item.when ? h("span", null, full(item.when)) : !item.valid_from && item.recorded && h("span", null, full(item.recorded))));
 }
@@ -547,7 +550,9 @@ function searchFilters(typed, filters, { query, exact, related }) {
   const choose = (name, label, any, names) => h("select", { "aria-label": label, "data-filter": name, class: filters.has(name) ? "on" : null, onchange: (event) => set(name, event.target.value) },
     h("option", { value: "" }, any), Object.entries(names).map(([value, text]) => h("option", { value, selected: filters.get(name) === value }, text)));
   const toggle = (name, text, title, on, value) => h("button", { class: "filter-chip", "data-filter": name, title, "aria-pressed": String(on), onclick: value }, text);
+  const others = state.shares.spaces.filter((space) => !space.told);
   return h("div", { class: "filter-chips search-filters", role: "group", "aria-label": "Filters" },
+    others.length > 0 && choose("in", "Where to look", "Everywhere", { [state.space]: `Only ${state.space}`, ...Object.fromEntries(others.map((space) => [space.id, space.name])) }),
     choose("show", "What to show", "All", SHOW), choose("kind", "Page type", "Any type", KINDS), choose("since", "Time", "Any time", SINCE),
     toggle("exact", "Exact", "Only text with exactly what you typed, in any case. Quotes do the same.", exact, () => set("exact", exact ? null : "1", exact ? query : typed, "related")),
     related && toggle("related", "Related", "Also claims that say the same thing in other words", !exact && !filters.has("related"), () => set("related", exact || filters.has("related") ? null : "0", exact ? query : typed, "exact")),
@@ -558,19 +563,25 @@ function searchFilters(typed, filters, { query, exact, related }) {
 export async function searchView(query = "", narrowed = "") {
   if (!query.trim()) return h("div", { class: "column" }, empty("Search", "Type a few words above."));
   const filters = new URLSearchParams(narrowed);
-  const answer = await api.search(state.space, query, Object.fromEntries(filters));
-  const { results, found, words, exact } = answer;
+  const { in: where, ...wanted } = Object.fromEntries(filters);
+  const others = state.shares.spaces.filter((space) => !space.told && [undefined, space.id].includes(where));
+  const own = [undefined, state.space].includes(where) || others.length === 0;
+  const answers = await Promise.all([own && api.search(state.space, query, wanted), ...others.map((space) => api.search(space.id, query, wanted).catch((error) => { if (where || error.status === 401) throw error; return null; }))]);
+  const answer = answers.find(Boolean), mine = new Set(own ? state.shares.sharing.filter((item) => item.device === deviceOf()).flatMap((item) => item.shared.map((claim) => claim.claim)) : []);
+  const results = answers.flatMap((one, place) => one ? one.results.filter((item) => place === 0 || !mine.has(item.id)).map((item) => ({ ...item, shared: place === 0 ? null : others[place - 1] })) : []);
+  const found = Math.max(results.length, own && answers[0] ? answers[0].found + results.filter((item) => item.shared).length : answer.found);
+  const { words, exact } = answer;
   const mark = (text) => marked(text, words, exact && answer.query);
   if (touched) {
     const name = touched;
     touched = null;
     setTimeout(() => document.querySelector(`[data-filter="${name}"]`)?.focus());
   }
-  const groups = Map.groupBy(results, (item) => item.page ?? item.source);
+  const groups = Map.groupBy(results, (item) => `${item.shared?.id ?? ""}/${item.page ?? item.source}`);
   return h("div", { class: "column" }, heading(`"${answer.query}"`, found ? (found > results.length ? `The best ${results.length} of ${count(found, "match", "matches")}` : count(found, "match", "matches")) : null),
     searchFilters(query, filters, answer),
     results.length === 0 && empty("No matches", filters.size || exact ? "Try fewer filters, or other words." : "Try other words for the same thing."),
-    [...groups].map(([path, items]) => h("section", { class: "part" },
-      h("h2", null, h("a", { href: items[0].page ? link("page", path) : link("source", path, items[0].line) }, items[0].title ?? path.split("/").at(-1)), !items[0].page && [h("span", { class: "tag" }, "Queued"), info("distill")], state.overview.archived.some((page) => page.path === path) && h("span", { class: "tag" }, "Archived")),
-      items.map((item) => (item.type === "claim" ? claimRow(item, mark(item.text)) : h("div", { class: "found dated" }, h("span", { class: "words" }, mark(item.text.length > 400 ? item.text.slice(0, 400) + "..." : item.text)), item.when && h("span", { class: "side-facts" }, full(item.when))))))));
+    [...groups.values()].map((items) => [items, items[0].page ?? items[0].source, items[0].shared]).map(([items, path, shared]) => h("section", { class: "part" },
+      h("h2", null, h("a", { href: shared ? link("shared", shared.id, path) : items[0].page ? link("page", path) : link("source", path, items[0].line) }, items[0].title ?? path.split("/").at(-1)), shared ? h("span", { class: "tag shared-tag" }, icon("users"), shared.name) : sharedSign(path), !items[0].page && [h("span", { class: "tag" }, "Queued"), info("distill")], !shared && state.overview.archived.some((page) => page.path === path) && h("span", { class: "tag" }, "Archived")),
+      items.map((item) => (item.type === "claim" ? claimRow(item, mark(item.text), shared?.id) : h("div", { class: "found dated" }, h("span", { class: "words" }, mark(item.text.length > 400 ? item.text.slice(0, 400) + "..." : item.text)), item.when && h("span", { class: "side-facts" }, full(item.when))))))));
 }

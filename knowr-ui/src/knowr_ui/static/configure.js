@@ -2,7 +2,7 @@
 // Save sends them together. Models and the vacuum's folders are saved one at a time.
 
 import * as api from "./api.js";
-import { confirming, link, may, refresh, renamed, state, toast } from "./app.js";
+import { link, may, refresh, renamed, state, toast } from "./app.js";
 import { clientsTab } from "./clients.js";
 import { copyable, guide } from "./connect.js";
 import { box, count, fill, h, hostCommand, icon } from "./dom.js";
@@ -136,7 +136,7 @@ const SETTINGS = {
   ],
   privacy: [
     ["Shared spaces", [
-      ["instance.sharing.mode", "Sharing", "How what a device knows about a project goes to the shared space with its name. Automatic asks you once for each space. With Ask first, each claim waits on the Review page. The Devices page can set it for a device in one space.", { choices: SHARING }],
+      ["instance.sharing.mode", "Sharing", "What happens when a device learns more about pages it shares. With Automatic, it goes to the shared space by itself. With Ask first, each claim waits on the Review page. With Off, nothing more goes. A shared space's page can set it for that space.", { choices: SHARING }],
     ]],
     ["Personal data", [
       ["approvals.personal_data.mode", "When text looks personal", "Email addresses, phone numbers, IP addresses, home folder paths, and .local names.", { choices: MODES }],
@@ -403,8 +403,7 @@ function thisSpace() {
       event.preventDefault();
       if (name.value.trim() === state.space) return close();
       try {
-        const now = await confirming((confirm) => api.renameSpace(state.space, name.value.trim(), confirm), "Rename");
-        if (!now) return;
+        const now = await api.renameSpace(state.space, name.value.trim());
         drafted = now.name;
         await renamed(now.name);
         toast(`Renamed ${now.before} to ${now.name}`);

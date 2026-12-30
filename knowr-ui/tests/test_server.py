@@ -241,6 +241,21 @@ def test_a_device_can_be_connected_by_its_code_changed_and_removed(ui, key):
     assert ui.request("POST", "/api/requests/tokens", {"secret": refused["secret"]}, key=key)[0] == 404
 
 
+def test_pages_are_shared_from_the_web_ui(own):
+    key = own.set_up()
+    status, made = own.request("POST", "/api/sharing/spaces", {"name": "Boat Club", "devices": {}}, key=key)[:2]
+    assert (status, made["name"]) == (200, "Boat Club")
+    [space] = own.request("GET", "/api/sharing", key=key)[1]["spaces"]
+    assert (space["id"], space["pages"]) == (made["id"], [])
+    status, asked = own.request("GET", f"/api/sharing/preview?page=pages/reference/oars.md&space={space['id']}", key=key)[:2]
+    assert (status, "oars.md" in asked["error"]) == (404, True)
+    assert own.request("POST", f"/api/sharing/spaces/{space['id']}", {"name": "Rowing"}, key=key)[1]["before"] == "Boat Club"
+    assert own.request("GET", f"/api/s/{space['id']}/browse", key=key)[1]["space"] == "Rowing"
+    status, unknown = own.request("POST", "/api/sharing/answer", {"space": "Sailing", "accept": True}, key=key)[:2]
+    assert status == 400 and "Sailing" in unknown["error"]
+    assert own.request("DELETE", f"/api/sharing/spaces/{space['id']}", key=key)[0] == 200
+    assert own.request("GET", "/api/sharing", key=key)[1]["spaces"] == []
+
 def test_a_password_can_be_changed(own):
     key = own.set_up()
     other = own.sign_in()

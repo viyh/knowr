@@ -1,7 +1,7 @@
 // Clients: what each one may do, and in which spaces, on the Devices page and on Configuration's Clients tab.
 
 import * as api from "./api.js";
-import { confirming, press, state, toast } from "./app.js";
+import { press, state, toast } from "./app.js";
 import { asking } from "./configure.js";
 import { connecting, copyable, guide } from "./connect.js";
 import { box, fill, fold, full, h, icon, opening, titled } from "./dom.js";
@@ -11,11 +11,11 @@ export const IN_SPACE = ["ask", "tell"];
 const PERMISSIONS = ["ask", "tell", "distill", "rules", "vacuum", "copy", "share"];
 export const typed = { autocomplete: "off", autocapitalize: "none", spellcheck: "false" };
 
-/** Sends a change, says what changed, and runs update to show how things are now. One that devices would share more by
- *  itself after is sent again once the person confirms it. */
+/** Sends a change, says what changed, and runs update to show how things are now. */
 export const changing = (update) => async (send, message) => {
   try {
-    if (await confirming(send, "Share")) toast(message);
+    await send();
+    toast(message);
   } catch (error) {
     toast(error.message, { bad: true });
   }

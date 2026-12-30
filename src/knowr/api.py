@@ -1046,7 +1046,7 @@ async def change_shared_space(request: Request) -> JSONResponse:
         raise ApiError(400, "say which name or description it gets")
     space = await run_in_threadpool(service.exchange.managed, request.path_params["shared"], _user(caller))
     try:
-        changed = await run_in_threadpool(service.shared.change, space.id, body.get("name"), _description(body))
+        changed = await run_in_threadpool(service.exchange.change, space, body.get("name"), _description(body))
     except SpaceError as error:
         raise ApiError(409 if isinstance(error, SpaceTaken) else 400, str(error)) from None
     record = _record(request)

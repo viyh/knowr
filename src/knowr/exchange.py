@@ -300,6 +300,13 @@ class Exchange:
             raise SharingError(403, f"only someone who manages {space.name} can change it")
         return space
 
+    def change(self, space: SharedSpace, name: str | None, description: str | None) -> SharedSpace:
+        """Gives a shared space another name or description."""
+        with self._round:
+            changed = self._service.shared.change(space.id, name, description)
+            self._fill(changed)
+        return changed
+
     def delete(self, space: SharedSpace) -> None:
         """Deletes a shared space. The pages stay where they came from."""
         service = self._service

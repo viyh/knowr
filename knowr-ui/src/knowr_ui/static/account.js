@@ -1,7 +1,7 @@
 // The Account page: the settings of who is signed in, which every user has.
 
 import * as api from "./api.js";
-import { readSpaces, state, toast } from "./app.js";
+import { keeping, readSpaces, state, toast } from "./app.js";
 import { asking } from "./configure.js";
 import { fill, h } from "./dom.js";
 import { heading, sentence } from "./views.js";
@@ -52,7 +52,7 @@ function defaultSpace() {
   };
   const chosen = h("select", { "aria-label": "Default space", onchange: choose },
     !state.defaultSpace && h("option", { value: "", disabled: true, selected: true }, "None"),
-    state.spaces.map(({ name }) => h("option", { value: name, selected: name === state.defaultSpace }, name)));
+    keeping().map(({ name }) => h("option", { value: name, selected: name === state.defaultSpace }, name)));
   return setting("Default space", "The one you ask and tell when you name none. Your agents use the spaces their device gets.", chosen);
 }
 
@@ -61,6 +61,6 @@ export const accountView = () => h("div", { class: "column" },
   h("section", { class: "box" },
     setting("Username", [state.user.name, state.user.admin && ", an administrator"]),
     password(),
-    state.spaces.length > 1 && defaultSpace(),
+    keeping().length > 1 && defaultSpace(),
     setting("Sign-ins", "You stay signed in when knowr restarts.",
       asking("Sign out everywhere", "danger", "Sign out in every browser and terminal?", "Sign out", async () => { await api.signOutAll(); location.reload(); }))));

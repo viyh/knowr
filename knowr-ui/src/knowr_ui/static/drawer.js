@@ -80,6 +80,7 @@ export const arrival = (channel) => CHANNELS[channel] ?? channel;
 
 /** Lines of a source as quoted evidence, linked to where they stand in it. */
 export function quote(source, text) {
+  if (!source.path) return h("figure", { class: "quote" }, h("figcaption", null, `From ${source.label}`, source.received && `, received ${full(source.received)}`, source.kept && " (kept from the claim it replaced)"));
   const lines = source.from === source.to ? `line ${source.from}` : `lines ${source.from}-${source.to}`;
   return h("figure", { class: "quote" },
     text && h("blockquote", null, text),
@@ -216,10 +217,10 @@ function erasing(path, found) {
       h("label", { for: "erase-word" }, "Type erase to go on"), typed, problem, h("div", { class: "buttons" }, button))];
 }
 
-/** Opens a claim, with its history, sources, and disputes. */
-export const openClaim = (id, from, back) => openPanel(h("code", null, id), () => api.claim(state.space, id), details, { from, row: back ? from?.closest("tr, li") : from, back });
+/** Opens a claim, with its history, sources, and disputes. shared is the shared space it's in, if it isn't this space's. */
+export const openClaim = (id, from, back, shared) => openPanel(h("code", null, id), () => api.claim(shared ?? state.space, id), (claim) => details(claim, shared), { from, row: back ? from?.closest("tr, li") : from, back });
 
-function details(claim) {
+function details(claim, shared) {
   const [now, ...earlier] = claim.versions;
   return [
     h("p", { class: "lead" }, inline(now.text)),
@@ -230,11 +231,11 @@ function details(claim) {
       h("span", null, `Added ${full(now.recorded)}`)),
     now.status === "archived" && h("p", { class: "callout with-info" }, `Archived ${full(now.archived)}. Searches and agents leave it out.`, info("archive")),
     !["current", "archived"].includes(now.status) && h("p", { class: "callout" }, `This claim was ${now.status === "replaced" ? "replaced" : "removed"}.`, now.reason && ` ${now.reason}`),
-    h("p", null, "On ", h("a", { href: link("page", claim.page) }, titleOf(claim.page)), claim.section.length > 0 && `, under ${claim.section.join(" > ")}`),
+    h("p", null, "On ", h("a", { href: shared ? link("shared", shared, claim.page) : link("page", claim.page) }, titleOf(claim.page, shared)), claim.section.length > 0 && `, under ${claim.section.join(" > ")}`),
     h("p", { class: "faint" }, `${usage(usesOf(claim.used.claims, claim.id), claim.used).filter(Boolean).join(": ")}. `, info("used")),
-    ["current", "archived"].includes(now.status) && h("p", { class: "aside" }, archiver(claim.id, now.status === "archived", "one claim")),
+    !shared && ["current", "archived"].includes(now.status) && h("p", { class: "aside" }, archiver(claim.id, now.status === "archived", "one claim")),
     claim.disputes.length > 0 && h("section", null, h("h3", null, "Disputed with ", info("dispute")),
-      claim.disputes.map((rival) => h("button", { class: "claim", onclick: () => openClaim(rival.id) }, h("span", { class: "words" }, inline(rival.text))))),
+      claim.disputes.map((rival) => h("button", { class: "claim", onclick: () => openClaim(rival.id, null, false, shared) }, h("span", { class: "words" }, inline(rival.text))))),
     claim.sources.length > 0 && h("section", null, h("h3", null, claim.sources.length === 1 ? "Source" : "Sources"), claim.sources.map((source) => quote(source, source.quote))),
     earlier.length > 0 && h("section", null, h("h3", null, "Earlier versions ", info("history")),
       h("ol", { class: "history" }, earlier.map((version) => h("li", null,

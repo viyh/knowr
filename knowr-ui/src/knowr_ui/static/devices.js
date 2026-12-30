@@ -3,11 +3,11 @@
 import * as api from "./api.js";
 import { link, press, refresh, state, toast } from "./app.js";
 import { applying, changing, givenIn, having, IN_SPACE, lacking, listing, permissionTable, permitted, redraw, table, typed } from "./clients.js";
-import { asking, SHARING } from "./configure.js";
+import { asking } from "./configure.js";
 import { copyable, docs, guide } from "./connect.js";
 import { count, fill, fold, folds, h, icon, titled } from "./dom.js";
 import { since } from "./health.js";
-import { heading, sentence, sharingId } from "./views.js";
+import { heading, sentence } from "./views.js";
 
 /** How many spaces a device's line names before it only counts the rest. */
 const NAMED = 3;
@@ -99,9 +99,9 @@ export async function devicesView() {
   let data;
 
   const load = async () => {
-    const [{ devices, client_types: types, needs }, clients, waiting, shares] = await Promise.all([api.devices(), api.clients(), api.requests(), api.sharing()]);
+    const [{ devices, client_types: types, needs }, clients, waiting] = await Promise.all([api.devices(), api.clients(), api.requests(), refresh()]);
     const several = new Set(devices.map((device) => device.user)).size > 1;
-    data = { devices, types, needs, clients, waiting, shares, several, on: (device) => clients.filter((client) => client.user === device.user && client.device === device.name) };
+    data = { devices, types, needs, clients, waiting, several, on: (device) => clients.filter((client) => client.user === device.user && client.device === device.name) };
     const arrived = devices.find((device) => device.name === view.arriving);
     if (!arrived) return;
     folds.set(arrived.id, true);
@@ -115,14 +115,14 @@ export async function devicesView() {
   /** The check boxes for what a device can do in a space, and why one is a lock. */
   const inSpace = (device, space) => {
     const own = space === device.space, has = own ? IN_SPACE : device.spaces[space] ?? [], could = own ? IN_SPACE : device.can_have[space] ?? [];
-    const missing = IN_SPACE.filter((one) => !could.includes(one)), shares = data.shares.sharing.find((item) => item.device_id === device.id && item.space === space);
-    return { note: missing.length > 0 ? h("small", null, `${device.user}'s role can't ${missing.join(" or ")} here`) : has.includes("tell") && shares && shares.mode !== "automatic" && h("small", null, `Sharing is ${SHARING[shares.mode]}, so clients can only ask here`), boxes: IN_SPACE.map((permission) => {
+    const missing = IN_SPACE.filter((one) => !could.includes(one));
+    return { note: missing.length > 0 && h("small", null, `${device.user}'s role can't ${missing.join(" or ")} here`), boxes: IN_SPACE.map((permission) => {
       const on = has.includes(permission), next = IN_SPACE.filter((one) => one === permission ? !on : has.includes(one));
       return permitted(permission, `${called(device)} in ${space}`, { key: `${device.id} ${space}`, on, fixed: own, note: own && "A device can always ask and tell its own space", idle: missing.includes(permission) && `${device.user}'s role in ${space} can't ${permission}`,
-        change: () => change((confirm) => api.changeDevice(device.id, { spaces: { [space]: next }, confirm }), next.length ? `${device.name} can ${next.join(", ")} in ${space}` : `${device.name} doesn't have ${space} now`) });
+        change: () => change(() => api.changeDevice(device.id, { spaces: { [space]: next } }), next.length ? `${device.name} can ${next.join(", ")} in ${space}` : `${device.name} doesn't have ${space} now`) });
     }) };
   };
-  const give = (device, space) => change((confirm) => api.changeDevice(device.id, { spaces: { [space]: null }, confirm }), `${device.name} has ${space} now`);
+  const give = (device, space) => change(() => api.changeDevice(device.id, { spaces: { [space]: null } }), `${device.name} has ${space} now`);
 
   /** What a client can do, by the number of its device's spaces where it can. */
   const summary = (client, device) => {
@@ -138,27 +138,6 @@ export async function devicesView() {
     h("span", { class: "who" }, h("strong", null, view.words && matching(client.name) ? h("mark", null, client.name) : client.name), " ", h("span", { class: "faint" }, client.type, client.expired && ", expired")),
     h("span", { class: "client-can" }, summary(client, device)), h("span", { class: "faint when" }, client.last_used ? since(client.last_used, " ago") : "Never used")], () => permissionTable(client, device, data, change));
 
-  /** How a device shares with a space, and what of it is shared and kept back. */
-  const sharesWith = (item) => {
-    const place = h("div", { class: "controls" }), key = `${sharingId(item)} sharing`;
-    const save = (body, message) => change(async (confirm) => {
-      const now = await api.changeSharing({ device: item.device_id, space: item.space_id, ...body, confirm });
-      await refresh();
-      return now;
-    }, message);
-    const set = (mode) => save({ mode: mode || null }, `${item.device} shares with ${item.space}: ${mode ? SHARING[mode] : `${SHARING[data.shares.default]}, the default`}`);
-    const claims = (name, list, button, send) => list.length > 0 && fold(`${key} ${name}`, "", titled(name, "", count(list.length, "claim")), () => listing(`${key} ${name}`, list, (claim) =>
-      h("div", { class: "fold-row" }, h("span", null, claim.text), h("button", { class: "link", "data-key": `${key} ${claim.claim}`, onclick: () => send(claim) }, button)), "claims"));
-    fill(place, h("select", { "data-key": key, "aria-label": `How ${item.device} shares with ${item.space}`, onchange: (event) => { event.target.disabled = true; set(event.target.value); } },
-      h("option", { value: "", selected: !item.set }, `Default (${SHARING[data.shares.default]})`), Object.entries(SHARING).map(([mode, name]) => h("option", { value: mode, selected: item.set && mode === item.mode }, name))));
-    return h("div", { class: "sharing" }, h("div", { class: "fold-row" }, h("strong", null, item.space), item.kept_on && h("span", { class: "faint" }, `kept on ${item.kept_on}`), place),
-      item.linked && h("p", { class: "faint" }, `This is about what ${item.device} has here. How it shares from the knowr on it is set there.`),
-      (item.problem || item.not_shared) && h("p", { class: item.problem ? "problem" : "faint" }, `Nothing is shared: ${item.problem || item.not_shared}.`),
-      item.asks_once && !item.not_shared && h("p", { class: "faint" }, "Asks you once, then shares by itself."),
-      item.waiting.length > 0 && h("p", null, h("a", { href: link("review", sharingId(item)) }, `${count(item.waiting.length, "claim")} to review`)),
-      claims("Shared", item.shared, "Don't share", (claim) => save({ keep: [claim.claim] }, "Kept back")),
-      claims("Kept back", item.kept_back, "Share", (claim) => save({ share: { [claim.claim]: claim.sha256 } }, `Shared with ${item.space}`)));
-  };
 
   const settings = (device) => {
     const name = h("input", { value: device.name, required: true, maxlength: "32", "data-key": `${device.id} name`, "aria-label": `Name of ${device.name}`, ...typed });
@@ -180,7 +159,7 @@ export async function devicesView() {
     const notes = [data.several && device.user, device.here && "knowr runs here"].filter(Boolean).join(", ");
     return fold(device.id, "device", [icon("laptop"), h("span", { class: "fold-cells" }, h("span", { class: "called" }, h("strong", null, view.words && matching(device.name) ? h("mark", null, device.name) : device.name), notes && h("small", null, notes)),
       cell("Can ask", "spaces", few(having(device, "ask"))), cell("Can tell", "spaces", few(having(device, "tell"))), cell("Clients", "many", String(clients.length)), cell("Last used", "when", last ? since(last, " ago") : "Never"))], () => {
-      const kind = kinds(), spaces = found([...applying(device).keys()]), shares = data.shares.sharing.filter((item) => item.device_id === device.id);
+      const kind = kinds(), spaces = found([...applying(device).keys()]);
       const row = (space) => {
         const { note, boxes } = inSpace(device, space);
         return h("tr", null, h("th", { scope: "row" }, space, note), h("td", { class: "faint" }, space === device.space ? "device" : kind.get(space) ?? ""), boxes.map((box) => h("td", { class: "permission" }, box)));
@@ -189,7 +168,6 @@ export async function devicesView() {
         fold(`${device.id} spaces`, "", titled(`What ${device.name} can do`, "The limit for every client on it", count(spaces.length, "space")), () => [
           listing(`${device.id} spaces`, spaces, row, "spaces", (rows) => table(["Space", "Kind", ...IN_SPACE], rows, "permissions")),
           adding("Add space", `${device.id} add`, device.name, Object.keys(device.can_have).filter((space) => !(space in device.spaces)), (space) => give(device, space))], true),
-        shares.length > 0 && fold(`${device.id} sharing`, "", titled("Sharing", `What ${device.name} knows about a project goes to the shared space with its name`, count(shares.length, "space")), () => shares.map(sharesWith)),
         fold(`${device.id} clients`, "", titled(`Clients on ${device.name}`, `Each can do as much as ${device.name}, or less. A lock or a dim tick means ${device.name} can't.`, count(clients.length, "client")), () => clients.length
           ? listing(`${device.id} clients`, [...clients].sort((one, other) => (view.words ? matching(other.name) - matching(one.name) : 0) || one.name.localeCompare(other.name)), (client) => onDevice(client, device), "clients") : h("p", { class: "faint" }, "No clients"), true),
         fold(`${device.id} settings`, "", titled("Settings", device.here ? "Name and public folders" : "Name, public folders, and removing it"), () => settings(device))];

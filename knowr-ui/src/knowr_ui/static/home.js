@@ -7,6 +7,7 @@ import { box, count, fill, h, hostCommand, icon } from "./dom.js";
 import { openAdd } from "./drawer.js";
 import { follow, read, since, starting, statuses, tiles, troubles, went, whose } from "./health.js";
 import { info } from "./help.js";
+import { offered } from "./shared.js";
 import { applies, arrived, event, heading, sharingId, title } from "./views.js";
 
 const FEW = 5;
@@ -33,9 +34,10 @@ function needs(health) {
   const more = (items, href, words) => items.length > FEW && h("li", null, h("a", { href }, words));
   const tasks = [
     (wrong.length || broken <= 0 ? wrong : [[count(broken, "problem")]]).map(([name, ...box]) => task(link("health", ...box), "alert", "bad", name, "Check the Health dashboard for details.")),
+    offered().map((offer) => task(link("shared"), "users", "wait", `${offer.kept_on} offers you ${offer.name}`, "Nothing is copied here until you accept it.")),
     decide.slice(0, FEW).map((item) => task(link("review", item.change), "review", "wait", title(item), applies(item))),
     more(decide, link("review"), `See all ${decide.length} in Review`),
-    toShare().slice(0, FEW).map((item) => task(link("review", sharingId(item)), "link", "wait", `${count(item.waiting.length, "claim")} to share with ${item.space}`, `What ${item.device} knows about it that isn't shared yet.`)),
+    toShare().slice(0, FEW).map((item) => task(link("review", sharingId(item)), "users", "wait", `${count(item.waiting.length, "claim")} to share in ${item.space}`, `What ${item.device} learned about pages it shares there.`)),
     more(toShare(), link("review"), `See all ${toShare().length} in Review`),
     disputes > 0 && task(link("disputes"), "dispute", "", count(disputes, "open dispute"), "Claims that contradict each other. Choose what to keep, or knowr settles it automatically."),
     stuck.slice(0, FEW).map((item) => task(link("change", item.change), "redo", "wait", title(item), "The model couldn't finish this. Try again, keep it without claims, or reject it.")),

@@ -153,6 +153,8 @@ input[type="search"]::-webkit-search-decoration, input[type="search"]::-webkit-s
 .about a { display: inline-flex; color: light-dark(#000, #fff); }
 .about .icon { fill: currentColor; stroke: none; }
 .tree a { display: block; padding: 4px 10px 4px 28px; border-radius: 7px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tree a:has(.shared-sign) { display: flex; align-items: center; }
+.tree a > span:first-child, .tree summary a > span:first-child { flex: none; max-width: calc(100% - 22px); overflow: hidden; text-overflow: ellipsis; }
 .tree a.subpage { padding-left: 44px; }
 .tree a.here { background: var(--accent-wash); color: var(--accent); font-weight: 580; }
 .number { color: var(--faint); font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -870,17 +872,63 @@ table.permissions .every th { font-weight: 400; color: var(--soft); }
 .clients > thead th:first-child { width: 26%; }
 dialog { width: min(560px, calc(100vw - 32px)); max-height: 80dvh; margin: auto; padding: 20px 22px; border: 1px solid var(--outline); border-radius: 14px; background: var(--panel); color: var(--ink); box-shadow: var(--shadow); }
 dialog::backdrop { background: rgb(0 0 0 / 0.45); }
-dialog .claimed { margin-top: 8px; padding-left: 12px; border-left: 2px solid var(--line); color: var(--soft); font-size: 14px; }
 dialog .controls { justify-content: flex-end; margin-top: 18px; }
-.sharing + .sharing { margin-top: 14px; }
-.sharing .fold-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.sharing select { width: auto; min-height: 30px; padding: 3px 34px 3px 11px; font-size: 13.5px; }
-.sharing .fold-row .link { flex: none; }
 .to-share { list-style: none; padding: 0; margin: 16px 0; }
 .to-share li { border-top: 1px solid var(--line); }
 .to-share label { display: flex; align-items: flex-start; gap: 11px; padding: 11px 2px; cursor: pointer; }
 .to-share input { flex: none; width: auto; margin-top: 5px; }
 .to-share small { display: block; }
+.shared-sign { display: inline-flex; flex: none; margin-left: 7px; color: var(--accent); vertical-align: -2px; }
+.shared-sign .icon, summary .shared-sign .icon { width: 15px; height: 15px; color: inherit; transform: none; }
+.shared-tag { gap: 5px; margin-left: 8px; }
+.shared-tag .icon { width: 14px; height: 14px; }
+.named { display: flex; align-items: center; }
+.shared-note { display: grid; gap: 4px; margin: -4px 0 18px; padding: 9px 14px; border-radius: 11px; background: var(--accent-wash); font-size: 14px; }
+.shared-note p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.shared-note .icon { color: var(--accent); }
+.shared-note .link { margin-left: auto; }
+.offer { margin: 0 0 16px; border-color: var(--change); }
+.offer h2 { display: flex; align-items: center; gap: 9px; margin-bottom: 4px; font-size: 18px; }
+.offer .icon { color: var(--change); }
+.offer dl { margin: 12px 0; }
+.offer .controls { margin-top: 12px; }
+.offer .controls button { min-height: 36px; padding: 0 16px; font-size: 14px; }
+.declined { margin-bottom: 12px; font-size: 14px; color: var(--soft); }
+.shared-list small { display: block; font-size: 12.5px; white-space: normal; }
+.box.shared-list .link, .box.who-gets .link, .box.own-part .link { margin: 0; }
+.shared-list .chip { margin-left: 4px; }
+.shared-list .amount { padding-right: 28px; }
+.shared-list table, .column > .group + .box { margin-top: 0; }
+.shared-list .act, .who-gets .act { text-align: right; white-space: nowrap; }
+.who-gets table { margin-top: 0; font-size: 14px; }
+.who-gets td { padding: 7px 8px 7px 0; }
+.who-gets select, .own-part select { width: auto; min-height: 30px; padding: 3px 34px 3px 11px; font-size: 13.5px; }
+.who-gets .adding { margin-top: 10px; }
+.own-part { display: grid; gap: 8px; }
+.own-part label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ending-space { margin-top: 22px; }
+.space-names { display: grid; gap: 10px; max-width: 520px; margin-bottom: 18px; }
+.space-names label, .share form > div > label { display: grid; gap: 4px; }
+.space-names button { justify-self: start; }
+.share { max-height: 92dvh; }
+.share h2 { font-size: 19px; margin-bottom: 14px; }
+.share h3 { margin: 16px 0 6px; }
+.share form > div:first-of-type { display: grid; gap: 12px; }
+.share form > div > label > span, .share legend { font-weight: 580; }
+.share fieldset { display: grid; gap: 7px; padding: 0; border: 0; }
+.share legend { padding: 0 0 5px; }
+.share fieldset label, .page-boxes label { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.share :is(fieldset, .page-boxes) input { flex: none; width: auto; margin-top: 5px; }
+.share fieldset .can-do { align-items: center; }
+.share .can-do select { width: auto; }
+.share .page-boxes { display: grid; gap: 4px; max-height: 150px; margin-top: 9px; padding: 3px; overflow-y: auto; }
+.share .page-boxes small { margin-left: 9px; font-size: 12.5px; }
+.share .faint { font-size: 13.5px; }
+.share details { margin-top: 8px; }
+.share .to-share { margin: 4px 0; }
+.share .to-share label { padding: 7px 2px; font-size: 14px; }
+.share form > .controls { position: sticky; bottom: -20px; margin: 14px -22px -20px; padding: 13px 22px 18px; border-top: 1px solid var(--line); background: var(--panel); }
+.share form > .controls button { min-height: 36px; padding: 0 14px; font-size: 14px; }
 .device-settings { display: flex; flex-wrap: wrap; gap: 14px 36px; font-size: 13.5px; }
 .device-settings h3 { margin-bottom: 5px; }
 .device-settings .controls { flex-wrap: wrap; align-items: center; }

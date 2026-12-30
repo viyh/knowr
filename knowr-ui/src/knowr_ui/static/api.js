@@ -50,7 +50,7 @@ const query = (values) => "?" + new URLSearchParams(values);
 
 export const me = () => send("GET", path("me"));
 export const spaces = () => send("GET", path("spaces"));
-export const renameSpace = (space, name, confirm) => send("POST", path("s", space, "rename"), { name, confirm });
+export const renameSpace = (space, name) => send("POST", path("s", space, "rename"), { name });
 export const chooseDefaultSpace = (space) => send("POST", path("default-space"), { space });
 export const log = (filters) => send("GET", path("log") + query(filters));
 export const logCounts = (filters) => send("GET", path("log", "counts") + query(filters));
@@ -81,9 +81,16 @@ export const clients = async () => (await send("GET", path("clients"))).clients;
 export const devices = () => send("GET", path("devices"));
 export const changeDevice = (id, body) => send("POST", path("devices", id), body);
 export const removeDevice = (id) => send("DELETE", path("devices", id));
-/** How each of the user's devices shares with each shared space, and what waits for them. */
+/** The shared spaces, those that other devices offer, and what each of the user's devices shares with each. */
 export const sharing = () => send("GET", path("sharing"));
 export const changeSharing = (body) => send("POST", path("sharing"), body);
+/** What a shared space would get from pages of a device's. */
+export const previewSharing = (pages, device, space) => send("GET", path("sharing", "preview") + query([...pages.map((page) => ["page", page]), ["device", device], ...(space ? [["space", space]] : [])]));
+export const newSharedSpace = (body) => send("POST", path("sharing", "spaces"), body);
+export const changeSharedSpace = (id, body) => send("POST", path("sharing", "spaces", id), body);
+export const removeSharedSpace = (id) => send("DELETE", path("sharing", "spaces", id));
+/** Accepts a space that another device offers, or declines or leaves it. */
+export const answerOffer = (body) => send("POST", path("sharing", "answer"), body);
 /** How many requests to connect are waiting. */
 export const requests = async () => (await send("GET", path("requests"))).waiting;
 export const lookAt = (body) => send("POST", path("requests"), body);
