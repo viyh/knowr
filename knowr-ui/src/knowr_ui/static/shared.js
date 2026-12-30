@@ -55,7 +55,7 @@ const soon = () => [2500, 6000].forEach((wait) => setTimeout(async () => {
 export async function sharedView(id, path) {
   await refresh();
   const space = id && state.shares.spaces.find((one) => one.id === id && !one.told);
-  if (space) return path ? pageIn(space, path) : spaceView(space);
+  if (space) return space.pages.some((page) => page.path === path) ? pageIn(space, path) : spaceView(space);
   if (id) history.replaceState(null, "", link("shared"));
   const place = h("div");
   const show = () => redraw(place, () => fill(place, listed()));
@@ -138,9 +138,9 @@ function spaceView(space) {
 }
 
 function pagesIn(space, mine) {
-  const stops = (page) => mine.filter((item) => item.pages.some((one) => one.path === page.path));
+  const stops = (page) => mine.filter((item) => item.pages.some((one) => one.there === page.path));
   const stop = (item, page) => h("button", { class: "link", onclick: async (event) => {
-    if (await press(event.currentTarget, () => api.changeSharing({ device: item.device_id, space: item.space_id, take: [page.path] }), `${item.device} stopped sharing ${page.title} in ${space.name}`)) await again();
+    if (await press(event.currentTarget, () => api.changeSharing({ device: item.device_id, space: item.space_id, take: item.pages.filter((one) => one.there === page.path).map((one) => one.path) }), `${item.device} stopped sharing ${page.title} in ${space.name}`)) await again();
   } }, mine.length > 1 ? `Stop sharing from ${item.device}` : "Stop sharing");
   if (space.pages.length === 0) return h("div", { class: "box" }, h("p", { class: "none" }, "No pages yet."));
   const row = (page) => h("tr", { onclick: (event) => { if (!event.target.closest("a, button")) go("shared", space.id, page.path); } },
@@ -190,19 +190,42 @@ function ownPart(space, item) {
     }
     await again();
   };
+  /** Changes what happens to what the device learns, once the person saw what was held back and would go now. */
+  const setMode = async (value) => {
+    const body = { mode: value || null }, message = `Sharing from ${item.device}: ${SHARING[value] ?? `${normal}, the default`}`;
+    try {
+      await api.changeSharing({ device: item.device_id, space: item.space_id, ...body });
+      toast(message);
+    } catch (error) {
+      const going = error.data?.confirm;
+      if (going && !await agreed(`Share this in ${space.name} now?`, going.slice(1), `Share ${count(going.length - 1, "claim")}`)) return draw();
+      if (going) return change({ ...body, confirm: true }, message);
+      toast(error.message, { bad: true });
+    }
+    await again();
+  };
   if (item.pages.length === 0) return [title, h("p", { class: "faint" }, "Nothing yet. Add pages picks what goes there.")];
   const normal = SHARING[state.shares.default], gone = item.pages.filter((page) => page.gone);
-  const mode = h("select", { "aria-label": `When ${item.device} learns more about these pages`, onchange: (event) => { event.target.disabled = true; change({ mode: event.target.value || null }, `Sharing from ${item.device}: ${SHARING[event.target.value] ?? `${normal}, the default`}`); } },
+  const mode = h("select", { "aria-label": `When ${item.device} learns more about these pages`, onchange: (event) => { event.target.disabled = true; setMode(event.target.value); } },
     h("option", { value: "", selected: !item.set }, `Default (${normal})`), Object.entries(SHARING).map(([value, name]) => h("option", { value, selected: item.set && value === item.mode }, name)));
   return [title, h("div", { class: "box own-part" },
     h("label", null, h("span", null, `When ${item.device} learns more about these pages`), mode),
-    h("p", { class: "faint" }, { automatic: "It goes there by itself.", ask_first: "Each claim waits on the Review page until you share it.", off: "Nothing more goes there, and nothing there changes." }[item.mode]),
+    h("p", { class: "faint" }, { automatic: "It goes there by itself.", ask_first: "Each claim waits on the Review page until you share it.", off: "Nothing more goes there. What's there stays as it is, until it goes from your page." }[item.mode]),
     item.waiting.length > 0 && h("p", null, h("a", { href: link("review", `${item.device_id}-${item.space_id}`) }, `${count(item.waiting.length, "claim")} to review`)),
     item.secret > 0 && h("p", { class: "faint" }, `${count(item.secret, "claim")} ${item.secret === 1 ? "stays" : "stay"} out, since something in ${item.secret === 1 ? "it" : "them"} looks like a secret.`),
     gone.map((page) => h("p", { class: "callout" }, `${page.title} isn't on ${item.device} any more`, page.went.length > 0 && [", and its claims are now on ", joined(page.went.map((one) => one.title))], ". ", h("button", { class: "link", onclick: () => change({ take: [page.path] }, `Stopped sharing ${page.title}`) }, "Stop sharing it"))),
     item.kept_back.length > 0 && fold(`${item.device_id} ${item.space_id} kept`, "", titled("Kept back", "Claims on these pages that you don't share", count(item.kept_back.length, "claim")), () => item.kept_back.map((claim) =>
       h("div", { class: "fold-row" }, h("span", { class: "who" }, inline(claim.text)), h("button", { class: "link", onclick: () => change({ share: { [claim.claim]: claim.sha256 } }, `Shared in ${space.name}`) }, "Share")))))];
 }
+
+/** Asks about a list of claims, and says whether the answer is yes. */
+const agreed = (question, lines, yes) => new Promise((resolve) => {
+  const box = h("dialog", { class: "share", "aria-label": question, onclose: () => { box.remove(); resolve(box.returnValue === "yes"); } }, h("form", { method: "dialog" },
+    h("h2", null, question), h("div", null, h("p", { class: "faint" }, "It was held back until now. What's learned later goes there by itself."), h("ul", { class: "to-share would-go" }, lines.map((line) => h("li", null, inline(line))))),
+    h("div", { class: "controls" }, h("button", { value: "no" }, "Cancel"), h("button", { class: "primary", value: "yes" }, yes))));
+  document.body.append(box);
+  box.showModal();
+});
 
 /** Changing a space's name or deleting it, for who manages it, or leaving one that another device keeps. */
 function ending(space) {
@@ -296,7 +319,7 @@ export async function openShare({ pages = [], space = null, fresh = false, devic
     if (!found) return fill(going);
     const total = found.pages.reduce((sum, page) => sum + page.claims.length, 0);
     const claimBox = (claim) => h("li", null, h("label", null, h("input", { type: "checkbox", checked: !chosen.kept.has(claim.claim), onchange: (event) => { chosen.kept[event.target.checked ? "delete" : "add"](claim.claim); label(); } }), h("span", { class: "words" }, inline(claim.text))));
-    fill(going, h("h3", null, "What goes there"), h("p", { class: "faint" }, total ? "Untick what you don't want to share. It stays kept back, and so does whatever replaces it. What's added to these pages later goes there too." : "There's nothing to share on it."),
+    fill(going, h("h3", null, "What goes there"), h("p", { class: "faint" }, total ? "Untick what you don't want to share. It stays kept back, and so does whatever replaces it. What's added to these pages later goes there too, and so do new subpages." : "There's nothing to share on it."),
       found.pages.map((page) => h("details", { open: total <= 40 }, h("summary", null, icon("chevron"), h("strong", null, page.title), h("span", { class: "number" }, count(page.claims.length, "claim"))), h("ul", { class: "to-share" }, page.claims.map(claimBox)))),
       found.rules > 0 && h("p", { class: "faint" }, `${count(found.rules, "rule")} ${found.rules === 1 ? "stays" : "stay"} here. Rules aren't shared.`),
       found.secret > 0 && h("p", { class: "faint" }, `${count(found.secret, "claim")} ${found.secret === 1 ? "stays" : "stay"} here, since something in ${found.secret === 1 ? "it" : "them"} looks like a secret.`));

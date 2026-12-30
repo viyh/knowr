@@ -926,7 +926,7 @@ dialog .controls { justify-content: flex-end; margin-top: 18px; }
 .share .faint { font-size: 13.5px; }
 .share details { margin-top: 8px; }
 .share .to-share { margin: 4px 0; }
-.share .to-share label { padding: 7px 2px; font-size: 14px; }
+.share .to-share label, .would-go li { padding: 7px 2px; font-size: 14px; }
 .share form > .controls { position: sticky; bottom: -20px; margin: 14px -22px -20px; padding: 13px 22px 18px; border-top: 1px solid var(--line); background: var(--panel); }
 .share form > .controls button { min-height: 36px; padding: 0 14px; font-size: 14px; }
 .device-settings { display: flex; flex-wrap: wrap; gap: 14px 36px; font-size: 13.5px; }

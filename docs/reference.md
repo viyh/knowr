@@ -91,7 +91,7 @@
 | `knowr sharing remove SPACE PAGE... [--device DEVICE]` | Stop sharing pages |
 | `knowr sharing accept SPACE [--yes]` | [Accept a space](spaces.md#accept-a-space) that another device's knowr offers this one |
 | `knowr sharing decline SPACE` | Decline one, or leave one that you accepted |
-| `knowr sharing set automatic\|ask_first\|off\|default [--space SPACE] [--device DEVICE] [--yes]` | Choose [what happens](spaces.md#ask-first-or-share-nothing-more) to what a device learns about the pages it shares, or without `--space`, the default |
+| `knowr sharing set automatic\|ask_first\|off\|default [--space SPACE] [--device DEVICE] [--yes]` | Choose [what happens](spaces.md#ask-first-or-share-nothing-more) to what a device learns about the pages it shares. If that lets go what was held back, it shows it, and asks. Without `--space`, it changes the default |
 | `knowr sharing approve SPACE [CLAIM...] [--device DEVICE]` | Share what waits, or was kept back |
 | `knowr sharing keep SPACE CLAIM... [--device DEVICE]` | Keep claims back |
 | `knowr sharing delete SPACE [--yes]` | Delete a shared space. The pages stay where they came from |

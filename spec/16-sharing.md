@@ -21,15 +21,15 @@ A device shares pages of its own space, each with its subpages: `kiln-app.md`, a
 - **Their current claims** go, word for word: each one's ID, text, strength, the date it was recorded, and its valid time, under the page's path, title, and headings.
 - **Never** a source, a note, a file's path, what a claim said before, or a page's other text.
 - **Left out:** standing rules, archived claims, claims whose `valid_until` has passed, and those in which something, their page's title and headings included, looks like a secret by the rules of the device's own space. How many looked like a secret is shown.
-- **Email addresses and phone numbers** are redacted ([03-security.md](03-security.md#personal-data)).
+- **Email addresses and phone numbers** are redacted, in a page's path, title, and headings too ([03-security.md](03-security.md#personal-data)). In a path, the marker is words joined by hyphens, such as `redacted-phone-number`.
 
-`sharing.yaml` in the data folder (mode 0600), as [`sharing.schema.json`](../src/knowr/schemas/sharing.schema.json) describes, has for a device and a space: the pages, the mode if it isn't the default, each claim that's shared with the SHA-256 of what the space got, and the claims kept back. While it can't be read, nothing is shared.
+`sharing.yaml` in the data folder (mode 0600), as [`sharing.schema.json`](../src/knowr/schemas/sharing.schema.json) describes, has for a device and a space: the pages, the mode if it isn't the default, each claim that's shared, with the SHA-256 of the line that the space got and the path, title, and headings that it's under there, and the claims kept back. While it can't be read, nothing is shared.
 
-**Adding pages** takes a yes to what's on them. The request has the SHA-256 of each claim to share and the ID of each to keep back. If a claim on the pages is in neither, or changed since, it's refused with 409, and nothing is shared.
+**Adding pages** takes a yes to what's on them. The request has the ID of each claim to keep back, and for each one to share, the SHA-256 that it was shown with, of its line, path, title, and headings. If a claim on the pages is in neither, or changed since, it's refused with 409, and nothing is shared.
 
 ## When a page changes
 
-`mode` says what happens to a claim that's new or changed on a page that's shared:
+`mode` says what happens to a claim that's new or changed on a page that's shared, or whose path, title, or headings changed:
 
 | Mode | Shown as | What it does |
 |---|---|---|
@@ -39,8 +39,10 @@ A device shares pages of its own space, each with its subpages: `kiln-app.md`, a
 
 `sharing.mode` in `config.yaml` is for every device and space where nothing else is set, and `automatic` by default.
 
-- **A claim from another page,** one that was, or that replaced one that was, on a page the device doesn't share there, waits in `automatic` too, until it's shared.
-- **While a change waits,** or in `off`, the space keeps the text that was shared before.
+- **A claim from another page** waits in `automatic` too, until it's shared: one that was on a page the device doesn't share there, or that replaced one that was, or that one was merged into. For a claim that's shared already, only what happened since counts.
+- **While a change waits,** or in `off`, the space keeps the text that was shared before, under the path, title, and headings that it had.
+- **A page's new title** goes with the first claim that's shared under it.
+- **A change to `automatic`,** for a space or as the default, that would let go what was held back answers 409 with what would go in `confirm`, and is made once it's sent again with `confirm: true`. For the default, that's what the user's own devices hold back. A device of someone else's that holds something back keeps the mode it has now, as one of its own.
 - **A claim that goes from the page** goes from the space, in every mode.
 - **A claim that's kept back** stays back in every mode, and goes from the space if it was shared. So does whatever replaces it, or is merged with it, until that's shared itself.
 - **What waits** isn't kept anywhere: it's what's on the pages that isn't shared or kept back.
@@ -70,11 +72,15 @@ A knowr that's linked to another one ([15-copies.md](15-copies.md#links)) is off
 - **Pages added later** need no further yes.
 - **Declining,** or leaving a space that was accepted, deletes the copy, what the device shared there, and its picks. If the other knowr is away, it's told in a later round. A space that was declined can be accepted later.
 - **A space that's taken away** and given again is offered again.
+- **A yes is for one link.** The knowr that keeps the space forgets a device's answers when its client of type `link` is removed, gets a new token, or is joined by another.
+- **When only one side has a yes,** nothing goes. A knowr that's given a space it doesn't have as accepted, such as after it was restored from a backup, says so (`offered`, or `declined`). The other one then forgets the yes, takes out what the device shared there, and offers the space again.
 - **A device whose agents use this knowr directly** isn't asked, since nothing goes to another knowr.
 
 - **A yes is for one link.** The knowr that keeps the space forgets a device's answers when its client of type `link` is removed, gets a new token, or is joined by another.
 - **When only one side has a yes,** nothing goes. A knowr that's given a space it doesn't have as accepted, such as after it was restored from a backup, says so (`offered`, or `declined`). The other one then forgets the yes, takes out what the device shared there, and offers the space again.
 ## Over a link
+
+Which spaces a device shares with is in `links.yaml` and `sharing.yaml`, never only in the cache folder: without the cache, copies are fetched again, and nothing that's shared changes.
 
 A device with a knowr of its own shares with the spaces that a linked knowr keeps, as the device that knowr runs on. Which pages, which claims, and how are all decided there, and the other knowr has only the device's permissions in the space.
 

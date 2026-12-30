@@ -24,7 +24,7 @@ knowr sharing add Workshop pages/reference/glazes.md
 ```
 
 - **A page goes with its subpages,** and `me` keeps both.
-- **Claims go word for word,** without the notes and files they came from. Email addresses and phone numbers are redacted.
+- **Claims go word for word,** without the notes and files they came from. Email addresses and phone numbers are redacted, in a page's path too.
 - **Some never go:** standing rules, `policy` pages, claims that no longer hold, archived ones, and any that look like they have a secret. For rules on every device, use your [`user` space](#make-a-space-of-your-own-for-every-device).
 - **Each device can read the space, and add pages of its own,** or with `--read-only`, only read it. You can change that later under **Who gets it** on the space's page.
 - **When devices share the same page,** the space has it once, with what each says under its name.
@@ -51,9 +51,11 @@ A device whose agents use this knowr directly has nothing to accept, since nothi
 
 When you share a page, **Sharing** says what happens to what's learned about it later:
 
-- **Automatic,** as it starts out: it goes to the space by itself. What moves to the page from one that isn't shared waits for you first.
-- **Ask first:** each new or changed claim waits on the **Review** page. The space keeps what it had until you share it.
-- **Off:** nothing more goes. What the space has stays, unless it goes from your page.
+- **Automatic,** as it starts out: it goes to the space by itself, and so do new subpages. What moves to the page, or is merged into a claim on it, from a page that isn't shared waits for you first.
+- **Ask first:** each new or changed claim waits on the **Review** page, and so does one whose page, title, or heading changed. The space keeps what it had until you share it.
+- **Off:** nothing more goes, not even a new title or heading. What the space has stays as it is, unless it goes from your page.
+
+Before a change to Automatic, you see everything that was held back and would go now, and nothing goes until you say yes.
 
 ```bash
 knowr sharing set ask_first

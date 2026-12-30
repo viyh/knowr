@@ -2,9 +2,12 @@
 their claims go there. The space gets them word for word, and follows them."""
 
 import hashlib
+import json
+import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from functools import cached_property
 from pathlib import Path
 
 from knowr import personal, secrets
@@ -20,6 +23,8 @@ MODES = {AUTOMATIC: "Automatic", ASK_FIRST: "Ask first", OFF: "Off"}
 """What happens to what a device learns about the pages it shares, and what each way is called."""
 REDACTED = ("email", "phone")
 """The kinds of personal data that no shared space gets."""
+MARKER = re.compile(r"\[(redacted [a-z ]+)\]")
+"""What's in a line in place of personal data."""
 PAGES = "SELECT path, title FROM page WHERE kind <> 'policy' ORDER BY path"
 ON_PAGES = """
 SELECT v.claim_id, v.page, s.path, v.text, v.strength, v.recorded_from, v.valid_from, v.valid_until, v.claim_id IN (SELECT claim_id FROM can_rule)
@@ -32,7 +37,7 @@ VERSIONS = """
 WITH RECURSIVE line(id) AS (
     SELECT unnest(?::VARCHAR[]) UNION SELECT v.claim_id FROM fact_claim_version v JOIN line ON v.replaced_by = line.id WHERE v.recorded_to IS NULL
 )
-SELECT v.claim_id, v.page, v.text, v.recorded_from, v.valid_from, v.valid_until, coalesce(v.moved_from, []), CASE WHEN v.recorded_to IS NULL THEN v.replaced_by END
+SELECT v.claim_id, v.page, v.text, v.recorded_from, v.valid_from, v.valid_until, coalesce(v.moved_from, []), v.commit, CASE WHEN v.recorded_to IS NULL THEN v.replaced_by END
 FROM fact_claim_version v JOIN line ON v.claim_id = line.id ORDER BY v.recorded_from, v.recorded_to NULLS LAST
 """
 WENT = """
@@ -41,11 +46,21 @@ SELECT DISTINCT page FROM current_claim WHERE claim_id IN (SELECT claim_id FROM 
 
 
 class SharingError(Exception):
-    """A change to what's shared that's refused, with its HTTP status."""
+    """A change to what's shared that's refused, with its HTTP status and, when a person can confirm it, what it would do."""
 
-    def __init__(self, status: int, message: str):
-        self.status = status
+    def __init__(self, status: int, message: str, confirm: list[str] | None = None):
+        self.status, self.confirm = status, confirm
         super().__init__(message)
+
+
+@dataclass(frozen=True)
+class Got:
+    """What a shared space got of a claim: the SHA-256 of its line, and the page, title, and headings that it's under there."""
+
+    sha256: str
+    page: str
+    title: str
+    section: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -68,19 +83,35 @@ class Shared:
         when = ", ".join(f"{word} {day}" for word, day in (("from", self.valid_from), ("until", self.valid_until)) if day)
         return redacted(self.text) + (f" ({when})" if when else "")
 
+    @cached_property
+    def got(self) -> Got:
+        """What the space gets of it."""
+        return Got(hashlib.sha256(self.line.encode()).hexdigest(), redacted_path(self.page), redacted(self.title), tuple(map(redacted, self.section)))
+
     @property
     def sha256(self) -> str:
-        return hashlib.sha256(self.line.encode()).hexdigest()
+        """What tells whether it's as a person saw it: its line, and the page, title, and headings that it's under."""
+        got = self.got
+        return hashlib.sha256(json.dumps([got.sha256, got.page, got.title, got.section], ensure_ascii=False).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Version:
+    """What a claim said for a while, the commit that it said it from, and the pages that it was on."""
+
+    claim: Shared
+    commit: str = ""
+    pages: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Decided:
-    """What was decided about a device and a space: the pages it shares there, the SHA-256 of each claim that's shared, and
-    the claims kept back, by their IDs. mode is what happens to what's learned later, or None for the default."""
+    """What was decided about a device and a space: the pages it shares there, what the space got of each claim that's
+    shared, and the claims kept back, by their IDs. mode is what happens to what's learned later, or None for the default."""
 
     mode: str | None = None
     pages: tuple[str, ...] = ()
-    shared: Mapping[str, str] = field(default_factory=dict)
+    shared: Mapping[str, Got] = field(default_factory=dict)
     kept: frozenset[str] = frozenset()
 
 
@@ -97,30 +128,33 @@ class Sorted:
 @dataclass(frozen=True)
 class Found:
     """What a device's own space has on the pages that it shares: the claims, in the order of the pages, every version of
-    each, the oldest first, and of what it replaced, which claims each one replaced, and every page that each was on. secret and rules count the claims
-    left out since something in them looks like a secret, and since they're standing rules."""
+    each, the oldest first, and of what it replaced, or what was merged into it, and which claims those are. The last
+    version of one that was replaced is from when it was. secret and rules count the claims left out since something in them
+    looks like a secret, and since they're standing rules."""
 
     pages: tuple[str, ...] = ()
     claims: list[Shared] = field(default_factory=list)
-    versions: Mapping[str, list[Shared]] = field(default_factory=dict)
+    versions: Mapping[str, list[Version]] = field(default_factory=dict)
     replaced: Mapping[str, list[str]] = field(default_factory=dict)
-    was_on: Mapping[str, set[str]] = field(default_factory=dict)
     secret: int = 0
     rules: int = 0
 
     def sorted(self, mode: str, decided: Decided) -> Sorted:
         """What happens to each claim. One that replaced a claim that was kept back is kept back as well, unless it's been
-        shared since. One that came from a page that isn't shared waits, whatever the mode. While a change waits, the
-        space keeps what was shared before it."""
+        shared since. One with something in it from a page that isn't shared waits, whatever the mode. While a change waits,
+        the space keeps what was shared before it, where it was. A page has its new title there once any claim is shared
+        under it."""
         shared: dict[str, Shared] = {}
         waiting, kept = [], []
+        titles = {claim.got.page: claim.got.title for claim in self.claims if mode == AUTOMATIC or (got := decided.shared.get(claim.id)) and (got.page, got.title) == (claim.got.page, claim.got.title)}
+        decided = replace(decided, shared={claim: replace(got, title=titles.get(got.page, got.title)) for claim, got in decided.shared.items()})
         for claim in self.claims:
             if self._kept(claim.id, decided, set()):
                 kept.append(claim)
-            elif decided.shared.get(claim.id) == claim.sha256 or (mode == AUTOMATIC and not self._from_elsewhere(claim.id, decided, set())):
+            elif decided.shared.get(claim.id) == claim.got or (mode == AUTOMATIC and not self._from_elsewhere(claim.id, decided, set())):
                 shared[claim.id] = claim
             else:
-                before = [replace(claim, id=one.id, text=one.text, recorded=one.recorded, valid_from=one.valid_from, valid_until=one.valid_until) for one in self._before(claim.id, decided, set())]
+                before = [replace(one, strength=claim.strength) for one in self._before(claim.id, decided, set())]
                 shared |= {one.id: one for one in before}
                 if mode != OFF:
                     waiting.append((claim, before))
@@ -130,23 +164,43 @@ class Found:
         seen.add(claim)
         if claim in decided.kept:
             return True
-        if claim in decided.shared and decided.shared[claim] == self.versions[claim][-1].sha256:
+        if claim in decided.shared and decided.shared[claim].sha256 == self.versions[claim][-1].claim.got.sha256:
             return False
         return any(self._kept(one, decided, seen) for one in self.replaced.get(claim, ()) if one not in seen)
 
     def _from_elsewhere(self, claim: str, decided: Decided, seen: set[str]) -> bool:
-        """Whether a claim, or one it replaced, was on a page that isn't shared, and hasn't been shared since."""
+        """Whether a claim, or one it replaced or that was merged into it, was on a page that isn't shared, going by what
+        happened since it was last shared."""
         seen.add(claim)
-        if claim in decided.shared:
-            return False
-        return not all(holds(self.pages, page) for page in self.was_on[claim]) or any(self._from_elsewhere(one, decided, seen) for one in self.replaced.get(claim, ()) if one not in seen)
+        at = self._last_shared(claim, decided)
+        if not all(holds(self.pages, page) for version in self.versions[claim][at + 1 :] for page in version.pages):
+            return True
+        return any(self._from_elsewhere(one, decided, seen) for one in self._joined(claim, at) if one not in seen)
 
     def _before(self, claim: str, decided: Decided, seen: set[str]) -> list[Shared]:
-        """What was shared last of a claim, or else of those it replaced."""
+        """What was shared last of a claim, and of those it replaced or that were merged into it since, where they are in the
+        space."""
         seen.add(claim)
-        if claim in decided.shared:
-            return [version for version in self.versions[claim] if version.sha256 == decided.shared[claim]][:1]
-        return [version for one in self.replaced.get(claim, ()) if one not in seen for version in self._before(one, decided, seen)]
+        at = self._last_shared(claim, decided)
+        found = []
+        if at >= 0:
+            got = decided.shared[claim]
+            found = [replace(self.versions[claim][at].claim, page=got.page, title=got.title, section=got.section)]
+        return found + [version for one in self._joined(claim, at) if one not in seen for version in self._before(one, decided, seen)]
+
+    def _last_shared(self, claim: str, decided: Decided) -> int:
+        """Which version of a claim was shared last, or -1 if none was."""
+        got = decided.shared.get(claim)
+        return max((at for at, version in enumerate(self.versions[claim]) if got and version.claim.got.sha256 == got.sha256), default=-1)
+
+    def _joined(self, claim: str, at: int) -> list[str]:
+        """The claims that a claim replaced, or that were merged into it, since this version of it."""
+        joined = self.replaced.get(claim, [])
+        if at < 0:
+            return joined
+        *_, version = held = self.versions[claim][: at + 1]
+        ends, commits = {one: self.versions[one][-1] for one in joined}, {one.commit for one in held}
+        return [one for one in joined if ends[one].commit not in commits and ends[one].claim.recorded >= version.claim.recorded]
 
 
 class Sharing:
@@ -167,8 +221,8 @@ class Sharing:
         """Has what a device learns go to a space this way, or with None, as by default."""
         self._change(device, space, lambda held: replace(held, mode=mode))
 
-    def add(self, device: str, space: str, pages: Iterable[str], share: Mapping[str, str], keep: Collection[str]) -> None:
-        """Shares pages with a space, with these claims on them, each with its SHA-256, and keeps the others back."""
+    def add(self, device: str, space: str, pages: Iterable[str], share: Iterable[Shared], keep: Collection[str]) -> None:
+        """Shares pages with a space, with these claims on them, and keeps the others back."""
         self._change(device, space, lambda held: _with(replace(held, pages=_topmost((*held.pages, *pages))), share, keep))
 
     def take(self, device: str, space: str, pages: Collection[str]) -> None:
@@ -179,17 +233,16 @@ class Sharing:
         """Shares a page by the path that it has now."""
         self._change(device, space, lambda held: replace(held, pages=tuple(dict.fromkeys(to if one == page else one for one in held.pages))))
 
-    def decide(self, device: str, space: str, share: Mapping[str, str], keep: Collection[str]) -> None:
-        """Shares claims, by their IDs, each with its SHA-256, and keeps others back."""
+    def decide(self, device: str, space: str, share: Iterable[Shared], keep: Collection[str]) -> None:
+        """Shares claims, and keeps others back, by their IDs."""
         self._change(device, space, lambda held: _with(held, share, keep))
 
     def sent(self, device: str, space: str, claims: Iterable[Shared], seen: Decided) -> None:
         """Notes the claims that the space got, which leaves what was decided since seen as it is."""
 
         def noted(held: Decided) -> Decided:
-            since = {claim: sha256 for claim, sha256 in held.shared.items() if seen.shared.get(claim) != sha256}
-            got = {claim.id: claim.sha256 for claim in claims if claim.id not in held.kept}
-            return replace(held, shared={**got, **since})
+            since = {claim: got for claim, got in held.shared.items() if seen.shared.get(claim) != got}
+            return replace(held, shared={**{claim.id: claim.got for claim in claims if claim.id not in held.kept}, **since})
 
         self._change(device, space, noted)
 
@@ -224,17 +277,20 @@ def _topmost(pages: Iterable[str]) -> tuple[str, ...]:
     return tuple(page for page in found if not holds((other for other in found if other != page), page))
 
 
-def _with(held: Decided, share: Mapping[str, str], keep: Collection[str]) -> Decided:
-    shared = {claim: sha256 for claim, sha256 in {**held.shared, **share}.items() if claim not in keep}
-    return replace(held, shared=shared, kept=held.kept.difference(share).union(keep))
+def _with(held: Decided, share: Iterable[Shared], keep: Collection[str]) -> Decided:
+    given = {claim.id: claim.got for claim in share}
+    shared = {claim: got for claim, got in {**held.shared, **given}.items() if claim not in keep}
+    return replace(held, shared=shared, kept=held.kept.difference(given).union(keep))
 
 
 def _decided(entry: dict) -> Decided:
-    return Decided(entry.get("mode"), tuple(entry.get("pages") or ()), {one["claim"]: one["sha256"] for one in entry.get("shared") or ()}, frozenset(entry.get("kept_back") or ()))
+    shared = {one["claim"]: Got(one["sha256"], one["page"], one["title"], tuple(one.get("section") or ())) for one in entry.get("shared") or ()}
+    return Decided(entry.get("mode"), tuple(entry.get("pages") or ()), shared, frozenset(entry.get("kept_back") or ()))
 
 
 def _entry(device: str, space: str, decided: Decided) -> dict:
-    found = {"device": device, "space": space, "mode": decided.mode, "pages": list(decided.pages), "shared": [{"claim": claim, "sha256": sha256} for claim, sha256 in sorted(decided.shared.items())], "kept_back": sorted(decided.kept)}
+    shared = [{"claim": claim, "sha256": got.sha256, "page": got.page, "title": got.title, **({"section": list(got.section)} if got.section else {})} for claim, got in sorted(decided.shared.items())]
+    found = {"device": device, "space": space, "mode": decided.mode, "pages": list(decided.pages), "shared": shared, "kept_back": sorted(decided.kept)}
     return {name: value for name, value in found.items() if value}
 
 
@@ -268,16 +324,14 @@ def on_pages(space: Space, index: Index, pages: Sequence[str], today: date | Non
             if not (can_rule and claim_kind(page_kind(page), section or ()) == "policy")
         ]
         found = snapshot.con.execute(VERSIONS, [[claim.id for claim in claims]]).fetchall() if claims else []
-    versions: dict[str, list[Shared]] = {}
+    versions: dict[str, list[Version]] = {}
     replaced: dict[str, list[str]] = {}
-    was_on: dict[str, set[str]] = {}
-    for claim, page, text, recorded, valid_from, valid_until, before, by in found:
-        was_on.setdefault(claim, set()).update((page, *before))
-        versions.setdefault(claim, []).append(Shared(claim, page, text, recorded, valid_from, valid_until))
+    for claim, page, text, recorded, valid_from, valid_until, before, commit, by in found:
+        versions.setdefault(claim, []).append(Version(Shared(claim, page, text, recorded, valid_from, valid_until), commit, (page, *before)))
         if by:
             replaced.setdefault(by, []).append(claim)
     clean = _without_secrets(space, claims)
-    return Found(tuple(pages), clean, versions, replaced, was_on, len(claims) - len(clean), len(rows) - len(claims))
+    return Found(tuple(pages), clean, versions, replaced, len(claims) - len(clean), len(rows) - len(claims))
 
 
 def titles(index: Index) -> dict[str, str]:
@@ -322,18 +376,23 @@ def redacted(text: str) -> str:
     return personal.redact(text, [hit for hit in personal.find(text) if hit.kind in REDACTED])
 
 
+def redacted_path(path: str) -> str:
+    """A page's path without that personal data."""
+    return MARKER.sub(lambda marker: marker[1].replace(" ", "-"), redacted(path.removesuffix(".md"))) + ".md"
+
+
 def listed(claims: Iterable[Shared]) -> list[dict]:
     """The pages with these claims, as a shared space gets them: their paths, titles, and headings, and each claim's ID, text,
     strength, and dates."""
     pages: dict[str, dict] = {}
     places: dict[tuple[str, tuple[str, ...]], list[dict]] = {}
     for claim in claims:
-        recorded, section = claim.recorded.isoformat(timespec="seconds"), tuple(map(redacted, claim.section))
-        page = pages.setdefault(claim.page, {"path": claim.page, "title": redacted(claim.title), "changed": recorded, "sections": []})
+        recorded, got = claim.recorded.isoformat(timespec="seconds"), claim.got
+        page = pages.setdefault(got.page, {"path": got.page, "title": got.title, "changed": recorded, "sections": []})
         page["changed"] = max(page["changed"], recorded)
-        if (claim.page, section) not in places:
-            places[claim.page, section] = []
-            page["sections"].append({"path": list(section), "claims": places[claim.page, section]})
+        if (got.page, got.section) not in places:
+            places[got.page, got.section] = []
+            page["sections"].append({"path": list(got.section), "claims": places[got.page, got.section]})
         when = {name: value for name, value in (("from", claim.valid_from), ("until", claim.valid_until)) if value}
-        places[claim.page, section].append({"id": claim.id, "text": redacted(claim.text), "strength": claim.strength, "recorded": recorded, **when})
+        places[got.page, got.section].append({"id": claim.id, "text": redacted(claim.text), "strength": claim.strength, "recorded": recorded, **when})
     return list(pages.values())

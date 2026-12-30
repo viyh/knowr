@@ -1733,7 +1733,7 @@ def cmd_sharing(args: argparse.Namespace) -> int:
         found = client.post("admin", "sharing", body={**body, "take": args.pages})
         print(f"{found['device']} no longer shares {_joined(args.pages)} with {found['space']}.")
     elif args.action == "set":
-        found = client.post("admin", "sharing", body={**body, "mode": None if args.mode == "default" else args.mode})
+        found = _confirmed(client, args.yes, "admin", "sharing", body={**body, "mode": None if args.mode == "default" else args.mode})
         print(f"{found['device']} shares with {found['space']}: {_mode_name(found['mode'])}." + (f" Nothing goes there now, since {found['not_shared']}." if found["not_shared"] else f" Waiting for you: {len(found['waiting'])}." if found["waiting"] else ""))
     elif args.action == "keep":
         found = client.post("admin", "sharing", body={**body, "keep": args.claims})
@@ -1838,11 +1838,16 @@ def _show_sharing(found: dict) -> int:
             if claims:
                 print(f"  {words}:")
             for claim in claims:
-                print(f"    {claim['claim']}  {claim['text']}" + "".join(f"\n             Shared before: {before}" for before in claim.get("before", ())))
+                print(f"    {claim['claim']}  {claim['text']}" + "".join(f"\n             Shared before{'' if before['at'] == claim['at'] else f' ({_placed(before)})'}: {before['text']}" for before in claim.get("before", ())))
     if any(one["waiting"] for one in found["sharing"]):
         print("\nTo share what waits: knowr sharing approve SPACE [CLAIM...]. To keep one back: knowr sharing keep SPACE CLAIM.")
     _show_declined(found["offers"])
     return 0
+
+
+def _placed(claim: dict) -> str:
+    """The page and headings that a claim is under in a shared space."""
+    return " > ".join((claim["at"]["title"], *claim["at"]["section"])) + f", {claim['at']['page']}"
 
 
 def _show_declined(offers: list[dict]) -> None:

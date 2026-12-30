@@ -78,6 +78,15 @@ export async function reviewView(chosen) {
 /** What the Review page calls a device's claims that wait for a space. */
 export const sharingId = (item) => `${item.device_id}-${item.space_id}`;
 
+/** The page and headings that a claim is under in a shared space. */
+const placed = (at) => [at.title, ...at.section].join(" > ");
+/** Where a claim is now, if sharing it moves it or gives its page another name. */
+const moved = (claim) => {
+  const [{ at }] = claim.before;
+  if (claim.before.length > 1 || JSON.stringify(at) === JSON.stringify(claim.at)) return "";
+  return placed(at) === placed(claim.at) ? `, which is on ${at.page}` : `, which is under ${placed(at)}`;
+};
+
 /** The claims on a device that wait until they're shared with a space, all of them ticked. */
 function toDecide(item) {
   const boxes = item.waiting.map((claim) => h("input", { type: "checkbox", value: claim.claim, checked: true, onchange: () => show() }));
@@ -98,8 +107,8 @@ function toDecide(item) {
   return h("article", { class: "change" },
     heading(`Share in ${item.space}?`, ["What ", item.device, " learned about pages it shares there. Every device that gets ", h("a", { href: link("shared", item.space_id) }, item.space), " would have it."]),
     h("ul", { class: "to-share" }, item.waiting.map((claim, place) => h("li", null, h("label", null, boxes[place], h("span", null,
-      h("span", { class: "words" }, claim.before.length === 1 ? difference(claim.before[0], claim.text) : inline(claim.text)),
-      h("small", { class: "faint" }, titleOf(claim.page), claim.before.length > 0 && ", changes what's shared now")))))),
+      h("span", { class: "words" }, claim.before.length === 1 && claim.before[0].text !== claim.text ? difference(claim.before[0].text, claim.text) : inline(claim.text)),
+      h("small", { class: "faint" }, placed(claim.at), claim.before.length > 0 && `, changes what's shared now${moved(claim)}`)))))),
     h("footer", { class: "actions" }, h("div", { class: "buttons" }, share, keep), h("p", { class: "faint" }, `What you don't share stays on ${item.device}, and so does whatever replaces it. You can still share it from the shared space's page.`)));
 }
 

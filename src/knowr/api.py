@@ -971,8 +971,9 @@ async def show_sharing(request: Request) -> JSONResponse:
 @records("sharing", "save")
 async def change_sharing(request: Request) -> JSONResponse:
     """Shares pages of one of the user's own devices with a space, or takes them out, or says what happens to what the
-    device learns about them, or shares claims on them or keeps them back."""
-    service, body = _service(request), _fields(await _body(request), {"device": (str,), "space": (str,), "mode": (str,), "add": (list,), "take": (list,), "share": (dict,), "keep": (list,)})
+    device learns about them, or shares claims on them or keeps them back. A mode that lets go what was held back has to be
+    confirmed."""
+    service, body = _service(request), _fields(await _body(request), {"device": (str,), "space": (str,), "mode": (str,), "confirm": (bool,), "add": (list,), "take": (list,), "share": (dict,), "keep": (list,)})
     add, take, share, keep = body.get("add") or [], body.get("take") or [], body.get("share") or {}, body.get("keep") or []
     if not body.get("space") or ("mode" in body) + bool(take) + bool(add or share or keep) != 1:
         raise ApiError(400, "say which space, and either a mode, the pages to take out, or the pages to add and which claims to share and to keep")
@@ -984,7 +985,7 @@ async def change_sharing(request: Request) -> JSONResponse:
     record.targets = [device.id, device.label]
     record.pages, record.claims = [*add, *take], [*share, *keep]
     if "mode" in body:
-        found = await run_in_threadpool(exchange.set_mode, device, body["space"], body["mode"])
+        found = await run_in_threadpool(exchange.set_mode, device, body["space"], body["mode"], bool(body.get("confirm")))
     elif take:
         record.mode = "remove"
         found = await run_in_threadpool(exchange.take, device, body["space"], take)
@@ -1536,7 +1537,9 @@ async def save_settings(request: Request) -> JSONResponse:
     body = _fields(await _body(request), {"settings": (dict,), "versions": (dict,), "confirm": (bool,)})
     if any(key.startswith("instance.") for key in body.get("settings") or {}) and not caller.may(ADMIN):
         raise ApiError(403, "only an administrator can change settings for the whole knowr")
-    found = await run_in_threadpool(settings.save, service.instance, space, body.get("settings") or {}, body.get("versions") or {}, bool(body.get("confirm")))
+    shares, confirmed = (body.get("settings") or {}).get("instance.sharing.mode") == sharing.AUTOMATIC, bool(body.get("confirm"))
+    held = await run_in_threadpool(service.exchange.automatic_by_default, _user(caller), confirmed) if shares else []
+    found = await run_in_threadpool(settings.save, service.instance, space, body.get("settings") or {}, body.get("versions") or {}, confirmed, held)
     _record(request).targets = list(body["settings"])
     if any(key.startswith("instance.search.") for key in body.get("settings") or {}):
         service.read_again()

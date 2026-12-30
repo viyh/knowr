@@ -18,7 +18,7 @@ from knowr.instance import Space, SpaceError
 from knowr.links import Remote, Send
 from knowr.permissions import ASK, IN_SPACE, LINK, TELL
 from knowr.shared import LINKED, PRESET, SharedSpace, digest, received
-from knowr.sharing import SharingError
+from knowr.sharing import AUTOMATIC, SharingError
 from knowr.users import User
 
 if TYPE_CHECKING:
@@ -99,7 +99,7 @@ class Exchange:
     def _all_shared(self, device: Device, decided: sharing.Decided, page: str) -> bool:
         """Whether everything on a page is shared already, or was kept back."""
         found = self._found(device, (page,))
-        return bool(found.claims) and all(claim.id in decided.kept or decided.shared.get(claim.id) == claim.sha256 for claim in found.claims)
+        return bool(found.claims) and all(claim.id in decided.kept or ((got := decided.shared.get(claim.id)) and got.sha256 == claim.got.sha256) for claim in found.claims)
 
     def _fill(self, space: SharedSpace) -> dict:
         """Brings a space's index up to date with what devices share there, and returns all of it as a copy."""
@@ -345,7 +345,8 @@ class Exchange:
         found = self._on(device, pages)
         listed: dict[str, dict] = {}
         for claim in found.claims:
-            listed.setdefault(claim.page, {"path": claim.page, "title": sharing.redacted(claim.title), "claims": []})["claims"].append({**_shown(claim), "kept_back": claim.id in decided.kept})
+            got = claim.got
+            listed.setdefault(got.page, {"path": got.page, "title": got.title, "claims": []})["claims"].append({**_shown(claim), "kept_back": claim.id in decided.kept})
         return {"device": device.label, "device_id": device.id, "pages": list(listed.values()), "secret": found.secret, "rules": found.rules}
 
     def _on(self, device: Device, pages: Sequence[str]) -> sharing.Found:
@@ -362,8 +363,8 @@ class Exchange:
         that they don't. Everything on the pages has to be in one of them."""
         with self._round:
             space, _ = self._can_share(device, which)
-            self._seen(self._on(device, pages), share, keep, whole=True)
-            self._service.sharing.add(device.id, space, pages, share, keep)
+            seen = self._seen(self._on(device, pages), share, keep, whole=True)
+            self._service.sharing.add(device.id, space, pages, seen, keep)
             return self._after(device, space)
 
     def take(self, device: Device, which: str, pages: Sequence[str]) -> dict:
@@ -383,21 +384,48 @@ class Exchange:
         back."""
         with self._round:
             space, _ = self._shares_with(device, which)
-            self._seen(self._found(device, self._service.sharing.decided(device.id, space).pages), share, keep)
-            self._service.sharing.decide(device.id, space, share, keep)
+            seen = self._seen(self._found(device, self._service.sharing.decided(device.id, space).pages), share, keep)
+            self._service.sharing.decide(device.id, space, seen, keep)
             return self._after(device, space)
 
-    def set_mode(self, device: Device, which: str, mode: str | None) -> dict:
+    def set_mode(self, device: Device, which: str, mode: str | None, confirmed: bool = False) -> dict:
         """Says what happens to what a device learns about the pages it shares with a space, or with no mode, that it's the
-        default."""
+        default. What was held back and would go now has to be confirmed."""
         with self._round:
-            space, _ = self._shares_with(device, which)
+            space, name = self._shares_with(device, which)
+            if not confirmed and (mode or self._service.sharing.default()) == AUTOMATIC and (held := self._held(device, space)):
+                raise SharingError(409, "confirm this change first", _would_go(device, name, held))
             self._service.sharing.set_mode(device.id, space, mode)
             return self._after(device, space)
 
+    def _held(self, device: Device, space: str) -> list[sharing.Shared]:
+        """The claims on a device's shared pages that a space would get, or get anew, if it got them automatically."""
+        decided = self._service.sharing.decided(device.id, space)
+        found = self._found(device, decided.pages)
+        now = {claim.id: claim.got for claim in self._sorted(device, space, decided).shared}
+        return [claim for claim in found.sorted(AUTOMATIC, decided).shared if now.get(claim.id) != claim.got]
+
+    def automatic_by_default(self, user: User, confirmed: bool = False) -> list[str]:
+        """What a user's devices have held back that would go now if sharing were automatic by default. Once that's
+        confirmed, the devices of others that hold something back keep the way they share now."""
+        service, default, lines = self._service, self._service.sharing.default(), []
+        if default == AUTOMATIC:
+            return []
+        with self._round:
+            devices, names = {device.id: device for device in service.devices.all()}, service.shared.names() | {remote.id: remote.name for remote in service.links.remotes()}
+            for key, space in service.sharing.pairs():
+                device = devices.get(key)
+                if device is None or service.sharing.decided(key, space).mode or not (held := self._held(device, space)):
+                    continue
+                if device.user == user.id:
+                    lines += _would_go(device, names.get(space, "a shared space"), held)
+                elif confirmed:
+                    service.sharing.set_mode(key, space, default)
+        return lines
+
     @staticmethod
-    def _seen(found: sharing.Found, share: Mapping[str, str], keep: Collection[str], whole: bool = False) -> None:
-        """Raises unless these claims are as the person saw them, and with whole, are all there are."""
+    def _seen(found: sharing.Found, share: Mapping[str, str], keep: Collection[str], whole: bool = False) -> list[sharing.Shared]:
+        """The claims to share. Raises unless these claims are as the person saw them, and with whole, are all there are."""
         there = {claim.id: claim.sha256 for claim in found.claims}
         for claim in (*share, *keep):
             if claim not in there:
@@ -405,6 +433,7 @@ class Exchange:
         changed = [claim for claim, sha256 in share.items() if there[claim] != sha256] + [claim for claim in there if whole and claim not in share and claim not in keep]
         if changed:
             raise SharingError(409, f"{', '.join(changed)} changed since you looked; look again")
+        return [claim for claim in found.claims if claim.id in share]
 
     def _after(self, device: Device, space: str) -> dict:
         """How a device shares with a space once that changed, which one that's kept here has already."""
@@ -469,14 +498,24 @@ class Exchange:
         return {
             "device": device.label, "device_id": device.id, "here": device.here, "space": kept.name if kept else remote.name if remote else space, "space_id": space, "kept_on": remote.kept_on if remote else None,
             "mode": decided.mode or service.sharing.default(), "set": decided.mode is not None, "not_shared": why, "problem": self._refused.get((device.id, space)), "secret": found.secret,
-            "pages": [{"path": path, "title": titles.get(path, path), "gone": path in gone, "went": [{"path": to, "title": titles.get(to, to)} for to in gone.get(path, ())]} for path in decided.pages],
+            "pages": [{"path": path, "there": sharing.redacted_path(path), "title": titles.get(path, path), "gone": path in gone, "went": [{"path": to, "title": titles.get(to, to)} for to in gone.get(path, ())]} for path in decided.pages],
             "shared": [_shown(claim) for claim in page.shared], "kept_back": [_shown(claim) for claim in page.kept],
-            "waiting": [{**_shown(claim), "before": [one.line for one in before]} for claim, before in page.waiting],
+            "waiting": [{**_shown(claim), "before": [{"text": one.line, "at": _at(one)} for one in before]} for claim, before in page.waiting],
         }  # fmt: skip
 
 
 def _shown(claim: sharing.Shared) -> dict:
-    return {"claim": claim.id, "page": claim.page, "section": [sharing.redacted(heading) for heading in claim.section], "text": claim.line, "sha256": claim.sha256}
+    return {"claim": claim.id, "page": claim.page, "at": _at(claim), "text": claim.line, "sha256": claim.sha256}
+
+
+def _at(claim: sharing.Shared) -> dict:
+    """Where a claim is in a shared space."""
+    return {"page": claim.got.page, "title": claim.got.title, "section": list(claim.got.section)}
+
+
+def _would_go(device: Device, space: str, claims: Sequence[sharing.Shared]) -> list[str]:
+    """What a person sees before a space gets what was held back from it."""
+    return [f"{space} gets this from {device.label} now:", *(f"{' > '.join((claim.got.title, *claim.got.section))}: {claim.line}" for claim in claims)]
 
 
 def _about(index: Index, kind: str) -> dict:

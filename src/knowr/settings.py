@@ -7,7 +7,7 @@ import copy
 import hashlib
 import re
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -98,15 +98,15 @@ def show(instance: Instance, space: Space) -> dict:
     return {"settings": found, "files": shown}
 
 
-def save(instance: Instance, space: Space, values: dict[str, Any], versions: dict[str, str], confirmed: bool) -> dict:
-    """Changes settings, all of them or none, and returns what show does."""
+def save(instance: Instance, space: Space, values: dict[str, Any], versions: dict[str, str], confirmed: bool, more: Sequence[str] = ()) -> dict:
+    """Changes settings, all of them or none, and returns what show does. more has what else a person has to confirm."""
     unknown = sorted(set(values) - set(SETTINGS))
     if unknown:
         raise SettingsError(400, f"there's no setting named {unknown[0]!r} to change here")
     if not values:
         raise SettingsError(400, "name a setting to change")
     with space.repo.write_lock(), edit.LOCK:
-        texts, warnings, notes = {}, [], []
+        texts, warnings, notes = {}, [*more], []
         for name in dict.fromkeys(key.partition(".")[0] for key in values):
             file = FILES[name]
             text = _text(instance, space, file)

@@ -23,14 +23,17 @@
           "agreed": {"type": "string", "deprecated": true, "description": "Ignored."},
           "shared": {
             "type": "array",
-            "description": "The claims that are shared, each with the SHA-256 of the line that the space gets.",
+            "description": "The claims that are shared, each with the SHA-256 of the line that the space got, and the page, title, and headings that it's under there.",
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["claim", "sha256"],
+              "required": ["claim", "sha256", "page", "title"],
               "properties": {
                 "claim": {"$ref": "#/$defs/claim"},
-                "sha256": {"type": "string", "title": "64 hex characters", "pattern": "^[0-9a-f]{64}$"}
+                "sha256": {"type": "string", "title": "64 hex characters", "pattern": "^[0-9a-f]{64}$"},
+                "page": {"type": "string", "title": "a page's path", "minLength": 1},
+                "title": {"type": "string"},
+                "section": {"type": "array", "items": {"type": "string"}}
               }
             }
           },

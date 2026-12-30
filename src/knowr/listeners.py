@@ -53,8 +53,8 @@ EVENT_WAIT = 5
 """Seconds that such an event has to arrive."""
 
 
-async def _settings_error(request: Request, error: Exception) -> JSONResponse:
-    assert isinstance(error, settings.SettingsError)
+async def _confirmable(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, (settings.SettingsError, SharingError))
     return JSONResponse({"error": str(error)} | ({"confirm": error.confirm} if error.confirm else {}), error.status)
 
 
@@ -81,7 +81,7 @@ async def _rejected(request: Request, error: Exception) -> JSONResponse:
 
 
 async def _status_error(request: Request, error: Exception) -> JSONResponse:
-    assert isinstance(error, (distill.DistillError, review.ReviewError, SharingError))
+    assert isinstance(error, (distill.DistillError, review.ReviewError))
     return _error(error.status, str(error))
 
 
@@ -130,7 +130,7 @@ async def _server_error(request: Request, error: Exception) -> JSONResponse:
 
 
 EXCEPTION_HANDLERS = {
-    settings.SettingsError: _settings_error,
+    settings.SettingsError: _confirmable,
     ApiError: _api_error,
     HTTPException: _http_error,
     intake.SourceRejected: _rejected,
@@ -152,7 +152,7 @@ EXCEPTION_HANDLERS = {
     SpaceError: _not_found,
     distill.DistillError: _status_error,
     review.ReviewError: _status_error,
-    SharingError: _status_error,
+    SharingError: _confirmable,
     WorksheetError: _conflict,
     Exception: _server_error,
 }

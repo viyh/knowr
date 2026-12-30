@@ -11,7 +11,7 @@ from knowr.instance import SpaceError
 from knowr.operations import Base
 from knowr.permissions import IN_SPACE
 from knowr.service import StartError
-from knowr.sharing import Decided, Found, Shared, SharingError, holds
+from knowr.sharing import Decided, Found, Shared, SharingError, Version, holds, redacted_path
 from tests.conftest import serving
 from tests.test_index import commit
 from tests.test_operations import skip_rest
@@ -77,15 +77,30 @@ class Sharing:
         change = self.tell(space, f"{text}\n")
         return self.distill(space, change, {"op": "replace_claim", "claim": claim, "text": text, "sources": [cite(1)], "reason": "It moved.", "valid_from": None})["added"]
 
-    def move(self, space, page: str, *claims: str) -> None:
+    def move(self, space, page: str, *claims: str, section: str = "Setup") -> None:
         """Moves claims to a page, which goes from where they were if nothing is left there, as defrag does."""
+        start = [] if (space.root / page).exists() else [{"op": "create_page", "page": page, "kind": "reference", "title": "Wheel app", "sections": [section], "keywords": None}]
+        self.defrag(space, *start, {"op": "move_claims", "claims": list(claims), "page": page, "section": section})
+
+    def merge(self, space, text: str, *claims: str) -> None:
+        """Merges claims into the first of them, as defrag does."""
+        self.defrag(space, {"op": "merge_claims", "claims": list(claims), "text": text})
+
+    def defrag(self, space, *operations: dict) -> None:
         repo = space.repo
-        start = [] if (space.root / page).exists() else [{"op": "create_page", "page": page, "kind": "reference", "title": "Wheel app", "sections": ["Setup"], "keywords": None}]
         with repo.write_lock():
             main = repo.resolve(changes.MAIN)
-            applied = defrag.apply(Base.load(repo, main), [*start, {"op": "move_claims", "claims": list(claims), "page": page, "section": "Setup"}])
+            applied = defrag.apply(Base.load(repo, main), list(operations))
             files = {path: text.encode() for path, text in applied.texts.items()} | dict.fromkeys(applied.gone)
             review.fast_forward(space, repo.make_commit(main, files, "Moved claims\n\nKnowr-Decision: auto\n", datetime.now().astimezone().replace(microsecond=0).isoformat()))
+        self.service.refresh(space)
+
+    def rewrite(self, space, page: str, old: str, new: str) -> None:
+        """Changes a page's own words, such as its title or a heading."""
+        path = space.root / page
+        text = path.read_text()
+        assert old in text
+        commit(space, {page: text.replace(old, new)})
         self.service.refresh(space)
 
     def drop(self, space, claim: str) -> None:
@@ -102,9 +117,9 @@ class Sharing:
     def share(self) -> None:
         self.exchange.gather()
 
-    def mode(self, mode: str | None) -> None:
+    def mode(self, mode: str | None, confirmed: bool = True) -> None:
         """Sets how knowr's own device shares with the space."""
-        self.exchange.set_mode(self.here, self.space.id, mode)
+        self.exchange.set_mode(self.here, self.space.id, mode, confirmed)
 
     def state(self, device: str = "here") -> dict:
         found = self.exchange.shown(self.service.users.owner())["sharing"]
@@ -332,7 +347,7 @@ def test_with_ask_first_each_claim_waits(sharing):
     [cones] = sharing.learn(sharing.own(), RANGE)
     sharing.share()
     assert sharing.said() == {SQLITE}, "until then the space keeps what was shared before"
-    assert {claim["claim"]: claim["before"] for claim in sharing.state()["waiting"]} == {postgres: [SQLITE], cones: []}
+    assert {claim["claim"]: [before["text"] for before in claim["before"]] for claim in sharing.state()["waiting"]} == {postgres: [SQLITE], cones: []}
     sharing.approve(postgres)
     assert sharing.said() == {POSTGRES} and texts(sharing.state()["waiting"]) == [RANGE]
     sharing.mode(None)
@@ -357,6 +372,133 @@ def test_what_moves_in_from_another_page_waits(sharing):
     assert sharing.said() == {SQLITE} and texts(sharing.state()["waiting"]) == [FERNS], "it was on a page that no one shared"
     sharing.approve(ferns)
     assert sharing.said() == {SQLITE, FERNS}
+
+
+@pytest.mark.parametrize("mode", ["automatic", "ask_first", "off"])
+def test_whats_merged_in_from_another_page_waits(sharing, mode):
+    [sqlite, cones] = sharing.learn(sharing.own(), SQLITE, RANGE)
+    [ferns] = sharing.learn(sharing.own(), FERNS, page=FERN)
+    sharing.pick(PAGE)
+    sharing.mode(mode)
+    both = "The kiln app keeps glazes in SQLite, and the ferns by the door get water on Sundays."
+    sharing.merge(sharing.own(), both, sqlite, ferns)
+    sharing.share()
+    assert sharing.said() == {SQLITE, RANGE}, "part of it was on a page that no one shared"
+    assert texts(sharing.state()["waiting"]) == ([] if mode == "off" else [both])
+    if mode == "automatic":
+        sharing.approve(sqlite)
+        assert sharing.said() == {both, RANGE}
+        [later] = sharing.replace(sharing.own(), sqlite, POSTGRES)
+        sharing.share()
+        assert sharing.said() == {POSTGRES, RANGE}, "what was merged in was seen, so what comes later goes by itself"
+        sharing.merge(sharing.own(), "The kiln app keeps glazes and cones in Postgres.", later, cones)
+        sharing.share()
+        assert sharing.said() == {"The kiln app keeps glazes and cones in Postgres."}, "both were shared"
+
+
+def test_what_changed_on_another_page_waits(sharing):
+    [sqlite, _] = sharing.learn(sharing.own(), SQLITE, RANGE)
+    sharing.learn(sharing.own(), FERNS, page=FERN)
+    sharing.pick(PAGE)
+    sharing.move(sharing.own(), FERN, sqlite)
+    [postgres] = sharing.replace(sharing.own(), sqlite, POSTGRES)
+    sharing.move(sharing.own(), PAGE, postgres)
+    sharing.share()
+    assert sharing.said() == {SQLITE, RANGE} and texts(sharing.state()["waiting"]) == [POSTGRES]
+
+
+def places(sharing) -> dict[str, tuple]:
+    """The page, title, and headings that each claim is under in the space."""
+    with sharing.service.shared.index(sharing.space.id).reading() as snapshot:
+        rows = snapshot.con.execute("SELECT v.text, v.page, p.title, v.section FROM current_claim v JOIN page p ON p.path = v.page").fetchall()
+    return {text: (page, title, *section) for text, page, title, section in rows}
+
+
+@pytest.mark.parametrize("mode", ["ask_first", "off"])
+def test_titles_headings_and_subpages_wait_too(sharing, mode):
+    own = sharing.own()
+    [sqlite, cones] = sharing.learn(own, SQLITE, RANGE)
+    sharing.pick(PAGE)
+    sharing.mode(mode)
+    before = {SQLITE: (PAGE, "Kiln app", "Setup"), RANGE: (PAGE, "Kiln app", "Setup")}
+    assert places(sharing) == before
+    sharing.rewrite(own, PAGE, "title: Kiln app\n", "title: Kiln app of the north shed\n")
+    sharing.rewrite(own, PAGE, "## Setup\n", "## Setup for Robin\n")
+    sharing.move(own, "pages/reference/kiln-app/robins-cones.md", cones, section="Cones")
+    sharing.share()
+    assert places(sharing) == before
+    waiting = {claim["claim"]: claim for claim in sharing.state()["waiting"]}
+    assert set(waiting) == (set() if mode == "off" else {sqlite, cones})
+    if mode == "ask_first":
+        assert waiting[sqlite]["at"] == {"page": PAGE, "title": "Kiln app of the north shed", "section": ["Setup for Robin"]}
+        assert waiting[sqlite]["before"] == [{"text": SQLITE, "at": {"page": PAGE, "title": "Kiln app", "section": ["Setup"]}}]
+        sharing.approve(sqlite)
+        assert places(sharing) == {SQLITE: (PAGE, "Kiln app of the north shed", "Setup for Robin"), RANGE: (PAGE, "Kiln app of the north shed", "Setup")}
+        sharing.approve(cones)
+        assert places(sharing)[RANGE] == ("pages/reference/kiln-app/robins-cones.md", "Wheel app", "Cones")
+
+
+def test_a_new_title_goes_by_itself_or_waits_once(sharing):
+    own = sharing.own()
+    [sqlite, _] = sharing.learn(own, SQLITE, RANGE)
+    sharing.pick(PAGE)
+    sharing.rewrite(own, PAGE, "title: Kiln app\n", "title: Oven\n")
+    sharing.share()
+    assert {place[1] for place in places(sharing).values()} == {"Oven"}
+    sharing.mode("ask_first")
+    sharing.rewrite(own, PAGE, "title: Oven\n", "title: Forge\n")
+    assert len(sharing.state()["waiting"]) == 2
+    sharing.approve(sqlite)
+    assert sharing.state()["waiting"] == [] and {place[1] for place in places(sharing).values()} == {"Forge"}
+
+
+@pytest.mark.parametrize("mode", ["ask_first", "off"])
+def test_what_was_held_back_is_listed_before_it_goes(sharing, mode):
+    sharing.learn(sharing.own(), SQLITE)
+    [_, ferns] = sharing.learn(sharing.own(), "The wheel app is slow.", FERNS, page=FERN)
+    sharing.pick(PAGE)
+    sharing.mode(mode)
+    sharing.learn(sharing.own(), RANGE)
+    sharing.move(sharing.own(), PAGE, ferns)
+    with pytest.raises(SharingError) as error:
+        sharing.mode("automatic", confirmed=False)
+    assert error.value.status == 409 and error.value.confirm == [f"{SPACE} gets this from {HERE} now:", f"Kiln app > Setup: {RANGE}"]
+    with pytest.raises(SharingError):
+        sharing.mode(None, confirmed=False)
+    assert sharing.state()["mode"] == mode and sharing.said() == {SQLITE}
+    sharing.mode("automatic")
+    assert sharing.said() == {SQLITE, RANGE} and texts(sharing.state()["waiting"]) == [FERNS]
+    sharing.mode(mode, confirmed=False)
+    sharing.mode("automatic", confirmed=False)
+
+
+def test_a_default_of_automatic_lists_only_what_the_user_has(sharing):
+    users, exchange = sharing.service.users, sharing.exchange
+    sharing.learn(sharing.own(), RANGE)
+    sharing.pick(PAGE)
+    sharing.service.sharing.default = lambda: "ask_first"
+    sharing.mode("ask_first")
+    sharing.learn(sharing.own(), SQLITE)
+    robin = users.add("robin")
+    assert exchange.automatic_by_default(sharing.service.users.owner()) == [], "it has a mode of its own"
+    exchange.set_mode(sharing.here, sharing.space.id, None)
+    assert exchange.automatic_by_default(robin) == []
+    assert exchange.automatic_by_default(sharing.service.users.owner()) == [f"{SPACE} gets this from {HERE} now:", f"Kiln app > Setup: {SQLITE}"]
+    assert exchange.automatic_by_default(robin, confirmed=True) == [] and sharing.state()["mode"] == "ask_first"
+    sharing.service.sharing.default = lambda: "automatic"
+    sharing.share()
+    assert sharing.said() == {RANGE} and sharing.state()["mode"] == "ask_first", "the default isn't for what someone else holds back"
+
+
+def test_personal_data_in_a_path_is_redacted(sharing):
+    path = "pages/reference/kiln-app/call-503-555-0147.md"
+    sharing.learn(sharing.own(), SQLITE, page=path)
+    [seen] = sharing.exchange.preview(sharing.here, [path])["pages"]
+    sharing.pick(path)
+    assert [*sharing.pages()] == [seen["path"]] == ["pages/reference/kiln-app/call-redacted-phone-number.md"]
+    [page] = sharing.state()["pages"]
+    assert (page["path"], page["there"]) == (path, seen["path"])
+    assert redacted_path("pages/reference/robin@example.com/kiln.md") == "pages/reference/redacted-email-address/kiln.md"
 
 
 def test_a_page_thats_renamed_is_followed(sharing):
@@ -393,9 +535,9 @@ def test_moved_claims_wait_until_shared():
     """A claim that came from a page that isn't shared, or that replaced one from there."""
     when = datetime(2026, 1, 2)
     old, new = Shared("k1", FERN, "a", when), Shared("k2", PAGE, "b", when)
-    found = Found((PAGE,), [new], {"k1": [old], "k2": [new]}, {"k2": ["k1"]}, {"k1": {FERN}, "k2": {PAGE}})
+    found = Found((PAGE,), [new], {"k1": [Version(old, "c1", (FERN,))], "k2": [Version(new, "c2", (PAGE,))]}, {"k2": ["k1"]})
     assert [claim.id for claim, _ in found.sorted("automatic", Decided()).waiting] == ["k2"]
-    assert found.sorted("automatic", Decided(shared={"k2": new.sha256})).shared == [new]
+    assert found.sorted("automatic", Decided(shared={"k2": new.got})).shared == [new]
     assert holds([PAGE], CONES) and not holds([PAGE], "pages/reference/kiln-app-2.md")
 
 
@@ -494,6 +636,18 @@ def test_the_commands_share_a_page(served):
     assert kept.returncode == 0 and "Kept back" in served.cli("sharing").stdout, kept.stderr
     assert served.cli("sharing", "approve", "Studio Notes", "k111111").returncode == 0
     assert "Ask first" in served.cli("sharing", "set", "ask_first", "--space", "Studio Notes").stdout
+    write(served, "me", "kiln", "k333333", RANGE)
+    refused = served.cli("sharing", "set", "automatic", "--space", "Studio Notes")
+    assert refused.returncode != 0 and RANGE in refused.stdout and "--yes" in refused.stderr
+    assert "Ask first" in served.cli("sharing").stdout
+    assert "Automatic" in served.cli("sharing", "set", "automatic", "--space", "Studio Notes", "--yes").stdout
+    assert served.cli("sharing", "set", "default", "--space", "Studio Notes").returncode == 0
+    assert served.cli("sharing", "set", "off").returncode == 0
+    write(served, "me", "kiln", "k444444", POSTGRES)
+    refused = served.cli("sharing", "set", "automatic")
+    assert refused.returncode != 0 and POSTGRES in refused.stdout and "--yes" in refused.stderr
+    assert POSTGRES not in served.cli("ask", "kiln", "--space", "Studio Notes").stdout
+    assert served.cli("sharing", "set", "automatic", "--yes").returncode == 0
     assert "no longer shares" in served.cli("sharing", "remove", "Studio Notes", page).stdout
     assert served.cli("sharing", "add", "Studio Notes", page, "--yes").returncode == 0
     refused = served.cli("tell", "--space", "Studio Notes", "x")
