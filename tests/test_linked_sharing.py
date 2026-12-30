@@ -337,6 +337,15 @@ def test_a_name_that_two_knowrs_offer_needs_an_id():
         cli._answer_offer(client, SimpleNamespace(action="accept", space=SPACE, yes=True))
 
 
+def test_a_space_that_devices_tell_directly_says_why_no_pages_go_there(laptop):
+    assert laptop.server.cli("space", "create", "crew", "--device", "laptop2").returncode == 0
+    laptop.service.links.update()
+    laptop.service.links.answer("crew", True)
+    laptop.service.links.update()
+    [crew] = [one for one in laptop.exchange.shown(laptop.owner.user)["sharing"] if one["space"] == "crew"]
+    assert crew["not_shared"] == "devices share no pages with it" and laptop.service.links.shown()[0]["problem"] is None
+
+
 def test_a_lost_cache_takes_nothing_back(laptop):
     laptop.accept()
     laptop.learn(laptop.own(), SQLITE)

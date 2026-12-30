@@ -378,15 +378,14 @@ class Links:
                 problems.append(f"space {space} comes over another link already")
                 continue
             try:
-                if remote := _remote(spaces[space]):
-                    self._remotes[space] = remote
-                    try:
-                        self._share(remote, lambda body, space=space: client.post("s", space, "share", body=body))
-                    except Unreachable:
-                        raise
-                    except Exception:
-                        log.exception("sharing with space %s failed", remote.name)
-                        problems.append(f"sharing with {remote.name} hit an error; the service log has the details")
+                remote = self._remotes[space] = _remote(spaces[space])
+                try:
+                    self._share(remote, lambda body, space=space: client.post("s", space, "share", body=body))
+                except Unreachable:
+                    raise
+                except Exception:
+                    log.exception("sharing with space %s failed", remote.name)
+                    problems.append(f"sharing with {remote.name} hit an error; the service log has the details")
                 self._fetch(client, link.id, space)
             except CopyError as error:
                 problems.append(str(error))
@@ -471,11 +470,11 @@ def _offered(link: str, space: str, entry: dict) -> Offered:
     return Offered(link, space, _name(entry), "user" if entry.get("kind") == "user" else "shared", described, called, tuple(one for one in IN_SPACE if isinstance(given, list) and one in given), pages, claims)
 
 
-def _remote(entry: dict) -> Remote | None:
-    """What a linked knowr says about sharing with a space, or None if devices share no pages there."""
+def _remote(entry: dict) -> Remote:
+    """What a linked knowr says about sharing with a space. It says nothing of one that devices share no pages with."""
     found = entry.get("sharing")
     if found is None:
-        return None
+        return Remote(entry["id"], _name(entry), refused="devices share no pages with it")
     refused, has = (found.get("refused"), found.get("has")) if isinstance(found, dict) else (0, 0)
     if not (isinstance(refused, str | None) and isinstance(has, str | None)):
         raise CopyError(f"it didn't say how to share with space {_name(entry)}")
