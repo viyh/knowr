@@ -250,7 +250,9 @@ export async function openShare({ pages = [], space = null, fresh = false, devic
   if (!from) return toast("This space is no device's own, so its pages can't be shared", { bad: true });
   const could = sharingOf(from).filter((item) => !item.not_shared);
   const inside = (item, path) => item.pages.some((one) => one.path === path || path.startsWith(folder(one.path)));
-  const chosen = { pages: new Set(pages), space: space ?? (fresh ? null : could.find((item) => !pages.some((path) => inside(item, path)))?.space_id ?? null), kept: new Set(), found: null };
+  const open = could.filter((item) => !pages.every((path) => inside(item, path)));
+  // With several spaces to choose from, none is chosen until the person does.
+  const chosen = { pages: new Set(pages), space: space ?? (fresh || open.length !== 1 ? null : open[0].space_id), asks: !space && !fresh && open.length > 1, kept: new Set(), found: null };
   const fixed = pages.length > 0, whose = state.spaces.find((one) => one.device === from)?.name;
   const own = fixed ? [] : (whose === state.space ? state.overview : await api.overview(whose)).pages.filter((page) => page.kind !== "policy");
   const item = () => could.find((one) => one.space_id === chosen.space);
@@ -262,8 +264,8 @@ export async function openShare({ pages = [], space = null, fresh = false, devic
 
   const label = () => {
     const claims = chosen.found?.pages.flatMap((page) => page.claims).filter((claim) => !chosen.kept.has(claim.claim)).length ?? 0;
-    fill(button, chosen.space ? (claims ? `Share ${count(claims, "claim")}` : "Share") : claims ? `Make it, and share ${count(claims, "claim")}` : "Make it");
-    button.disabled = chosen.pages.size > 0 ? claims === 0 : Boolean(chosen.space);
+    fill(button, chosen.space || chosen.asks ? (claims ? `Share ${count(claims, "claim")}` : "Share") : claims ? `Make it, and share ${count(claims, "claim")}` : "Make it");
+    button.disabled = chosen.asks || (chosen.pages.size > 0 ? claims === 0 : Boolean(chosen.space));
   };
   let turn = 0, called = null;
   /** Reads what would go there, and shows it. */
@@ -300,11 +302,11 @@ export async function openShare({ pages = [], space = null, fresh = false, devic
       found.secret > 0 && h("p", { class: "faint" }, `${count(found.secret, "claim")} ${found.secret === 1 ? "stays" : "stay"} here, since something in ${found.secret === 1 ? "it" : "them"} looks like a secret.`));
   };
   const showWhere = () => {
-    const pick = !space && !fresh && could.length > 0 && h("label", null, h("span", null, "Shared space"), h("select", { onchange: (event) => { chosen.space = event.target.value || null; chosen.kept.clear(); showWhere(); showPages(); look(); } },
-      could.map((one) => { const there = fixed && pages.every((path) => inside(one, path)); return h("option", { value: one.space_id, selected: one.space_id === chosen.space, disabled: there }, there ? `${one.space} (it's there already)` : one.space); }), h("option", { value: "", selected: !chosen.space }, "New shared space")));
+    const pick = !space && !fresh && could.length > 0 && h("label", null, h("span", null, "Shared space"), h("select", { onchange: (event) => { chosen.space = event.target.value || null; chosen.asks = false; chosen.kept.clear(); showWhere(); showPages(); look(); } },
+      chosen.asks && h("option", { value: "", selected: true, disabled: true }, "Choose a space"), could.map((one) => { const there = fixed && pages.every((path) => inside(one, path)); return h("option", { value: one.space_id, selected: one.space_id === chosen.space, disabled: there }, there ? `${one.space} (it's there already)` : one.space); }), h("option", { value: "", selected: !chosen.space && !chosen.asks }, "New shared space")));
     const { devices: gets = [], kept_on: kept } = state.shares.spaces.find((one) => one.id === chosen.space) ?? {};
     const names = gets.filter((one) => one.name !== from).map((one) => one.name);
-    fill(where, pick, chosen.space ? h("p", { class: "faint" }, kept ? `It goes to ${kept}, which keeps the space, and to the devices that get it there.` : names.length ? `${joined(names)} ${names.length === 1 ? "gets" : "get"} it.` : "No other device gets it yet.")
+    fill(where, pick, chosen.asks ? null : chosen.space ? h("p", { class: "faint" }, kept ? `It goes to ${kept}, which keeps the space, and to the devices that get it there.` : names.length ? `${joined(names)} ${names.length === 1 ? "gets" : "get"} it.` : "No other device gets it yet.")
       : [h("label", null, h("span", null, "Name"), name), h("label", null, h("span", null, "Description"), about),
         h("fieldset", null, h("legend", null, "Who gets it"), others.length ? [others.map((one, at) => h("label", null, boxes[at], one.name)), h("label", { class: "can-do" }, h("span", null, "They can"), can), h("p", { class: "faint" }, "A device with a knowr of its own gets nothing until you accept it there.")] : h("p", { class: "faint" }, "You have no other device here yet. You can add them later."))]);
   };
