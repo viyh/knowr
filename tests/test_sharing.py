@@ -1,6 +1,7 @@
 """Shared spaces: the pages that a device's user picks go there, stay up to date, and go from it again."""
 
 import threading
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
@@ -13,6 +14,7 @@ from knowr.permissions import IN_SPACE
 from knowr.service import StartError
 from knowr.sharing import Decided, Found, Shared, SharingError, Version, holds, redacted_path
 from tests.conftest import serving
+from tests.test_activity import soon
 from tests.test_index import commit
 from tests.test_operations import skip_rest
 
@@ -339,6 +341,69 @@ def test_a_kept_claim_stays_back_and_so_does_what_replaces_it(sharing):
     assert sharing.said() == {RANGE}
 
 
+def test_a_claim_shared_in_place_of_a_kept_one_stays_shared_as_it_changes(sharing):
+    [sqlite, ferns] = sharing.learn(sharing.own(), SQLITE, FERNS)
+    sharing.pick(PAGE, keep=[sqlite, ferns])
+    [postgres] = sharing.replace(sharing.own(), sqlite, POSTGRES)
+    sharing.approve(postgres)
+    [more] = sharing.learn(sharing.own(), "It has been Postgres since May.")
+    since = "The kiln app keeps glazes in Postgres since May."
+    sharing.merge(sharing.own(), since, postgres, more)
+    sharing.share()
+    assert sharing.said() == {since} and texts(sharing.state()["kept_back"]) == [FERNS]
+    sharing.merge(sharing.own(), "The kiln app keeps glazes in Postgres, and the ferns get water on Sundays.", postgres, ferns)
+    sharing.share()
+    assert sharing.said() == set(), "what's kept back stays back when it's merged into a shared claim"
+
+
+def test_a_link_can_be_added_during_a_round(sharing):
+    service = sharing.service
+    adding = threading.Thread(target=lambda: service.add_client("link", "link", sharing.owner.user, {}, ["copy", "share"], device="laptop2"), daemon=True)
+
+    def share() -> None:
+        with sharing.exchange._round:
+            adding.start()
+            adding.join(0.5)
+            service.index(sharing.own())
+
+    during = threading.Thread(target=share, daemon=True)
+    during.start()
+    during.join(10)
+    adding.join(10)
+    assert not during.is_alive() and not adding.is_alive()
+
+
+def test_claims_shared_without_their_page_arent_shared_any_more(instance):
+    device, space = "d_abcdefghijkl", "s_abcdefghijkl"
+    (instance.root / "sharing.yaml").write_text(f"version: 0\nsharing:\n- device: {device}\n  space: {space}\n  mode: ask_first\n  agreed: kiln-app\n  shared:\n  - claim: k111111\n    sha256: {'0' * 64}\n  kept_back:\n  - k222222\n")
+    service = serving(instance)
+    service.close()
+    assert service.sharing.decided(device, space) == Decided("ask_first", kept=frozenset({"k222222"}))
+
+
+def test_a_space_is_offered_only_while_the_user_has_a_role_there(sharing):
+    service, space = sharing.service, sharing.space.id
+    robin = service.users.add("robin", spaces={space: "reader"})
+    service.add_client("link", "link", robin, {}, ["copy", "share"], device="desk")
+    service.devices.give(service.devices.find(robin, "desk").id, {space: IN_SPACE})
+    desk = service.devices.find(robin, "desk")
+    link = next(client for client in service.clients.all() if client.id in desk.clients)
+    [offer] = sharing.exchange.offered(desk, link)
+    assert offer["id"] == space and offer["permissions"] == ["ask"], "a reader can't add to it"
+    assert sharing.exchange.offered(desk, replace(link, spaces={space: ()})) == []
+    service.users.change(robin.id, spaces={})
+    assert sharing.exchange.offered(desk, link) == []
+    with pytest.raises(SpaceError):
+        sharing.exchange.answer(desk, link, space, "accepted")
+
+
+def test_a_shared_space_is_read_by_a_new_search_model(sharing, monkeypatch):
+    read = []
+    monkeypatch.setattr(type(sharing.service.shared.index(sharing.space.id)), "refresh", lambda index: read.append(index.space.id))
+    sharing.service.read_again()
+    assert soon(lambda: read == [sharing.space.id])
+
+
 def test_with_ask_first_each_claim_waits(sharing):
     [sqlite] = sharing.learn(sharing.own(), SQLITE)
     sharing.pick(PAGE)
@@ -480,11 +545,20 @@ def test_a_default_of_automatic_lists_only_what_the_user_has(sharing):
     sharing.mode("ask_first")
     sharing.learn(sharing.own(), SQLITE)
     robin = users.add("robin")
-    assert exchange.automatic_by_default(sharing.service.users.owner()) == [], "it has a mode of its own"
+
+    def held(user, confirmed: bool = False) -> list[str]:
+        with exchange.automatic_by_default(user, confirmed) as lines:
+            return lines
+
+    assert held(sharing.service.users.owner()) == [], "it has a mode of its own"
     exchange.set_mode(sharing.here, sharing.space.id, None)
-    assert exchange.automatic_by_default(robin) == []
-    assert exchange.automatic_by_default(sharing.service.users.owner()) == [f"{SPACE} gets this from {HERE} now:", f"Kiln app > Setup: {SQLITE}"]
-    assert exchange.automatic_by_default(robin, confirmed=True) == [] and sharing.state()["mode"] == "ask_first"
+    assert held(robin) == []
+    assert held(sharing.service.users.owner()) == [f"{SPACE} gets this from {HERE} now:", f"Kiln app > Setup: {SQLITE}"]
+    with pytest.raises(ValueError), exchange.automatic_by_default(robin, confirmed=True):
+        assert sharing.state()["set"]
+        raise ValueError
+    assert not sharing.state()["set"], "a default that wasn't saved changes nobody's mode"
+    assert held(robin, confirmed=True) == [] and sharing.state()["mode"] == "ask_first" and sharing.state()["set"]
     sharing.service.sharing.default = lambda: "automatic"
     sharing.share()
     assert sharing.said() == {RANGE} and sharing.state()["mode"] == "ask_first", "the default isn't for what someone else holds back"
@@ -636,6 +710,12 @@ def test_the_commands_share_a_page(served):
     assert kept.returncode == 0 and "Kept back" in served.cli("sharing").stdout, kept.stderr
     assert served.cli("sharing", "approve", "Studio Notes", "k111111").returncode == 0
     assert "Ask first" in served.cli("sharing", "set", "ask_first", "--space", "Studio Notes").stdout
+    served.cli("sharing", "keep", "Studio Notes", "k111111")
+    refused = served.cli("sharing", "add", "Studio Notes", page)
+    assert refused.returncode != 0 and f"Kept back: {SQLITE}" in refused.stdout
+    assert served.cli("sharing", "add", "Studio Notes", page, "--yes").returncode == 0
+    assert SQLITE not in served.cli("ask", "kiln", "--space", "Studio Notes").stdout, "what was kept back before stays back"
+    assert served.cli("sharing", "approve", "Studio Notes", "k111111").returncode == 0
     write(served, "me", "kiln", "k333333", RANGE)
     refused = served.cli("sharing", "set", "automatic", "--space", "Studio Notes")
     assert refused.returncode != 0 and RANGE in refused.stdout and "--yes" in refused.stderr

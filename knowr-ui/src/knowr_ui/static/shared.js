@@ -357,7 +357,7 @@ export async function openShare({ pages = [], space = null, fresh = false, devic
       if (!made) {
         called = name.value.trim();
         const given = Object.fromEntries(others.filter((_, at) => boxes[at].checked).map((one) => [one.id, can.value === "add" ? ["ask", "tell"] : ["ask"]]));
-        const owner = devices.find((one) => one.name === from);
+        const owner = devices.find((one) => one.name === from && one.user === state.user.name);
         if (owner && !owner.here) given[owner.id] = ["ask", "tell"];
         made = chosen.space = (await api.newSharedSpace({ name: called, devices: given, ...(about.value.trim() && { description: about.value.trim() }) })).id;
       }

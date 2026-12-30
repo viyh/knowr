@@ -259,9 +259,9 @@ class Service:
             places.make_own(self.instance, self.users, self.devices)
             found = self.devices.get(found.id)
             client, token = self.clients.add(name, kind, user.id, {space or found.space: permissions for space, permissions in given.items()}, every_space, **more)
-            if kind == LINK:
-                self.exchange.unanswered(found.id)
             self.devices.put(client.id, found.id)
+        if kind == LINK:
+            self.exchange.unanswered(found.id)
         return client, token
 
     def regenerate(self, client: Client) -> str:
@@ -320,13 +320,13 @@ class Service:
             device, tokens = self.devices.get(device.id), []
             for wanted in request.wanted:
                 if client := self._replaced(device, wanted, request, approval.name):
-                    token = self.regenerate(client)
+                    token = self.clients.regenerate(client.id)
                 else:
                     client, token = self.clients.add(self.clients.free_name(wanted.called(approval.name), user.id), wanted.type, user.id, every_space=CLIENT_TYPES[wanted.type].given, agent=wanted.agent)
-                    if wanted.type == LINK:
-                        self.exchange.unanswered(device.id)
                     self.devices.put(client.id, device.id)
                 tokens.append((wanted, token))
+        if any(wanted.type == LINK for wanted in request.wanted):
+            self.exchange.unanswered(device.id)
         return device, tokens
 
     def _replaced(self, device: Device | None, wanted: Wanted, request: Request, name: str) -> Client | None:
@@ -493,6 +493,8 @@ class Service:
                     self.refresh(self.instance.space(name))
                 except SpaceError:
                     continue
+            for shared in self.shared.all():
+                self.exchange.index(shared).refresh()
             for copy in self.links.copies():
                 copy.index.refresh()
 

@@ -1,6 +1,7 @@
 """Sharing between two knowrs: nothing goes either way before both have it as accepted, and then the pages of each follow."""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -285,6 +286,55 @@ def test_a_restored_device_is_offered_the_space_again(laptop):
     assert (offer.pages, offer.claims, offer.permissions, offer.declined) == (1, 1, ("ask", "tell"), False)
     assert laptop.said() == {SCREENS} and laptop.service.links.copies() == []
     assert [device["answer"] for device in laptop.there()["devices"]] == [None, "offered"]
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        [{"path": KILN, "title": "Kiln app", "changed": 5, "sections": []}],
+        [{"path": KILN, "title": "Kiln\napp", "changed": "2026-03-04T08:00:00", "sections": []}],
+        [page(SQLITE), page(SQLITE, claim="k333333")],
+        [page(SQLITE), page(SQLITE, path=KILN)],
+        [page(SQLITE, path=[PAGE])],
+        [page(SQLITE, claim=["k222222"])],
+        [page("The kiln app \ud800.")],
+    ],
+)
+def test_pages_that_arent_right_change_nothing(laptop, pages):
+    laptop.accept()
+    assert post(laptop, pages=[page(SQLITE)])[0] == 200
+    assert post(laptop, pages=pages)[0] == 400
+    assert laptop.said() == {SCREENS, SQLITE}
+    assert laptop.server.http("GET", f"/v0/s/{laptop.space.id}/copy", token=laptop.token).status == 200
+
+
+def test_many_pages_go_at_once(laptop):
+    laptop.accept()
+    text = "The kiln app keeps glazes in SQLite. " * 27
+    pages = [page(text, f"pages/reference/kiln/{number:04}.md", f"k{number:06}") for number in range(9000)]
+    assert len(json.dumps(pages)) > 8 * 1024 * 1024
+    assert post(laptop, pages=pages) == (200, "")
+
+
+def test_a_copy_goes_in_read_only_mode_too(laptop):
+    laptop.accept()
+    laptop.share()
+    assert laptop.copied() == {SCREENS}
+    laptop.service.gate.close()
+    taken = laptop.server.local("POST", "/v0/admin/devices/laptop2", {"spaces": {laptop.space.id: []}})
+    assert taken.status == 200, taken.body
+    laptop.service.links.update()
+    assert laptop.service.links.copies() == []
+    laptop.service.gate.open()
+    laptop.service.links.update()
+    assert laptop.service.links.all()[0].accepted == ()
+
+
+def test_a_name_that_two_knowrs_offer_needs_an_id():
+    offers = [{"id": space, "name": SPACE, "kind": "shared", "kept_on": kept_on} for space, kept_on in (("s_aaaaaaaaaaaa", "desk"), ("s_bbbbbbbbbbbb", "barn"))]
+    client = SimpleNamespace(get=lambda *_: {"offers": offers})
+    with pytest.raises(cli.UsageError, match="use its ID: s_aaaaaaaaaaaa, s_bbbbbbbbbbbb"):
+        cli._answer_offer(client, SimpleNamespace(action="accept", space=SPACE, yes=True))
 
 
 def test_a_lost_cache_takes_nothing_back(laptop):

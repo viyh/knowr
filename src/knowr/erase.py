@@ -23,6 +23,7 @@ from knowr.git import IMPORT_REF, GitError, Repo
 from knowr.instance import Space, is_page_path
 from knowr.pages import DEFINITION, Footnote, Page, Source, parse_page
 from knowr.review import UNCOLLECTED, ReviewError
+from knowr.shared import PRESET
 from knowr.words import one_line, plural
 
 log = logging.getLogger("knowr.erase")
@@ -259,7 +260,7 @@ def _plan(space: Space, history: History, source: str) -> Plan:
         later = [path for path in every[at + 1 :] if path in history.main or path in waiting]
         if any(path in waiting for path in later):
             raise ReviewError(409, "a newer version of this file waits to be distilled; erase this one once it's done")
-        if not later:
+        if not later and file[0] != PRESET:
             raise ReviewError(409, f"this is the newest version of {file[1]}, so the vacuum would collect it again; delete the file or take the text out of it first")
         kept = next((path for path in reversed(later) if not _deleted(history.sources[path])), None)
     plan = Plan(source, versions, kept, set(versions))

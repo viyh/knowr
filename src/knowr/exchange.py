@@ -4,12 +4,13 @@ knowr, who gets each shared space, and what the web UI and the commands show of 
 import contextlib
 import logging
 import threading
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING
 
 from knowr import changes, files, sharing
 from knowr.client import ServiceError
+from knowr.clients import Client
 from knowr.copies import CopyError, CopyIndex
 from knowr.devices import ACCEPTED, DECLINED, Device
 from knowr.gate import ReadOnly
@@ -44,7 +45,10 @@ class Exchange:
         """Why a linked knowr didn't take what a device shares with a space."""
         self._read: dict[tuple[str, tuple[str, ...]], tuple[tuple, sharing.Found]] = {}
         self._round = threading.RLock()
-        """Held while pages go to spaces, and while what's shared changes."""
+        """Held while pages go to spaces, and while what's shared changes. The service takes its own lock inside it, so this
+        one is never taken while that's held."""
+        self._reading = threading.Lock()
+        """Held while what was read is looked up or kept."""
 
     # Taking pages to spaces
 
@@ -212,11 +216,18 @@ class Exchange:
         """Whether there's a knowr on this device that links to this one."""
         return any(client.type == LINK and client.id in device.clients for client in self._service.clients.all())
 
-    def offered(self, device: Device) -> list[dict]:
+    def _can_get(self, device: Device, link: Client) -> dict[str, list[str]]:
+        """The spaces that this device's knowr can get over a link, each with what its user's role allows of what the device
+        can do there."""
+        user = self._service.users.get(device.user)
+        allowed = {space: [permission for permission in permissions if user and user.may(permission, space)] for space, permissions in device.spaces.items() if link.given(space)}
+        return {space: permissions for space, permissions in allowed.items() if ASK in permissions}
+
+    def offered(self, device: Device, link: Client) -> list[dict]:
         """The spaces that this device's knowr can accept, with how much is in each, and nothing of what it says."""
         service, here = self._service, self._service.devices.here()
         names, found = service.names(), []
-        for space, permissions in device.spaces.items():
+        for space, permissions in self._can_get(device, link).items():
             if space in names and not device.accepted(space):
                 kept = service.shared.find(space)
                 index = self.index(kept) if kept else service.index(service.instance.space(space))
@@ -224,7 +235,7 @@ class Exchange:
                     pages, claims = snapshot.con.execute("SELECT count(*), coalesce(sum(claims), 0) FROM page").fetchone()
                     description = snapshot.config["description"]
                 more = {"kind": service.devices.kind(space), "description": " ".join(description.split()), "kept_on": here.label if here else None}
-                found.append({"id": space, "name": names[space], **more, "permissions": list(permissions), "pages": pages, "claims": int(claims), "answer": device.answers.get(space)})
+                found.append({"id": space, "name": names[space], **more, "permissions": permissions, "pages": pages, "claims": int(claims), "answer": device.answers.get(space)})
         return found
 
     def unanswered(self, device: str) -> None:
@@ -238,12 +249,12 @@ class Exchange:
                     service.shared.put(space.id, device + LINKED, [])
                     self._fill(space)
 
-    def answer(self, device: Device, space: str, answer: str) -> str:
+    def answer(self, device: Device, link: Client, space: str, answer: str) -> str:
         """Keeps what the knowr on a device says to being offered a space: yes, no, or that nobody there has answered. Without
         a yes, what it shared there goes."""
         service = self._service
         name = service.names().get(space)
-        if name is None or space not in device.spaces:
+        if name is None or space not in (self._can_get(device, link) if answer == ACCEPTED else device.spaces):
             raise SpaceError(f"there's no space named {space!r}")
         service.devices.answer(device.id, space, answer)
         if answer != ACCEPTED and (kept := service.shared.find(space)):
@@ -270,12 +281,14 @@ class Exchange:
         with index.reading() as snapshot:
             (main,) = snapshot.con.execute("SELECT value FROM meta WHERE key = 'main'").fetchone()
         seen, key = (main, datetime.now().astimezone().date(), str(own.secret_rules)), (device.space, pages)
-        held = self._read.get(key)
+        with self._reading:
+            held = self._read.get(key)
         if held is None or held[0] != seen:
             held = (seen, sharing.on_pages(own, index, pages))
-            while len(self._read) >= KEPT:
-                self._read.pop(next(iter(self._read)), None)
-            self._read[key] = held
+            with self._reading:
+                while len(self._read) >= KEPT:
+                    self._read.pop(next(iter(self._read)))
+                self._read[key] = held
         return held[1]
 
     def _sorted(self, device: Device, space: str, decided: sharing.Decided) -> sharing.Sorted:
@@ -416,12 +429,27 @@ class Exchange:
         now = {claim.id: claim.got for claim in self._sorted(device, space, decided).shared}
         return [claim for claim in found.sorted(AUTOMATIC, decided).shared if now.get(claim.id) != claim.got]
 
-    def automatic_by_default(self, user: User, confirmed: bool = False) -> list[str]:
-        """What a user's devices have held back that would go now if sharing were automatic by default. Once that's
-        confirmed, the devices of others that hold something back keep the way they share now."""
-        service, default, lines = self._service, self._service.sharing.default(), []
-        if default == AUTOMATIC:
-            return []
+    @contextlib.contextmanager
+    def automatic_by_default(self, user: User, confirmed: bool = False) -> Iterator[list[str]]:
+        """What a user's devices have held back that would go now if sharing were automatic by default, which the block
+        makes it. Once that's confirmed, the devices of others that hold something back keep the way they share now, unless
+        the block fails."""
+        decided, default = self._service.sharing, self._service.sharing.default()
+        lines, others = self._held_by_default(user)
+        for key, space in others if confirmed else ():
+            decided.set_mode(key, space, default)
+        try:
+            yield lines
+        except BaseException:
+            for key, space in others if confirmed else ():
+                decided.set_mode(key, space, None)
+            raise
+
+    def _held_by_default(self, user: User) -> tuple[list[str], list[tuple[str, str]]]:
+        """What a user's devices hold back by the default, and which devices of others do so in which spaces."""
+        service, lines, others = self._service, [], []
+        if service.sharing.default() == AUTOMATIC:
+            return [], []
         with self._round:
             devices, names = {device.id: device for device in service.devices.all()}, service.shared.names() | {remote.id: remote.name for remote in service.links.remotes()}
             for key, space in service.sharing.pairs():
@@ -430,9 +458,9 @@ class Exchange:
                     continue
                 if device.user == user.id:
                     lines += _would_go(device, names.get(space, "a shared space"), held)
-                elif confirmed:
-                    service.sharing.set_mode(key, space, default)
-        return lines
+                else:
+                    others.append((key, space))
+        return lines, others
 
     @staticmethod
     def _seen(found: sharing.Found, share: Mapping[str, str], keep: Collection[str], whole: bool = False) -> list[sharing.Shared]:

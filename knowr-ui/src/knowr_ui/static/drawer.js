@@ -80,7 +80,7 @@ export const arrival = (channel) => CHANNELS[channel] ?? channel;
 
 /** Lines of a source as quoted evidence, linked to where they stand in it. */
 export function quote(source, text) {
-  if (!source.path) return h("figure", { class: "quote" }, h("figcaption", null, `From ${source.label}`, source.received && `, received ${full(source.received)}`, source.kept && " (kept from the claim it replaced)"));
+  if (!source.path) return h("figure", { class: "quote" }, h("figcaption", null, `From ${source.label ?? source.author ?? "another device"}`, source.received && `, received ${full(source.received)}`, source.kept && " (kept from the claim it replaced)"));
   const lines = source.from === source.to ? `line ${source.from}` : `lines ${source.from}-${source.to}`;
   return h("figure", { class: "quote" },
     text && h("blockquote", null, text),

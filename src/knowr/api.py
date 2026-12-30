@@ -314,7 +314,7 @@ async def list_spaces(request: Request) -> JSONResponse:
     own = {word: names.get(space or "") for word, space in (await run_in_threadpool(service.own_spaces, caller)).items()}
     client = caller.client and {"id": caller.client.id, "type": caller.client.type, "every_space": list(caller.client.every_space)}
     copied = [copy.shown() for copy in await run_in_threadpool(service.copies, caller)]
-    offers = {"offers": await run_in_threadpool(service.exchange.offered, caller.device)} if caller.client and caller.client.type == LINK and caller.device else {}
+    offers = {"offers": await run_in_threadpool(service.exchange.offered, caller.device, caller.client)} if caller.client and caller.client.type == LINK and caller.device else {}
     return JSONResponse({"spaces": spaces, "default_space": names.get(default or ""), "own": own, "client": client, "copies": copied, **offers})
 
 
@@ -352,7 +352,7 @@ async def answer_offer(request: Request) -> JSONResponse:
         raise ApiError(400, f"space is required, and answer is {ACCEPTED}, {DECLINED}, or {OFFERED}")
     if caller.client is None or caller.client.type != LINK or caller.device is None:
         raise ApiError(403, "only another knowr can accept a space")
-    name = await run_in_threadpool(service.exchange.answer, caller.device, body["space"], body["answer"])
+    name = await run_in_threadpool(service.exchange.answer, caller.device, caller.client, body["space"], body["answer"])
     record = _record(request)
     record.space, record.space_id, record.targets = name, body["space"], [caller.device.id, caller.device.label, body["answer"]]
     return JSONResponse({"space": name, "answer": body["answer"]})
@@ -1538,8 +1538,12 @@ async def save_settings(request: Request) -> JSONResponse:
     if any(key.startswith("instance.") for key in body.get("settings") or {}) and not caller.may(ADMIN):
         raise ApiError(403, "only an administrator can change settings for the whole knowr")
     shares, confirmed = (body.get("settings") or {}).get("instance.sharing.mode") == sharing.AUTOMATIC, bool(body.get("confirm"))
-    held = await run_in_threadpool(service.exchange.automatic_by_default, _user(caller), confirmed) if shares else []
-    found = await run_in_threadpool(settings.save, service.instance, space, body.get("settings") or {}, body.get("versions") or {}, confirmed, held)
+
+    def saved() -> dict:
+        with service.exchange.automatic_by_default(_user(caller), confirmed) if shares else contextlib.nullcontext([]) as held:
+            return settings.save(service.instance, space, body.get("settings") or {}, body.get("versions") or {}, confirmed, held)
+
+    found = await run_in_threadpool(saved)
     _record(request).targets = list(body["settings"])
     if any(key.startswith("instance.search.") for key in body.get("settings") or {}):
         service.read_again()
@@ -1799,9 +1803,9 @@ async def _body(request: Request, most: int = MAX_BODY, count: Callable[[int], N
         raise ApiError(400, "the request body isn't valid JSON") from None
 
 
-async def receive(request: Request) -> None:
+async def receive(request: Request, most: int = MAX_BODY) -> None:
     """Waits for a request's body, which its endpoint then reads."""
-    request.state.body = await _raw_body(request)
+    request.state.body = await _raw_body(request, most)
 
 
 async def _raw_body(request: Request, most: int = MAX_BODY) -> bytes:

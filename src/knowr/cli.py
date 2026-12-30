@@ -1726,8 +1726,8 @@ def cmd_sharing(args: argparse.Namespace) -> int:
         return 0
     body: dict[str, Any] = {"space": args.space, **({"device": args.device} if args.device else {})}
     if args.action == "add":
-        share = _to_share(client, args, args.space, args.device)
-        found = client.post("admin", "sharing", body={**body, "add": args.pages, "share": share, "keep": args.keep})
+        share, keep = _to_share(client, args, args.space, args.device)
+        found = client.post("admin", "sharing", body={**body, "add": args.pages, "share": share, "keep": keep})
         print(f"{found['device']} shares {_joined(args.pages)} with {found['space']}." + _later(found))
     elif args.action == "remove":
         found = client.post("admin", "sharing", body={**body, "take": args.pages})
@@ -1747,33 +1747,35 @@ def _later(sharing: dict) -> str:
     return {"automatic": " What it learns about them later goes there too.", "ask_first": " What it learns about them later waits for you.", "off": " What it learns about them later stays."}[sharing["mode"]]
 
 
-def _to_share(client: Client, args: argparse.Namespace, space: str | None, device: str | None) -> dict[str, str]:
-    """The claims on the pages that a command names, once the person has seen what goes, without those they keep back."""
+def _to_share(client: Client, args: argparse.Namespace, space: str | None, device: str | None) -> tuple[dict[str, str], list[str]]:
+    """The claims to share on the pages that a command names, once the person has seen what goes, and those kept back,
+    now or before."""
     asked = [("page", page) for page in args.pages] + ([("space", space)] if space else []) + ([("device", device)] if device else [])
     found = client.get("admin", "sharing", "preview", query=asked)
     claims = {claim["claim"]: claim for page in found["pages"] for claim in page["claims"]}
     if missing := [claim for claim in args.keep if claim not in claims]:
         raise UsageError(f"{_joined(missing)} {'is' if len(missing) == 1 else 'are'} on none of those pages")
+    keep = [claim for claim, shown in claims.items() if claim in args.keep or shown["kept_back"]]
     if not args.yes:
         for page in found["pages"]:
             print(f"{page['title']} ({page['path']})")
             for claim in page["claims"]:
-                print(f"  {claim['claim']}  {'Kept back: ' if claim['claim'] in args.keep else ''}{claim['text']}")
+                print(f"  {claim['claim']}  {'Kept back: ' if claim['claim'] in keep else ''}{claim['text']}")
         if left := [plural(found[name], words) for name, words in (("rules", "standing rule"), ("secret", "claim that looks like it holds a secret")) if found[name]]:
             print(f"Left out: {_joined(left)}.")
     _sure(args.yes, f"This is what {space or args.name} gets from {found['device']}. Nothing else goes there now.")
-    return {claim: shown["sha256"] for claim, shown in claims.items() if claim not in args.keep}
+    return {claim: shown["sha256"] for claim, shown in claims.items() if claim not in keep}, keep
 
 
 def _create_shared(client: Client, args: argparse.Namespace) -> int:
     if args.keep and not args.pages:
         raise UsageError("--keep goes with --page")
-    share = _to_share(client, args, None, None) if args.pages else {}
+    share, keep = _to_share(client, args, None, None) if args.pages else ({}, [])
     given = ["ask"] if args.read_only else ["ask", "tell"]
     made = client.post("admin", "sharing", "spaces", body={"name": args.name, "devices": dict.fromkeys(args.devices, given), **({"description": args.description} if args.description else {})})
     print(f"Made the shared space {made['name']}.")
     if args.pages:
-        found = client.post("admin", "sharing", body={"space": made["id"], "add": args.pages, "share": share, "keep": args.keep})
+        found = client.post("admin", "sharing", body={"space": made["id"], "add": args.pages, "share": share, "keep": keep})
         print(f"{found['device']} shares {_joined(args.pages)} there." + _later(found))
     else:
         print(f"Nothing is in it yet. To share a page: knowr sharing add {shlex.quote(made['name'])} PAGE")
@@ -1786,15 +1788,19 @@ def _create_shared(client: Client, args: argparse.Namespace) -> int:
 
 
 def _answer_offer(client: Client, args: argparse.Namespace) -> int:
-    accept, named = args.action == "accept", lambda one: args.space == one["id"] or args.space.casefold() == one["name"].casefold()
-    found = client.get("admin", "sharing")
-    offer = next(filter(named, found["offers"]), None)
+    accept, which = args.action == "accept", args.space
     if accept:
-        if offer is None:
+        offers = client.get("admin", "sharing")["offers"]
+        found = [one for one in offers if args.space == one["id"]] or [one for one in offers if args.space.casefold() == one["name"].casefold()]
+        if not found:
             raise UsageError(f"no linked knowr offers a space named {args.space}")
+        if len(found) > 1:
+            raise UsageError(f"more than one linked knowr offers {args.space}; use its ID: {', '.join(one['id'] for one in found)}")
+        [offer] = found
+        which = offer["id"]
         shares = offer["kind"] == "shared" and "tell" in offer["permissions"]
         _sure(args.yes, f"{offer['kept_on'] or 'Another device'} offers {offer['name']}: {offer['description']} It has {plural(offer['pages'], 'page')} and {plural(offer['claims'], 'claim')}. This device keeps a copy that its agents can ask{', and can share pages there once you pick them' if shares else ''}.")
-    answered = client.post("admin", "sharing", "answer", body={"space": offer["id"] if offer else args.space, "accept": accept})
+    answered = client.post("admin", "sharing", "answer", body={"space": which, "accept": accept})
     print(f"Accepted {answered['space']}. This device gets it now, and keeps it up to date." if accept else f"This device no longer gets {answered['space']}, and shares nothing with it.")
     if not answered["heard"]:
         print("The knowr that keeps it didn't answer, so it hears of this once it does.")

@@ -164,9 +164,10 @@ class Found:
         seen.add(claim)
         if claim in decided.kept:
             return True
-        if claim in decided.shared and decided.shared[claim].sha256 == self.versions[claim][-1].claim.got.sha256:
+        at = self._last_shared(claim, decided)
+        if at == len(self.versions[claim]) - 1:
             return False
-        return any(self._kept(one, decided, seen) for one in self.replaced.get(claim, ()) if one not in seen)
+        return any(self._kept(one, decided, seen) for one in self._joined(claim, at) if one not in seen)
 
     def _from_elsewhere(self, claim: str, decided: Decided, seen: set[str]) -> bool:
         """Whether a claim, or one it replaced or that was merged into it, was on a page that isn't shared, going by what
@@ -284,7 +285,7 @@ def _with(held: Decided, share: Iterable[Shared], keep: Collection[str]) -> Deci
 
 
 def _decided(entry: dict) -> Decided:
-    shared = {one["claim"]: Got(one["sha256"], one["page"], one["title"], tuple(one.get("section") or ())) for one in entry.get("shared") or ()}
+    shared = {one["claim"]: Got(one["sha256"], one["page"], one["title"], tuple(one.get("section") or ())) for one in entry.get("shared") or () if "page" in one}
     return Decided(entry.get("mode"), tuple(entry.get("pages") or ()), shared, frozenset(entry.get("kept_back") or ()))
 
 

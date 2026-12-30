@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import threading
+from collections import Counter
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -164,9 +165,11 @@ def received(space: SharedSpace, device: Device, pages: list) -> list[dict]:
             ]}
             for page in pages
         ]  # fmt: skip
-    except (KeyError, TypeError) as error:
+        cited = [{**page, "sections": [{**section, "claims": [{**claim, "sources": [0]} for claim in section["claims"]]} for section in page["sections"]]} for page in pages]
+        body, _ = packed(_copy(space, device, [{"device": device.id, "sets_rules": False}], cited))
+    except (KeyError, TypeError, ValueError) as error:
         raise CopyError(f"what came isn't a list of pages: {error}") from None
-    opened(packed(together(space, {device.id: {"pages": pages}}, device, {}))[0], space.id)
+    opened(body, space.id)
     if any(page_kind(page["path"]) == "policy" for page in pages):
         raise CopyError("a policy page can't be shared")
     return pages
@@ -177,8 +180,7 @@ def together(space: SharedSpace, parts: Mapping[str, dict], here: Device, device
     name. A claim that two of them have is in it once."""
     pages: dict[str, dict] = {}
     sources, seen = [], set()
-    every = [page["path"] for part in parts.values() for page in part["pages"]]
-    several = {path for path in every if every.count(path) > 1}
+    several = {path for path, times in Counter(page["path"] for part in parts.values() for page in part["pages"]).items() if times > 1}
     for number, (key, part) in enumerate(parts.items()):
         name, author = devices.get(key.removesuffix(LINKED), (None, None))
         sources.append({"device": key, "preset": PRESET, "sets_rules": False, **({"label": name} if name else {}), **({"author": author} if author else {})})
@@ -191,6 +193,10 @@ def together(space: SharedSpace, parts: Mapping[str, dict], here: Device, device
                 path = [f"From {name or 'another device'}", *section["path"]][:6] if page["path"] in several else section["path"]
                 if claims:
                     held["sections"].append({"path": path, "claims": claims})
+    return _copy(space, here, sources, sorted((page for page in pages.values() if page["sections"]), key=lambda page: page["path"]))
+
+
+def _copy(space: SharedSpace, here: Device, sources: list[dict], pages: list[dict]) -> dict:
     return {
         "schema": SCHEMA,
         "space": {"id": space.id, "name": space.name, "kind": "shared", "description": space.description},
@@ -199,7 +205,7 @@ def together(space: SharedSpace, parts: Mapping[str, dict], here: Device, device
         "map": {"enabled": True, "keywords": 8, "summary": True},
         "user_files": [],
         "sources": sources,
-        "pages": sorted((page for page in pages.values() if page["sections"]), key=lambda page: page["path"]),
+        "pages": pages,
     }
 
 

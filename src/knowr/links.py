@@ -1,6 +1,7 @@
 """Links to knowrs on other devices, the spaces that they offer this one, the copies of those that someone here accepted,
 which it keeps up to date, and what it shares there."""
 
+import contextlib
 import logging
 import shutil
 import threading
@@ -364,14 +365,12 @@ class Links:
         for space in link.declined:
             if space in offered and offered[space].get("answer") != DECLINED:
                 _answer(client, space, DECLINED)
-            elif space not in offered:
-                self._note(link.id, space, None)
         wanted = [space for space in spaces if space in link.accepted]
-        for space in link.accepted:
-            if space not in wanted:
-                self._note(link.id, space, None)
         for space in [space for held, space in list(self._copies) if held == link.id and space not in wanted]:
             self._drop(link.id, space)
+        with contextlib.suppress(ReadOnly):
+            for space in [*(space for space in link.declined if space not in offered), *(space for space in link.accepted if space not in wanted)]:
+                self._note(link.id, space, None)
         with self._lock:
             self._offered[link.id] = [_offered(link.id, space, entry) for space, entry in offered.items()]
         for space in wanted:

@@ -175,6 +175,15 @@ def test_the_last_version_of_a_deleted_file_goes(service, me):
     assert "marmalade" not in everything(me) and current(me) == {}
 
 
+def test_the_newest_version_of_what_a_device_shared_goes(service, me):
+    where = {**origin("project page", "sharing", "project-page"), "previous": None}
+    result = intake.tell_batch(me, [intake.Item(SECRET + "\n", origin=where)], channel="share", budget=6000, now=NOW, newest={})
+    receipt = result["results"][0]["receipt"]
+    distilled(service, receipt["change"], page(HOSTS), claim(HOSTS, SECRET))
+    erased(service, me, receipt["source"])
+    assert current(me) == {} and "marmalade" not in everything(me)
+
+
 def test_it_waits_for_a_newer_version(service, me):
     first = sent(service, me, f"{SECRET}\n", NOW)
     distilled(service, first["change"], page(HOSTS), claim(HOSTS, SECRET))

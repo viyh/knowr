@@ -485,7 +485,7 @@ def _checked(method: str, path: str, endpoint: Callable, need: str, user: bool) 
         gate = request.app.state.service.gate
         gate.check()
         if need != NOTHING:
-            await api.receive(request)
+            await api.receive(request, api.MAX_SHARED if need == SHARE else api.MAX_BODY)
         with gate:
             return await endpoint(request)
 
