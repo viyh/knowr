@@ -358,7 +358,6 @@ def test_nothing_comes_before_its_accepted(server, links, monkeypatch):
 def test_a_space_thats_declined_or_left_is_gone(server, links):
     token = linked(server, links)
     assert links.answer("barn", False) == ("barn", True)
-    links.update()
     assert held(links) == ["ferns"] and not any(KILN.encode() in path.read_bytes() for path in on_disk(links))
     assert [(offered.name, offered.declined) for offered in links.offered()] == [("barn", True)]
     assert server.http("GET", "/v0/s/barn/copy", token=token).status == 404

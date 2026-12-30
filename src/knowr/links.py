@@ -276,12 +276,12 @@ class Links:
                 except (OSError, ValueError, Unreachable, ServiceError) as error:
                     log.info("declining space %s wasn't heard yet: %s", space, error)
                     return name, False
-                return name, True
-            try:
-                _answer(self._client(link), space, ACCEPTED)
-            except (OSError, ValueError, Unreachable, ServiceError) as error:
-                raise LinkError(f"{name} can't be accepted now: {error}") from None
-            self._note(link.id, space, ACCEPTED)
+            else:
+                try:
+                    _answer(self._client(link), space, ACCEPTED)
+                except (OSError, ValueError, Unreachable, ServiceError) as error:
+                    raise LinkError(f"{name} can't be accepted now: {error}") from None
+                self._note(link.id, space, ACCEPTED)
             self._bring(next(link for link in self.all() if link.id == held))
         return name, True
 

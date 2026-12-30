@@ -40,6 +40,7 @@ These commands do what the person who signed in may do. They sign in with `knowr
 | See the models, and which one distills | `knowr model list` |
 | Choose the model that distills, and start it | `knowr model use NAME` |
 | Pause, resume, or restart distilling or the vacuum | `knowr pause distill`, `knowr resume vacuum`, `knowr restart distill` |
+| See what devices share, and what another device offers | `knowr sharing` |
 | Keep anything from changing, such as while copying the data folder | `knowr read-only on`, `knowr read-only off` |
 | Look for stale claims and other problems | `knowr lint` |
 | Gather scattered claims and merge repeated ones | `knowr defrag` |
@@ -58,6 +59,7 @@ The [reference](docs/reference.md) has every command and setting, and [Maintaini
 - Changing their agent's settings with `knowr connect --apply`. Run it with no answer first, and show them what it would change.
 - Adding, changing, or removing a client, such as to let an agent distill or set rules.
 - Resetting their password with `knowr setup --reset`.
+- Sharing pages with `knowr sharing`, or accepting a space that another device offers. Without `--yes`, it shows what would go. Show them that first.
 - Undoing or rejecting changes, or changing approval rules.
 - Erasing a source. It can't be undone, so the person runs `knowr erase` themselves; you can show them what would go with `--dry-run`.
 - Removing the container without knowing where its data is. It's safe only if `/data` is a folder or volume that stays.
