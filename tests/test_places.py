@@ -132,7 +132,8 @@ def told(served, space: str, token: str) -> str:
 def test_each_device_reaches_only_its_spaces(two):
     assert (spaces(two, two.here), spaces(two, two.away)) == (["everywhere", "me"], ["everywhere", "laptop2"])
     assert (told(two, "_", two.away), told(two, "device", two.here)) == ("laptop2", "me")
-    for space, token in (("me", two.away), ("laptop2", two.here), ("kiln-app", two.here), ("nowhere", two.here)):
+    assert (told(two, "me", two.away), told(two, "me", two.here)) == ("laptop2", "me"), "me is each device's own"
+    for space, token in (("laptop2", two.here), ("kiln-app", two.here), ("nowhere", two.here)):
         for path, body in (("ask", {"query": "kiln"}), ("tell", {"source": "x\n"})):
             hidden = two.http("POST", f"/v0/s/{space}/{path}", body, token=token)
             assert (hidden.status, hidden.body) == (404, {"error": f"there's no space named {space!r}"})

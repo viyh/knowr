@@ -31,7 +31,8 @@
               "required": ["id", "permissions"],
               "properties": {
                 "id": {"$ref": "#/$defs/space"},
-                "permissions": {"type": "array", "description": "What it can do in the space: ask it, tell it, or both.", "minItems": 1, "uniqueItems": true, "items": {"enum": ["ask", "tell"]}}
+                "permissions": {"type": "array", "description": "What it can do in the space: ask it, tell it, or both.", "minItems": 1, "uniqueItems": true, "items": {"enum": ["ask", "tell"]}},
+                "answer": {"enum": ["accepted", "declined"], "description": "What the knowr on the device said to being offered the space. Until it accepts, it gets nothing from it."}
               }
             }
           },

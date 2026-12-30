@@ -5,30 +5,32 @@ import logging
 import os
 import re
 import threading
+import time
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, links, models, personal, places, review, searching, settings, settle, sharing, starting, vacuum
+from knowr import __version__, access, changes, choice, connect, defrag, distill, erase, files, follow, intake, links, models, places, review, searching, settings, settle, shared, sharing, starting, vacuum
 from knowr.activity import Activity
 from knowr.allowance import Allowance
 from knowr.ask import Answer, answer, summary
 from knowr.callers import ADMIN, Caller, Callers
-from knowr.client import ServiceError
 from knowr.clients import Client, Clients, on_device
 from knowr.connecting import Approved, Request, Requests, Wanted, shown
 from knowr.devices import Device, DeviceError, Devices, called, check_name
+from knowr.exchange import Exchange
 from knowr.gate import Gate, ReadOnly
 from knowr.git import GitError
 from knowr.health import Health, load_paused
 from knowr.index import Index
-from knowr.instance import RESERVED, Instance, Space, SpaceError, configured_timezone, seconds
-from knowr.links import Copy, Links, Offer, Send
+from knowr.instance import FIRST_SPACE, RESERVED, Instance, Space, SpaceError, SpaceTaken, configured_timezone, seconds
+from knowr.links import Copy, Links
 from knowr.passwords import Checker
-from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, IN_SPACE, TELL, VACUUM, VIEW, in_space, needed
+from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, IN_SPACE, LINK, TELL, VACUUM, VIEW, in_space, needed
 from knowr.places import Place
 from knowr.secrets import ScanError, scanner
+from knowr.shared import SharedSpaces
 from knowr.sign_ins import SignIns
 from knowr.users import User, Users
 from knowr.words import plural
@@ -86,9 +88,6 @@ class Service:
         self.requests = Requests()
         self._indexes: dict[str, Index] = {}
         self.search = searching.Search(instance)
-        self.links = Links(instance.root, instance.cache, self.search.model, instance.spaces, self._send)
-        self.sharing = sharing.Sharing(instance.root, self._shares_by_default)
-        devices.only_asks = lambda device, space: self.sharing.mode(device, space) != sharing.AUTOMATIC
         self._lock = threading.Lock()
         self._collecting = threading.Lock()
         self.worksheets = Worksheets()
@@ -100,13 +99,6 @@ class Service:
         """What each space had when there was last nothing left to follow in it."""
         self._following = threading.Lock()
         """Held while a space is followed up, so its checks open once."""
-        self._shared: dict[tuple[str, str, str], tuple] = {}
-        """What each device's page about each shared space's project last said, with what there was of it in that space, by
-        their IDs and where the page is."""
-        self._refused: dict[tuple[str, str], str] = {}
-        """Why a space didn't take what a device's page says."""
-        self._sharing = threading.Lock()
-        """Held during a round of sharing."""
         self.container, self.agent_port = connect.own_container(), connect.own_port()
         self.restarting = False
         self.stop: Any = None
@@ -117,6 +109,17 @@ class Service:
         self.gate = Gate(self.health.read_only)
         """What everything that writes to the data folder goes through."""
         self._switching = threading.Lock()
+        self.shared = SharedSpaces(instance.root, instance.cache, self.search.model, instance.space_folders)
+        self.sharing = sharing.Sharing(instance.root, self._shares_by_default)
+        self.exchange = Exchange(self)
+        self.links = Links(instance.root, instance.cache, self.search.model, self.names, self.exchange.send, self.exchange.left, self.gate)
+        self._share_now = threading.Event()
+        self._mains: dict[str, str | None] = {}
+        """The commit on main of each space when it was last brought up to date."""
+
+    def names(self) -> dict[str, str]:
+        """The name of each space that this knowr keeps, shared ones that devices share pages with too, by their IDs."""
+        return self.instance.spaces() | self.shared.names()
 
     def set_read_only(self, on: bool) -> bool:
         """Turns read-only mode on or off, and returns whether it's on. When it's on, what was being written has finished,
@@ -220,7 +223,7 @@ class Service:
         """Every client, or a user's, with its user's name, its device's, when it was last used, and whether its token
         still works."""
         names = {user.id: user.name for user in self.users.all()}
-        last, now, spaces = self.activity.used_clients(), datetime.now().astimezone(), self.instance.spaces()
+        last, now, spaces = self.activity.used_clients(), datetime.now().astimezone(), self.names()
         on = {client: device for device in self.devices.all() for client in device.clients}
         return [
             self._shown(client, on.get(client.id), spaces) | {"user": names.get(client.user or "", client.user), "last_used": last.get(client.id, client.last_used), "expired": client.expired(now)}
@@ -229,7 +232,7 @@ class Service:
 
     def shown(self, client: Client) -> dict:
         """What others can see of a client."""
-        return self._shown(client, self.devices.of(client.id), self.instance.spaces())
+        return self._shown(client, self.devices.of(client.id), self.names())
 
     def _shown(self, client: Client, device: Device | None, spaces: Mapping[str, str]) -> dict:
         """What others can see of a client, with its device's name."""
@@ -268,7 +271,7 @@ class Service:
         taken = _taken(device)
         device = None if taken else device
         clients = [(wanted, self._replaced(device, wanted, request, name), [client.name for client in self._could_be(device, wanted, request, name)]) for wanted in request.wanted]
-        own, names = self.devices.user_space(user.id), self.instance.spaces()
+        own, names = self.devices.user_space(user.id), self.names()
         spaces = {space: [permission for permission in permissions if user.may(permission, space)] for space, permissions in (device.spaces if device else {own: (ASK,)} if own else {}).items()}
         return {
             "code": shown(request.code), "name": name, "calls_itself": request.device, "taken": taken, "device": device.id if device else None,
@@ -346,12 +349,11 @@ class Service:
         self._gotten(device, [space for space in given if space])
         return self.clients.change(client.id, {space or device.space: permissions for space, permissions in given.items()}, every_space, device.gets(), reset)
 
-    def change_device(self, device: Device, spaces: Mapping[str, Sequence[str] | None], public_folders: Sequence[str] | None = None, confirmed: bool = False, by: User | None = None) -> Device:
+    def change_device(self, device: Device, spaces: Mapping[str, Sequence[str] | None], public_folders: Sequence[str] | None = None) -> Device:
         """Gives a device these permissions in each of these spaces that its user can use, or with an empty list, takes
         the space from it. None stands for what a device starts with there: ask and tell in a shared space, and ask in
         its user's own. The device's own stays as it is, and no other device's can be given. public_folders replaces the
-        ones it has. If by, who wants it, is the device's user, that's a yes to sharing by itself where it can tell now, and
-        unless it's confirmed, a change that would share something is refused, with what."""
+        ones it has."""
         user = self.users.needed(device.user)
         changed = dict(zip(self._named(user, spaces), spaces.values(), strict=True))
         self._shareable(device, [space or device.space for space in changed])
@@ -359,20 +361,15 @@ class Service:
         given = {space: tuple(permission for permission in IN_SPACE if permission in permissions) for space, permissions in changed.items() if permissions}
         taken = [space for space in changed if space not in given]
         self._gotten(device, taken)
-        new = [self.instance.space(space) for space in given if TELL in given[space] and TELL not in device.spaces.get(space, ())] if by and by.id == device.user else []
-        if not confirmed:
-            then = replace(device, spaces={**device.spaces, **given})
-            _confirm([(then, space.name, self._would_share(then, space, space.name)) for space in new])
         if public_folders is not None:
             self.devices.publish(device.id, public_folders)
         if taken:
             self.devices.take(device.id, taken)
         if given:
             self.devices.give(device.id, given)
-        changed_device = self.devices.get(device.id)
-        for space in new:
-            self._agree(changed_device, space)
-        return changed_device
+        if self.shared.names().keys() & {*taken, *given}:
+            self.exchange.gather()
+        return self.devices.get(device.id)
 
     def check_rename(self, device: Device, name: str) -> None:
         """Raises unless a device can have this name, and its clients too."""
@@ -392,7 +389,7 @@ class Service:
     def _named(self, user: User, spaces: Iterable[str]) -> list[str | None]:
         """The IDs of spaces that a user can use, from their names or IDs, or user for their own. None stands for a
         device's own, which is device, or _."""
-        names, found = self.instance.spaces(), []
+        names, found = self.names(), []
         for which in spaces:
             if which in (DEFAULT_PATH_SPACE, "device"):
                 found.append(None)
@@ -405,7 +402,7 @@ class Service:
 
     def _gotten(self, device: Device, spaces: Collection[str]) -> None:
         """Raises unless a device gets all of these spaces."""
-        names = self.instance.spaces()
+        names = self.names()
         if missing := [names[space] for space in spaces if space not in device.gets()]:
             raise DeviceError(f"{device.label} doesn't get the space {', '.join(missing)}; knowr device set {device.name or device.id} --space {missing[0]} gives it one")
 
@@ -415,13 +412,13 @@ class Service:
             if owner := self.devices.of_space(space):
                 name = self.instance.space(space).name
                 own = device is not None and owner.id == device.id
-                raise DeviceError(f"{name} is the own space of {owner.label}, which can always ask and tell it" if own else f"{name} is only for {owner.label}; for what devices share, make a space with knowr space create")
+                raise DeviceError(f"{name} is the own space of {owner.label}, which can always ask and tell it" if own else f"{name} is only for {owner.label}; to share its pages, use knowr sharing create")
 
     def shown_device(self, device: Device) -> dict:
         """What others can see of a device, with the names of its user, its clients, and its spaces. spaces has its
         permissions in each that its user has a role in, and can_have those that the user's role lets it use, there and in
         each space it could get."""
-        names, user = self.instance.spaces(), self.users.get(device.user)
+        names, user = self.names(), self.users.get(device.user)
         return {
             "id": device.id, "name": device.label, "user": user.name if user else device.user, "here": device.here, "created": device.created,
             "clients": [client.name for client in self.clients.all() if client.id in device.clients],
@@ -432,7 +429,7 @@ class Service:
 
     def _offers(self, user: User) -> list[str]:
         """The spaces a user can give their devices, their own first: those they have a role in, but no device's own."""
-        own, names = self.devices.user_space(user.id), self.instance.spaces()
+        own, names = self.devices.user_space(user.id), self.names()
         return sorted((space for space in user.spaces if space in names and not self.devices.of_space(space)), key=lambda space: (space != own, names[space]))
 
     def remove_clients(self, clients: Collection[str]) -> None:
@@ -467,7 +464,7 @@ class Service:
     def searching(self) -> dict:
         """The search models and the chosen one, and how many claims it has read."""
         with self._lock:
-            progress = [index.progress for index in self._indexes.values()] + [copy.index.progress for copy in self.links.copies()]
+            progress = [index.progress for index in self._indexes.values()] + [index.progress for index in (*self.shared.indexes(), *(copy.index for copy in self.links.copies()))]
         return self.search.status(progress)
 
     def read_again(self) -> None:
@@ -495,11 +492,11 @@ class Service:
                     self.index(self.instance.space(name)).reread()
                 except Exception:
                     log.exception("reindexing space %s failed", name)
-            for copy in self.links.copies():
+            for index in (*self.shared.indexes(), *(copy.index for copy in self.links.copies())):
                 try:
-                    copy.index.reread()
+                    index.reread()
                 except Exception:
-                    log.exception("reindexing the copy of space %s failed", copy.index.space.name)
+                    log.exception("reindexing space %s failed", index.space.name)
 
         threading.Thread(target=reread, name="reindex", daemon=True).start()
 
@@ -517,18 +514,14 @@ class Service:
 
     def told(self, which: str, caller: Caller) -> tuple[Space, Space | Place | None]:
         """Where what a caller tells a space goes, and the space it named, if that's another: what a client tells a shared
-        space that its device doesn't share with by itself, or that's kept on another device, goes in the device's own."""
-        device = caller.device
+        space that has devices' pages, or that's kept on another device, goes in its device's own space."""
         try:
-            space = self.instance.space(self._meant(which, caller))
+            return self.space(which, caller, TELL), None
         except SpaceError:
-            copy = self.copy(which, caller) if caller.client and device else None
-            if copy is None or copy.kind != "shared":
+            place = self.read_only(which, caller, ASK) if caller.client and caller.device else None
+            if place is None or place.kind != "shared":
                 raise
-            return self._own_space(caller, copy.name), copy
-        if caller.client and device and space.id in device.only_asks and TELL in device.spaces[space.id] and TELL in caller.given(space.id):
-            return self._own_space(caller, space.name), space
-        return self.space(which, caller, TELL), None
+            return self._own_space(caller, place.name), place
 
     def _own_space(self, caller: Caller, named: str) -> Space:
         """The own space of a client's device, for what the client tells a shared space with this name."""
@@ -543,18 +536,35 @@ class Service:
         found = places.reads(self, caller) if which == DEFAULT_PATH_SPACE else []
         if found:
             return found
+        return [self.viewed(which, caller, ASK)]
+
+    def viewed(self, which: str, caller: Caller, need: str) -> Place:
+        """The space, or the copy of one, with this name or ID, for a caller who has what's needed to read it."""
         try:
-            return [places.place(self, self.space(which, caller, ASK))]
+            return places.place(self, self.space(which, caller, need))
         except SpaceError:
-            copy = self.copy(which, caller)
-            if copy is None:
+            place = self.read_only(which, caller, need)
+            if place is None:
                 raise
-            return [copy]
+            return place
+
+    def read_only(self, which: str, caller: Caller, need: str) -> Place | None:
+        """The shared space of devices' pages, or the copy, with this name or ID that a caller can read."""
+        space = self.shared.find(which)
+        if space and caller.reaches(space.id):
+            if not caller.may(need, space.id):
+                raise ApiError(403, f"{'this client' if caller.client else 'you'} can't do this in space {space.name}: it needs {need}")
+            return places.shared(self, space)
+        return self.copy(which, caller)
 
     def _meant(self, which: str, caller: Caller) -> str:
-        """The space that a request means by a name, for the names that mean another for each caller."""
+        """The space that a request means by a name, for the names that mean another for each caller. me is the caller's
+        device's own, unless they have a space with that name."""
         if which == DEFAULT_PATH_SPACE:
             return self.default_space(caller)
+        if which == FIRST_SPACE:
+            named = next((space for space, name in self.instance.spaces().items() if name == which), None)
+            return which if named and caller.reaches(named) else self.own_spaces(caller)["device"] or which
         if which not in RESERVED:
             return which
         space = self.own_spaces(caller)[which]
@@ -595,11 +605,10 @@ class Service:
             return next(iter(spaces))
         raise ApiError(400, f"name a space: {', '.join(spaces.values()) or 'there are none you can use'}")
 
-    def create_space(self, name: str, description: str | None, team: bool, caller: Caller, own: bool = False, devices: Sequence[str] = (), confirmed: bool = False) -> Space:
+    def create_space(self, name: str, description: str | None, team: bool, caller: Caller, own: bool = False, devices: Sequence[str] = ()) -> Space:
         """Makes a space, which whoever made it manages. With own, it's their own, which all of their devices can ask.
-        Any other is shared, and these devices of theirs get it, by name or ID, with the one that knowr runs on unless
-        it's a team's. That's a yes to sharing with it by itself, so unless it's confirmed, one that would get something is
-        refused, with what."""
+        Any other is shared, and these devices of theirs get it, by name or ID, and can tell it, with the one that knowr
+        runs on unless it's a team's."""
         if own and self.devices.user_space(caller.user.id):
             raise DeviceError("you have a space of your own already")
         if own and devices:
@@ -609,9 +618,7 @@ class Service:
         if here and caller.user and here.user == caller.user.id and not own and not team:
             given.append(here)
         given = list({device.id: device for device in given}.values())
-        self.instance.new_root(name)
-        if not (confirmed or own or team) and self._shares_by_default() == sharing.AUTOMATIC:
-            _confirm([(device, name, sharing.on_page(self.index(self.instance.space(device.space)), name).claims) for device in given if device.space])
+        self._free(name)
         with self._lock:
             space = self.instance.create_space(name, description, team, shared=not own)
         if own:
@@ -620,21 +627,23 @@ class Service:
             self.users.give(caller.user.id, space.id, "manager")
         for device in given:
             self.devices.give(device.id, {space.id: IN_SPACE})
-            self._agree(self.devices.get(device.id), space)
         return space
+
+    def _free(self, name: str) -> None:
+        """Raises unless a new space can have this name."""
+        if self.shared.find(name):
+            raise SpaceTaken(f"there's already a space named {name!r}")
+        self.instance.new_root(name)
+        if name == FIRST_SPACE and any(self.instance.spaces()):
+            raise SpaceError(f"{name} always means a space of your own, so no other can have that name")
 
     def getting(self, space: str) -> list[str]:
         """The devices that get a space, besides one whose own it is."""
         return [device.label for device in self.devices.all() if space in device.spaces]
 
-    def rename_space(self, space: Space, name: str, confirmed: bool = False, by: User | None = None) -> Space:
-        """Gives a space another name, once what's writing to it is done. What names it by its ID goes on as before. A shared
-        one is for the project with its new name from then on. For the devices of by, who wants it, that's a yes to sharing
-        with it by itself, so unless it's confirmed, one that would get more is refused, with what. Any other device asks first."""
-        self.instance.new_root(name)
-        own = [device for device in self.devices.all() if space.id in device.spaces and by and by.id == device.user]
-        if not confirmed:
-            _confirm([(device, name, self._would_share(device, space, name)) for device in own])
+    def rename_space(self, space: Space, name: str) -> Space:
+        """Gives a space another name, once what's writing to it is done. What names it by its ID goes on as before."""
+        self._free(name)
         with space.repo.write_lock():
             with self._lock:
                 settings.vacuum_by_id(self.instance, space)
@@ -642,8 +651,6 @@ class Service:
                 index = self._indexes.get(space.id)
             if index:
                 index.move(renamed)
-        for device in own:
-            self._agree(device, renamed)
         return renamed
 
     def choose_default_space(self, which: str, caller: Caller) -> Space:
@@ -758,247 +765,21 @@ class Service:
         self.close_replaced(space, frozenset(entry["receipt"]["source"] for entry in result["results"] if entry and entry["status"] == "stored"))
         return result
 
-    def share(self) -> None:
-        """One round of sharing: what each device's own space says about a shared space's project goes there, if it changed,
-        as far as the device shares it."""
-        with self._sharing:
-            try:
-                with self.gate:
-                    self._forget_decided()
-                for device in self.devices.all():
-                    for space in device.spaces:
-                        if self.not_shared(device, space) is None:
-                            with self.gate:
-                                self._share(device, self.instance.space(space))
-            except ReadOnly:
-                return
-            except Exception:
-                log.exception("sharing failed")
-
-    def _forget_decided(self) -> None:
-        """Drops what was decided about claims, and for devices, that are gone."""
-        devices = {device.id: device for device in self.devices.all()}
-        for device in self.sharing.devices():
-            if device not in devices:
-                self.sharing.forget(device, None)
-            elif own := devices[device].space:
-                self.sharing.forget(device, lambda claims, own=own: sharing.known(self.index(self.instance.space(own)), claims))
-
-    def not_shared(self, device: Device, space: str) -> str | None:
-        """Why what a device knows doesn't go to a shared space however it's set to share with it, or None if it does."""
-        if offer := self._offered(device).get(space):
-            return offer.refused
-        user, name = self.users.get(device.user), self.instance.spaces().get(space)
-        if user is None or name is None or device.space is None or self.devices.kind(space) != "shared":
-            return "it isn't a shared space of this device's"
-        if TELL not in device.spaces.get(space, ()):
-            return f"{device.label} can't tell in {name}"
-        if not user.may(TELL, space):
-            return f"{user.name} can't tell in {name}"
-        if self.instance.space(space).team:
-            return f"{name} is a team's space"
-        if any(space in other.spaces for other in self.users.all() if other.id != user.id):
-            return f"other people have a role in {name}"
-        return None
-
-    def _share(self, device: Device, space: Space) -> None:
-        mode, decided = self.sharing.applies(device.id, space.id, space.name), self.sharing.decided(device.id, space.id)
-        if mode == sharing.OFF:
-            return
-        found = sharing.without_secrets(space, self.on_page(device, space).sorted(mode, decided).shared)
-        error = self.shared(device, space, sharing.source(sharing.written(found), sharing.changed(found)))
-        self._noted(device, space, error)
-        if error is None:
-            self.sharing.sent(device.id, space.id, found, decided)
-
-    def _send(self, offer: Offer, send: Send) -> None:
-        """Shares what the device that knowr runs on knows with a space that a linked knowr keeps, if that isn't there yet.
-        What the other knowr can't take now is sent again later."""
-        here = self.devices.here()
-        if here is None or here.space is None or offer.refused:
-            return
-        try:
-            self.gate.check()
-            mode, decided = self.sharing.applies(here.id, offer.id, offer.name), self.sharing.decided(here.id, offer.id)
-            if mode == sharing.OFF:
-                return
-            own = self.instance.space(here.space)
-            found = self.on_page(here, offer).sorted(mode, decided).shared
-            text = sharing.written(found)
-            text = personal.redact(text, [hit for hit in personal.find(text) if hit.kind in offer.redact])
-            if not text and offer.has is None:
-                return
-            as_of = own.repo.run("log", "-1", "--format=%cI", changes.MAIN).strip()
-            key, refused = (here.id, offer.id, sharing.LINKED), self._refused.get((here.id, offer.id))
-            if self._shared.get(key) == (text, offer.has, refused and as_of):
-                return
-            try:
-                send({"text": text, "modified_at": sharing.changed(found), "as_of": as_of})
-                error = None
-            except ServiceError as answer:
-                if answer.status == 429 or answer.status >= 500:
-                    return
-                error = str(answer)
-            with self.gate:
-                self._noted(here, offer, error)
-                if error is None:
-                    self.sharing.sent(here.id, offer.id, found, decided)
-                self._shared[key] = (text, offer.has, error and as_of)
-        except (ReadOnly, files.FileError):
-            return
-
-    def receive(self, device: Device, space: Space, text: str, modified: str | None, as_of: str) -> None:
-        """Takes in what a device with a knowr of its own shares with a space. as_of says when its own space last changed: a
-        version from before the one that's there, such as from a restored backup, is refused."""
-        with self._sharing:
-            if why := self.not_shared(device, space.id):
-                raise ApiError(403, f"nothing is shared with {space.name}, since {why}")
-            before = self.origins(space, sharing.PRESET, device=None if device.here else device.id).get(sharing.LINKED)
-            if before and datetime.fromisoformat(as_of) < datetime.fromisoformat(before["as_of"]):
-                raise ApiError(409, f"{device.label} shared something newer with {space.name} already; if it was restored from a backup, it's shared again once its own space changes")
-            if error := self.shared(device, space, sharing.source(text, modified, path=sharing.LINKED, as_of=as_of)):
-                raise ApiError(409, error)
-
-    def _noted(self, device: Device, space: Space | Offer, error: str | None) -> None:
-        """Keeps why a space didn't take what a device's page says, or that it did."""
-        if error is None:
-            self._refused.pop((device.id, space.id), None)
-        elif self._refused.get((device.id, space.id)) != error:
-            log.warning("sharing with space %s: %s", space.name, error)
-            self._refused[device.id, space.id] = error
-
-    def sharing_problems(self) -> list[str]:
-        """What keeps devices from sharing, for the Health page. What a person rejected isn't a problem."""
-        names = self.instance.spaces() | {offer.id: offer.name for offer in self.links.offers()}
-        return [f"Sharing with {names[space]}: {error}" for (_, space), error in list(self._refused.items()) if space in names and error != intake.DECLINED]
-
-    def on_page(self, device: Device, space: Space | Offer, project: str | None = None) -> sharing.Page:
-        """What a device's own space says about a shared space's project, or another, less what looks like a secret there, or
-        for a space that a linked knowr keeps, here."""
-        own = self.instance.space(device.space)
-        page = sharing.on_page(self.index(own), project or space.name)
-        return replace(page, claims=sharing.without_secrets(space if isinstance(space, Space) else own, page.claims))
-
-    def _would_share(self, device: Device, space: Space, name: str) -> list[sharing.Shared]:
-        """What a device would share by itself with a space that had this name once its user says yes, and hasn't yet."""
-        if self.sharing.mode(device.id, space.id) != sharing.AUTOMATIC or self.not_shared(device, space.id) is not None:
-            return []
-        return self._unshared(device, space, name)
-
-    def _agree(self, device: Device, space: Space | Offer) -> None:
-        """Takes what a device's user did as a yes to sharing with a space by itself, if that's how it shares, and it can."""
-        if self.sharing.mode(device.id, space.id) == sharing.AUTOMATIC and self.not_shared(device, space.id) is None:
-            self.sharing.agree(device.id, space.id, space.name)
-
-    def _offered(self, device: Device) -> dict[str, Offer]:
-        """The shared spaces that linked knowrs give a device, by ID, which only the one that knowr runs on has."""
-        return {offer.id: offer for offer in self.links.offers()} if device.here else {}
-
-    def _unshared(self, device: Device, space: Space | Offer, name: str) -> list[sharing.Shared]:
-        """What on a device's page about a project, by its name, a space would get by itself, and hasn't yet."""
-        decided = self.sharing.decided(device.id, space.id)
-        return [claim for claim in self.on_page(device, space, name).sorted(sharing.AUTOMATIC, decided).shared if decided.shared.get(claim.id) != claim.sha256]
-
-    def sharing_with(self, user: User) -> dict:
-        """How each of a user's devices shares with each shared space that it gets: what's shared, what waits for them, and
-        what's kept back."""
-        names, found = self.instance.spaces(), []
-        for device in self.devices.all():
-            for space in device.spaces if device.user == user.id else ():
-                if space in names and self.devices.kind(space) == "shared":
-                    found.append(self._sharing_with(device, self.instance.space(space)))
-            if device.user == user.id:
-                found += [self._sharing_with(device, offer) for offer in self._offered(device).values()]
-        return {"default": self._shares_by_default(), "sharing": sorted(found, key=lambda one: (one["space"], one["device"]))}
-
-    def _sharing_with(self, device: Device, space: Space | Offer) -> dict:
-        mode, decided, why = self.sharing.mode(device.id, space.id), self.sharing.decided(device.id, space.id), self.not_shared(device, space.id)
-        applies = self.sharing.applies(device.id, space.id, space.name)
-        page = self.on_page(device, space).sorted(applies, decided) if why is None else sharing.Sorted([], [], [])
-        shown = lambda claim: {"claim": claim.id, "page": claim.page, "text": claim.line.removeprefix("- "), "sha256": claim.sha256}
-        return {
-            "device": device.label, "device_id": device.id, "here": device.here, "space": space.name, "space_id": space.id, "kept_on": space.kept_on if isinstance(space, Offer) else None, "linked": self._has_link(device), "mode": mode, "set": decided.mode is not None, "asks_once": applies != mode, "not_shared": why,
-            "problem": self._refused.get((device.id, space.id)), "shared": [shown(claim) for claim in page.shared],
-            "waiting": [{**shown(claim), "before": [one.line.removeprefix("- ") for one in before]} for claim, before in page.waiting], "kept_back": [shown(claim) for claim in page.kept],
-        }  # fmt: skip
-
-    def set_sharing(self, device: Device, which: str, mode: str | None, confirmed: bool) -> dict:
-        """Has a device share with a shared space of its this way, or with no mode, as by default. Setting it to share by
-        itself is a yes to that, so unless it's confirmed, one that would share more is refused, with what."""
-        space = self._shares_with(device, which)
-        before, after = self.sharing.applies(device.id, space.id, space.name), mode or self._shares_by_default()
-        if after == sharing.AUTOMATIC != before and not confirmed and self.not_shared(device, space.id) is None:
-            _confirm([(device, space.name, self._unshared(device, space, space.name))])
-        self.sharing.set_mode(device.id, space.id, mode)
-        self._agree(device, space)
-        return self._sharing_with(device, space)
-
-    def decide_sharing(self, device: Device, which: str, share: Mapping[str, str], keep: Collection[str]) -> dict:
-        """Shares claims on a device's page about a space's project, by their IDs, each with the SHA-256 of what the person
-        saw, or keeps them back. Sharing the last of what waits is a yes to sharing with the space by itself, if that's how
-        the device shares."""
-        space = self._shares_with(device, which)
-        page = self.on_page(device, space)
-        there = {claim.id: claim.sha256 for claim in page.claims}
-        for claim in (*share, *keep):
-            if claim not in there:
-                raise ApiError(404, f"{device.label} has no claim {claim} about {space.name}")
-        if changed := [claim for claim, sha256 in share.items() if there[claim] != sha256]:
-            raise ApiError(409, f"{', '.join(changed)} changed since you looked; look again")
-        waits = lambda: {claim.id for claim, _ in page.sorted(self.sharing.applies(device.id, space.id, space.name), self.sharing.decided(device.id, space.id)).waiting}
-        waited = waits()
-        self.sharing.share(device.id, space.id, share)
-        self.sharing.keep(device.id, space.id, keep)
-        if waited & share.keys() and not waits():
-            self._agree(device, space)
-        return self._sharing_with(device, space)
-
-    def _shares_with(self, device: Device, which: str) -> Space | Offer:
-        """The shared space with this name or ID that a device gets. One that's kept here comes first."""
-        names = self.instance.spaces()
-        space = next((space for space in device.spaces if which in (space, names.get(space)) and self.devices.kind(space) == "shared"), None)
-        if space:
-            return self.instance.space(space)
-        offer = next((offer for offer in self._offered(device).values() if which in (offer.id, offer.name)), None)
-        if offer is None:
-            raise SpaceError(f"{device.label} gets no shared space named {which!r}")
-        return offer
-
-    def shared(self, device: Device, space: Space, item: intake.Item) -> str | None:
-        """Takes in what a device's page about a space's project says now, unless that's what's there already, or a person
-        rejected it since then. Returns why the space doesn't have it, or None if it does."""
-        at, path = None if device.here else device.id, item.origin["path"]
-        file, key = (sharing.PRESET, path), (device.id, space.id, path)
-        before = self.origins(space, sharing.PRESET, device=at).get(path)
-        state = (item.text, before and before["source"], str(space.approvals.get("personal_data")))
-        if self._shared.get(key) == state or (item.origin.get("deleted") and (before is None or before["deleted"])):
-            return None
-        applied = self.origins(space, sharing.PRESET, applied=True, device=at).get(path)
-        origin = {**item.origin, **({"device": at} if at else {}), "previous": applied["source"] if applied and not applied["deleted"] else None}
-        since = datetime.fromisoformat(before["received_at"]) if before else None
-        declined = {text for text, when in changes.rejected(space.repo, (*file, at or "")).items() if since is None or datetime.fromisoformat(when) >= since}
-        result = intake.tell_batch(
-            space, [replace(item, origin=origin)], channel="share", budget=space.config["tell"]["worksheet_budget"], client=sharing.CLIENT,
-            sent_by={"user_id": device.user, "device_id": device.id}, newest={file: before["source"] if before else ""}, declined=declined,
-        )  # fmt: skip
-        [found] = result["results"]
-        if found["status"] == "stored":
-            self.close_replaced(space, frozenset([found["receipt"]["source"]]))
-            self.refresh(space)
-            self.logs.did("share", space=space, sources=[found["receipt"]["source"]], changes=result["changes"], targets=[device.id, device.label])
-        if found["status"] == "rejected":
-            return found["error"]
-        self._shared[key] = state
-        return None
-
     def keep_sharing(self, stop: threading.Event, interval: float = links.EVERY) -> None:
-        """Shares what changed and brings the copies of other knowrs' spaces up to date, now and then every interval, until
-        stop is set."""
+        """Shares what changed and brings the copies of other knowrs' spaces up to date, now and then every interval, or
+        sooner once something's to be shared now, until stop is set."""
         while True:
-            self.share()
+            self._share_now.clear()
+            self.exchange.gather()
             self.links.update()
-            if stop.wait(interval):
-                return
+            until = time.monotonic() + interval
+            while time.monotonic() < until and not self._share_now.is_set():
+                if stop.wait(min(1, interval)):
+                    return
+
+    def share_now(self) -> None:
+        """Has linked knowrs get what changed now, and not in a while."""
+        self._share_now.set()
 
     def _sent_elsewhere(self, space: Space, items: list[intake.Item], device: str | None) -> dict[int, dict]:
         """The refusal for each file that another device already sends to a user's or shared space, by its place among
@@ -1153,18 +934,10 @@ class Service:
     def worksheet(self, space: Space, change: str | None) -> dict:
         if change is not None:
             self.close_gone(space)
-        sheet = distill.worksheet(self.index(space), self.worksheets, change, self.shared_projects(space))
+        sheet = distill.worksheet(self.index(space), self.worksheets, change)
         if sheet is None:
             return {"schema": "knowr.distill/0", "status": "idle", "queued": 0}
         return sheet.document
-
-    def shared_projects(self, space: Space) -> list[str]:
-        """The projects that a device's own space shares what it knows about, by the names of the shared spaces."""
-        device = self.devices.of_space(space.id)
-        if device is None:
-            return []
-        names = {found: name for found, name in self.instance.spaces().items() if self.not_shared(device, found) is None} | {offer.id: offer.name for offer in self._offered(device).values()}
-        return sorted({name for found, name in names.items() if self.sharing.mode(device.id, found) != sharing.OFF})
 
     def submit(self, space: Space, submission: dict, agent: str | None) -> dict:
         worksheet_id = submission.get("worksheet")
@@ -1182,26 +955,9 @@ class Service:
         """Erases a source for good, as erase.preview() showed it."""
         if self.health.distilling(space.id):
             raise ApiError(409, "a change is being distilled, and what the model answers can quote its source; pause distilling or wait for it to finish, then try again")
-        result = erase.erase(space, source, key, name, self.index(space).rebuild, self.instance.failed_runs, self.not_shared_now(space))
+        result = erase.erase(space, source, key, name, self.index(space).rebuild, self.instance.failed_runs)
         self.worksheets.forget(space.id)
         return result
-
-    def not_shared_now(self, space: Space) -> list[changes.File]:
-        """The devices' pages that a space has and that aren't shared with it any more. What a device's own knowr shares is
-        set there, so that's over only once the device can't share here, or has no link."""
-        with self.index(space).reading() as snapshot:
-            rows = snapshot.con.execute("SELECT DISTINCT origin_path, origin_device FROM raw_source WHERE origin_preset = ?", [sharing.PRESET]).fetchall()
-        here, found = self.devices.here(), []
-        for path, at in rows:
-            device = next((one for one in self.devices.all() if one.id == at), None) if at else here
-            shares = device is not None and self.not_shared(device, space.id) is None and (self._has_link(device) if path == sharing.LINKED else self.sharing.mode(device.id, space.id) != sharing.OFF)
-            if not shares:
-                found.append((sharing.PRESET, path, at or ""))
-        return found
-
-    def _has_link(self, device: Device) -> bool:
-        """Whether a knowr on this device links to this one."""
-        return any(client.type == "link" and client.id in device.clients for client in self.clients.all())
 
     def finish_erasing(self, space: Space) -> None:
         """Goes on with an erase that was interrupted."""
@@ -1215,10 +971,16 @@ class Service:
             log.exception("finishing an erase in space %s failed", space.name)
 
     def refresh(self, space: Space) -> None:
+        """Brings a space's index up to date. What changed on its pages is shared soon."""
         try:
-            self.index(space).refresh()
+            with self.index(space).reading() as snapshot:
+                (main,) = snapshot.con.execute("SELECT value FROM meta WHERE key = 'main'").fetchone()
         except Exception:
             log.exception("refreshing the index for space %s failed", space.name)
+            return
+        if self._mains.get(space.id) != main:
+            self._mains[space.id] = main
+            self.share_now()
 
     def warm(self) -> None:
         """Drops older versions of sources that are still waiting, then brings every space's index up to date and adds
@@ -1246,6 +1008,7 @@ class Service:
         lines, found = [], []
         if spaces:
             found = [(name, lambda name=name: self.index(self.instance.space(name))) for space, name in self.instance.spaces().items() if caller.may(ASK, space) or caller.may(VIEW, space)]
+            found += [(space.name, lambda space=space: self.exchange.index(space)) for space in self.shared.all() if caller.may(ASK, space.id)]
             found += [(copy.index.space.name, lambda copy=copy: copy.index) for copy in self.copies(caller)]
         for name, index in found:
             try:
@@ -1259,23 +1022,19 @@ class Service:
         return text + ("\n\n" + "\n".join(lines) if lines else "")
 
     def spaces(self, caller: Caller) -> list[dict]:
-        """The spaces the caller can reach, each with its kind, and the device whose own it is."""
+        """The spaces the caller can reach, each with its kind, the device whose own it is, and whether it has pages that
+        devices share, and nothing of its own."""
         result = []
         for space, name in self.instance.spaces().items():
             if caller.reaches(space):
                 config = self.instance.space(space).config
                 device = self.devices.of_space(space)
-                result.append({"id": space, "name": name, "description": " ".join(config["description"].split()), "kind": self.devices.kind(space), "device": device.label if device else None})
-                if caller.client and caller.client.type == "link" and caller.device and result[-1]["kind"] == "shared":
-                    result[-1]["sharing"] = self._offer(caller.device, self.instance.space(space))
+                result.append({"id": space, "name": name, "description": " ".join(config["description"].split()), "kind": self.devices.kind(space), "device": device.label if device else None, "pages_only": False})
+        linked = caller.device if caller.client and caller.client.type == LINK else None
+        for space in self.shared.all():
+            if caller.reaches(space.id):
+                result.append({"id": space.id, "name": space.name, "description": space.description, "kind": "shared", "device": None, "pages_only": True, **({"sharing": self.exchange.has(linked, space)} if linked else {})})
         return result
-
-    def _offer(self, device: Device, space: Space) -> dict:
-        """What a device with a knowr of its own needs to know to share with a space: why it can't, if so, the kinds of
-        personal data that are redacted there, and the SHA-256 of what the space has from it."""
-        chosen = space.approvals.get("personal_data") or {}
-        last = self.origins(space, sharing.PRESET, device=None if device.here else device.id).get(sharing.LINKED)
-        return {"refused": self.not_shared(device, space.id), "redact": [kind for kind in personal.KINDS if personal.mode(chosen, kind) != "allow"], "has": last["sha256"] if last and not last["deleted"] else None}
 
     def queued(self, state: dict, spaces: Iterable[str] | None = None) -> int:
         """How many changes a distill watcher has left, by what it reported: the queued ones in its space, or in every
@@ -1351,8 +1110,7 @@ class Service:
             self.logs.did("settle", space=space, claims=[*item["kept"], *item["removed"]], pages=item["pages"], changes=[item["change"]])
         for item in done["expired"]:
             self.logs.did("apply", space=space, changes=[item["change"]], **({} if item["status"] == "applied" else {"outcome": "failed", "reason": "conflict"}))
-        if done["settled"] or done["over"] or done["expired"]:
-            self.refresh(space)
+        self.refresh(space)
 
     def follow(self, space: Space) -> int:
         """Once everything that arrived is distilled, but for what the model gave up on, removes the claims a person took
@@ -1440,6 +1198,7 @@ class Service:
     def close(self) -> None:
         self.activity.close()
         self.links.close()
+        self.shared.close()
         with self._lock:
             for index in self._indexes.values():
                 index.close()
@@ -1455,23 +1214,9 @@ def _with_spaces(state: dict, spaces: Mapping[str, str]) -> dict:
     return {name: [put(item) for item in value] if name in ("failures", "runs") and isinstance(value, list) else put(value) for name, value in put(state).items()}
 
 
-def _confirm(found: Iterable[tuple[Device, str, Sequence[sharing.Shared]]]) -> None:
-    """Refuses a change until it's confirmed if devices of whoever wants it would share these claims with spaces of these
-    names by themselves."""
-    lines = []
-    for device, name, claims in found:
-        if claims:
-            many = "1 claim that isn't shared yet goes" if len(claims) == 1 else f"{len(claims)} claims that aren't shared yet go"
-            lines += [f"{many} from {device.label} to {name}, and what's added later goes there without asking you:", *(claim.line for claim in claims)]
-    if lines:
-        raise settings.SettingsError(409, "confirm this change first", lines)
-
-
 def _lacking(device: Device, space: Space, permission: str) -> str:
     """What a device can't do in a space that it has, which a permission needs, and the command that lets it."""
     has, needs = device.gets().get(space.id, ()), needed(permission)
-    if space.id in device.only_asks and set(needs) <= set(device.spaces[space.id]):
-        return f"{device.label} doesn't share with {space.name} by itself, so what's on it can only ask there; to change that, run knowr sharing set automatic --device {device.name or device.id} --space {space.name}"
     allow = " ".join(f"--allow {one}" for one in IN_SPACE if one in (*has, *needs))
     return f"{device.label} can't {' or '.join(one for one in needs if one not in has)} in {space.name}; to let it, run knowr device set {device.name or device.id} --space {space.name} {allow}"
 
@@ -1489,6 +1234,7 @@ def check_files(instance: Instance, users: Users, clients: Clients, devices: Dev
         devices.all()
         links.check(instance.root)
         sharing.check(instance.root)
+        shared.check(instance.root)
         load_paused(instance.paused_file)
         configured_timezone(instance)
     except files.FileError as error:

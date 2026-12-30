@@ -47,11 +47,17 @@ def links(tmp_path):
 
 
 def linked(server, links, *spaces: str) -> str:
-    """Links the laptop's knowr to the server's, and returns the token's client."""
+    """Links the laptop's knowr to the server's, accepts what that offers, and returns the token's client."""
     token = server.client("copies", "copy", *(spaces or ("barn", "ferns")), type="link", device="laptop")
     links.add(f"http://127.0.0.1:{server.port}", token)
     links.update()
+    accept(links)
     return token
+
+
+def accept(links) -> None:
+    for offered in links.offered():
+        links.answer(offered.id, True)
 
 
 def held(links) -> list[str]:
@@ -95,6 +101,8 @@ def test_only_a_change_is_sent(server, links):
 
 def test_a_copy_client_can_do_nothing_else(server):
     token = server.client("copies", "copy", "barn", type="link", device="laptop")
+    assert server.http("GET", "/v0/s/barn/copy", token=token).status == 404
+    server.accepts(token)
     for path, body in (("ask", {"query": "kiln"}), ("tell", {"source": "x"}), ("batch", {"sources": []}), ("distill", {})):
         assert server.http("POST", f"/v0/s/barn/{path}", body, token=token).status == 403, path
     assert server.http("GET", "/v0/s/ferns/copy", token=token).status == 404
@@ -196,7 +204,10 @@ def second(serve, server):
     served = serve().start()
     made = served.cli("link", f"http://127.0.0.1:{server.port}", "--rules", input=token + "\n")
     assert made.returncode == 0, made.stderr
-    assert "barn" in made.stdout and "everywhere" in made.stdout
+    assert "It offers barn." in made.stdout and "It offers everywhere." in made.stdout and "Copied" not in made.stdout
+    for name in ("barn", "everywhere"):
+        done = served.cli("sharing", "accept", name, "--yes")
+        assert done.returncode == 0 and f"Accepted {name}." in done.stdout, done.stderr
     return served
 
 
@@ -253,9 +264,11 @@ def test_an_agent_with_spaces_of_its_own_gets_no_copy(server, second):
 
 def test_a_devices_own_space_isnt_given(server):
     token = server.client("copies", "copy", type="link", device="laptop")
-    [own] = [space for space in server.http("GET", "/v0/spaces", token=token).body["spaces"] if space["kind"] == "device"]
-    refused = server.http("GET", f"/v0/s/{own['id']}/copy", token=token)
-    assert refused.status == 403 and "own space of laptop" in refused.body["error"]
+    listed = server.http("GET", "/v0/spaces", token=token).body
+    assert listed["spaces"] == listed["offers"] == []
+    for space in ("laptop", "me"):
+        assert server.http("GET", f"/v0/s/{server.space_id(space)}/copy", token=token).status == 404
+        assert server.http("POST", "/v0/answer", {"space": server.space_id(space), "answer": "accepted"}, token=token).status == 404
 
 
 def test_links_are_listed_shown_and_removed(server, second):
@@ -311,3 +324,70 @@ def test_a_knowr_thats_long_away_is_a_problem(server, links, monkeypatch):
     assert links.shown()[0]["problem"] is None
     monkeypatch.setattr("knowr.links.QUIET", timedelta(0))
     assert "hasn't answered" in links.shown()[0]["problem"]
+
+
+# Accepting
+
+
+def spied(monkeypatch) -> list[tuple]:
+    """What a knowr asks of another: the paths it reads, and what it sends."""
+    asked = []
+    get, newer, post = RemoteClient.get, RemoteClient.newer, RemoteClient.post
+    monkeypatch.setattr(RemoteClient, "get", lambda self, *parts, **more: asked.append(parts) or get(self, *parts, **more))
+    monkeypatch.setattr(RemoteClient, "newer", lambda self, *parts, **more: asked.append(parts) or newer(self, *parts, **more))
+    monkeypatch.setattr(RemoteClient, "post", lambda self, *parts, **more: asked.append(parts) or post(self, *parts, **more))
+    return asked
+
+
+def test_nothing_comes_before_its_accepted(server, links, monkeypatch):
+    asked = spied(monkeypatch)
+    token = server.client("copies", "copy", "barn", "ferns", type="link", device="laptop")
+    links.add(f"http://127.0.0.1:{server.port}", token)
+    for _ in range(2):
+        links.update()
+    assert set(asked) == {("spaces",)} and held(links) == [] and on_disk(links) == []
+    [barn] = [offered for offered in links.offered() if offered.name == "barn"]
+    assert (barn.kind, barn.pages, barn.claims, barn.permissions) == ("shared", 1, 1, ("ask",))
+    listed = server.http("GET", "/v0/spaces", token=token)
+    assert "Kiln" not in json.dumps(listed.body) and "cone" not in json.dumps(listed.body), "no title or claim is in an offer"
+    assert links.answer("Barn", True) == ("barn", True)
+    assert held(links) == ["barn"] and [offered.name for offered in links.offered()] == ["ferns"]
+    assert server.http("GET", "/v0/s/ferns/copy", token=token).status == 404
+
+
+def test_a_space_thats_declined_or_left_is_gone(server, links):
+    token = linked(server, links)
+    assert links.answer("barn", False) == ("barn", True)
+    links.update()
+    assert held(links) == ["ferns"] and not any(KILN.encode() in path.read_bytes() for path in on_disk(links))
+    assert [(offered.name, offered.declined) for offered in links.offered()] == [("barn", True)]
+    assert server.http("GET", "/v0/s/barn/copy", token=token).status == 404
+    assert links.answer("barn", True) == ("barn", True) and held(links) == ["barn", "ferns"]
+
+
+def test_leaving_a_space_while_the_other_knowr_is_away(server, links):
+    token = linked(server, links)
+    server.stop()
+    assert links.answer("barn", False) == ("barn", False) and held(links) == ["ferns"]
+    server.start()
+    assert server.http("GET", "/v0/s/barn/copy", token=token).status == 200
+    links.update()
+    assert server.http("GET", "/v0/s/barn/copy", token=token).status == 404 and held(links) == ["ferns"]
+
+
+def test_a_space_thats_given_again_asks_again(server, links):
+    linked(server, links)
+    assert server.cli("device", "set", "laptop", "--no-space", "barn").returncode == 0
+    links.update()
+    server.gives("barn", device="laptop")
+    links.update()
+    assert held(links) == ["ferns"] and [offered.name for offered in links.offered()] == ["barn"]
+
+
+def test_only_a_linked_knowr_answers(server):
+    agent = server.client("codex-shed", "write", "barn", device="shed")
+    for answer in ({"space": server.space_id("barn"), "answer": "accepted"}, {"space": "barn"}):
+        assert server.http("POST", "/v0/answer", answer, token=agent).status in (400, 403)
+    token = server.client("copies", "copy", "barn", type="link", device="laptop")
+    for space in (server.space_id("ferns"), "s_aaaaaaaaaaaa", server.space_id("me")):
+        assert server.http("POST", "/v0/answer", {"space": space, "answer": "accepted"}, token=token).status == 404

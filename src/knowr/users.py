@@ -103,6 +103,15 @@ class Users:
             entry = entries[_find(entries, who)]
             entry["spaces"] = {**entry.get("spaces", {}), space: role}
 
+    def take(self, space: str) -> None:
+        """Takes everyone's role in a space that's gone."""
+        with self._file.changing() as entries:
+            for entry in entries:
+                if space in entry.get("spaces", {}):
+                    entry["spaces"] = {held: role for held, role in entry["spaces"].items() if held != space}
+                    if not entry["spaces"]:
+                        del entry["spaces"]
+
     def change(self, who: str, **values: object) -> User:
         """Changes some of what's kept of a user, and returns them as they are now."""
         with self._file.changing() as entries:

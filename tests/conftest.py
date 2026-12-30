@@ -293,6 +293,14 @@ class Served:
             answer = self.local("POST", f"/v0/admin/devices/{found['id']}", {"spaces": given})
             assert answer.status == 200, answer.body
 
+    def accepts(self, token: str, *spaces: str) -> list[str]:
+        """Says yes to the spaces that a linked knowr with this token is offered, or to these of them. Returns their names."""
+        offers = [offer for offer in self.http("GET", "/v0/spaces", token=token).body["offers"] if not spaces or offer["name"] in spaces]
+        for offer in offers:
+            answer = self.http("POST", "/v0/answer", {"space": offer["id"], "answer": "accepted"}, token=token)
+            assert answer.status == 200, answer.body
+        return sorted(offer["name"] for offer in offers)
+
     def logged(self) -> str:
         return self.log.read_text()
 

@@ -22,9 +22,10 @@ class BrowseError(Exception):
     """Something the space doesn't have."""
 
 
-def overview(space: Space, index: Index) -> dict:
+def overview(space: Space | None, index: Index) -> dict:
     """The space's description, its counts, how many seconds a waiting change waits, its pages, by path, its archived pages, and the
-    limits on what a person can type: keywords for a page, and the characters in a keyword, a reason, and a source's note."""
+    limits on what a person can type: keywords for a page, and the characters in a keyword, a reason, and a source's note.
+    A shared space or a copy, which has nothing to change here, comes without space, and nothing waits in it."""
     with index.reading() as snapshot:
         rows = snapshot.con.execute("SELECT path, title, kind, claims, changed, keywords FROM page ORDER BY path").fetchall()
         set_aside = snapshot.con.execute(
@@ -38,14 +39,14 @@ def overview(space: Space, index: Index) -> dict:
         description = " ".join(snapshot.config["description"].split())
     pages, archived = ([_listed(row) for row in found] for found in (rows, set_aside))
     return {
-        "space": space.name,
+        "space": index.space.name,
         "description": description,
         "pages": pages,
         "archived": archived,
         "claims": sum(page["claims"] for page in pages),
         "queued": sources,
         "disputes": disputed,
-        "apply_after": approvals.wait_seconds(space.approvals.get("apply_after", "1d")),
+        "apply_after": approvals.wait_seconds(space.approvals.get("apply_after", "1d")) if space else None,
         "limits": {"keywords": MAX_KEYWORDS, "keyword": KEYWORD_LIMIT, "reason": REASON_LIMIT, "note": MAX_NOTE},
     }
 
@@ -153,18 +154,21 @@ def _joined(versions: list[dict]) -> list[dict]:
 
 
 def _sources(snapshot: Snapshot, claim_id: str) -> list[dict]:
-    """Where a claim came from: each source, its origin, and the lines cited."""
+    """Where a claim came from: each source, its origin, and the lines cited. A shared space or a copy knows only the device
+    or file that a source is from, and who sent it."""
     rows = snapshot.con.execute(
         """
-        SELECT s.raw_path, s.line_from, s.line_to, r.blob, r.origin_preset, r.origin_path, r.channel, r.received_at, s.kept
+        SELECT s.raw_path, s.line_from, s.line_to, r.blob, r.origin_preset, r.origin_path, r.channel, r.received_at, s.kept, r.origin_label, r.sender
         FROM claim_source s LEFT JOIN raw_source r ON r.path = s.raw_path
         WHERE s.claim_id = ? ORDER BY s.kept, r.received_at DESC, s.raw_path, s.line_from
         """,
         [claim_id],
     ).fetchall()
+    if snapshot.repo is None:
+        return [{"path": None, "preset": row[4], "label": row[9], "author": row[10], "received": row[7], "kept": row[8]} for row in rows]
     blobs = snapshot.repo.read_blobs(row[3] for row in rows if row[3])
     found = []
-    for path, first, last, blob, preset, origin, channel, received, kept in rows:
+    for path, first, last, blob, preset, origin, channel, received, kept, _, _ in rows:
         lines = blobs[blob].decode("utf-8", "replace").split("\n") if blob else []
         quote = "\n".join(lines[first - 1 : last])
         found.append({"path": path, "from": first, "to": last, "quote": quote, "preset": preset, "origin": origin, "channel": channel, "received": received, "kept": kept})
@@ -181,7 +185,7 @@ def raw_source(index: Index, path: str) -> dict:
             """,
             [path],
         ).fetchone()
-        if row is None:
+        if row is None or snapshot.repo is None:
             raise BrowseError(f"there's no source {path}")
         text = snapshot.repo.read_blobs([row[0]])[row[0]].decode("utf-8", "replace")
         cited = snapshot.con.execute(

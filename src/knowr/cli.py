@@ -181,7 +181,6 @@ def _device_options(commands: Any) -> None:
     placed.add_argument("--no-space", action="append", default=[], metavar="SPACE", dest="taken", help="a space it doesn't get any more; repeat for more")
     placed.add_argument("--public-folder", action="append", default=[], metavar="FOLDER", dest="public", help="a folder whose files other people can read, such as a public repository, so the hooks bring only its own notes there; repeat for more")
     placed.add_argument("--no-public-folder", action="append", default=[], metavar="FOLDER", dest="private", help="a folder that isn't public any more; repeat for more")
-    placed.add_argument("--yes", action="store_true", help="skip the question before it shares with a space by itself")
     renamed = device_actions.add_parser("rename", help="give a device another name")
     renamed.add_argument("device", help="its name or ID")
     renamed.add_argument("name", help="lowercase letters, digits, and dashes, at most 32")
@@ -199,18 +198,39 @@ def _link_options(commands: Any) -> None:
 
 
 def _sharing_options(commands: Any) -> None:
-    sharing = commands.add_parser("sharing", help="show or change how your devices share what they know about a project with the space named for it")
-    sharing_actions = sharing.add_subparsers(dest="action", metavar="ACTION")
-    sharing_set = sharing_actions.add_parser("set", help="share by itself, ask you first, or don't share")
-    sharing_set.add_argument("mode", choices=("automatic", "ask_first", "off", "default"), help="automatic: what a device knows about the project goes to the space by itself; ask_first: each claim waits until you share it; off: nothing more goes; default: as for spaces that you set nothing for")
-    sharing_set.add_argument("--space", help="only for this space, by name or ID (default: every one that you set nothing for)")
-    sharing_set.add_argument("--yes", action="store_true", help="skip the question before more is shared by itself")
-    sharing_approve = sharing_actions.add_parser("approve", help="share what waits for you, or what you kept back")
-    sharing_keep = sharing_actions.add_parser("keep", help="keep claims back, and whatever replaces them")
-    for action, several in ((sharing_approve, "*"), (sharing_keep, "+")):
+    sharing = commands.add_parser("sharing", help="show or change what your devices share: pages, in shared spaces that you name")
+    actions = sharing.add_subparsers(dest="action", metavar="ACTION")
+    create = actions.add_parser("create", help="make a shared space, with pages of yours and the devices that get it")
+    create.add_argument("name", help="what it's called, such as Trip Plans")
+    create.add_argument("--description", help="what it's for; agents see it")
+    create.add_argument("--page", action="append", default=[], dest="pages", metavar="PAGE", help="a page to share there, with its subpages; repeat for more")
+    create.add_argument("--with", action="append", default=[], dest="devices", metavar="DEVICE", help="another device of yours that gets it; repeat for more")
+    create.add_argument("--read-only", action="store_true", help="have those devices only read it (default: they can add pages of theirs)")
+    add = actions.add_parser("add", help="share pages with a shared space")
+    add.add_argument("space", help="its name or ID")
+    add.add_argument("pages", nargs="+", metavar="PAGE", help="a page's path; its subpages go with it")
+    for action in (create, add):
+        action.add_argument("--keep", action="append", default=[], metavar="CLAIM", help="a claim on those pages to keep back; repeat for more")
+    remove = actions.add_parser("remove", help="stop sharing pages with a shared space")
+    remove.add_argument("space", help="its name or ID")
+    remove.add_argument("pages", nargs="+", metavar="PAGE", help="a page's path")
+    accept = actions.add_parser("accept", help="accept a space that knowr on another device offers this one")
+    decline = actions.add_parser("decline", help="decline one, or leave one that you accepted")
+    for action in (accept, decline):
+        action.add_argument("space", help="its name or ID")
+    change = actions.add_parser("set", help="choose what happens to what a device learns about the pages it shares")
+    change.add_argument("mode", choices=("automatic", "ask_first", "off", "default"), help="automatic: it goes to the space by itself; ask_first: each claim waits until you share it; off: nothing more goes; default: as for spaces that you set nothing for")
+    change.add_argument("--space", help="only for this space, by name or ID (default: every one that you set nothing for)")
+    approve = actions.add_parser("approve", help="share what waits for you, or what you kept back")
+    keep = actions.add_parser("keep", help="keep claims back, and whatever replaces them")
+    for action, several in ((approve, "*"), (keep, "+")):
         action.add_argument("space", help="its name or ID")
         action.add_argument("claims", nargs=several, metavar="CLAIM", help="a claim's ID" + (" (default: all that wait)" if several == "*" else ""))
-    for action in (sharing_set, sharing_approve, sharing_keep):
+    delete = actions.add_parser("delete", help="delete a shared space; the pages stay where they came from")
+    delete.add_argument("space", help="its name or ID")
+    for action in (create, add, change, accept, delete):
+        action.add_argument("--yes", action="store_true", help="don't ask first")
+    for action in (add, remove, change, approve, keep):
         action.add_argument("--device", help="one of your devices, by name or ID (default: the one that knowr runs on)")
 
 
@@ -238,13 +258,11 @@ def _space_options(commands: Any) -> None:
     space_create.add_argument("name", help="lowercase letters, digits, and dashes, at most 32")
     space_create.add_argument("--description", help="what belongs in the space; agents see it")
     space_create.add_argument("--device", action="append", default=[], dest="devices", metavar="DEVICE", help="a device that gets it, besides the one that knowr runs on; repeat for more")
-    space_create.add_argument("--user", action="store_true", help="make it your user space, which all of your devices can ask (default: a shared one, for the devices you pick)")
+    space_create.add_argument("--user", action="store_true", help="make it your user space, which all of your devices can ask (default: a shared one that the devices you pick tell; to share pages instead, use knowr sharing create)")
     space_create.add_argument("--team", action="store_true", help="a team's space: text that looks like personal data is redacted (unstable)")
     space_rename = space_actions.add_parser("rename", help="give a space another name; its ID, and who can use it, stay")
     space_rename.add_argument("space", help="its name or ID")
     space_rename.add_argument("name", help="lowercase letters, digits, and dashes, at most 32")
-    for change in (space_create, space_rename):
-        change.add_argument("--yes", action="store_true", help="skip the question before devices share with it by themselves")
     space_default = space_actions.add_parser("default", help="show or choose the space that you, and what you connect, use when you name none")
     space_default.add_argument("space", nargs="?", help="its name or ID (default: show the chosen one)")
     space_id = space_actions.add_parser("id", help="print a space's ID, which stays when it's renamed")
@@ -722,7 +740,7 @@ def cmd_device(args: argparse.Namespace) -> int:
             body["public_folders"] = _public_folders(client, args)
         if not body:
             raise UsageError("say what to change: --space, --no-space, --public-folder, or --no-public-folder")
-        changed = _confirmed(client, args.yes, "admin", "devices", args.device, body=body)["device"]
+        changed = client.post("admin", "devices", args.device, body=body)["device"]
         print(f"{changed['name']} can {_can(changed)}." + (f" Its public folders: {', '.join(changed['public_folders'])}." if changed["public_folders"] else ""))
     elif args.action == "remove":
         removed = client.delete("admin", "devices", args.device)
@@ -893,13 +911,13 @@ def _role(text: str) -> tuple[str, str]:
 def cmd_space(args: argparse.Namespace) -> int:
     if args.action == "create":
         body = {"name": args.name, "team": args.team, "user": args.user, "devices": args.devices, **({"description": args.description} if args.description else {})}
-        created = _confirmed(Client(), args.yes, "admin", "spaces", body=body)
+        created = Client().post("admin", "spaces", body=body)
         print(f"Created {'team ' if created['team'] else ''}space {created['name']}: {created['description']}")
         if created["note"]:
             print(f"{created['note']}.")
         print(f"All of your devices can ask it, and only knowr's own can tell it. To let another: knowr device set DEVICE --space {created['name']} --allow ask --allow tell" if args.user else f"{_joined(created['devices']) + ' can ask it and tell it' if created['devices'] else 'No device gets it yet'}. To give it to another: knowr device set DEVICE --space {created['name']}")
     elif args.action == "rename":
-        renamed = _confirmed(Client(), args.yes, "admin", "s", args.space, "rename", body={"name": args.name})
+        renamed = Client().post("admin", "s", args.space, "rename", body={"name": args.name})
         print(f"Renamed space {renamed['before']} to {renamed['name']}. Its ID is still {renamed['id']}.")
     elif args.action == "default":
         if args.space is None:
@@ -1665,8 +1683,12 @@ def cmd_link(args: argparse.Namespace) -> int:
             return 0
         made = client.post("admin", "links", body={**body, "token": token})["link"]
         names = ", ".join(copy["name"] for copy in made["copies"])
-        print(f"Linked to {made['url']}. {f'Copied {names}.' if names else 'It gives no space to copy yet.'}")
-        print("What this device knows about a project goes to the shared space with its name there, once you say yes for that space. To see what waits, or change that: knowr sharing")
+        print(f"Linked to {made['url']}." + (f" Copied {names}." if names else ""))
+        offers = [offer for offer in client.get("admin", "sharing")["offers"] if not offer["declined"]]
+        for offer in offers:
+            print(f"It offers {offer['name']}. To get it: knowr sharing accept {shlex.quote(offer['name'])}")
+        if not (names or offers):
+            print("It gives no space to copy yet.")
         if made["problem"] or made["away"]:
             print(f"knowr: {made['problem'] or made['away']}", file=sys.stderr)
     elif args.rules:
@@ -1694,16 +1716,94 @@ def cmd_sharing(args: argparse.Namespace) -> int:
         _confirmed(client, args.yes, "admin", "s", DEFAULT_SPACE, "settings", body={"settings": {"instance.sharing.mode": args.mode}, "versions": {"instance": file["version"]}})
         print(f"Where you set nothing else, sharing is {_mode_name(args.mode)}.")
         return 0
-    body: dict[str, Any] = {"space": args.space, **({"device": args.device} if args.device else {})}
-    if args.action == "set":
-        found = _confirmed(client, args.yes, "admin", "sharing", body={**body, "mode": None if args.mode == "default" else args.mode})
-        print(f"{found['device']} shares with {found['space']}: {_mode_name(found['mode'])}." + (f" Nothing goes there now, since {found['not_shared']}." if found["not_shared"] else f" Waiting for you: {len(found['waiting'])}." if found["waiting"] else ""))
+    if args.action == "create":
+        return _create_shared(client, args)
+    if args.action in ("accept", "decline"):
+        return _answer_offer(client, args)
+    if args.action == "delete":
+        _sure(args.yes, f"Every device loses {args.space}. The pages in it stay where they came from.")
+        print(f"Deleted {client.delete('admin', 'sharing', 'spaces', args.space)['name']}.")
         return 0
-    if args.action == "keep":
+    body: dict[str, Any] = {"space": args.space, **({"device": args.device} if args.device else {})}
+    if args.action == "add":
+        share = _to_share(client, args, args.space, args.device)
+        found = client.post("admin", "sharing", body={**body, "add": args.pages, "share": share, "keep": args.keep})
+        print(f"{found['device']} shares {_joined(args.pages)} with {found['space']}." + _later(found))
+    elif args.action == "remove":
+        found = client.post("admin", "sharing", body={**body, "take": args.pages})
+        print(f"{found['device']} no longer shares {_joined(args.pages)} with {found['space']}.")
+    elif args.action == "set":
+        found = client.post("admin", "sharing", body={**body, "mode": None if args.mode == "default" else args.mode})
+        print(f"{found['device']} shares with {found['space']}: {_mode_name(found['mode'])}." + (f" Nothing goes there now, since {found['not_shared']}." if found["not_shared"] else f" Waiting for you: {len(found['waiting'])}." if found["waiting"] else ""))
+    elif args.action == "keep":
         found = client.post("admin", "sharing", body={**body, "keep": args.claims})
         print(f"Kept {_joined(args.claims)} back from {found['space']}.")
-        return 0
-    found = [one for one in client.get("admin", "sharing")["sharing"] if args.space in (one["space"], one["space_id"]) and (args.device in (one["device"], one["device_id"]) if args.device else one["here"])]
+    else:
+        return _approve_sharing(client, args, body)
+    return 0
+
+
+def _later(sharing: dict) -> str:
+    return {"automatic": " What it learns about them later goes there too.", "ask_first": " What it learns about them later waits for you.", "off": " What it learns about them later stays."}[sharing["mode"]]
+
+
+def _to_share(client: Client, args: argparse.Namespace, space: str | None, device: str | None) -> dict[str, str]:
+    """The claims on the pages that a command names, once the person has seen what goes, without those they keep back."""
+    asked = [("page", page) for page in args.pages] + ([("space", space)] if space else []) + ([("device", device)] if device else [])
+    found = client.get("admin", "sharing", "preview", query=asked)
+    claims = {claim["claim"]: claim for page in found["pages"] for claim in page["claims"]}
+    if missing := [claim for claim in args.keep if claim not in claims]:
+        raise UsageError(f"{_joined(missing)} {'is' if len(missing) == 1 else 'are'} on none of those pages")
+    if not args.yes:
+        for page in found["pages"]:
+            print(f"{page['title']} ({page['path']})")
+            for claim in page["claims"]:
+                print(f"  {claim['claim']}  {'Kept back: ' if claim['claim'] in args.keep else ''}{claim['text']}")
+        if left := [plural(found[name], words) for name, words in (("rules", "standing rule"), ("secret", "claim that looks like it holds a secret")) if found[name]]:
+            print(f"Left out: {_joined(left)}.")
+    _sure(args.yes, f"This is what {space or args.name} gets from {found['device']}. Nothing else goes there now.")
+    return {claim: shown["sha256"] for claim, shown in claims.items() if claim not in args.keep}
+
+
+def _create_shared(client: Client, args: argparse.Namespace) -> int:
+    if args.keep and not args.pages:
+        raise UsageError("--keep goes with --page")
+    share = _to_share(client, args, None, None) if args.pages else {}
+    given = ["ask"] if args.read_only else ["ask", "tell"]
+    made = client.post("admin", "sharing", "spaces", body={"name": args.name, "devices": dict.fromkeys(args.devices, given), **({"description": args.description} if args.description else {})})
+    print(f"Made the shared space {made['name']}.")
+    if args.pages:
+        found = client.post("admin", "sharing", body={"space": made["id"], "add": args.pages, "share": share, "keep": args.keep})
+        print(f"{found['device']} shares {_joined(args.pages)} there." + _later(found))
+    else:
+        print(f"Nothing is in it yet. To share a page: knowr sharing add {shlex.quote(made['name'])} PAGE")
+    if args.devices:
+        space = next(space for space in client.get("admin", "sharing")["spaces"] if space["id"] == made["id"])
+        waiting = [device["name"] for device in space["devices"] if device["answer"] == "offered"]
+        if waiting:
+            print(f"{_joined(waiting)} gets nothing until you accept it there, on the Shared page, or with: knowr sharing accept {shlex.quote(made['name'])}")
+    return 0
+
+
+def _answer_offer(client: Client, args: argparse.Namespace) -> int:
+    accept, named = args.action == "accept", lambda one: args.space == one["id"] or args.space.casefold() == one["name"].casefold()
+    found = client.get("admin", "sharing")
+    offer = next(filter(named, found["offers"]), None)
+    if accept:
+        if offer is None:
+            raise UsageError(f"no linked knowr offers a space named {args.space}")
+        shares = offer["kind"] == "shared" and "tell" in offer["permissions"]
+        _sure(args.yes, f"{offer['kept_on'] or 'Another device'} offers {offer['name']}: {offer['description']} It has {plural(offer['pages'], 'page')} and {plural(offer['claims'], 'claim')}. This device keeps a copy that its agents can ask{', and can share pages there once you pick them' if shares else ''}.")
+    answered = client.post("admin", "sharing", "answer", body={"space": offer["id"] if offer else args.space, "accept": accept})
+    print(f"Accepted {answered['space']}. This device gets it now, and keeps it up to date." if accept else f"This device no longer gets {answered['space']}, and shares nothing with it.")
+    if not answered["heard"]:
+        print("The knowr that keeps it didn't answer, so it hears of this once it does.")
+    return 0
+
+
+def _approve_sharing(client: Client, args: argparse.Namespace, body: dict) -> int:
+    found = [one for one in client.get("admin", "sharing")["sharing"] if args.space == one["space_id"] or args.space.casefold() == one["space"].casefold()]
+    found = [one for one in found if (args.device in (one["device"], one["device_id"]) if args.device else one["here"])]
     if not found:
         raise UsageError(f"{args.device or 'this device'} gets no shared space named {args.space}")
     there = {claim["claim"]: claim["sha256"] for claim in found[0]["waiting"] + (found[0]["kept_back"] if args.claims else [])}
@@ -1712,30 +1812,52 @@ def cmd_sharing(args: argparse.Namespace) -> int:
     if not there:
         print("Nothing waits for you.")
         return 0
-    now = client.post("admin", "sharing", body={**body, "share": {claim: there[claim] for claim in args.claims or there}})
-    print(f"Shared {len(args.claims or there)} claim{'' if len(args.claims or there) == 1 else 's'} with {found[0]['space']}." + (" What's added later goes there by itself." if found[0]["asks_once"] and not now["asks_once"] else ""))
+    client.post("admin", "sharing", body={**body, "share": {claim: there[claim] for claim in args.claims or there}})
+    print(f"Shared {plural(len(args.claims or there), 'claim')} with {found[0]['space']}.")
     return 0
 
 
 def _show_sharing(found: dict) -> int:
-    print(f"Where you set nothing else: {_mode_name(found['default'])}.")
-    if not found["sharing"]:
-        print("None of your devices gets a shared space. knowr space create NAME makes one, with the name of the project it's for.")
+    for offer in found["offers"]:
+        if not offer["declined"]:
+            print(f"{offer['kept_on'] or 'A linked knowr'} offers {offer['name']}: {plural(offer['pages'], 'page')}, {plural(offer['claims'], 'claim')}. To get it: knowr sharing accept {shlex.quote(offer['name'])}\n")
+    shared = [space for space in found["spaces"] if space["kind"] == "shared"]
+    if not shared:
+        print("You have no shared spaces. knowr sharing create NAME --page PAGE --with DEVICE makes one.")
         return 0
-    _table([("SPACE", "DEVICE", "SHARING", "SHARED", "WAITING", "KEPT BACK"), *((one["space"], one["device"], _mode_name(one["mode"]) + ("" if one["set"] else " (default)") + (", asks once" if one["asks_once"] else ""), str(len(one["shared"])), str(len(one["waiting"])), str(len(one["kept_back"]))) for one in found["sharing"])])
+    _table([("SPACE", "KEPT ON", "PAGES", "CLAIMS", "DEVICES"), *((space["name"], space["kept_on"] or "this device", str(len(space["pages"])), str(space["claims"]), ", ".join(_gets(device) for device in space["devices"]) or "-") for space in shared)])
     for one in found["sharing"]:
-        if one["problem"] or one["not_shared"]:
-            print(f"\n{one['device']} shares nothing with {one['space']}: {one['problem'] or one['not_shared']}.")
+        if one["pages"] or one["waiting"] or one["problem"]:
+            print(f"\n{one['device']} shares with {one['space']} ({_mode_name(one['mode'])}{'' if one['set'] else ', the default'}):")
+        for page in one["pages"]:
+            print(f"  {page['path']}" + (f": no longer there; what was on it is on {_joined([to['path'] for to in page['went']])}" if page["went"] else ": no longer there" if page["gone"] else ""))
+        if one["problem"] or one["pages"] and one["not_shared"]:
+            print(f"  Nothing goes there now: {one['problem'] or one['not_shared']}.")
         for words, claims in (("Waiting for you", one["waiting"]), ("Kept back", one["kept_back"])):
             if claims:
-                print(f"\n{words}, from {one['device']} to {one['space']}:")
+                print(f"  {words}:")
             for claim in claims:
-                print(f"  {claim['claim']}  {claim['text']}" + "".join(f"\n           Shared before: {before}" for before in claim.get("before", ())))
+                print(f"    {claim['claim']}  {claim['text']}" + "".join(f"\n             Shared before: {before}" for before in claim.get("before", ())))
     if any(one["waiting"] for one in found["sharing"]):
-        print("\nTo share them: knowr sharing approve SPACE [CLAIM...]. To keep one back: knowr sharing keep SPACE CLAIM.")
-    if any(one["asks_once"] and one["waiting"] for one in found["sharing"]):
-        print("Where it asks once, what's added later goes by itself after you share the last of what waits.")
+        print("\nTo share what waits: knowr sharing approve SPACE [CLAIM...]. To keep one back: knowr sharing keep SPACE CLAIM.")
     return 0
+
+
+def _gets(device: dict) -> str:
+    """A device that gets a shared space, and what's to know about how."""
+    notes = [*(["read only"] if "tell" not in device["permissions"] else []), *({"offered": ["not accepted yet"], "declined": ["declined"]}.get(device["answer"], []))]
+    return device["name"] + (f" ({', '.join(notes)})" if notes else "")
+
+
+def _sure(yes: bool, words: str) -> None:
+    """Goes on once the person says yes to this."""
+    if yes:
+        return
+    print(words)
+    if not sys.stdin.isatty():
+        raise UsageError("this needs a terminal, or --yes")
+    if input("Go on? [y/N] ").strip().lower() not in ("y", "yes"):
+        raise UsageError("nothing changed")
 
 
 def _mode_name(mode: str) -> str:

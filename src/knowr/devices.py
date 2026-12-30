@@ -13,6 +13,8 @@ from knowr.permissions import ASK, IN_SPACE
 from knowr.projects import HOME, MAX_FOLDER, alike, within
 from knowr.users import User
 
+ACCEPTED, DECLINED = "accepted", "declined"
+"""What the knowr on a device can say to being offered a space."""
 HEADER = "# The devices whose agents and vacuums connect to knowr. Manage them with knowr device.\n"
 
 
@@ -23,9 +25,10 @@ class DeviceError(Exception):
 @dataclass(frozen=True)
 class Device:
     """A user's device: its own space, the others it gets and its permissions in each, and the clients on it, all by their
-    IDs. public_folders are those whose files other people can read. here says that knowr runs on it. That one has no name
-    until something on it connects. renaming has the names that clients on it still get, by their IDs, while it's being
-    renamed. A removed one keeps its name and its space."""
+    IDs. answers has what the knowr on it, if there's one, said to being offered each of those. public_folders are those
+    whose files other people can read. here says that knowr runs on it. That one has no name until something on it connects.
+    renaming has the names that clients on it still get, by their IDs, while it's being renamed. A removed one keeps its
+    name and its space."""
 
     id: str
     user: str
@@ -34,13 +37,11 @@ class Device:
     here: bool = False
     space: str | None = None
     spaces: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    answers: Mapping[str, str] = field(default_factory=dict)
     clients: tuple[str, ...] = ()
     public_folders: tuple[str, ...] = ()
     renaming: Mapping[str, str] = field(default_factory=dict)
     removed: str | None = None
-    only_asks: frozenset[str] = frozenset()
-    """The shared spaces that it can only ask, whatever its permissions there, since it doesn't share by itself. This
-    follows from sharing.yaml, and isn't kept."""
 
     @property
     def label(self) -> str:
@@ -49,8 +50,11 @@ class Device:
 
     def gets(self) -> dict[str, tuple[str, ...]]:
         """The spaces it has, its own first, with its permissions in each."""
-        spaces = {space: tuple(one for one in permissions if one == ASK) if space in self.only_asks else permissions for space, permissions in self.spaces.items()}
-        return {**({self.space: IN_SPACE} if self.space else {}), **spaces}
+        return {**({self.space: IN_SPACE} if self.space else {}), **self.spaces}
+
+    def accepted(self, space: str) -> bool:
+        """Whether the knowr on it accepted a space, so it can get it and share there."""
+        return self.answers.get(space) == ACCEPTED
 
     def check_remove(self) -> None:
         """Raises unless the device can be removed."""
@@ -69,15 +73,10 @@ class Devices:
     def __init__(self, path: Path, now: Callable[[], datetime] | None = None):
         self._now = now or (lambda: datetime.now().astimezone())
         self._file = ListFile(path, "devices", HEADER, "users")
-        self.only_asks: Callable[[str, str], bool] = lambda device, space: False
-        """Whether a device can only ask a shared space because of how it shares with it, by their IDs."""
 
     def all(self, removed: bool = False) -> list[Device]:
         """Every device, with those that were removed if asked."""
-        devices = [_device(entry) for entry in self._file.read()]
-        owned = {device.space for device in devices} | {entry["space"] for entry in self._file.read("users")}
-        found = [device for device in devices if removed or not device.removed]
-        return [replace(device, only_asks=frozenset(space for space in device.spaces if space not in owned and self.only_asks(device.id, space))) for device in found]
+        return [device for device in map(_device, self._file.read()) if removed or not device.removed]
 
     def get(self, who: str, user: str | None = None) -> Device:
         """The device with this ID, or this name if only one has it among a user's devices, or everyone's."""
@@ -162,7 +161,11 @@ class Devices:
 
     def take(self, device: str, spaces: Collection[str]) -> Device:
         """Takes spaces from a device."""
-        return self._change(device, lambda held: replace(held, spaces={space: permissions for space, permissions in held.spaces.items() if space not in spaces}))
+        return self._change(device, lambda held: replace(held, spaces={space: permissions for space, permissions in held.spaces.items() if space not in spaces}, answers={space: said for space, said in held.answers.items() if space not in spaces}))
+
+    def answer(self, device: str, space: str, answer: str) -> Device:
+        """Keeps what the knowr on a device said to being offered a space."""
+        return self._change(device, lambda held: replace(held, answers={**held.answers, space: answer}) if space in held.spaces else held)
 
     def publish(self, device: str, folders: Iterable[str]) -> Device:
         """Has these folders on a device be its public ones, in place of those it had."""
@@ -220,7 +223,7 @@ class Devices:
             devices = [_device(entry) for entry in entries]
             for at in [_find(devices, device) for device in ids]:
                 devices[at].check_remove()
-                entries[at] = _entry(replace(devices[at], spaces={}, clients=(), renaming={}, removed=self._stamp()))
+                entries[at] = _entry(replace(devices[at], spaces={}, answers={}, clients=(), renaming={}, removed=self._stamp()))
 
     def _change(self, device: str, change: Callable[[Device], Device]) -> Device:
         with self._file.changing() as entries:
@@ -236,14 +239,15 @@ class Devices:
 
 def _device(entry: dict) -> Device:
     spaces = {space["id"]: tuple(space["permissions"]) for space in entry.get("spaces") or ()}
+    answers = {space["id"]: space["answer"] for space in entry.get("spaces") or () if "answer" in space}
     renaming = {client["id"]: client["name"] for client in entry.get("renaming") or ()}
-    return Device(**{**entry, "spaces": spaces, "renaming": renaming, "clients": tuple(entry.get("clients") or ()), "public_folders": tuple(entry.get("public_folders") or ())})
+    return Device(**{**entry, "spaces": spaces, "answers": answers, "renaming": renaming, "clients": tuple(entry.get("clients") or ()), "public_folders": tuple(entry.get("public_folders") or ())})
 
 
 def _entry(device: Device) -> dict:
-    kept = {name: value for name, value in vars(device).items() if name != "only_asks" and value not in (None, False, {}, ())}
+    kept = {name: value for name, value in vars(device).items() if name != "answers" and value not in (None, False, {}, ())}
     if device.spaces:
-        kept["spaces"] = [{"id": space, "permissions": list(permissions)} for space, permissions in device.spaces.items()]
+        kept["spaces"] = [{"id": space, "permissions": list(permissions), **({"answer": device.answers[space]} if space in device.answers else {})} for space, permissions in device.spaces.items()]
     if device.clients:
         kept["clients"] = list(device.clients)
     if device.public_folders:

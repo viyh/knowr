@@ -37,11 +37,11 @@
     },
     "sharing": {
       "type": "object",
-      "description": "Sharing what a device knows about a project with the shared space that's named for it.",
+      "description": "Sharing pages with shared spaces.",
       "additionalProperties": false,
       "default": {},
       "properties": {
-        "mode": {"enum": ["automatic", "ask_first", "off"], "description": "How a device shares with a space that nobody set it for: by itself, once its user says so for each claim, or not at all.", "default": "automatic"}
+        "mode": {"enum": ["automatic", "ask_first", "off"], "description": "What happens to what a device learns about the pages it shares, where nobody set it: it goes to the space, it waits until the device's user says yes, or it stays.", "default": "automatic"}
       }
     },
     "web_ui": {

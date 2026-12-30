@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from knowr.callers import Caller
+from knowr.copies import CopyIndex
 from knowr.devices import Device, Devices
 from knowr.index import Index
 from knowr.instance import Instance, Space, free_name
@@ -15,6 +16,7 @@ from knowr.users import User, Users
 if TYPE_CHECKING:
     from knowr.links import Copy
     from knowr.service import Service
+    from knowr.shared import SharedSpace
 
 KINDS = ("device", "shared", "user")
 """The kinds of space, in the order their rules come."""
@@ -24,8 +26,7 @@ KINDS = ("device", "shared", "user")
 class Place:
     """A space that a caller asks, or a copy of one. rules says whether its rules are rules here. For a copy, kept_on says
     which device keeps it, and checked when that one last said it's current. shared_by has the ID that the space's sources
-    have for the asking device, or None if they have none for it, when its own space is asked too: what the space has only
-    from there is left out."""
+    have for the asking device, when its own space is asked too: what the space has only from there is left out."""
 
     index: Index
     id: str
@@ -34,7 +35,12 @@ class Place:
     rules: bool = True
     kept_on: str | None = None
     checked: datetime | None = None
-    shared_by: tuple[str | None, ...] = ()
+    shared_by: str | None = None
+
+    @property
+    def read_only(self) -> bool:
+        """Whether its claims are changed only where they come from: in a shared space, or a copy."""
+        return isinstance(self.index, CopyIndex)
 
 
 def reads(service: "Service", caller: Caller) -> list[Place]:
@@ -44,12 +50,10 @@ def reads(service: "Service", caller: Caller) -> list[Place]:
     if caller.client is None or caller.device is None:
         return []
     found = [place(service, service.instance.space(space)) for space in service.instance.spaces() if caller.may(ASK, space)]
+    more = [shared(service, space) for space in service.shared.all() if caller.may(ASK, space.id)] + [copied(copy) for copy in service.copies(caller)]
     if any(one.id == caller.device.space for one in found):
-        found = [replace(one, shared_by=(None if caller.device.here else caller.device.id,)) if one.kind == "shared" else one for one in found]
-        found += [replace(copied(copy), shared_by=(copy.index.space.copied_for,)) if copy.index.space.copied_for else copied(copy) for copy in service.copies(caller)]
-    else:
-        found += map(copied, service.copies(caller))
-    return sorted(found, key=lambda one: (KINDS.index(one.kind), one.name))
+        more = [replace(one, shared_by=one.index.space.copied_for or caller.device.id) for one in more]
+    return sorted(found + more, key=lambda one: (KINDS.index(one.kind), one.name))
 
 
 def place(service: "Service", space: Space) -> Place:
@@ -57,10 +61,15 @@ def place(service: "Service", space: Space) -> Place:
     return Place(service.index(space), space.id, space.name, service.devices.kind(space.id))
 
 
+def shared(service: "Service", space: "SharedSpace") -> Place:
+    """A shared space that this knowr keeps, where nothing is a rule."""
+    return Place(service.exchange.index(space), space.id, space.name, "shared", rules=False)
+
+
 def copied(copy: "Copy") -> Place:
-    """A copy of another knowr's space, which nothing here can tell."""
+    """A copy of another knowr's space, which nothing here can tell. Only the user's own can have rules."""
     space = copy.index.space
-    return Place(copy.index, space.id, space.name, space.kind, copy.link.rules, space.kept_on, copy.index.checked)
+    return Place(copy.index, space.id, space.name, space.kind, copy.link.rules and space.kind == "user", space.kept_on, copy.index.checked)
 
 
 def make_own(instance: Instance, users: Users, devices: Devices) -> None:

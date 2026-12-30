@@ -209,7 +209,7 @@ def test_health_says_which_folder_isnt_used(knowr):
 def test_a_rename_during_a_question_says_to_try_again(tmp_path):
     here, gone = (SimpleNamespace(name=name, root=tmp_path / name) for name in ("me", "work"))
     here.root.mkdir()
-    places = [SimpleNamespace(index=SimpleNamespace(space=space), kept_on=None) for space in (here, gone)]
+    places = [SimpleNamespace(index=SimpleNamespace(space=space), read_only=False) for space in (here, gone)]
     said = lambda **state: asyncio.run(listeners._server_error(SimpleNamespace(state=SimpleNamespace(**state)), OSError()))
     answers = [said(asked=places), said(space=gone), said(asked=places[:1]), said(space=here), said()]
     assert [answer.status_code for answer in answers] == [409, 409, 500, 500, 500] and b"space work was just renamed" in answers[0].body

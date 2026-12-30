@@ -1,4 +1,5 @@
-"""Links to knowrs on other devices, the copies of their spaces that this knowr keeps up to date, and what it shares there."""
+"""Links to knowrs on other devices, the spaces that they offer this one, the copies of those that someone here accepted,
+which it keeps up to date, and what it shares there."""
 
 import logging
 import shutil
@@ -8,12 +9,16 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from knowr import edit, meaning, personal
+from knowr import edit, meaning
 from knowr.client import RemoteClient, ServiceError, Unreachable, token_in
 from knowr.copies import MAX_COPY, CopyError, CopyIndex, opened
+from knowr.devices import ACCEPTED, DECLINED
+from knowr.gate import Gate, ReadOnly
 from knowr.ids import SPACE_ID, new_id
 from knowr.instance import SPACE_NAME
 from knowr.list_file import ListFile
+from knowr.permissions import IN_SPACE
+from knowr.shared import NAME
 
 log = logging.getLogger(__name__)
 
@@ -38,12 +43,15 @@ class LinkError(Exception):
 
 @dataclass(frozen=True)
 class Link:
-    """A knowr on another device. With rules, the rules in its copies are rules here too."""
+    """A knowr on another device. With rules, the rules in its copies are rules here too. accepted and declined have the
+    IDs of the spaces that someone here said yes and no to."""
 
     id: str
     url: str
     created: str
     rules: bool = False
+    accepted: tuple[str, ...] = ()
+    declined: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -60,20 +68,40 @@ class Copy:
 
 
 @dataclass(frozen=True)
-class Offer:
-    """A shared space that a linked knowr keeps, as this device can share with it: why it can't, if so, the kinds of
-    personal data that are redacted there, and the SHA-256 of what the space has from this device."""
+class Offered:
+    """A space that a linked knowr offers this one. Nothing of what's in it comes before someone here accepts it, only how
+    much there is."""
+
+    link: str
+    id: str
+    name: str
+    kind: str
+    description: str
+    kept_on: str
+    permissions: tuple[str, ...]
+    pages: int
+    claims: int
+    declined: bool = False
+
+    def shown(self) -> dict:
+        """What others can see of it."""
+        return {name: list(value) if isinstance(value, tuple) else value for name, value in vars(self).items()}
+
+
+@dataclass(frozen=True)
+class Remote:
+    """A shared space that a linked knowr keeps and someone here accepted, as this device can share with it: why it can't,
+    if so, and what tells whether the space has all that this device shares."""
 
     id: str
     name: str
     kept_on: str | None = None
     refused: str | None = None
-    redact: tuple[str, ...] = ()
     has: str | None = None
 
 
 Send = Callable[[dict], dict]
-"""Sends a linked knowr what a device shares with one of its spaces."""
+"""Sends a linked knowr the pages that a device shares with one of its spaces."""
 
 
 @dataclass
@@ -91,16 +119,18 @@ def check(root: Path) -> None:
 
 
 class Links:
-    """links.yaml, and a copy of each space that a linked knowr gives this one, in the cache folder. Only a knowr that
-    answers can take a copy away: by refusing the token, or by no longer giving the space. keeps says which spaces this
-    knowr keeps itself, by ID; it never takes a copy of one. share gets each shared space that a linked knowr gives this
-    one, before its copy is fetched, with what sends it something."""
+    """links.yaml, and a copy of each space that a linked knowr offered and someone here accepted, in the cache folder.
+    Only a knowr that answers can take a copy away: by refusing the token, or by no longer giving the space. keeps says
+    which spaces this knowr keeps itself, by ID; it never takes a copy of one. share gets each of those spaces that this
+    device can share with, before its copy is fetched, with what sends it something. left gets the ID of each that's gone."""
 
-    def __init__(self, root: Path, cache: Path, model: Callable[[], meaning.Model | None] = meaning.load, keeps: Callable[[], Collection[str]] = tuple, share: Callable[[Offer, Send], None] = lambda offer, send: None):
+    def __init__(self, root: Path, cache: Path, model: Callable[[], meaning.Model | None] = meaning.load, keeps: Callable[[], Collection[str]] = tuple, share: Callable[[Remote, Send], None] = lambda space, send: None, left: Callable[[str], None] = lambda space: None, gate: Gate | None = None):
         self.root, self.folder = root, cache / "copies"
+        self._gate = gate or Gate()
         self._file = ListFile(root / "links.yaml", "links", HEADER)
-        self._model, self._keeps, self._share = model, keeps, share
-        self._offers: dict[str, Offer] = {}
+        self._model, self._keeps, self._share, self._left = model, keeps, share, left
+        self._offered: dict[str, list[Offered]] = {}
+        self._remotes: dict[str, Remote] = {}
         self._copies: dict[tuple[str, str], CopyIndex] = {}
         self._states: dict[str, _State] = {}
         self._lock = threading.Lock()
@@ -122,7 +152,7 @@ class Links:
         return CopyIndex(self.folder / link / f"{space}.duckdb", space, self._model)
 
     def all(self) -> list[Link]:
-        return [Link(entry["id"], entry["url"], entry["created"], entry["rules"]) for entry in self._file.read()]
+        return [Link(**{**entry, "accepted": tuple(entry.get("accepted") or ()), "declined": tuple(entry.get("declined") or ())}) for entry in self._file.read()]
 
     def add(self, url: str, token: str, authority: str | None = None, rules: bool = False) -> Link:
         """Makes a link, once its knowr takes the token. authority is a PEM certificate to trust for it, as well as the
@@ -212,12 +242,56 @@ class Links:
             held = list(self._copies.items())
         return [Copy(links[link], index) for (link, _), index in held if link in links and index.etag is not None]
 
-    def offers(self) -> list[Offer]:
-        """The shared spaces that linked knowrs give this one. One that hasn't answered since this one started can't be
-        shared with yet."""
+    def remotes(self) -> list[Remote]:
+        """The shared spaces of linked knowrs that this one has a copy of. One that hasn't answered since this one started
+        can't be shared with yet."""
         spaces = [(copy.link, copy.index.space) for copy in self.copies()]
         unheard = "the knowr at {} hasn't answered since this one started"
-        return [replace(self._offers.get(space.id) or Offer(space.id, space.name, refused=unheard.format(link.url)), kept_on=space.kept_on) for link, space in spaces if space.kind == "shared"]
+        return [replace(self._remotes.get(space.id) or Remote(space.id, space.name, refused=unheard.format(link.url)), kept_on=space.kept_on) for link, space in spaces if space.kind == "shared"]
+
+    def offered(self) -> list[Offered]:
+        """The spaces that linked knowrs offer, and that no one here accepted, with those that someone declined."""
+        links = {link.id: link for link in self.all()}
+        with self._lock:
+            found = [offered for link, some in self._offered.items() if link in links for offered in some]
+        return [replace(offered, declined=offered.id in links[offered.link].declined) for offered in found if offered.id not in links[offered.link].accepted]
+
+    def answer(self, which: str, accept: bool) -> tuple[str, bool]:
+        """Accepts a space that a linked knowr offers, by its ID or name, or declines it, or leaves one that was accepted.
+        Returns its name, and whether that knowr has heard it. An answer that's a yes counts only once it has."""
+        with self._updating:
+            known = [(one.link, one.id, one.name) for one in self.offered()] + [(copy.link.id, copy.index.space.id, copy.index.space.name) for copy in self.copies()]
+            found = [one for one in known if which == one[1]] or [one for one in known if which.casefold() == one[2].casefold()]
+            if not found:
+                raise LinkError(f"no linked knowr offers a space {which!r}")
+            if len(found) > 1:
+                raise LinkError(f"more than one linked knowr offers {which!r}; use its ID: {', '.join(space for _, space, _ in found)}")
+            [(held, space, name)] = found
+            link = next(link for link in self.all() if link.id == held)
+            if not accept:
+                self._note(link.id, space, DECLINED)
+                self._drop(link.id, space)
+                try:
+                    _answer(self._client(link), space, DECLINED)
+                except (OSError, ValueError, Unreachable, ServiceError) as error:
+                    log.info("declining space %s wasn't heard yet: %s", space, error)
+                    return name, False
+                return name, True
+            try:
+                _answer(self._client(link), space, ACCEPTED)
+            except (OSError, ValueError, Unreachable, ServiceError) as error:
+                raise LinkError(f"{name} can't be accepted now: {error}") from None
+            self._note(link.id, space, ACCEPTED)
+            self._bring(next(link for link in self.all() if link.id == held))
+        return name, True
+
+    def _note(self, link: str, space: str, answer: str | None) -> None:
+        """Keeps what someone here said to a space, or with None, forgets it."""
+        with self._gate, self._file.changing() as entries:
+            entry = next((entry for entry in entries if entry["id"] == link), None)
+            for name in (ACCEPTED, DECLINED) if entry else ():
+                spaces = [one for one in entry.pop(name, None) or () if one != space] + [space] * (name == answer)
+                entry |= {name: spaces} if spaces else {}
 
     def shown(self) -> list[dict]:
         """How each link is doing, with its copies. away says why its knowr doesn't answer, which is a problem only once
@@ -239,24 +313,31 @@ class Links:
             for gone in {link for link, _ in self._copies} - {link.id for link in links}:
                 self._take_away(gone)
             for link in links:
-                before, away, problem = self._states.get(link.id, _State()), None, None
-                answered = before.answered
-                try:
-                    problem = self._follow(link)
-                    answered = datetime.now().astimezone()
-                except (Unreachable, ServiceError) as error:
-                    away, problem = str(error), before.problem
-                except (CopyError, ValueError) as error:
-                    problem = str(error)
-                except Exception:
-                    log.exception("updating the copies from %s failed", link.url)
-                    problem = "knowr hit an error; the service log has the details"
-                if (away, problem) != (before.away, before.problem):
-                    log.info("link to %s: %s", link.url, away or problem or "working")
-                self._states[link.id] = _State(answered, away, problem)
+                self._bring(link)
+
+    def _bring(self, link: Link) -> None:
+        """Follows a link, and keeps how that went."""
+        before, away, problem = self._states.get(link.id, _State()), None, None
+        answered = before.answered
+        try:
+            problem = self._follow(link)
+            answered = datetime.now().astimezone()
+        except (Unreachable, ServiceError) as error:
+            away, problem = str(error), before.problem
+        except ReadOnly:
+            answered, problem = datetime.now().astimezone(), before.problem
+        except (CopyError, ValueError) as error:
+            problem = str(error)
+        except Exception:
+            log.exception("updating the copies from %s failed", link.url)
+            problem = "knowr hit an error; the service log has the details"
+        if (away, problem) != (before.away, before.problem):
+            log.info("link to %s: %s", link.url, away or problem or "working")
+        self._states[link.id] = _State(answered, away, problem)
 
     def _follow(self, link: Link) -> str | None:
-        """Brings a link's copies up to date, and returns what's wrong, if anything is."""
+        """Brings a link's copies up to date, and what it offers, and returns what's wrong, if anything is. A space is
+        fetched, and shared with, only once both knowrs have it as accepted."""
         client = self._client(link)
         try:
             listed = client.get("spaces")
@@ -265,30 +346,38 @@ class Links:
                 self._take_away(link.id)
                 return "its knowr refuses this device's token, so the copies are deleted"
             raise
-        entries = listed.get("spaces") if isinstance(listed, dict) else None
-        if not isinstance(entries, list) or not all(isinstance(entry, dict) and SPACE_ID.fullmatch(str(entry.get("id"))) for entry in entries):
-            raise CopyError("it didn't list its spaces")
-        spaces = {entry["id"]: entry for entry in entries if entry.get("kind") != "device"}
+        spaces, offered = _listed(listed, "spaces"), _listed(listed, "offers")
         own, problems = self._keeps(), []
-        wanted = [space for space in spaces if space not in own]
-        if len(wanted) < len(spaces):
+        if any(space in own for space in (*spaces, *offered)):
             problems.append("it gives a space that this knowr keeps itself; was the data folder copied to a second device?")
+            spaces, offered = ({space: entry for space, entry in some.items() if space not in own} for some in (spaces, offered))
+        for space in link.declined:
+            if space in spaces or (space in offered and offered[space].get("answer") != DECLINED):
+                _answer(client, space, DECLINED)
+            elif space not in offered:
+                self._note(link.id, space, None)
+        wanted = [space for space in spaces if space in link.accepted]
+        for space in link.accepted:
+            if space not in wanted:
+                self._note(link.id, space, None)
         for space in [space for held, space in list(self._copies) if held == link.id and space not in wanted]:
             self._drop(link.id, space)
+        with self._lock:
+            self._offered[link.id] = [_offered(link.id, space, entry) for space, entry in (spaces | offered).items() if space not in wanted]
         for space in wanted:
             if any(space == held and other != link.id for other, held in self._copies):
                 problems.append(f"space {space} comes over another link already")
                 continue
             try:
-                if offer := _offer(spaces[space]):
-                    self._offers[space] = offer
+                if remote := _remote(spaces[space]):
+                    self._remotes[space] = remote
                     try:
-                        self._share(offer, lambda body, space=space: client.post("s", space, "share", body=body))
+                        self._share(remote, lambda body, space=space: client.post("s", space, "share", body=body))
                     except Unreachable:
                         raise
                     except Exception:
-                        log.exception("sharing with space %s failed", offer.name)
-                        problems.append(f"sharing with {offer.name} hit an error; the service log has the details")
+                        log.exception("sharing with space %s failed", remote.name)
+                        problems.append(f"sharing with {remote.name} hit an error; the service log has the details")
                 self._fetch(client, link.id, space)
             except CopyError as error:
                 problems.append(str(error))
@@ -316,15 +405,18 @@ class Links:
         """Deletes a copy. Answers stop using it first."""
         with self._lock:
             index = self._copies.pop((link, space), None)
-            self._offers.pop(space, None)
+            self._remotes.pop(space, None)
         if index:
             index.drop()
             log.info("deleted the copy of space %s", space)
+        self._left(space)
 
     def _take_away(self, link: str) -> None:
         for held, space in list(self._copies):
             if held == link:
                 self._drop(link, space)
+        with self._lock:
+            self._offered.pop(link, None)
         shutil.rmtree(self.folder / link, ignore_errors=True)
 
     def close(self) -> None:
@@ -341,17 +433,44 @@ def _for_a_link(listed: dict) -> None:
         raise LinkError(f"that token is for a client of type {kind}, and a link needs one of type link; without --token-file, knowr link gets one")
 
 
-def _offer(entry: dict) -> Offer | None:
-    """What a linked knowr says about sharing with a space, or None if the space isn't shared."""
-    if entry.get("kind") != "shared":
+def _answer(client: RemoteClient, space: str, answer: str) -> None:
+    """Says to a linked knowr whether someone here wants a space that it offers."""
+    client.post("answer", body={"space": space, "answer": answer})
+
+
+def _listed(listed: object, name: str) -> dict[str, dict]:
+    """The spaces that a linked knowr lists under a name, by their IDs. A device's own is never one."""
+    entries = listed.get(name, [] if name == "offers" else None) if isinstance(listed, dict) else None
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) and SPACE_ID.fullmatch(str(entry.get("id"))) for entry in entries):
+        raise CopyError("it didn't list its spaces")
+    return {entry["id"]: entry for entry in entries if entry.get("kind") != "device"}
+
+
+def _name(entry: dict) -> str:
+    name = entry.get("name")
+    if not isinstance(name, str) or not (NAME.fullmatch(name) or SPACE_NAME.fullmatch(name)):
+        raise CopyError(f"it didn't say what space {entry['id']} is called")
+    return name
+
+
+def _offered(link: str, space: str, entry: dict) -> Offered:
+    """A space as a linked knowr offers it."""
+    description, given, kept_on = entry.get("description"), entry.get("permissions"), entry.get("kept_on")
+    pages, claims = (count if isinstance(count := entry.get(name), int) and count >= 0 else 0 for name in ("pages", "claims"))
+    described = " ".join(description.split())[:500] if isinstance(description, str) else ""
+    called = kept_on if isinstance(kept_on, str) and SPACE_NAME.fullmatch(kept_on) else "another device"
+    return Offered(link, space, _name(entry), "user" if entry.get("kind") == "user" else "shared", described, called, tuple(one for one in IN_SPACE if isinstance(given, list) and one in given), pages, claims)
+
+
+def _remote(entry: dict) -> Remote | None:
+    """What a linked knowr says about sharing with a space, or None if devices share no pages there."""
+    found = entry.get("sharing")
+    if found is None:
         return None
-    name, found = entry.get("name"), entry.get("sharing")
-    if not isinstance(name, str) or not SPACE_NAME.fullmatch(name) or not isinstance(found, dict):
-        raise CopyError(f"it didn't say how to share with space {entry['id']}")
-    refused, redact, has = found.get("refused"), found.get("redact"), found.get("has")
-    if not (isinstance(refused, str | None) and isinstance(has, str | None) and isinstance(redact, list) and all(kind in personal.KINDS for kind in redact)):
-        raise CopyError(f"it didn't say how to share with space {name}")
-    return Offer(entry["id"], name, None, refused, tuple(redact), has)
+    refused, has = (found.get("refused"), found.get("has")) if isinstance(found, dict) else (0, 0)
+    if not (isinstance(refused, str | None) and isinstance(has, str | None)):
+        raise CopyError(f"it didn't say how to share with space {_name(entry)}")
+    return Remote(entry["id"], _name(entry), None, refused, has)
 
 
 def _said(error: ServiceError, *statuses: int) -> bool:

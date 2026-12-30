@@ -1,6 +1,5 @@
 """Changes: each source waits on its own branch, knowr/c/<id>, until it applies or is rejected."""
 
-import json
 import re
 import secrets
 from collections.abc import Mapping
@@ -56,7 +55,7 @@ def envelope_path(path: str) -> str:
 
 
 def file_of(envelope: Mapping) -> File | None:
-    """The file a source is a version of, if the vacuum collected it, or a device's page about a project, if it's that."""
+    """The file a source is a version of, if the vacuum collected it."""
     origin = envelope.get("origin") or {}
     return (origin["preset"], origin["path"], origin.get("device") or "") if origin.get("preset") and origin.get("path") else None
 
@@ -101,19 +100,6 @@ def added_sources(repo: Repo, head: str) -> list[str]:
     """The raw sources a change's branch adds, compared with where it left main (envelopes aside)."""
     added = repo.run("diff", "--name-only", "--diff-filter=A", f"{MAIN}...{head}", "--", "raw/")
     return [path for path in added.splitlines() if not path.endswith(".json")]
-
-
-def rejected(repo: Repo, file: File) -> dict[str, str]:
-    """The versions of a file that a person rejected: when each arrived, by its SHA-256."""
-    found = {}
-    fields = "%(objectname)%00%(trailers:key=Knowr-Decision,valueonly,separator=%x2C)"
-    for line in repo.run("for-each-ref", f"--format={fields}", REJECTED_PREFIX).splitlines():
-        head, decision = line.split("\0")
-        for path in added_sources(repo, head) if decision.startswith("rejected by") else ():
-            envelope = json.loads(repo.show(head, envelope_path(path)))
-            if file_of(envelope) == file:
-                found[envelope["sha256"]] = envelope["received_at"]
-    return found
 
 
 def first_line(lines: list[str]) -> str:

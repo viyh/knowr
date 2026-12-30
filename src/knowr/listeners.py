@@ -40,6 +40,7 @@ from knowr.links import LinkError
 from knowr.passwords import PasswordError, Wait
 from knowr.permissions import ASK, COPY, VACUUM, DECIDE, DISTILL, ERASE, SETTINGS, SHARE, TELL, VIEW
 from knowr.service import ApiError, Service, log
+from knowr.sharing import SharingError
 from knowr.worksheets import WorksheetError
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
@@ -80,8 +81,8 @@ async def _rejected(request: Request, error: Exception) -> JSONResponse:
 
 
 async def _status_error(request: Request, error: Exception) -> JSONResponse:
-    assert isinstance(error, (distill.DistillError, review.ReviewError))
-    return _error(error.status, error.message)
+    assert isinstance(error, (distill.DistillError, review.ReviewError, SharingError))
+    return _error(error.status, str(error))
 
 
 async def _conflict(request: Request, error: Exception) -> JSONResponse:
@@ -121,7 +122,7 @@ async def _not_found(request: Request, error: Exception) -> JSONResponse:
 async def _server_error(request: Request, error: Exception) -> JSONResponse:
     if isinstance(error, (IndexBuildError, files.FileError, LogError, models.ModelError)):
         return _error(500, str(error))
-    asked = [place.index.space for place in getattr(request.state, "asked", ()) if not place.kept_on] or [getattr(request.state, "space", None)]
+    asked = [place.index.space for place in getattr(request.state, "asked", ()) if not place.read_only] or [getattr(request.state, "space", None)]
     for space in filter(None, asked):
         if (isinstance(error, Moved) and len(asked) == 1) or not space.root.exists():
             return _error(409, f"space {space.name} was just renamed; try again")
@@ -151,6 +152,7 @@ EXCEPTION_HANDLERS = {
     SpaceError: _not_found,
     distill.DistillError: _status_error,
     review.ReviewError: _status_error,
+    SharingError: _status_error,
     WorksheetError: _conflict,
     Exception: _server_error,
 }
@@ -347,6 +349,7 @@ ROUTES: list[tuple[str, str, Callable, str]] = [
     ("POST", "/v0/s/{space}/distill", api.distill_endpoint, DISTILL),
     ("GET", "/v0/s/{space}/copy", api.copy_endpoint, COPY),
     ("POST", "/v0/s/{space}/share", api.share_endpoint, SHARE),
+    ("POST", "/v0/answer", api.answer_offer, ANYONE),
     ("DELETE", "/v0/client", api.end_client, ANYONE),
 ]
 """What both listeners serve: each route's method, path, and endpoint, and what a request needs for it."""
@@ -372,6 +375,11 @@ ADMIN_ROUTES: list[tuple[str, str, Callable, str]] = [
     ("DELETE", "/v0/admin/devices/{device}", api.remove_device, USER),
     ("GET", "/v0/admin/sharing", api.show_sharing, USER),
     ("POST", "/v0/admin/sharing", api.change_sharing, USER),
+    ("GET", "/v0/admin/sharing/preview", api.preview_sharing, USER),
+    ("POST", "/v0/admin/sharing/spaces", api.new_shared_space, USER),
+    ("POST", "/v0/admin/sharing/spaces/{shared}", api.change_shared_space, USER),
+    ("DELETE", "/v0/admin/sharing/spaces/{shared}", api.remove_shared_space, USER),
+    ("POST", "/v0/admin/sharing/answer", api.answer_linked, ADMIN),
     ("GET", "/v0/admin/links", api.list_links, ADMIN),
     ("POST", "/v0/admin/links", api.add_link, ADMIN),
     ("DELETE", "/v0/admin/links/{link}", api.remove_link, ADMIN),

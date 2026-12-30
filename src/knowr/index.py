@@ -23,7 +23,7 @@ from knowr.users import sender
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "21"
+SCHEMA_VERSION = "22"
 FILE_MODES = ("100644", "100755")
 VECTOR_BATCH = 64
 QUICK = 256
@@ -44,7 +44,7 @@ CREATE TABLE keyword (page VARCHAR, section INTEGER, term VARCHAR, weight DOUBLE
 CREATE TABLE fact_claim_version (claim_id VARCHAR, page VARCHAR, section VARCHAR[], text VARCHAR,
     valid_from VARCHAR, valid_until VARCHAR, recorded_from TIMESTAMP, recorded_to TIMESTAMP, status VARCHAR,
     replaced_by VARCHAR, reason VARCHAR, strength VARCHAR, reviewer VARCHAR, commit VARCHAR, disputes VARCHAR[], said_from TIMESTAMP,
-    edited TIMESTAMP, trimmed BOOLEAN);
+    edited TIMESTAMP, trimmed BOOLEAN, moved_from VARCHAR[]);
 CREATE VIEW current_claim AS SELECT * REPLACE (said_from AS recorded_from) FROM fact_claim_version WHERE status = 'current' AND recorded_to IS NULL;
 CREATE VIEW kept_claim AS SELECT * REPLACE (said_from AS recorded_from) FROM fact_claim_version WHERE status IN ('current', 'archived') AND recorded_to IS NULL;
 CREATE TABLE claim_source (claim_id VARCHAR, raw_path VARCHAR, line_from INTEGER, line_to INTEGER, kept BOOLEAN);
@@ -115,6 +115,8 @@ class Version:
     """When a person wrote its text on the page themselves, if they did."""
     trimmed: bool = False
     """Whether a check replaced it, with the part of it that still holds."""
+    moved_from: tuple[str, ...] = ()
+    """The pages that it was on before, with nothing else about it changed."""
 
     def row(self, archived: Container[str] = ()) -> tuple:
         """The version as the index holds it. A dispute with an archived claim is left out."""
@@ -122,7 +124,7 @@ class Version:
             self.claim_id, self.page, list(self.section), self.text, self.valid_from, self.valid_until,
             self.recorded_from, self.recorded_to, self.status, self.replaced_by, self.reason, self.strength, self.reviewer, self.commit,
             [other for other in self.state.disputes if other not in archived] if self.state else [],
-            self.said_from or self.recorded_from, self.edited, self.trimmed,
+            self.said_from or self.recorded_from, self.edited, self.trimmed, list(self.moved_from),
         )  # fmt: skip
 
 
@@ -176,6 +178,8 @@ class History:
             current = self.open.get(claim_id)
             if current is not None and current.status in KEPT:
                 if current.state is not None and replace(current.state, section=state.section) == state:
+                    if page != current.page:
+                        current.moved_from = tuple(dict.fromkeys((*current.moved_from, current.page)))
                     current.page, current.section, current.state = page, state.section, state
                     continue
                 strength, reviewer = current.strength, current.reviewer
@@ -492,11 +496,11 @@ class Index:
         pages = {path: claim_states(page) for path, page in self._read_pages(self.repo.tree(commit)).items()}
         pages = {path: claims for path, claims in pages.items() if claims}
         history = History(pages=pages)
-        columns = "claim_id, page, section, text, valid_from, valid_until, recorded_from, status, strength, reviewer, commit, replaced_by, reason, said_from, edited, trimmed"
+        columns = "claim_id, page, section, text, valid_from, valid_until, recorded_from, status, strength, reviewer, commit, replaced_by, reason, said_from, edited, trimmed, moved_from"
         for row in con.execute(f"SELECT {columns} FROM fact_claim_version WHERE recorded_to IS NULL").fetchall():
-            claim_id, page, section, text, valid_from, valid_until, recorded, status, strength, reviewer, made, by, reason, said, edited, trimmed = row
+            claim_id, page, section, text, valid_from, valid_until, recorded, status, strength, reviewer, made, by, reason, said, edited, trimmed, moved = row
             version = Version(claim_id, page, tuple(section), text, valid_from, valid_until, recorded, status, strength, reviewer, made)
-            version.replaced_by, version.reason, version.said_from, version.edited, version.trimmed = by, reason, said, edited, trimmed
+            version.replaced_by, version.reason, version.said_from, version.edited, version.trimmed, version.moved_from = by, reason, said, edited, trimmed, tuple(moved or ())
             if status in KEPT:
                 version.state = pages.get(page, {}).get(claim_id)
                 if version.state is None:

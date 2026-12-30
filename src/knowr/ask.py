@@ -3,7 +3,7 @@
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field, replace
@@ -12,12 +12,13 @@ from itertools import zip_longest
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from knowr import edits, projects, sharing
+from knowr import edits, projects
 from knowr.changes import first_line
 from knowr.index import Index, Snapshot, local_time, stored_time
 from knowr.instance import is_page_path
 from knowr.meaning import Model, Unavailable
 from knowr.pages import CLAIM, claim_kind, main_page
+from knowr.shared import PRESET
 from knowr.words import plural, series
 
 if TYPE_CHECKING:
@@ -108,8 +109,13 @@ class Read:
     rules: bool
     kept_on: str | None
     checked: datetime | None = None
-    shared_by: tuple[str | None, ...] = ()
+    shared_by: str | None = None
     project: projects.Project | None = None
+
+    @property
+    def current(self) -> bool:
+        """Whether it has only what holds now, with no history or sources: a shared space, or a copy."""
+        return bool(self.kept_on) or self.snapshot.repo is None
 
 
 @contextmanager
@@ -254,7 +260,7 @@ def _as_of(reads: list[Read], query: str, day: date, budget: int) -> tuple[str, 
     found: list[tuple[int, str, tuple]] = []
     titles: dict[tuple[str, str], str] = {}
     for read in reads:
-        if read.kept_on:
+        if read.current:
             continue
         con = read.snapshot.con
         rows = con.execute(
@@ -303,8 +309,8 @@ def _as_of(reads: list[Read], query: str, day: date, budget: int) -> tuple[str, 
 
 
 def _copies(reads: list[Read], lacks: str) -> list[str]:
-    """A line for each copy among them, naming what it lacks."""
-    return [f"{read.name} is a copy without {lacks}; {read.kept_on} keeps the space." for read in reads if read.kept_on]
+    """A line for each shared space and copy among them, naming what it lacks."""
+    return [f"{read.name} is a copy without {lacks}; {read.kept_on} keeps the space." if read.kept_on else f"{read.name} is a shared space, without {lacks}." for read in reads if read.current]
 
 
 def _old(reads: list[Read]) -> dict[str, str]:
@@ -449,15 +455,14 @@ def _from_here(read: Read) -> set[str]:
     too. A claim that a person wrote over, or that disputes another, isn't one."""
     if not read.shared_by:
         return set()
-    [device] = read.shared_by
     rows = read.snapshot.con.execute(
         """
-        WITH shared AS (SELECT path, status FROM raw_source WHERE origin_preset = ? AND origin_device IS NOT DISTINCT FROM ?)
+        WITH shared AS (SELECT path, status FROM raw_source WHERE origin_preset = ? AND origin_device = ?)
         SELECT claim_id FROM claim_source JOIN kept_claim USING (claim_id) WHERE edited IS NULL AND len(coalesce(disputes, [])) = 0
         GROUP BY claim_id HAVING bool_and(raw_path IN (SELECT path FROM shared))
         UNION ALL SELECT path FROM shared WHERE status <> 'applied'
         """,
-        [sharing.PRESET, device],
+        [PRESET, read.shared_by],
     ).fetchall()
     return {name for (name,) in rows}
 
@@ -1291,6 +1296,8 @@ def _whole_page(read: Read, label: str, path: str, budget: int, archived: bool) 
         text = row[0] if archived else edits.without_archived(row[0], path)
     elif read.kept_on:
         raise AskError(f"{read.name} is a copy, which has no sources; {read.kept_on} keeps the space")
+    elif snapshot.repo is None:
+        raise AskError(f"{read.name} is a shared space, which has no sources")
     else:
         blob, *about = con.execute("SELECT blob, channel, origin_preset, origin_label, status, received_at FROM raw_source WHERE path = ?", [path]).fetchone()
         head = f"{label}{path} ({_source_label(*about)})"

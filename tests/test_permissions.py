@@ -84,6 +84,8 @@ def knowr(tmp_path_factory):
         if type in ("agent", "vacuum", "link"):
             device = service.devices.made(user, {"agent on a reading device": "laptop2", "vacuum on a reading device": "laptop2", "copies on a reading device": "laptop2", "agent on another device": "laptop3"}.get(name))
             service.devices.give(device.id, {TEAM: IN_SPACE} if name == "agent on another device" else {CREW: (ASK,) if "device" in name else IN_SPACE, TEAM: IN_SPACE})
+            for space in (CREW, TEAM) if type == "link" else ():
+                service.devices.answer(device.id, space, "accepted")
             service.devices.put(client.id, device.id)
     clients.remove(client.id)
     keys["signed out"] = sign_ins.create(owner.id, "browser", 600)
@@ -118,7 +120,7 @@ def send(app, method: str, path: str, key: str | None = None, **headers: str) ->
 
 def filled(path: str, space: str = "crew") -> str:
     """A route's path in space crew, or by its ID."""
-    for name, value in {"space": space, "agent": "codex", "preset": "codex", "name": "receipt", "client": "c_aaaaaaaaaaaa", "device": "d_aaaaaaaaaaaa", "link": "l_aaaaaaaaaaaa", "user": "u_aaaaaaaaaaaa", "record": "x", "action": "pause", "change": "c0000000a", "claim": "k000000"}.items():
+    for name, value in {"space": space, "agent": "codex", "preset": "codex", "name": "receipt", "client": "c_aaaaaaaaaaaa", "device": "d_aaaaaaaaaaaa", "link": "l_aaaaaaaaaaaa", "user": "u_aaaaaaaaaaaa", "record": "x", "shared": "s_aaaaaaaaaaaa", "action": "pause", "change": "c0000000a", "claim": "k000000"}.items():
         path = path.replace(f"{{{name}}}", value)
     assert "{" not in path
     return path
@@ -153,7 +155,7 @@ def test_every_route_says_what_it_needs():
         assert ("{space}" in path) == (need not in ("nothing", "anyone", "user", "admin")) or path in ("/v0/vacuum", "/v0/model"), (method, path)
     assert [path for _, path, _, need in ROUTES + SIGN_IN_ROUTES + ADMIN_ROUTES + PORT_ROUTES if need == "nothing"] == ["/v0/health", "/v0/sign-in", "/v0/setup", "/v0/connect", "/v0/connect/tokens"]
     changes = {(method, path.removeprefix("/v0/admin/")) for method, path, _, need in ADMIN_ROUTES if need == "user" and method != "GET"}
-    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "default-space"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}"), ("POST", "spaces"), ("POST", "devices/{device}"), ("DELETE", "devices/{device}"), ("POST", "sharing"), ("POST", "requests"), ("POST", "requests/approve"), ("POST", "requests/refuse")}
+    assert changes == {("POST", "sign-out"), ("POST", "sign-out-all"), ("POST", "password"), ("POST", "default-space"), ("POST", "clients"), ("POST", "clients/{client}"), ("POST", "clients/{client}/token"), ("DELETE", "clients/{client}"), ("POST", "spaces"), ("POST", "devices/{device}"), ("DELETE", "devices/{device}"), ("POST", "sharing"), ("POST", "sharing/spaces"), ("POST", "sharing/spaces/{shared}"), ("DELETE", "sharing/spaces/{shared}"), ("POST", "requests"), ("POST", "requests/approve"), ("POST", "requests/refuse")}
 
 
 def test_a_page_somewhere_else_is_refused_even_with_a_token(knowr):

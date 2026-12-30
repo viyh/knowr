@@ -294,7 +294,9 @@ def test_a_knowr_of_its_own_only_gets_copies_and_shares(knowr):
     assert "asks to connect link." in said and "\nlink: copy, share\n" in said
     [copy] = knowr.collects(asked).body["tokens"]
     assert knowr.cli("device", "set", "laptop11", "--space", "kiln-app").returncode == 0
-    assert knowr.reads(copy["token"]) == {"laptop11", "everywhere", "kiln-app"}
+    assert knowr.reads(copy["token"]) == set() and knowr.http("GET", "/v0/s/kiln-app/copy", token=copy["token"]).status == 404
+    assert knowr.accepts(copy["token"]) == ["everywhere", "kiln-app"]
+    assert knowr.reads(copy["token"]) == {"everywhere", "kiln-app"}
     assert knowr.http("GET", "/v0/s/kiln-app/copy", token=copy["token"]).status == 200
     assert knowr.http("POST", "/v0/s/kiln-app/ask", {"query": "kiln"}, token=copy["token"]).status == 403
 

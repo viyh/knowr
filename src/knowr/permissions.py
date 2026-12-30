@@ -14,7 +14,7 @@ RULES = "rules"
 COPY = "copy"
 """Fetching a copy of a space, which only another knowr does."""
 SHARE = "share"
-"""Sending a shared space what a device knows about its project, which only another knowr does."""
+"""Sending a shared space the pages that a device shares there, which only another knowr does."""
 PERMISSIONS = (ASK, TELL, DISTILL, RULES, VACUUM, COPY, SHARE)
 """What a client can be given, in the order it's shown."""
 IN_SPACE = (ASK, TELL)
@@ -46,12 +46,14 @@ class ClientType:
     part: str | None = None
 
 
+LINK = "link"
+"""The type of client that another knowr is."""
 CLIENT_TYPES = {
     "agent": ClientType((ASK, TELL), (ASK, TELL, DISTILL, RULES), on_device=True, part="mcp"),
     "automation": ClientType((ASK,), (ASK, TELL), dated=True),
     "vacuum": ClientType((VACUUM,), (VACUUM,), on_device=True, part="vacuum"),
     "distill": ClientType((DISTILL,), (DISTILL,), shared=True, part="distill"),
-    "link": ClientType((COPY, SHARE), (COPY, SHARE), on_device=True),
+    LINK: ClientType((COPY, SHARE), (COPY, SHARE), on_device=True),
 }
 
 

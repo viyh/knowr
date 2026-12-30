@@ -157,7 +157,7 @@ def opened(body: bytes, space: str) -> dict:
     ids = [claim["id"] for claim in claims]
     lines = [copy["space"]["name"], copy["device"]["name"] or "", *pages, *(page["title"] for page in copy["pages"]), *(heading for page in copy["pages"] for section in page["sections"] for heading in section["path"]), *(claim["text"] for claim in claims)]
     for problem, wrong in (
-        ("a page's path that isn't one", not all(map(is_page_path, pages))),
+        ("a page's path that isn't one", not all(is_page_path(path) and {"", ".", ".."}.isdisjoint(path.split("/")) for path in pages)),
         ("the same page or claim twice", len(set(pages)) < len(pages) or len(set(ids)) < len(ids)),
         ("a claim, title, or heading with more than one line", any("\n" in line or "\r" in line for line in lines)),
         ("a claim from a source that isn't there", any(number >= len(copy["sources"]) for claim in claims for number in claim["sources"] + claim.get("keeps", []))),

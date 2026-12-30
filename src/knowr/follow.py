@@ -21,7 +21,6 @@ from knowr.meaning import Unavailable
 from knowr.operations import Base
 from knowr.pages import page_kind
 from knowr.resolve import RULES, project_page
-from knowr.sharing import PRESET as SHARED
 from knowr.words import plural
 from knowr.worksheets import CHECK, DEFRAG
 
@@ -29,8 +28,6 @@ log = logging.getLogger("knowr.follow")
 
 TAKEN_OUT = "you took it out of "
 """How the reason starts for a claim that went because a person's file no longer says it."""
-NO_LONGER = "the device it came from no longer has it"
-"""The reason for a claim that went because no page that a device shares says it any more."""
 GONE_CLAIMS = 8
 """The most claims checked against text a person took out."""
 TOOK_OUT = "SELECT text, max(recorded_from) FROM fact_claim_version WHERE status = 'removed' AND recorded_to IS NULL AND starts_with(reason, ?) GROUP BY text ORDER BY text"
@@ -51,8 +48,6 @@ class Cited:
     kept: bool
     project: str | None = None
     """The project whose own file it is."""
-    shared: bool = False
-    """Whether it's a page that a device shares."""
 
 
 @dataclass
@@ -71,20 +66,13 @@ class Standing:
     """Files with a version that isn't distilled yet, or that the vacuum's list no longer has."""
     yours: dict[File, str | None] = field(default_factory=dict)
     """The files a person writes, each with the project whose own file it is, or None."""
-    shared: set[File] = field(default_factory=set)
-    """The pages that devices share, each as one file."""
     back: set[str] = field(default_factory=set)
     """Claims that went for this before and that a person brought back, and those they wrote on the page themselves."""
 
-    def followed(self, claim_id: str) -> list[Cited]:
-        """The sources that a claim goes with: what a person wrote, or if it's only from pages that devices share, those."""
-        cited = self.cited.get(claim_id, [])
-        return [source for source in cited if source.yours] or (cited if all(source.shared for source in cited) else [])
-
     def written(self, claim_id: str) -> tuple[list[tuple[Cited, str, set[str | None]]], list[tuple[Cited, str]]]:
-        """The lines that a claim cites from the sources it goes with, as plain() has them: those still there, each with
-        where, by said(), and those taken out. Headings count only when there's nothing else."""
-        lines = [(source, line) for source in self.followed(claim_id) for line in self.lines.get(source.raw, [])[source.start - 1 : source.end] if plain(line)]
+        """The lines a person wrote that a claim cites, as plain() has them: those they still have, each with where, by
+        said(), and those they took out. Headings count only when there's nothing else."""
+        lines = [(source, line) for source in self.cited.get(claim_id, ()) if source.yours for line in self.lines.get(source.raw, [])[source.start - 1 : source.end] if plain(line)]
         lines = [(source, line) for source, line in lines if not HEADING.match(line)] or lines
         still = {source: self.said(source, " ".join(plain(line) for one, line in lines if one == source)) for source, _ in lines}
         left, missing = [], []
@@ -97,12 +85,10 @@ class Standing:
 
     def said(self, source: Cited, text: str) -> set[str | None]:
         """Where a person still says something from one of their files: the projects whose own files do, and None for
-        everywhere. Another project's file doesn't count for a project's. For a page that a device shares, those of the
-        others count too."""
+        everywhere. Another project's file doesn't count for a project's."""
         if source.file is None or source.file in self.open or _within(text, self.says.get(source.file, "")):
             return {source.project}
-        files = self.yours | (dict.fromkeys(self.shared) if source.shared else {})
-        return {project for file, project in files.items() if (source.project is None or project in (None, source.project)) and _within(text, self.says.get(file, ""))}
+        return {project for file, project in self.yours.items() if (source.project is None or project in (None, source.project)) and _within(text, self.says.get(file, ""))}
 
     def places(self, claim_id: str) -> set[File]:
         """The files whose newest version still says a claim."""
@@ -137,19 +123,17 @@ def look(space: Space, index: Index) -> Standing:
             "SELECT path, blob, trust, origin_preset, origin_path, origin_label, origin_previous, origin_deleted, origin_uncollected, received_at, status, origin_project, origin_device FROM raw_source"
         ).fetchall()
         cited = con.execute("SELECT claim_id, raw_path, line_from, line_to, kept FROM claim_source").fetchall()
-        found.back = {row[0] for row in con.execute("SELECT DISTINCT claim_id FROM fact_claim_version WHERE status = 'removed' AND (starts_with(reason, ?) OR reason = ?) OR edited IS NOT NULL AND recorded_to IS NULL", [TAKEN_OUT, NO_LONGER]).fetchall()}
+        found.back = {row[0] for row in con.execute("SELECT DISTINCT claim_id FROM fact_claim_version WHERE status = 'removed' AND starts_with(reason, ?) OR edited IS NOT NULL AND recorded_to IS NULL", [TAKEN_OUT]).fetchall()}
         older = {row[6] for row in rows if row[6]}
-        of: dict[str, tuple[File | None, bool, str | None, bool]] = {}
+        of: dict[str, tuple[File | None, bool, str | None]] = {}
         newest: dict[File, tuple] = {}
         for path, blob, trust, preset, origin, label, _, deleted, uncollected, received, status, project, device in rows:
             file = (preset or "", origin, device or "") if origin else None
-            of[path] = (file, trust == "user" or label in labels, project if preset == approvals.PROJECTS else None, preset == SHARED)
+            of[path] = (file, trust == "user" or label in labels, project if preset == approvals.PROJECTS else None)
             if file is None:
                 continue
             if label in labels:
                 found.yours[file] = project if preset == approvals.PROJECTS else None
-            if preset == SHARED:
-                found.shared.add(file)
             if status != "applied":
                 found.open.add(file)
                 continue
@@ -160,8 +144,8 @@ def look(space: Space, index: Index) -> Standing:
         blobs = {row[0]: row[1] for row in rows}
         for claim_id, raw, start, end, kept in cited:
             if claim_id in found.claims and start is not None:
-                file, yours, project, shared = of.get(raw, (None, False, None, False))
-                found.cited.setdefault(claim_id, []).append(Cited(raw, start, end, file, yours, kept, project, shared))
+                file, yours, project = of.get(raw, (None, False, None))
+                found.cited.setdefault(claim_id, []).append(Cited(raw, start, end, file, yours, kept, project))
         wanted = {source.raw for sources in found.cited.values() for source in sources}
         data = snapshot.repo.read_blobs({blobs[raw] for raw in wanted if raw in blobs} | {blob for _, blob, deleted, _ in newest.values() if not deleted})
     found.lines = {raw: split(data[blobs[raw]].decode("utf-8", "replace")) for raw in wanted if raw in blobs}
@@ -173,10 +157,9 @@ def look(space: Space, index: Index) -> Standing:
 
 
 def taken_out(standing: Standing) -> tuple[dict[str, str], dict[str, tuple[tuple[str, ...], tuple[str, ...]]]]:
-    """The claims with none of their lines left in a person's files, each with why they go; and the claims
+    """The claims with none of their lines left in a person's files, each with the file they're gone from; and the claims
     that say more than the lines still there, each with the lines that are gone and those still there, only the ones that
-    share a word with it if any do. What an agent noted doesn't keep a claim a person took back. A claim that's only from
-    pages that devices share goes the same way, once none of them says it."""
+    share a word with it if any do. What an agent noted doesn't keep a claim a person took back."""
     gone: dict[str, str] = {}
     partly: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}
     for claim_id in standing.cited:
@@ -184,7 +167,7 @@ def taken_out(standing: Standing) -> tuple[dict[str, str], dict[str, tuple[tuple
         if not missing or claim_id in standing.back:
             continue
         if not left:
-            gone[claim_id] = next(NO_LONGER if source.shared else f"{TAKEN_OUT}{source.file[1]}" for source, _ in missing if source.file)
+            gone[claim_id] = next(source.file[1] for source, _ in missing if source.file)
             continue
         words = set(lost_words("", [standing.claims[claim_id][1]]))
         lines_left = tuple(dict.fromkeys(line for _, line, _ in left))
@@ -197,7 +180,7 @@ def taken_out(standing: Standing) -> tuple[dict[str, str], dict[str, tuple[tuple
 
 
 def withdraw(space: Space, index: Index, now: datetime | None = None) -> dict | None:
-    """Removes the claims whose lines a person took out of their own files, or that no device shares any more, as a change of its own on main, unless the
+    """Removes the claims whose lines a person took out of their own files, as a change of its own on main, unless the
     space keeps them; None if there's none. A claim brought back by an undo stays. A general rule that only a project's
     own file still has moves to that project's page."""
     if space.config["tell"]["deleted"] != "remove":
@@ -213,7 +196,7 @@ def withdraw(space: Space, index: Index, now: datetime | None = None) -> dict | 
         assert main is not None
         base = Base.load(repo, main)
         same = {claim.id for page in base.pages.values() for claim in page.active().claims if claim.id in standing.claims and claim.text == standing.claims[claim.id][1]}
-        operations: list[dict] = [{"op": "remove_claim", "claim": claim_id, "reason": gone[claim_id]} for claim_id in gone if claim_id in same]
+        operations: list[dict] = [{"op": "remove_claim", "claim": claim_id, "reason": f"{TAKEN_OUT}{gone[claim_id]}"} for claim_id in gone if claim_id in same]
         removed = [operation["claim"] for operation in operations]
         created: set[str] = set()
         for claim_id, project in narrower.items():
@@ -224,11 +207,9 @@ def withdraw(space: Space, index: Index, now: datetime | None = None) -> dict | 
             return None
         applied = defrag.apply(base, operations)
         change = changes.new_id(repo)
-        places = sorted({gone[claim_id].removeprefix(TAKEN_OUT) for claim_id in removed} - {NO_LONGER})
-        left = sum(gone[claim_id] == NO_LONGER for claim_id in removed)
+        places = sorted({gone[claim_id] for claim_id in removed})
         counts = Counter(operation["op"] for operation in operations)
-        parts = [f"Removed {plural(len(removed) - left, 'claim')} you took out of {places[0] if len(places) == 1 else plural(len(places), 'file')}"] if places else []
-        parts += [f"{'removed' if parts else 'Removed'} {plural(left, 'claim')} that no device shares any more"] if left else []
+        parts = [f"Removed {plural(len(removed), 'claim')} you took out of {places[0] if len(places) == 1 else plural(len(places), 'file')}"] if removed else []
         parts += [f"{'moved' if parts else 'Moved'} {plural(counts['move_claims'], 'rule')} that only a project still has to its page"] if counts["move_claims"] else []
         trailers = [f"Knowr-Change: {change}", "Knowr-Ops: " + ", ".join(f"{op}={count}" for op, count in sorted(counts.items()))]
         trailers += [f"Knowr-Remove: {claim_id}: {reason}" for claim_id, reason in applied.removed.items()]
@@ -237,7 +218,7 @@ def withdraw(space: Space, index: Index, now: datetime | None = None) -> dict | 
         summary = ", and ".join(parts)
         commit = repo.make_commit(main, files, summary + "\n\n" + "\n".join([*trailers, changes.AUTO_DECISION]) + "\n", when)
         review.fast_forward(space, commit)
-    log.info("follow: space %s: removed %d claim(s) whose sources no longer say them", space.name, len(removed))
+    log.info("follow: space %s: removed %d claim(s) whose lines a person took out", space.name, len(removed))
     return {"change": change, "removed": removed, "pages": sorted({*applied.texts, *applied.gone}), "summary": summary}
 
 

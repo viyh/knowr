@@ -15,7 +15,7 @@ from starlette.datastructures import QueryParams
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from knowr import archive, browse, choice, connect, connecting, copies, distill, erase, files, hooks, intake, keywords, lint, passwords, review, settings, settle, setup, sharing, waiting
+from knowr import archive, browse, choice, connect, connecting, copies, erase, files, hooks, intake, keywords, lint, passwords, review, settings, settle, setup, sharing, waiting
 from knowr.access import TYPES, Record, records, sent_by
 from knowr.activity import MOST, PAGE, USED_DAYS, Filter
 from knowr.agents import AGENTS, WITH_HOOKS
@@ -23,11 +23,11 @@ from knowr.ask import Narrow
 from knowr.callers import ADMIN, NOTHING, Caller
 from knowr.children import MCPServer
 from knowr.clients import Client, ClientError, on_device
-from knowr.devices import Device, DeviceError
+from knowr.devices import ACCEPTED, DECLINED, Device, DeviceError
 from knowr.gate import ReadOnly
 from knowr.instance import Space, SpaceError, SpaceTaken, current_timezone, is_page_path
 from knowr.pages import KINDS
-from knowr.permissions import ASK, CLIENT_TYPES, DISTILL, IN_SPACE, NEEDS, RULES, TELL, VIEW, role_allows
+from knowr.permissions import ASK, CLIENT_TYPES, COPY, DISTILL, IN_SPACE, LINK, NEEDS, RULES, SHARE, TELL, VIEW, role_allows
 from knowr.places import Place, own_name
 from knowr.projects import MAX_FOLDER
 from knowr.service import DEFAULT_PATH_SPACE, LOCKED, ApiError, Service, StartError, check_files, log
@@ -37,6 +37,8 @@ from knowr.worksheets import PROMPTS
 
 SINCE = re.compile(r"([1-9][0-9]{0,4})([hdw])")
 MAX_BODY = 8 * 1024 * 1024
+MAX_SHARED = 64 * 1024 * 1024
+"""The most bytes of all the pages that a knowr shares with one space."""
 MAX_SMALL, SMALL_WAIT = 4096, 5
 """The bytes, and the seconds to arrive, of a request that anyone can send."""
 SCHEMAS = ("envelope", "operations", "receipt", "vacuum", "preset", "worksheet", "defrag-operations", "access", "debug")
@@ -186,7 +188,7 @@ async def tell_endpoint(request: Request) -> JSONResponse:
     client = body.get("client") or (None if caller.local else request.headers.get("user-agent"))
     space, about, note = _space(request), request.state.about, body.get("note")
     if about:
-        note = " ".join(filter(None, (f"About the project {about.name}.", note)))
+        note = " ".join(filter(None, (f"Told to the shared space {about.name}.", note)))
     receipt = await run_in_threadpool(
         lambda: intake.tell(
             space,
@@ -202,7 +204,7 @@ async def tell_endpoint(request: Request) -> JSONResponse:
     )
     record.sources, record.changes = [receipt["source"]], [receipt.get("change")]
     if about:
-        receipt["kept_in"] = f"{space.name}, this device's own space; what goes to {about.name} from there is up to how the device shares with it"
+        receipt["kept_in"] = f"{space.name}, this device's own space; {about.name} gets it only if it's on a page that this device shares there"
     return JSONResponse(receipt, background=BackgroundTask(service.refresh, space))
 
 
@@ -300,7 +302,8 @@ async def timezone(request: Request) -> JSONResponse:
 
 async def list_spaces(request: Request) -> JSONResponse:
     """The spaces the caller can reach, the names of the one it uses when it names none, and of the ones it means by
-    device and user, for a client, its ID and type and whether it gets new spaces too, and the copies it can ask."""
+    device and user, for a client, its ID and type and whether it gets new spaces too, and the copies it can ask. For another
+    knowr, offers has those that no one there accepted yet, with nothing of what they say."""
     service, caller = _context(request)
     spaces = await run_in_threadpool(service.spaces, caller)
     try:
@@ -311,7 +314,8 @@ async def list_spaces(request: Request) -> JSONResponse:
     own = {word: names.get(space or "") for word, space in (await run_in_threadpool(service.own_spaces, caller)).items()}
     client = caller.client and {"id": caller.client.id, "type": caller.client.type, "every_space": list(caller.client.every_space)}
     copied = [copy.shown() for copy in await run_in_threadpool(service.copies, caller)]
-    return JSONResponse({"spaces": spaces, "default_space": names.get(default or ""), "own": own, "client": client, "copies": copied})
+    offers = {"offers": await run_in_threadpool(service.exchange.offered, caller.device)} if caller.client and caller.client.type == LINK and caller.device else {}
+    return JSONResponse({"spaces": spaces, "default_space": names.get(default or ""), "own": own, "client": client, "copies": copied, **offers})
 
 
 async def show_queue(request: Request) -> JSONResponse:
@@ -323,33 +327,50 @@ async def show_queue(request: Request) -> JSONResponse:
 
 @records("share")
 async def share_endpoint(request: Request) -> JSONResponse:
-    """Takes what the device of a link knows about the project that a shared space is named for: its claims, one on each
-    line, or no text once there are none. Where it came from is set here, so it can be no other file, and sets no rules."""
+    """Takes the pages that the knowr on a device shares with a space, all of them, in place of those it shared before. Where
+    they came from is set here, so they set no rules."""
     service, caller = _context(request)
-    space, body = _space(request), _fields(await _added(request), {"text": (str,), "modified_at": (str,), "as_of": (str,)})
-    if body.get("text") is None or not body.get("as_of") or (body["text"] and not body.get("modified_at")):
-        raise ApiError(400, "text and as_of are required, and modified_at if there's any text")
+    body = _fields(await _body(request, MAX_SHARED), {"pages": (list,), "as_of": (str,)})
+    if body.get("pages") is None or not body.get("as_of"):
+        raise ApiError(400, "pages and as_of are required")
     if caller.device is None:
         raise ApiError(403, "only a client on a device can share")
-    now = datetime.now().astimezone()
-    modified, as_of = (min(_time(name, body[name]), now).isoformat(timespec="seconds") if body.get(name) else None for name in ("modified_at", "as_of"))
+    as_of = min(_time("as_of", body["as_of"]), datetime.now().astimezone()).isoformat(timespec="seconds")
     record = _record(request)
-    record.input_chars, record.targets = len(body["text"]), [caller.device.id, caller.device.label]
-    await run_in_threadpool(service.receive, caller.device, space, body["text"], modified, as_of)
+    record.targets = [caller.device.id, caller.device.label]
+    space = await run_in_threadpool(service.exchange.receive, caller.device, _place(request).id, body["pages"], as_of)
     return JSONResponse({"space": space.name})
+
+
+@records("link", "answer")
+async def answer_offer(request: Request) -> JSONResponse:
+    """Takes what the knowr on a device says to being offered a space: whether someone there accepts it."""
+    service, caller = _context(request)
+    body = _fields(await _body(request), {"space": (str,), "answer": (str,)})
+    if not body.get("space") or body.get("answer") not in (ACCEPTED, DECLINED):
+        raise ApiError(400, f"space is required, and answer is {ACCEPTED} or {DECLINED}")
+    if caller.client is None or caller.client.type != LINK or caller.device is None:
+        raise ApiError(403, "only another knowr can accept a space")
+    name = await run_in_threadpool(service.exchange.answer, caller.device, body["space"], body["answer"])
+    record = _record(request)
+    record.space, record.space_id, record.targets = name, body["space"], [caller.device.id, caller.device.label, body["answer"]]
+    return JSONResponse({"space": name, "answer": body["answer"]})
 
 
 async def copy_endpoint(request: Request) -> Response:
     """A copy of the space, or 304 if it's still the one that If-None-Match names. A device's own space isn't copied."""
-    service, space = _service(request), _space(request)
+    service, place, device = _service(request), _place(request), _context(request)[1].device
 
     def made() -> tuple[bytes, str]:
+        if shared := service.shared.find(place.id):
+            return copies.packed(service.exchange.copy(shared, device))
+        space = _space(request)
         if owner := service.devices.of_space(space.id):
             raise ApiError(403, f"{space.name} is the own space of {owner.label}, which isn't copied")
         here = service.devices.here()
         assert here is not None
         with service.index(space).reading() as snapshot:
-            return copies.packed(copies.contents(snapshot, service.devices.kind(space.id), space.senders.name, here, _context(request)[1].device))
+            return copies.packed(copies.contents(snapshot, service.devices.kind(space.id), space.senders.name, here, device))
 
     body, etag = await run_in_threadpool(made)
     headers = {"ETag": etag, "Cache-Control": "no-store"}
@@ -364,18 +385,15 @@ async def new_space(request: Request) -> JSONResponse:
     """Makes a shared space, which only an administrator can, for these devices of theirs, or with user, one that's the
     user's own."""
     service, caller = _context(request)
-    body = _fields(await _body(request), {"name": (str,), "description": (str,), "team": (bool,), "user": (bool,), "devices": (list,), "confirm": (bool,)})
+    body = _fields(await _body(request), {"name": (str,), "description": (str,), "team": (bool,), "user": (bool,), "devices": (list,)})
     if not all(isinstance(device, str) for device in body.get("devices") or ()):
         raise ApiError(400, "devices is a list of names or IDs")
     if not body.get("user") and not caller.may(ADMIN):
         raise ApiError(403, "only an administrator can make a space for others; for one of your own, use --user")
     if body.get("name") is None:
         raise ApiError(400, "name is required")
-    description = body.get("description")
-    if description is not None and not 0 < len(description.strip()) <= 500:
-        raise ApiError(400, "description must be 1 to 500 characters")
     try:
-        space = await run_in_threadpool(service.create_space, body["name"], description, bool(body.get("team")), caller, bool(body.get("user")), body.get("devices") or (), bool(body.get("confirm")))
+        space = await run_in_threadpool(service.create_space, body["name"], _description(body), bool(body.get("team")), caller, bool(body.get("user")), body.get("devices") or ())
     except SpaceError as error:
         raise ApiError(409 if isinstance(error, SpaceTaken) else 400, str(error)) from None
     _about(request, space)
@@ -385,13 +403,13 @@ async def new_space(request: Request) -> JSONResponse:
 @records("space", "rename")
 async def rename_space(request: Request) -> JSONResponse:
     """Gives a space another name. Its ID stays, and so does who can use it."""
-    service, caller = _context(request)
-    body = _fields(await _body(request), {"name": (str,), "confirm": (bool,)})
+    service = _service(request)
+    body = _fields(await _body(request), {"name": (str,)})
     if not body.get("name"):
         raise ApiError(400, "name is required")
     space = _space(request)
     try:
-        renamed = await run_in_threadpool(service.rename_space, space, body["name"], bool(body.get("confirm")), caller.user)
+        renamed = await run_in_threadpool(service.rename_space, space, body["name"])
     except SpaceError as error:
         raise ApiError(409 if isinstance(error, SpaceTaken) else 400, str(error)) from None
     _about(request, renamed)
@@ -530,16 +548,13 @@ async def recheck_changes(request: Request) -> JSONResponse:
 
 
 async def browse_space(request: Request) -> JSONResponse:
-    service, _ = _context(request)
-    space = _space(request)
-    return JSONResponse(await run_in_threadpool(browse.overview, space, service.index(space)))
+    return JSONResponse(await run_in_threadpool(browse.overview, request.state.space, _place(request).index))
 
 
 @records("view", "page")
 async def browse_page(request: Request) -> JSONResponse:
-    service, _ = _context(request)
-    space = _space(request)
-    shown = await run_in_threadpool(browse.page, service.index(space), request.query_params.get("path") or "")
+    service, space = _service(request), _place(request)
+    shown = await run_in_threadpool(browse.page, space.index, request.query_params.get("path") or "")
     record = _record(request)
     record.pages = [shown["path"]]
     record.claims = [item["id"] for section in shown["sections"] for item in section["items"] if item["type"] == "claim"]
@@ -549,11 +564,10 @@ async def browse_page(request: Request) -> JSONResponse:
 
 async def show_uses(request: Request) -> JSONResponse:
     """When each of a space's pages was last used."""
-    service, _ = _context(request)
-    return JSONResponse(await run_in_threadpool(_uses, service, _space(request), page=None))
+    return JSONResponse(await run_in_threadpool(_uses, _service(request), _place(request), page=None))
 
 
-def _uses(service: Service, space: Space, **wanted: list[str] | None) -> dict:
+def _uses(service: Service, space: Place, **wanted: list[str] | None) -> dict:
     """When pages or claims were last used, by path or ID, with the day the log starts and the days that uses are counted over."""
     return {"since": service.activity.since(), "days": USED_DAYS, **{f"{kind}s": service.activity.used(space.id, kind, names) for kind, names in wanted.items()}}
 
@@ -581,9 +595,8 @@ async def browse_source(request: Request) -> JSONResponse:
 
 @records("view", "claim")
 async def browse_claim(request: Request) -> JSONResponse:
-    service, _ = _context(request)
-    space = _space(request)
-    shown = await run_in_threadpool(browse.claim, service.index(space), request.path_params["claim"])
+    service, space = _service(request), _place(request)
+    shown = await run_in_threadpool(browse.claim, space.index, request.path_params["claim"])
     record = _record(request)
     record.claims, record.pages = [shown["id"]], [shown["page"]]
     return JSONResponse({**shown, "used": await run_in_threadpool(_uses, service, space, claim=[shown["id"]])})
@@ -591,14 +604,12 @@ async def browse_claim(request: Request) -> JSONResponse:
 
 @records("view", "search")
 async def browse_search(request: Request) -> JSONResponse:
-    service, _ = _context(request)
-    space = _space(request)
     query = " ".join((request.query_params.get("q") or "").split())
     if not query:
         raise ApiError(400, "q is required")
     record = _record(request)
     record.input_chars, record.text.query = len(query), query
-    shown = await run_in_threadpool(browse.search, service.index(space), query, _narrowed(request.query_params))
+    shown = await run_in_threadpool(browse.search, _place(request).index, query, _narrowed(request.query_params))
     record.found = shown["found"]
     for name, key in (("claims", "id"), ("pages", "page"), ("sources", "source")):
         setattr(record, name, [item[key] for item in shown["results"] if item.get(key)])
@@ -675,7 +686,7 @@ async def set_archived(request: Request) -> JSONResponse:
 async def show_erase(request: Request) -> JSONResponse:
     """What erasing a source would take out, and the day the last of the debug log goes, which can quote it."""
     (service, _), space = _context(request), _space(request)
-    shown = await run_in_threadpool(lambda: erase.preview(space, request.query_params.get("source") or "", service.not_shared_now(space)))
+    shown = await run_in_threadpool(erase.preview, space, request.query_params.get("source") or "")
     _erased(_record(request), shown)
     return JSONResponse({**shown, "debug_until": await run_in_threadpool(service.logs.debug_until)})
 
@@ -743,7 +754,7 @@ def _signed_in(request: Request, user: User, kind: str) -> dict:
     lasts = service.time(SIGN_INS[kind], "sign_in_lasts")
     record = _record(request)
     record.user, record.user_id = user.name, user.id
-    return {"key": service.sign_ins.create(user.id, kind, lasts), "user": user.shown(service.instance.spaces()), "lasts": lasts}
+    return {"key": service.sign_ins.create(user.id, kind, lasts), "user": user.shown(service.names()), "lasts": lasts}
 
 
 async def show_me(request: Request) -> JSONResponse:
@@ -843,7 +854,7 @@ def _within(service: Service, user: User | None, spaces: dict[str, list[str]], s
     """These permissions by the ID of each space, which can be given by name, or as user for the user's own. _ is the
     user's default. Raises unless the user may do all of it, or what the client held has there already, or for a shared
     client, unless they all exist."""
-    names, found = service.instance.spaces(), {}
+    names, found = service.names(), {}
     for which, given in spaces.items():
         space = service.default_space(Caller(user)) if which == DEFAULT_PATH_SPACE else service.devices.user_space(user.id) if which == "user" else next((space for space, name in names.items() if which in (space, name)), None)
         if shared or user is None:
@@ -874,7 +885,7 @@ async def change_client(request: Request) -> JSONResponse:
         changed = await run_in_threadpool(service.change_client, client, user, spaces, every_space, reset)
     else:
         found = await run_in_threadpool(_within, service, user, spaces, client.shared, client)
-        changed = await run_in_threadpool(service.clients.change, client.id, found, every_space, service.instance.spaces() if client.shared else (), reset)
+        changed = await run_in_threadpool(service.clients.change, client.id, found, every_space, service.names() if client.shared else (), reset)
     return JSONResponse({"client": await run_in_threadpool(service.shown, changed)})
 
 
@@ -930,7 +941,7 @@ async def change_device(request: Request) -> JSONResponse:
     """Gives a device another name, or permissions in spaces, or takes spaces from it, or replaces its public folders. It
     applies from the next request of each client on it."""
     service, device = await _own_device(request)
-    body = _fields(await _body(request), {"name": (str,), "spaces": (dict,), "public_folders": (list,), "confirm": (bool,)})
+    body = _fields(await _body(request), {"name": (str,), "spaces": (dict,), "public_folders": (list,)})
     spaces, folders = body.get("spaces") or {}, body.get("public_folders")
     if not (body.get("name") or spaces) and folders is None:
         raise ApiError(400, "say which name, spaces, or public_folders it gets")
@@ -942,7 +953,7 @@ async def change_device(request: Request) -> JSONResponse:
     if body.get("name"):
         await run_in_threadpool(service.check_rename, device, body["name"])
     if spaces or folders is not None:
-        changed = await run_in_threadpool(service.change_device, device, spaces, folders, bool(body.get("confirm")), _context(request)[1].user)
+        changed = await run_in_threadpool(service.change_device, device, spaces, folders)
     if body.get("name"):
         changed = await run_in_threadpool(service.rename_device, device, body["name"])
         _record(request).mode = "rename"
@@ -950,36 +961,130 @@ async def change_device(request: Request) -> JSONResponse:
 
 
 async def show_sharing(request: Request) -> JSONResponse:
-    """How each of the user's devices shares with each shared space, and what waits for them."""
+    """The user's shared spaces, those that linked knowrs offer, what each of the user's devices shares with each, and what
+    waits for them."""
     service, caller = _context(request)
-    return JSONResponse(await run_in_threadpool(service.sharing_with, _user(caller)))
+    return JSONResponse(await run_in_threadpool(service.exchange.shown, _user(caller)))
 
 
 @records("sharing", "save")
 async def change_sharing(request: Request) -> JSONResponse:
-    """Changes how one of the user's own devices shares with a space, or shares claims there or keeps them back."""
-    service, caller = _context(request)
-    body = _fields(await _body(request), {"device": (str,), "space": (str,), "mode": (str,), "share": (dict,), "keep": (list,), "confirm": (bool,)})
-    share, keep = body.get("share") or {}, body.get("keep") or []
-    if not body.get("space") or ("mode" in body) == bool(share or keep):
-        raise ApiError(400, "say which space, and either a mode, or which claims to share and to keep")
+    """Shares pages of one of the user's own devices with a space, or takes them out, or says what happens to what the
+    device learns about them, or shares claims on them or keeps them back."""
+    service, body = _service(request), _fields(await _body(request), {"device": (str,), "space": (str,), "mode": (str,), "add": (list,), "take": (list,), "share": (dict,), "keep": (list,)})
+    add, take, share, keep = body.get("add") or [], body.get("take") or [], body.get("share") or {}, body.get("keep") or []
+    if not body.get("space") or ("mode" in body) + bool(take) + bool(add or share or keep) != 1:
+        raise ApiError(400, "say which space, and either a mode, the pages to take out, or the pages to add and which claims to share and to keep")
     if body.get("mode") not in (None, *sharing.MODES):
         raise ApiError(400, f"mode is one of {', '.join(sharing.MODES)}, or null for the default")
-    if not all(isinstance(one, str) for one in (*share.values(), *keep)):
-        raise ApiError(400, "share has the SHA-256 of each claim by its ID, and keep is a list of claims' IDs")
+    if not all(isinstance(one, str) for one in (*add, *take, *share.values(), *keep)):
+        raise ApiError(400, "add and take are lists of pages' paths, share has the SHA-256 of each claim by its ID, and keep is a list of claims' IDs")
+    device, record, exchange = await _sharing_device(request, body.get("device")), _record(request), service.exchange
+    record.targets = [device.id, device.label]
+    record.pages, record.claims = [*add, *take], [*share, *keep]
+    if "mode" in body:
+        found = await run_in_threadpool(exchange.set_mode, device, body["space"], body["mode"])
+    elif take:
+        record.mode = "remove"
+        found = await run_in_threadpool(exchange.take, device, body["space"], take)
+    elif add:
+        record.mode = "share"
+        found = await run_in_threadpool(exchange.add, device, body["space"], add, share, keep)
+    else:
+        record.mode = "share" if share else "keep"
+        found = await run_in_threadpool(exchange.decide, device, body["space"], share, keep)
+    record.space, record.space_id = found["space"], found["space_id"]
+    service.share_now()
+    return JSONResponse(found)
+
+
+async def preview_sharing(request: Request) -> JSONResponse:
+    """What a shared space would get from pages of one of the user's own devices."""
+    asked = request.query_params
+    pages = asked.getlist("page")
+    if not pages:
+        raise ApiError(400, "page is required")
+    device = await _sharing_device(request, asked.get("device"))
+    return JSONResponse(await run_in_threadpool(_service(request).exchange.preview, device, pages, asked.get("space")))
+
+
+async def _sharing_device(request: Request, which: str | None) -> Device:
+    """One of the user's own devices, or without a name, the one that knowr runs on."""
+    service, caller = _context(request)
     user = _user(caller)
-    device = await run_in_threadpool(service.devices.get, body["device"], user.id) if body.get("device") else await run_in_threadpool(service.devices.find, user)
+    device = await run_in_threadpool(service.devices.get, which, user.id) if which else await run_in_threadpool(service.devices.find, user)
     if device is None:
         raise ApiError(400, "say which device")
+    return device
+
+
+@records("sharing", "create")
+async def new_shared_space(request: Request) -> JSONResponse:
+    """Makes a shared space, for the device that knowr runs on and these others of the user's, each with its permissions."""
+    service, caller = _context(request)
+    body = _fields(await _body(request), {"name": (str,), "description": (str,), "devices": (dict,)})
+    if not body.get("name"):
+        raise ApiError(400, "name is required")
+    description, devices = _description(body), body.get("devices") or {}
+    if not all(isinstance(permissions, list) and all(isinstance(one, str) for one in permissions) for permissions in devices.values()):
+        raise ApiError(400, "devices has a list of permissions for each device")
+    try:
+        space = await run_in_threadpool(service.exchange.create, body["name"], description, devices, _user(caller))
+    except SpaceError as error:
+        raise ApiError(409 if isinstance(error, SpaceTaken) else 400, str(error)) from None
     record = _record(request)
-    record.targets = [device.id, device.label]
-    if "mode" in body:
-        found = await run_in_threadpool(service.set_sharing, device, body["space"], body["mode"], bool(body.get("confirm")))
-    else:
-        record.mode, record.claims = "share" if share else "keep", [*share, *keep]
-        found = await run_in_threadpool(service.decide_sharing, device, body["space"], share, keep)
-    record.space, record.space_id = found["space"], found["space_id"]
-    return JSONResponse(found, background=BackgroundTask(service.share))
+    record.space, record.space_id, record.targets = space.name, space.id, [*devices]
+    return JSONResponse({"id": space.id, "name": space.name})
+
+
+@records("sharing", "rename")
+async def change_shared_space(request: Request) -> JSONResponse:
+    """Gives a shared space another name or description."""
+    service, caller = _context(request)
+    body = _fields(await _body(request), {"name": (str,), "description": (str,)})
+    if not (body.get("name") or body.get("description")):
+        raise ApiError(400, "say which name or description it gets")
+    space = await run_in_threadpool(service.exchange.managed, request.path_params["shared"], _user(caller))
+    try:
+        changed = await run_in_threadpool(service.shared.change, space.id, body.get("name"), _description(body))
+    except SpaceError as error:
+        raise ApiError(409 if isinstance(error, SpaceTaken) else 400, str(error)) from None
+    record = _record(request)
+    record.space, record.space_id, record.targets = changed.name, changed.id, [space.name, changed.name]
+    service.share_now()
+    return JSONResponse({"id": changed.id, "name": changed.name, "before": space.name})
+
+
+@records("sharing", "remove")
+async def remove_shared_space(request: Request) -> JSONResponse:
+    """Deletes a shared space. The pages stay where they came from."""
+    service, caller = _context(request)
+    space = await run_in_threadpool(service.exchange.managed, request.path_params["shared"], _user(caller))
+    record = _record(request)
+    record.space, record.space_id = space.name, space.id
+    await run_in_threadpool(service.exchange.delete, space)
+    return JSONResponse({"id": space.id, "name": space.name})
+
+
+def _description(body: dict) -> str | None:
+    description = body.get("description")
+    if description is not None and not 0 < len(description.strip()) <= 500:
+        raise ApiError(400, "description must be 1 to 500 characters")
+    return description
+
+
+@records("sharing", "answer")
+async def answer_linked(request: Request) -> JSONResponse:
+    """Accepts a space that a linked knowr offers this one, or declines it, or leaves one that was accepted. heard says
+    whether that knowr knows."""
+    service = _service(request)
+    body = _fields(await _body(request), {"space": (str,), "accept": (bool,)})
+    if not body.get("space") or body.get("accept") is None:
+        raise ApiError(400, "space and accept are required")
+    name, heard = await run_in_threadpool(service.links.answer, body["space"], body["accept"])
+    record = _record(request)
+    record.space, record.targets = name, [ACCEPTED if body["accept"] else DECLINED]
+    return JSONResponse({"space": name, "accepted": body["accept"], "heard": heard})
 
 
 @records("device", "remove")
@@ -1132,7 +1237,7 @@ async def add_user(request: Request) -> JSONResponse:
         raise ApiError(400, "name is required")
     user = await run_in_threadpool(lambda: service.users.add(name, **values))
     _record(request).targets = [user.id, user.name]
-    return JSONResponse({"user": user.shown(service.instance.spaces())})
+    return JSONResponse({"user": user.shown(service.names())})
 
 
 @records("user", "save")
@@ -1145,7 +1250,7 @@ async def change_user(request: Request) -> JSONResponse:
     if "password" in values:
         await run_in_threadpool(service.sign_ins.end_all, user.id)
     _record(request).targets = [user.id, user.name]
-    return JSONResponse({"user": user.shown(service.instance.spaces())})
+    return JSONResponse({"user": user.shown(service.names())})
 
 
 @records("user", "remove")
@@ -1159,7 +1264,7 @@ async def remove_user(request: Request) -> JSONResponse:
     await run_in_threadpool(service.devices.leave, user.id, service.users.owner().id)
     await run_in_threadpool(service.sign_ins.end_all, user.id)
     _record(request).targets = [user.id, user.name, *(client.id for client in clients)]
-    return JSONResponse({"user": user.shown(service.instance.spaces()), "clients": [client.name for client in clients]})
+    return JSONResponse({"user": user.shown(service.names()), "clients": [client.name for client in clients]})
 
 
 async def _user_values(request: Request, user: User | None = None) -> dict:
@@ -1167,7 +1272,7 @@ async def _user_values(request: Request, user: User | None = None) -> dict:
     their device's, which isn't kept."""
     values = {name: value for name, value in _fields(await _body(request), USER_FIELDS).items() if value is not None}
     if "spaces" in values:
-        ids, owned = {name: space for space, name in _service(request).instance.spaces().items()}, _service(request).devices.owned()
+        ids, owned = {name: space for space, name in _service(request).names().items()}, _service(request).devices.owned()
         roles = {}
         for which, role in values["spaces"].items():
             space = ids.get(which, which)
@@ -1212,7 +1317,7 @@ async def show_health(request: Request) -> JSONResponse:
     if not whole:
         found["distilling"]["spaces"] = {name: sent for name, sent in found["distilling"]["spaces"].items() if name in [names[space] for space in _user(caller).spaces if space in names]}
     if whole:
-        found["problems"] += await run_in_threadpool(service.sharing_problems)
+        found["problems"] += await run_in_threadpool(service.exchange.problems)
     if found["distilling"]["problem"]:
         problem = found["distilling"]["problem"]
         found["problems"].append(problem[:1].upper() + problem[1:])
@@ -1555,15 +1660,19 @@ def check(request: Request, need: str, *, user: bool = False) -> None:
             request.state.asked = service.asked(name, caller)
             return _about(request, *request.state.asked)
         request.state.about = None
+        if need in (VIEW, COPY, SHARE):
+            request.state.place = place = service.viewed(name, caller, need)
+            request.state.space = None if place.read_only else place.index.space
+            return _about(request, place)
         if need == TELL:
             space, request.state.about = service.told(name, caller)
         else:
             space = service.space(name, caller, need)
         request.state.space = space
     except (ApiError, SpaceError) as error:
-        if isinstance(error, SpaceError) and (copy := service.copy(name, caller)):
-            _about(request, copy)
-            raise ApiError(403, f"{copy.name} is kept on {copy.kept_on}, and only read here; what changes it has to be done there") from None
+        if isinstance(error, SpaceError) and (place := service.read_only(name, caller, ASK)):
+            _about(request, place)
+            raise ApiError(403, _only_read(place)) from None
         with contextlib.suppress(SpaceError):
             _about(request, service.instance.space(name))
         raise
@@ -1594,8 +1703,22 @@ def _about(request: Request, *spaces: Space | Place) -> None:
 
 
 def _space(request: Request) -> Space:
-    """The space the request names, which check() has allowed."""
+    """The space the request names, which check() has allowed, if it has more than what's shared or copied."""
+    if request.state.space is None:
+        raise ApiError(403, _only_read(_place(request)))
     return request.state.space
+
+
+def _place(request: Request) -> Place:
+    """The space the request reads, which check() has allowed."""
+    return request.state.place
+
+
+def _only_read(place: Place) -> str:
+    """Why nothing here can change a space."""
+    if place.kept_on:
+        return f"{place.name} is kept on {place.kept_on}, and only read here; what changes it has to be done there"
+    return f"{place.name} has pages that devices share, and is only read; a page is changed in the space it's shared from"
 
 
 def _asked(request: Request) -> list[Place]:

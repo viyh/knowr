@@ -59,6 +59,9 @@ class UnixConnection(http.client.HTTPConnection):
         self.sock = connection
 
 
+Query = dict[str, str] | list[tuple[str, str]]
+
+
 class Client:
     """Sends JSON requests to the service over its Unix socket."""
 
@@ -70,7 +73,7 @@ class Client:
         self.session: str | None = None
         self.key = credential()
 
-    def get(self, *parts: str, query: dict[str, str] | None = None) -> Any:
+    def get(self, *parts: str, query: Query | None = None) -> Any:
         return self.request("GET", parts, query=query)
 
     def post(self, *parts: str, body: dict | None = None) -> Any:
@@ -79,7 +82,7 @@ class Client:
     def delete(self, *parts: str) -> Any:
         return self.request("DELETE", parts)
 
-    def request(self, method: str, parts: tuple[str, ...], body: dict | None = None, query: dict[str, str] | None = None) -> Any:
+    def request(self, method: str, parts: tuple[str, ...], body: dict | None = None, query: Query | None = None) -> Any:
         status, _, data = self._send(method, parts, body, query)
         return _checked(status, data)
 
@@ -93,7 +96,7 @@ class Client:
             _checked(status, data)
         return data, headers.get("ETag")
 
-    def _send(self, method: str, parts: tuple[str, ...], body: dict | None = None, query: dict[str, str] | None = None, headers: dict[str, str] | None = None, most: int | None = None) -> tuple[int, Message, bytes]:
+    def _send(self, method: str, parts: tuple[str, ...], body: dict | None = None, query: Query | None = None, headers: dict[str, str] | None = None, most: int | None = None) -> tuple[int, Message, bytes]:
         """Sends a request, and returns the answer's status, headers, and body."""
         url = self._prefix() + "/v0/" + "/".join(quote(part, safe="") for part in parts) + (f"?{urlencode(query)}" if query else "")
         payload = None if body is None else json.dumps(body).encode()

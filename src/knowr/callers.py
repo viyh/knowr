@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from knowr.clients import Client, Clients, generate
 from knowr.devices import Device, Devices
-from knowr.permissions import CLIENT_TYPES, SHARE, needed
+from knowr.permissions import CLIENT_TYPES, LINK, needed
 from knowr.sign_ins import SignIns
 from knowr.users import Users, User
 
@@ -31,8 +31,11 @@ class Caller:
         return bool(self.client and self.client.shared) or (self.user is not None and space in self.user.spaces)
 
     def given(self, space: str) -> tuple[str, ...]:
-        """What a client was given in a space. One whose type is on a device has only the spaces that its device gets."""
+        """What a client was given in a space. One whose type is on a device has only the spaces that its device gets, and a
+        link only those that its knowr accepted."""
         if CLIENT_TYPES[self.client.type].on_device and (self.device is None or space not in self.device.gets()):
+            return ()
+        if self.client.type == LINK and not self.device.accepted(space):
             return ()
         return self.client.given(space)
 
@@ -54,12 +57,8 @@ class Caller:
         return self.user is not None and (self.user.admin if space is None else self.user.may(need, space))
 
     def device_may(self, need: str, space: str) -> bool:
-        """Whether the device it's on, if it's on one, has what this needs in a space. How a device with a knowr of its
-        own shares is set there, so what's set here doesn't limit it."""
-        if self.device is None:
-            return True
-        has = self.device.spaces if need == SHARE else self.device.gets()
-        return set(needed(need)).issubset(has.get(space, ()))
+        """Whether the device it's on, if it's on one, has what this needs in a space."""
+        return self.device is None or set(needed(need)).issubset(self.device.gets().get(space, ()))
 
     def may_somewhere(self, need: str) -> bool:
         """Whether it may do something in any space it can reach."""
