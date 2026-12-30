@@ -1,5 +1,6 @@
 """Shared spaces: the pages that a device's user picks go there, stay up to date, and go from it again."""
 
+import threading
 from datetime import datetime
 
 import pytest
@@ -517,3 +518,24 @@ def test_a_shared_space_is_read_and_searched_like_any_other(served):
     assert SQLITE in str(get(f"{base}/search?q=glazes").body)
     for path in (f"/v0/admin/s/{space}/changes", f"/v0/admin/s/{space}/settings"):
         assert get(path).status == 403 and "only read" in get(path).body["error"], path
+
+
+def test_a_space_can_be_made_while_pages_go_to_spaces(sharing):
+    done, failed = threading.Event(), []
+
+    def rounds():
+        while not done.is_set():
+            sharing.service.exchange.gather()
+
+    turns = threading.Thread(target=rounds)
+    turns.start()
+    try:
+        for number in range(12):
+            try:
+                sharing.create(f"Boat Plans {number}")
+            except Exception as error:
+                failed.append(error)
+    finally:
+        done.set()
+        turns.join()
+    assert not failed

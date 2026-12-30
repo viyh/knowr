@@ -278,11 +278,12 @@ class Exchange:
         given = {service.devices.get(which, user.id).id: self._permissions(permissions) for which, permissions in devices.items()}
         if here and here.user == user.id:
             given[here.id] = IN_SPACE
-        space = service.shared.create(name, description)
-        service.users.give(user.id, space.id, "manager")
-        for device, permissions in given.items():
-            service.devices.give(device, {space.id: permissions})
-        self._fill(space)
+        with self._round:
+            space = service.shared.create(name, description)
+            service.users.give(user.id, space.id, "manager")
+            for device, permissions in given.items():
+                service.devices.give(device, {space.id: permissions})
+            self._fill(space)
         return space
 
     @staticmethod
