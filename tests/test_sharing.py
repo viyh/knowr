@@ -1,5 +1,6 @@
 """Shared spaces: the pages that a device's user picks go there, stay up to date, and go from it again."""
 
+import re
 import threading
 from dataclasses import replace
 from datetime import datetime
@@ -12,7 +13,8 @@ from knowr.instance import SpaceError
 from knowr.operations import Base
 from knowr.permissions import IN_SPACE
 from knowr.service import StartError
-from knowr.sharing import Decided, Found, Shared, SharingError, Version, holds, redacted_path
+from knowr.shared import together
+from knowr.sharing import Decided, Found, Shared, SharingError, Version, holds, redacted, redacted_path
 from tests.conftest import serving
 from tests.test_activity import soon
 from tests.test_index import commit
@@ -676,6 +678,146 @@ def test_moved_claims_wait_until_shared():
     assert [claim.id for claim, _ in found.sorted("automatic", Decided()).waiting] == ["k2"]
     assert found.sorted("automatic", Decided(shared={"k2": new.got})).shared == [new]
     assert holds([PAGE], CONES) and not holds([PAGE], "pages/reference/kiln-app-2.md")
+
+
+# When something can't be read
+
+
+@pytest.mark.parametrize("broken", ["secrets", "folder"])
+def test_a_device_space_that_cant_be_read_stops_no_one_else(sharing, broken):
+    learnt, laptops = sharing.own(), sharing.own("laptop2")
+    sharing.learn(learnt, SQLITE)
+    [ferns] = sharing.learn(laptops, FERNS, page=FERN)
+    [cones] = sharing.learn(laptops, RANGE, page=CONES)
+    sharing.pick(PAGE)
+    sharing.pick(FERN, device=sharing.laptop)
+    sharing.pick(CONES, device=sharing.laptop)
+    if broken == "secrets":
+        (laptops.root / ".knowr").mkdir(exist_ok=True)
+        (laptops.root / ".knowr" / "secrets.yaml").write_text("rules: 7\n")
+    else:
+        laptops.root.rename(laptops.root.with_name("elsewhere"))
+    sharing.learn(learnt, POSTGRES)
+    sharing.share()
+    assert sharing.said() == {SQLITE, POSTGRES, FERNS, RANGE}, "it keeps what it had"
+    state = sharing.state("laptop2")
+    assert "can't be read" in state["problem"] and not state["current"] and [page["path"] for page in state["pages"]] == [FERN, CONES]
+    assert sharing.state()["problem"] is None and any("laptop2" in problem and SPACE in problem for problem in sharing.exchange.problems())
+    sharing.exchange.take(sharing.laptop, SPACE, [FERN])
+    assert sharing.said() == {SQLITE, POSTGRES, RANGE}, "what's taken out goes all the same"
+    if broken == "secrets":
+        (laptops.root / ".knowr" / "secrets.yaml").unlink()
+        sharing.share()
+        assert sharing.exchange.problems() == [] and sharing.state("laptop2")["current"]
+
+
+def test_a_link_that_goes_takes_its_pages_from_every_space(sharing, monkeypatch):
+    service, other = sharing.service, sharing.create("Another Space", laptop2=IN_SPACE)
+    service.add_client("link", "link", sharing.owner.user, {}, ["copy", "share"], device="laptop2")
+    for space in (sharing.space, other):
+        service.devices.answer(sharing.laptop.id, space.id, "accepted")
+        sharing.exchange.receive(service.devices.get("laptop2"), space.id, linked_page(SQLITE), "2026-03-04T08:00:00+00:00")
+    monkeypatch.setattr(service.shared, "gather", lambda *_: (_ for _ in ()).throw(ValueError("it can't be read")))
+    sharing.exchange.unanswered(sharing.laptop.id)
+    assert [service.shared.parts(space.id) for space in (sharing.space, other)] == [{}, {}]
+
+
+def test_spaces_with_only_shared_pages_have_no_queue_to_distill(serve):
+    from knowr import cli
+
+    served = serve().start()
+    assert served.cli("sharing", "create", SPACE).returncode == 0
+    listed = served.local("GET", "/v0/admin/spaces").body
+    assert SPACE in {space["name"] for space in listed["spaces"]} and set(cli._with_queues(listed).values()) == {"me"}
+    rebuilt = served.cli("index", "--rebuild")
+    assert rebuilt.returncode == 0 and "space me" in rebuilt.stdout, rebuilt.stderr
+
+
+# What's shared stays right
+
+
+def linked_page(text: str, claim: str = "k222222", path: str = PAGE) -> list[dict]:
+    return [{"path": path, "title": "Kiln app", "changed": "2026-03-04T08:00:00", "sections": [{"path": ["Setup"], "claims": [{"id": claim, "text": text, "strength": "agent", "recorded": "2026-03-04T08:00:00"}]}]}]
+
+
+def test_a_device_cant_change_what_another_one_shares(sharing):
+    def put_together(**texts: str) -> list[tuple[str, str]]:
+        parts = {key.replace("_", "-"): {"as_of": None, "pages": linked_page(text)} for key, text in texts.items()}
+        copy = together(sharing.space, parts, sharing.here, {})
+        return [(claim["id"], claim["text"]) for page in copy["pages"] for section in page["sections"] for claim in section["claims"]]
+
+    assert put_together(d_aaaaaaaaaaaa=SQLITE, d_bbbbbbbbbbbb=SQLITE) == [("k222222", SQLITE)]
+    ours, theirs = put_together(**{"d-aaaaaaaaaaaa_linked": POSTGRES, "d_bbbbbbbbbbbb": SQLITE})
+    assert ours == ("k222222", SQLITE) and theirs[1] == POSTGRES and theirs[0] != "k222222"
+    assert re.fullmatch(r"k[0-9a-hjkmnp-tv-z]{6}", theirs[0])
+
+
+def test_what_was_shared_before_goes_once_it_looks_like_a_secret(sharing):
+    own = sharing.own()
+    [code] = sharing.learn(own, "The glaze is GLZ-123456.")
+    sharing.pick(PAGE)
+    sharing.mode("ask_first")
+    sharing.replace(own, code, "The glaze has another number.")
+    sharing.share()
+    assert sharing.said() == {"The glaze is GLZ-123456."}
+    (own.root / ".knowr").mkdir(exist_ok=True)
+    (own.root / ".knowr" / "secrets.yaml").write_text("version: 0\nrules:\n  - name: Glaze code\n    id: lab.glaze\n    pattern: '(GLZ-[0-9]{6})'\n    min_entropy: 0\n    confidence: high\n    examples: ['GLZ-123456']\nallow: []\n")
+    sharing.share()
+    assert sharing.said() == set() and "GLZ" not in str(sharing.state())
+
+
+def test_nothing_is_kept_of_an_erased_claim_while_its_device_cant_share(sharing, monkeypatch):
+    from knowr import sharing as module
+
+    sharing.learn(sharing.own("laptop2"), SQLITE)
+    sharing.pick(PAGE, device=sharing.laptop)
+    file = sharing.service.instance.root / "sharing.yaml"
+    sharing.service.change_device(sharing.laptop, {SPACE: ["ask"]})
+    assert "sha256" in file.read_text()
+    monkeypatch.setattr(module, "known", lambda index, claims: set())
+    sharing.share()
+    assert "sha256" not in file.read_text() and PAGE in file.read_text()
+
+
+def test_a_space_given_back_gets_nothing_until_its_picked_again(sharing):
+    sharing.learn(sharing.own("laptop2"), SQLITE)
+    sharing.pick(PAGE, device=sharing.laptop)
+    sharing.service.change_device(sharing.laptop, {SPACE: []})
+    sharing.learn(sharing.own("laptop2"), RANGE)
+    sharing.laptop = sharing.service.change_device(sharing.service.devices.get("laptop2"), {SPACE: None})
+    sharing.share()
+    assert sharing.said() == set() and sharing.state("laptop2")["pages"] == []
+
+
+def test_a_role_given_back_gets_nothing_until_its_picked_again(sharing):
+    service, space = sharing.service, sharing.space.id
+    robin = service.users.add("robin", spaces={space: "contributor"})
+    device = service.devices.made(robin, "barn")
+    service.devices.set_up(device.id, service.instance.create_space("barn").id)
+    service.devices.give(device.id, {space: IN_SPACE})
+    device = service.devices.get("barn")
+    sharing.learn(service.instance.space(device.space), SQLITE)
+    sharing.pick(PAGE, device=device)
+    assert sharing.said() == {SQLITE}
+    for spaces in ({}, {space: "contributor"}):
+        service.users.change(robin.id, spaces=spaces)
+        sharing.share()
+        assert sharing.said() == set()
+
+
+def test_what_a_terminal_acts_on_isnt_shared(sharing):
+    assert redacted("one\x1b[2Ktwo\u2028three\x9bfour") == "one [2Ktwo three four"
+
+
+def test_pages_that_arrive_after_access_was_taken_away_are_refused(sharing):
+    service = sharing.service
+    service.add_client("link", "link", sharing.owner.user, {}, ["copy", "share"], device="laptop2")
+    service.devices.answer(sharing.laptop.id, sharing.space.id, "accepted")
+    before = service.devices.get("laptop2")
+    service.change_device(before, {SPACE: []})
+    with pytest.raises(SharingError, match="nothing is shared"):
+        sharing.exchange.receive(before, sharing.space.id, linked_page(SQLITE), "2026-03-04T08:00:00+00:00")
+    assert sharing.said() == set()
 
 
 # Spaces

@@ -143,6 +143,9 @@ def test_a_copy_that_isnt_one_changes_nothing(filled, tmp_path):
         with pytest.raises(CopyError):
             opened(bad, filled.id)
     assert "cone 6" in ask(index, "kiln")
+    escaped = {**good, "pages": [{**good["pages"][0], "sections": [{"path": ["App\x1b[2K"], "claims": [{**claim, "text": "one\x9btwo"}]}]}]}
+    [section] = opened(json.dumps(escaped).encode(), filled.id)["pages"][0]["sections"]
+    assert (section["path"], section["claims"][0]["text"]) == (["App [2K"], "one two"), "nothing in it acts on a terminal"
 
 
 def test_it_stays_after_a_restart_and_goes_when_its_dropped(filled, tmp_path):

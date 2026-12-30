@@ -7,7 +7,7 @@ import pytest
 
 from knowr import cli
 from knowr.callers import Caller
-from knowr.client import RemoteClient, ServiceError
+from knowr.client import RemoteClient, ServiceError, Unreachable, _checked
 from tests.conftest import serving
 from tests.test_activity import soon
 from tests.test_links import spied, write
@@ -349,6 +349,65 @@ def test_a_space_that_devices_tell_directly_says_why_no_pages_go_there(laptop):
     laptop.service.links.update()
     [crew] = [one for one in laptop.exchange.shown(laptop.owner.user)["sharing"] if one["space"] == "crew"]
     assert crew["not_shared"] == "devices share no pages with it" and laptop.service.links.shown()[0]["problem"] is None
+
+
+def test_an_older_version_only_takes_out(laptop):
+    laptop.accept()
+    other = "pages/reference/ferns.md"
+    assert post(laptop, pages=[page(SQLITE), page(FERNS, other, "k333333")])[0] == 200
+    older = {"as_of": "2026-03-03T08:00:00Z"}
+    assert post(laptop, pages=[page(SQLITE)], **older) == (200, "") and laptop.said() == {SCREENS, SQLITE}
+    assert post(laptop, pages=[page(SQLITE), page(FERNS, other, "k333333")], **older)[0] == 409, "it can't put anything back"
+    assert post(laptop, pages=[page(SQLITE), page(FERNS, other, "k333333")])[0] == 200
+    status, said = post(laptop, pages=[page(POSTGRES)], **older)
+    assert status == 409 and "something newer" in said and laptop.said() == {SCREENS, SQLITE}, "the page that's gone goes, and the older text doesn't come"
+    assert post(laptop, pages=[], **older) == (200, "") and laptop.said() == {SCREENS}
+
+
+def test_it_says_when_the_other_knowr_still_has_a_page(laptop, monkeypatch):
+    laptop.accept()
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.pick(PAGE)
+    laptop.share()
+    assert laptop.state()["current"]
+    with monkeypatch.context() as away:
+        away.setattr(RemoteClient, "request", lambda self, *_, **__: (_ for _ in ()).throw(Unreachable("it's off")))
+        laptop.exchange.take(laptop.here, SPACE, [PAGE])
+        told = laptop.exchange.told(laptop.here, laptop.space.id)
+        assert not told["current"] and "still has what it had" in cli._unheard(told)
+    assert laptop.said() == {SCREENS, SQLITE}
+    told = laptop.exchange.told(laptop.here, laptop.space.id)
+    assert told["current"] and cli._unheard(told) == "" and laptop.said() == {SCREENS}
+
+
+def test_a_space_with_no_copy_yet_can_be_left(laptop, monkeypatch, capsys):
+    with monkeypatch.context() as busy:
+        busy.setattr(RemoteClient, "newer", lambda self, *_, **__: (_ for _ in ()).throw(ServiceError(503, "it's busy")))
+        laptop.accept()
+        assert laptop.service.links.copies() == []
+        found = laptop.exchange.shown(laptop.owner.user)
+        assert [(space["id"], space["name"]) for space in found["coming"]] == [(laptop.space.id, SPACE)]
+        cli._show_sharing(found)
+        assert f"knowr sharing decline '{SPACE}'" in capsys.readouterr().out
+        assert laptop.service.links.answer(SPACE, False) == (SPACE, True)
+    assert laptop.exchange.shown(laptop.owner.user)["coming"] == [] and laptop.service.links.accepted() == set()
+
+
+def test_an_offer_and_an_answer_cant_act_on_the_terminal(laptop, monkeypatch):
+    get = RemoteClient.get
+
+    def answers(self, *parts, **more):
+        found = get(self, *parts, **more)
+        return found | {"offers": [{**offer, "description": "Notes.\x1b[1A\x1b[2K\u2028Go on?"} for offer in found["offers"]]} if parts == ("spaces",) else found
+
+    monkeypatch.setattr(RemoteClient, "get", answers)
+    laptop.service.links.update()
+    [offer] = laptop.service.links.offered()
+    assert offer.description == "Notes. [1A [2K Go on?"
+    with pytest.raises(ServiceError, match=r"^no \[2K$"):
+        _checked(403, json.dumps({"error": "no\x1b[2K"}).encode())
+    laptop.accept()
+    assert post(laptop, pages=[page("One\x1b[2K.")])[0] == 400 and laptop.said() == {SCREENS}
 
 
 def test_a_lost_cache_takes_nothing_back(laptop):

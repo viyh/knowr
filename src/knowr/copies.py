@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 from itertools import batched
 from pathlib import Path
+from typing import Any
 
 import duckdb
 
@@ -21,6 +22,7 @@ from knowr.index import FTS, READ, SCHEMA_VERSION, VECTOR_BATCH, Copied, Index, 
 from knowr.instance import is_page_path
 from knowr.pages import Claim, Page, Section, page_kind
 from knowr.projects import _dashed, _home, HOME_NAME
+from knowr.words import plain
 
 log = logging.getLogger(__name__)
 
@@ -146,7 +148,7 @@ def _time(stored: datetime) -> str:
 
 
 def opened(body: bytes, space: str) -> dict:
-    """The copy of this space that an answer holds, checked."""
+    """The copy of this space that an answer holds, checked, with nothing in it that a terminal acts on."""
     try:
         copy = files.check(json.loads(body), "copy", "the copy")
     except (ValueError, files.FileError) as error:
@@ -159,7 +161,7 @@ def opened(body: bytes, space: str) -> dict:
     times = [*(page["changed"] for page in copy["pages"]), *(claim["recorded"] for claim in claims)]
     days = [claim[name] for claim in claims for name in ("from", "until") if name in claim]
     for problem, wrong in (
-        ("a page's path that isn't one", not all(is_page_path(path) and {"", ".", ".."}.isdisjoint(path.split("/")) for path in pages)),
+        ("a page's path that isn't one", not all(is_page_path(path) and path == plain(path) and {"", ".", ".."}.isdisjoint(path.split("/")) for path in pages)),
         ("the same page or claim twice", len(set(pages)) < len(pages) or len(set(ids)) < len(ids)),
         ("a claim, title, or heading with more than one line", any("\n" in line or "\r" in line for line in lines)),
         ("a time or date that isn't one", not all(map(_is_time, times)) or not all(map(_is_day, days))),
@@ -167,7 +169,14 @@ def opened(body: bytes, space: str) -> dict:
     ):
         if wrong:
             raise CopyError(f"the copy has {problem}")
-    return copy
+    return _plain(copy)
+
+
+def _plain(value: Any) -> Any:
+    """A part of a copy, with its text as plain() has it."""
+    if isinstance(value, dict):
+        return {name: _plain(one) for name, one in value.items()}
+    return [_plain(one) for one in value] if isinstance(value, list) else plain(value) if isinstance(value, str) else value
 
 
 def _is_time(when: str) -> bool:

@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
 from knowr import __version__
+from knowr.words import plain
 
 SOCKET = "/run/knowr/knowr.sock"
 TIMEOUT = 600
@@ -141,7 +142,8 @@ def _checked(status: int, data: bytes) -> Any:
         parsed = None
     if status >= 400:
         message = parsed.get("error") if isinstance(parsed, dict) else None
-        raise ServiceError(status, message or f"the service answered {status}", parsed if isinstance(parsed, dict) else None)
+        said = "\n".join(map(plain, message.split("\n"))) if isinstance(message, str) else ""
+        raise ServiceError(status, said or f"the service answered {status}", parsed if isinstance(parsed, dict) else None)
     return parsed
 
 

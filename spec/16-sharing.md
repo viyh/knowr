@@ -22,6 +22,7 @@ A device shares pages of its own space, each with its subpages: `kiln-app.md`, a
 - **Never** a source, a note, a file's path, what a claim said before, or a page's other text.
 - **Left out:** standing rules, archived claims, claims whose `valid_until` has passed, and those in which something, their page's title and headings included, looks like a secret by the rules of the device's own space. How many looked like a secret is shown.
 - **Email addresses and phone numbers** are redacted, in a page's path, title, and headings too ([03-security.md](03-security.md#personal-data)). In a path, the marker is words joined by hyphens, such as `redacted-phone-number`.
+- **Control characters,** which a terminal acts on, are spaces there.
 
 `sharing.yaml` in the data folder (mode 0600), as [`sharing.schema.json`](../src/knowr/schemas/sharing.schema.json) describes, has for a device and a space: the pages, the mode if it isn't the default, each claim that's shared, with the SHA-256 of the line that the space got and the path, title, and headings that it's under there, and the claims kept back. While it can't be read, nothing is shared.
 
@@ -40,22 +41,22 @@ A device shares pages of its own space, each with its subpages: `kiln-app.md`, a
 `sharing.mode` in `config.yaml` is for every device and space where nothing else is set, and `automatic` by default.
 
 - **A claim from another page** waits in `automatic` too, until it's shared: one that was on a page the device doesn't share there, or that replaced one that was, or that one was merged into. For a claim that's shared already, only what happened since counts.
-- **While a change waits,** or in `off`, the space keeps the text that was shared before, under the path, title, and headings that it had.
+- **While a change waits,** or in `off`, the space keeps the text that was shared before, under the path, title, and headings that it had, unless something in it looks like a secret now.
 - **A page's new title** goes with the first claim that's shared under it.
 - **A change to `automatic`,** for a space or as the default, that would let go what was held back answers 409 with what would go in `confirm`, and is made once it's sent again with `confirm: true`. For the default, that's what the user's own devices hold back. A device of someone else's that holds something back keeps the mode it has now, as one of its own.
 - **A claim that goes from the page** goes from the space, in every mode.
 - **A claim that's kept back** stays back in every mode, and goes from the space if it was shared. So does whatever replaces it, or is merged with it, until that's shared itself.
 - **What waits** isn't kept anywhere: it's what's on the pages that isn't shared or kept back.
 - **A page that's renamed** is followed if everything on the page it became was shared or kept back already. Otherwise it's shown as gone, with the pages that its claims are on now, and the space has nothing from it.
-- **What was decided goes** with its claim, once the device's own space has nothing of it, and with the device or the space.
+- **What was decided goes** with its claim, once the device's own space has nothing of it, and with the device or the space. A device that no longer gets a space, or whose user has no role there, has nothing picked for it once it gets it again.
 
-A round runs every minute, and when any of this is changed. In read-only mode, nothing is shared until it's off, but a copy that a device no longer gets still goes.
+A round runs every minute, and when any of this is changed. A space or device that fails doesn't keep the others from it. If a device's own space can't be read, the shared one keeps what it had of the pages that are still shared, and the Health page says so. In read-only mode, nothing is shared until it's off, but a copy that a device no longer gets still goes.
 
 Only the device's user, signed in, can see and change what it shares ([12-interfaces.md](12-interfaces.md#local-socket)).
 
 ## Several devices
 
-The space has each page once, by its path. If more than one device shares it, each one's sections are under a heading with its name, `From laptop2`, and nothing merges them. A claim that two of them have, by its ID, is there once. Each claim's source says which device it's from.
+The space has each page once, by its path. If more than one device shares it, each one's sections are under a heading with its name, `From laptop2`, and nothing merges them. A claim that two of them have, with the same ID, text, dates, and place, is there once. If the ID is the same and anything else isn't, both are there, one of them under another ID. Each claim's source says which device it's from.
 
 A device finds what it shared in its own space, so when it searches all its spaces, the same from a shared one is left out ([10-ask.md](10-ask.md#several-spaces)).
 
@@ -70,7 +71,7 @@ A knowr that's linked to another one ([15-copies.md](15-copies.md#links)) is off
 
 - **Accepting** (`POST /v0/admin/sharing/answer`) needs an administrator of the knowr on the device. That knowr tells the other one (`POST /v0/answer`), then gets the copy. If the other one is away, the space stays offered.
 - **Pages added later** need no further yes.
-- **Declining,** or leaving a space that was accepted, deletes the copy, what the device shared there, and its picks. If the other knowr is away, it's told in a later round. A space that was declined can be accepted later.
+- **Declining,** or leaving a space that was accepted, deletes the copy, what the device shared there, and its picks. If the other knowr is away, it's told in a later round. A space that was accepted and has no copy yet is in `coming` in `GET /v0/admin/sharing`, and can be left too. A space that was declined can be accepted later.
 - **A space that's taken away** and given again is offered again.
 - **A yes is for one link.** The knowr that keeps the space forgets a device's answers when its client of type `link` is removed, gets a new token, or is joined by another.
 - **When only one side has a yes,** nothing goes. A knowr that's given a space it doesn't have as accepted, such as after it was restored from a backup, says so (`offered`, or `declined`). The other one then forgets the yes, takes out what the device shared there, and offers the space again.
@@ -84,8 +85,8 @@ A device with a knowr of its own shares with the spaces that a linked knowr keep
 
 - **What the other knowr says** in `GET /v0/spaces`, for each shared space that was accepted: `sharing` has why the device can't share with it (`refused`), and the SHA-256 of what it has from the device (`has`).
 - **Checked before it's sent,** as [above](#whats-shared).
-- **Sent** (`POST /v0/s/{space}/share`) in the link's round, before the copy is fetched, when what the other knowr has isn't what's shared now: all of the pages (`pages`), and when the device's own space last changed (`as_of`). An empty list takes everything out.
-- **Checked as it arrives:** the pages have to be what a copy could have, with no `policy` page, and only the fields above are kept. They're at most 64 MiB. Anything else is refused, and the space stays as it was. The route sets which device it's from.
-- **An older version is refused** with 409: one whose `as_of` is before the last one's, such as from a device that was restored from a backup. Once the device's own space changes, it's sent again.
+- **Sent** (`POST /v0/s/{space}/share`) in the link's round, before the copy is fetched, when what the other knowr has isn't what's shared now: all of the pages (`pages`), and when the device's own space last changed (`as_of`). An empty list takes everything out. Taking pages out, or keeping claims back, is sent at once, and `current` in the answer says whether the other knowr has what's shared now.
+- **Checked as it arrives:** the pages have to be what a copy could have, with no `policy` page, and only the fields above are kept. They're at most 64 MiB. Anything else is refused, control characters too, and the space stays as it was. The device has to get the space still once the pages are in. The route sets which device it's from.
+- **An older version only takes out:** one whose `as_of` is before the last one's, such as from a device that was restored from a backup. The claims that it doesn't have go. If it has anything that's new or different, the rest stays as it is, and the answer is 409. Once the device's own space changes, it's sent again.
 - **While the other knowr is away,** in read-only mode, or answers 429 or a server error, nothing is lost: a later round sends what the pages say then.
 - **Anything else it refuses** is a problem on the Health page of the knowr that sent it, and is sent again in the next round.

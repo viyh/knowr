@@ -70,6 +70,7 @@ export async function sharedView(id, path) {
   return h("div", { class: "column wide" },
     heading(["Shared ", info("shared")], "The pages your devices share, in spaces you name, and who gets them.", any && h("button", { class: "primary", onclick: () => openShare({ fresh: true }) }, icon("plus"), "New shared space")),
     state.shares.offers.map(offerBox),
+    state.shares.coming.map(comingLine),
     any ? [h("div", { class: "devices-bar" }, h("div", { class: "segments" }, by), words, guide("spaces.md#share-pages", "Sharing pages")), place]
       : offered().length === 0 && empty("Nothing is shared yet", "A shared space is a set of pages you pick, for the devices you pick. The pages stay where they are, and the space keeps up with them.", h("button", { class: "primary", onclick: () => openShare({ fresh: true }) }, icon("plus"), "New shared space")));
 }
@@ -93,6 +94,17 @@ function offerBox(offer) {
     state.user.admin ? h("div", { class: "controls" }, h("button", { class: "primary", onclick: answer(true) }, "Accept"), h("button", { onclick: answer(false) }, "Decline"))
       : h("p", { class: "faint" }, "An administrator of this knowr can accept it."));
 }
+
+/** A space that someone here accepted, whose copy hasn't come yet. */
+function comingLine(space) {
+  const leave = async (event) => {
+    if (await press(event.currentTarget, () => api.answerOffer({ space: space.id, accept: false }), `Left ${space.name}`)) await again();
+  };
+  return h("p", { class: "declined" }, `You accepted ${space.name}, and its copy hasn't come from ${space.url} yet. `, state.user.admin && h("button", { class: "link", onclick: leave }, "Leave it"));
+}
+
+/** What to say once a device stopped sharing something, which the knowr that keeps the space may not have heard. */
+const stopped = (text) => (found) => found.current ? text : `${text}. ${found.space} still has it until the device that keeps it hears of that.`;
 
 /** The names of who gets a space, each with what it said if that isn't yes. */
 const getters = (space) => space.kept_on ? h("span", { class: "faint" }, `Set on ${space.kept_on}`) : space.devices.length === 0 ? h("span", { class: "faint" }, "No device")
@@ -131,6 +143,7 @@ function spaceView(space) {
       h("p", { class: "facts" }, h("span", null, space.kept_on ? `Kept on ${space.kept_on}` : "Kept on this device"), space.checked && h("span", null, `Checked ${full(space.checked)}`))),
       h("div", { class: "controls" }, adds.length > 0 && h("button", { class: "primary", onclick: () => openShare({ space: space.id, device: adds.find((item) => item.device === deviceOf())?.device ?? adds[0].device }) }, icon("plus"), "Add pages"))),
     mine.filter((item) => item.problem).map((item) => h("p", { class: "callout" }, `What ${item.device} shares isn't there yet: ${item.problem}.`)),
+    mine.filter((item) => !item.current && !item.problem).map((item) => h("p", { class: "callout" }, `${space.kept_on} hasn't taken in what ${item.device} shares now, so it still has what it had before.`)),
     pagesIn(space, mine),
     !space.kept_on && [h("h2", { class: "group" }, "Who gets it"), devicesIn(space)],
     mine.map((item) => ownPart(space, item)),
@@ -140,7 +153,7 @@ function spaceView(space) {
 function pagesIn(space, mine) {
   const stops = (page) => mine.filter((item) => item.pages.some((one) => one.there === page.path));
   const stop = (item, page) => h("button", { class: "link", onclick: async (event) => {
-    if (await press(event.currentTarget, () => api.changeSharing({ device: item.device_id, space: item.space_id, take: item.pages.filter((one) => one.there === page.path).map((one) => one.path) }), `${item.device} stopped sharing ${page.title} in ${space.name}`)) await again();
+    if (await press(event.currentTarget, () => api.changeSharing({ device: item.device_id, space: item.space_id, take: item.pages.filter((one) => one.there === page.path).map((one) => one.path) }), stopped(`${item.device} stopped sharing ${page.title} in ${space.name}`))) await again();
   } }, mine.length > 1 ? `Stop sharing from ${item.device}` : "Stop sharing");
   if (space.pages.length === 0) return h("div", { class: "box" }, h("p", { class: "none" }, "No pages yet."));
   const row = (page) => h("tr", { onclick: (event) => { if (!event.target.closest("a, button")) go("shared", space.id, page.path); } },
@@ -183,8 +196,8 @@ function ownPart(space, item) {
   if (item.not_shared) return [title, h("p", { class: "faint" }, `Nothing goes from ${item.device}: ${item.not_shared}.`)];
   const change = async (body, message) => {
     try {
-      await api.changeSharing({ device: item.device_id, space: item.space_id, ...body });
-      toast(message);
+      const found = await api.changeSharing({ device: item.device_id, space: item.space_id, ...body });
+      toast(body.take ? stopped(message)(found) : message);
     } catch (error) {
       toast(error.message, { bad: true });
     }
@@ -391,7 +404,7 @@ export function sharing(page) {
   if (!deviceOf() || page.kind === "policy" || page.is_archived) return {};
   const found = sharedIn(page.path);
   const stop = ({ item, page: main }) => h("button", { class: "link", onclick: async (event) => {
-    if (await press(event.currentTarget, () => api.changeSharing({ device: item.device_id, space: item.space_id, take: [main.path] }), `Stopped sharing it in ${item.space}`)) await again();
+    if (await press(event.currentTarget, () => api.changeSharing({ device: item.device_id, space: item.space_id, take: [main.path] }), stopped(`Stopped sharing it in ${item.space}`))) await again();
   } }, "Stop sharing");
   return {
     button: h("button", { onclick: () => openShare({ pages: [page.path] }) }, icon("users"), "Share"),

@@ -494,8 +494,11 @@ class Service:
                     self.refresh(self.instance.space(name))
                 except SpaceError:
                     continue
-            for shared in self.shared.all():
-                self.exchange.index(shared).refresh()
+            for space in self.shared.all():
+                try:
+                    self.exchange.index(space).refresh()
+                except Exception:
+                    log.exception("space %s can't be read again", space.name)
             for copy in self.links.copies():
                 copy.index.refresh()
 

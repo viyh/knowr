@@ -7,7 +7,7 @@ import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path
 
 from knowr import personal, secrets
@@ -15,6 +15,7 @@ from knowr.index import Index
 from knowr.instance import Space
 from knowr.list_file import ListFile
 from knowr.pages import claim_kind, page_kind
+from knowr.words import plain
 
 FILE = "sharing.yaml"
 HEADER = "# The pages that each device shares with each shared space, how, and what was kept back. Manage it with knowr sharing.\n"
@@ -130,7 +131,7 @@ class Found:
     """What a device's own space has on the pages that it shares: the claims, in the order of the pages, every version of
     each, the oldest first, and of what it replaced, or what was merged into it, and which claims those are. The last
     version of one that was replaced is from when it was. secret and rules count the claims left out since something in them
-    looks like a secret, and since they're standing rules."""
+    looks like a secret, and since they're standing rules. clean leaves those out of what was shared before, too."""
 
     pages: tuple[str, ...] = ()
     claims: list[Shared] = field(default_factory=list)
@@ -138,12 +139,13 @@ class Found:
     replaced: Mapping[str, list[str]] = field(default_factory=dict)
     secret: int = 0
     rules: int = 0
+    clean: Callable[[list[Shared]], list[Shared]] = list
 
     def sorted(self, mode: str, decided: Decided) -> Sorted:
         """What happens to each claim. One that replaced a claim that was kept back is kept back as well, unless it's been
         shared since. One with something in it from a page that isn't shared waits, whatever the mode. While a change waits,
-        the space keeps what was shared before it, where it was. A page has its new title there once any claim is shared
-        under it."""
+        the space keeps what was shared before it, where it was, unless that looks like a secret now. A page has its new
+        title there once any claim is shared under it."""
         shared: dict[str, Shared] = {}
         waiting, kept = [], []
         titles = {claim.got.page: claim.got.title for claim in self.claims if mode == AUTOMATIC or (got := decided.shared.get(claim.id)) and (got.page, got.title) == (claim.got.page, claim.got.title)}
@@ -154,7 +156,7 @@ class Found:
             elif decided.shared.get(claim.id) == claim.got or (mode == AUTOMATIC and not self._from_elsewhere(claim.id, decided, set())):
                 shared[claim.id] = claim
             else:
-                before = [replace(one, strength=claim.strength) for one in self._before(claim.id, decided, set())]
+                before = [replace(one, strength=claim.strength) for one in self.clean(self._before(claim.id, decided, set()))]
                 shared |= {one.id: one for one in before}
                 if mode != OFF:
                     waiting.append((claim, before))
@@ -252,11 +254,12 @@ class Sharing:
         self._change(device, space, lambda _: Decided())
 
     def forget_claims(self, device: str, space: str, known: Callable[[Collection[str]], Collection[str]]) -> None:
-        """Drops what was kept back that a device's own space has nothing of any more, going by those that known returns of
-        the ones it's given."""
-        kept = self.decided(device, space).kept
-        if kept and (gone := kept.difference(known(kept))):
-            self._change(device, space, lambda held: replace(held, kept=held.kept - gone))
+        """Drops what was decided about claims that a device's own space has nothing of any more, going by those that known
+        returns of the ones it's given."""
+        decided = self.decided(device, space)
+        claims = decided.kept.union(decided.shared)
+        if claims and (gone := claims.difference(known(claims))):
+            self._change(device, space, lambda held: replace(held, kept=held.kept - gone, shared={claim: got for claim, got in held.shared.items() if claim not in gone}))
 
     def pairs(self) -> list[tuple[str, str]]:
         """Each device and space that something was decided for."""
@@ -332,7 +335,7 @@ def on_pages(space: Space, index: Index, pages: Sequence[str], today: date | Non
         if by:
             replaced.setdefault(by, []).append(claim)
     clean = _without_secrets(space, claims)
-    return Found(tuple(pages), clean, versions, replaced, len(claims) - len(clean), len(rows) - len(claims))
+    return Found(tuple(pages), clean, versions, replaced, len(claims) - len(clean), len(rows) - len(claims), partial(_without_secrets, space))
 
 
 def titles(index: Index) -> dict[str, str]:
@@ -373,13 +376,38 @@ def _said(claim: Shared) -> tuple[str, ...]:
 
 
 def redacted(text: str) -> str:
-    """A line without the personal data that no shared space gets."""
-    return personal.redact(text, [hit for hit in personal.find(text) if hit.kind in REDACTED])
+    """A line without the personal data that no shared space gets, or what a terminal acts on."""
+    return plain(personal.redact(text, [hit for hit in personal.find(text) if hit.kind in REDACTED]))
 
 
 def redacted_path(path: str) -> str:
     """A page's path without that personal data."""
     return MARKER.sub(lambda marker: marker[1].replace(" ", "-"), redacted(path.removesuffix(".md"))) + ".md"
+
+
+def without(pages: Iterable[dict], decided: Decided) -> list[dict]:
+    """The pages that a shared space got, as listed() has them, without those that aren't shared any more and the claims
+    that are kept back."""
+    shared = [redacted_path(page) for page in decided.pages]
+    return _only((page for page in pages if holds(shared, page["path"])), lambda claim: claim not in decided.kept)
+
+
+def older(there: list[dict], version: list[dict]) -> list[dict]:
+    """What a space keeps of the pages that a device shared, once that shares an older version of them: the older one, if
+    all it does is take something out, or else what's there of each claim that's in both."""
+    has, had = _each(there), _each(version)
+    return version if all(has.get(claim) == one for claim, one in had.items()) else _only(there, had.__contains__)
+
+
+def _each(pages: Iterable[dict]) -> dict[str, tuple]:
+    """Each claim on pages as listed() has them, with where it is, by its ID."""
+    return {claim["id"]: (page["path"], page["title"], section["path"], claim) for page in pages for section in page["sections"] for claim in section["claims"]}
+
+
+def _only(pages: Iterable[dict], wanted: Callable[[str], bool]) -> list[dict]:
+    """The pages with only the claims that are wanted, by their IDs."""
+    found = [{**page, "sections": [{**section, "claims": claims} for section in page["sections"] if (claims := [claim for claim in section["claims"] if wanted(claim["id"])])]} for page in pages]
+    return [page for page in found if page["sections"]]
 
 
 def listed(claims: Iterable[Shared]) -> list[dict]:

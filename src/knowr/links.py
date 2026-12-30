@@ -20,6 +20,7 @@ from knowr.instance import SPACE_NAME
 from knowr.list_file import ListFile
 from knowr.permissions import IN_SPACE
 from knowr.shared import NAME
+from knowr.words import one_line, plain
 
 log = logging.getLogger(__name__)
 
@@ -92,13 +93,15 @@ class Offered:
 @dataclass(frozen=True)
 class Remote:
     """A shared space that a linked knowr keeps and someone here accepted, as this device can share with it: why it can't,
-    if so, and what tells whether the space has all that this device shares."""
+    if so, and what tells whether the space has all that this device shares. heard says whether that knowr has answered
+    since this one started."""
 
     id: str
     name: str
     kept_on: str | None = None
     refused: str | None = None
     has: str | None = None
+    heard: bool = True
 
 
 Send = Callable[[dict], dict]
@@ -123,15 +126,18 @@ class Links:
     """links.yaml, and a copy of each space that a linked knowr offered and someone here accepted, in the cache folder.
     Only a knowr that answers can take a copy away: by refusing the token, or by no longer giving the space. keeps says
     which spaces this knowr keeps itself, by ID; it never takes a copy of one. share gets each of those spaces that this
-    device can share with, before its copy is fetched, with what sends it something. left gets the ID of each that's gone."""
+    device can share with, before its copy is fetched, with what sends it something, and returns what tells what the space
+    has after that. left gets the ID of each that's gone."""
 
-    def __init__(self, root: Path, cache: Path, model: Callable[[], meaning.Model | None] = meaning.load, keeps: Callable[[], Collection[str]] = tuple, share: Callable[[Remote, Send], None] = lambda space, send: None, left: Callable[[str], None] = lambda space: None, gate: Gate | None = None):
+    def __init__(self, root: Path, cache: Path, model: Callable[[], meaning.Model | None] = meaning.load, keeps: Callable[[], Collection[str]] = tuple, share: Callable[[Remote, Send], str | None] = lambda space, send: None, left: Callable[[str], None] = lambda space: None, gate: Gate | None = None):
         self.root, self.folder = root, cache / "copies"
         self._gate = gate or Gate()
         self._file = ListFile(root / "links.yaml", "links", HEADER)
         self._model, self._keeps, self._share, self._left = model, keeps, share, left
         self._offered: dict[str, list[Offered]] = {}
         self._remotes: dict[str, Remote] = {}
+        self._names: dict[str, str] = {}
+        """What linked knowrs call the spaces that someone here accepted, by their IDs."""
         self._copies: dict[tuple[str, str], CopyIndex] = {}
         self._states: dict[str, _State] = {}
         self._lock = threading.Lock()
@@ -252,7 +258,13 @@ class Links:
         can't be shared with yet."""
         spaces = [(copy.link, copy.index.space) for copy in self.copies()]
         unheard = "the knowr at {} hasn't answered since this one started"
-        return [replace(self._remotes.get(space.id) or Remote(space.id, space.name, refused=unheard.format(link.url)), kept_on=space.kept_on) for link, space in spaces if space.kind == "shared"]
+        return [replace(self._remotes.get(space.id) or Remote(space.id, space.name, refused=unheard.format(link.url), heard=False), kept_on=space.kept_on) for link, space in spaces if space.kind == "shared"]
+
+    def coming(self) -> list[dict]:
+        """The spaces that someone here accepted and that have no copy yet, each with its link's address. One whose knowr
+        hasn't answered since this one started has its ID for a name."""
+        have = {copy.index.space.id for copy in self.copies()}
+        return [{"id": space, "name": self._names.get(space, space), "url": link.url} for link in self.all() for space in link.accepted if space not in have]
 
     def offered(self) -> list[Offered]:
         """The spaces that linked knowrs offer, and that no one here accepted, with those that someone declined."""
@@ -262,33 +274,41 @@ class Links:
         return [replace(offered, declined=offered.id in links[offered.link].declined) for offered in found if offered.id not in links[offered.link].accepted]
 
     def answer(self, which: str, accept: bool) -> tuple[str, bool]:
-        """Accepts a space that a linked knowr offers, by its ID or name, or declines it, or leaves one that was accepted.
-        Returns its name, and whether that knowr has heard it. An answer that's a yes counts only once it has."""
+        """Accepts a space that a linked knowr offers, by its ID or name, or declines it, or leaves one that was accepted,
+        whether or not there's a copy yet. Returns its name, and whether that knowr has heard it. An answer that's a yes
+        counts only once it has."""
         with self._updating:
-            known = [(one.link, one.id, one.name) for one in self.offered()] + [(copy.link.id, copy.index.space.id, copy.index.space.name) for copy in self.copies()]
+            copied = {(copy.link.id, copy.index.space.id): copy.index.space.name for copy in self.copies()}
+            known = [(one.link, one.id, one.name) for one in self.offered()] + [(link.id, space, copied.get((link.id, space)) or self._names.get(space, space)) for link in self.all() for space in {*link.accepted, *(space for held, space in copied if held == link.id)}]
             found = [one for one in known if which == one[1]] or [one for one in known if which.casefold() == one[2].casefold()]
             if not found:
                 raise LinkError(f"no linked knowr offers a space {which!r}")
-            if len(found) > 1:
+            if len({space for _, space, _ in found}) > 1:
                 raise LinkError(f"more than one linked knowr offers {which!r}; use its ID: {', '.join(space for _, space, _ in found)}")
-            [(held, space, name)] = found
-            link = next(link for link in self.all() if link.id == held)
             if not accept:
-                self._note(link.id, space, DECLINED)
-                self._drop(link.id, space)
-                try:
-                    _answer(self._client(link), space, DECLINED)
-                except (OSError, ValueError, Unreachable, ServiceError) as error:
-                    log.info("declining space %s wasn't heard yet: %s", space, error)
-                    return name, False
-            else:
-                try:
-                    _answer(self._client(link), space, ACCEPTED)
-                except (OSError, ValueError, Unreachable, ServiceError) as error:
-                    raise LinkError(f"{name} can't be accepted now: {error}") from None
-                self._note(link.id, space, ACCEPTED)
+                return found[0][2], all([self._decline(held, space) for held, space, _ in found])
+            held, space, name = found[0]
+            link = next(link for link in self.all() if link.id == held)
+            try:
+                _answer(self._client(link), space, ACCEPTED)
+            except (OSError, ValueError, Unreachable, ServiceError) as error:
+                raise LinkError(f"{name} can't be accepted now: {error}") from None
+            self._note(link.id, space, ACCEPTED)
             self._bring(next(link for link in self.all() if link.id == held))
         return name, True
+
+    def _decline(self, held: str, space: str) -> bool:
+        """Declines a space that a link offers, or leaves it, and says whether its knowr has heard that."""
+        link = next(link for link in self.all() if link.id == held)
+        self._note(held, space, DECLINED)
+        self._drop(held, space)
+        try:
+            _answer(self._client(link), space, DECLINED)
+        except (OSError, ValueError, Unreachable, ServiceError) as error:
+            log.info("declining space %s wasn't heard yet: %s", space, error)
+            return False
+        self._bring(next(link for link in self.all() if link.id == held))
+        return True
 
     def _note(self, link: str, space: str, answer: str | None) -> None:
         """Keeps what someone here said to a space, or with None, forgets it."""
@@ -320,6 +340,13 @@ class Links:
             for link in links:
                 self._bring(link)
 
+    def bring(self, space: str) -> None:
+        """Follows the link that a space comes over now, and not in a while."""
+        with self._updating:
+            for link in self.all():
+                if space in link.accepted:
+                    self._bring(link)
+
     def _bring(self, link: Link) -> None:
         """Follows a link, and keeps how that went."""
         before, away, problem = self._states.get(link.id, _State()), None, None
@@ -343,14 +370,32 @@ class Links:
     def _follow(self, link: Link) -> str | None:
         """Brings a link's copies up to date, and what it offers, and returns what's wrong, if anything is. A space is
         fetched, and shared with, only once both knowrs have it as accepted. One that only the other knowr has as accepted,
-        such as after this one was restored from a backup, is offered again."""
+        such as after this one was restored from a backup, is offered again. What the other knowr refuses for one space
+        doesn't keep the others from it."""
         client = self._client(link)
+        problems: list[str] = []
+        passing: list[ServiceError] = []
+
+        def failed(what: str, error: ServiceError) -> None:
+            if error.passes:
+                passing.append(error)
+            else:
+                problems.append(f"{what}: {error}")
+
+        def tell(space: str, answer: str) -> bool:
+            try:
+                _answer(client, space, answer)
+            except ServiceError as error:
+                if _said(error, REFUSED):
+                    raise
+                failed(f"it can't be told that space {space} isn't accepted here", error)
+                return False
+            return True
+
         try:
             listed = client.get("spaces")
             answers = {space: DECLINED if space in link.declined else OFFERED for space in (_listed(listed, "spaces").keys() - self.accepted()).difference(self._keeps())}
-            for space, answer in answers.items():
-                _answer(client, space, answer)
-            if answers:
+            if any([tell(space, answer) for space, answer in answers.items()]):
                 listed = client.get("spaces")
         except ServiceError as error:
             if _said(error, REFUSED):
@@ -358,13 +403,13 @@ class Links:
                 return "its knowr refuses this device's token, so the copies are deleted"
             raise
         spaces, offered = _listed(listed, "spaces"), _listed(listed, "offers")
-        own, problems = self._keeps(), []
+        own = self._keeps()
         if any(space in own for space in (*spaces, *offered)):
             problems.append("it gives a space that this knowr keeps itself; was the data folder copied to a second device?")
             spaces, offered = ({space: entry for space, entry in some.items() if space not in own} for some in (spaces, offered))
         for space in link.declined:
             if space in offered and offered[space].get("answer") != DECLINED:
-                _answer(client, space, DECLINED)
+                tell(space, DECLINED)
         wanted = [space for space in spaces if space in link.accepted]
         for space in [space for held, space in list(self._copies) if held == link.id and space not in wanted]:
             self._drop(link.id, space)
@@ -379,8 +424,10 @@ class Links:
                 continue
             try:
                 remote = self._remotes[space] = _remote(spaces[space])
+                self._names[space] = remote.name
                 try:
-                    self._share(remote, lambda body, space=space: client.post("s", space, "share", body=body))
+                    has = self._share(remote, lambda body, space=space: client.post("s", space, "share", body=body))
+                    self._remotes[space] = replace(remote, has=has)
                 except Unreachable:
                     raise
                 except Exception:
@@ -389,6 +436,10 @@ class Links:
                 self._fetch(client, link.id, space)
             except CopyError as error:
                 problems.append(str(error))
+            except ServiceError as error:
+                failed(f"space {remote.name} can't be copied", error)
+        if passing and not problems:
+            raise passing[0]
         return "; ".join(problems) or None
 
     def _fetch(self, client: RemoteClient, link: str, space: str) -> None:
@@ -465,7 +516,7 @@ def _offered(link: str, space: str, entry: dict) -> Offered:
     """A space as a linked knowr offers it."""
     description, given, kept_on = entry.get("description"), entry.get("permissions"), entry.get("kept_on")
     pages, claims = (count if isinstance(count := entry.get(name), int) and count >= 0 else 0 for name in ("pages", "claims"))
-    described = " ".join(description.split())[:500] if isinstance(description, str) else ""
+    described = one_line(plain(description))[:500] if isinstance(description, str) else ""
     called = kept_on if isinstance(kept_on, str) and SPACE_NAME.fullmatch(kept_on) else "another device"
     return Offered(link, space, _name(entry), "user" if entry.get("kind") == "user" else "shared", described, called, tuple(one for one in IN_SPACE if isinstance(given, list) and one in given), pages, claims)
 
@@ -478,7 +529,7 @@ def _remote(entry: dict) -> Remote:
     refused, has = (found.get("refused"), found.get("has")) if isinstance(found, dict) else (0, 0)
     if not (isinstance(refused, str | None) and isinstance(has, str | None)):
         raise CopyError(f"it didn't say how to share with space {_name(entry)}")
-    return Remote(entry["id"], _name(entry), None, refused, has)
+    return Remote(entry["id"], _name(entry), None, plain(refused) if refused else refused, has)
 
 
 def _said(error: ServiceError, *statuses: int) -> bool:

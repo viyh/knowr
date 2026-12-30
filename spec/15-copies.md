@@ -35,7 +35,7 @@ Every minute, knowr asks each linked knowr which spaces it gives and offers. For
 - **The answers** are in `links.yaml` too, as the IDs in `accepted` and `declined`. A space that isn't given any more is dropped from both.
 
 - **A space it keeps itself** is never copied, which happens when a data folder was copied to a second computer. The link reports it.
-- **An answer that isn't a copy of the space asked for** changes nothing. knowr checks it against the schema, and that each page's path is one, that no page or claim is there twice, that text is on one line, that each time and date is a real one, and that each source is in its list. One over 256 MiB is refused.
+- **An answer that isn't a copy of the space asked for** changes nothing. knowr checks it against the schema, and that each page's path is one, that no page or claim is there twice, that text is on one line, that each time and date is a real one, and that each source is in its list. Control characters, which a terminal acts on, become spaces. One over 256 MiB is refused.
 
 ## The index of a copy
 
@@ -59,7 +59,7 @@ Copies are for the device that knowr runs on. Its user can ask them, and so can 
 
 The Health page and `knowr link` show each link with its copies and when its knowr last answered.
 
-- **A problem,** which counts with the others: a refused token, a space this knowr keeps itself, a space that comes over two links, and an answer that isn't a copy.
+- **A problem,** which counts with the others: a refused token, a space this knowr keeps itself, a space that comes over two links, an answer that isn't a copy, and an answer about one space that the other knowr refuses. A space that can't be copied doesn't keep the link's others from it.
 - **Not answering** isn't a problem until it has lasted a week, since a laptop can be asleep.
 
 ## Taking away

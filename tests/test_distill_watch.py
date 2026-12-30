@@ -383,6 +383,31 @@ def test_with_spaces_each_round_covers_every_space(monkeypatch):
     assert any(line.endswith("crew/pb2: applied by m in 1 try, 1 operation, 0.5s: applied (auto)") for line in lines)
 
 
+def test_a_space_that_cant_be_listed_doesnt_keep_the_others(monkeypatch):
+    queued, calls, down = {"s_c": {"pb2": "h3"}}, [], ["s_m"]
+
+    class SpacesClient:
+        def get(self, *parts):
+            if parts[0] in ("schema", "prompts"):
+                return {"text": "the prompt"} if parts[0] == "prompts" else {"type": "object"}
+            if parts[1] in down:
+                raise ServiceError(403, "not here")
+            return {"changes": [{"change": change, "head": head, "status": "queued"} for change, head in queued[parts[1]].items()]}
+
+    def distill(client, space, name, entry, change, prompt, schema, before_call=None):
+        calls.append(f"{space}/{change}")
+        queued[space].pop(change)
+        return Outcome(change, "applied", 1, 1, 0.5, "applied (auto)", [], [])
+
+    monkeypatch.setattr(distill_watch, "distill", distill)
+    watch = lambda out: distill_watch.watch(SpacesClient(), None, "m", ENTRY, out, sleep=lambda seconds: None, cycles=1, spaces=lambda: {"s_m": "me", "s_c": "crew"})
+    out = io.StringIO()
+    assert watch(out) == 0 and calls == ["s_c/pb2"] and "can't list the changes in me: not here" in out.getvalue()
+    down.append("s_c")
+    out = io.StringIO()
+    assert watch(out) == 0 and "can't list the changes: not here" in out.getvalue()
+
+
 def test_a_hosted_model_gets_only_the_spaces_picked_for_it(monkeypatch):
     queued = {"s_m": {"pa1": "h1", "pa2": "h2"}, "s_c": {"pb1": "h3"}}
     calls, listed, picked, said = [], [], [], []

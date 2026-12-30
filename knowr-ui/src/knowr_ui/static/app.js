@@ -50,7 +50,7 @@ const ONLY = {
   configuration: (space, tab = "clients") => tab === "clients" || (state.user.spaces[space] === "manager" && (state.user.admin || !["vacuum", "models"].includes(tab))),
 };
 
-export const state = { user: null, space: null, spaces: [], defaultSpace: null, overview: null, open: [], shares: { default: "automatic", spaces: [], offers: [], sharing: [] }, problems: 0, paused: false, readOnly: false, view: null, args: [], keys: {} };
+export const state = { user: null, space: null, spaces: [], defaultSpace: null, overview: null, open: [], shares: { default: "automatic", spaces: [], offers: [], coming: [], sharing: [] }, problems: 0, paused: false, readOnly: false, view: null, args: [], keys: {} };
 let frame = null;
 let shown = 0;
 let asked = 0;

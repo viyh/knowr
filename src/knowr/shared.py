@@ -10,9 +10,10 @@ from collections import Counter
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import count
 from pathlib import Path
 
-from knowr import edit, meaning
+from knowr import changes, edit, meaning
 from knowr.copies import SCHEMA, CopyError, CopyIndex, opened, packed
 from knowr.devices import Device
 from knowr.ids import new_id
@@ -169,7 +170,8 @@ def received(space: SharedSpace, device: Device, pages: list) -> list[dict]:
         body, _ = packed(_copy(space, device, [{"device": device.id, "sets_rules": False}], cited))
     except (KeyError, TypeError, ValueError) as error:
         raise CopyError(f"what came isn't a list of pages: {error}") from None
-    opened(body, space.id)
+    if opened(body, space.id)["pages"] != cited:
+        raise CopyError("what came has a character that a terminal acts on")
     if any(page_kind(page["path"]) == "policy" for page in pages):
         raise CopyError("a policy page can't be shared")
     return pages
@@ -177,23 +179,41 @@ def received(space: SharedSpace, device: Device, pages: list) -> list[dict]:
 
 def together(space: SharedSpace, parts: Mapping[str, dict], here: Device, devices: Mapping[str, tuple[str, str]]) -> dict:
     """What a shared space holds, as a copy: each page once, and where several devices share it, what each says under its
-    name. A claim that two of them have is in it once."""
+    name. A claim that two of them have is in it once. Where they have another one by the same ID, both are in it, and what
+    comes from here keeps the ID."""
     pages: dict[str, dict] = {}
-    sources, seen = [], set()
+    sources: list[dict] = []
+    seen: dict[str, tuple] = {}
     several = {path for path, times in Counter(page["path"] for part in parts.values() for page in part["pages"]).items() if times > 1}
-    for number, (key, part) in enumerate(parts.items()):
+    for number, (key, part) in enumerate(sorted(parts.items(), key=lambda one: one[0].endswith(LINKED))):
         name, author = devices.get(key.removesuffix(LINKED), (None, None))
         sources.append({"device": key, "preset": PRESET, "sets_rules": False, **({"label": name} if name else {}), **({"author": author} if author else {})})
         for page in part["pages"]:
             held = pages.setdefault(page["path"], {**page, "sections": []})
             held["changed"] = max(held["changed"], page["changed"])
             for section in page["sections"]:
-                claims = [{**claim, "sources": [number]} for claim in section["claims"] if claim["id"] not in seen]
-                seen.update(claim["id"] for claim in claims)
+                claims = [{**claim, "id": called, "sources": [number]} for claim in section["claims"] if (called := _called(claim, (page["path"], section["path"], claim), seen))]
                 path = [f"From {name or 'another device'}", *section["path"]][:6] if page["path"] in several else section["path"]
                 if claims:
                     held["sections"].append({"path": path, "claims": claims})
     return _copy(space, here, sources, sorted((page for page in pages.values() if page["sections"]), key=lambda page: page["path"]))
+
+
+def _called(claim: dict, said: tuple, seen: dict[str, tuple]) -> str | None:
+    """The ID that a claim has in a shared space: its own, or one made from what it says and where, if that's another
+    claim's there. None if the same claim is there already."""
+    for turn in count():
+        called = claim["id"] if turn == 0 else _made_id(said, turn)
+        if called not in seen:
+            seen[called] = said
+            return called
+        if seen[called] == said:
+            return None
+
+
+def _made_id(said: tuple, turn: int) -> str:
+    digits = hashlib.sha256(json.dumps([*said, turn], ensure_ascii=False).encode()).digest()
+    return "k" + "".join(changes.ALPHABET[digit % 32] for digit in digits[:6])
 
 
 def _copy(space: SharedSpace, here: Device, sources: list[dict], pages: list[dict]) -> dict:

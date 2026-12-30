@@ -996,6 +996,8 @@ async def change_sharing(request: Request) -> JSONResponse:
         record.mode = "share" if share else "keep"
         found = await run_in_threadpool(exchange.decide, device, body["space"], share, keep)
     record.space, record.space_id = found["space"], found["space_id"]
+    if (take or keep) and not add and found["kept_on"]:
+        found = await run_in_threadpool(exchange.told, device, found["space_id"])
     service.share_now()
     return JSONResponse(found)
 

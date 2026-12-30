@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from knowr.ask import ask
-from knowr.client import RemoteClient
+from knowr.client import RemoteClient, ServiceError
 from knowr.links import LinkError, Links
 from tests.test_activity import soon
 
@@ -124,6 +124,44 @@ def test_copies_stay_while_the_other_knowr_is_away(server, links):
     again.update()
     assert again.shown()[0]["away"] is None and held(again) == ["barn", "ferns"]
     again.close()
+
+
+def test_what_fails_for_one_space_doesnt_keep_the_others(server, links, monkeypatch):
+    linked(server, links, "barn", "ferns")
+    barn, ferns = server.space_id("barn"), server.space_id("ferns")
+    links._note(links.all()[0].id, ferns, None)
+    links._drop(links.all()[0].id, ferns)
+    write(server, "barn", "kiln", "k222222", "The kiln was sold.")
+    given = RemoteClient.post
+
+    def refuses(self, *parts, **more):
+        if parts == ("answer",):
+            raise ServiceError(404, "there's no such path")
+        return given(self, *parts, **more)
+
+    with monkeypatch.context() as older:
+        older.setattr(RemoteClient, "post", refuses)
+        links.update()
+    [copy] = links.copies()
+    assert copy.index.space.id == barn and "sold" in ask(copy.index, "kiln") and ferns in links.shown()[0]["problem"]
+    links.update()
+    assert links.shown()[0]["problem"] is None
+    accept(links)
+    newer = RemoteClient.newer
+
+    def fails(self, *parts, **more):
+        if parts[1] == min(barn, ferns):
+            raise ServiceError(status, "it can't be read")
+        return newer(self, *parts, **more)
+
+    monkeypatch.setattr(RemoteClient, "newer", fails)
+    for status, problem in ((500, False), (400, True)):
+        before = {copy.index.space.id: copy.index.checked for copy in links.copies()}
+        links.update()
+        after = {copy.index.space.id: copy.index.checked for copy in links.copies()}
+        assert after[max(barn, ferns)] > before[max(barn, ferns)] and after[min(barn, ferns)] == before[min(barn, ferns)]
+        shown = links.shown()[0]
+        assert bool(shown["problem"]) == problem and (problem or "can't be read" in shown["away"])
 
 
 def test_a_lost_space_goes_and_the_others_stay(server, links):

@@ -933,9 +933,14 @@ def cmd_space(args: argparse.Namespace) -> int:
     return 0
 
 
+def _with_queues(listed: dict) -> dict[str, str]:
+    """The names of the spaces that have claims of their own, by ID: all but those with only pages that devices share."""
+    return {space["id"]: space["name"] for space in listed["spaces"] if not space.get("pages_only")}
+
+
 def cmd_index(args: argparse.Namespace) -> int:
     client = Client()
-    names = [args.space] if args.space else [space["name"] for space in client.get("admin", "spaces")["spaces"]]
+    names = [args.space] if args.space else list(_with_queues(client.get("admin", "spaces")).values())
     for name in names:
         client.post("admin", "s", name, "rebuild")
         print(f"Rebuilt the index for space {name}.")
@@ -1306,7 +1311,7 @@ def _watch(args: argparse.Namespace, client: Client) -> int:
     root = Instance.from_env().root
     path = root / FILE
     started = _signature(path)
-    every = (lambda: {space["id"]: space["name"] for space in client.get("spaces")["spaces"]}) if args.every_space else None
+    every = (lambda: _with_queues(client.get("spaces"))) if args.every_space else None
     stop = stop_on_signals()
     name = _wait_for_choice(client, stop)
     if name is None:
@@ -1731,16 +1736,23 @@ def cmd_sharing(args: argparse.Namespace) -> int:
         print(f"{found['device']} shares {_joined(args.pages)} with {found['space']}." + _later(found))
     elif args.action == "remove":
         found = client.post("admin", "sharing", body={**body, "take": args.pages})
-        print(f"{found['device']} no longer shares {_joined(args.pages)} with {found['space']}.")
+        print(f"{found['device']} no longer shares {_joined(args.pages)} with {found['space']}.{_unheard(found)}")
     elif args.action == "set":
         found = _confirmed(client, args.yes, "admin", "sharing", body={**body, "mode": None if args.mode == "default" else args.mode})
         print(f"{found['device']} shares with {found['space']}: {_mode_name(found['mode'])}." + (f" Nothing goes there now, since {found['not_shared']}." if found["not_shared"] else f" Waiting for you: {len(found['waiting'])}." if found["waiting"] else ""))
     elif args.action == "keep":
         found = client.post("admin", "sharing", body={**body, "keep": args.claims})
-        print(f"Kept {_joined(args.claims)} back from {found['space']}.")
+        print(f"Kept {_joined(args.claims)} back from {found['space']}.{_unheard(found)}")
     else:
         return _approve_sharing(client, args, body)
     return 0
+
+
+def _unheard(sharing: dict) -> str:
+    """What to know when the space still has what a device just took out."""
+    if sharing["current"]:
+        return ""
+    return f" It still has what it had before, since {sharing['problem']}." if sharing["problem"] else " The knowr that keeps it hasn't taken that in yet, so it still has what it had before. It's sent again every minute."
 
 
 def _later(sharing: dict) -> str:
@@ -1827,6 +1839,8 @@ def _show_sharing(found: dict) -> int:
     for offer in found["offers"]:
         if not offer["declined"]:
             print(f"{offer['kept_on'] or 'A linked knowr'} offers {offer['name']}: {plural(offer['pages'], 'page')}, {plural(offer['claims'], 'claim')}. To get it: knowr sharing accept {shlex.quote(offer['name'])}\n")
+    for space in found["coming"]:
+        print(f"Accepted {space['name']} over the link to {space['url']}, and it has no copy yet. To leave it: knowr sharing decline {shlex.quote(space['name'])}\n")
     shared = [space for space in found["spaces"] if space["kind"] == "shared"]
     if not shared:
         print("You have no shared spaces. knowr sharing create NAME --page PAGE --with DEVICE makes one.")
