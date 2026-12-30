@@ -329,9 +329,9 @@ async def show_queue(request: Request) -> JSONResponse:
 async def share_endpoint(request: Request) -> JSONResponse:
     """Takes the pages that the knowr on a device shares with a space, all of them, in place of those it shared before. Where
     they came from is set here, so they set no rules. Or takes out all of them but the claims in only, which that knowr
-    asks for while it can't read them. has tells what the space has of them after that."""
+    asks for while it can't read them. term is what this one last gave it for the space. has tells what the space has of them after that."""
     service, caller = _context(request)
-    body = _fields(await _body(request, MAX_SHARED), {"pages": (list,), "as_of": (str,), "only": (list,)})
+    body = _fields(await _body(request, MAX_SHARED), {"pages": (list,), "as_of": (str,), "only": (list,), "term": (str,)})
     pages, only = body.get("pages"), body.get("only")
     if (pages is None or not body.get("as_of")) if only is None else (pages is not None or not all(isinstance(claim, str) for claim in only)):
         raise ApiError(400, "pages and as_of are required, or only, a list of claims' IDs")
@@ -340,10 +340,10 @@ async def share_endpoint(request: Request) -> JSONResponse:
     record, which = _record(request), _place(request).id
     record.targets = [caller.device.id, caller.device.label]
     if only is not None:
-        space = await run_in_threadpool(service.exchange.keep_only, caller.device, which, only)
+        space = await run_in_threadpool(service.exchange.keep_only, caller.device, which, only, body.get("term"))
     else:
         as_of = min(_time("as_of", body["as_of"]), datetime.now().astimezone()).isoformat(timespec="seconds")
-        space = await run_in_threadpool(service.exchange.receive, caller.device, which, pages, as_of)
+        space = await run_in_threadpool(service.exchange.receive, caller.device, which, pages, as_of, body.get("term"))
     return JSONResponse({"space": space.name, "has": (await run_in_threadpool(service.exchange.has, caller.device, space))["has"]})
 
 

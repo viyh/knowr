@@ -63,17 +63,18 @@ For a device and a space, `sharing.yaml` has the pages picked, with what's share
 | The device is read only there, or its user or its link can't add to it | Go | Stay | Its pages go |
 | The space is taken from the device, its user, or its link | Go | Stay | Its pages go |
 | Either, and it's undone before the device hears of it | Go | Stay | Its pages went |
-| The link's token no longer works | Go | Stay | Its pages go |
+| The link's token no longer works, even if it only went unused for too long | Go | Stay | Its pages go |
+| The link gets a new token, or another one joins it | Go | Stay | Its pages go |
 | The knowr that keeps the space was restored from before one of these | Go | Stay | Its pages go |
 | Someone on the device leaves the space, or removes the link | Go | Go | Its pages go |
-| The space is deleted, or the device removed | Go | Go | It goes |
+| The space is deleted, or the device or its user removed | Go | Go | It goes, or its pages do |
 | The device's own space can't be read | Stay | Stay | What's still shared stays |
 | The other knowr is away, its answer is lost, or what it had can't be read | Stay | Stay | They're sent again |
 | The device was restored from a backup | As in the backup | As in the backup | [Only what's in both](#over-a-link) |
 
-- **Once the device can share there again,** its pages have to be picked again. `lost` has those from before, and the Shared page and `knowr sharing` name them.
-- **A linked knowr hears of what it missed** by the term: an ID in `devices.yaml` for each space that the knowr on a device can share with, which is a new one each time it can again. It's kept with the pages when they're picked. If the two differ, the pages go.
-- **A deleted space** looks like one that was taken away to a linked knowr, so there the mode and what's kept back stay until its last link goes.
+- **Once the device can share there again,** its pages have to be picked again. `lost` has those from before, and the Shared page and `knowr sharing` name them until they're picked again or taken off. It follows a page whose claims move, and has none that's gone.
+- **A linked knowr hears of what it missed** by the term: an ID in `devices.yaml` for each space that the knowr on a device can share with, which is a new one each time it can again. It's kept with the pages when they're picked, and sent with them. If the two differ, the pages go, also when others are picked, and the other knowr refuses them with 409.
+- **A deleted space, or a removed user,** looks like lost access to a linked knowr, so there the mode and what's kept back stay until its last link goes.
 
 ## Several devices
 

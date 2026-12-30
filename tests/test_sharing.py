@@ -395,10 +395,11 @@ def test_pages_that_a_space_cant_take_in_arent_kept(sharing, monkeypatch):
     service, space = sharing.service, sharing.space
     client, _ = service.add_client("link", "link", sharing.owner.user, {}, ["copy", "share"], device="laptop2")
     service.devices.answer(sharing.laptop.id, space.id, "accepted")
+    sharing.share()
     laptop = service.devices.get("laptop2")
     pages = lambda text: [{"path": PAGE, "title": "Kiln app", "changed": "2026-03-04T08:00:00", "sections": [{"path": [], "claims": [{"id": "k222222", "text": text, "strength": "agent", "recorded": "2026-03-04T08:00:00"}]}]}]
     fails = lambda *_, **__: (_ for _ in ()).throw(ValueError("it can't be read"))
-    receive = lambda text: sharing.exchange.receive(laptop, space.id, pages(text), "2026-03-04T08:00:00+00:00")
+    receive = lambda text: sharing.exchange.receive(laptop, space.id, pages(text), "2026-03-04T08:00:00+00:00", laptop.terms[space.id])
     with monkeypatch.context() as patched, pytest.raises(ValueError):
         patched.setattr(service.shared, "gather", fails)
         receive(SQLITE)
@@ -778,6 +779,10 @@ def test_a_role_taken_and_given_back_at_once_forgets_the_picks(serve):
     for spaces in ({}, {SPACE: "contributor"}):
         assert served.local("POST", "/v0/admin/users/robin", {"spaces": spaces}, headers=owner).status == 200
         assert shared() == []
+    assert served.local("POST", "/v0/admin/sharing", {"device": "barn", "space": SPACE, "add": [page], "share": share}, headers=robin).status == 200
+    assert len(shared()) == 1
+    assert served.local("DELETE", "/v0/admin/users/robin", headers=owner).status == 200
+    assert shared() == [] and "device:" not in (served.root / "data" / "sharing.yaml").read_text(), "all of it goes with the user"
 
 
 def device_change(*permissions):
@@ -840,6 +845,40 @@ def test_what_each_event_does_to_what_was_decided(sharing, events, picked, decid
     assert FERNS not in sharing.said(), "it still asks first"
 
 
+def test_the_pages_to_pick_again_follow_and_can_be_taken_off(sharing):
+    own = sharing.own("laptop2")
+    claims = sharing.learn(own, SQLITE)
+    [ferns] = sharing.learn(own, FERNS, page=FERN)
+    [cones] = sharing.learn(own, RANGE, page=CONES)
+    sharing.pick(PAGE, device=sharing.laptop)
+    sharing.pick(FERN, device=sharing.laptop, keep=[ferns])
+    device_change("ask")(sharing)
+    lost = lambda: [page["path"] for page in sharing.state("laptop2")["lost"]]
+    assert lost() == [PAGE, FERN]
+    sharing.move(own, WHEEL, *claims, cones)
+    assert lost() == [WHEEL, FERN]
+    sharing.share()
+    assert sharing.service.sharing.decided(sharing.laptop.id, sharing.space.id).lost == (WHEEL, FERN)
+    device_change("ask", "tell")(sharing)
+    sharing.exchange.take(sharing.service.devices.get("laptop2"), SPACE, [WHEEL])
+    assert lost() == [FERN] and sharing.said() == set()
+    with pytest.raises(SharingError, match="doesn't share"):
+        sharing.exchange.take(sharing.service.devices.get("laptop2"), SPACE, [WHEEL])
+
+
+def test_nothing_is_kept_of_whats_erased_while_access_is_lost(sharing, monkeypatch):
+    from knowr import sharing as module
+
+    [ferns] = sharing.learn(sharing.own("laptop2"), FERNS, page=FERN)
+    sharing.pick(FERN, device=sharing.laptop, keep=[ferns])
+    device_change("ask")(sharing)
+    assert sharing.service.sharing.pairs() != []
+    monkeypatch.setattr(module, "known", lambda index, claims: set())
+    monkeypatch.setattr(module, "gone", lambda index, pages: {page: [] for page in pages})
+    sharing.share()
+    assert sharing.service.sharing.pairs() == []
+
+
 def test_a_claim_can_be_kept_back_while_its_space_cant_be_read(sharing):
     [sqlite, _] = sharing.learn(sharing.own(), SQLITE, RANGE)
     sharing.pick(PAGE)
@@ -865,7 +904,8 @@ def test_a_link_that_goes_takes_its_pages_from_every_space(sharing, monkeypatch)
     service.add_client("link", "link", sharing.owner.user, {}, ["copy", "share"], device="laptop2")
     for space in (sharing.space, other):
         service.devices.answer(sharing.laptop.id, space.id, "accepted")
-        sharing.exchange.receive(service.devices.get("laptop2"), space.id, linked_page(SQLITE), "2026-03-04T08:00:00+00:00")
+        sharing.share()
+        sharing.exchange.receive(service.devices.get("laptop2"), space.id, linked_page(SQLITE), "2026-03-04T08:00:00+00:00", service.devices.get("laptop2").terms[space.id])
     monkeypatch.setattr(service.shared, "gather", lambda *_: (_ for _ in ()).throw(ValueError("it can't be read")))
     sharing.exchange.unanswered(sharing.laptop.id)
     assert [service.shared.parts(space.id) for space in (sharing.space, other)] == [{}, {}]
@@ -960,10 +1000,11 @@ def test_pages_that_arrive_after_access_was_taken_away_are_refused(sharing):
     service = sharing.service
     service.add_client("link", "link", sharing.owner.user, {}, ["copy", "share"], device="laptop2")
     service.devices.answer(sharing.laptop.id, sharing.space.id, "accepted")
+    sharing.share()
     before = service.devices.get("laptop2")
     service.change_device(before, {SPACE: []})
     with pytest.raises(SharingError, match="nothing is shared"):
-        sharing.exchange.receive(before, sharing.space.id, linked_page(SQLITE), "2026-03-04T08:00:00+00:00")
+        sharing.exchange.receive(before, sharing.space.id, linked_page(SQLITE), "2026-03-04T08:00:00+00:00", before.terms.get(sharing.space.id))
     assert sharing.said() == set()
 
 

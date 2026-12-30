@@ -67,7 +67,9 @@ def laptop(instance, serve):
 
 def post(laptop, **body) -> tuple[int, str]:
     """What the knowr that keeps the space answers to pages from the laptop."""
-    answer = laptop.server.http("POST", f"/v0/s/{laptop.space.id}/share", {"pages": [], "as_of": "2026-03-04T08:00:00Z", **body}, token=laptop.token)
+    listed = laptop.server.http("GET", "/v0/spaces", token=laptop.token).body["spaces"]
+    term = {"term": space["sharing"]["term"] for space in listed if space["id"] == laptop.space.id and space["sharing"]["term"]}
+    answer = laptop.server.http("POST", f"/v0/s/{laptop.space.id}/share", {"pages": [], "as_of": "2026-03-04T08:00:00Z", **term, **body}, token=laptop.token)
     return answer.status, answer.body.get("error", "")
 
 
@@ -219,6 +221,18 @@ def new_token(laptop, patch):
     laptop.share()
 
 
+def joined(laptop, patch):
+    laptop.server.client("again", type="link", device="laptop2", permissions=["copy", "share"])
+
+
+def expired(laptop, patch):
+    """The link's token went unused for too long."""
+    file = laptop.server.root / "data" / "clients.yaml"
+    file.write_text(re.sub("(created|last_used): .*", r"\1: '2020-01-01T00:00:00+00:00'", file.read_text()))
+    allow(laptop, "ask", "tell")
+    laptop.share()
+
+
 def new_term(laptop, patch):
     """The knowr that keeps the space was restored from before it last changed what the laptop can do."""
     file = laptop.server.root / "data" / "devices.yaml"
@@ -271,12 +285,12 @@ def damaged(laptop, patch):
     ("event", "picked", "decided"),
     [
         (seen(READ_ONLY), False, True), (unseen(READ_ONLY), False, True), (seen(TAKEN), False, True), (unseen(TAKEN), False, True),
-        (seen(LINK_LOST), False, True), (unseen(LINK_LOST), False, True), (new_token, False, True), (new_term, False, True),
+        (seen(LINK_LOST), False, True), (unseen(LINK_LOST), False, True), (new_token, False, True), (joined, False, True), (expired, False, True), (new_term, False, True),
         (lambda laptop, patch: laptop.service.links.answer(SPACE, False), False, False),
         (lambda laptop, patch: laptop.service.links.remove(laptop.service.links.all()[0].id), False, False),
         (away, True, True), (broken, True, True), (older, True, True), (no_answer, True, True), (damaged, True, True),
     ],
-    ids=["read only", "read only while off", "taken", "taken while off", "link", "link while off", "new token", "restored", "left", "unlinked", "away", "unreadable", "older", "no answer", "damaged"],
+    ids=["read only", "read only while off", "taken", "taken while off", "link", "link while off", "new token", "joined", "expired", "restored", "left", "unlinked", "away", "unreadable", "older", "no answer", "damaged"],
 )  # fmt: skip
 def test_what_each_event_does_to_what_was_decided(laptop, monkeypatch, event, picked, decided):
     """picked says whether the pages are still shared after it, and decided whether the mode and what's kept back stay."""
@@ -306,6 +320,63 @@ def test_what_each_event_does_to_what_was_decided(laptop, monkeypatch, event, pi
     laptop.learn(laptop.own(), FERNS)
     laptop.share()
     assert (laptop.said() == {SCREENS, SQLITE, POSTGRES}) == decided and laptop.state()["lost"] == []
+
+
+def test_picking_a_page_doesnt_bring_back_those_from_before(laptop):
+    laptop.accept()
+    other = "pages/reference/ferns.md"
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.learn(laptop.own(), FERNS, page=other)
+    laptop.pick(PAGE)
+    laptop.share()
+    for step in READ_ONLY:
+        step(laptop)
+    laptop.service.gate.close()
+    laptop.service.links.update()
+    laptop.service.gate.open()
+    laptop.learn(laptop.own(), RANGE)
+    laptop.pick(other)
+    assert [page["path"] for page in laptop.state()["pages"]] == [other] and [page["path"] for page in laptop.state()["lost"]] == [PAGE]
+    laptop.share()
+    assert laptop.said() == {SCREENS, FERNS}
+
+
+@pytest.mark.parametrize("mode", ["automatic", "ask_first"])
+@pytest.mark.parametrize("stops", [True, False])
+def test_it_says_when_older_text_is_still_there(laptop, monkeypatch, stops, mode):
+    laptop.accept()
+    [sqlite] = laptop.learn(laptop.own(), SQLITE)
+    laptop.pick(PAGE)
+    laptop.mode(mode)
+    laptop.share()
+    laptop.share()
+    laptop.rewrite(laptop.own(), PAGE, SQLITE, POSTGRES)
+    with monkeypatch.context() as off:
+        off.setattr(RemoteClient, "request", lambda self, *_, **__: (_ for _ in ()).throw(Unreachable("it's off")))
+        gone = laptop.exchange.take(laptop.here, SPACE, [PAGE]) if stops else laptop.exchange.decide(laptop.here, SPACE, {}, [sqlite])
+        assert gone["still_there"] and laptop.said() == {SCREENS, SQLITE}
+    laptop.share()
+    assert laptop.said() == {SCREENS}
+
+
+def test_access_that_changes_while_pages_are_sent_refuses_them(laptop, monkeypatch):
+    laptop.accept()
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.pick(PAGE)
+    given = RemoteClient.post
+
+    def slow(self, *parts, **more):
+        if parts[-1] == "share":
+            for step in READ_ONLY:
+                step(laptop)
+        return given(self, *parts, **more)
+
+    with monkeypatch.context() as sending:
+        sending.setattr(RemoteClient, "post", slow)
+        laptop.service.links.update()
+    assert laptop.said() == {SCREENS} and "changed" in laptop.exchange.problems()[0]
+    laptop.share()
+    assert laptop.said() == {SCREENS} and laptop.exchange.problems() == [] and [page["path"] for page in laptop.state()["lost"]] == [PAGE]
 
 
 def test_keeping_a_change_back_says_when_the_older_text_is_still_there(laptop, monkeypatch):

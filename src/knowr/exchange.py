@@ -38,7 +38,7 @@ LEFT JOIN raw_source r ON r.path = s.raw_path AND r.origin_preset = ? GROUP BY A
 
 
 FROM = """
-SELECT DISTINCT c.page, c.text, c.valid_from, c.valid_until FROM current_claim c JOIN claim_source s ON s.claim_id = c.claim_id JOIN raw_source r ON r.path = s.raw_path
+SELECT DISTINCT c.claim_id, c.page, c.text, c.valid_from, c.valid_until FROM current_claim c JOIN claim_source s ON s.claim_id = c.claim_id JOIN raw_source r ON r.path = s.raw_path
 WHERE r.origin_device = ?
 """
 UNREAD = "the device's own space can't be read; the service log says why"
@@ -133,9 +133,10 @@ class Exchange:
             device = devices.get(key)
             if device is None or space not in kept and not (device.here and linked):
                 service.sharing.forget(key, space)
-            elif not (self._can_add(device, space) if space in kept else space in accepted):
+                continue
+            if not (self._can_add(device, space) if space in kept else space in accepted):
                 service.sharing.lose(key, space)
-            elif device.space:
+            if device.space:
                 try:
                     self._follow(device, space)
                 except ReadOnly:
@@ -144,10 +145,12 @@ class Exchange:
                     log.exception("the pages that %s shares can't be read", device.label)
 
     def _follow(self, device: Device, space: str) -> None:
-        """Drops what was decided about claims that are gone from a device's own space, and follows pages that were renamed."""
+        """Drops what was decided about claims and pages that are gone from a device's own space, and follows pages that were
+        renamed."""
         service = self._service
         index, decided = service.index(service.instance.space(device.space)), service.sharing.decided(device.id, space)
         service.sharing.forget_claims(device.id, space, lambda claims: sharing.known(index, claims))
+        service.sharing.relocate(device.id, space, partial(sharing.now, index))
         for page, went in sharing.gone(index, decided.pages).items():
             if len(went) == 1 and self._all_shared(device, decided, went[0]):
                 service.sharing.moved(device.id, space, page, went[0])
@@ -220,7 +223,7 @@ class Exchange:
         has = digest(pages) if pages else None
         if has != remote.has:
             try:
-                send({"pages": pages, "as_of": as_of})
+                send({"pages": pages, "as_of": as_of, "term": remote.term})
             except ServiceError as answer:
                 if not answer.passes:
                     self._refused[key] = str(answer)
@@ -239,21 +242,21 @@ class Exchange:
         if remote.has is None or self._kept.get(key) == (claims, remote.has):
             return remote.has
         try:
-            has = send({"only": sorted(claims)}).get("has")
+            has = send({"only": sorted(claims), "term": remote.term}).get("has")
         except ServiceError as answer:
             log.info("%s couldn't be told what to take out of %s: %s", remote.kept_on or "a linked knowr", remote.name, answer)
             return remote.has
         self._kept[key] = (claims, has)
         return has
 
-    def receive(self, device: Device, which: str, pages: list, as_of: str) -> SharedSpace:
-        """Takes in the pages that the knowr on a device shares with a space, in place of those it shared before. as_of says
-        when its own space last changed: a version from before the one that's there, such as from a restored backup, only
-        takes out what it doesn't have, and is refused if it has anything else. If the space can't take them in, it keeps
-        those that it had."""
+    def receive(self, device: Device, which: str, pages: list, as_of: str, term: str | None) -> SharedSpace:
+        """Takes in the pages that the knowr on a device shares with a space for this term, in place of those it shared
+        before. as_of says when its own space last changed: a version from before the one that's there, such as from a
+        restored backup, only takes out what it doesn't have, and is refused if it has anything else. If the space can't
+        take them in, it keeps those that it had."""
         service, key = self._service, device.id + LINKED
         with self._round:
-            space = self._taking(device, which)
+            space = self._taking(device, which, term)
             before = service.shared.parts(space.id).get(key)
             try:
                 shared = received(space, device, pages)
@@ -272,24 +275,26 @@ class Exchange:
             raise SharingError(409, f"{device.label} shared something newer with {space.name} already; if it was restored from a backup, it's shared again once its own space changes")
         return space
 
-    def keep_only(self, device: Device, which: str, claims: Collection[str]) -> SharedSpace:
+    def keep_only(self, device: Device, which: str, claims: Collection[str], term: str | None) -> SharedSpace:
         """Takes out all that the knowr on a device shared with a space but these claims, by their IDs."""
         service, key = self._service, device.id + LINKED
         with self._round:
-            space = self._taking(device, which)
+            space = self._taking(device, which, term)
             if before := service.shared.parts(space.id).get(key):
                 service.shared.put(space.id, key, sharing.only(before["pages"], set(claims).__contains__), before["as_of"])
                 self._fill(space)
         return space
 
-    def _taking(self, device: Device, which: str) -> SharedSpace:
-        """The shared space with this ID, if the knowr on a device can share with it now."""
+    def _taking(self, device: Device, which: str, term: str | None) -> SharedSpace:
+        """The shared space with this ID, if the knowr on a device can share with it now, and for this term."""
         space = self._service.shared.find(which)
         if space is None:
             raise SharingError(409, "devices share no pages with this space")
         now = next((one for one in self._service.devices.all() if one.id == device.id), None)
         if why := (self._takes(now, space) if now else f"{device.label} was removed"):
             raise SharingError(403, f"nothing is shared with {space.name}, since {why}")
+        if term != now.terms.get(space.id):
+            raise SharingError(409, f"what {device.label} may do in {space.name} changed")
         return space
 
     def left(self, space: str, leaving: bool = False) -> None:
@@ -314,7 +319,7 @@ class Exchange:
 
     def _takes(self, device: Device, space: SharedSpace) -> str | None:
         """Why the knowr on a device can't share with a space, or None if it can."""
-        if space.id not in device.spaces or not self.has_link(device):
+        if space.id not in device.spaces or not self._links(device):
             return "it isn't a shared space of this device's"
         if not device.accepted(space.id):
             return f"{device.label} hasn't accepted it"
@@ -335,12 +340,13 @@ class Exchange:
         return {remote.id: remote for remote in self._service.links.remotes()} if device.here else {}
 
     def has_link(self, device: Device) -> bool:
-        """Whether there's a knowr on this device that links to this one."""
-        return bool(self._links(device))
+        """Whether there's a knowr on this device that links to this one, even if its token has expired."""
+        return any(client.type == LINK and client.id in device.clients for client in self._service.clients.all())
 
     def _links(self, device: Device) -> list[Client]:
-        """The clients that the knowr on a device links to this one with."""
-        return [client for client in self._service.clients.all() if client.type == LINK and client.id in device.clients]
+        """The clients that the knowr on a device links to this one with, whose tokens work."""
+        now = datetime.now().astimezone()
+        return [client for client in self._service.clients.all() if client.type == LINK and client.id in device.clients and not client.expired(now)]
 
     def _can_get(self, device: Device, link: Client) -> dict[str, list[str]]:
         """The spaces that this device's knowr can get over a link, each with what its user's role allows of what the device
@@ -530,19 +536,20 @@ class Exchange:
             return self._after(device, space)
 
     def take(self, device: Device, which: str, pages: Sequence[str]) -> dict:
-        """Stops sharing pages with a space, which loses them. still_there says whether it has anything of them after all."""
+        """Stops sharing pages with a space, which loses them, or takes them off those to pick again. still_there says whether
+        it has anything of them after all."""
         with self._round:
             space, name = self._shares_with(device, which)
             decided = self._service.sharing.decided(device.id, space)
             shared = decided.pages
             for page in pages:
-                if page not in shared:
+                if page not in shared and page not in decided.lost:
                     above = next((one for one in shared if sharing.holds([one], page)), None)
                     raise SharingError(409, f"{page} is shared with {name} as a subpage of {above}; take that one out, or keep its claims back" if above else f"{device.label} doesn't share {page} with {name}")
-            before = self._wanted(device, space)
+            there, had = decided.there(pages), self._from(device, space)
             self._service.sharing.take(device.id, space, pages)
             found = self._after(device, space)
-        return self._gone(device, found, before)
+        return self._gone(device, found, None if had is None else {claim for claim in had if sharing.holds(there, claim[1])})
 
     def decide(self, device: Device, which: str, share: Mapping[str, str], keep: Collection[str]) -> dict:
         """Shares claims on a device's shared pages, by their IDs, each with the SHA-256 of what the person saw, or keeps them
@@ -558,34 +565,37 @@ class Exchange:
                 if share or not decided.shared.keys() >= set(keep):
                     raise
                 seen = []
-            before = self._wanted(device, space)
+            before, got, had = self._shared_now(device, space), decided.still(), self._from(device, space)
             self._service.sharing.decide(device.id, space, seen, keep)
+            after = self._shared_now(device, space)
+            gone = (before | set(keep)) - after
+            lines = {(got[claim].page, got[claim].sha256) for claim in gone & got.keys()}
+            went = None if had is None else {claim for claim in had if claim[0] in gone or claim[1:] in lines and claim[0] not in after}
             found = self._after(device, space)
-        return self._gone(device, found, before)
+        return self._gone(device, found, went)
 
-    def _gone(self, device: Device, found: dict, before: set[tuple[str, str]]) -> dict:
+    def _gone(self, device: Device, found: dict, went: set[tuple[str, str, str]] | None) -> dict:
         """What a device shares with a space, once a linked knowr that keeps it was told, if it answers, and whether the
-        space still has any of what was shared before and isn't now. If what it has can't be read, that's whether it has
-        anything but what's shared now."""
+        space still has any of these claims, which aren't shared any more. If it can't be read which those are, or what it
+        has, that's whether it has anything but what's shared now."""
         space = found["space_id"]
-        went = before - self._wanted(device, space)
-        if went and found["kept_on"]:
+        if found["kept_on"] and (went is None or went):
             self._service.links.bring(space)
             found = self._sharing(device, space)
-        has = self._from(device, space) if went else set()
-        return found | {"still_there": not found["current"] if has is None else not has.isdisjoint(went)}
+        has = self._from(device, space)
+        return found | {"still_there": not found["current"] if went is None or has is None else not has.isdisjoint(went)}
 
-    def _wanted(self, device: Device, space: str) -> set[tuple[str, str]]:
-        """The claims that a device shares with a space, each as its page there and the SHA-256 of its line."""
+    def _shared_now(self, device: Device, space: str) -> set[str]:
+        """The IDs of the claims that a device shares with a space."""
         decided = self._service.sharing.decided(device.id, space)
         try:
-            return {(claim.got.page, claim.got.sha256) for claim in self._sorted(device, decided).shared}
+            return {claim.id for claim in self._sorted(device, decided).shared}
         except Exception:
-            return {(got.page, got.sha256) for got in decided.still().values()}
+            return set(decided.still())
 
-    def _from(self, device: Device, space: str) -> set[tuple[str, str]] | None:
-        """The claims that a space has from a device, as _wanted() has them, or for one that a linked knowr keeps, that it
-        had when it last answered. None if that can't be read."""
+    def _from(self, device: Device, space: str) -> set[tuple[str, str, str]] | None:
+        """The claims that a space has from a device, or for one that a linked knowr keeps, that it had when it last
+        answered: the ID, page, and SHA-256 of the line of each. None if that can't be read."""
         try:
             kept = self._service.shared.find(space)
             index = self.index(kept) if kept else next((copy.index for copy in self._service.links.copies() if copy.index.space.id == space), None)
@@ -593,7 +603,7 @@ class Exchange:
                 return set()
             with index.reading() as snapshot:
                 rows = snapshot.con.execute(FROM, [device.id if kept else index.space.copied_for]).fetchall()
-            return {(page, sharing.line_sha256(sharing.line(*claim))) for page, *claim in rows}
+            return {(claim, page, sharing.line_sha256(sharing.line(*said))) for claim, page, *said in rows}
         except Exception:
             log.exception("what a shared space has can't be read")
             return None
@@ -732,7 +742,7 @@ class Exchange:
         service = self._service
         decided, why = service.sharing.decided(device.id, space), self.not_shared(device, space)
         kept, remote, problem = service.shared.find(space), self._remotes(device).get(space), self._refused.get((device.id, space))
-        found, titles, gone = sharing.Found(), {}, {}
+        found, titles, gone, lost = sharing.Found(), {}, {}, list(decided.lost)
         page = sharing.Sorted([], [], [])
         try:
             if why is None:
@@ -740,7 +750,7 @@ class Exchange:
                 page = found.sorted(decided.mode or service.sharing.default(), decided)
             if (decided.pages or decided.lost) and device.space:
                 index = service.index(service.instance.space(device.space))
-                titles, gone = sharing.titles(index), sharing.gone(index, decided.pages)
+                titles, gone, lost = sharing.titles(index), sharing.gone(index, decided.pages), sharing.now(index, decided.lost)
         except Exception:
             log.exception("what %s shares can't be read", device.label)
             problem = UNREAD
@@ -751,7 +761,7 @@ class Exchange:
             "current": problem is None and (remote is None or (remote.heard and remote.has == (digest(pages) if pages else None))),
             "pages": [{"path": path, "there": sharing.redacted_path(path), "title": titles.get(path, path), "gone": path in gone, "went": [{"path": to, "title": titles.get(to, to)} for to in gone.get(path, ())]} for path in decided.pages],
             "shared": [_shown(claim) for claim in page.shared], "kept_back": [_shown(claim) for claim in page.kept],
-            "lost": [{"path": path, "title": titles.get(path, path)} for path in decided.lost],
+            "lost": [{"path": path, "title": titles.get(path, path)} for path in lost],
             "waiting": [{**_shown(claim), "before": [{"text": one.line, "at": _at(one)} for one in before]} for claim, before in page.waiting],
         }  # fmt: skip
 

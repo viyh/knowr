@@ -111,7 +111,10 @@ function comingLine(space) {
 }
 
 /** Says that a device's pages have to be picked again, since it couldn't share in a space for a while. */
-const lostLine = (item, href) => h("p", { class: "callout" }, `What ${item.device} may do in `, href ? h("a", { href }, item.space) : item.space, ` changed, so nothing of it is shared there now. To share ${joined(item.lost.map((page) => page.title))} again, pick ${item.lost.length === 1 ? "it" : "them"} again.`);
+const lostLine = (item, href) => h("p", { class: "callout" }, `What ${item.device} may do in `, href ? h("a", { href }, item.space) : item.space, ` changed, so ${joined(item.lost.map((page) => page.title))} ${item.lost.length === 1 ? "isn't" : "aren't"} shared there now. To share ${item.lost.length === 1 ? "it" : "them"} again, add ${item.lost.length === 1 ? "it" : "them"} again. `,
+  h("button", { class: "link", onclick: async (event) => {
+    if (await press(event.currentTarget, () => api.changeSharing({ device: item.device_id, space: item.space_id, take: item.lost.map((page) => page.path) }), "Dismissed")) await again();
+  } }, "Dismiss"));
 
 /** What to say once a device stopped sharing something, which the knowr that keeps the space may not have heard. */
 const stopped = (text) => (found) => !found.still_there ? text : `${text}. ${found.space} still has it${found.problem ? `: ${found.problem}` : " until the device that keeps it hears of that"}.`;
@@ -231,7 +234,7 @@ function ownPart(space, item) {
   const normal = SHARING[state.shares.default], gone = item.pages.filter((page) => page.gone);
   const mode = h("select", { "aria-label": `When ${item.device} learns more about these pages`, onchange: (event) => { event.target.disabled = true; setMode(event.target.value); } },
     h("option", { value: "", selected: !item.set }, `Default (${normal})`), Object.entries(SHARING).map(([value, name]) => h("option", { value, selected: item.set && value === item.mode }, name)));
-  return [title, h("div", { class: "box own-part" },
+  return [title, item.lost.length > 0 && lostLine(item), h("div", { class: "box own-part" },
     h("label", null, h("span", null, `When ${item.device} learns more about these pages`), mode),
     h("p", { class: "faint" }, { automatic: "It goes there by itself.", ask_first: "Each claim waits on the Review page until you share it.", off: "Nothing more goes there. What's there stays as it is, until it goes from your page." }[item.mode]),
     item.waiting.length > 0 && h("p", null, h("a", { href: link("review", `${item.device_id}-${item.space_id}`) }, `${count(item.waiting.length, "claim")} to review`)),

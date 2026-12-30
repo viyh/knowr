@@ -53,7 +53,7 @@
             }
           },
           "term": {"type": "string", "title": "a term's ID", "pattern": "^t_[a-z0-9]{12}$", "description": "What the linked knowr that keeps the space gave the device when the pages were picked. Once it gives another one, they have to be picked again."},
-          "lost": {"type": "array", "description": "The pages that were picked before the device couldn't share with the space for a while, until some are picked again.", "uniqueItems": true, "items": {"type": "string", "title": "a page's path", "minLength": 1}}
+          "lost": {"type": "array", "description": "The pages that were picked before the device couldn't share with the space for a while, until they're picked again or taken off.", "uniqueItems": true, "items": {"type": "string", "title": "a page's path", "minLength": 1}}
         }
       }
     }

@@ -110,7 +110,7 @@ class Decided:
     shared, and the claims kept back, by their IDs. mode is what happens to what's learned later, or None for the default.
     moved has the path that each renamed page still has in the space, with the one it has now. term is the one that a
     linked knowr that keeps the space gave the device when the pages were picked. lost has the pages that were picked
-    before the device couldn't share there for a while, until some are picked again."""
+    before the device couldn't share there for a while, until they're picked again or taken off."""
 
     mode: str | None = None
     pages: tuple[str, ...] = ()
@@ -241,12 +241,18 @@ class Sharing:
 
     def add(self, device: str, space: str, pages: Iterable[str], share: Iterable[Shared], keep: Collection[str], term: str | None = None) -> None:
         """Shares pages with a space, with these claims on them, and keeps the others back. term is the one that a linked
-        knowr that keeps the space gives the device."""
-        self._change(device, space, lambda held: _with(replace(held, pages=_topmost((*held.pages, *pages)), term=term, lost=()), share, keep))
+        knowr that keeps the space gives the device. Pages picked for another one are lost first."""
+        pages = tuple(pages)
+
+        def added(held: Decided) -> Decided:
+            held = held if not held.pages or held.term == term else _lost(held)
+            return _with(replace(held, pages=_topmost((*held.pages, *pages)), term=term, lost=tuple(page for page in held.lost if not holds(pages, page))), share, keep)
+
+        self._change(device, space, added)
 
     def take(self, device: str, space: str, pages: Collection[str]) -> None:
-        """Stops sharing pages with a space."""
-        self._change(device, space, lambda held: _following(replace(held, pages=tuple(page for page in held.pages if page not in pages))))
+        """Stops sharing pages with a space, or takes them off those to pick again."""
+        self._change(device, space, lambda held: _following(replace(held, pages=tuple(page for page in held.pages if page not in pages), lost=tuple(page for page in held.lost if page not in pages))))
 
     def moved(self, device: str, space: str, page: str, to: str) -> None:
         """Shares a page by the path that it has now."""
@@ -268,7 +274,11 @@ class Sharing:
     def lose(self, device: str, space: str) -> None:
         """Forgets the pages that a device shares with a space, which it can't now, until they're picked again. The mode
         and what's kept back stay."""
-        self._change(device, space, lambda held: Decided(held.mode, kept=held.kept, lost=held.pages or held.lost))
+        self._change(device, space, _lost)
+
+    def relocate(self, device: str, space: str, where: Callable[[Sequence[str]], list[str]]) -> None:
+        """Has the pages to pick again be where what was on them is now, as where gives it."""
+        self._change(device, space, lambda held: replace(held, lost=tuple(where(held.lost))) if held.lost else held)
 
     def forget(self, device: str, space: str) -> None:
         """Drops all that was decided about a device and a space."""
@@ -300,6 +310,11 @@ def _topmost(pages: Iterable[str]) -> tuple[str, ...]:
     """Pages without those that are subpages of another of them."""
     found = tuple(dict.fromkeys(pages))
     return tuple(page for page in found if not holds((other for other in found if other != page), page))
+
+
+def _lost(held: Decided) -> Decided:
+    """What's left of what was decided once a device can't share with a space."""
+    return Decided(held.mode, kept=held.kept, lost=tuple(dict.fromkeys((*held.pages, *held.lost))))
 
 
 def _following(held: Decided) -> Decided:
@@ -379,6 +394,12 @@ def gone(index: Index, pages: Iterable[str]) -> dict[str, list[str]]:
             if not any(holds([page], path) for path in paths):
                 found[page] = [went for (went,) in snapshot.con.execute(WENT, [page, _folder(page)]).fetchall()]
     return found
+
+
+def now(index: Index, pages: Sequence[str]) -> list[str]:
+    """The pages that what was on these is on now: themselves, those it went to, or none if it's all gone."""
+    left = gone(index, pages)
+    return list(dict.fromkeys(to for page in pages for to in left.get(page, [page])))
 
 
 def known(index: Index, claims: Collection[str]) -> set[str]:

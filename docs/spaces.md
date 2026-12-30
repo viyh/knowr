@@ -70,7 +70,7 @@ A model decides which page a claim goes on, so a private detail can end up on a 
 
 ### Stop sharing
 
-Choose **Stop sharing** next to a page, or run `knowr sharing remove Workshop pages/reference/glazes.md`. The space loses what the device shared from it, and keeps no history of it. Copies on other devices lose it within a minute, or when they next connect. If another knowr keeps the space and doesn't answer, knowr says that it still has them, and tells it every minute until it does. **Take away** next to a device stops it from getting the space, and takes out the pages it shared there. If you give it the space again, or let it add pages after it was read only, pick its pages again, which **Shared** names. How it shares and what you kept back are as before.
+Choose **Stop sharing** next to a page, or run `knowr sharing remove Workshop pages/reference/glazes.md`. The space loses what the device shared from it, and keeps no history of it. Copies on other devices lose it within a minute, or when they next connect. If another knowr keeps the space and doesn't answer, knowr says that it still has them, and tells it every minute until it does. **Take away** next to a device stops it from getting the space, and takes out the pages it shared there. If you give it the space again, or let it add pages after it was read only, pick its pages again, which **Shared** names until you do or dismiss it. How it shares and what you kept back are as before.
 
 `knowr sharing delete Workshop` deletes a shared space from every device. The pages stay where they came from.
 
