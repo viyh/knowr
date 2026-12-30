@@ -65,11 +65,19 @@ def schema(name: str) -> dict:
 def load_yaml(path: Path, schema_name: str, name: str | None = None) -> Any:
     """Reads a YAML file and returns its data, converted and checked by the schema."""
     name = name or path.name
+    return parse_yaml(_text(path, name), schema_name, name)
+
+
+def _text(path: Path, name: str) -> str:
+    """A file's text. One that isn't there raises FileNotFoundError."""
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except UnicodeDecodeError:
         raise FileError(name, "not valid UTF-8 text") from None
-    return parse_yaml(text, schema_name, name)
+    except FileNotFoundError:
+        raise
+    except OSError as error:
+        raise FileError(name, f"can't be opened: {error.strerror}") from None
 
 
 def parse_yaml(text: str, schema_name: str, name: str, first_line: int = 1) -> Any:
@@ -95,9 +103,7 @@ def load_json(path: Path, schema_name: str, name: str | None = None) -> Any:
     """Reads a JSON file and returns its data, checked by the schema."""
     name = name or path.name
     try:
-        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs)
-    except UnicodeDecodeError:
-        raise FileError(name, "not valid UTF-8 text") from None
+        data = json.loads(_text(path, name), object_pairs_hook=_unique_pairs)
     except json.JSONDecodeError as error:
         raise FileError(name, f"not valid JSON: {error.msg}", error.lineno) from None
     except _DuplicateKey as error:

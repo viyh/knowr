@@ -1,6 +1,7 @@
 """Sharing between two knowrs: nothing goes either way before both have it as accepted, and then the pages of each follow."""
 
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -182,7 +183,147 @@ def test_a_space_taken_away_goes_from_the_laptop(laptop):
     laptop.share()
     assert laptop.server.cli("device", "set", "laptop2", "--no-space", SPACE).returncode == 0
     laptop.share()
-    assert laptop.said() == {SCREENS} and laptop.service.links.copies() == [] and laptop.service.sharing.pairs() == []
+    assert laptop.said() == {SCREENS} and laptop.service.links.copies() == []
+
+
+def allow(laptop, *permissions: str) -> None:
+    """Changes what the laptop can do in the space, where that's kept."""
+    given = [word for one in permissions for word in ("--allow", one)] or []
+    done = laptop.server.cli("device", "set", "laptop2", *(["--space", SPACE, *given] if permissions else ["--no-space", SPACE]))
+    assert done.returncode == 0, done.stderr
+
+
+def the_link(laptop, *change: str) -> None:
+    [link] = [client["name"] for client in laptop.server.local("GET", "/v0/admin/clients").body["clients"] if client["type"] == "link"]
+    done = laptop.server.cli("client", *change[:1], link, *change[1:])
+    assert done.returncode == 0, done.stderr
+
+
+def seen(change):
+    """Makes a change that the laptop hears of before it's undone."""
+    return lambda laptop, patch: [(step(laptop), laptop.share()) for step in change]
+
+
+def unseen(change):
+    """Makes a change that's undone while the laptop is off."""
+    return lambda laptop, patch: [step(laptop) for step in change]
+
+
+READ_ONLY = (lambda laptop: allow(laptop, "ask"), lambda laptop: allow(laptop, "ask", "tell"))
+TAKEN = (lambda laptop: allow(laptop), lambda laptop: allow(laptop, "ask", "tell"))
+LINK_LOST = (lambda laptop: the_link(laptop, "set", "--no-space", SPACE), lambda laptop: the_link(laptop, "set", "--space", SPACE, "--allow", "copy", "--allow", "share"))
+
+
+def new_token(laptop, patch):
+    the_link(laptop, "regenerate")
+    laptop.share()
+
+
+def new_term(laptop, patch):
+    """The knowr that keeps the space was restored from before it last changed what the laptop can do."""
+    file = laptop.server.root / "data" / "devices.yaml"
+    file.write_text(re.sub("term: t_.*", "term: t_aaaaaaaaaaaa", file.read_text()))
+
+
+def away(laptop, patch):
+    with patch.context() as off:
+        off.setattr(RemoteClient, "request", lambda self, *_, **__: (_ for _ in ()).throw(Unreachable("it's off")))
+        laptop.share()
+
+
+def broken(laptop, patch):
+    mend = unreadable(laptop)
+    laptop.share()
+    mend()
+
+
+def older(laptop, patch):
+    """The laptop was restored, and the space has nothing that it has."""
+    assert post(laptop, pages=[page(FERNS, claim="k999999")], as_of="2099-01-01T00:00:00Z")[0] == 200
+    file = next((laptop.server.root / "data" / "shared").rglob("*-linked.json"))
+    file.write_text(json.dumps(json.loads(file.read_text()) | {"as_of": "2099-01-01T00:00:00+00:00"}))
+    laptop.share()
+    assert laptop.said() == {SCREENS} and "something newer" in laptop.exchange.problems()[0]
+
+
+def no_answer(laptop, patch):
+    """The other knowr takes in that nothing is shared, but its answer is lost."""
+    given = RemoteClient.post
+
+    def lost(self, *parts, **more):
+        given(self, *parts, **more)
+        raise Unreachable("it went off")
+
+    [shared] = [claim["claim"] for claim in laptop.state()["shared"]]
+    with patch.context() as off:
+        off.setattr(RemoteClient, "post", lost)
+        laptop.keep(shared)
+    assert laptop.said() == {SCREENS}
+    laptop.approve(shared)
+
+
+def damaged(laptop, patch):
+    next((laptop.server.root / "data" / "shared").rglob("*-linked.json")).write_text('{"as_of": "2026-')
+    assert laptop.server.http("GET", "/v0/spaces", token=laptop.token).status == 200
+
+
+@pytest.mark.parametrize(
+    ("event", "picked", "decided"),
+    [
+        (seen(READ_ONLY), False, True), (unseen(READ_ONLY), False, True), (seen(TAKEN), False, True), (unseen(TAKEN), False, True),
+        (seen(LINK_LOST), False, True), (unseen(LINK_LOST), False, True), (new_token, False, True), (new_term, False, True),
+        (lambda laptop, patch: laptop.service.links.answer(SPACE, False), False, False),
+        (lambda laptop, patch: laptop.service.links.remove(laptop.service.links.all()[0].id), False, False),
+        (away, True, True), (broken, True, True), (older, True, True), (no_answer, True, True), (damaged, True, True),
+    ],
+    ids=["read only", "read only while off", "taken", "taken while off", "link", "link while off", "new token", "restored", "left", "unlinked", "away", "unreadable", "older", "no answer", "damaged"],
+)  # fmt: skip
+def test_what_each_event_does_to_what_was_decided(laptop, monkeypatch, event, picked, decided):
+    """picked says whether the pages are still shared after it, and decided whether the mode and what's kept back stay."""
+    laptop.accept()
+    [_, kept] = laptop.learn(laptop.own(), SQLITE, RANGE)
+    laptop.pick(PAGE, keep=[kept])
+    laptop.mode("ask_first")
+    laptop.share()
+    assert laptop.said() == {SCREENS, SQLITE}
+    event(laptop, monkeypatch)
+    laptop.learn(laptop.own(), POSTGRES)
+    for _ in range(3):
+        laptop.share()
+    found = laptop.service.sharing.decided(laptop.here.id, laptop.space.id)
+    assert (found.pages == (PAGE,), found.mode == "ask_first", kept in found.kept) == (picked, decided, decided)
+    assert laptop.said() == ({SCREENS, SQLITE} if picked else {SCREENS}) and found.lost == ((PAGE,) if decided and not picked else ())
+    if laptop.service.links.offered():
+        laptop.accept()
+        laptop.share()
+        assert laptop.said() == {SCREENS}, "a yes to the space shares nothing"
+    if picked or not laptop.service.links.copies():
+        return
+    assert [page["path"] for page in laptop.state()["lost"]] == ([PAGE] if decided else [])
+    marked = [claim["text"] for one in laptop.exchange.preview(laptop.here, [PAGE], SPACE)["pages"] for claim in one["claims"] if claim["kept_back"]]
+    assert marked == ([RANGE] if decided else [])
+    laptop.pick(PAGE, keep=[kept])
+    laptop.learn(laptop.own(), FERNS)
+    laptop.share()
+    assert (laptop.said() == {SCREENS, SQLITE, POSTGRES}) == decided and laptop.state()["lost"] == []
+
+
+def test_keeping_a_change_back_says_when_the_older_text_is_still_there(laptop, monkeypatch):
+    laptop.accept()
+    [sqlite] = laptop.learn(laptop.own(), SQLITE)
+    laptop.pick(PAGE)
+    laptop.mode("ask_first")
+    laptop.share()
+    [postgres] = laptop.replace(laptop.own(), sqlite, POSTGRES)
+    laptop.share()
+    seen = {claim["claim"]: claim["sha256"] for claim in laptop.state()["waiting"]}
+    with monkeypatch.context() as off:
+        off.setattr(RemoteClient, "request", lambda self, *_, **__: (_ for _ in ()).throw(Unreachable("it's off")))
+        kept = laptop.exchange.decide(laptop.here, SPACE, {}, [*seen])
+        assert [*seen] == [postgres] and kept["still_there"] and "so it still has it" in cli._unheard(kept)
+    assert laptop.said() == {SCREENS, SQLITE}
+    laptop.share()
+    assert laptop.said() == {SCREENS}
 
 
 def test_what_isnt_right_is_refused(laptop):

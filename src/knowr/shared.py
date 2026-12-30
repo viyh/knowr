@@ -1,8 +1,10 @@
 """Shared spaces: named collections of pages that devices share from their own spaces. knowr keeps what each device shares
 apart, as it says it, and answers from all of it together."""
 
+import contextlib
 import hashlib
 import json
+import logging
 import re
 import shutil
 import threading
@@ -20,6 +22,8 @@ from knowr.ids import new_id
 from knowr.instance import FIRST_SPACE, RESERVED, SpaceError, SpaceTaken
 from knowr.list_file import ListFile
 from knowr.pages import page_kind
+
+log = logging.getLogger("knowr.sharing")
 
 FILE = "shared.yaml"
 HEADER = "# The shared spaces that this knowr keeps. Manage them with knowr sharing.\n"
@@ -104,8 +108,19 @@ class SharedSpaces:
     # What each device shares
 
     def parts(self, space: str) -> dict[str, dict]:
-        """What each device shares with a space, by its key: the device's ID, with LINKED after it for the knowr on it."""
-        return {path.stem: json.loads(path.read_text()) for path in sorted((self.folder / space).glob("d_*.json"))}
+        """What each device shares with a space, by its key: the device's ID, with LINKED after it for the knowr on it. A
+        file that can't be read counts as none, so it's shared again."""
+        found = {}
+        for key in self.keys(space):
+            try:
+                found[key] = json.loads((self.folder / space / f"{key}.json").read_bytes())
+            except (OSError, ValueError) as error:
+                log.warning("what %s shares with space %s can't be read: %s", key, space, error)
+        return found
+
+    def keys(self, space: str) -> list[str]:
+        """The keys of the devices that share something with a space."""
+        return [path.stem for path in sorted((self.folder / space).glob("d_*.json"))]
 
     def put(self, space: str, key: str, pages: list[dict], as_of: str | None = None) -> bool:
         """Keeps what a device shares with a space, in place of what it did before, and says whether that changed."""
@@ -115,8 +130,9 @@ class SharedSpaces:
             path.unlink(missing_ok=True)
             return there
         text = json.dumps({"as_of": as_of, "pages": pages}, ensure_ascii=False, separators=(",", ":"))
-        if path.exists() and path.read_text() == text:
-            return False
+        with contextlib.suppress(OSError):
+            if path.read_bytes() == text.encode():
+                return False
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         edit.write(path, text, 0o600)
         return True

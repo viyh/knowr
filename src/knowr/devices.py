@@ -5,6 +5,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from knowr.ids import new_id
 from knowr.instance import SPACE_NAME
@@ -25,7 +26,8 @@ class DeviceError(Exception):
 @dataclass(frozen=True)
 class Device:
     """A user's device: its own space, the others it gets and its permissions in each, and the clients on it, all by their
-    IDs. answers has what the knowr on it, if there's one, said to being offered each of those. public_folders are those
+    IDs. answers has what the knowr on it, if there's one, said to being offered each of those, and terms an ID for each
+    that it can share with now, which is another one once it can again. public_folders are those
     whose files other people can read. here says that knowr runs on it. That one has no name until something on it connects.
     renaming has the names that clients on it still get, by their IDs, while it's being renamed. A removed one keeps its
     name and its space."""
@@ -38,6 +40,7 @@ class Device:
     space: str | None = None
     spaces: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     answers: Mapping[str, str] = field(default_factory=dict)
+    terms: Mapping[str, str] = field(default_factory=dict)
     clients: tuple[str, ...] = ()
     public_folders: tuple[str, ...] = ()
     renaming: Mapping[str, str] = field(default_factory=dict)
@@ -161,15 +164,19 @@ class Devices:
 
     def take(self, device: str, spaces: Collection[str]) -> Device:
         """Takes spaces from a device."""
-        return self._change(device, lambda held: replace(held, spaces={space: permissions for space, permissions in held.spaces.items() if space not in spaces}, answers={space: said for space, said in held.answers.items() if space not in spaces}))
+        return self._change(device, lambda held: replace(held, spaces=_without(held.spaces, spaces), answers=_without(held.answers, spaces), terms=_without(held.terms, spaces)))
 
     def answer(self, device: str, space: str, answer: str) -> Device:
         """Keeps what the knowr on a device said to being offered a space."""
-        return self._change(device, lambda held: replace(held, answers={**{one: said for one, said in held.answers.items() if one != space}, **({space: answer} if answer != OFFERED else {})}) if space in held.spaces else held)
+        return self._change(device, lambda held: replace(held, answers={**_without(held.answers, [space]), **({space: answer} if answer != OFFERED else {})}, terms=held.terms if answer == ACCEPTED else _without(held.terms, [space])) if space in held.spaces else held)
 
     def unanswered(self, device: str) -> Device:
         """Forgets what the knowr on a device said to being offered spaces, so it's offered each again."""
-        return self._change(device, lambda held: replace(held, answers={}))
+        return self._change(device, lambda held: replace(held, answers={}, terms={}))
+
+    def shares(self, device: str, spaces: Collection[str]) -> Device:
+        """Notes the spaces that the knowr on a device can share with now. Each that it couldn't before gets a new term."""
+        return self._change(device, lambda held: replace(held, terms={space: held.terms.get(space) or new_id("t") for space in spaces}))
 
     def publish(self, device: str, folders: Iterable[str]) -> Device:
         """Has these folders on a device be its public ones, in place of those it had."""
@@ -227,7 +234,7 @@ class Devices:
             devices = [_device(entry) for entry in entries]
             for at in [_find(devices, device) for device in ids]:
                 devices[at].check_remove()
-                entries[at] = _entry(replace(devices[at], spaces={}, answers={}, clients=(), renaming={}, removed=self._stamp()))
+                entries[at] = _entry(replace(devices[at], spaces={}, answers={}, terms={}, clients=(), renaming={}, removed=self._stamp()))
 
     def _change(self, device: str, change: Callable[[Device], Device]) -> Device:
         with self._file.changing() as entries:
@@ -244,14 +251,15 @@ class Devices:
 def _device(entry: dict) -> Device:
     spaces = {space["id"]: tuple(space["permissions"]) for space in entry.get("spaces") or ()}
     answers = {space["id"]: space["answer"] for space in entry.get("spaces") or () if "answer" in space}
+    terms = {space["id"]: space["term"] for space in entry.get("spaces") or () if "term" in space}
     renaming = {client["id"]: client["name"] for client in entry.get("renaming") or ()}
-    return Device(**{**entry, "spaces": spaces, "answers": answers, "renaming": renaming, "clients": tuple(entry.get("clients") or ()), "public_folders": tuple(entry.get("public_folders") or ())})
+    return Device(**{**entry, "spaces": spaces, "answers": answers, "terms": terms, "renaming": renaming, "clients": tuple(entry.get("clients") or ()), "public_folders": tuple(entry.get("public_folders") or ())})
 
 
 def _entry(device: Device) -> dict:
-    kept = {name: value for name, value in vars(device).items() if name != "answers" and value not in (None, False, {}, ())}
+    kept = {name: value for name, value in vars(device).items() if name not in ("answers", "terms") and value not in (None, False, {}, ())}
     if device.spaces:
-        kept["spaces"] = [{"id": space, "permissions": list(permissions), **({"answer": device.answers[space]} if space in device.answers else {})} for space, permissions in device.spaces.items()]
+        kept["spaces"] = [{"id": space, "permissions": list(permissions), **({"answer": device.answers[space]} if space in device.answers else {}), **({"term": device.terms[space]} if space in device.terms else {})} for space, permissions in device.spaces.items()]
     if device.clients:
         kept["clients"] = list(device.clients)
     if device.public_folders:
@@ -259,6 +267,10 @@ def _entry(device: Device) -> dict:
     if device.renaming:
         kept["renaming"] = [{"id": client, "name": name} for client, name in device.renaming.items()]
     return kept
+
+
+def _without(of: Mapping[str, Any], spaces: Collection[str]) -> dict[str, Any]:
+    return {space: value for space, value in of.items() if space not in spaces}
 
 
 def _folder(path: str) -> str:

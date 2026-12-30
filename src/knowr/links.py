@@ -15,7 +15,7 @@ from knowr.client import RemoteClient, ServiceError, Unreachable, token_in
 from knowr.copies import MAX_COPY, CopyError, CopyIndex, opened
 from knowr.devices import ACCEPTED, DECLINED, OFFERED
 from knowr.gate import Gate, ReadOnly
-from knowr.ids import SPACE_ID, new_id
+from knowr.ids import SPACE_ID, TERM_ID, new_id
 from knowr.instance import SPACE_NAME
 from knowr.list_file import ListFile
 from knowr.permissions import IN_SPACE
@@ -94,7 +94,7 @@ class Offered:
 class Remote:
     """A shared space that a linked knowr keeps and someone here accepted, as this device can share with it: why it can't,
     if so, and what tells whether the space has all that this device shares. heard says whether that knowr has answered
-    since this one started."""
+    since this one started, and term is another one each time that it lets this device share there again."""
 
     id: str
     name: str
@@ -102,6 +102,7 @@ class Remote:
     refused: str | None = None
     has: str | None = None
     heard: bool = True
+    term: str | None = None
 
 
 Send = Callable[[dict], dict]
@@ -127,9 +128,9 @@ class Links:
     Only a knowr that answers can take a copy away: by refusing the token, or by no longer giving the space. keeps says
     which spaces this knowr keeps itself, by ID; it never takes a copy of one. share gets each of those spaces that this
     device can share with, before its copy is fetched, with what sends it something, and returns what tells what the space
-    has after that. left gets the ID of each that's gone."""
+    has after that. left gets the ID of each that's gone, and whether someone here left it."""
 
-    def __init__(self, root: Path, cache: Path, model: Callable[[], meaning.Model | None] = meaning.load, keeps: Callable[[], Collection[str]] = tuple, share: Callable[[Remote, Send], str | None] = lambda space, send: None, left: Callable[[str], None] = lambda space: None, gate: Gate | None = None):
+    def __init__(self, root: Path, cache: Path, model: Callable[[], meaning.Model | None] = meaning.load, keeps: Callable[[], Collection[str]] = tuple, share: Callable[[Remote, Send], str | None] = lambda space, send: None, left: Callable[[str, bool], None] = lambda space, leaving: None, gate: Gate | None = None):
         self.root, self.folder = root, cache / "copies"
         self._gate = gate or Gate()
         self._file = ListFile(root / "links.yaml", "links", HEADER)
@@ -213,6 +214,8 @@ class Links:
             with self._file.changing() as entries:
                 entries[:] = [entry for entry in entries if entry["id"] != found.id]
             self._take_away(found.id)
+            for space in set(found.accepted) - self.accepted():
+                self._left(space, True)
             self._forget(found.id)
         try:
             return found, client is not None and bool(client.delete("client"))
@@ -301,7 +304,7 @@ class Links:
         """Declines a space that a link offers, or leaves it, and says whether its knowr has heard that."""
         link = next(link for link in self.all() if link.id == held)
         self._note(held, space, DECLINED)
-        self._drop(held, space)
+        self._drop(held, space, leaving=True)
         try:
             _answer(self._client(link), space, DECLINED)
         except (OSError, ValueError, Unreachable, ServiceError) as error:
@@ -460,15 +463,15 @@ class Links:
         with self._lock:
             self._copies[link, space] = index
 
-    def _drop(self, link: str, space: str) -> None:
-        """Deletes a copy. Answers stop using it first."""
+    def _drop(self, link: str, space: str, leaving: bool = False) -> None:
+        """Deletes a copy. Answers stop using it first. leaving says whether someone here left the space."""
         with self._lock:
             index = self._copies.pop((link, space), None)
             self._remotes.pop(space, None)
         if index:
             index.drop()
             log.info("deleted the copy of space %s", space)
-        self._left(space)
+        self._left(space, leaving)
 
     def _take_away(self, link: str) -> None:
         for held, space in list(self._copies):
@@ -526,10 +529,10 @@ def _remote(entry: dict) -> Remote:
     found = entry.get("sharing")
     if found is None:
         return Remote(entry["id"], _name(entry), refused="devices share no pages with it")
-    refused, has = (found.get("refused"), found.get("has")) if isinstance(found, dict) else (0, 0)
-    if not (isinstance(refused, str | None) and isinstance(has, str | None)):
+    refused, has, term = (found.get("refused"), found.get("has"), found.get("term")) if isinstance(found, dict) else (0, 0, 0)
+    if not (isinstance(refused, str | None) and isinstance(has, str | None) and (term is None or TERM_ID.fullmatch(str(term)))):
         raise CopyError(f"it didn't say how to share with space {_name(entry)}")
-    return Remote(entry["id"], _name(entry), None, plain(refused) if refused else refused, has)
+    return Remote(entry["id"], _name(entry), None, plain(refused) if refused else refused, has, term=term)
 
 
 def _said(error: ServiceError, *statuses: int) -> bool:

@@ -481,6 +481,8 @@ class Service:
                     getattr(space, part)
                 except files.FileError as error:
                     found.append(f"spaces/{error}")
+                except OSError as error:
+                    found.append(f"spaces/{name} can't be read: {error.strerror}")
         return found
 
     def distilling(self) -> dict:

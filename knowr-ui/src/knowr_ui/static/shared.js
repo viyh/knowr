@@ -17,6 +17,12 @@ const ANSWERS = {
 };
 /** How the Shared page lists things, and the words it's narrowed by. */
 const view = { by: "space", words: "" };
+/** What the dialog says of what a device learns later, by how it shares. */
+const LATER = {
+  automatic: "What's added to these pages later goes there too, and so do new subpages.",
+  ask_first: "What's added to these pages later, or to new subpages, waits on the Review page until you share it.",
+  off: "What's added to these pages later stays here.",
+};
 const joined = (names) => names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
 const folder = (path) => `${path.replace(/\.md$/, "")}/`;
 const newest = (pages) => pages.map((page) => page.changed).filter(Boolean).sort((one, other) => new Date(one) - new Date(other)).at(-1);
@@ -71,6 +77,7 @@ export async function sharedView(id, path) {
     heading(["Shared ", info("shared")], "The pages your devices share, in spaces you name, and who gets them.", any && h("button", { class: "primary", onclick: () => openShare({ fresh: true }) }, icon("plus"), "New shared space")),
     state.shares.offers.map(offerBox),
     state.shares.coming.map(comingLine),
+    state.shares.sharing.filter((item) => item.lost.length > 0 && !item.not_shared).map((item) => lostLine(item, link("shared", item.space_id))),
     any ? [h("div", { class: "devices-bar" }, h("div", { class: "segments" }, by), words, guide("spaces.md#share-pages", "Sharing pages")), place]
       : offered().length === 0 && empty("Nothing is shared yet", "A shared space is a set of pages you pick, for the devices you pick. The pages stay where they are, and the space keeps up with them.", h("button", { class: "primary", onclick: () => openShare({ fresh: true }) }, icon("plus"), "New shared space")));
 }
@@ -102,6 +109,9 @@ function comingLine(space) {
   };
   return h("p", { class: "declined" }, `You accepted ${space.name}, and its copy hasn't come from ${space.url} yet. `, state.user.admin && h("button", { class: "link", onclick: leave }, "Leave it"));
 }
+
+/** Says that a device's pages have to be picked again, since it couldn't share in a space for a while. */
+const lostLine = (item, href) => h("p", { class: "callout" }, `What ${item.device} may do in `, href ? h("a", { href }, item.space) : item.space, ` changed, so nothing of it is shared there now. To share ${joined(item.lost.map((page) => page.title))} again, pick ${item.lost.length === 1 ? "it" : "them"} again.`);
 
 /** What to say once a device stopped sharing something, which the knowr that keeps the space may not have heard. */
 const stopped = (text) => (found) => !found.still_there ? text : `${text}. ${found.space} still has it${found.problem ? `: ${found.problem}` : " until the device that keeps it hears of that"}.`;
@@ -217,7 +227,7 @@ function ownPart(space, item) {
     }
     await again();
   };
-  if (item.pages.length === 0) return [title, h("p", { class: "faint" }, "Nothing yet. Add pages picks what goes there.")];
+  if (item.pages.length === 0) return [title, item.lost.length > 0 ? lostLine(item) : h("p", { class: "faint" }, "Nothing yet. Add pages picks what goes there.")];
   const normal = SHARING[state.shares.default], gone = item.pages.filter((page) => page.gone);
   const mode = h("select", { "aria-label": `When ${item.device} learns more about these pages`, onchange: (event) => { event.target.disabled = true; setMode(event.target.value); } },
     h("option", { value: "", selected: !item.set }, `Default (${normal})`), Object.entries(SHARING).map(([value, name]) => h("option", { value, selected: item.set && value === item.mode }, name)));
@@ -332,7 +342,7 @@ export async function openShare({ pages = [], space = null, fresh = false, devic
     if (!found) return fill(going);
     const total = found.pages.reduce((sum, page) => sum + page.claims.length, 0);
     const claimBox = (claim) => h("li", null, h("label", null, h("input", { type: "checkbox", checked: !chosen.kept.has(claim.claim), onchange: (event) => { chosen.kept[event.target.checked ? "delete" : "add"](claim.claim); label(); } }), h("span", { class: "words" }, inline(claim.text))));
-    fill(going, h("h3", null, "What goes there"), h("p", { class: "faint" }, total ? "Untick what you don't want to share. It stays kept back, and so does whatever replaces it. What's added to these pages later goes there too, and so do new subpages." : "There's nothing to share on it."),
+    fill(going, h("h3", null, "What goes there"), h("p", { class: "faint" }, total ? "Untick what you don't want to share. It stays kept back, and so does whatever replaces it. " + LATER[sharingOf(from).find((item) => item.space_id === chosen.space)?.mode ?? state.shares.default] : "There's nothing to share on it."),
       found.pages.map((page) => h("details", { open: total <= 40 }, h("summary", null, icon("chevron"), h("strong", null, page.title), h("span", { class: "number" }, count(page.claims.length, "claim"))), h("ul", { class: "to-share" }, page.claims.map(claimBox)))),
       found.rules > 0 && h("p", { class: "faint" }, `${count(found.rules, "rule")} ${found.rules === 1 ? "stays" : "stay"} here. Rules aren't shared.`),
       found.secret > 0 && h("p", { class: "faint" }, `${count(found.secret, "claim")} ${found.secret === 1 ? "stays" : "stay"} here, since something in ${found.secret === 1 ? "it" : "them"} looks like a secret.`));

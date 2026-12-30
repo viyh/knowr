@@ -81,13 +81,12 @@ class Shared:
     @property
     def line(self) -> str:
         """What a person sees before it's shared."""
-        when = ", ".join(f"{word} {day}" for word, day in (("from", self.valid_from), ("until", self.valid_until)) if day)
-        return redacted(self.text) + (f" ({when})" if when else "")
+        return line(self.text, self.valid_from, self.valid_until)
 
     @cached_property
     def got(self) -> Got:
         """What the space gets of it."""
-        return Got(hashlib.sha256(self.line.encode()).hexdigest(), redacted_path(self.page), redacted(self.title), tuple(map(redacted, self.section)))
+        return Got(line_sha256(self.line), redacted_path(self.page), redacted(self.title), tuple(map(redacted, self.section)))
 
     @property
     def sha256(self) -> str:
@@ -109,20 +108,27 @@ class Version:
 class Decided:
     """What was decided about a device and a space: the pages it shares there, what the space got of each claim that's
     shared, and the claims kept back, by their IDs. mode is what happens to what's learned later, or None for the default.
-    moved has the path that each renamed page still has in the space, with the one it has now. sent says whether a linked
-    knowr that keeps the space has any of it."""
+    moved has the path that each renamed page still has in the space, with the one it has now. term is the one that a
+    linked knowr that keeps the space gave the device when the pages were picked. lost has the pages that were picked
+    before the device couldn't share there for a while, until some are picked again."""
 
     mode: str | None = None
     pages: tuple[str, ...] = ()
     shared: Mapping[str, Got] = field(default_factory=dict)
     kept: frozenset[str] = frozenset()
     moved: Mapping[str, str] = field(default_factory=dict)
-    sent: bool = False
+    term: str | None = None
+    lost: tuple[str, ...] = ()
 
     def there(self, pages: Iterable[str]) -> list[str]:
         """The paths that these pages have, or still have, in the space."""
         pages = list(pages)
         return [redacted_path(page) for page in (*pages, *(before for before, now in self.moved.items() if holds(pages, now)))]
+
+    def still(self) -> dict[str, Got]:
+        """What the space got of the claims on pages that are still shared, without those that are kept back."""
+        shared = self.there(self.pages)
+        return {claim: got for claim, got in self.shared.items() if claim not in self.kept and holds(shared, got.page)}
 
 
 @dataclass(frozen=True)
@@ -233,9 +239,10 @@ class Sharing:
         """Has what a device learns go to a space this way, or with None, as by default."""
         self._change(device, space, lambda held: replace(held, mode=mode))
 
-    def add(self, device: str, space: str, pages: Iterable[str], share: Iterable[Shared], keep: Collection[str]) -> None:
-        """Shares pages with a space, with these claims on them, and keeps the others back."""
-        self._change(device, space, lambda held: _with(replace(held, pages=_topmost((*held.pages, *pages))), share, keep))
+    def add(self, device: str, space: str, pages: Iterable[str], share: Iterable[Shared], keep: Collection[str], term: str | None = None) -> None:
+        """Shares pages with a space, with these claims on them, and keeps the others back. term is the one that a linked
+        knowr that keeps the space gives the device."""
+        self._change(device, space, lambda held: _with(replace(held, pages=_topmost((*held.pages, *pages)), term=term, lost=()), share, keep))
 
     def take(self, device: str, space: str, pages: Collection[str]) -> None:
         """Stops sharing pages with a space."""
@@ -258,9 +265,10 @@ class Sharing:
 
         self._change(device, space, noted)
 
-    def reached(self, device: str, space: str, sent: bool) -> None:
-        """Notes whether a linked knowr that keeps the space has anything from the device."""
-        self._change(device, space, lambda held: replace(held, sent=sent))
+    def lose(self, device: str, space: str) -> None:
+        """Forgets the pages that a device shares with a space, which it can't now, until they're picked again. The mode
+        and what's kept back stay."""
+        self._change(device, space, lambda held: Decided(held.mode, kept=held.kept, lost=held.pages or held.lost))
 
     def forget(self, device: str, space: str) -> None:
         """Drops all that was decided about a device and a space."""
@@ -307,12 +315,12 @@ def _with(held: Decided, share: Iterable[Shared], keep: Collection[str]) -> Deci
 
 def _decided(entry: dict) -> Decided:
     shared = {one["claim"]: Got(one["sha256"], one["page"], one["title"], tuple(one.get("section") or ())) for one in entry.get("shared") or () if "page" in one}
-    return Decided(entry.get("mode"), tuple(entry.get("pages") or ()), shared, frozenset(entry.get("kept_back") or ()), {one["from"]: one["to"] for one in entry.get("moved") or ()}, bool(entry.get("sent")))
+    return Decided(entry.get("mode"), tuple(entry.get("pages") or ()), shared, frozenset(entry.get("kept_back") or ()), {one["from"]: one["to"] for one in entry.get("moved") or ()}, entry.get("term"), tuple(entry.get("lost") or ()))
 
 
 def _entry(device: str, space: str, decided: Decided) -> dict:
     shared = [{"claim": claim, "sha256": got.sha256, "page": got.page, "title": got.title, **({"section": list(got.section)} if got.section else {})} for claim, got in sorted(decided.shared.items())]
-    found = {"device": device, "space": space, "mode": decided.mode, "pages": list(decided.pages), "shared": shared, "kept_back": sorted(decided.kept), "moved": [{"from": before, "to": now} for before, now in sorted(decided.moved.items())], "sent": decided.sent}
+    found = {"device": device, "space": space, "mode": decided.mode, "pages": list(decided.pages), "shared": shared, "kept_back": sorted(decided.kept), "moved": [{"from": before, "to": now} for before, now in sorted(decided.moved.items())], "term": decided.term, "lost": list(decided.lost)}
     return {name: value for name, value in found.items() if value}
 
 
@@ -391,6 +399,16 @@ def _without_secrets(space: Space, claims: list[Shared]) -> list[Shared]:
 
 def _said(claim: Shared) -> tuple[str, ...]:
     return claim.text, claim.title, *claim.section
+
+
+def line(text: str, valid_from: str | None, valid_until: str | None) -> str:
+    """A claim's text and dates as a shared space gets them, and as a person sees them before."""
+    when = ", ".join(f"{word} {day}" for word, day in (("from", valid_from), ("until", valid_until)) if day)
+    return redacted(text) + (f" ({when})" if when else "")
+
+
+def line_sha256(line: str) -> str:
+    return hashlib.sha256(line.encode()).hexdigest()
 
 
 def redacted(text: str) -> str:

@@ -4,6 +4,7 @@ import re
 import threading
 from dataclasses import replace
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -777,6 +778,86 @@ def test_a_role_taken_and_given_back_at_once_forgets_the_picks(serve):
     for spaces in ({}, {SPACE: "contributor"}):
         assert served.local("POST", "/v0/admin/users/robin", {"spaces": spaces}, headers=owner).status == 200
         assert shared() == []
+
+
+def device_change(*permissions):
+    return lambda sharing: sharing.service.change_device(sharing.service.devices.get("laptop2"), {SPACE: list(permissions)})
+
+
+def role_lost(sharing):
+    for spaces in ({}, {sharing.space.id: "manager"}):
+        sharing.service.users.change(sharing.owner.user.id, spaces=spaces)
+        sharing.share()
+
+
+def broken_rules(sharing):
+    rules = sharing.own("laptop2").root / ".knowr" / "secrets.yaml"
+    rules.parent.mkdir(exist_ok=True)
+    rules.write_text("rules: 7\n")
+    sharing.share()
+    assert sharing.said() == {SQLITE}
+    rules.unlink()
+
+
+def cut_off(sharing):
+    (sharing.service.shared.folder / sharing.space.id / f"{sharing.laptop.id}.json").write_bytes(b'{"as_of": null, "pages": [{"path": "caf\xc3')
+
+
+@pytest.mark.parametrize(
+    ("events", "picked", "decided"),
+    [
+        ([device_change("ask"), device_change("ask", "tell")], False, True), ([device_change(), device_change("ask", "tell")], False, True), ([role_lost], False, True),
+        ([lambda sharing: sharing.exchange.delete(sharing.space)], False, False), ([lambda sharing: sharing.service.remove_device(sharing.laptop)], False, False),
+        ([broken_rules], True, True), ([cut_off], True, True), ([lambda sharing: None], True, True),
+    ],
+    ids=["read only", "taken", "role", "deleted", "device removed", "unreadable", "cut off", "nothing"],
+)  # fmt: skip
+def test_what_each_event_does_to_what_was_decided(sharing, events, picked, decided):
+    """picked says whether the pages are still shared after it, and decided whether the mode and what's kept back stay."""
+    laptop, space = sharing.laptop.id, sharing.space.id
+    [_, kept] = sharing.learn(sharing.own("laptop2"), SQLITE, RANGE)
+    sharing.pick(PAGE, device=sharing.laptop, keep=[kept])
+    sharing.exchange.set_mode(sharing.laptop, SPACE, "ask_first", True)
+    for event in events:
+        event(sharing)
+    sharing.learn(sharing.own("laptop2"), POSTGRES)
+    sharing.share()
+    found = sharing.service.sharing.decided(laptop, space)
+    assert (found.pages == (PAGE,), found.mode == "ask_first", kept in found.kept) == (picked, decided, decided)
+    assert found.lost == ((PAGE,) if decided and not picked else ())
+    if not decided:
+        assert sharing.service.sharing.pairs() == []
+        return
+    assert sharing.said() == ({SQLITE} if picked else set())
+    device = sharing.service.devices.get("laptop2")
+    if not picked:
+        [page] = sharing.exchange.preview(device, [PAGE], SPACE)["pages"]
+        assert [claim["text"] for claim in page["claims"] if claim["kept_back"]] == [RANGE] and [page["path"] for page in sharing.state("laptop2")["lost"]] == [PAGE]
+        sharing.pick(PAGE, device=device, keep=[kept])
+        assert sharing.said() == {SQLITE, POSTGRES} and sharing.state("laptop2")["lost"] == []
+    sharing.learn(sharing.own("laptop2"), FERNS)
+    sharing.share()
+    assert FERNS not in sharing.said(), "it still asks first"
+
+
+def test_a_claim_can_be_kept_back_while_its_space_cant_be_read(sharing):
+    [sqlite, _] = sharing.learn(sharing.own(), SQLITE, RANGE)
+    sharing.pick(PAGE)
+    (sharing.own().root / ".knowr").mkdir(exist_ok=True)
+    (sharing.own().root / ".knowr" / "secrets.yaml").write_text("rules: 7\n")
+    kept = sharing.exchange.decide(sharing.here, SPACE, {}, [sqlite])
+    assert sharing.said() == {RANGE} and not kept["still_there"]
+
+
+def test_a_settings_file_that_cant_be_opened_is_a_problem(sharing, monkeypatch):
+    path = sharing.own().root / ".knowr" / "config.yaml"
+    given = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda self, *more, **others: (_ for _ in ()).throw(PermissionError(13, "Permission denied")) if self == path else given(self, *more, **others))
+    assert "spaces/me/.knowr/config.yaml: can't be opened: Permission denied" in sharing.service.space_problems()
+    assert {space["name"] for space in sharing.service.spaces(sharing.owner)} >= {"me"}
+    monkeypatch.undo()
+    path.unlink()
+    assert any(problem.startswith("spaces/me") for problem in sharing.service.space_problems())
 
 
 def test_a_link_that_goes_takes_its_pages_from_every_space(sharing, monkeypatch):
