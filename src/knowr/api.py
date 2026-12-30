@@ -23,7 +23,7 @@ from knowr.ask import Narrow
 from knowr.callers import ADMIN, NOTHING, Caller
 from knowr.children import MCPServer
 from knowr.clients import Client, ClientError, on_device
-from knowr.devices import ACCEPTED, DECLINED, Device, DeviceError
+from knowr.devices import ACCEPTED, DECLINED, OFFERED, Device, DeviceError
 from knowr.gate import ReadOnly
 from knowr.instance import Space, SpaceError, SpaceTaken, current_timezone, is_page_path
 from knowr.pages import KINDS
@@ -344,11 +344,12 @@ async def share_endpoint(request: Request) -> JSONResponse:
 
 @records("link", "answer")
 async def answer_offer(request: Request) -> JSONResponse:
-    """Takes what the knowr on a device says to being offered a space: whether someone there accepts it."""
+    """Takes what the knowr on a device says to being offered a space: whether someone there accepts it, or that nobody has
+    answered."""
     service, caller = _context(request)
     body = _fields(await _body(request), {"space": (str,), "answer": (str,)})
-    if not body.get("space") or body.get("answer") not in (ACCEPTED, DECLINED):
-        raise ApiError(400, f"space is required, and answer is {ACCEPTED} or {DECLINED}")
+    if not body.get("space") or body.get("answer") not in (ACCEPTED, DECLINED, OFFERED):
+        raise ApiError(400, f"space is required, and answer is {ACCEPTED}, {DECLINED}, or {OFFERED}")
     if caller.client is None or caller.client.type != LINK or caller.device is None:
         raise ApiError(403, "only another knowr can accept a space")
     name = await run_in_threadpool(service.exchange.answer, caller.device, body["space"], body["answer"])
@@ -893,7 +894,7 @@ async def change_client(request: Request) -> JSONResponse:
 async def regenerate_token(request: Request) -> JSONResponse:
     """Gives a client a new token in place of the one it has, which also turns on one that went unused."""
     service, client = await _own_client(request)
-    token = await run_in_threadpool(service.clients.regenerate, client.id)
+    token = await run_in_threadpool(service.regenerate, client)
     return JSONResponse({"client": await run_in_threadpool(service.shown, client), "token": token})
 
 

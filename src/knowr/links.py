@@ -12,7 +12,7 @@ from pathlib import Path
 from knowr import edit, meaning
 from knowr.client import RemoteClient, ServiceError, Unreachable, token_in
 from knowr.copies import MAX_COPY, CopyError, CopyIndex, opened
-from knowr.devices import ACCEPTED, DECLINED
+from knowr.devices import ACCEPTED, DECLINED, OFFERED
 from knowr.gate import Gate, ReadOnly
 from knowr.ids import SPACE_ID, new_id
 from knowr.instance import SPACE_NAME
@@ -153,6 +153,10 @@ class Links:
 
     def all(self) -> list[Link]:
         return [Link(**{**entry, "accepted": tuple(entry.get("accepted") or ()), "declined": tuple(entry.get("declined") or ())}) for entry in self._file.read()]
+
+    def accepted(self) -> set[str]:
+        """The spaces of linked knowrs that someone here accepted, by their IDs, whether or not there's a copy yet."""
+        return {space for link in self.all() for space in link.accepted}
 
     def add(self, url: str, token: str, authority: str | None = None, rules: bool = False) -> Link:
         """Makes a link, once its knowr takes the token. authority is a PEM certificate to trust for it, as well as the
@@ -337,10 +341,16 @@ class Links:
 
     def _follow(self, link: Link) -> str | None:
         """Brings a link's copies up to date, and what it offers, and returns what's wrong, if anything is. A space is
-        fetched, and shared with, only once both knowrs have it as accepted."""
+        fetched, and shared with, only once both knowrs have it as accepted. One that only the other knowr has as accepted,
+        such as after this one was restored from a backup, is offered again."""
         client = self._client(link)
         try:
             listed = client.get("spaces")
+            answers = {space: DECLINED if space in link.declined else OFFERED for space in (_listed(listed, "spaces").keys() - self.accepted()).difference(self._keeps())}
+            for space, answer in answers.items():
+                _answer(client, space, answer)
+            if answers:
+                listed = client.get("spaces")
         except ServiceError as error:
             if _said(error, REFUSED):
                 self._take_away(link.id)
@@ -352,7 +362,7 @@ class Links:
             problems.append("it gives a space that this knowr keeps itself; was the data folder copied to a second device?")
             spaces, offered = ({space: entry for space, entry in some.items() if space not in own} for some in (spaces, offered))
         for space in link.declined:
-            if space in spaces or (space in offered and offered[space].get("answer") != DECLINED):
+            if space in offered and offered[space].get("answer") != DECLINED:
                 _answer(client, space, DECLINED)
             elif space not in offered:
                 self._note(link.id, space, None)
@@ -363,7 +373,7 @@ class Links:
         for space in [space for held, space in list(self._copies) if held == link.id and space not in wanted]:
             self._drop(link.id, space)
         with self._lock:
-            self._offered[link.id] = [_offered(link.id, space, entry) for space, entry in (spaces | offered).items() if space not in wanted]
+            self._offered[link.id] = [_offered(link.id, space, entry) for space, entry in offered.items()]
         for space in wanted:
             if any(space == held and other != link.id for other, held in self._copies):
                 problems.append(f"space {space} comes over another link already")

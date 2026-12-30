@@ -13,8 +13,8 @@ from knowr.permissions import ASK, IN_SPACE
 from knowr.projects import HOME, MAX_FOLDER, alike, within
 from knowr.users import User
 
-ACCEPTED, DECLINED = "accepted", "declined"
-"""What the knowr on a device can say to being offered a space."""
+ACCEPTED, DECLINED, OFFERED = "accepted", "declined", "offered"
+"""What the knowr on a device can say to being offered a space: yes, no, or that nobody there has answered."""
 HEADER = "# The devices whose agents and vacuums connect to knowr. Manage them with knowr device.\n"
 
 
@@ -165,7 +165,11 @@ class Devices:
 
     def answer(self, device: str, space: str, answer: str) -> Device:
         """Keeps what the knowr on a device said to being offered a space."""
-        return self._change(device, lambda held: replace(held, answers={**held.answers, space: answer}) if space in held.spaces else held)
+        return self._change(device, lambda held: replace(held, answers={**{one: said for one, said in held.answers.items() if one != space}, **({space: answer} if answer != OFFERED else {})}) if space in held.spaces else held)
+
+    def unanswered(self, device: str) -> Device:
+        """Forgets what the knowr on a device said to being offered spaces, so it's offered each again."""
+        return self._change(device, lambda held: replace(held, answers={}))
 
     def publish(self, device: str, folders: Iterable[str]) -> Device:
         """Has these folders on a device be its public ones, in place of those it had."""

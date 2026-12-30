@@ -43,6 +43,8 @@ knowr sharing accept Workshop
 
 Until then, all it's told is the space's name and description, which device keeps it, what you could do there, and how many pages and claims it has. After that, pages added later come without asking. `knowr sharing decline Workshop` says no, or leaves a space you accepted: its copy is deleted, and so is what the device shared there. You can still accept it later.
 
+A yes is for one link. If you remove the link and make it again, give it a new token, or restore the device from a backup made before you accepted, the space is offered again, and has nothing from the device until you accept it.
+
 A device whose agents use this knowr directly has nothing to accept, since nothing is copied to it.
 
 ### Ask first, or share nothing more

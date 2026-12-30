@@ -72,9 +72,13 @@ A knowr that's linked to another one ([15-copies.md](15-copies.md#links)) is off
 - **A space that's taken away** and given again is offered again.
 - **A device whose agents use this knowr directly** isn't asked, since nothing goes to another knowr.
 
+- **A yes is for one link.** The knowr that keeps the space forgets a device's answers when its client of type `link` is removed, gets a new token, or is joined by another.
+- **When only one side has a yes,** nothing goes. A knowr that's given a space it doesn't have as accepted, such as after it was restored from a backup, says so (`offered`, or `declined`). The other one then forgets the yes, takes out what the device shared there, and offers the space again.
 ## Over a link
 
 A device with a knowr of its own shares with the spaces that a linked knowr keeps, as the device that knowr runs on. Which pages, which claims, and how are all decided there, and the other knowr has only the device's permissions in the space.
+
+Which spaces a device shares with is in `links.yaml` and `sharing.yaml`, never only in the cache folder: without the cache, copies are fetched again, and nothing that's shared changes.
 
 - **What the other knowr says** in `GET /v0/spaces`, for each shared space that was accepted: `sharing` has why the device can't share with it (`refused`), and the SHA-256 of what it has from the device (`has`).
 - **Checked before it's sent,** as [above](#whats-shared).

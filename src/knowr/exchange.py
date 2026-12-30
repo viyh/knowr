@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from knowr import changes, files, sharing
 from knowr.client import ServiceError
 from knowr.copies import CopyError, CopyIndex
-from knowr.devices import DECLINED, Device
+from knowr.devices import ACCEPTED, DECLINED, Device
 from knowr.gate import ReadOnly
 from knowr.index import Index, local_time
 from knowr.instance import Space, SpaceError
@@ -84,7 +84,7 @@ class Exchange:
         """Drops what was decided about devices, spaces, and claims that are gone, and follows pages that were renamed."""
         service = self._service
         devices = {device.id: device for device in service.devices.all()}
-        spaces = service.shared.names().keys() | {copy.index.space.id for copy in service.links.copies()}
+        spaces = service.shared.names().keys() | service.links.accepted()
         for key, space in service.sharing.pairs():
             device = devices.get(key)
             if device is None or space not in spaces:
@@ -228,13 +228,14 @@ class Exchange:
         return found
 
     def answer(self, device: Device, space: str, answer: str) -> str:
-        """Keeps what the knowr on a device says to being offered a space. With a no, what it shared there goes."""
+        """Keeps what the knowr on a device says to being offered a space: yes, no, or that nobody there has answered. Without
+        a yes, what it shared there goes."""
         service = self._service
         name = service.names().get(space)
         if name is None or space not in device.spaces:
             raise SpaceError(f"there's no space named {space!r}")
         service.devices.answer(device.id, space, answer)
-        if answer == DECLINED and (kept := service.shared.find(space)):
+        if answer != ACCEPTED and (kept := service.shared.find(space)):
             with self._round:
                 service.shared.put(kept.id, device.id + LINKED, [])
                 self._fill(kept)

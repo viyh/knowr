@@ -237,6 +237,70 @@ def test_the_link_going_takes_the_pages_out(laptop):
     assert laptop.said() == {SCREENS} and laptop.service.sharing.pairs() == []
 
 
+def test_a_new_link_has_to_be_accepted_again(laptop):
+    laptop.accept()
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.pick(PAGE)
+    laptop.share()
+    copy = lambda token: laptop.server.http("GET", f"/v0/s/{laptop.space.id}/copy", token=token).status
+    assert copy(laptop.token) == 200
+    laptop.service.links.remove(laptop.service.links.all()[0].url)
+    laptop.token = laptop.server.client("link", type="link", device="laptop2", permissions=["copy", "share"])
+    assert copy(laptop.token) in (403, 404) and post(laptop, pages=[page(SQLITE)])[0] in (403, 404)
+    laptop.service.links.add(f"http://127.0.0.1:{laptop.server.port}", laptop.token)
+    laptop.service.links.update()
+    [offer] = laptop.service.links.offered()
+    assert offer.pages in (1, 2) and offer.permissions == ("ask", "tell") and not offer.declined
+    assert soon(lambda: laptop.said() == {SCREENS}), "what it shared before goes, without a new yes"
+    laptop.accept()
+    laptop.share()
+    assert laptop.copied() == laptop.said() == {SCREENS}
+
+
+def test_a_new_token_or_second_link_has_to_be_accepted_again(laptop):
+    copy = lambda token: laptop.server.http("GET", f"/v0/s/{laptop.space.id}/copy", token=token).status
+    laptop.accept()
+    second = laptop.server.client("again", type="link", device="laptop2", permissions=["copy", "share"])
+    assert copy(second) in (403, 404) and copy(laptop.token) in (403, 404)
+    laptop.share()
+    assert laptop.service.links.copies() == [] and [offer.name for offer in laptop.service.links.offered()] == [SPACE]
+    laptop.accept()
+    assert copy(laptop.token) == 200
+    made = laptop.server.cli("client", "regenerate", "laptop2-again")
+    assert made.returncode == 0 and copy(made.stdout.strip()) in (403, 404), made.stderr
+
+
+def test_a_restored_device_is_offered_the_space_again(laptop):
+    """One restored from a backup from before its yes has the space as not accepted, though the other knowr does."""
+    links = laptop.service.instance.root / "links.yaml"
+    before = links.read_text()
+    laptop.accept()
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.pick(PAGE)
+    laptop.share()
+    assert laptop.said() == {SCREENS, SQLITE}
+    links.write_text(before)
+    laptop.service.links.update()
+    [offer] = laptop.service.links.offered()
+    assert (offer.pages, offer.claims, offer.permissions, offer.declined) == (1, 1, ("ask", "tell"), False)
+    assert laptop.said() == {SCREENS} and laptop.service.links.copies() == []
+    assert [device["answer"] for device in laptop.there()["devices"]] == [None, "offered"]
+
+
+def test_a_lost_cache_takes_nothing_back(laptop):
+    laptop.accept()
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.pick(PAGE)
+    laptop.share()
+    for copy in laptop.service.links.copies():
+        copy.index.drop()
+    laptop.service.links._copies.clear()
+    laptop.exchange.gather()
+    assert laptop.service.sharing.pairs() == [(laptop.here.id, laptop.space.id)]
+    laptop.share()
+    assert laptop.said() == laptop.copied() == {SCREENS, SQLITE}
+
+
 def test_a_declined_space_is_listed_with_how_to_get_it(laptop, capsys):
     shown = lambda: (cli._show_sharing(laptop.service.exchange.shown(laptop.owner.user)), capsys.readouterr().out)[1]
     accept = f"knowr sharing accept '{SPACE}'"
