@@ -227,6 +227,17 @@ class Exchange:
                 found.append({"id": space, "name": names[space], **more, "permissions": list(permissions), "pages": pages, "claims": int(claims), "answer": device.answers.get(space)})
         return found
 
+    def unanswered(self, device: str) -> None:
+        """Forgets what the knowr on a device said to being offered spaces, so it's offered each again, and takes out what it
+        shared there."""
+        service = self._service
+        service.devices.unanswered(device)
+        with self._round:
+            for space in service.shared.all():
+                if device + LINKED in service.shared.parts(space.id):
+                    service.shared.put(space.id, device + LINKED, [])
+                    self._fill(space)
+
     def answer(self, device: Device, space: str, answer: str) -> str:
         """Keeps what the knowr on a device says to being offered a space: yes, no, or that nobody there has answered. Without
         a yes, what it shared there goes."""

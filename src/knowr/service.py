@@ -260,7 +260,7 @@ class Service:
             found = self.devices.get(found.id)
             client, token = self.clients.add(name, kind, user.id, {space or found.space: permissions for space, permissions in given.items()}, every_space, **more)
             if kind == LINK:
-                self.devices.unanswered(found.id)
+                self.exchange.unanswered(found.id)
             self.devices.put(client.id, found.id)
         return client, token
 
@@ -268,7 +268,7 @@ class Service:
         """Gives a client a new token in place of the one it has. With one for a link, the spaces that its knowr accepted
         are offered again, since another knowr can have it."""
         if client.type == LINK and (device := self.devices.of(client.id)):
-            self.devices.unanswered(device.id)
+            self.exchange.unanswered(device.id)
         return self.clients.regenerate(client.id)
 
     def asked_for(self, request: Request, user: User, name: str | None = None) -> dict:
@@ -324,7 +324,7 @@ class Service:
                 else:
                     client, token = self.clients.add(self.clients.free_name(wanted.called(approval.name), user.id), wanted.type, user.id, every_space=CLIENT_TYPES[wanted.type].given, agent=wanted.agent)
                     if wanted.type == LINK:
-                        self.devices.unanswered(device.id)
+                        self.exchange.unanswered(device.id)
                     self.devices.put(client.id, device.id)
                 tokens.append((wanted, token))
         return device, tokens
@@ -450,7 +450,7 @@ class Service:
         self.clients.remove(*clients)
         for device in self.devices.all() if links else ():
             if links.intersection(device.clients):
-                self.devices.unanswered(device.id)
+                self.exchange.unanswered(device.id)
         self.devices.forget(*clients)
         self.health.forget(*clients)
 

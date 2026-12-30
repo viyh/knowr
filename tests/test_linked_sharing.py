@@ -246,12 +246,12 @@ def test_a_new_link_has_to_be_accepted_again(laptop):
     assert copy(laptop.token) == 200
     laptop.service.links.remove(laptop.service.links.all()[0].url)
     laptop.token = laptop.server.client("link", type="link", device="laptop2", permissions=["copy", "share"])
+    assert laptop.said() == {SCREENS}, "what it shared before goes, without a new yes"
     assert copy(laptop.token) in (403, 404) and post(laptop, pages=[page(SQLITE)])[0] in (403, 404)
     laptop.service.links.add(f"http://127.0.0.1:{laptop.server.port}", laptop.token)
     laptop.service.links.update()
     [offer] = laptop.service.links.offered()
-    assert offer.pages in (1, 2) and offer.permissions == ("ask", "tell") and not offer.declined
-    assert soon(lambda: laptop.said() == {SCREENS}), "what it shared before goes, without a new yes"
+    assert (offer.pages, offer.claims, offer.permissions, offer.declined) == (1, 1, ("ask", "tell"), False)
     laptop.accept()
     laptop.share()
     assert laptop.copied() == laptop.said() == {SCREENS}
