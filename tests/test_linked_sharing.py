@@ -2,11 +2,13 @@
 
 import json
 import re
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
 
-from knowr import cli, exchange
+from knowr import cli, exchange, links
 from knowr.callers import Caller
 from knowr.client import RemoteClient, ServiceError, Unreachable, _checked
 from tests.conftest import serving
@@ -322,6 +324,112 @@ def test_what_each_event_does_to_what_was_decided(laptop, monkeypatch, event, pi
     assert (laptop.said() == {SCREENS, SQLITE, POSTGRES}) == decided and laptop.state()["lost"] == []
 
 
+@pytest.mark.parametrize("stop", ["page", "claim", "mode"])
+def test_a_restored_laptop_doesnt_share_again_what_was_stopped(laptop, stop):
+    laptop.accept()
+    other = "pages/reference/ferns.md"
+    [sqlite] = laptop.learn(laptop.own(), SQLITE)
+    laptop.learn(laptop.own(), FERNS, page=other)
+    laptop.pick(PAGE)
+    laptop.pick(other)
+    laptop.share()
+    assert laptop.said() == {SCREENS, SQLITE, FERNS}
+    file = laptop.service.instance.root / "sharing.yaml"
+    backup = file.read_text()
+    if stop == "page":
+        laptop.exchange.take(laptop.here, SPACE, [PAGE])
+    elif stop == "claim":
+        laptop.keep(sqlite)
+    else:
+        laptop.mode("ask_first")
+    laptop.share()
+    left = {SCREENS, SQLITE, FERNS} if stop == "mode" else {SCREENS, FERNS}
+    assert laptop.said() == left and laptop.service.sharing.decided(laptop.here.id, laptop.space.id).asked == ()
+    file.write_text(backup)
+    laptop.learn(laptop.own(), RANGE)
+    for _ in range(2):
+        laptop.share()
+    assert laptop.said() == {SCREENS} and [page["path"] for page in laptop.state()["lost"]] == [PAGE, other]
+    laptop.pick(other)
+    laptop.share()
+    assert laptop.said() == {SCREENS, FERNS}
+
+
+def test_what_stays_shared_does_so_when_the_answer_to_a_stop_is_lost(laptop, monkeypatch):
+    laptop.accept()
+    pages = [f"pages/reference/{name}.md" for name in ("ferns", "glazes", "wheel")]
+    for path, text in zip(pages, (FERNS, RANGE, POSTGRES), strict=True):
+        laptop.learn(laptop.own(), text, page=path)
+        laptop.pick(path)
+    laptop.share()
+    given = RemoteClient.post
+
+    def lost(self, *parts, **more):
+        given(self, *parts, **more)
+        raise Unreachable("it went off")
+
+    with monkeypatch.context() as off:
+        off.setattr(RemoteClient, "post", lost)
+        laptop.exchange.take(laptop.here, SPACE, pages[:1])
+    with monkeypatch.context() as off:
+        off.setattr(RemoteClient, "request", lambda self, *_, **__: (_ for _ in ()).throw(Unreachable("it's off")))
+        laptop.exchange.take(laptop.here, SPACE, pages[1:2])
+    laptop.share()
+    laptop.share()
+    assert laptop.said() == {SCREENS, POSTGRES} and laptop.state()["lost"] == []
+    assert laptop.service.sharing.decided(laptop.here.id, laptop.space.id).asked == ()
+
+
+@pytest.mark.parametrize("stop", ["take", "leave"])
+def test_a_knowr_that_hangs_holds_up_nothing_here(laptop, monkeypatch, stop):
+    laptop.accept()
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.pick(PAGE)
+    laptop.share()
+    laptop.share()
+    going = threading.Event()
+    given = RemoteClient.request
+
+    def hangs(self, *parts, **more):
+        going.wait(20)
+        return given(self, *parts, **more)
+
+    monkeypatch.setattr(links, "SOON", 0.3)
+    monkeypatch.setattr(RemoteClient, "request", hangs)
+    stuck = threading.Thread(target=laptop.service.links.update, daemon=True)
+    stuck.start()
+    began = time.monotonic()
+    with laptop.service.gate:
+        if stop == "take":
+            assert laptop.exchange.take(laptop.here, SPACE, [PAGE])["still_there"]
+        else:
+            assert laptop.service.links.answer(SPACE, False) == (SPACE, False) and laptop.service.links.copies() == []
+    laptop.service.gate.close()
+    assert laptop.service.gate.wait() and time.monotonic() - began < 5, "read-only mode doesn't wait for it either"
+    laptop.service.gate.open()
+    going.set()
+    stuck.join(20)
+    assert soon(lambda: laptop.said() == {SCREENS})
+    laptop.share()
+    assert laptop.said() == {SCREENS} and laptop.service.sharing.decided(laptop.here.id, laptop.space.id).pages == ()
+
+
+def test_a_yes_right_after_leaving_isnt_undone(laptop, monkeypatch):
+    laptop.accept()
+    said, given = [], RemoteClient.post
+    monkeypatch.setattr(RemoteClient, "post", lambda self, *parts, body: said.append(body.get("answer")) or given(self, *parts, body=body))
+    monkeypatch.setattr(links, "SOON", 0.2)
+    threads = set(threading.enumerate())
+    with laptop.service.links._updating:
+        assert laptop.service.links.answer(SPACE, False) == (SPACE, False)
+        laptop.service.links._note(laptop.service.links.all()[0].id, laptop.space.id, "accepted")
+    for thread in set(threading.enumerate()) - threads:
+        thread.join(10)
+    assert said == [] and laptop.service.links.accepted() == {laptop.space.id}
+    laptop.share()
+    assert laptop.copied() == {SCREENS}
+
+
 def test_picking_a_page_doesnt_bring_back_those_from_before(laptop):
     laptop.accept()
     other = "pages/reference/ferns.md"
@@ -541,8 +649,8 @@ def test_pages_that_arent_right_change_nothing(laptop, pages):
 
 def test_many_pages_go_at_once(laptop):
     laptop.accept()
-    text = "The kiln app keeps glazes in SQLite. " * 27
-    pages = [page(text, f"pages/reference/kiln/{number:04}.md", f"k{number:06}") for number in range(9000)]
+    text = "glaze" * 20000
+    pages = [page(text, f"pages/reference/kiln/{number:04}.md", f"k{number:06}") for number in range(90)]
     assert len(json.dumps(pages)) > 8 * 1024 * 1024
     assert post(laptop, pages=pages) == (200, "")
 

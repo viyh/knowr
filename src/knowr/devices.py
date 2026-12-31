@@ -174,6 +174,10 @@ class Devices:
         """Forgets what the knowr on a device said to being offered spaces, so it's offered each again."""
         return self._change(device, lambda held: replace(held, answers={}, terms={}))
 
+    def renew(self, device: str, space: str, term: str) -> Device:
+        """Has a device's term for a space be this one, which the knowr on it asked for."""
+        return self._change(device, lambda held: replace(held, terms={**held.terms, space: term}) if space in held.terms else held)
+
     def shares(self, device: str, spaces: Collection[str]) -> Device:
         """Notes the spaces that the knowr on a device can share with now. Each that it couldn't before gets a new term."""
         return self._change(device, lambda held: replace(held, terms={space: held.terms.get(space) or new_id("t") for space in spaces}))

@@ -423,6 +423,43 @@ def test_a_links_old_token_is_gone_before_its_answers_are(sharing, monkeypatch):
     assert known == [None] and service.clients.verify(new).id == client.id
 
 
+@pytest.mark.parametrize("answer", ["accepted", "declined"])
+def test_an_answer_that_came_with_an_old_token_doesnt_count(sharing, answer):
+    service, space = sharing.service, sharing.space.id
+    link, _ = service.add_client("link", "link", sharing.owner.user, {}, ["copy", "share"], device="laptop2")
+    before = service.clients.get(link.id)
+    device = service.devices.get("laptop2")
+    service.regenerate(before)
+    with pytest.raises(SharingError, match="another token"):
+        sharing.exchange.answer(device, before, space, answer)
+    assert service.devices.get("laptop2").answers == {}
+    sharing.exchange.answer(device, service.clients.get(link.id), space, "accepted")
+    assert service.devices.get("laptop2").accepted(space)
+
+
+PAGE_THERE = '{"path": "pages/reference/a.md", "title": "A", "changed": "2026-03-04T08:00:00", "sections": %s}'
+
+
+@pytest.mark.parametrize(
+    "found",
+    ["[]", "7", "null", "{}", '{"as_of": null}', '{"as_of": 7, "pages": []}', '{"as_of": "soon", "pages": []}', '{"as_of": null, "pages": {}}', '{"as_of": null, "pages": [7]}']
+    + [f'{{"as_of": null, "pages": [{PAGE_THERE % sections}]}}' for sections in ("null", '[{"path": [], "claims": [{"id": "k111111"}]}]', '[{"path": 7, "claims": []}]')],
+)  # fmt: skip
+def test_a_file_there_that_isnt_right_counts_as_none(sharing, found):
+    service, space = sharing.service, sharing.space
+    sharing.learn(sharing.own(), SQLITE)
+    sharing.pick(PAGE)
+    service.add_client("link", "link", sharing.owner.user, {}, ["copy", "share"], device="laptop2")
+    file = service.shared.folder / space.id / f"{sharing.laptop.id}-linked.json"
+    file.write_text(found)
+    assert set(service.shared.parts(space.id)) == {sharing.here.id}
+    assert sharing.exchange.has(service.devices.get("laptop2"), space)["has"] is None
+    sharing.exchange.change(space, "Other Notes", None)
+    assert sharing.exchange.copy(space, None)["pages"] and sharing.said() == {SQLITE}
+    sharing.share()
+    assert not file.exists(), "nothing accepted shares it"
+
+
 def test_a_link_can_be_added_during_a_round(sharing):
     service = sharing.service
     adding = threading.Thread(target=lambda: service.add_client("link", "link", sharing.owner.user, {}, ["copy", "share"], device="laptop2"), daemon=True)

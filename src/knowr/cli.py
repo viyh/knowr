@@ -1870,7 +1870,7 @@ def _show_sharing(found: dict) -> int:
     for one in found["sharing"]:
         if one["lost"] and not one["not_shared"]:
             again = shlex.join(["knowr", "sharing", "add", one["space"], *(page["path"] for page in one["lost"]), *([] if one["here"] else ["--device", one["device"]])])
-            print(f"\nWhat {one['device']} may do in {one['space']} changed, so these pages aren't shared there now. To share them again: {again}\nTo leave one out: knowr sharing remove SPACE PAGE")
+            print(f"\nThese pages of {one['device']}'s aren't shared in {one['space']} now, since what it may do there changed, or it was restored from a backup. To share them again: {again}\nTo leave one out: knowr sharing remove SPACE PAGE")
     if any(one["waiting"] for one in found["sharing"]):
         print("\nTo share what waits: knowr sharing approve SPACE [CLAIM...]. To keep one back: knowr sharing keep SPACE CLAIM.")
     _show_declined(found["offers"])

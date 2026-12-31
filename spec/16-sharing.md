@@ -70,10 +70,12 @@ For a device and a space, `sharing.yaml` has the pages picked, with what's share
 | The space is deleted, or the device or its user removed | Go | Go | It goes, or its pages do |
 | The device's own space can't be read | Stay | Stay | What's still shared stays |
 | The other knowr is away, its answer is lost, or what it had can't be read | Stay | Stay | They're sent again |
-| The device was restored from a backup | As in the backup | As in the backup | [Only what's in both](#over-a-link) |
+| The device was restored from before it last shared less | Go | As in the backup | Its pages go |
+| The device was restored from another backup | As in the backup | As in the backup | [Only what's in both](#over-a-link) |
 
 - **Once the device can share there again,** its pages have to be picked again. `lost` has those from before, and the Shared page and `knowr sharing` name them until they're picked again or taken off. It follows a page whose claims move, and has none that's gone.
 - **A linked knowr hears of what it missed** by the term: an ID in `devices.yaml` for each space that the knowr on a device can share with, which is a new one each time it can again. It's kept with the pages when they're picked, and sent with them. If the two differ, the pages go, also when others are picked, and the other knowr refuses them with 409.
+- **Once the device shares less,** it asks for another term: when pages are taken out, a claim is kept back, or the mode is changed to `ask_first` or `off`. It sends that one as `next_term`, and has it in `asked` until the other knowr has given it. So the pages go from a device that's restored from before that, unless the other knowr hasn't heard of it.
 - **A deleted space, or a removed user,** looks like lost access to a linked knowr, so there the mode and what's kept back stay until its last link goes.
 
 ## Several devices
@@ -107,7 +109,7 @@ A device with a knowr of its own shares with the spaces that a linked knowr keep
 
 - **What the other knowr says** in `GET /v0/spaces`, for each shared space that was accepted: `sharing` has why the device can't share with it (`refused`), and the SHA-256 of what it has from the device (`has`), and the term (`term`).
 - **Checked before it's sent,** as [above](#whats-shared).
-- **Sent** (`POST /v0/s/{space}/share`) in the link's round, before the copy is fetched, when what the other knowr has isn't what's shared now: all of the pages (`pages`), and when the device's own space last changed (`as_of`). An empty list takes everything out. Taking pages out, or keeping claims back, is sent at once. In the answer, `still_there` says whether the space still has any of that, and `current` whether it has all that's shared now.
+- **Sent** (`POST /v0/s/{space}/share`) in the link's round, before the copy is fetched, when what the other knowr has isn't what's shared now: all of the pages (`pages`), and when the device's own space last changed (`as_of`). An empty list takes everything out. Taking pages out, or keeping claims back, is sent at once, and the answer to it waits at most 5 seconds for the other knowr. If that takes longer, it goes on by itself. In the answer, `still_there` says whether the space still has any of that, and `current` whether it has all that's shared now.
 - **While the device's own space can't be read,** it sends `only` instead: the IDs of the claims that are still shared. The other knowr takes out the rest.
 - **Checked as it arrives:** the pages have to be what a copy could have, with no `policy` page, and only the fields above are kept. They're at most 64 MiB. Anything else is refused, control characters too, and the space stays as it was. The device has to get the space still once the pages are in. The route sets which device it's from.
 - **An older version only takes out:** one whose `as_of` is before the last one's, such as from a device that was restored from a backup. The claims that it doesn't have go. If it has anything that's new or different, the rest stays as it is, and the answer is 409. Once the device's own space changes, or nothing of it is left there, it's sent again.

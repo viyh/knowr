@@ -30,7 +30,9 @@ EVERY = 60.0
 TIMEOUT = 30
 """Seconds to wait for a linked knowr."""
 ENDING = 10
-"""Seconds to wait for a linked knowr to remove the client of a link that's gone."""
+"""Seconds to wait for a linked knowr to hear a yes, or to remove the client of a link that's gone."""
+SOON = 5
+"""Seconds that a person's change waits for a linked knowr."""
 QUIET = timedelta(days=7)
 """How long a linked knowr can go without an answer before that's a problem."""
 REFUSED = 401
@@ -254,7 +256,7 @@ class Links:
         links = {link.id: link for link in self.all()}
         with self._lock:
             held = list(self._copies.items())
-        return [Copy(links[link], index) for (link, _), index in held if link in links and index.etag is not None]
+        return [Copy(links[link], index) for (link, space), index in held if link in links and space not in links[link].declined and index.etag is not None]
 
     def remotes(self) -> list[Remote]:
         """The shared spaces of linked knowrs that this one has a copy of. One that hasn't answered since this one started
@@ -278,40 +280,54 @@ class Links:
 
     def answer(self, which: str, accept: bool) -> tuple[str, bool]:
         """Accepts a space that a linked knowr offers, by its ID or name, or declines it, or leaves one that was accepted,
-        whether or not there's a copy yet. Returns its name, and whether that knowr has heard it. An answer that's a yes
-        counts only once it has."""
-        with self._updating:
-            copied = {(copy.link.id, copy.index.space.id): copy.index.space.name for copy in self.copies()}
-            known = [(one.link, one.id, one.name) for one in self.offered()] + [(link.id, space, copied.get((link.id, space)) or self._names.get(space, space)) for link in self.all() for space in {*link.accepted, *(space for held, space in copied if held == link.id)}]
-            found = [one for one in known if which == one[1]] or [one for one in known if which.casefold() == one[2].casefold()]
-            if not found:
-                raise LinkError(f"no linked knowr offers a space {which!r}")
-            if len({space for _, space, _ in found}) > 1:
-                raise LinkError(f"more than one linked knowr offers {which!r}; use its ID: {', '.join(space for _, space, _ in found)}")
-            if not accept:
-                return found[0][2], all([self._decline(held, space) for held, space, _ in found])
-            held, space, name = found[0]
-            link = next(link for link in self.all() if link.id == held)
-            try:
-                _answer(self._client(link), space, ACCEPTED)
-            except (OSError, ValueError, Unreachable, ServiceError) as error:
-                raise LinkError(f"{name} can't be accepted now: {error}") from None
-            self._note(link.id, space, ACCEPTED)
-            self._bring(next(link for link in self.all() if link.id == held))
+        whether or not there's a copy yet. Returns its name, and whether that knowr has heard it, as far as a few seconds
+        tell. An answer that's a yes counts only once it has."""
+        copied = {(copy.link.id, copy.index.space.id): copy.index.space.name for copy in self.copies()}
+        known = [(one.link, one.id, one.name) for one in self.offered()] + [(link.id, space, copied.get((link.id, space)) or self._names.get(space, space)) for link in self.all() for space in {*link.accepted, *(space for held, space in copied if held == link.id)}]
+        found = [one for one in known if which == one[1]] or [one for one in known if which.casefold() == one[2].casefold()]
+        if not found:
+            raise LinkError(f"no linked knowr offers a space {which!r}")
+        if len({space for _, space, _ in found}) > 1:
+            raise LinkError(f"more than one linked knowr offers {which!r}; use its ID: {', '.join(space for _, space, _ in found)}")
+        held, space, name = found[0]
+        if not accept:
+            return name, self._decline([link for link, _, _ in found], space)
+        if not self._updating.acquire(timeout=SOON):
+            raise LinkError(f"{name} can't be accepted now: a linked knowr takes long to answer; try again in a minute")
+        try:
+            client = self._client(next(link for link in self.all() if link.id == held))
+            client.timeout = ENDING
+            _answer(client, space, ACCEPTED)
+        except (OSError, ValueError, Unreachable, ServiceError) as error:
+            raise LinkError(f"{name} can't be accepted now: {error}") from None
+        else:
+            self._note(held, space, ACCEPTED)
+        finally:
+            self._updating.release()
+        self.bring(space)
         return name, True
 
-    def _decline(self, held: str, space: str) -> bool:
-        """Declines a space that a link offers, or leaves it, and says whether its knowr has heard that."""
-        link = next(link for link in self.all() if link.id == held)
-        self._note(held, space, DECLINED)
-        self._drop(held, space, leaving=True)
-        try:
-            _answer(self._client(link), space, DECLINED)
-        except (OSError, ValueError, Unreachable, ServiceError) as error:
-            log.info("declining space %s wasn't heard yet: %s", space, error)
-            return False
-        self._bring(next(link for link in self.all() if link.id == held))
-        return True
+    def _decline(self, links: list[str], space: str) -> bool:
+        """Declines a space that these links offer, or leaves it, and says whether their knowrs have heard that. Here, it
+        counts at once. Once someone accepts it again, what wasn't said yet isn't."""
+        for link in links:
+            self._note(link, space, DECLINED)
+        self._left(space, True)
+        heard = []
+
+        def tell() -> None:
+            with self._updating:
+                for link in [link for link in self.all() if link.id in links and space in link.declined]:
+                    self._drop(link.id, space, leaving=True)
+                    try:
+                        _answer(self._client(link), space, DECLINED)
+                    except (OSError, ValueError, Unreachable, ServiceError) as error:
+                        log.info("declining space %s wasn't heard yet: %s", space, error)
+                        continue
+                    heard.append(link.id)
+                    self._bring(link)
+
+        return self._soon(tell) and len(heard) == len(set(links))
 
     def _note(self, link: str, space: str, answer: str | None) -> None:
         """Keeps what someone here said to a space, or with None, forgets it."""
@@ -344,11 +360,24 @@ class Links:
                 self._bring(link)
 
     def bring(self, space: str) -> None:
-        """Follows the link that a space comes over now, and not in a while."""
-        with self._updating:
-            for link in self.all():
-                if space in link.accepted:
-                    self._bring(link)
+        """Follows the link that a space comes over now, and not in a while. If its knowr takes long, that goes on by
+        itself."""
+
+        def follow() -> None:
+            with self._updating:
+                for link in self.all():
+                    if space in link.accepted:
+                        self._bring(link)
+
+        self._soon(follow)
+
+    @staticmethod
+    def _soon(does: Callable[[], None]) -> bool:
+        """Does something on a thread, waits for it a few seconds, and says whether it's done. If it isn't, it goes on."""
+        thread = threading.Thread(target=does, name="link", daemon=True)
+        thread.start()
+        thread.join(SOON)
+        return not thread.is_alive()
 
     def _bring(self, link: Link) -> None:
         """Follows a link, and keeps how that went."""

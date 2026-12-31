@@ -109,8 +109,10 @@ class Decided:
     """What was decided about a device and a space: the pages it shares there, what the space got of each claim that's
     shared, and the claims kept back, by their IDs. mode is what happens to what's learned later, or None for the default.
     moved has the path that each renamed page still has in the space, with the one it has now. term is the one that a
-    linked knowr that keeps the space gave the device when the pages were picked. lost has the pages that were picked
-    before the device couldn't share there for a while, until they're picked again or taken off."""
+    linked knowr that keeps the space gave the device when the pages were picked. asked has those that the device
+    asked for in its place since, one each time something was taken out, so a device that's restored from before that has
+    another one. lost has the pages that were picked before the device couldn't share there for a while, until they're
+    picked again or taken off."""
 
     mode: str | None = None
     pages: tuple[str, ...] = ()
@@ -118,7 +120,12 @@ class Decided:
     kept: frozenset[str] = frozenset()
     moved: Mapping[str, str] = field(default_factory=dict)
     term: str | None = None
+    asked: tuple[str, ...] = ()
     lost: tuple[str, ...] = ()
+
+    def has_term(self, term: str | None) -> bool:
+        """Whether a term that a linked knowr gives is this device's, by what it was given or asked for."""
+        return term in (self.term, *self.asked)
 
     def there(self, pages: Iterable[str]) -> list[str]:
         """The paths that these pages have, or still have, in the space."""
@@ -235,9 +242,9 @@ class Sharing:
     def decided(self, device: str, space: str) -> Decided:
         return next((_decided(entry) for entry in self._file.read() if (entry["device"], entry["space"]) == (device, space)), Decided())
 
-    def set_mode(self, device: str, space: str, mode: str | None) -> None:
-        """Has what a device learns go to a space this way, or with None, as by default."""
-        self._change(device, space, lambda held: replace(held, mode=mode))
+    def set_mode(self, device: str, space: str, mode: str | None, ask: str | None = None) -> None:
+        """Has what a device learns go to a space this way, or with None, as by default. ask is a term to ask for."""
+        self._change(device, space, lambda held: _asking(replace(held, mode=mode), ask))
 
     def add(self, device: str, space: str, pages: Iterable[str], share: Iterable[Shared], keep: Collection[str], term: str | None = None) -> None:
         """Shares pages with a space, with these claims on them, and keeps the others back. term is the one that a linked
@@ -245,27 +252,41 @@ class Sharing:
         pages = tuple(pages)
 
         def added(held: Decided) -> Decided:
-            held = held if not held.pages or held.term == term else _lost(held)
-            return _with(replace(held, pages=_topmost((*held.pages, *pages)), term=term, lost=tuple(page for page in held.lost if not holds(pages, page))), share, keep)
+            if not held.has_term(term):
+                held = replace(_lost(held) if held.pages or held.asked else held, term=term)
+            return _with(replace(held, pages=_topmost((*held.pages, *pages)), lost=tuple(page for page in held.lost if not holds(pages, page))), share, keep)
 
         self._change(device, space, added)
 
-    def take(self, device: str, space: str, pages: Collection[str]) -> None:
-        """Stops sharing pages with a space, or takes them off those to pick again."""
-        self._change(device, space, lambda held: _following(replace(held, pages=tuple(page for page in held.pages if page not in pages), lost=tuple(page for page in held.lost if page not in pages))))
+    def take(self, device: str, space: str, pages: Collection[str], ask: str | None = None) -> None:
+        """Stops sharing pages with a space, or takes them off those to pick again. ask is a term to ask for."""
+        self._change(device, space, lambda held: _asking(_following(replace(held, pages=tuple(page for page in held.pages if page not in pages), lost=tuple(page for page in held.lost if page not in pages))), ask))
 
     def moved(self, device: str, space: str, page: str, to: str) -> None:
         """Shares a page by the path that it has now."""
         self._change(device, space, lambda held: _following(replace(held, pages=tuple(dict.fromkeys(to if one == page else one for one in held.pages)), moved={**{before: to if now == page else now for before, now in held.moved.items()}, page: to})))
 
-    def decide(self, device: str, space: str, share: Iterable[Shared], keep: Collection[str]) -> None:
-        """Shares claims, and keeps others back, by their IDs."""
-        self._change(device, space, lambda held: _with(held, share, keep))
+    def decide(self, device: str, space: str, share: Iterable[Shared], keep: Collection[str], ask: str | None = None) -> None:
+        """Shares claims, and keeps others back, by their IDs. ask is a term to ask for."""
+        self._change(device, space, lambda held: _asking(_with(held, share, keep), ask))
+
+    def given(self, device: str, space: str, term: str) -> None:
+        """Notes that a linked knowr gave the device a term that it asked for."""
+
+        def noted(held: Decided) -> Decided:
+            if term not in held.asked:
+                return held
+            left = held.asked[held.asked.index(term) + 1 :]
+            return replace(held, term=term if held.pages or left else None, asked=left)
+
+        self._change(device, space, noted)
 
     def sent(self, device: str, space: str, claims: Iterable[Shared], seen: Decided) -> None:
         """Notes the claims that the space got, which leaves what was decided since seen as it is."""
 
         def noted(held: Decided) -> Decided:
+            if not held.pages:
+                return replace(held, shared={}, moved={})
             since = {claim: got for claim, got in held.shared.items() if seen.shared.get(claim) != got}
             return _following(replace(held, shared={**{claim.id: claim.got for claim in claims if claim.id not in held.kept}, **since}))
 
@@ -312,6 +333,11 @@ def _topmost(pages: Iterable[str]) -> tuple[str, ...]:
     return tuple(page for page in found if not holds((other for other in found if other != page), page))
 
 
+def _asking(held: Decided, term: str | None) -> Decided:
+    """What was decided, with another term to ask for, if a linked knowr gave one."""
+    return replace(held, asked=(*held.asked, term)) if term and held.term else held
+
+
 def _lost(held: Decided) -> Decided:
     """What's left of what was decided once a device can't share with a space."""
     return Decided(held.mode, kept=held.kept, lost=tuple(dict.fromkeys((*held.pages, *held.lost))))
@@ -330,12 +356,12 @@ def _with(held: Decided, share: Iterable[Shared], keep: Collection[str]) -> Deci
 
 def _decided(entry: dict) -> Decided:
     shared = {one["claim"]: Got(one["sha256"], one["page"], one["title"], tuple(one.get("section") or ())) for one in entry.get("shared") or () if "page" in one}
-    return Decided(entry.get("mode"), tuple(entry.get("pages") or ()), shared, frozenset(entry.get("kept_back") or ()), {one["from"]: one["to"] for one in entry.get("moved") or ()}, entry.get("term"), tuple(entry.get("lost") or ()))
+    return Decided(entry.get("mode"), tuple(entry.get("pages") or ()), shared, frozenset(entry.get("kept_back") or ()), {one["from"]: one["to"] for one in entry.get("moved") or ()}, entry.get("term"), tuple(entry.get("asked") or ()), tuple(entry.get("lost") or ()))
 
 
 def _entry(device: str, space: str, decided: Decided) -> dict:
     shared = [{"claim": claim, "sha256": got.sha256, "page": got.page, "title": got.title, **({"section": list(got.section)} if got.section else {})} for claim, got in sorted(decided.shared.items())]
-    found = {"device": device, "space": space, "mode": decided.mode, "pages": list(decided.pages), "shared": shared, "kept_back": sorted(decided.kept), "moved": [{"from": before, "to": now} for before, now in sorted(decided.moved.items())], "term": decided.term, "lost": list(decided.lost)}
+    found = {"device": device, "space": space, "mode": decided.mode, "pages": list(decided.pages), "shared": shared, "kept_back": sorted(decided.kept), "moved": [{"from": before, "to": now} for before, now in sorted(decided.moved.items())], "term": decided.term, "asked": list(decided.asked), "lost": list(decided.lost)}
     return {name: value for name, value in found.items() if value}
 
 

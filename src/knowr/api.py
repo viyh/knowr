@@ -25,6 +25,7 @@ from knowr.children import MCPServer
 from knowr.clients import Client, ClientError, on_device
 from knowr.devices import ACCEPTED, DECLINED, OFFERED, Device, DeviceError
 from knowr.gate import ReadOnly
+from knowr.ids import TERM_ID
 from knowr.instance import Space, SpaceError, SpaceTaken, current_timezone, is_page_path
 from knowr.pages import KINDS
 from knowr.permissions import ASK, CLIENT_TYPES, COPY, DISTILL, IN_SPACE, LINK, NEEDS, RULES, SHARE, TELL, VIEW, role_allows
@@ -329,21 +330,25 @@ async def show_queue(request: Request) -> JSONResponse:
 async def share_endpoint(request: Request) -> JSONResponse:
     """Takes the pages that the knowr on a device shares with a space, all of them, in place of those it shared before. Where
     they came from is set here, so they set no rules. Or takes out all of them but the claims in only, which that knowr
-    asks for while it can't read them. term is what this one last gave it for the space. has tells what the space has of them after that."""
+    asks for while it can't read them. term is what this one last gave it for the space, and next_term what it wants in
+    its place. has tells what the space has of them after that."""
     service, caller = _context(request)
-    body = _fields(await _body(request, MAX_SHARED), {"pages": (list,), "as_of": (str,), "only": (list,), "term": (str,)})
+    body = _fields(await _body(request, MAX_SHARED), {"pages": (list,), "as_of": (str,), "only": (list,), "term": (str,), "next_term": (str,)})
     pages, only = body.get("pages"), body.get("only")
     if (pages is None or not body.get("as_of")) if only is None else (pages is not None or not all(isinstance(claim, str) for claim in only)):
         raise ApiError(400, "pages and as_of are required, or only, a list of claims' IDs")
+    if body.get("next_term") and not TERM_ID.fullmatch(body["next_term"]):
+        raise ApiError(400, "next_term is a term's ID")
     if caller.device is None:
         raise ApiError(403, "only a client on a device can share")
+    terms = (body.get("term"), body.get("next_term"))
     record, which = _record(request), _place(request).id
     record.targets = [caller.device.id, caller.device.label]
     if only is not None:
-        space = await run_in_threadpool(service.exchange.keep_only, caller.device, which, only, body.get("term"))
+        space = await run_in_threadpool(service.exchange.keep_only, caller.device, which, only, *terms)
     else:
         as_of = min(_time("as_of", body["as_of"]), datetime.now().astimezone()).isoformat(timespec="seconds")
-        space = await run_in_threadpool(service.exchange.receive, caller.device, which, pages, as_of, body.get("term"))
+        space = await run_in_threadpool(service.exchange.receive, caller.device, which, pages, as_of, *terms)
     return JSONResponse({"space": space.name, "has": (await run_in_threadpool(service.exchange.has, caller.device, space))["has"]})
 
 

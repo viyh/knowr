@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from itertools import count
 from pathlib import Path
+from typing import Any
 
 from knowr import changes, edit, meaning
 from knowr.copies import SCHEMA, CopyError, CopyIndex, opened, packed
@@ -57,6 +58,8 @@ class SharedSpaces:
         self._file = ListFile(root / FILE, "shared", HEADER)
         self._model, self._taken = model, taken
         self._indexes: dict[str, CopyIndex] = {}
+        self._right: dict[Path, tuple[int, int, int]] = {}
+        """The files in the folder that were found to be right, each as it was then."""
         self._lock = threading.Lock()
 
     def all(self) -> list[SharedSpace]:
@@ -109,12 +112,17 @@ class SharedSpaces:
 
     def parts(self, space: str) -> dict[str, dict]:
         """What each device shares with a space, by its key: the device's ID, with LINKED after it for the knowr on it. A
-        file that can't be read counts as none, so it's shared again."""
+        file that can't be read, or isn't right, counts as none, so it's shared again."""
         found = {}
         for key in self.keys(space):
+            path = self.folder / space / f"{key}.json"
             try:
-                found[key] = json.loads((self.folder / space / f"{key}.json").read_bytes())
-            except (OSError, ValueError) as error:
+                seen, part = _signature(path), json.loads(path.read_bytes())
+                if self._right.get(path) != seen:
+                    _check_part(space, part)
+                    self._right[path] = seen
+                found[key] = part
+            except (OSError, ValueError, CopyError) as error:
                 log.warning("what %s shares with space %s can't be read: %s", key, space, error)
         return found
 
@@ -132,9 +140,11 @@ class SharedSpaces:
         text = json.dumps({"as_of": as_of, "pages": pages}, ensure_ascii=False, separators=(",", ":"))
         with contextlib.suppress(OSError):
             if path.read_bytes() == text.encode():
+                self._right[path] = _signature(path)
                 return False
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         edit.write(path, text, 0o600)
+        self._right[path] = _signature(path)
         return True
 
     # Reading it
@@ -166,6 +176,25 @@ class SharedSpaces:
             for index in self._indexes.values():
                 index.close()
             self._indexes.clear()
+
+
+def _signature(path: Path) -> tuple[int, int, int]:
+    """What tells whether a file changed."""
+    status = path.stat()
+    return status.st_ino, status.st_mtime_ns, status.st_size
+
+
+def _check_part(space: str, part: Any) -> None:
+    """Raises unless this is what a device shares with a space, as put() keeps it."""
+    try:
+        if part["as_of"] is not None:
+            datetime.fromisoformat(part["as_of"])
+        pages = part["pages"]
+    except (KeyError, TypeError) as error:
+        raise CopyError(f"it isn't what a device shares: {error}") from None
+    if not isinstance(pages, list):
+        raise CopyError("it isn't what a device shares")
+    received(SharedSpace(space, "Pages", ""), Device("d_aaaaaaaaaaaa", "", ""), pages)
 
 
 def digest(pages: list[dict]) -> str:

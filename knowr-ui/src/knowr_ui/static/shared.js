@@ -111,7 +111,7 @@ function comingLine(space) {
 }
 
 /** Says that a device's pages have to be picked again, since it couldn't share in a space for a while. */
-const lostLine = (item, href) => h("p", { class: "callout" }, `What ${item.device} may do in `, href ? h("a", { href }, item.space) : item.space, ` changed, so ${joined(item.lost.map((page) => page.title))} ${item.lost.length === 1 ? "isn't" : "aren't"} shared there now. To share ${item.lost.length === 1 ? "it" : "them"} again, add ${item.lost.length === 1 ? "it" : "them"} again. `,
+const lostLine = (item, href) => h("p", { class: "callout" }, `${joined(item.lost.map((page) => page.title))} ${item.lost.length === 1 ? "isn't" : "aren't"} shared in `, href ? h("a", { href }, item.space) : item.space, ` now, since what ${item.device} may do there changed, or it was restored from a backup. To share ${item.lost.length === 1 ? "it" : "them"} again, add ${item.lost.length === 1 ? "it" : "them"} again. `,
   h("button", { class: "link", onclick: async (event) => {
     if (await press(event.currentTarget, () => api.changeSharing({ device: item.device_id, space: item.space_id, take: item.lost.map((page) => page.path) }), "Dismissed")) await again();
   } }, "Dismiss"));
