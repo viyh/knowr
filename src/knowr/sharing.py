@@ -270,6 +270,10 @@ class Sharing:
         """Shares claims, and keeps others back, by their IDs. ask is a term to ask for."""
         self._change(device, space, lambda held: _asking(_with(held, share, keep), ask))
 
+    def ask(self, device: str, space: str, term: str) -> None:
+        """Has a device ask for another term, since it shares less by default."""
+        self._change(device, space, lambda held: _asking(held, term))
+
     def given(self, device: str, space: str, term: str) -> None:
         """Notes that a linked knowr gave the device a term that it asked for."""
 

@@ -1558,6 +1558,9 @@ async def save_settings(request: Request) -> JSONResponse:
 
     found = await run_in_threadpool(saved)
     _record(request).targets = list(body["settings"])
+    if (body.get("settings") or {}).get("instance.sharing.mode") in (sharing.ASK_FIRST, sharing.OFF):
+        await run_in_threadpool(service.exchange.less_by_default)
+        service.share_now()
     if any(key.startswith("instance.search.") for key in body.get("settings") or {}):
         service.read_again()
     return JSONResponse(found)

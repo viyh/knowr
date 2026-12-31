@@ -42,6 +42,7 @@ knowr update
 - **A change being distilled finishes first,** which can take a few minutes.
 - **A hosted model with no spaces picked distills nothing,** and one chosen in an older version has none. After the update, [pick the spaces it's sent](distill.md#pick-what-a-hosted-model-is-sent).
 - **Pages that devices shared with a space made by `knowr space create`** stay in it as they are, since devices don't share pages with that kind of space. To take them out, [erase the source](using-knowr.md#erase-a-source-for-good) that their claims name. Then [share the pages](spaces.md#share-pages) with a space that `knowr sharing create` makes.
+- **If a device with a knowr of its own shares pages with another one,** update the one that keeps the shared space first, or both together. Until it's updated, an older one may refuse what the device shares, and doesn't hear that it stopped sharing something. The Health page on the device says so.
 - **It changes nothing** if knowr is up to date, or was started with an option it can't repeat, which it names. Docker Compose has its own way to update.
 - **To change to another image,** such as the latest development build, add `--image viyh/knowr:develop`.
 - **To go back to an older version,** see [below](#go-back-to-an-older-version).

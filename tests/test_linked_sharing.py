@@ -355,6 +355,86 @@ def test_a_restored_laptop_doesnt_share_again_what_was_stopped(laptop, stop):
     assert laptop.said() == {SCREENS, FERNS}
 
 
+@pytest.mark.parametrize("less", ["mode", "claim", "page", "page while off"])
+def test_a_page_added_soon_after_sharing_less_leaves_the_others(laptop, monkeypatch, less):
+    laptop.accept()
+    pages = [PAGE, *(f"pages/reference/{name}.md" for name in ("ferns", "glazes", "wheel"))]
+    learnt = [laptop.learn(laptop.own(), text, page=path) for path, text in zip(pages, (SQLITE, FERNS, RANGE, POSTGRES), strict=True)]
+    for path in pages[:3]:
+        laptop.pick(path)
+    laptop.share()
+    if less == "mode":
+        laptop.mode("ask_first")
+    elif less == "claim":
+        laptop.keep(*learnt[0])
+    elif less == "page":
+        laptop.exchange.take(laptop.here, SPACE, [PAGE])
+    else:
+        with monkeypatch.context() as off:
+            off.setattr(RemoteClient, "request", lambda self, *_, **__: (_ for _ in ()).throw(Unreachable("it's off")))
+            laptop.exchange.take(laptop.here, SPACE, [PAGE])
+    if less in ("mode", "page while off"):
+        laptop.share()
+    laptop.pick(pages[3])
+    left = {SCREENS, FERNS, RANGE, POSTGRES} | ({SQLITE} if less == "mode" else set())
+    for _ in range(3):
+        laptop.share()
+        assert laptop.said() == left and laptop.state()["lost"] == []
+
+
+def test_a_restored_laptop_asks_again_after_the_default_let_less_go(laptop):
+    laptop.accept()
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.pick(PAGE)
+    laptop.share()
+    root = laptop.service.instance.root
+    backup = {root / name: (root / name).read_text() for name in ("sharing.yaml", "config.yaml")}
+    laptop.exchange.less_by_default()
+    laptop.share()
+    assert laptop.said() == {SCREENS, SQLITE} and laptop.state()["lost"] == []
+    for path, text in backup.items():
+        path.write_text(text)
+    laptop.learn(laptop.own(), RANGE)
+    for _ in range(2):
+        laptop.share()
+    assert laptop.said() == {SCREENS} and [page["path"] for page in laptop.state()["lost"]] == [PAGE]
+
+
+def test_changing_the_default_asks_for_other_terms(serve):
+    server, away = serve(KNOWR_UPKEEP_INTERVAL="1").start(), serve(KNOWR_UPKEEP_INTERVAL="1").start()
+    assert server.cli("sharing", "create", SPACE, "--with", "laptop2").returncode != 0
+    token = server.client("link", type="link", device="laptop2", permissions=["copy", "share"])
+    assert server.cli("sharing", "create", SPACE, "--with", "laptop2").returncode == 0
+    assert away.local("POST", "/v0/admin/links", {"url": f"http://127.0.0.1:{server.port}", "token": token}).status == 200
+    assert away.cli("sharing", "accept", SPACE, "--yes").returncode == 0
+    write(away, "me", "kiln", "k111111", SQLITE)
+    added = away.cli("sharing", "add", SPACE, KILN, "--yes")
+    assert added.returncode == 0, added.stderr
+    term = lambda served, file: re.search(r"\bterm: (t_\w+)", (served.root / "data" / file).read_text())[1]
+    shared = lambda: SQLITE in server.cli("ask", "kiln", "--space", SPACE).stdout
+    assert soon(shared)
+    before = term(server, "devices.yaml")
+    assert term(away, "sharing.yaml") == before
+    assert away.cli("sharing", "set", "ask_first").returncode == 0
+    assert soon(lambda: term(server, "devices.yaml") == term(away, "sharing.yaml") != before) and shared()
+
+
+def test_stops_during_a_hang_wait_together(laptop, monkeypatch):
+    laptop.accept()
+    asked = []
+    monkeypatch.setattr(links, "SOON", 0.1)
+    monkeypatch.setattr(laptop.service.links, "_bring", lambda link: asked.append(link.id))
+    with laptop.service.links._updating:
+        before = threading.active_count()
+        for _ in range(5):
+            laptop.service.links.bring(laptop.space.id)
+        assert threading.active_count() == before + 1 and asked == []
+    assert soon(lambda: len(asked) == 1)
+    monkeypatch.setattr(links, "SOON", 5)
+    laptop.service.links.bring(laptop.space.id)
+    assert len(asked) == 2
+
+
 def test_what_stays_shared_does_so_when_the_answer_to_a_stop_is_lost(laptop, monkeypatch):
     laptop.accept()
     pages = [f"pages/reference/{name}.md" for name in ("ferns", "glazes", "wheel")]

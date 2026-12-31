@@ -143,6 +143,8 @@ class Links:
         """What linked knowrs call the spaces that someone here accepted, by their IDs."""
         self._copies: dict[tuple[str, str], CopyIndex] = {}
         self._states: dict[str, _State] = {}
+        self._waiting: dict[tuple[str, str], tuple[threading.Thread, list[bool | None]]] = {}
+        """What's to be done about a space and hasn't begun, each with where its result goes."""
         self._lock = threading.Lock()
         self._updating = threading.Lock()
         self._load()
@@ -265,6 +267,12 @@ class Links:
         unheard = "the knowr at {} hasn't answered since this one started"
         return [replace(self._remotes.get(space.id) or Remote(space.id, space.name, refused=unheard.format(link.url), heard=False), kept_on=space.kept_on) for link, space in spaces if space.kind == "shared"]
 
+    def renewed(self, space: str, term: str) -> None:
+        """Notes that a linked knowr gave this device another term for a space."""
+        with self._lock:
+            if remote := self._remotes.get(space):
+                self._remotes[space] = replace(remote, term=term)
+
     def coming(self) -> list[dict]:
         """The spaces that someone here accepted and that have no copy yet, each with its link's address. One whose knowr
         hasn't answered since this one started has its ID for a name."""
@@ -313,21 +321,21 @@ class Links:
         for link in links:
             self._note(link, space, DECLINED)
         self._left(space, True)
-        heard = []
 
-        def tell() -> None:
-            with self._updating:
-                for link in [link for link in self.all() if link.id in links and space in link.declined]:
-                    self._drop(link.id, space, leaving=True)
-                    try:
-                        _answer(self._client(link), space, DECLINED)
-                    except (OSError, ValueError, Unreachable, ServiceError) as error:
-                        log.info("declining space %s wasn't heard yet: %s", space, error)
-                        continue
-                    heard.append(link.id)
-                    self._bring(link)
+        def tell() -> bool:
+            heard = []
+            for link in [link for link in self.all() if link.id in links and space in link.declined]:
+                self._drop(link.id, space, leaving=True)
+                try:
+                    _answer(self._client(link), space, DECLINED)
+                except (OSError, ValueError, Unreachable, ServiceError) as error:
+                    log.info("declining space %s wasn't heard yet: %s", space, error)
+                    continue
+                heard.append(link.id)
+                self._bring(link)
+            return len(heard) == len(set(links))
 
-        return self._soon(tell) and len(heard) == len(set(links))
+        return self._soon("leave", space, tell) or False
 
     def _note(self, link: str, space: str, answer: str | None) -> None:
         """Keeps what someone here said to a space, or with None, forgets it."""
@@ -364,20 +372,30 @@ class Links:
         itself."""
 
         def follow() -> None:
+            for link in self.all():
+                if space in link.accepted:
+                    self._bring(link)
+
+        self._soon("follow", space, follow)
+
+    def _soon(self, what: str, space: str, does: Callable[[], bool | None]) -> bool | None:
+        """Does something about a space on a thread, once no link is being followed, waits for it a few seconds, and returns
+        what it does, or None if it isn't done. It goes on then. One that hasn't begun is waited for instead of another."""
+
+        def run() -> None:
             with self._updating:
-                for link in self.all():
-                    if space in link.accepted:
-                        self._bring(link)
+                with self._lock:
+                    self._waiting.pop((what, space), None)
+                found.append(does())
 
-        self._soon(follow)
-
-    @staticmethod
-    def _soon(does: Callable[[], None]) -> bool:
-        """Does something on a thread, waits for it a few seconds, and says whether it's done. If it isn't, it goes on."""
-        thread = threading.Thread(target=does, name="link", daemon=True)
-        thread.start()
+        with self._lock:
+            if (what, space) not in self._waiting:
+                found: list[bool | None] = []
+                self._waiting[what, space] = (threading.Thread(target=run, name="link", daemon=True), found)
+                self._waiting[what, space][0].start()
+            thread, result = self._waiting[what, space]
         thread.join(SOON)
-        return not thread.is_alive()
+        return result[0] if result else None
 
     def _bring(self, link: Link) -> None:
         """Follows a link, and keeps how that went."""
@@ -459,7 +477,7 @@ class Links:
                 self._names[space] = remote.name
                 try:
                     has = self._share(remote, lambda body, space=space: client.post("s", space, "share", body=body))
-                    self._remotes[space] = replace(remote, has=has)
+                    self._remotes[space] = replace(self._remotes.get(space, remote), has=has)
                 except Unreachable:
                     raise
                 except Exception:

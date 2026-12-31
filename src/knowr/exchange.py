@@ -243,6 +243,8 @@ class Exchange:
                     del self._refused[key]
                 return remote.has
         self._refused.pop(key, None)
+        if ask:
+            service.links.renewed(remote.id, ask["next_term"])
         with contextlib.suppress(ReadOnly), service.gate:
             service.sharing.sent(*key, found, decided)
             if ask:
@@ -262,15 +264,16 @@ class Exchange:
             return remote.has
         self._kept[key] = (claims, has)
         if ask:
+            self._service.links.renewed(remote.id, ask["next_term"])
             with contextlib.suppress(ReadOnly), self._service.gate:
                 self._service.sharing.given(*key, ask["next_term"])
         return has
 
     def receive(self, device: Device, which: str, pages: list, as_of: str, term: str | None, next_term: str | None = None) -> SharedSpace:
         """Takes in the pages that the knowr on a device shares with a space for this term, in place of those it shared
-        before. The device's term is next_term from then on, if it asks for one. as_of says when its own space last changed: a version from before the one that's there, such as from a
-        restored backup, only takes out what it doesn't have, and is refused if it has anything else. If the space can't
-        take them in, it keeps those that it had."""
+        before. The device's term is next_term from then on, if it asks for one. as_of says when its own space last changed:
+        a version from before the one that's there, such as from a restored backup, only takes out what it doesn't have, and
+        is refused if it has anything else. If the space can't take them in, it keeps those that it had."""
         service, key = self._service, device.id + LINKED
         with self._round:
             space = self._taking(device, which, term)
@@ -651,6 +654,13 @@ class Exchange:
         found = self._found(device, decided.pages)
         now = {claim.id: claim.got for claim in self._sorted(device, decided).shared}
         return [claim for claim in found.sorted(AUTOMATIC, decided).shared if now.get(claim.id) != claim.got]
+
+    def less_by_default(self) -> None:
+        """Has the devices that share by default ask for another term, once the default lets less go."""
+        with self._round:
+            for device, space in self._service.sharing.pairs():
+                if self._service.sharing.decided(device, space).mode is None:
+                    self._service.sharing.ask(device, space, new_id("t"))
 
     @contextlib.contextmanager
     def automatic_by_default(self, user: User, confirmed: bool = False) -> Iterator[list[str]]:
