@@ -382,6 +382,52 @@ def test_a_page_added_soon_after_sharing_less_leaves_the_others(laptop, monkeypa
         assert laptop.said() == left and laptop.state()["lost"] == []
 
 
+def test_a_term_that_comes_while_a_page_is_added_leaves_the_others(laptop, monkeypatch):
+    laptop.accept()
+    pages = [PAGE, "pages/reference/ferns.md", "pages/reference/glazes.md"]
+    for path, text in zip(pages, (SQLITE, FERNS, RANGE), strict=True):
+        laptop.learn(laptop.own(), text, page=path)
+    for path in pages[:2]:
+        laptop.pick(path)
+    laptop.share()
+    laptop.mode("ask_first")
+    add = laptop.service.sharing.add
+
+    def later(*given):
+        during = threading.Thread(target=laptop.service.links.update, daemon=True)
+        during.start()
+        during.join(20)
+        add(*given)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(laptop.service.sharing, "add", later)
+        laptop.pick(pages[2])
+    for _ in range(2):
+        laptop.share()
+    assert laptop.said() == {SCREENS, SQLITE, FERNS, RANGE} and laptop.state()["lost"] == []
+
+
+def test_a_thread_that_cant_start_doesnt_keep_later_stops_from_being_told(laptop, monkeypatch):
+    laptop.accept()
+    other = "pages/reference/ferns.md"
+    laptop.learn(laptop.own(), SQLITE)
+    laptop.learn(laptop.own(), FERNS, page=other)
+    laptop.pick(PAGE)
+    laptop.pick(other)
+    laptop.share()
+    start = threading.Thread.start
+
+    def full(self):
+        if self.name == "link":
+            raise RuntimeError("can't start new thread")
+        start(self)
+
+    with monkeypatch.context() as patched, pytest.raises(RuntimeError, match="new thread"):
+        patched.setattr(threading.Thread, "start", full)
+        laptop.exchange.take(laptop.here, SPACE, [PAGE])
+    assert not laptop.exchange.take(laptop.here, SPACE, [other])["still_there"] and laptop.said() == {SCREENS}
+
+
 def test_a_restored_laptop_asks_again_after_the_default_let_less_go(laptop):
     laptop.accept()
     laptop.learn(laptop.own(), SQLITE)

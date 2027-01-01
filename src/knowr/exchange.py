@@ -557,8 +557,7 @@ class Exchange:
         with self._round:
             space, _ = self._can_share(device, which)
             seen = self._seen(self._on(device, pages), share, keep, whole=True)
-            remote = self._remotes(device).get(space)
-            self._service.sharing.add(device.id, space, pages, seen, keep, remote.term if remote else None)
+            self._service.sharing.add(device.id, space, pages, seen, keep, lambda: remote.term if (remote := self._remotes(device).get(space)) else None)
             return self._after(device, space)
 
     def take(self, device: Device, which: str, pages: Sequence[str]) -> dict:

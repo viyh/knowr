@@ -246,14 +246,14 @@ class Sharing:
         """Has what a device learns go to a space this way, or with None, as by default. ask is a term to ask for."""
         self._change(device, space, lambda held: _asking(replace(held, mode=mode), ask))
 
-    def add(self, device: str, space: str, pages: Iterable[str], share: Iterable[Shared], keep: Collection[str], term: str | None = None) -> None:
-        """Shares pages with a space, with these claims on them, and keeps the others back. term is the one that a linked
-        knowr that keeps the space gives the device. Pages picked for another one are lost first."""
+    def add(self, device: str, space: str, pages: Iterable[str], share: Iterable[Shared], keep: Collection[str], term: Callable[[], str | None] = lambda: None) -> None:
+        """Shares pages with a space, with these claims on them, and keeps the others back. term says which one a linked
+        knowr that keeps the space gives the device now. Pages picked for another one are lost first."""
         pages = tuple(pages)
 
         def added(held: Decided) -> Decided:
-            if not held.has_term(term):
-                held = replace(_lost(held) if held.pages or held.asked else held, term=term)
+            if not held.has_term(now := term()):
+                held = replace(_lost(held) if held.pages or held.asked else held, term=now)
             return _with(replace(held, pages=_topmost((*held.pages, *pages)), lost=tuple(page for page in held.lost if not holds(pages, page))), share, keep)
 
         self._change(device, space, added)

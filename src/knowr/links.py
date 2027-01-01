@@ -391,8 +391,9 @@ class Links:
         with self._lock:
             if (what, space) not in self._waiting:
                 found: list[bool | None] = []
-                self._waiting[what, space] = (threading.Thread(target=run, name="link", daemon=True), found)
-                self._waiting[what, space][0].start()
+                started = threading.Thread(target=run, name="link", daemon=True)
+                started.start()
+                self._waiting[what, space] = (started, found)
             thread, result = self._waiting[what, space]
         thread.join(SOON)
         return result[0] if result else None
